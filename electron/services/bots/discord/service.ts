@@ -1,6 +1,6 @@
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { APP_FLAGS, laterId, takenType, CATEGORY_NAME, channelSlug, CHANNEL_TYPES, codesIn, DEVELOPER_PORTAL, DISCORD_INTENTS, discordMessages, gatewayAllowed, inviteUrl, MAX_OWNERS, MEMBER_ALLOW, MESSAGE_FLAGS, PAIRING_MS, PAIRING_TRIES, PERMISSIONS, SNOWFLAKE, TOKEN_SHAPE, type DiscordBotSettings, type DiscordView } from '../../../../shared/bot-discord';
+import { APP_FLAGS, laterId, takenType, CATEGORY_NAME, channelSlug, CHANNEL_TYPES, codesIn, DEVELOPER_PORTAL, DISCORD_INTENTS, discordMessages, gatewayAllowed, inviteUrl, MAX_OWNERS, MEMBER_ALLOW, MESSAGE_FLAGS, PAIRING_MS, PAIRING_TRIES, PERMISSIONS, SNOWFLAKE, TOKEN_SHAPE, type DiscordView } from '../../../../shared/bot-discord';
 import { HubError } from '../../cli/engine-adapter';
 import type { SecretCipher } from '../../remote/screen-sharing';
 import { DiscordGateway, type GatewayOptions } from './gateway';
@@ -69,6 +69,8 @@ export class DiscordService {
   /** The token while one is kept: in memory only, decrypted when Trace starts or it is saved. */
   private token: string | null = null; private gatewayUrl: string | null = null;
   private phase: 'off' | 'connecting' | 'ready' | 'away' | 'stopped' = 'off'; private problem: string | null = null; private warning: string | null = null;
+  /** The warning a 403 set (a missing permission): Try again takes it away with the routes Discord refused. */
+  private refusal: string | null = null;
   /** Each connect's number: one begun before another (Try again, a new token, Disconnect) writes nothing when it ends. */
   private generation = 0; private retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** discord.json could not be read: nothing is written over it, and Settings says so. */
@@ -244,7 +246,8 @@ export class DiscordService {
    * exactly one six-digit number that is the code makes its author an owner (the code is used up, the message deleted
    * where Trace may, and that server chosen); any other message with six-digit numbers, one or several, is one wrong try,
    * so packing many guesses into one message gains nothing; the fifth cancels the code. Webhooks' and bots' messages are
-   * never acted on. Otherwise an owner's message is counted (two-way chat comes later), anyone else's as ignored.
+   * never acted on. An owner's message in a bot's channel goes to that bot (talk.ts) before any code is looked for; an
+   * owner's message anywhere else is counted, anyone else's as ignored.
    */
   private async message(message: Message) {
     const author = message.author; if (message.webhook_id || !author || author.bot) return; const state = this.state(); if (author.id === state.bot?.id) return;
@@ -342,10 +345,13 @@ export class DiscordService {
     if (!state.owners.length) { await this.syncAccess(guild); this.host.changed(); return; }
     const wanted = this.host.bots().filter((bot) => bot.discord); if (!wanted.length && !Object.keys(state.channels).length) return;
     let list: Channel[]; try { list = await this.rest.request<Channel[]>('GET', `/guilds/${guild.id}/channels`); } catch (error) { this.refused(error); this.cannot(error, guild.name); return; }
-    for (const [botId, entry] of Object.entries(state.channels)) if (!list.some((channel) => channel.id === entry.id) && wanted.some((bot) => bot.id === botId)) this.channelGone(botId, entry.name);
+    // Deleted while Trace was away: turned off, and not made again in this pass (`wanted` was read before).
+    const deleted = new Set<string>();
+    for (const [botId, entry] of Object.entries(state.channels)) if (!list.some((channel) => channel.id === entry.id) && wanted.some((bot) => bot.id === botId)) { deleted.add(botId); this.channelGone(botId, entry.name); }
     const owners = state.owners.map((owner) => owner.id);
     let category = state.category && list.some((channel) => channel.id === state.category) ? state.category : list.find((channel) => channel.type === CHANNEL_TYPES.GUILD_CATEGORY && channel.name.toLowerCase() === CATEGORY_NAME.toLowerCase())?.id ?? null;
     for (const bot of wanted) {
+      if (deleted.has(bot.id)) continue;
       const entry = this.state().channels[bot.id]; const slug = channelSlug(bot.name);
       try {
         if (entry) { if (entry.slug !== slug) { const renamed = await this.rest.request<Channel>('PATCH', `/channels/${entry.id}`, { name: slug }); this.set((now) => ({ ...now, channels: { ...now.channels, [bot.id]: { id: entry.id, name: renamed.name.slice(0, 100), slug } } })); } continue; }
@@ -379,7 +385,7 @@ export class DiscordService {
   /** A 403: the warning says which permission to check, and the desktop says it once. Whether it was one. */
   private cannot(error: unknown, server: string, what = 'Manage Channels') {
     if (!forbidden(error)) return false;
-    this.warning = `Trace can’t make or change the bots’ channels in ${server}: check the bot’s permissions there (it needs ${what}). Invite it again with the link in Settings → Discord, then choose Try again.`;
+    this.warning = this.refusal = `Trace can’t make or change the bots’ channels in ${server}: check the bot’s permissions there (it needs ${what}). Invite it again with the link in Settings → Discord, then choose Try again.`;
     this.tell(`sync:${what}`, 'Trace can’t change its Discord channels', this.warning); return true;
   }
 
@@ -417,7 +423,7 @@ export class DiscordService {
       this.refused(cause); if (cause instanceof DiscordError && cause.status === 401) return false;
       const bot = this.host.bots().find((item) => item.id === botId)?.name ?? 'A bot';
       // Recorded where Settings shows it, and told once until a post to that channel goes through again.
-      this.warning = forbidden(cause) ? `Trace can’t post in #${entry.name}: check the bot’s permissions there (View Channel and Send Messages).`
+      this.warning = forbidden(cause) ? this.refusal = `Trace can’t post in #${entry.name}: check the bot’s permissions there (View Channel and Send Messages), then choose Try again.`
         : `${bot}’s post to #${entry.name} ${sent ? `was cut short: ${sent} of its ${total} messages went` : 'did not go'} (${cause instanceof Error ? cause.message.replace(/\.$/, '') : 'Discord did not take it'}).`;
       this.tell(forbidden(cause) ? `forbidden:${entry.id}` : `post:${botId}`, forbidden(cause) ? `Trace can’t post in #${entry.name}` : `${bot}: a Discord post did not go`, this.warning); this.host.changed();
       return false;
@@ -451,7 +457,7 @@ export class DiscordService {
     const warning = !hasToken ? null : this.unreadable ? 'Trace can’t read discord.json, so it uses nothing from it and writes nothing over it: the server, owners and channels are not known. Disconnect, then connect again, to start afresh.'
       : several ? `The bot is in ${this.candidates.length} servers (${this.candidates.map((item) => item.name).join(', ')}). Type the code in the one Trace should use; Trace then leaves the others.` : this.warning;
     const bots = this.host.bots();
-    return { state: shown, problem: this.phase === 'stopped' || this.phase === 'away' ? this.problem : null, warning, encryption: this.store.canEncrypt,
+    return { state: shown, problem: this.phase === 'stopped' || this.phase === 'away' ? this.problem : null, warning, retry: hasToken && this.phase === 'ready' && this.rest.refusing, encryption: this.store.canEncrypt,
       bot: hasToken ? state.bot : null, invite: hasToken && state.appId ? inviteUrl(state.appId) : null, server: hasToken ? state.guild : null, servers: hasToken && several ? this.candidates.map((item) => ({ id: item.id, name: item.name })) : [], owners: hasToken ? state.owners : [],
       pairing: pairing ? { code: pairing.code, expiresAt: new Date(pairing.expiresAt).toISOString(), triesLeft: pairing.tries } : null,
       channels: bots.filter((bot) => bot.discord || state.notes[bot.id]).map((bot) => ({ botId: bot.id, bot: bot.name, channel: bot.discord ? state.channels[bot.id]?.name ?? null : null, note: state.notes[bot.id] ?? null })),
@@ -483,6 +489,9 @@ export class DiscordService {
       const sent = await this.post(bot.id, `A test from Trace: **${plain(bot.name)}**’s alerts and results come to this channel.`, false);
       return { ...this.view(), test: sent ? { ok: true, text: `Sent to #${entry.name}.` } : { ok: false, text: `Not sent: ${this.rest.halted ?? this.warning ?? 'Discord did not take it. Check Settings → Discord.'}` } };
     }
+    // Connected, and only a permission was refused: Discord is asked again on the connection there is. A new one would let go
+    // the turns and approvals under way, and count toward the day's connections.
+    if (request.action === 'discord-retry' && this.phase === 'ready' && this.rest.refusing) { this.rest.reset(); if (this.warning === this.refusal) this.warning = null; this.refusal = null; this.told.clear(); this.host.changed(); this.sync(); return this.view(); }
     if (request.action === 'discord-retry') { this.close(); this.rest.reset(); this.warning = null; this.told.clear(); void this.connect().catch(() => {}); return this.view(); }
     // Disconnect: the connection ends, and the token and everything else Trace kept of Discord go (the day's count of
     // connections stays: Discord's own does). The bot stays in the server until it is removed there; connecting again takes

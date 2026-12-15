@@ -230,6 +230,11 @@ export function ChatView({ session }: { session: Session }) {
   const detached = running && !table && hierarchy && record ? hierarchyDetached(session.id) : null;
   /** The seats not running, which Reopen starts again (a seat whose channel is gone cannot be: the table must be closed). */
   const stopped = hidden.filter((item) => item && !live(item)); const missing = hiddenIds.length - hidden.filter(Boolean).length;
+  /**
+   * The same bar while this channel is stopped: no table is open to take Approve plan, Continue, Review again or Drop it
+   * (they were drawn from the saved step and pressed to nothing), so it says what brings the table back instead.
+   */
+  const savedNote = (missing ? hierarchyDetached(session.id) : null) ?? 'Start this channel to open the Round Table again';
   const reopen = () => void reopenTable(session.id).then((failure) => { if (failure) setError(failure); });
   /** An open table is closed through the host, whose `closed` event forgets it (as from a phone); a saved one is forgotten here. */
   // The findings are saved to shared memory first; if that fails the table stays open, so nothing is lost.
@@ -281,7 +286,7 @@ export function ChatView({ session }: { session: Session }) {
     {table && hierarchy && <ChainBar table={table} busy={busy} seats={chainSeats} plannerName={plannerName} builderName={builderName} onSeats={editSeats} onRequest={request}
       show={showable ? { seats: others.filter((view) => bySeat.get(view.id)?.session).map(({ id, name }) => ({ id, name })), showing: shownSeat?.session ? shown : null, onShow: setShown } : undefined} />}
     {table && !hierarchy && <TableBar leadEngine={engine} table={table} busy={busy} seats={barSeats} showing={shownSeat?.session ? shown : null} onShow={showable ? setShown : undefined} onSeats={editSeats} onRequest={request} />}
-    {savedTable && <ChainBar table={savedTable} busy={false} seats={chainSeats} plannerName={plannerName} builderName={builderName} onSeats={editSeats} onRequest={(action) => { if (action.action === 'table-close') closeTable(); }} detached={detached ? { note: detached, ...(!missing && stopped.length ? { onReopen: reopen } : {}) } : undefined} />}
+    {savedTable && <ChainBar table={savedTable} busy={false} seats={chainSeats} plannerName={plannerName} builderName={builderName} onSeats={editSeats} onRequest={(action) => { if (action.action === 'table-close') closeTable(); }} detached={{ note: detached ?? savedNote, ...(detached && !missing && stopped.length ? { onReopen: reopen } : {}) }} />}
     {!table && !hierarchy && record && showable && <div className="table-bar" role="group" aria-label="Round Table">
       <SeatDots seats={views} />
       <strong>Round Table</strong>

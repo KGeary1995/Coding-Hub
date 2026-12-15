@@ -9,7 +9,8 @@ import http from 'node:http';
 import net from 'node:net';
 import { Duplex } from 'node:stream';
 import type { RunReference, RunningSession } from '../../../shared/ipc';
-import { eventJSON, RemoteServer, type RemoteHost } from './remote-server';
+import { eventJSON, RemoteServer, STREAMS_PER_DEVICE, type RemoteHost } from './remote-server';
+import { MAX_SEATS } from '../../../shared/table-seats';
 import { HubError } from '../cli/engine-adapter';
 import { DEFAULT_PREFERENCES, type HubPreferences } from '../../../shared/hub';
 import { phoneSettings, withPhoneSettings } from '../../../shared/phone-settings';
@@ -128,7 +129,7 @@ describe('phone remote', () => {
     const garbled = await pair('not json'); expect(garbled.status).toBe(400); expect(await garbled.json()).toEqual({ error: 'The request was not valid JSON.' });
   });
 
-  it('takes two chat requests from a device at a time, and keeps at most four of its streams', async () => {
+  it('takes two chat requests from a device at a time, and keeps as many of its streams as the largest Round Table needs', async () => {
     const { server } = await remote(); await server.setEnabled(true); const token = await runner(server); const other = await runner(server);
     // Two requests still sending their bodies hold the device's places.
     const open = () => { const req = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/chat', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }); const answer = new Promise<number>((resolve) => req.on('response', (response) => { response.resume(); resolve(response.statusCode!); })); req.on('error', () => {}); req.write('{"action":"send",'); return { req, answer }; };
@@ -148,12 +149,18 @@ describe('phone remote', () => {
     expect((await chat(other)).status).toBe(400);
     first.req.end('"x":1}'); expect(await first.answer).toBe(400); expect((await chat(token)).status).toBe(400);
     second.req.end('}'); await second.answer;
-    // A fifth stream of the same device ends its oldest, not itself.
-    const streams = Array.from({ length: 5 }, () => new AbortController()); cleanup.push(() => { for (const controller of streams) controller.abort(); });
-    const readers = []; for (const controller of streams) readers.push((await fetch(base(server) + '/api/stream?sessionId=s1', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })).body!.getReader());
+    // A phone showing a full Round Table follows each seat on a stream of its own: all stay open (at four, a table of five reconnected in a loop).
+    expect(STREAMS_PER_DEVICE).toBeGreaterThanOrEqual(MAX_SEATS);
+    const live = (server as unknown as { streams: Set<{ device: string }> }).streams;
+    const streams = Array.from({ length: STREAMS_PER_DEVICE + 1 }, () => new AbortController()); cleanup.push(() => { for (const controller of streams) controller.abort(); });
+    const follow = async (controller: AbortController) => (await fetch(base(server) + '/api/stream?sessionId=s1', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })).body!.getReader();
+    const readers = []; for (const controller of streams.slice(0, MAX_SEATS)) readers.push(await follow(controller));
+    expect(live.size).toBe(MAX_SEATS);
+    // One more than the limit ends the device's oldest, not itself.
+    for (const controller of streams.slice(MAX_SEATS)) readers.push(await follow(controller));
     const ended = async (reader: ReadableStreamDefaultReader<Uint8Array>) => { for (;;) { const { done } = await reader.read(); if (done) return true; } };
     expect(await ended(readers[0])).toBe(true);
-    expect((server as unknown as { streams: Set<{ device: string }> }).streams.size).toBe(4);
+    expect(live.size).toBe(STREAMS_PER_DEVICE);
   });
 
   it('keeps a pairing code when the list filled up after it was made, and says what to do', async () => {
@@ -440,6 +447,8 @@ describe('phone remote', () => {
     // What the window would not store is refused here: an unknown channel, a level or field it does not have, a model that is no ID.
     for (const bad of [{ sessionId: 'nope', title: 'x' }, { sessionId: 's1', permissions: 'everything' }, { sessionId: 's1', model: 'a model; rm -rf' }, { sessionId: 's1', account: 'work' }, { sessionId: 's1', title: '' }]) expect((await change(bad)).status, JSON.stringify(bad)).toBe(400);
     expect(changes).toHaveLength(1);
+    // Auto, which the phone's Channel sheet offers for Claude Code, is a level like the others (it was refused as unreadable).
+    expect((await change({ sessionId: 's1', permissions: 'auto' })).status).toBe(200); expect(changes.at(-1)).toEqual({ sessionId: 's1', permissions: 'auto' });
     // Why the window refused reaches the phone.
     const refused = await change({ sessionId: 's1', model: 'refused' }); expect(refused.status).toBe(409); expect((await refused.json() as { error: string }).error).toContain('only while the channel is stopped');
   });
@@ -888,6 +897,20 @@ describe('phone screen of a Windows computer', () => {
     // Closed for a while, then opened again: it starts afresh, and a copy made meanwhile is not pushed over its clipboard.
     now += 60_000; copied = 'copied while nobody watched'; expect((await ask(linked)).text).toBeNull();
     now += 1000; copied = ''; expect((await ask(linked)).text).toBeNull();
+  });
+  it('tells the phone why a Mac whose Screen Sharing is off closed its screen, and forgets that once the screen opens', async () => {
+    // A port nothing listens on: Screen Sharing turned off (a Mac always names 127.0.0.1:5900, on or off).
+    const spare = net.createServer(); await new Promise<void>((resolve) => spare.listen(0, '127.0.0.1', resolve)); let port = (spare.address() as net.AddressInfo).port; await new Promise<void>((resolve) => spare.close(() => resolve()));
+    const { server } = await remote(); (server as unknown as { host: RemoteHost }).host.screenTarget = () => ({ host: '127.0.0.1', port });
+    await server.setEnabled(true); const headers = { Authorization: `Bearer ${await runner(server)}` };
+    const open = async () => { const { ticket } = await (await fetch(base(server) + '/api/phone-screen-ticket', { method: 'POST', headers })).json() as { ticket: string }; const socket = new WebSocket(`ws://127.0.0.1:${server.address}/api/phone-screen?ticket=${ticket}`); cleanup.push(() => socket.close()); return new Promise((resolve) => { socket.onmessage = () => resolve('data'); socket.onerror = () => resolve('refused'); }); };
+    const problem = async () => (await (await fetch(base(server) + '/api/phone-screen-problem', { headers })).json() as { error: string | null }).error;
+    expect(await problem()).toBeNull(); expect(await open()).toBe('refused');
+    expect(await problem()).toMatch(/System Settings → General → Sharing → Screen Sharing/);
+    // Turned on: the reason does not stay for a later close.
+    const vnc = net.createServer((client) => { client.write('RFB 003.889\n'); client.on('error', () => {}); });
+    await new Promise<void>((resolve) => vnc.listen(0, '127.0.0.1', resolve)); cleanup.push(() => new Promise<void>((resolve) => { vnc.close(() => resolve()); vnc.unref(); })); port = (vnc.address() as net.AddressInfo).port;
+    expect(await open()).toBe('data'); expect(await problem()).toBeNull();
   });
   it('says how to turn sharing on when the computer shares no screen', async () => {
     const { server } = await remote(); await server.setEnabled(true);
@@ -1366,6 +1389,31 @@ describe('a phone that falls behind', () => {
     response.writableLength = 0; drain!();
     expect(written.at(-1)).toMatch(/^event: replay\n/); expect(written.at(-1)).toContain('NOW');
     output('after'); expect(written.at(-1)).toContain('after');
+  });
+
+  it('sends what arrived while its screen was being taken after that screen, never ahead of it', () => {
+    vi.useFakeTimers(); cleanup.push(() => { vi.useRealTimers(); });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    const server = new RemoteServer(root, { sessions: () => [], running: () => [], write: () => {} } as unknown as RemoteHost, 0, '', async () => 'sent'); cleanup.push(() => server.stop());
+    const written: string[] = []; let drain: (() => void) | null = null; let taken: ((screen: { cols: number; rows: number; data: string }) => void) | null = null;
+    const response = { writableLength: 0, destroyed: false, write(text: string) { written.push(text); this.writableLength += text.length; return false; }, destroy() { this.destroyed = true; }, end() {}, once(event: string, listener: () => void) { if (event === 'drain') drain = listener; } };
+    const stream = { device: 'phone', kind: 'phone', response, sessionId: 's1' };
+    const inner = server as unknown as { streams: Set<unknown>; write(stream: unknown, text: string): void; replay: Map<string, unknown> };
+    // The real mirror calls back later, from its write queue: output written meanwhile is not in the screen it gives.
+    inner.streams.add(stream); inner.replay.set('s1', { runId: 'r1', snapshot: (callback: (screen: { cols: number; rows: number; data: string }) => void) => { taken = callback; }, dispose: () => {} });
+    const output = (data: string) => inner.write(stream, `event: output\ndata: ${JSON.stringify({ sessionId: 's1', runId: 'r1', data })}\n\n`);
+    const fallBehind = () => { output('x'.repeat(300 * 1024)); output('dropped'); response.writableLength = 0; written.length = 0; drain!(); };
+    fallBehind(); output('meanwhile'); inner.write(stream, 'event: channels\ndata: []\n\n');
+    expect(written).toEqual([]);
+    taken!({ cols: 40, rows: 20, data: 'NOW' });
+    expect(written.map((text) => /^event: (\w+)/.exec(text)![1])).toEqual(['replay', 'output', 'channels']); expect(written[1]).toContain('meanwhile');
+    output('after'); expect(written.at(-1)).toContain('after');
+    // A screen that never comes (its run ended, the mirror dropped): what was held goes on, and the stream is not left silent.
+    taken = null; response.writableLength = 0; fallBehind(); output('kept'); expect(written).toEqual([]);
+    vi.advanceTimersByTime(5000); expect(written).toHaveLength(1); expect(written[0]).toContain('kept');
+    // A late answer is not sent after it.
+    taken!({ cols: 40, rows: 20, data: 'LATE' }); expect(written).toHaveLength(1);
+    output('live'); expect(written.at(-1)).toContain('live');
   });
 });
 

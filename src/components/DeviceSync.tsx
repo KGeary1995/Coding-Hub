@@ -21,7 +21,9 @@ export function outsideSyncFolder(linked: LinkedComputer[], status: Pick<DeviceS
 }
 
 export function DeviceSyncCard() {
-  const [status, setStatus] = useState<DeviceSyncStatus | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [status, setStatus] = useState<DeviceSyncStatus | null>(null); const [busy, setBusy] = useState(false); const [actionError, setError] = useState('');
+  /** A background read's failure, kept apart from an action's: the next read that works clears it, and never a failed Sync now's message. */
+  const [pollError, setPollError] = useState(''); const error = actionError || pollError;
   const linked = useLinkedStore((state) => state.computers);
   const run = async (request: Parameters<typeof hubCall>[0]) => {
     setBusy(true); setError('');
@@ -37,7 +39,7 @@ export function DeviceSyncCard() {
   };
   // The sync also runs in the background every 30 seconds; follow it so connection, conflicts and errors stay current.
   useEffect(() => {
-    const load = () => void hubCall<DeviceSyncStatus>({ action: 'device-sync-status' }).then(setStatus).catch((e) => setError(e.message));
+    const load = () => void hubCall<DeviceSyncStatus>({ action: 'device-sync-status' }).then((value) => { setStatus(value); setPollError(''); }).catch((e) => setPollError(e.message));
     load(); const timer = setInterval(load, 15000); return () => clearInterval(timer);
   }, []);
   const head = (state: string, tone: string) => <div className="ui-card-head"><MonitorSmartphone aria-hidden="true" /><h3 id="device-sync-title">Sync between computers</h3>

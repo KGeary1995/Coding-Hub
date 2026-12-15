@@ -137,7 +137,7 @@ describe('bots learning from runs', () => {
     expect(service.promptFor(service.store.bot(bot.id))).toContain('- Lesson: Morning check 2026-12-07');
     const saved = (await learning(bot.id)).items[0];
     const after = await service.execute({ action: 'bot-learning-undo', botId: bot.id, id: saved.id }) as BotLearningView;
-    expect(notes[1]).toMatchObject({ title: 'Retired lesson: Lesson: Morning check 2026-12-07', supersedes: notes[0].id });
+    expect(notes[1]).toMatchObject({ title: 'Retired lesson: Lesson: Morning check 2026-12-07', supersedes: notes[0].id, content: expect.stringMatching(/^Undone by the person on \d{4}-\d{2}-\d{2}\. The lesson it replaces no longer counts\.$/) });
     expect(after.items[0]).toMatchObject({ id: saved.id, status: 'undone' });
     expect(service.promptFor(service.store.bot(bot.id))).not.toContain('Lesson: Morning check');
     await expect(service.execute({ action: 'bot-learning-undo', botId: bot.id, id: saved.id })).rejects.toThrow(/already undone/);

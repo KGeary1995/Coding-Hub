@@ -39,6 +39,8 @@ export class DiscordRest {
     this.base = options.base ?? DISCORD_API; this.fetchFn = options.fetch ?? ((...args) => fetch(...args)); this.now = options.now ?? Date.now;
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
+  /** Whether a route is not asked (it answered 403) until `reset`. */
+  get refusing() { return this.forbidden.size > 0; }
   /** Try again: after a new token, or the person's Try again. */
   reset() { this.halted = null; this.forbidden.clear(); }
   /** The only place the token is read for a request. Discord asks for `DiscordBot (url, version)` as the User-Agent. */

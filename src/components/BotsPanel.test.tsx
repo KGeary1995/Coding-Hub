@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BOT_KEY_OVERLAYS, BotSheet, BotsRoster, listWords, newBotKey, PAUSED_ALL_RUN, PAUSED_NOTE, SheetHead, tokenWords, WEBHOOK_WORDS, besideWarning, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, BotLearningNote, engineTone, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, stateTone, triggerWords } from './BotsPanel';
+import { BOT_KEY_OVERLAYS, BotSheet, BotsRoster, listWords, newBotKey, PAUSED_ALL_RUN, PAUSED_NOTE, SheetHead, tokenWords, WEBHOOK_WORDS, besideWarning, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, BotLearningNote, engineTone, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, stateTone, triggerWords, learnedSkillChange, within } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { BotModelField, PickList } from './BotPickers';
 import { appChoices } from '../../shared/bot-pickers';
 import { BotWizard, firstRunAfter, firstRunWords, WizardReview } from './BotWizard';
 import { fromTemplate, templateAnswers } from '../../shared/bot-templates';
 import type { BotRun, BotView } from '../../shared/bots';
-import { BotHandoffField, BotSendField } from './BotLinks';
+import { approvalWait, BotHandoffField, BotSendField } from './BotLinks';
 
 describe('the Bots page', () => {
   it('says each trigger in words', () => {
@@ -372,5 +372,33 @@ describe('the Bots page, after the 1.72 audit', () => {
     const saved = renderToStaticMarkup(<BotEditor form={{ ...NEW_BOT(), id: '22222222-2222-4222-8222-222222222222', name: 'Ops' }} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />);
     expect(saved).toContain('<details class="bot-section bot-more"><summary><h3>Skills and apps</h3><small>None</small>');
     expect(tokenWords(21400)).toBe('21,400 tokens'); expect(tokenWords(5)).toBe('5 tokens');
+  });
+});
+
+describe('the Bots page, after the 1.75 audit', () => {
+  const bot = '55555555-5555-4555-8555-555555555555';
+  it('takes the saved skills into an open settings form only when a learned skill was saved or undone', () => {
+    // Every choice under What it learned did, so Approve, Dismiss or the switch threw away skills being written in the form.
+    for (const action of ['bot-learning-switch', 'bot-learning-approve', 'bot-learning-dismiss', 'bot-skill-dismiss']) expect(learnedSkillChange(action), action).toBe(false);
+    expect(learnedSkillChange('bot-learning-undo', 'lesson')).toBe(false);
+    expect(learnedSkillChange('bot-skill-save')).toBe(true); expect(learnedSkillChange('bot-learning-undo', 'skill')).toBe(true);
+  });
+  it('keeps a number as typed until the field is left, and saves a schedule that exists whatever is in it', () => {
+    // An emptied Day snapped to 1 at once, so typing 20 after it made 120, kept as the 31st.
+    expect(within(1, 31, 0)).toBe(1); expect(within(1, 31, 20)).toBe(20); expect(within(1, 31, 120)).toBe(31); expect(within(0, 59, 0)).toBe(0); expect(within(1, 31, NaN)).toBe(1);
+    const monthly = (day: number) => ({ ...NEW_ROUTINE(), name: 'Report', instruction: 'Report.', pick: { kind: 'monthly' as const, day, time: '08:00' } });
+    const cron = (form: Parameters<typeof routineSave>[1]) => (routineSave(bot, form, 'claude').routine.trigger as { cron: string }).cron;
+    expect(cron(monthly(20))).toBe('0 8 20 * *'); expect(cron(monthly(0))).toBe('0 8 1 * *'); expect(cron(monthly(120))).toBe('0 8 31 * *'); expect(routineProblem(monthly(0))).toBe('');
+    expect(cron({ ...monthly(1), pick: { kind: 'hourly', minute: 75 } })).toBe('59 * * * *');
+    // The field shows what was typed (0 on the way to 20), and the line under it the schedule that would be saved.
+    const html = renderToStaticMarkup(<RoutineEditor form={{ ...monthly(0), timezone: 'UTC' }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    expect(html).toMatch(/aria-label="Routine day"[^>]*value="0"/); expect(html).not.toContain('Use a five-field cron');
+  });
+  it('keeps a Discord approval wait within 5 to 60 minutes when it is saved, not on each key', () => {
+    // An emptied field snapped to 5 at once, so typing 20 after it made 520, saved as 60.
+    expect(approvalWait(0)).toBe(5); expect(approvalWait(20)).toBe(20); expect(approvalWait(520)).toBe(60); expect(approvalWait(undefined)).toBe(15);
+    const form = botForm({ ...NEW_BOT(), id: bot, routines: [] } as unknown as BotView);
+    expect(botSave({ ...form, discord: { minutes: 0 } })).toMatchObject({ discord: { minutes: 5 } }); expect(botSave({ ...form, discord: { minutes: 20 } })).toMatchObject({ discord: { minutes: 20 } });
+    expect(botSave({ ...form, discord: { minutes: 520 } })).toMatchObject({ discord: { minutes: 60 } });
   });
 });

@@ -178,6 +178,14 @@ describe('Discord: channels and posting', () => {
     expect(await service.alert(OPS, 'R', 'x', false, false)).toBe(false); await until(() => switchedOff.includes(OPS));
   });
 
+  it('a sync that finds a bot’s channel deleted turns the bot off and does not make the channel again', async () => {
+    await paired(); fake.channels = fake.channels.filter((channel) => !(channel.type === 0 && channel.name === 'ops')); const made = fake.requests.length;
+    service.botsChanged(); await service.settled();
+    expect(switchedOff).toEqual([OPS]); expect(service.channelOf(OPS)).toMatchObject({ channel: null, note: expect.stringMatching(/was deleted in Discord/) });
+    expect(fake.channels.some((channel) => channel.type === 0 && channel.name === 'ops')).toBe(false);
+    expect(fake.requests.slice(made).some((request) => request.method === 'POST')).toBe(false);
+  });
+
   it('a token revoked in the Developer Portal (401) stops Trace and says to replace it', async () => {
     await paired(); fake.token = 'reset in the portal'; const asked = fake.requests.length;
     expect(await service.alert(OPS, 'R', 'x', false, false)).toBe(false); expect(service.view().state).toBe('stopped'); expect(service.view().problem).toMatch(/Replace it/);
@@ -244,6 +252,26 @@ describe('Discord: the review’s fixes', () => {
     fake.join({ id: GUILD, name: 'Kim’s server' }); await until(() => Boolean(service.view().pairing)); fake.say(PERSON, service.view().pairing!.code, '555555555555555555', GUILD);
     await until(() => /can’t make or change the bots’ channels/.test(service.view().warning ?? '')); service.botsChanged(); await service.settled();
     expect(notes.filter((note) => /can’t change its Discord channels/.test(note.title))).toHaveLength(1);
+  });
+
+  it('Try again after a 403 asks Discord again on the same connection, once the permission is fixed', async () => {
+    fake.forbid.add('POST /guilds/'); await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().state === 'invite'); expect(service.view().retry).toBe(false);
+    fake.join({ id: GUILD, name: 'Kim’s server' }); await until(() => Boolean(service.view().pairing)); fake.say(PERSON, service.view().pairing!.code, '555555555555555555', GUILD);
+    await until(() => /can’t make or change the bots’ channels/.test(service.view().warning ?? '')); await service.settled(); expect(service.view().retry).toBe(true);
+    // Fixed in Discord: without Try again the route stays refused here, so nothing is made.
+    fake.forbid.clear(); service.botsChanged(); await service.settled(); expect(service.channelOf(OPS).channel).toBeNull(); expect(service.view().retry).toBe(true);
+    const identified = JSON.parse(fs.readFileSync(path.join(root, IDENTIFY_FILE), 'utf8')).count;
+    await service.execute({ action: 'discord-retry' }); await service.settled();
+    expect(service.channelOf(OPS).channel).toBe('ops'); expect(service.view()).toMatchObject({ state: 'connected', warning: null, retry: false });
+    expect(JSON.parse(fs.readFileSync(path.join(root, IDENTIFY_FILE), 'utf8')).count).toBe(identified); expect(fake.live.length).toBe(1);
+  });
+
+  it('a 403 on a post offers Try again, and the post goes after it', async () => {
+    await paired(); fake.forbid.add('POST /channels/'); expect(await service.alert(OPS, 'R', 'x', false, false)).toBe(false);
+    expect(service.view()).toMatchObject({ retry: true, warning: expect.stringMatching(/then choose Try again\.$/) });
+    fake.forbid.clear(); expect(await service.alert(OPS, 'R', 'y', false, false)).toBe(false);
+    expect((await service.execute({ action: 'discord-retry' })).retry).toBe(false); await service.settled();
+    expect(await service.alert(OPS, 'R', 'z', false, false)).toBe(true); expect(service.view().warning).toBeNull();
   });
 
   it('counts messages in memory and writes them on a timer, not at each message', async () => {

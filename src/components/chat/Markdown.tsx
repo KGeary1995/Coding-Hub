@@ -52,9 +52,10 @@ function ChatLink({ url, children }: { url: string; children: ReactNode }) {
 /** `links`: false inside a link's own text, so a link never holds another. */
 function inline(text: string, key = 'i', links = true): ReactNode[] {
   const out: ReactNode[] = []; let rest = text; let index = 0;
-  // Underscores inside a word (snake_case, an address) are not emphasis. Last: a bare web address, with balanced
-  // parentheses but without the punctuation that ends a sentence around it.
-  const pattern = /(`+)([\s\S]*?)\1|\*\*([^*]+)\*\*|(?<!\w)__([^_]+)__|\*([^*\s][^*]*)\*|(?<!\w)_([^_\s][^_]*)_|\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/(?:[^\s<>()[\]`]|\([^\s<>()[\]`]*\))*(?:[^\s<>()[\]`.,;:!?'"]|\([^\s<>()[\]`]*\)))/;
+  // Underscores inside a word (snake_case, an address) are not emphasis, nor is an asterisk beside another (the glob
+  // src/**/*.ts read as src/*/.ts with an italic slash). Last: a bare web address, with balanced parentheses but
+  // without the punctuation that ends a sentence around it.
+  const pattern = /(`+)([\s\S]*?)\1|\*\*([^*]+)\*\*|(?<!\w)__([^_]+)__|(?<!\*)\*([^*\s][^*]*)\*(?!\*)|(?<!\w)_([^_\s][^_]*)_|\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/(?:[^\s<>()[\]`]|\([^\s<>()[\]`]*\))*(?:[^\s<>()[\]`.,;:!?'"]|\([^\s<>()[\]`]*\)))/;
   while (rest) {
     const match = pattern.exec(rest);
     if (!match) { out.push(rest); break; }
@@ -105,8 +106,10 @@ function blocks(source: string): ReactNode[] {
         if (entries.length && lines[i].trim() && /^\s+/.test(lines[i])) { entries.at(-1)!.children.push(lines[i].replace(/^\s{2,4}/, '')); i++; continue; }
         break;
       }
-      const List = ordered ? 'ol' : 'ul';
-      out.push(<List key={key++}>{entries.map((entry, e) => <li key={e}>{inline(entry.text)}{entry.children.length > 0 && blocks(entry.children.join('\n'))}</li>)}</List>);
+      // An ordered list counts from its first item's number: a blank line or a code block between two steps ends the
+      // list, and the next one began at 1 again (as did a list that began at 3).
+      const List = ordered ? 'ol' : 'ul'; const start = ordered ? Number.parseInt(item[2], 10) : 1;
+      out.push(<List key={key++} start={start > 1 ? start : undefined}>{entries.map((entry, e) => <li key={e}>{inline(entry.text)}{entry.children.length > 0 && blocks(entry.children.join('\n'))}</li>)}</List>);
       continue;
     }
     const paragraph: string[] = [];

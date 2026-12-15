@@ -12,7 +12,6 @@ describe('the phone\'s everyday settings', () => {
   });
   it('hold only alerts, budgets and what agents may do: nothing that takes a path or a program, or reaches a device', () => {
     expect(PHONE_SETTINGS.map((setting) => setting.field).sort()).toEqual(['alerts', 'autoChecks', 'autoCleanup', 'dailyCost', 'dailyTokens', 'limitWarning', 'safeActions', 'taskPullRequests', 'taskTools', 'watchPullRequests']);
-    expect(PHONE_SETTINGS.filter((setting) => setting.run).map((setting) => setting.field).sort()).toEqual(['autoChecks', 'autoCleanup', 'safeActions', 'taskPullRequests', 'taskTools', 'watchPullRequests']);
   });
   it('read a switch as on unless it was saved as off, and a budget as none until one is set', () => {
     expect(phoneSettings(DEFAULT_PREFERENCES)).toEqual({ safeActions: true, taskPullRequests: true, watchPullRequests: true, autoCleanup: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: null, dailyCost: null, limitWarning: null });

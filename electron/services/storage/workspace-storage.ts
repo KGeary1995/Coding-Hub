@@ -78,7 +78,8 @@ export class WorkspaceStorage {
       // Side chats' conversation ids, kept apart from the runs (which are pruned) so their copies of a Claude conversation
       // stay out of the conversations to resume for good. A table an older Trace ignores: the version stays 1.
       this.database.exec("CREATE TABLE IF NOT EXISTS side_chats (runId TEXT PRIMARY KEY, startedAt TEXT NOT NULL); INSERT OR IGNORE INTO side_chats(runId,startedAt) SELECT runId, startedAt FROM runs WHERE json_extract(config,'$.forkOf') IS NOT NULL;");
-      // A prior host cannot own processes after this restart. Never reattach old PIDs.
+      // A prior host cannot own processes after this restart. Never reattach old PIDs. A run the background runner kept
+      // is running again once it is taken up (resumeRun).
       const interrupted = this.database.prepare("SELECT runId FROM runs WHERE status='running'").all();
       for (const row of interrupted) {
         let bytes = 0;
@@ -173,6 +174,29 @@ export class WorkspaceStorage {
       if (config.engine === 'claude' && config.forkOf) this.database.prepare('INSERT OR IGNORE INTO side_chats(runId,startedAt) VALUES(?,?)').run(run.runId, startedAt);
       this.active.set(run.runId, { fd: file, bytes: 0, head: 0, tail: null, truncated: false, pending: '' });
     } catch (error) { closeSync(file); throw error; }
+  }
+
+  /**
+   * A run the background runner kept while Trace was closed, taken up again under the same id. This launch marked it
+   * interrupted (constructor) and only beginRun opened a log, so everything it printed from then on, and its exit, went
+   * unsaved. Its row is running again and its log goes on where it stopped: the start, or the newest segment once that
+   * was begun. Nothing for a run still open (a quit the person cancelled). One whose row was pruned at this launch is
+   * recorded afresh. Output it printed while Trace was closed reached no log and is not added here.
+   */
+  resumeRun(run: AgentRunningSession, config: AgentConfig) {
+    if (this.active.has(run.runId)) return;
+    const row = this.database.prepare('SELECT logTruncated FROM runs WHERE runId=?').get(run.runId);
+    if (!row) { this.beginRun(run, config); return; }
+    const [head, current, previous] = this.logFiles(run.runId);
+    const size = (file: string) => { try { return statSync(file).size; } catch { return 0; } };
+    const fd = openSync(head, 'a', 0o600); let tail: ActiveLog['tail'] = null;
+    try {
+      // Opened to append: writeTail's own 'w' would empty the newest segment.
+      const kept = size(current); const before = size(previous); if (kept || before) tail = { fd: openSync(current, 'a', 0o600), bytes: kept, previous: before };
+      const start = size(head);
+      this.database.prepare("UPDATE runs SET status='running', endedAt=NULL, exitCode=NULL WHERE runId=?").run(run.runId);
+      this.active.set(run.runId, { fd, bytes: start + kept + before, head: start, tail, truncated: Boolean(row.logTruncated), pending: '' });
+    } catch (error) { closeSync(fd); if (tail) closeSync(tail.fd); throw error; }
   }
 
   append(runId: string, data: string) {

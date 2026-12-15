@@ -152,6 +152,8 @@ export const botRequestSchema = z.discriminatedUnion('action', [
 type LearningRequest = Extract<z.infer<typeof botRequestSchema>, { action: `bot-learning${string}` | `bot-skill-${string}` }>;
 const learningRequest = (request: z.infer<typeof botRequestSchema>): request is LearningRequest => request.action.startsWith('bot-learning') || request.action.startsWith('bot-skill-');
 export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
+/** A run the runner was making when it went away (a reboot, a crash): it keeps its records only in memory, so nothing else ends it. */
+export const RUNNER_LOST_NOTE = 'Interrupted: the background runner stopped while it ran.';
 export const LOST_SECRET_NOTE = 'Refused a web request: this routine’s secret can’t be read on this computer. Make a new secret.';
 export const TEST_GAP_MS = 5_000; export const TESTS_PER_HOUR = 20; const TEST_HOUR_MS = 3_600_000;
 const shownHook = (hook: WebhookDestination): WebhookView => ({ shown: hook.url ? maskedUrl(hook.url) : hook.shown, send: hook.send, local: hook.local });
@@ -778,6 +780,8 @@ export class BotService {
       for (let wait = 0; wait < 50 && this.host.chatStamp?.(bot.chatSessionId) !== undefined; wait++) await new Promise((resolve) => setTimeout(resolve, 200));
       if (this.host.chatStamp?.(bot.chatSessionId) !== undefined) return 'busy';
     }
+    // Every bot paused meanwhile (Discord's stop while this chat was started again, a Pause all while the message waited): not sent.
+    if (this.store.data().pausedAll) throw new HubError('BOTS_PAUSED', 'Bots are paused; send resume all.');
     this.delivering++;
     try { return await this.host.deliver({ ...this.chatRequest(bot, message), ...(images.length ? { images } : {}) }, { level: capped, marker, strict: true }); } finally { this.delivering--; }
   }
@@ -1006,8 +1010,21 @@ export class BotService {
   /** Collects the runs the runner made while Trace was away. */
   private async collectFired() {
     const runner = this.host.runner(); if (!runner) return;
-    try { const { runs, forget } = await runner.firedRoutines(); if (runs.length) { const saved = this.collect(runs); forget(saved); } }
+    try { const { runs, forget } = await runner.firedRoutines(); if (runs.length) { const saved = this.collect(runs); forget(saved); } this.closeLost(runs); }
     catch { /* Read again at the next tick. */ }
+  }
+  /**
+   * Runs collected as running that the runner, asked just now, no longer lists, past their minutes and two more (it stops
+   * a run at its minutes): it went away while they ran, so they end as interrupted rather than stay running for good. One
+   * it does report later (its answer comes a page at a time) replaces that (collect).
+   */
+  private closeLost(listed: FiredRun[]) {
+    let data; try { data = this.store.data(); } catch { return; } const now = this.now(); let closed = false;
+    for (const bot of data.bots as Bot[]) for (const run of this.store.runs(bot.id)) {
+      if (run.result !== 'running' || run.where !== 'runner' || listed.some((fired) => fired.id === run.id) || Date.parse(run.startedAt ?? run.at) > now.getTime() - (bot.budgets.minutesPerRun + 2) * 60_000) continue;
+      this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: 'failed', endedAt: now.toISOString(), note: RUNNER_LOST_NOTE }); closed = true;
+    }
+    if (closed) this.host.changed();
   }
   /** Gives the runner the table for when Trace is away; `seal`: prepared again first when due or when a bot changed. */
   private async sendTable(seal = true) {
@@ -1038,7 +1055,8 @@ export class BotService {
       let bot: Bot; try { bot = this.store.bot(fired.botId); } catch { saved.push(fired.id); continue; }
       const routine = bot.routines.find((item) => item.id === fired.routineId); if (!routine) { saved.push(fired.id); continue; }
       // Saved already (the runner did not hear the forget, or sent it again): not told twice, only forgotten again.
-      const known = this.store.runs(bot.id).find((run) => run.id === fired.id); if (known?.endedAt && known.where === 'runner' && known.result !== 'running') { saved.push(fired.id); continue; }
+      // One closed as interrupted (closeLost) that the runner reports after all is saved as it really went.
+      const known = this.store.runs(bot.id).find((run) => run.id === fired.id); if (known?.endedAt && known.where === 'runner' && known.result !== 'running' && known.note !== RUNNER_LOST_NOTE) { saved.push(fired.id); continue; }
       this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: Date.parse(fired.checkedAt) > Date.parse(current.checkedAt) ? fired.checkedAt : current.checkedAt, ...(fired.pausedUntil ? { pausedUntil: fired.pausedUntil } : {}) }));
       const item = { id: fired.id, botId: bot.id, routineId: routine.id, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false };
       // Only from a runner of a Trace before missed runs always caught up.

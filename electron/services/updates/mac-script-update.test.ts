@@ -3,7 +3,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isNewerVersion, latestMacRelease, latestMacVersion, macUpdateScript, parseMacFeed, runningApp, startMacUpdate } from './mac-script-update';
+import { isNewerVersion, latestMacRelease, macUpdateScript, parseMacFeed, runningApp, startMacUpdate } from './mac-script-update';
 
 // Only spawn is replaced (startMacUpdate never runs a real update here); execFileSync stays real for the bash checks.
 vi.mock('node:child_process', async (original) => ({ ...await original<typeof import('node:child_process')>(), spawn: vi.fn() }));
@@ -25,6 +25,8 @@ describe('updating a Mac that cannot update itself', () => {
     expect(script).toContain('openssl dgst -sha512 -binary "$DMG" | base64)" = "$SHA"');
     // main.ts lets jobs start again 15 minutes after the script starts: a slower download must end well before that.
     expect(script).toContain('curl -fsSL --max-time 780 -o "$DMG"');
+    // Its log is beside the script, in Trace's own folder: never a fixed name in /tmp, which another account could have made a link.
+    expect(script).toContain('exec >>"$(dirname "$0")/trace-update.log" 2>&1'); expect(script).not.toContain('/tmp/trace-update.log');
     expect(script).toContain('http://127.0.0.1:47821/api/hello'); expect(script).toContain('restore "the new app did not answer');
     // The download, checksum, mounting and version check all come before Trace is quit.
     expect(script.indexOf('openssl dgst')).toBeLessThan(script.indexOf('hdiutil attach'));
@@ -50,7 +52,7 @@ describe('updating a Mac that cannot update itself', () => {
     const yml = `version: 1.15.0\nfiles:\n  - url: Trace-1.15.0-macOS-arm64.zip\n    sha512: ${INTEL}\n    size: 1\n  - url: Trace-1.15.0-macOS-arm64.dmg\n    sha512: ${ARM}\n  - url: Trace-1.15.0-macOS-x64.zip\n    sha512: ${ARM}\n  - url: Trace-1.15.0-macOS-x64.dmg\n    sha512: ${INTEL}\npath: Trace-1.15.0-macOS-arm64.zip\nsha512: ${INTEL}\n`;
     expect(parseMacFeed(yml)).toEqual({ version: '1.15.0', sha512: { arm64: ARM, x64: INTEL } });
     const feed = async () => new Response(yml);
-    expect(await latestMacVersion(feed as typeof fetch)).toBe('1.15.0');
+    expect((await latestMacRelease(feed as typeof fetch))?.version).toBe('1.15.0');
     expect(await latestMacRelease((async () => new Response('', { status: 404 })) as typeof fetch)).toBeNull();
     // An older release's disk image in the list is not taken for this version's.
     expect(parseMacFeed('version: 1.16.0\nfiles:\n  - url: Trace-1.15.0-macOS-x64.dmg\n    sha512: ' + INTEL + '\n')).toEqual({ version: '1.16.0', sha512: {} });
@@ -71,7 +73,7 @@ describe('a copy from the disk image that fails part way', () => {
   it.skipIf(!bash)('never reaches the point where Trace is quit and replaced, and detaches the disk image', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-mac-run-')); const mount = path.join(root, 'volume'); const marks = path.join(root, 'marks');
     fs.mkdirSync(path.join(mount, 'Trace.app', 'Contents', 'MacOS'), { recursive: true }); fs.mkdirSync(marks);
-    const posix = (file: string) => file.replace(/\\/g, '/'); const log = path.join(root, 'update.log'); const script = path.join(root, 'update.sh');
+    const posix = (file: string) => file.replace(/\\/g, '/'); const log = path.join(root, 'trace-update.log'); const script = path.join(root, 'update.sh');
     const tools = [
       'uname() { echo arm64; }',
       'curl() { while [ $# -gt 0 ]; do [ "$1" = -o ] && echo image > "$2"; shift; done; return 0; }',
@@ -82,10 +84,10 @@ describe('a copy from the disk image that fails part way', () => {
       'defaults() { echo 1.21.1; }',
       ...['osascript', 'pkill', 'open', 'xattr'].map((name) => `${name}() { touch '${posix(marks)}/${name}'; }`),
     ].join('\n');
-    // The stand-in's mount point is the test folder, not /Volumes/, and the script's own log goes there too, so a
-    // failure shows where the script stopped.
+    // The stand-in's mount point is the test folder, not /Volumes/. The script's own log is beside the script (never in
+    // /tmp, which every account shares), so a failure shows where the script stopped.
     const text = macUpdateScript('1.21.1', 47821, { arm64: ARM, x64: INTEL })
-      .replace("'/\\/Volumes\\//{print $NF}'", "'{print $NF}'").replace('exec >>/tmp/trace-update.log', `exec >>'${posix(log)}'`)
+      .replace("'/\\/Volumes\\//{print $NF}'", "'{print $NF}'")
       .replace('set -u\n', `set -u\n${tools}\n`);
     fs.writeFileSync(script, text);
     try {
@@ -108,7 +110,7 @@ describe('a Mac update with the background runner keeping channels', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-mac-kept-')); const marks = path.join(root, 'marks'); const mount = path.join(root, 'volume');
     const posix = (file: string) => { const unix = file.replace(/\\/g, '/'); return process.platform === 'win32' ? unix.replace(/^([A-Za-z]):/, (_all, drive: string) => `/${drive.toLowerCase()}`) : unix; };
     const app = path.join(root, 'Applications', 'Trace.app'); fs.mkdirSync(path.join(app, 'Contents', 'MacOS'), { recursive: true }); fs.writeFileSync(path.join(app, 'Contents', 'old'), 'old');
-    fs.mkdirSync(path.join(mount, 'Trace.app'), { recursive: true }); fs.mkdirSync(marks); const log = path.join(root, 'update.log'); const m = posix(marks);
+    fs.mkdirSync(path.join(mount, 'Trace.app'), { recursive: true }); fs.mkdirSync(marks); const log = path.join(root, 'trace-update.log'); const m = posix(marks);
     const tools = [
       'uname() { echo arm64; }', 'sleep() { :; }', 'openssl() { echo digest; }', `base64() { cat >/dev/null; echo '${ARM}'; }`,
       `curl() { case " $* " in *" -w "*) echo ${answers ? 200 : '000'};; *) while [ $# -gt 0 ]; do [ "$1" = -o ] && echo image > "$2"; shift; done;; esac; return 0; }`,
@@ -122,7 +124,7 @@ describe('a Mac update with the background runner keeping channels', () => {
       `kill() { if [ "$1" = -0 ]; then [ "$2" = 101 ] && [ ! -f '${m}/quit' ]; else echo "$1" >> '${m}/killed'; fi; }`,
     ].join('\n');
     const text = macUpdateScript('1.21.1', 47821, { arm64: ARM, x64: INTEL }, posix(app), 101)
-      .replace("'/\\/Volumes\\//{print $NF}'", "'{print $NF}'").replace('exec >>/tmp/trace-update.log', `exec >>'${posix(log)}'`).replace('set -u\n', `set -u\n${tools}\n`);
+      .replace("'/\\/Volumes\\//{print $NF}'", "'{print $NF}'").replace('set -u\n', `set -u\n${tools}\n`);
     const script = path.join(root, 'update.sh'); fs.writeFileSync(script, text);
     try { execFileSync(bash!, [script], { stdio: ['ignore', 'pipe', 'pipe'] }); } catch { /* Read from the log. */ }
     const read = (name: string) => fs.existsSync(path.join(marks, name)) ? fs.readFileSync(path.join(marks, name), 'utf8').split('\n').filter(Boolean) : [];

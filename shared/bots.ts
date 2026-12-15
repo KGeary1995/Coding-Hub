@@ -144,13 +144,6 @@ export const LEVEL_ORDER: Record<BotLevel, number> = { ask: 0, edits: 1, full: 2
  */
 export const githubRepo = (value: string) => /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/.test(value);
 
-/** What fired a run, in words, for its record and its message. */
-export function triggerText(trigger: RoutineTrigger): string {
-  if (trigger.kind === 'schedule') return `schedule (${trigger.cron}, ${trigger.timezone})`;
-  if (trigger.kind === 'github') return `GitHub (${trigger.repos.join(', ')})`;
-  return 'webhook';
-}
-
 /**
  * A bot's system prompt (docs/bots.md, section 3): who it is, its instructions, the person's facts, its skills and apps,
  * its memory, and how routine messages differ from the person's.

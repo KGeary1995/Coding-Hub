@@ -139,6 +139,8 @@ describe('the plugin API', () => {
       const url = server.url('p', 'a'.repeat(64))!;
       expect((await fetch(`${url}/notify`, { method: 'POST', body: JSON.stringify({ title: 'Hi' }) })).status).toBe(200); expect(calls).toEqual(['Board: Hi']);
       expect((await fetch(`${server.url('p', 'b'.repeat(64))}/notify`, { method: 'POST', body: '{}' })).status).toBe(401);
+      // A broken %-escape in the id is answered, not left hanging (it used to throw before anything answered).
+      for (const id of ['%zz', '%E0%A4%A']) expect((await fetch(`${url.replace('/plugin/p/', `/plugin/${id}/`)}/notify`, { method: 'POST', body: '{}', signal: AbortSignal.timeout(5000) })).status).toBe(400);
     } finally { server.close(); }
   });
 });

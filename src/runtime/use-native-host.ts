@@ -3,7 +3,7 @@ import { openSettings } from '../state/settings-section';
 import type { ChannelControl, RemoteChannelChange, RemoteResumeRequest } from '../../shared/remote';
 import { permissionLevel } from '../../shared/schemas';
 import type { ChannelEngine, Session } from '../../shared/types';
-import { HIERARCHY_MODELS, RETIRED_REVIEWER_MODELS } from '../../shared/chat';
+import { HIERARCHY_MODELS, RETIRED_REVIEWER_MODELS, type ChainStep, type RoundTableState } from '../../shared/chat';
 import { promptFits } from '../../shared/agent-definition';
 import { refreshLinked, routeLinkedEvent } from './linked-terminals';
 import { linkedChatKey, receiveChat, receiveReplay } from '../components/chat/RemoteChat';
@@ -57,6 +57,28 @@ function turnDone(sessionId: string) {
   const state = useWorkspaceStore.getState(); if (!channelsOf(state.sessions).some((session) => session.id === sessionId)) return;
   const looking = document.hasFocus() && state.activeView === 'workspace' && document.activeElement?.closest('.session-tile')?.getAttribute('data-session') === sessionId;
   if (!looking) state.markDone(sessionId);
+}
+/**
+ * Claude Code's Stop hook fired for a run. A chat's turn end comes as its 'done' instead (chatTurnDone), which knows a Round
+ * Table's rules (only the driver's reply counts, and a hierarchy's task is done on APPROVED): the hook fires for a chat
+ * too, and acting on it here marked a table's task unconfirmed mid-review, counted a turn twice and asked for the handoff twice.
+ */
+export function hookTurnDone(sessionId: string) {
+  const ended = useWorkspaceStore.getState().sessions.find((item) => item.id === sessionId); if (ended && isChatRun(ended.config)) return;
+  turnDone(sessionId); void taskTurnDone(sessionId); void askForHandoff(sessionId).catch(() => {});
+}
+/** The steps at which a hierarchy Round Table's work rests with the person once it had been under way (a plan at review shows as Needs you by itself). */
+const REACHED: ChainStep[] = ['done', 'needs-you', 'stopped']; const RESTING: ChainStep[] = ['idle', 'plan-review', ...REACHED];
+/**
+ * A hierarchy Round Table's step changed. Its seats' turn ends say nothing (chatTurnDone), and its lead's Stop hook is
+ * left alone (hookTurnDone), so the lead shows Replied when the work reaches the person: approved, needing them, or
+ * stopped part way. Only from a step under way (`before`, the step shown until now), so a table opened again after a
+ * restart or published again marks nothing; and not on an approval that starts what waits (a message, or the next task from Tasks).
+ */
+export function chainTurnDone(leadId: string, before: ChainStep | undefined, table: RoundTableState) {
+  const chain = table.kind === 'hierarchy' ? table.chain : undefined; if (!chain || !before || RESTING.includes(before) || !REACHED.includes(chain.step)) return;
+  if (chain.step === 'done' && (chain.nextTasks?.length || (table.waiting !== undefined && !table.waitingKept))) return;
+  turnDone(leadId);
 }
 import { permissionsRefused, setPermissions } from './permissions';
 import { askForHandoff } from './auto-handoff';
@@ -145,7 +167,9 @@ export function useNativeHost() {
       if (envelope.event.type === 'permissions') { void permissionsRefused(envelope.sessionId, envelope.runId, envelope.event.level); return; }
       // A custom agent's chat names its ACP session once ready: kept as its conversation, so a restart loads it (Trace reads no usage files of its).
       if (envelope.event.type === 'ready') keepAcpSession(envelope.sessionId, envelope.runId, envelope.event.conversationId);
-      applyChatEvent(envelope); if (envelope.event.type === 'done') chatTurnDone(envelope.sessionId, envelope.event.isError); if (envelope.event.type === 'table' && envelope.event.table) { rememberTable(envelope.sessionId, envelope.event.table); chainTasks(envelope.sessionId, envelope.event.table); }
+      // The step shown until now: a hierarchy table that comes to rest from a step under way marks its lead Replied (chainTurnDone).
+      const stepBefore = envelope.event.type === 'table' ? useChatStore.getState().threads[envelope.sessionId]?.table?.chain?.step : undefined;
+      applyChatEvent(envelope); if (envelope.event.type === 'done') chatTurnDone(envelope.sessionId, envelope.event.isError); if (envelope.event.type === 'table' && envelope.event.table) { rememberTable(envelope.sessionId, envelope.event.table); chainTasks(envelope.sessionId, envelope.event.table); chainTurnDone(envelope.sessionId, stepBefore, envelope.event.table); }
       // Tasks from Tasks the host removed from a hierarchy table without starting them (dropped, or the table closed): back to To do.
       if (envelope.event.type === 'table' && envelope.event.discarded?.length) void returnTasks(envelope.sessionId, envelope.event.discarded, envelope.event.table?.chain?.task);
       // Closed by the person, here or from a phone or linked computer: forgotten, and its hidden seats stopped and removed.
@@ -162,9 +186,8 @@ export function useNativeHost() {
     const unsubscribe = host.onSessionEvent((event) => {
       // A side chat's run has no channel: its start and end go to its panel.
       if (sideEvent(event)) { routeTerminalEvent(event); return; }
-      // A chat's turn end also comes as its 'done' (chatTurnDone), which asks for the handoff: asked twice, a turn counted
-      // twice, and the wait for the saved handoff (three turns) gave up after one and a half.
-      if (event.type === 'answered' && event.finished) { turnDone(event.sessionId); taskTurnDone(event.sessionId); const ended = useWorkspaceStore.getState().sessions.find((item) => item.id === event.sessionId); if (!ended || !isChatRun(ended.config)) void askForHandoff(event.sessionId).catch(() => {}); }
+      // A terminal's turn end; a chat's comes as its 'done' (chatTurnDone), so its Stop hook is left alone (hookTurnDone).
+      if (event.type === 'answered' && event.finished) hookTurnDone(event.sessionId);
       // A chat channel's thread starts (or continues, when resuming) with each run and closes its approvals at exit.
       const before = useWorkspaceStore.getState().sessions.find((item) => item.id === event.sessionId);
       // A chat's thread: Claude Code's or Codex's, or a Round Table's Gemini seat.
@@ -395,12 +418,16 @@ async function stopRun(id: string): Promise<boolean> {
  * Carries out a linked computer's request to start, stop, restart or close one of this computer's channels, the same
  * way the buttons on its tile would. Returns why it could not, for the other computer to show.
  */
+/** What a phone or linked computer is told when it asks for a channel before the saved workspace has loaded. */
+const NOT_LOADED = 'Trace was still opening its workspace.';
 /**
  * A phone's Resume: a channel that continues the conversation in its own folder, as Session history's Resume does (the
  * computer already checked the conversation exists). The desktop's view is left as it is: the person is elsewhere.
  */
 export function remoteResume(request: RemoteResumeRequest): string | undefined {
   const state = useWorkspaceStore.getState();
+  // Before the saved workspace has loaded, hydrate would replace the channel just added: refused, as scheduledRun and botRun do.
+  if (!state.persistenceReady) return NOT_LOADED;
   const full = channelsFullNote(state.sessions); if (full) return full;
   const session = createSession(request.engine, { mode: 'independent', cwd: request.directory });
   session.config = resumeConfig(request.engine, request.id, request.profileId);
@@ -440,6 +467,7 @@ function keepAcpSession(sessionId: string, runId: string, conversationId: string
   useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => fits(session) && session.config.engine === 'custom' ? { ...session, config: { ...session.config, resumeId: conversationId } } : session) }));
 }
 export function remoteAdd(engine: ChannelEngine, chat = false, like?: string, agent?: string): string | undefined {
+  if (!useWorkspaceStore.getState().persistenceReady) return NOT_LOADED;
   const before = useWorkspaceStore.getState().sessions.length;
   const full = channelsFullNote(useWorkspaceStore.getState().sessions); if (full) return full;
   // A chat channel (Claude, Codex or Gemini chat, or a custom agent's ACP chat) when the phone or other computer asked for one.

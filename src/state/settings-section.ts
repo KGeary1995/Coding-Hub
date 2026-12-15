@@ -5,7 +5,7 @@ import { guardView, useWorkspaceStore, type NavigationView } from './workspace-s
 import { preferenceChanges } from './hub-store';
 
 /** The sections, the search's index and its matching are shared with the phone app (shared/settings-index.ts). */
-export { findSettings, SETTINGS_GROUPS, SETTINGS_INDEX, SETTINGS_SECTIONS, type SettingEntry, type SettingsSectionId } from '../../shared/settings-index';
+export { findSettings, SETTINGS_GROUPS, SETTINGS_SECTIONS, type SettingsSectionId } from '../../shared/settings-index';
 /**
  * Where Settings is: its section, and a page a step below it (`agent:<engine or agent id>` for one agent's page, `notes`
  * for the shared memory notes). Kept while Trace runs, so coming back to Settings shows the place last used, and another

@@ -25,7 +25,7 @@ Download from the **[downloads page](https://github.com/KGeary1995/trace-release
 Not sure which Mac you have? Apple menu → **About This Mac**: "Chip: Apple M…" means arm64, "Processor: Intel" means x64.
 
 **Updates:**
-- **Windows:** the installed app checks for new versions. Download and install them in **Settings → Application updates**.
+- **Windows:** the installed app checks for new versions, downloads what it finds, and installs it when you quit Trace (or press **Restart and install**). **Settings → Updates and support → Application updates** has the switches for both.
 - **Mac:** a version signed with Trace's Developer ID updates itself, as on Windows. A Mac on 1.11.8 or earlier installs the first signed version from the downloads page once (**Settings → Application updates → Open downloads page**); after that it updates itself.
 
 Your settings, history, rules and memory live in `~/.coding-hub` and carry over between versions.
@@ -62,18 +62,19 @@ Getting around:
 | **Activity** | Usage and Session history (with Show advanced tools, AI coaching and Verification profiles) |
 | **Project menu** | Other projects with channels, Change project, and **Manage projects** (the Projects page) |
 | **Search or run a command** | Actions, channels, files and notes (Ctrl+Shift+P); Ctrl+Shift+F searches files, and **Search files and context** opens the Search page |
-| **Settings** | One list in three groups. Agents: Agents (a card for each agent, what they may do, Add an agent), Accounts, Memory and rules, Tools (MCP servers, Skills & plugins, VS Code, event hooks), Tasks and checks. Trace: Phone and computers, Alerts and budget, Appearance and keyboard, Starting and quitting. This computer: Updates and support, Backup and data. Every setting saves as you change it. |
+| **Settings** | One list in three groups. Agents: Agents (a card for each agent, what they may do, Add an agent), Accounts, Memory and rules, Tools (MCP servers, skills and plugins), Tasks and checks. Trace: Phone and computers, Alerts and budget, Discord, Extend Trace (Trace plugins, event hooks, the VS Code connection), Appearance and keyboard, Starting and quitting. This computer: Updates and support, Backup and data. Every setting saves as you change it. |
 
 ## Use Trace from your phone
 
-You can read and type into running channels, answer approval prompts, and get an alert when a channel needs you. Phone access is off until you turn it on in **Settings → Phone and computers → Phone access**.
+You can watch running channels and get an alert when a channel needs you; a phone you allow can also type into them and answer approval prompts. Phone access is off until you turn it on in **Settings → Phone and computers → Phone access**.
 
 1. Install **[Tailscale](https://tailscale.com/download)** on the computer and the phone, signed in to the same account. Tailscale is a private network between your own devices; nothing is opened to the internet.
 2. Click **Set up Tailscale HTTPS**. If Tailscale needs HTTPS certificates turned on first, Trace shows the steps and opens the right Tailscale page. When you come back, it finishes setup by itself.
 3. Click **Pair a phone** and scan the QR code with the phone's camera.
 4. On the phone, add the page to the Home Screen so it opens like an app. Then turn on **alerts** under the channel list.
+5. To type, answer approvals, or start and stop channels from that phone, turn on **Can start and stop agents** for it on the computer, in **Settings → Phone and computers → Phone access**. It is off for a new phone.
 
-A paired phone can read and type into running channels and nothing else. Remove phones you no longer use from the same card.
+A paired phone can only watch until you turn on **Can start and stop agents** for it: without it, the phone shows no keys, message box or Allow and Deny, and says "This phone can watch only". Remove phones you no longer use from the same card.
 
 ## Use Trace on more than one computer
 
@@ -94,7 +95,7 @@ The linked computer gets a button at the right of the top bar (a green dot while
 |---|---|
 | A channel shows **FAULT: The terminal process could not start** | The message names the cause. If you run Trace from source, run `npm run rebuild:native`. Check that the CLI runs in a normal terminal. |
 | A channel says the CLI was not found | Install the CLI, run it once in a terminal to sign in, then restart Trace. |
-| Codex exits right away | **Workflow center → Recovery** runs checks. **Use Codex CLI defaults** clears model settings that the CLI rejected. |
+| Codex exits right away | **Activity → Session history → Failed runs** runs checks. **Use Codex CLI defaults** clears model settings that the CLI rejected. |
 | Tailscale HTTPS setup fails | Follow the steps shown on the Phone access card. On Windows, an "access denied" error means you should run Trace once as administrator. |
 | Windows Defender removed the installer | Download it again and check the file in Defender's **Protection history**. The installer is not code-signed yet. |
 
@@ -102,7 +103,7 @@ The linked computer gets a button at the right of the top bar (a green dot while
 
 **Changing, building or releasing Trace?** Read [AGENTS.md](AGENTS.md) first. It's the short guide for people and AI coding agents, and links to [architecture](docs/architecture.md), [development](docs/development.md), [releases](docs/windows-releases.md) and [troubleshooting](docs/troubleshooting.md).
 
-You need Node.js 22.13 or later and Git.
+You need Node.js 22.18 or later and Git.
 
 ```sh
 npm ci

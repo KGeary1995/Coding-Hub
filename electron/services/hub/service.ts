@@ -46,7 +46,7 @@ export const hubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('save-preferences'), preferences: preferencesSchema }).strict(),
   z.object({ action: z.literal('update-preferences'), changes: preferencesSchema.partial(), unset: z.array(z.enum(OPTIONAL_PREFERENCES)).max(OPTIONAL_PREFERENCES.length).optional() }).strict(),
   z.object({ action: z.literal('device-sync-resolve'), document: z.enum(['settings', 'rules']), keep: z.enum(['local', 'remote']) }).strict(),
-  ...(['usage', 'catalog', 'preferences', 'drive-status', 'drive-connect', 'drive-disconnect', 'device-sync-status', 'device-sync-now', 'synced-projects'] as const).map((action) => z.object({ action: z.literal(action) }).strict()),
+  ...(['usage', 'catalog', 'preferences', 'drive-status', 'device-sync-status', 'device-sync-now', 'synced-projects'] as const).map((action) => z.object({ action: z.literal(action) }).strict()),
   z.object({ action: z.literal('drive-sync'), project: projectSchema }).strict(),
 ]);
 export class HubService {
@@ -183,8 +183,6 @@ export class HubService {
       case 'device-sync-now': return this.devices.sync(true);
       case 'device-sync-resolve': return this.devices.resolve(request.document, request.keep);
       case 'drive-status': return this.drive.status();
-      case 'drive-connect': return this.drive.status();
-      case 'drive-disconnect': { const preferences = this.preferences(); preferences.driveDirectory = ''; this.execute({ action: 'save-preferences', preferences }); return this.drive.status(); }
     }
   }
   /** Publishes the usage recorded since the last publish first, so other computers do not wait for the next start for it. */

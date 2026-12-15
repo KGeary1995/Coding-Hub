@@ -5,7 +5,7 @@ import '../src/tokens.css';
 import './phone.css';
 import { ENGINE_ICON, iconSvg } from './icons';
 import type { PhoneScreen, ScreenLinks } from './screens';
-import { openSheet } from './sheets';
+import { closeSheets, openSheet } from './sheets';
 import { drawKeyed } from './keyed';
 import { wireMenu } from '../src/runtime/menu-keys';
 import { followTextScale } from './text-scale';
@@ -24,8 +24,8 @@ import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
-import { channelState, pruneAnswered, waitingAnswer, stateTone, STATE_WORD, taskFlag, watchesOnly } from './state';
-import { dictationSupported, startDictation, withSpoken } from '../src/runtime/dictation';
+import { channelState, pruneAnswered, waitingAnswer, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
+import { dictationSupported, listenInto, withSpoken } from '../src/runtime/dictation';
 
 /** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
 const moreContrast = matchMedia('(prefers-contrast: more)');
@@ -90,7 +90,15 @@ let unmountChat: (() => void) | null = null;
 const closeChat = () => { unmountChat?.(); unmountChat = null; };
 /** Removes the React screen shown under a tab (Usage, Tasks, History, More), when there is one. */
 let unmountScreen: (() => void) | null = null;
-const closeScreen = () => { unmountScreen?.(); unmountScreen = null; };
+/**
+ * The tab's screen as mounted: whether this phone could start agents then, and how to mount it again. A screen opened
+ * before the computer said (a bot's alert opening the app), or shown while the setting changed there, stayed watch-only
+ * until the person left the tab: nothing drew it again.
+ */
+let shownTab: { canRun: boolean; again: () => void } | null = null;
+const closeScreen = () => { unmountScreen?.(); unmountScreen = null; shownTab = null; };
+/** What this phone may do became known or changed: the tab shown is mounted again, only when that differs from what it was mounted with (it loses what was typed in it). */
+function tabAgain() { if (shownTab && tabOutdated(shownTab.canRun, me)) shownTab.again(); }
 
 /** The phone's sections, along the bottom as on the redesign: each a stroke icon and a word. */
 type Tab = 'channels' | 'usage' | 'tasks' | 'history' | 'more';
@@ -121,7 +129,7 @@ function morePages(shown: MorePage) {
 /** Usage, Tasks, History or More: a screen of this computer's state (phone/screens.tsx) above the tabs. */
 /** `bot`: the bot an alert was about, shown first on the Bots page (docs/bots.md, section 14). */
 function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory', bot: string | null = null) {
-  leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
+  closeSheets(); leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
   const label = TABS.find((item) => item.id === tab)!.label;
   const screen = h('div', { className: 'screen-host' });
   // With more than one computer, which one these are from: the one the phone is connected to, whichever the channel
@@ -132,7 +140,11 @@ function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory', bot: 
   // A bot's chat opens as any channel does, once the channel list has it.
   const which: PhoneScreen = tab !== 'more' ? tab : page;
   const links: ScreenLinks = { hasChannel: (sessionId) => channels.some((channel) => channel.sessionId === sessionId), openAlerts: () => { showList(); requestAnimationFrame(() => document.getElementById('alerts-title')?.scrollIntoView({ block: 'center' })); } };
-  const mount = (module: ScreensModule) => { unmountScreen = module.mountScreen(screen, which, me?.canRun ?? false, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); }, bot, links); };
+  const mount = (module: ScreensModule) => {
+    const canRun = me?.canRun ?? false;
+    unmountScreen = module.mountScreen(screen, which, canRun, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); }, bot, links);
+    shownTab = { canRun, again: () => { if (!screen.isConnected) return; closeScreen(); mount(module); } };
+  };
   if (screensModule) mount(screensModule);
   else {
     screen.append(h('p', { className: 'dim', aria: { role: 'status' } }, 'Loading…'));
@@ -212,7 +224,7 @@ function reloadWhenIdle() {
 function decoded(value: string) { try { return decodeURIComponent(value); } catch { return ''; } }
 
 function showPair(error = '') {
-  leaveScreen(); stop?.(); stop = null; disposeTerminal(); current = null;
+  closeSheets(); leaveScreen(); stop?.(); stop = null; disposeTerminal(); current = null;
   const code = location.hash.startsWith(PAIRING_PREFIX) ? decoded(location.hash.slice(PAIRING_PREFIX.length)) : '';
   const agent = navigator.userAgent; const name = /iPhone/.test(agent) ? 'iPhone' : /iPad/.test(agent) ? 'iPad' : /Android/.test(agent) ? 'Android phone' : 'Phone';
   const codeInput = h('input', { id: 'code', value: code, autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true, aria: { describedby: 'pair-error' } });
@@ -253,7 +265,7 @@ function listen(sessionId: string | null) {
     if (value && !target.id) void collectKeys().catch(() => {});
     // What the phone may do (start, stop, + Channel) is asked at every connection: before 2026-12-06 only while unknown
     // (1.31.4), so it stayed the first computer's after a failover, or as it was before a setting changed while away.
-    if (value) void meOn(target).then((found) => { if (!found || JSON.stringify(found) === JSON.stringify(me)) return; me = found; if (!current) renderList(); else showChannel(current); }).catch(() => {});
+    if (value) void meOn(target).then((found) => { if (!found || JSON.stringify(found) === JSON.stringify(me)) return; me = found; tabAgain(); if (!current) renderList(); else showChannel(current); }).catch(() => {});
   }, () => showPair('This phone was removed on the computer. Pair it again to continue.'));
 }
 
@@ -483,9 +495,10 @@ window.addEventListener('popstate', () => { if (inner) { inner = false; showList
 function showList() {
   preloadChannels();
   if (inner) { inner = false; if (history.state?.trace === 'inner') history.back(); }
-  leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
+  // A sheet belongs to the view it was opened on: left open (Android's Back), it covered the list and kept the page under it inert.
+  closeSheets(); leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
   if (reloadWhenIdle()) return;
-  void whoAmI().then((value) => { me = value; renderList(); }).catch(() => {});
+  void whoAmI().then((value) => { me = value; renderList(); tabAgain(); }).catch(() => {});
   const list = h('ul', { id: 'channel-list', className: 'channels' });
   const remove = h('button', { className: 'quiet', onclick: async () => { if (!confirm('Remove this device from all your computers? You will need a new pairing code to use it again.')) return; await unpair().catch(() => {}); showPair(); } }, 'Remove this device');
   app.replaceChildren(header(undefined, undefined, screenButton()), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, emptyList(), alertsPanel(), addMenu()), h('footer', {}, remove));
@@ -519,7 +532,7 @@ function leaveScreen() { viewer?.disconnect(); viewer = null; }
  * viewer. (These paths are not /api/screen, which a Windows computer that shares its screen passes to that service.)
  */
 async function showScreen() {
-  enterInner(); closeChat(); closeScreen();
+  enterInner(); closeSheets(); closeChat(); closeScreen();
   leaveChannel(); disposeTerminal(); current = null; run = null; leaveScreen();
   const status = h('p', { className: 'dim', aria: { live: 'polite' } }, 'Connecting…');
   const user = h('input', { autocomplete: 'username', autocapitalize: 'none', placeholder: 'Mac user name', aria: { label: 'User name' } });
@@ -703,13 +716,13 @@ function requestSize(wait = 200) {
     const key = `${current}:${run}:${cols}x${rows}`;
     if (key === sentSize && !again) return; sentSize = key; askedBefore = asked; asked = { cols, rows };
     const channel = current; const asking = run;
-    // With force: the phone asks only while the person holds it, and an unforced request waits for the computer to go unused.
-    // A watch-only phone may not take it by force (the computer refuses), so it waits.
+    // With force: the phone asks only while the person holds it. A watch-only phone may not take a channel by force (the
+    // computer refuses), so it asks without, which the computer only records: it always sees the computer's size.
     void sizeChannel(channel, asking, cols, rows, !watchesOnly(me)).then((held) => { if (current === channel && run === asking) { granted = held; fitText(); } }).catch(() => { sentSize = ''; });
   }, wait);
 }
 /** Gives the channel being left back to the desktop's size. */
-function leaveChannel() { stopDictation?.(); if (current) void releaseChannel(current).catch(() => {}); sentSize = ''; holding = false; asked = null; askedBefore = null; granted = false; }
+function leaveChannel() { dictation.current?.(); if (current) void releaseChannel(current).catch(() => {}); sentSize = ''; holding = false; asked = null; askedBefore = null; granted = false; }
 function resizeText(step: number) {
   textSize = Math.max(9, Math.min(20, textSize + step)); localStorage.setItem(SIZE_KEY, String(textSize));
   if (terminal) { terminal.options.fontSize = textSize; holding = true; fitText(); requestSize(); }
@@ -749,13 +762,14 @@ function showChannel(sessionId: string) {
   const wanted = channels.find((item) => item.sessionId === sessionId); const isChat = Boolean(wanted?.chat && wanted.engine !== 'shell');
   if (isChat ? !chatModule : !xtermModule) {
     // The channel shown before is left now, as below: once `current` names this one, the second pass would not leave it.
-    enterInner(); leaveScreen(); if (current !== sessionId) leaveChannel(); disposeTerminal(); closeChat(); shownChat = null; current = sessionId;
+    enterInner(); leaveScreen(); if (current !== sessionId) { leaveChannel(); closeSheets(); } disposeTerminal(); closeChat(); closeScreen(); shownChat = null; current = sessionId;
     app.replaceChildren(h('p', { className: 'dim', aria: { role: 'status' } }, 'Opening…'));
     void (isChat ? loadChat() : loadXterm()).then(() => { if (current === sessionId) showChannel(sessionId); }, () => { if (current === sessionId) app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, 'This channel could not be opened. Check the connection, then try again.')); });
     return;
   }
-  enterInner(); leaveScreen();
-  if (current !== sessionId) leaveChannel();
+  enterInner(); leaveScreen(); closeScreen();
+  // Another channel: the sheets of the one left go with it. The same one drawn again (its state changed) keeps its open sheet.
+  if (current !== sessionId) { leaveChannel(); closeSheets(); }
   current = sessionId; run = null; holding = true; granted = false; freshScreen = true; disposeTerminal();
   const channel = channels.find((item) => item.sessionId === sessionId);
   // Set again below if this one is a chat, so a terminal shown after a chat is not taken for that chat.
@@ -770,7 +784,7 @@ function showChannel(sessionId: string) {
     frame(header(showList, h('h1', { className: 'title', id: 'channel-title' }), switcherButton(), controlsBox(channel)), offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
     unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
       ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
-      follow: (id) => follow(id, (event) => { if (event.type === 'chat') chatModule?.receiveChat(event.data); else if (event.type === 'chat-replay') chatModule?.receiveReplay(event.data); }, () => {}, () => {}) });
+      follow: (id) => follow(id, (event) => { if (event.type === 'chat') chatModule?.receiveChat(event.data); else if (event.type === 'chat-replay') chatModule?.receiveReplay(event.data); }, () => {}, () => {}, false) });
     renderChannel(); listen(sessionId);
     return;
   }
@@ -1058,18 +1072,19 @@ async function type(data: string, attention?: string, answered?: () => void) {
   finally { clearTimeout(slow); const line = document.getElementById('sending'); if (!--sending && line) line.hidden = true; }
 }
 /** Stops the dictation that is listening, if any (leaving the channel stops it). */
-let stopDictation: (() => void) | null = null;
+const dictation: { current: (() => void) | null } = { current: null };
 const MIC = '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>';
 /** Speak instead of typing: the words fill the message box (after what is there), and Send still sends them. */
 function micButton(field: HTMLInputElement, sessionId: string) {
   const button = h('button', { type: 'button', className: 'mic icon-only', title: 'Speak a message', aria: { label: 'Speak a message', pressed: 'false' } }); button.innerHTML = iconSvg(MIC);
   const listening = (on: boolean) => { button.classList.toggle('listening', on); button.setAttribute('aria-pressed', String(on)); field.placeholder = on ? 'Listening… tap the microphone to stop' : 'Type here, then Send'; };
   button.onclick = () => {
-    if (stopDictation) { stopDictation(); return; }
+    if (dictation.current) { dictation.current(); return; }
     const problem = document.getElementById('send-error'); if (problem) problem.textContent = '';
     const before = field.value; listening(true);
-    stopDictation = startDictation((spoken) => { if (current !== sessionId) return; field.value = withSpoken(before, spoken); drafts.set(sessionId, field.value); },
-      (error) => { stopDictation = null; listening(false); const line = document.getElementById('send-error'); if (error && line && current === sessionId) line.textContent = error; });
+    // A start that failed at once is not kept (listenInto): its stop does nothing, and every later tap only "stopped" it.
+    listenInto(dictation, (spoken) => { if (current !== sessionId) return; field.value = withSpoken(before, spoken); drafts.set(sessionId, field.value); },
+      (error) => { listening(false); const line = document.getElementById('send-error'); if (error && line && current === sessionId) line.textContent = error; });
   };
   return button;
 }
@@ -1080,7 +1095,7 @@ function onEvent(event: StreamEvent) {
   // A chat's events come only while its view (and so the chat module) is shown.
   if (event.type === 'chat') { chatModule?.receiveChat(event.data); return; }
   if (event.type === 'chat-replay') { chatModule?.receiveReplay(event.data); return; }
-  if (event.type === 'me') { me = event.data; renderList(); if (current) showChannel(current); return; }
+  if (event.type === 'me') { me = event.data; renderList(); tabAgain(); if (current) showChannel(current); return; }
   if (event.type === 'version') { computerVersion(event.data); return; }
   if (event.type === 'channels') {
     channels = event.data; pruneAnswered(answered, channels); renderList(); renderChannel();

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { answersOf, isSideChat, STOP_SAID, STOPPED, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type StopBy, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
 import type { ChatCommand } from '../../shared/chat-commands';
+import { undoNoteSent } from './undo-store';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
  * Round Table can merge two agents' threads in time. Tool results are kept by tool call and shown on its card. */
@@ -109,6 +110,8 @@ export function flushChatDeltas(sessionId?: string) {
  * `agent`: its name in those lines (it said Claude for every agent before 1.43.0).
  */
 export function chatStarted(sessionId: string, runId: string, resumed: boolean, agent = 'The agent') {
+  // A new conversation has no last reply: an Undo or Redo its agent was never told of is not said to it (/clear, a fresh restart).
+  if (!resumed) undoNoteSent(sessionId);
   update(sessionId, (current) => resumed && current.items.length
     ? { ...current, runId, busy: false, suggestion: null, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text: `Restarted. ${agent} continues this conversation.`, error: false }] }
     : { ...EMPTY, runId, items: resumed ? [{ kind: 'notice', order: ++counter, id: nextId(), text: `Resumed a saved conversation. Earlier messages are in ${agent}’s history; new ones appear here.`, error: false }] : [] });

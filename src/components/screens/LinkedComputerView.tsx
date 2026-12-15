@@ -50,7 +50,7 @@ function LinkedChat({ computer, channel, engine }: { computer: LinkedComputer; c
     send={async (request: ChatRequest) => { await workbench({ action: 'linked-chat', id: computer.id, request }); }} />;
 }
 /** One channel on a linked computer: its live terminal at that CLI's size; start, stop, restart and interrupt; and its settings there. */
-function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: RemoteChannel }) {
+export function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: RemoteChannel }) {
   const container = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<ChannelControl | null>(null); const [error, setError] = useState(''); const [confirmClose, setConfirmClose] = useState(false); const [conversation, setConversation] = useState(false); const [settings, setSettings] = useState(false);
   useEffect(() => {
@@ -121,6 +121,9 @@ function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: 
     {error && <div className="session-error" role="alert"><span>{error}</span></div>}
     {channel.chat && channel.engine !== 'shell' && channel.engine !== 'custom'
       ? <LinkedChat computer={computer} channel={channel} engine={channel.engine} />
+      // A custom agent's chat (Hermes Agent's) has no terminal, and this tab does not draw it as a chat yet: where it
+      // is, in the place of an empty frame named "Agent terminal".
+      : channel.chat && channel.engine === 'custom' ? <div className="chat-view linked-chat"><div className="chat-thread"><div className="chat-empty" role="note"><MessagesSquare aria-hidden="true" /><strong>{channel.agent?.name ?? 'This agent'}’s chat is on {computer.name}</strong><p>This tab does not show a custom agent’s chat yet. Write to it on {computer.name}, or from a phone linked to it.</p></div></div></div>
       : <div className="terminal-frame linked-frame"><div ref={container} className="terminal-viewport linked-viewport" role="region" aria-label={`${ENGINE_NAME[channel.engine]} terminal on ${computer.name}`} />
         {conversation && <div className="transcript-overlay"><TranscriptView agent={ENGINE_NAME[channel.engine]} where={computer.name} load={() => workbench<ChannelTranscript>({ action: 'linked-transcript', id: computer.id, sessionId: channel.sessionId })} /></div>}</div>}
   </article>;

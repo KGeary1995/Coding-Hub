@@ -10,7 +10,6 @@ import { baseModel, modelCore } from './model-prices';
  * The id is the catalog's: a definition saved under another id is an ordinary custom agent.
  */
 export const HERMES_ID = 'hermes';
-export const HERMES_NAME = 'Hermes';
 /** A channel of Hermes Agent: a custom agent channel whose agent is the ready-made `hermes`. */
 export const isHermesConfig = (config: ChannelConfig | null | undefined): boolean => config?.engine === 'custom' && config.agentId === HERMES_ID;
 export const isHermesChat = (config: ChannelConfig | null | undefined): boolean => isHermesConfig(config) && config?.engine === 'custom' && config.chat === true;

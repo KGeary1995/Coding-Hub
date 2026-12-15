@@ -74,6 +74,18 @@ describe('WebGL terminals', () => {
   });
 });
 
+describe('a channel removed from the workspace', () => {
+  it('takes its failed check and its undo notice with it, so a bot’s chat made again under the same id starts clean', async () => {
+    const { receiveAutoCheck, useAutoCheckStore } = await import('../state/auto-check-store'); const { setUndoNotice, useUndoStore } = await import('../state/undo-store');
+    const check = (sessionId: string) => ({ folder: '/p', sessionId, state: 'failed', command: 'npm test', summary: 'npm test failed.' }) as Parameters<typeof receiveAutoCheck>[0];
+    for (const id of ['bot-chat', 'other']) { receiveAutoCheck(check(id)); setUndoNotice(id, { text: 'Files restored.', failed: false }); }
+    releaseRemovedTerminals(['other']);
+    expect(Object.keys(useAutoCheckStore.getState().bySession)).toEqual(['other']); expect(Object.keys(useUndoStore.getState().notices)).toEqual(['other']);
+    // That a check has run since Trace started (Getting started's step) is kept.
+    expect(useAutoCheckStore.getState().ran).toBe(true);
+  });
+});
+
 describe('the terminals’ font size', () => {
   afterEach(() => { releaseRemovedTerminals([]); useHubStore.setState({ preferences: DEFAULT_PREFERENCES, builtInScreen: null }); });
   it('is one smaller on the computer’s own screen and follows the window to a monitor and back', () => {

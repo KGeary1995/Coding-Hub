@@ -82,7 +82,7 @@ export function send(sessionId: string, runId: string, data: string, attention?:
   return delivery;
 }
 /** Asks the computer to draw a channel at this phone's size (it gives it back to the desktop when asked or when the phone leaves). */
-/** Resolves true when the channel is now drawn at the phone's size; false while the computer is in use (it wins). */
+/** Resolves true when the channel is now drawn at the phone's size; false when the computer only recorded it (asked without `force`). */
 export const sizeChannel = async (sessionId: string, runId: string, cols: number, rows: number, force = false) => {
   const response = await api('/api/size', { method: 'POST', body: JSON.stringify({ sessionId, runId, cols, rows, ...(force ? { force } : {}) }) });
   // Computers from before this change apply every request.
@@ -169,8 +169,8 @@ export const changeChannel = async (change: RemoteChannelChange) => await (await
 /** Adds a channel on this computer: a terminal channel, or Claude chat / Codex chat with `chat`. */
 export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}) }) }); };
 
-/** An open event stream: when it last heard from its computer, and how to replace it. */
-interface OpenStream { heard: number; restart: () => void }
+/** An open event stream: when it last heard from its computer, which one that is, and how to replace it. */
+interface OpenStream { heard: number; restart: () => void; target: Target }
 const streams = new Set<OpenStream>();
 /** The computer pings every 25 seconds: a stream silent for longer than this missed one. */
 export const STREAM_QUIET = 30000;
@@ -187,21 +187,28 @@ export function revive(quiet = STREAM_QUIET) { const now = Date.now(); for (cons
  * after a drop until `stop` is called, trying this app's computer first each time, and while on another computer it
  * checks every 30 seconds whether this app's computer is back. `onState` reports the connection and which computer,
  * and, when no computer could be connected to, why this app's own could not (`problem`).
+ *
+ * `leads`: the one stream that chooses the computer every request goes to (the list's, or the channel's own). Any other
+ * (one per further seat of a Round Table) passes false: it connects only where the leading one is, and is replaced when
+ * that moves. Before, each failed over by itself, and one seat's slow connection sent every request to another computer.
  */
-export function follow(sessionId: string | null, onEvent: (event: StreamEvent) => void, onState: (connected: boolean, via: Target, problem?: string) => void, onUnpaired: () => void) {
+export function follow(sessionId: string | null, onEvent: (event: StreamEvent) => void, onState: (connected: boolean, via: Target, problem?: string) => void, onUnpaired: () => void, leads = true) {
   let stopped = false; let controller: AbortController | null = null; let revived = false;
   const run = async () => {
     while (!stopped) {
       let problem: string | undefined;
-      for (const target of [home, ...siblings.list().map(direct)]) {
+      for (const target of leads ? [home, ...siblings.list().map(direct)] : [active]) {
         if (stopped) return;
         controller = new AbortController(); const connecting = setTimeout(() => controller?.abort(), 6000); let back: ReturnType<typeof setInterval> | null = null; let opened = false;
         let stream: OpenStream | null = null;
         try {
           const response = await api('/api/stream' + (sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''), { signal: controller.signal }, target);
-          clearTimeout(connecting); opened = true; active = target; onState(true, target);
-          const open = controller; stream = { heard: Date.now(), restart: () => { revived = true; open.abort(); } }; streams.add(stream);
-          if (target !== home) {
+          clearTimeout(connecting); opened = true;
+          // The phone moved to this computer: streams still open on the one it left start again here, at once.
+          if (leads) { active = target; for (const other of [...streams]) if (other.target.id !== target.id) other.restart(); }
+          onState(true, target);
+          const open = controller; stream = { heard: Date.now(), restart: () => { revived = true; open.abort(); }, target }; streams.add(stream);
+          if (leads && target !== home) {
             const current = controller;
             back = setInterval(() => { void api('/api/computers', { signal: AbortSignal.timeout(4000) }, home).then(() => current.abort()).catch(() => {}); }, 30000);
           }

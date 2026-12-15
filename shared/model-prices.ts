@@ -21,7 +21,11 @@ const claude = (model: string, input: number, output: number, cacheRead: number)
  * Gemini CLI on a subscription is not billed by the token: these are what the same use would cost through the API.
  */
 const gemini = (model: string, input: number, output: number, cacheRead: number): PriceRate => ({ model, input, output, cacheRead, cacheWrite: 0 });
-/** A price Google has announced to change on a date (YYYY-MM-DD): the one in effect when Trace starts. */
+/**
+ * A price Google has announced to change on a date (YYYY-MM-DD): the one in effect when Trace starts. catalog.json
+ * (scripts/make-catalog.cjs) holds the one in effect when it was built: a copy edited by hand on or after the date
+ * needs the new price typed in. Once the date has passed, write the new price here plainly.
+ */
 const from = (date: string, before: [number, number, number], after: [number, number, number]) => new Date().toISOString().slice(0, 10) >= date ? after : before;
 /** OpenAI: cached input at its own rate (at the input rate where none is listed); Codex reports no cache writes. */
 const openai = (model: string, input: number, cacheRead: number | null, output: number): PriceRate => ({ model, input, output, cacheRead: cacheRead ?? input, cacheWrite: 0 });
@@ -40,8 +44,8 @@ export const BUILT_IN_PRICES: readonly PriceRate[] = [
   openai('gpt-5.3-codex', 1.75, 0.175, 14), openai('gpt-5.2', 1.75, 0.175, 14), openai('gpt-5.2-pro', 21, null, 168), openai('gpt-5.1', 1.25, 0.125, 10),
   openai('gpt-5', 1.25, 0.125, 10), openai('gpt-5-mini', 0.25, 0.025, 2), openai('gpt-5-nano', 0.05, 0.005, 0.4), openai('gpt-5-pro', 15, null, 120),
   gemini('gemini-4-neon', 3, 15, 0.15), gemini('gemini-4-hydrogen', 1.5, 7.5, 0.075),
-  // Argon and Carbon double on 2026-12-01, the Flash models on 2027-01-01 (as the price page announces).
-  gemini('gemini-4-argon', ...from('2026-12-01', [2, 10, 0.1], [4, 20, 0.2])), gemini('gemini-4-carbon', ...from('2026-12-01', [2, 10, 0.1], [4, 20, 0.2])),
+  // Argon and Carbon doubled on 2026-12-01; the Flash models double on 2027-01-01 (as the price page announces).
+  gemini('gemini-4-argon', 4, 20, 0.2), gemini('gemini-4-carbon', 4, 20, 0.2),
   gemini('gemini-3.8-flash', ...from('2027-01-01', [0.75, 3.75, 0.075], [1.5, 7.5, 0.15])), gemini('gemini-3.6-flash', ...from('2027-01-01', [0.75, 3.75, 0.075], [1.5, 7.5, 0.15])),
   gemini('gemini-3.5-flash-lite', 0.3, 2.5, 0.03),
 ];

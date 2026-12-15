@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown, ImagePlus, MessagesSquare, Mic, Plus, Send, Square, Users, X } from 'lucide-react';
-import { startDictation, withSpoken } from '../../runtime/dictation';
+import { listenInto, withSpoken } from '../../runtime/dictation';
 import { wireMenu } from '../../runtime/menu-keys';
 import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat';
 import type { ChatReplay } from '../../../shared/remote';
@@ -87,7 +87,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const listen = () => {
     if (stopListening.current) { stopListening.current(); return; }
     const before = text; setError(''); setListening(true);
-    stopListening.current = startDictation((spoken) => setText(withSpoken(before, spoken)), (failure) => { stopListening.current = null; setListening(false); if (failure) setError(failure); });
+    listenInto(stopListening, (spoken) => setText(withSpoken(before, spoken)), (failure) => { setListening(false); if (failure) setError(failure); });
   };
   const views = useMemo(() => table ? seatViews(table, engine, { builderWorking: 'The builder', plannerWorking: 'The planner', plannerColour: 'claude' }, sessionId) : [], [table, engine, sessionId]);
   const sources: SeatThread[] = table ? views.map((seat) => ({ seat, thread: seat.lead ? chat : threads[hiddenIds.indexOf(seat.id)] ?? EMPTY })) : [{ seat: { id: sessionId, engine, lead: true, name: agent, working: agent, duties: [], driver: false, colour: engine }, thread: chat }];

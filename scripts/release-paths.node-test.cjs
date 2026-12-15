@@ -69,11 +69,26 @@ test('every Mac build makes the update zips; only a Developer ID build marks the
   const { validateConfiguration } = require('app-builder-lib/out/util/config/config'); const { DebugLogger } = require('builder-util');
   for (const config of [signed, adhoc]) await validateConfiguration(config, new DebugLogger(false));
 });
+test('packages imported directly are declared, and the electron-builder ones match its version', () => {
+  const { dependencies, devDependencies } = require('../package.json');
+  // src/main.tsx imports react-resizable's stylesheet and this file requires the two builder packages: undeclared, they
+  // resolve only while npm hoists them. A different version would be a second copy, checking against another schema.
+  assert.ok(dependencies['react-resizable'], 'react-resizable is declared');
+  for (const name of ['app-builder-lib', 'builder-util']) assert.equal(devDependencies[name], devDependencies['electron-builder'], name + ' is pinned to electron-builder\'s version');
+});
+test('the host build leaves out tests and the fixtures only tests use', () => {
+  const ts = require('typescript'); const root = path.resolve(__dirname, '..');
+  const { config } = ts.readConfigFile(path.join(root, 'tsconfig.electron.json'), ts.sys.readFile);
+  const files = ts.parseJsonConfigFileContent(config, ts.sys, root).fileNames.map((file) => path.relative(root, file).replace(/\\/g, '/'));
+  assert.ok(files.includes('electron/main.ts'));
+  // electron-builder packs all of dist-electron, so what is compiled here ships in every installer.
+  assert.deepEqual(files.filter((file) => /\.test\.|\.fixture\.|\/fixtures\//.test(file)), []);
+});
 test('publish refuses a commit the Windows release candidate has not passed on', () => {
   const { load } = require('js-yaml');
   const publish = load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/release.yml'), 'utf8')).jobs.publish;
   assert.equal(publish.permissions?.actions, 'read'); assert.equal(publish.permissions?.contents, 'read');
-  const gate = publish.steps.findIndex((step) => /gh run list --workflow windows-release\.yml --limit 50 --json headSha,conclusion --jq "\[\.\[\] \| select\(\.headSha == \\"\$GITHUB_SHA\\" and \.conclusion == \\"success\\"\)\]/.test(step.run ?? ''));
+  const gate = publish.steps.findIndex((step) => /gh run list --workflow windows-release\.yml --limit 300 --json headSha,conclusion --jq "\[\.\[\] \| select\(\.headSha == \\"\$GITHUB_SHA\\" and \.conclusion == \\"success\\"\)\]/.test(step.run ?? ''));
   const release = publish.steps.findIndex((step) => /gh release create/.test(step.run ?? ''));
   assert.ok(gate >= 0 && gate < release, 'the candidate check runs before anything is published');
   assert.match(publish.steps[gate].run, /exit 1/); assert.equal(publish.steps[gate].env.GH_TOKEN, '${{ github.token }}');

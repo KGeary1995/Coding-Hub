@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { z } from 'zod';
 import type { IPty, IPtyForkOptions } from 'node-pty';
 import type { AccountEvent, AccountLogin, AccountResponse } from '../../../shared/accounts';
+import type { CLIEngine } from '../../../shared/types';
 import { LOGIN_ARGUMENTS, INSTALL_GUIDES, inspectAccount } from './account-connections';
 import { freshHostEnvironment, type Executable } from './discovery';
 import type { ClaudeProfiles } from './claude-profiles';
@@ -19,7 +20,7 @@ export class AccountLoginManager {
   private closing = false;
   get activeProfileId() { return this.run?.login.profileId ?? this.pending?.profileId; }
   get active() { return Boolean(this.run || this.pending); }
-  constructor(private emit: (owner: number, event: AccountEvent) => void, private dependencies: { onEventError?: () => void; /** The built-in engines used on this computer (Settings → Agents). */ engines?: () => EngineUse; /** The program of the Hermes Agent custom agent as the person confirmed it, or null when it is not added and turned on here (as plan limits run it). */ hermes?: (env: Record<string, string>) => Promise<Executable | null>; profiles?: ClaudeProfiles; profileInUse?: (id: string) => boolean; stopDependencies?: StopDependencies; inspect?: typeof inspectAccount; spawn?: (file: string, args: string[], options: IPtyForkOptions) => IPty; openGuide: (url: string) => Promise<void> }) {}
+  constructor(private emit: (owner: number, event: AccountEvent) => void, private dependencies: { onEventError?: () => void; /** The built-in engines used on this computer (Settings → Agents). */ engines?: () => EngineUse; /** Throws while this engine's CLI is being updated (AgentUpdates.refuse): a sign-in would run the program being replaced. */ refuseUpdating?: (engine: CLIEngine) => void; /** The program of the Hermes Agent custom agent as the person confirmed it, or null when it is not added and turned on here (as plan limits run it). */ hermes?: (env: Record<string, string>) => Promise<Executable | null>; profiles?: ClaudeProfiles; profileInUse?: (id: string) => boolean; stopDependencies?: StopDependencies; inspect?: typeof inspectAccount; spawn?: (file: string, args: string[], options: IPtyForkOptions) => IPty; openGuide: (url: string) => Promise<void> }) {}
   /** Hermes' confirmed program, or null (not added, turned off, or its program cannot be found). */
   private async hermesProgram(env?: Record<string, string>): Promise<Executable | null> { try { return await this.dependencies.hermes?.(env ?? await freshHostEnvironment()) ?? null; } catch { return null; } }
   private send(owner: number, event: AccountEvent) { try { this.emit(owner, event); } catch { try { this.dependencies.onEventError?.(); } catch { /* Keep login cleanup reliable. */ } } }
@@ -64,6 +65,8 @@ export class AccountLoginManager {
     if (request.profileId && this.dependencies.profileInUse?.(request.profileId)) throw new HubError('PROFILE_BUSY', 'Stop the channels using this Claude profile before reconnecting it. Other profiles can keep running.');
     if (this.closing) throw new HubError('HOST_CLOSING', 'The application is shutting down.');
     if (this.active) throw new HubError('LOGIN_BUSY', 'Finish or cancel the current login before connecting another account.');
+    // Only the engines Trace updates: GitHub's and Hermes' programs are never replaced by it.
+    const updated = BUILT_IN_ENGINES.find((engine) => engine === request.provider); if (updated) this.dependencies.refuseUpdating?.(updated);
     const reservation = { owner, cancelled: false, profileId: request.profileId }; this.pending = reservation;
     try {
       const env = await profileEnvironment(request.profileId);

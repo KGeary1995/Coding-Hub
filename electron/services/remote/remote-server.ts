@@ -10,7 +10,8 @@ import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
 import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
-import { chatRequestSchema, modelValue } from '../../../shared/schemas';
+import { chatRequestSchema, modelValue, permissionLevelSchema } from '../../../shared/schemas';
+import { MAX_SEATS } from '../../../shared/table-seats';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
 import { exitNotice, isPersonInput } from '../../../shared/terminal-input';
 import { sessionTopic } from '../../../shared/channel-name';
@@ -208,8 +209,12 @@ const releaseSchema = z.object({ sessionId: z.string().min(1).max(100) }).strict
 const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), like: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(), agent: z.string().regex(AGENT_ID).optional() }).strict().refine((value) => !(value.chat && value.engine === 'shell'), 'A terminal can’t be a chat.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.');
 /** A chat message may carry 10 images of up to 14 MB of base64 each (chatRequestSchema). */
 const CHAT_BODY = 10 * 14 * 1024 * 1024 + 256 * 1024;
-/** Chat requests one device may have in progress at once (each up to CHAT_BODY), and streams it may hold open (its oldest goes). */
-const CHAT_AT_ONCE = 2; const STREAMS_PER_DEVICE = 4;
+/**
+ * Chat requests one device may have in progress at once (each up to CHAT_BODY), and streams it may hold open (its oldest
+ * goes). A phone showing a Round Table follows every seat on a stream of its own, so the largest table must fit, with
+ * room for two connections it left behind: at four, a table of five seats ended and reopened a stream every 2 seconds.
+ */
+const CHAT_AT_ONCE = 2; export const STREAMS_PER_DEVICE = MAX_SEATS + 2;
 /**
  * Requests that steer a run (Stop, an approval or answer, its permissions), read with CONTROL_BODY: they never wait on
  * sends in progress. A linked computer is one device for its window and every phone it relays, so two image sends in
@@ -232,8 +237,8 @@ const taskStatusSchema = z.object({ id: z.uuid(), status: z.enum(['todo', 'worki
 const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
 /** The same limits as the desktop's Memory (memory-write); a project must be one of this computer's channels'. */
 const handoffSchema = z.object({ project: z.string().min(1).max(80), title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000) }).strict();
-/** The limits the window's own fields have (a name of 100 characters, a model ID of 160 in its characters). */
-export const channelChangeSchema = z.object({ sessionId: z.string().min(1).max(100), title: z.string().trim().min(1).max(100).optional(), permissions: z.enum(['ask', 'edits', 'full']).optional(),
+/** The limits the window's own fields have (a name of 100 characters, a model ID of 160 in its characters, its four levels: Auto is Ask for any agent but Claude, levelFor). */
+export const channelChangeSchema = z.object({ sessionId: z.string().min(1).max(100), title: z.string().trim().min(1).max(100).optional(), permissions: permissionLevelSchema.optional(),
   model: z.string().max(160).refine((value) => modelValue(value) !== null).optional(), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable().optional() }).strict();
 /**
  * A phone's change to this computer's everyday settings: only the ten fields of shared/phone-settings.ts, in the ranges
@@ -256,6 +261,10 @@ const REPLAY_CHANNELS = 32;
 const PAIRING_MINUTES = 5; const PAIRING_ATTEMPTS = 10; const STREAM_BUFFER = 2 * 1024 * 1024;
 /** A phone this far behind on one channel's output is sent no more of it, only a fresh screen once it catches up (herdr's repaint). */
 const STREAM_BEHIND = 256 * 1024;
+/** How long a stream that caught up waits for its screen before what was held for it goes on without one (the run ended meanwhile). */
+const REPAINT_WAIT_MS = 5000;
+/** A Mac's own Screen Sharing gave no connection: a browser is told nothing about a refused WebSocket, so the phone asks for this. */
+const MAC_SCREEN_OFF = 'This Mac’s Screen Sharing did not answer. On the Mac, turn it on in System Settings → General → Sharing → Screen Sharing.';
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -264,8 +273,9 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
  * adds HTTPS and admits only devices on the person's tailnet. On top of that every request needs a device key, given
  * once to a phone that presents a short-lived pairing code shown on this computer. Only key hashes are stored, and a
  * key can be revoked at any time. Another computer links only with a code made for computers here, never by its
- * Tailscale login alone (owner's decision, 2026-12-06). A phone can read channel output, type into running CLIs and use chat channels; it
- * starts, stops, restarts or adds channels only once the person allows that for it (`canRun`, off by default). Another
+ * Tailscale login alone (owner's decision, 2026-12-06). A phone can read channel output; it types into running CLIs,
+ * uses chat channels, changes settings and starts, stops, restarts or adds channels only once the person allows that
+ * for it (`canRun`, off by default: watch-only until then, 2026-12-13). Another
  * of the person's computers, linked with a code made for computers, can always do those; phones see linked computers'
  * channels through this one (RemoteRelay).
  */
@@ -340,7 +350,7 @@ export class RemoteServer {
    * kept to put back when the phone leaves the channel or disconnects, or the person types at the desktop.
    */
   private phoneSizes = new Map<string, { device: string; runId: string; desktop: { cols: number; rows: number }; cols: number; rows: number; forced: boolean; at: number }>();
-  /** Phone sizes asked for while the person was using this computer, applied once it goes idle. `at`: when asked. */
+  /** Sizes asked for by viewers that only watch a channel, drawn once that viewer types into it (`used`), never on a timer. `at`: when asked. */
   private wants = new Map<string, { device: string; runId: string; cols: number; rows: number; at: number }>();
   /**
    * Which of this computer's phones last asked for its size on a linked computer's channel. The linked computer sees all
@@ -506,14 +516,14 @@ export class RemoteServer {
       return;
     }
     const server = net.connect(target!.port, target!.host);
-    const failed = () => { this.screens.delete(socket); this.screenOwners.delete(socket); if (!socket.writableEnded) refuse(502, 'Bad Gateway'); server.destroy(); socket.destroy(); };
-    server.once('error', failed); server.once('connect', () => { server.off('error', failed); if (!this.screenOwners.has(socket)) { server.destroy(); return; } pipe(server, Buffer.alloc(0)); });
+    const failed = () => { this.screenProblems.set(ticket.device, MAC_SCREEN_OFF); this.screens.delete(socket); this.screenOwners.delete(socket); if (!socket.writableEnded) refuse(502, 'Bad Gateway'); server.destroy(); socket.destroy(); };
+    server.once('error', failed); server.once('connect', () => { server.off('error', failed); this.screenProblems.delete(ticket.device); if (!this.screenOwners.has(socket)) { server.destroy(); return; } pipe(server, Buffer.alloc(0)); });
   }
   get address() { return this.server ? (this.server.address() as AddressInfo).port : null; }
 
   /** Starts pairing: a code good for five minutes and ten tries, shown on this computer as a QR link. */
   /**
-   * The code decides what pairs: a phone (watch and type) or another computer (also start and stop channels). What the
+   * The code decides what pairs: a phone (watch only until `canRun` is turned on for it) or another computer (types, starts and stops channels). What the
    * other side asks for does not, so a phone's code can never link a computer.
    */
   pair(kind: RemoteDeviceKind = 'phone') {
@@ -720,8 +730,8 @@ export class RemoteServer {
     this.wants.delete(sessionId); this.apply(device, sessionId, want.runId, want.cols, want.rows, true);
   }
   /** Puts back the desktop's size, if this device is the one holding the channel at its size. */
-  private release(sessionId: string, device: string, keepWant = false) {
-    if (!keepWant && this.wants.get(sessionId)?.device === device) this.wants.delete(sessionId);
+  private release(sessionId: string, device: string) {
+    if (this.wants.get(sessionId)?.device === device) this.wants.delete(sessionId);
     const hold = this.phoneSizes.get(sessionId); if (!hold || hold.device !== device) return;
     this.phoneSizes.delete(sessionId);
     const run = this.host.running().find((item) => item.sessionId === sessionId && item.runId === hold.runId);
@@ -803,9 +813,18 @@ export class RemoteServer {
   /** A stream that was behind caught up: its channel's screen as it is now. */
   private repaint(stream: Stream) {
     stream.behind = false; const sessionId = stream.sessionId; if (!sessionId || !this.streams.has(stream)) return;
-    const send = (screen: { runId: string; cols: number; rows: number; data: string }) => this.write(stream, `event: replay\ndata: ${eventJSON({ sessionId, ...screen })}\n\n`);
+    // Held while the screen is taken, as at the opening: the mirror calls back later, and output that came meanwhile is
+    // not in that screen. Sent ahead of it, the phone drew it and then reset to a screen without it.
+    const held: string[] = stream.held = [];
+    const release = (screen?: { runId: string; cols: number; rows: number; data: string }) => {
+      if (stream.held !== held) return; clearTimeout(timer); stream.held = undefined; if (!this.streams.has(stream)) return;
+      if (screen) this.write(stream, `event: replay\ndata: ${eventJSON({ sessionId, ...screen })}\n\n`);
+      for (const text of held) this.write(stream, text);
+    };
+    // A screen dropped before it called back (its run ended) must not leave the stream silent.
+    const timer = setTimeout(release, REPAINT_WAIT_MS);
     const mirror = this.replay.get(sessionId);
-    if (mirror) mirror.snapshot((screen) => send({ runId: mirror.runId, ...screen })); else if (this.relay && !this.local(sessionId)) this.relay.snapshot(sessionId, send);
+    if (mirror) mirror.snapshot((screen) => release({ runId: mirror.runId, ...screen })); else if (!(this.relay && !this.local(sessionId) && this.relay.snapshot(sessionId, release))) release();
   }
   /** Part of a stream's opening replay (channel list, chat threads, screens): sent whole, and allowed for until it drains. */
   private opening(stream: Stream, text: string) {
@@ -1159,9 +1178,9 @@ export class RemoteServer {
         } else {
           const parsed = sizeSchema.safeParse(body); if (!parsed.success) return this.send(response, 400, { error: 'Invalid size.' });
           const { sessionId, runId, cols, rows, force } = parsed.data;
-          // Taking the channel to its size by force is using it: not for a watch-only phone, which waits for the computer to go unused.
+          // Taking the channel to its size by force is using it: not for a watch-only phone, which always sees the computer's size.
           if (force && kind === 'phone' && !this.me(this.current(device.id) ?? device).canRun) return this.send(response, 403, { error: WATCH_ONLY });
-          // `held`: whether the channel is now drawn at the phone's size (false while the desktop is in use).
+          // `held`: whether the channel is now drawn at the viewer's size (false for one that only watches).
           if (this.local(sessionId)) return this.send(response, 200, { ok: true, held: this.phoneSize(device.id, sessionId, runId, cols, rows, force) });
           else if (kind === 'phone' && this.relay) { const answer = await this.relay.size(sessionId, runId, { cols, rows }, force); this.relaySizes.set(sessionId, { device: device.id, at: Date.now() }); return this.send(response, 200, typeof answer?.held === 'boolean' ? { ok: true, held: answer.held } : { ok: true }); }
           else return this.send(response, 400, { error: 'Unknown channel.' });
@@ -1222,8 +1241,8 @@ export class RemoteServer {
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The settings could not be changed.' }); }
       return this.send(response, 200, (await this.host.channelSettings(parsed.data.sessionId)) ?? { ok: true });
     }
-    // This computer's everyday settings, for its phones (shared/phone-settings.ts): alerts and budgets for any paired
-    // phone, what agents may do for one that may start and stop agents. A linked computer has its own Settings and its
+    // This computer's everyday settings, for its phones (shared/phone-settings.ts): any paired phone reads them,
+    // and only one that may start and stop agents changes them. A linked computer has its own Settings and its
     // own preferences file, and sync between computers already carries settings between them: it is refused here, so
     // linking a computer gives it no new way to change this one.
     if (url.pathname === '/api/settings' && (request.method === 'GET' || request.method === 'POST')) {

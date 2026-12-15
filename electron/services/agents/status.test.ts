@@ -40,6 +40,20 @@ describe('custom agent status', () => {
     // A progress bar (OSC 9;4) is not a notification.
     made.input('more\r'); made.push('\x1b]9;4;1;50\x07'); expect(changes).toHaveLength(3);
   });
+  it('a question only a notification announced stays Needs you until the person types, though the screen never shows it', async () => {
+    const { changes, made } = reader({ osc: true, waiting: ['approve', 'Proceed\\?'] });
+    made.push('\x1b]9;Please approve the edit\x07Allow edit? [y/n] '); await sleep(120);
+    expect(changes).toEqual([{ kind: 'waiting', message: 'Please approve the edit' }]);
+    // More output with the question still open changes nothing; a single key (no Enter) answers it.
+    made.push('.'); await sleep(120); expect(changes).toHaveLength(1);
+    // What the terminal sends by itself (focus, a mouse report, a cursor position reply) and keys that only move the choice answer nothing.
+    for (const sent of ['\x1b[I', '\x1b[O', '\x1b[<0;10;5M', '\x1b[12;40R', '\x1b[B', '\x1bOA', '\t', '\x1b[Z']) { made.input(sent); made.push('.'); await sleep(60); }
+    expect(changes).toHaveLength(1);
+    made.input('y'); made.push('y\r\nEditing…\r\n'); await sleep(120); expect(changes.at(-1)).toEqual({ kind: 'resolved' });
+    // A question on the screen still goes away by itself, as before.
+    made.push('Proceed? '); await sleep(120); expect(changes.at(-1)).toEqual({ kind: 'waiting', message: 'Proceed?' });
+    made.push('\x1b[2J\x1b[HDone\r\n'); await sleep(120); expect(changes.at(-1)).toEqual({ kind: 'resolved' }); expect(changes).toHaveLength(4);
+  });
   it('OSC 7501 program status: done ends a turn, blocked is Needs you until another state, the start screen’s idle is nothing', async () => {
     const { changes, made } = reader({ osc: true });
     const status = (body: string) => made.push(`\x1b]7501;${body}\x1b\\`);

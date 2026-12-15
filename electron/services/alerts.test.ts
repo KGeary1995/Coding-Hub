@@ -9,7 +9,10 @@ describe('usage warnings', () => {
   it('counts every computer towards the daily budget, as the Today chip does', () => {
     const warned = new Set<string>(); const preferences = { dailyTokens: 500_000, dailyCost: 10, limitWarning: 80 };
     const here = { ...today(300_000, 4), others: [{ machine: 'Mac', tokens: 300_000, cost: 7, updatedAt: '2026-11-02T10:00:00.000Z' }] };
-    expect(usageAlerts(here, [], preferences, warned).map((alert) => alert.title)).toEqual(["Today's token budget is used up", "Today's cost budget is used up"]);
+    const alerts = usageAlerts(here, [], preferences, warned); expect(alerts.map((alert) => alert.title)).toEqual(["Today's token budget is used up", "Today's cost budget is used up"]);
+    // The total is every computer's, so the text must not say it was all used here.
+    expect(alerts.map((alert) => alert.body)).toEqual(['600k tokens of 500k tokens today on all your computers.', '$11.00 of $10.00 today on all your computers.']);
+    expect(usageAlerts(today(600_000), [], preferences, new Set())[0].body).toBe('600k tokens of 500k tokens today on this computer.');
   });
   it('warn once at the warning share of a daily budget and again when it is used up', () => {
     const warned = new Set<string>(); const preferences = { dailyTokens: 1000000, dailyCost: 10 };

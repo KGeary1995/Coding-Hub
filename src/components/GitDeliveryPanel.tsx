@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CircleAlert, CircleCheck, GitPullRequestArrow, LoaderCircle, RefreshCw } from 'lucide-react';
 import type { DeliveryResult, DeliveryStatus } from '../../shared/productivity';
 import { workbench } from '../runtime/workbench';
@@ -25,15 +25,18 @@ export interface Delivery { state: DeliveryStatus | null; notRepository: boolean
 export function useDelivery(directory: string, revision: number, onChanged: () => void): Delivery {
   const [state, setState] = useState<DeliveryStatus | null>(null); const [notRepository, setNotRepository] = useState(false);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [result, setResult] = useState<DeliveryResult | null>(null);
+  /** The folder the page shows now. An answer, error or result for a folder left meanwhile is dropped: actions use the folder last read, so an older answer would send them to the repository before. */
+  const shown = useRef(directory); shown.current = directory;
   async function refresh() {
     if (!window.codingHub) throw new Error('This feature requires the desktop app.');
     const answer = await window.codingHub.workbench({ action: 'flow-git-inspect', directory });
+    if (shown.current !== directory) return;
     // NOT_A_REPOSITORY only hides the column; any other failure is shown, or it would have nowhere to show.
     if (!answer.ok) { if (answer.error.code !== 'NOT_A_REPOSITORY') { setNotRepository(false); throw new Error(answer.error.message); } setNotRepository(true); setState(null); return; }
     setNotRepository(false); setState(answer.value as DeliveryStatus);
   }
   /** Checks again, and clears an error a check before left. */
-  const reload = () => { setError(''); void refresh().catch((e) => setError((e as Error).message)); };
+  const reload = () => { setError(''); void refresh().catch((e) => { if (shown.current === directory) setError((e as Error).message); }); };
   // Another folder: nothing of the last one stays. No folder (Files, or Changes with nothing open): nothing is read.
   useEffect(() => { setState(null); setResult(null); setNotRepository(false); }, [directory]);
   useEffect(() => { if (directory) reload(); }, [directory, revision]);
@@ -46,8 +49,8 @@ export function useDelivery(directory: string, revision: number, onChanged: () =
         : request.action === 'commit' ? { action: 'flow-git-commit', ...ref, message: request.message } : request.action === 'push' ? { action: 'flow-git-push', ...ref, remote: request.remote }
           : { action: 'flow-git-pr', ...ref, title: request.title, body: request.body, base: request.base, draft: request.draft });
       if (request.action === 'pr' && value?.url && request.task) { try { await workbench({ action: 'task-pr', id: request.task, url: value.url }); await loadTasks(); } catch { /* The pull request stands; only the task link is missing. */ } }
-      setResult(value); await refresh(); onChanged(); return true;
-    } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
+      if (shown.current === directory) setResult(value); await refresh(); onChanged(); return true;
+    } catch (e) { if (shown.current === directory) setError((e as Error).message); return false; } finally { setBusy(false); }
   }
   return { state, notRepository, busy, error, result, reload, run, fail: setError };
 }

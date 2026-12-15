@@ -15,8 +15,6 @@
 .settings-facts code { font: var(--tr-t-meta); color: var(--tr-fg-muted); }
 .settings-keys dt { display: flex; align-items: center; }
 .settings-keys dd { align-self: center; }
-.settings-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
-.settings-fields > .ui-check { min-height: 32px; }
 
 /* Crash diagnostics: a disclosure inside the Running application card. */
 .settings-details > :not(summary) { margin: 0 0 12px; }
@@ -236,10 +234,10 @@
    rules' two columns left its editor's heading no width at all (hidden, which the Linux CI's smaller window found). */
 .tr-settings-content { container: settings-content / inline-size; }
 @container settings-content (max-width: 900px) {
-  .tr-embed :is(.rules-columns, .memory-columns, .hub-inspector) { grid-template-columns: minmax(0, 1fr); }
+  .tr-embed :is(.rules-columns, .memory-columns) { grid-template-columns: minmax(0, 1fr); }
 }
 @container settings-content (max-width: 640px) {
-  .tr-embed :is(.memory-items-grid, .form-columns) { grid-template-columns: minmax(0, 1fr); }
+  .tr-embed .memory-items-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Accounts in the reading column: a CLI's buttons go under its words, so its name is not cut short. */

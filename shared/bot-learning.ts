@@ -1,5 +1,5 @@
 import type { BotSkill } from './bots';
-import type { MemoryNote } from './hub';
+import { localDay, type MemoryNote } from './hub';
 import { taskSignal } from './task-signal';
 
 /**
@@ -57,8 +57,10 @@ export function parseLessons(reply: string | null | undefined): string[] {
   return kept.slice(0, MAX_LESSONS);
 }
 
-/** A lesson note's title: `Lesson: <routine> <date>` (the date as the run's, YYYY-MM-DD). */
-export const lessonTitle = (routine: string, at: string) => `Lesson: ${routine.replace(/\s+/g, ' ').trim()} ${at.slice(0, 10)}`.slice(0, 200);
+/** A run's day on this computer, as the person reads it: the timestamp's own date is UTC's, so an evening run read as tomorrow. */
+const runDay = (at: string) => { const date = new Date(at); return Number.isNaN(date.getTime()) ? at.slice(0, 10) : localDay(date); };
+/** A lesson note's title: `Lesson: <routine> <date>` (the date as the run's on this computer, YYYY-MM-DD). */
+export const lessonTitle = (routine: string, at: string) => `Lesson: ${routine.replace(/\s+/g, ' ').trim()} ${runDay(at)}`.slice(0, 200);
 export const lessonContent = (lessons: string[], routine: string, runId: string) => `${lessons.map((lesson) => `- ${lesson}`).join('\n')}\n\nLearned from a run of the routine “${routine}” (run ${runId}).`;
 /** The note that retires a lesson (it supersedes it): memory notes are immutable, so an undo is a new note. */
 export const retiredLessonTitle = (title: string) => (RETIRED_LESSON_PREFIX + title).slice(0, 200);

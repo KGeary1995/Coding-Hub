@@ -15,6 +15,8 @@ import { measureLikeTheCLIs } from '../../shared/terminal-width';
 import { addPastedImage, clearPastedImages, markPastedImagesSent, quotePath } from '../state/pasted-images';
 import { clearTerminalTitle, setTerminalTitle } from '../state/channel-names';
 import { forgetChatsExcept } from '../state/chat-store';
+import { forgetAutoChecksExcept } from '../state/auto-check-store';
+import { forgetUndoExcept } from '../state/undo-store';
 import { osc52Text, unwrapCopied, type CopiedRow } from './copy-text';
 import { inputPieces } from '../../shared/input-pieces';
 import { forgetTerminalInput, noteTerminalInput } from '../state/terminal-mentions';
@@ -374,5 +376,5 @@ export function focusTerminal(id: string, frames = CHAT_WAIT_FRAMES, from = docu
 export function releaseRemovedTerminals(ids: string[]) {
   const retained = new Set(ids);
   for (const [id, entry] of terminals) if (!retained.has(id)) { clearTimeout(entry.sizeTimer); setWebGL(entry, false); entry.terminal.dispose(); terminals.delete(id); forgetActivity(id); clearPastedImages(id); clearTerminalTitle(id); forgetTerminalInput(id); }
-  forgetChatsExcept(retained);
+  forgetChatsExcept(retained); forgetAutoChecksExcept(retained); forgetUndoExcept(retained);
 }

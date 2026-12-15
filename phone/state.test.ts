@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelState, pruneAnswered, resetText, STATE_WORD, stateTone, taskFlag, waitingAnswer, watchesOnly } from './state';
+import { channelState, pruneAnswered, resetText, STATE_WORD, stateTone, tabOutdated, taskFlag, waitingAnswer, watchesOnly } from './state';
 import { approvalKeys } from '../shared/terminal-approval';
 import { sessionTopic } from '../shared/channel-name';
 import { PHONE_ACCESS_PLACE, OTHER_COMPUTERS_PLACE, SETTINGS_SECTIONS, settingsPlace, WATCH_ONLY } from '../shared/settings-index';
@@ -113,5 +113,13 @@ describe('a watch-only phone', () => {
   });
   it('is told where to allow it, in the settings place the computer names', () => {
     expect(WATCH_ONLY).toBe(`This phone can watch only. Allow it to start and stop agents in ${settingsPlace('devices')} on the computer.`);
+  });
+  it('has a tab opened before the computer said what it may do mounted again once it may, and only when that changed', () => {
+    // A bot's alert opened the app on Bots: mounted as watch-only while unknown, then the computer says it may run agents.
+    expect(tabOutdated(false, null)).toBe(false); expect(tabOutdated(false, { canRun: true })).toBe(true);
+    // The setting turned off on the computer while the tab shows.
+    expect(tabOutdated(true, { canRun: false })).toBe(true); expect(tabOutdated(true, {})).toBe(true);
+    // The same answer again (every connection asks) leaves the tab, and what is typed in it, alone.
+    expect(tabOutdated(true, { canRun: true })).toBe(false); expect(tabOutdated(false, { canRun: false })).toBe(false);
   });
 });

@@ -220,7 +220,8 @@ function AccountRow({ note }: { note: ToolNote }) {
 function ToolDetails({ row, perProject, busy, onToggle, onRemove, onGive, onClose }: { row: Row; perProject: boolean; busy: boolean; onToggle: (r: Row, e: Engine, on: boolean) => void; onRemove: (r: Row, e: Engine) => void; onGive: (r: Row, e: Engine) => void; onClose: () => void }) {
   const [removing, setRemoving] = useState<Engine | null>(null); const [preview, setPreview] = useState<{ text: string | null; error?: string } | null>(null);
   const first = ENGINES.map((e) => row.cells[e]).find(Boolean)!; const { one, icon: Icon } = kindInfo(row.kind);
-  useEffect(() => { setRemoving(null); setPreview(null); if (first.extension) { setPreview({ text: null }); void hubCall<string>({ action: 'extension-preview', id: first.id }).then((text) => setPreview({ text }), (e: Error) => setPreview({ text: '', error: e.message })); } }, [row.key, first.id]);
+  // The text of a row no longer shown is dropped: a large file read first could otherwise land under the row chosen after it.
+  useEffect(() => { let live = true; setRemoving(null); setPreview(null); if (first.extension) { setPreview({ text: null }); void hubCall<string>({ action: 'extension-preview', id: first.id }).then((text) => { if (live) setPreview({ text }); }, (e: Error) => { if (live) setPreview({ text: '', error: e.message }); }); } return () => { live = false; }; }, [row.key, first.id]);
   return <article id="tools-details" className="tools-details" aria-label={`About ${row.name}`}>
     <header><span className="tools-kind"><Icon aria-hidden="true" /></span><div><h3>{row.name}</h3><small>{one}</small></div><button type="button" className="quiet-button small" aria-label="Close details" onClick={onClose}><X aria-hidden="true" /></button></header>
     {first.server && <code className="tools-command">{command(first.server)}</code>}

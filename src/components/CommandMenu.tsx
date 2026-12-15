@@ -44,6 +44,8 @@ function Highlight({ label, text }: { label: string; text: string }) {
 /** `asked` counts each open, so asking again while it is open (Ctrl+Shift+F) switches it to that scope. */
 export const useCommandMenu = create<{ open: boolean; scope: CommandScope; asked: number }>(() => ({ open: false, scope: 'all', asked: 0 }));
 export const openCommandMenu = (scope: CommandScope = 'all') => useCommandMenu.setState((state) => ({ open: true, scope, asked: state.asked + 1 }));
+/** The channel that held the keyboard: the id of the tile around `focused`, or none (the top bar's button, a page). */
+export const openerChannel = (focused: { closest?: (selector: string) => { getAttribute: (name: string) => string | null } | null } | null): string | null => focused?.closest?.('.session-tile')?.getAttribute('data-session') ?? null;
 
 /** Ctrl ⇧ P: actions, live channels, project files and memory in one list (docs/design/trace, sheet 06). */
 export function CommandMenu() {
@@ -54,8 +56,11 @@ export function CommandMenu() {
   /** Trace plugins that are on, read as the menu opens: their actions are listed here (1.35.0). */
   const [plugins, setPlugins] = useState<PluginData['plugins']>([]);
   useEffect(() => { if (open) void workbench<PluginData>({ action: 'plugin-list' }).then((data) => setPlugins(data.plugins.filter((plugin) => plugin.enabled && !plugin.problem))).catch(() => setPlugins([])); }, [open]);
-  /** The channel whose terminal had the keyboard when the menu opened: a plugin's channel actions are about it. */
-  const opener = useRef<string | null>(null);
+  /**
+   * The channel whose terminal had the keyboard when the menu opened: a plugin's channel actions are about it. Read on
+   * every open, however it opened, so the top bar's button does not act on the channel of an earlier Ctrl+Shift+P.
+   */
+  const [opener, setOpener] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [chosenScope, setChosenScope] = useState<CommandScope>('all');
   const [selected, setSelected] = useState(0);
@@ -74,7 +79,7 @@ export function CommandMenu() {
     const handler = (event: KeyboardEvent) => {
       // Ctrl+Shift+P typed into another computer's screen is that computer's.
       if (event.target instanceof Element && event.target.closest('.linked-screen')) return;
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') { event.preventDefault(); opener.current = event.target instanceof Element ? event.target.closest('.session-tile')?.getAttribute('data-session') ?? null : null; useCommandMenu.setState((state) => ({ open: !state.open, scope: 'all' })); }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') { event.preventDefault(); useCommandMenu.setState((state) => ({ open: !state.open, scope: 'all' })); }
       if (event.key === 'Escape') setOpen(false);
     };
     window.addEventListener('keydown', handler);
@@ -83,7 +88,7 @@ export function CommandMenu() {
   useEffect(() => {
     if (!open) return;
     const previousFocus = document.activeElement as HTMLElement | null;
-    setInput(''); setChosenScope(useCommandMenu.getState().scope); setHits([]);
+    setInput(''); setChosenScope(useCommandMenu.getState().scope); setHits([]); setOpener(openerChannel(previousFocus));
     field.current?.focus();
     const trapFocus = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
@@ -140,8 +145,8 @@ export function CommandMenu() {
       // Each verification profile, run where its result shows (its confirmation still names the exact commands).
       ...checks.map((check) => ({ id: `check-${check.id}`, label: `Run verification: ${check.name}`, run: () => { useWorkspaceStore.setState({ runVerificationId: check.id }); setView('verification'); } })),
       // Each Trace plugin's actions: for the workspace always, for a channel when the menu was opened in one, for the repository on Changes.
-      ...plugins.flatMap((plugin) => plugin.actions.filter((action) => action.context === 'workspace' || (action.context === 'channel' && opener.current) || (action.context === 'repository' && useWorkspaceStore.getState().activeView === 'diff' && rootDirectory))
-        .map((action) => ({ id: `plugin-${plugin.id}-${action.id}`, label: `${plugin.name}: ${action.title}`, run: () => void workbench({ action: 'plugin-run', id: plugin.id, actionId: action.id, ...(action.context === 'channel' && opener.current ? { sessionId: opener.current } : {}), ...(action.context === 'repository' && rootDirectory ? { repository: rootDirectory } : {}) }).catch(() => {}) }))),
+      ...plugins.flatMap((plugin) => plugin.actions.filter((action) => action.context === 'workspace' || (action.context === 'channel' && opener) || (action.context === 'repository' && useWorkspaceStore.getState().activeView === 'diff' && rootDirectory))
+        .map((action) => ({ id: `plugin-${plugin.id}-${action.id}`, label: `${plugin.name}: ${action.title}`, run: () => void workbench({ action: 'plugin-run', id: plugin.id, actionId: action.id, ...(action.context === 'channel' && opener ? { sessionId: opener } : {}), ...(action.context === 'repository' && rootDirectory ? { repository: rootDirectory } : {}) }).catch(() => {}) }))),
       { id: 'detect', label: 'Refresh local CLI detection', run: () => void refreshEngines() },
       // Each linked computer's tab (1.31.5), as its tab in the top bar opens it.
       ...computers.filter((computer) => computer.linked).map((computer) => ({ id: `computer-${computer.id}`, label: `Open ${computer.name}${computer.connected ? '' : ' (not connected)'}`, run: () => useWorkspaceStore.setState({ computerId: computer.id, activeView: 'computer' }) })),
@@ -166,7 +171,7 @@ export function CommandMenu() {
     if (text.length >= 2 && (scope === 'all' || scope === 'files')) all.push({ id: 'search-page', group: 'files', label: `Search files and context for “${text.slice(0, 200)}”`, glyph: '/', meta: 'Search page', run: () => { useWorkspaceStore.setState({ searchQuery: text.slice(0, 200) }); setView('search'); } });
     // Actions and channels match on their label; search hits already matched their content.
     return all.filter((item) => (scope === 'all' || scope === item.group) && (item.group === 'files' || item.group === 'memory' || !text || matchRange(item.label, text)));
-  }, [sessions, computers, usage, hits, scope, text, rootDirectory, setView, arrange, checks, plugins, advanced]);
+  }, [sessions, computers, usage, hits, scope, text, rootDirectory, setView, arrange, checks, plugins, advanced, opener]);
   useEffect(() => { setSelected(0); }, [scope, text]);
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }); }, [selected]);
   const run = (item: Item | undefined) => { if (!item) return; setOpen(false); item.run(); };

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ACP_PROBE_MS, conversationsFrom, CustomAgents, describeDefinition, findProgram, jsonFrom, shimTarget, type AgentDialogs } from './agents';
+import { ACP_PROBE_MS, conversationsFrom, CustomAgents, describeDefinition, findProgram, jsonFrom, runCaptured, shimTarget, type AgentDialogs } from './agents';
 import { setBackupRoot } from '../hub/file-backups';
 import { agentDefinitionSchema, type AgentDefinition } from '../../../shared/agent-definition';
 import { READY_AGENTS, readyAgent } from '../../../shared/agent-catalog';
@@ -99,6 +99,21 @@ describe('finding a program without a shell', () => {
   });
 });
 
+describe('a probe that outstays its time limit', () => {
+  it('ends with everything it started, also while a process it started holds its output open', async () => {
+    const root = fixture(); const pidFile = path.join(root, 'pid.txt');
+    // As a pip-installed launcher does: it starts the real program, which inherits its output and never ends by itself.
+    const inner = path.join(root, 'inner.js'); fs.writeFileSync(inner, `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); console.log('started'); setInterval(() => {}, 1000);`);
+    const launcher = path.join(root, 'launcher.js'); fs.writeFileSync(launcher, `require('child_process').spawn(process.execPath, [${JSON.stringify(inner)}], { stdio: 'inherit' }); setInterval(() => {}, 1000);`);
+    const started = Date.now();
+    const result = await runCaptured(await findProgram(launcher, process.env as Record<string, string>), [], { env: process.env as Record<string, string>, timeout: 1500, limit: 64 * 1024 });
+    expect(result.timedOut).toBe(true); expect(result.output).toContain('started'); expect(Date.now() - started).toBeLessThan(10_000);
+    const pid = Number(fs.readFileSync(pidFile, 'utf8')); const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let tries = 0; tries < 50 && alive(); tries++) await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(alive()).toBe(false);
+  }, 20_000);
+});
+
 describe('drafts and confirmations', () => {
   it('reads the JSON in an answer, fenced or not', () => {
     expect(jsonFrom('Sure:\n```json\n{"a":1}\n```\nDone')).toEqual({ a: 1 }); expect(jsonFrom('text {"b":[1]} more')).toEqual({ b: [1] }); expect(jsonFrom('no json')).toBeNull(); expect(jsonFrom('[1,2]')).toBeNull();
@@ -106,6 +121,9 @@ describe('drafts and confirmations', () => {
   it('names every argument the agent can be given, quoted where it has spaces', () => {
     const text = describeDefinition({ ...definition('aider'), instructions: { env: 'AIDER_SYSTEM' }, mcp: { format: 'claude-json', args: ['--mcp-config', '{file}'] }, program: { command: 'aider', args: ['--message prefix'] } }, 'C:\\bin\\aider.exe');
     expect(text.split('\n')).toEqual(['Program: C:\\bin\\aider.exe', 'Always with: "--message prefix"', 'Ask: (no arguments)', 'Allow edits: --edits', 'Full access: --yes', 'Model: --model {model}', 'Shared memory and channel tools: --mcp-config {file}', 'Instructions: in AIDER_SYSTEM', 'Environment: FAKE_MODE=test']);
+    // The conversation list and the first request run as given too, so they are named (the list runs without the "Always with" arguments).
+    const more = describeDefinition({ ...definition('aider'), resume: { args: ['--resume', '{id}'], listArgs: ['-c', 'print(1)'] }, firstRequest: { args: ['--yolo', '{prompt}'] } }, 'aider').split('\n');
+    expect(more.slice(more.indexOf('Resume: --resume {id}'), more.indexOf('Resume: --resume {id}') + 3)).toEqual(['Resume: --resume {id}', 'Conversation list: -c print(1)', 'First request: --yolo {prompt}']);
     // An ACP chat's arguments and modes are named too (phase 2).
     expect(describeDefinition({ ...definition('aider'), acp: { args: ['acp', '--stdio'], modes: { ask: 'plan', full: 'auto' } } }, 'aider')).toContain('Chat (ACP): acp --stdio; modes Ask plan, Allow edits (its own), Full access auto');
   });

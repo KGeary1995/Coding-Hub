@@ -4,7 +4,7 @@ import type { CodexCLIEngineConfig } from '../../shared/types';
 import { workbench } from '../runtime/workbench';
 import { MAX_MODEL_LENGTH, modelValue } from '../../shared/schemas';
 
-export function CodexModelPicker({ config, directory, onChange }: { id: string; config: CodexCLIEngineConfig; directory: string | null; onChange: (config: CodexCLIEngineConfig) => void }) {
+export function CodexModelPicker({ config, directory, onChange }: { config: CodexCLIEngineConfig; directory: string | null; onChange: (config: CodexCLIEngineConfig) => void }) {
   const [catalog, setCatalog] = useState<CodexModelCatalog | null>(null);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState('');

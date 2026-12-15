@@ -36,7 +36,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           # Filtered here, not with gh's --branch: GitHub answers that from an index that can lag by most of an hour.
-          passed=$(gh run list --workflow windows-release.yml --limit 50 --json headBranch,headSha,conclusion --jq '[.[] | select(.headBranch == "main" and .conclusion == "success")][0].headSha // ""')
+          passed=$(gh run list --workflow windows-release.yml --limit 300 --json headBranch,headSha,conclusion --jq '[.[] | select(.headBranch == "main" and .conclusion == "success")][0].headSha // ""')
           echo "main is at $GITHUB_SHA; last passed at ${passed:-nothing}"
           if [ "$passed" = "$GITHUB_SHA" ]; then echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
   windows:

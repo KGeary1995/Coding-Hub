@@ -1,13 +1,15 @@
 // Standalone local MCP process launched by the user's CLI (1.33.0): the channel tools. Unlike the memory server it talks
-// to Trace, over the loopback address Trace gave this run (CODING_HUB_CHANNEL_TOOLS_URL), which says which run asks.
+// to Trace, over the loopback address Trace gave this run (CODING_HUB_CHANNEL_TOOLS_URL, or for Codex the private file
+// CODING_HUB_CHANNEL_TOOLS_FILE names: channel-address.ts), which says which run asks.
 // It also serves the task tools; each group is listed only while its setting is on (Trace says which, `tools`).
 import readline from 'node:readline';
+import { channelToolsAddress } from './channel-address';
 
-const base = process.env.CODING_HUB_CHANNEL_TOOLS_URL ?? '';
+const base = channelToolsAddress(process.env);
 // Gemini (agy) starts it from Trace's agy plugin (gemini-plugin.ts) whether or not Trace started that agy: without the
 // address (agy started elsewhere, or the tools are off) it starts all the same and offers no tools.
 const idle = !base;
-if (!idle && !/^http:\/\/127\.0\.0\.1:\d+\/channels\/[0-9a-f-]{36}\/[0-9a-f]{64}$/.test(base)) { process.stderr.write('channel-server needs CODING_HUB_CHANNEL_TOOLS_URL from Trace.\n'); process.exit(2); }
+if (!idle && !/^http:\/\/127\.0\.0\.1:\d+\/channels\/[0-9a-f-]{36}\/[0-9a-f]{64}$/.test(base)) { process.stderr.write('channel-server needs its address from Trace (CODING_HUB_CHANNEL_TOOLS_URL, or the file CODING_HUB_CHANNEL_TOOLS_FILE names).\n'); process.exit(2); }
 const send = (value: unknown) => process.stdout.write(JSON.stringify(value) + '\n');
 const channel = { type: 'integer', minimum: 1, maximum: 64, description: 'The channel number, as CH1, CH2… in Trace (list_channels).' };
 const TOOLS = [

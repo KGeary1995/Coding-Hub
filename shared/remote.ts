@@ -231,8 +231,6 @@ export type LinkedComputerRequest =
   | { action: 'linked-agents'; id: string }
   /** An image pasted here (PNG or JPEG, base64) for a channel there; that computer attaches it as if pasted there. */
   | { action: 'linked-paste-image'; id: string; sessionId: string; runId: string; image: string }
-  | { action: 'linked-update'; id: string }
-  | { action: 'linked-coach-review'; id: string; tip: string }
   /** Whether that computer's screen is locked, which its screen shows here as black (a Mac). */
   | { action: 'linked-screen-state'; id: string }
   /** What was newly copied on that computer (a Mac) while its screen is open here, put on this computer's clipboard. */

@@ -5,9 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventHooks } from './event-hooks';
 /** A hook's process the test ends itself (`exit` with no code and a signal), as a kill from outside Trace would on a Mac or Linux. */
-const faked = vi.hoisted(() => ({ exit: null as null | [number | null, string | null] }));
+const faked = vi.hoisted(() => ({ exit: null as null | [number | null, string | null], /** spawn throws this at once, as it does for a file the system cannot run as a program. */ throws: null as null | Error }));
 vi.mock('node:child_process', async (original) => { const real = await original<typeof import('node:child_process')>(); return { ...real, spawn: ((...args: Parameters<typeof real.spawn>) => {
-  if (!faked.exit) return real.spawn(...args); const [code, signal] = faked.exit; const child = Object.assign(new EventEmitter(), { pid: undefined }); setTimeout(() => child.emit('exit', code, signal), 10); return child; }) as typeof real.spawn }; });
+  if (faked.throws) throw faked.throws; if (!faked.exit) return real.spawn(...args); const [code, signal] = faked.exit; const child = Object.assign(new EventEmitter(), { pid: undefined }); setTimeout(() => child.emit('exit', code, signal), 10); return child; }) as typeof real.spawn }; });
 
 const roots: string[] = [];
 const fixture = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-hooks-')); roots.push(dir); return dir; };
@@ -53,6 +53,23 @@ describe('event hooks', () => {
     faked.exit = [null, 'SIGTERM'];
     try { const tested = await hooks.execute({ action: 'hook-test', id: saved.id }) as { hooks: { lastRun?: { ok: boolean; note: string } }[] }; expect(tested.hooks[0].lastRun).toEqual(expect.objectContaining({ ok: false, note: 'Test: Stopped by SIGTERM' })); }
     finally { faked.exit = null; }
+  });
+  it('says a program that cannot be started could not start, and still runs the other hooks after it', async () => {
+    const root = fixture(); const out = path.join(root, 'out.txt'); const hooks = new EventHooks(root, async () => true);
+    const saved = await hooks.execute({ action: 'hook-save', event: 'needs-you', program: process.execPath, args: writer(out) }) as { id: string };
+    faked.throws = Object.assign(new Error('spawn EINVAL'), { code: 'EINVAL' });
+    try {
+      const tested = await hooks.execute({ action: 'hook-test', id: saved.id }) as { hooks: { lastRun?: { ok: boolean; note: string } }[] };
+      expect(tested.hooks[0].lastRun).toMatchObject({ ok: false, note: 'Test: It could not start: spawn EINVAL' });
+      // More failed starts than hooks may run at once: none of them counts as still running.
+      for (let i = 0; i < 6; i++) hooks.fire('needs-you', `failed-${i}`, { channel: 1, name: 'Builder', message: 'x', folder: null });
+    } finally { faked.throws = null; }
+    hooks.fire('needs-you', 's1', { channel: 2, name: 'Builder', message: 'Allow?', folder: null });
+    await until(() => fs.existsSync(out)); expect(fs.readFileSync(out, 'utf8')).toBe('needs-you|2|Builder|Allow?\n');
+  });
+  it.runIf(process.platform === 'win32')('on Windows, refuses a script as the program and says to name what runs it', async () => {
+    const root = fixture(); const script = path.join(root, 'notify.cmd'); fs.writeFileSync(script, '@echo off\r\n'); const hooks = new EventHooks(root, async () => true);
+    await expect(hooks.execute({ action: 'hook-save', event: 'needs-you', program: script, args: [] })).rejects.toMatchObject({ code: 'HOOK_PROGRAM', message: expect.stringContaining('cmd.exe with /c') });
   });
   it('stops a hook at its time limit with the program it started', async () => {
     // A hook that starts a long-lived program and waits; that program is detached on Windows, so a kill of the hook alone leaves it running.

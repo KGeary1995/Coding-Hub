@@ -28,6 +28,14 @@ describe('the hierarchy bar says which model is at work', () => {
     expect(idle(at(2, 'changes'))).toContain('>Review again</button>'); expect(idle(at(2, 'changes'))).toContain('round 3 of at most 5');
     expect(idle(at(5, 'changes'))).not.toContain('Review again'); expect(idle(at(2, null))).not.toContain('Review again');
   });
+  it('draws no step button on a saved table that is not open: nothing is there to take Approve plan, Continue or Review again', () => {
+    const saved = (state: RoundTableState, detached: boolean) => renderToStaticMarkup(<ChainBar table={state} busy={false} plannerName="Fable 5.2" builderName="Opus 5.5" seats={seats} onRequest={() => {}} {...(detached ? { detached: { note: 'Start this channel to open the Round Table again' } } : {})} />);
+    const review = table('needs-you'); const states: [RoundTableState, string][] = [[table('plan-review'), '>Approve plan</button>'], [{ ...table('stopped'), chain: { ...table('stopped').chain!, stoppedAt: 'final' } }, '>Continue</button>'], [{ ...review, chain: { ...review.chain!, finalRound: 2, verdict: 'changes' } }, '>Review again</button>']];
+    for (const [state, button] of states) {
+      expect(saved(state, false)).toContain(button);
+      const html = saved(state, true); expect(html).not.toContain(button); expect(html).toContain('Start this channel to open the Round Table again'); expect(html).toContain('Close');
+    }
+  });
   it('labels the planner’s messages with its model, in its own colour', () => {
     const html = renderToStaticMarkup(<Item item={{ kind: 'assistant', id: 'a', blocks: [{ type: 'text', text: 'The plan.' }], streaming: '' }} results={{}} agent="Fable 5.2" author="planner" role="Planner" answer={() => () => {}} view={() => {}} />);
     expect(html).toContain('table-planner'); expect(html).toContain('Fable 5.2 · Planner');

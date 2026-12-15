@@ -7,7 +7,7 @@
  *
  * It listens on the named pipe \\.\pipe\trace-input-<name> (the name is its one argument): only this Windows user,
  * SYSTEM and Administrators may open it, and never from another computer. Each line is one of the screen service's
- * commands (screen-input.ts), checked against the same grammar as input-relay.ts's COMMAND, and nothing else is done:
+ * commands (screen-input.ts), checked against the same grammar as its COMMAND, and nothing else is done:
  *   m <x> <y> <flags> <data>   mouse (x, y 0-65535 across the virtual desktop; SendInput's flags and wheel data)
  *   k <vk> <down> <extended>   a key by virtual-key code
  *   c <code point> <down>      a character: its key on this layout, else typed as Unicode
@@ -42,7 +42,7 @@ static int number(const char **p, int most, int sign, long long *out) {
 static int bit(const char **p, long long *out) { if (**p != '0' && **p != '1') return 0; *out = **p - '0'; (*p)++; return 1; }
 static int space(const char **p) { if (**p != ' ') return 0; (*p)++; return 1; }
 
-/* The grammar of input-relay.ts's COMMAND, exactly: the parsed values go in v[0..3]. */
+/* The grammar of screen-input.ts's COMMAND, exactly: the parsed values go in v[0..3]. */
 static int parse(const char *line, char *kind, long long v[4]) {
   const char *p = line + 1;
   if (line[0] == 'm') {
@@ -80,7 +80,7 @@ static void mouse(long long x, long long y, long long flags, long long data) {
   send_one(&input);
 }
 
-/* What a client holds down, as input-relay.ts's trackHeld keeps it: released when the client goes. */
+/* What a client holds down, as ScreenInput's `held` keeps a viewer's keys (screen-input.ts): released when the client goes. */
 typedef struct { char kind; long long a, b; } Held;
 typedef struct { Held items[MAX_HELD]; int count; long long x, y; } HeldSet;
 static void hold(HeldSet *set, char kind, long long a, long long b, int down) {

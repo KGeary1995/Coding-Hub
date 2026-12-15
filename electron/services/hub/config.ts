@@ -55,7 +55,32 @@ export function updateConfig(file: string, expectedHash: string | null, edit: (d
 }
 /** An address as the window may see it: no user or password, each query value `[redacted]` (written `%5Bredacted%5D`). */
 export function publicURL(raw: string) { try { const url = new URL(raw); url.username = ''; url.password = ''; for (const key of [...url.searchParams.keys()]) url.searchParams.set(key, '[redacted]'); return url.href; } catch { return '[invalid URL]'; } }
-function publicArgs(args: unknown): string[] { if (!Array.isArray(args)) return []; let hidden = false; return args.map((a) => { const s = String(a); if (hidden) { hidden = false; return '[redacted]'; } if (/token|password|secret|api[_-]?key|authorization/i.test(s)) { hidden = !s.includes('='); return s.split('=')[0] + (s.includes('=') ? '=[redacted]' : ''); } return s; }).slice(0, 100); }
+const SECRET_ARGUMENT = /token|password|secret|api[_-]?key|authorization/i;
+/** `Name: value` and `name=value` in one argument: the name is kept. Not an address (`https://…`) or a drive (`C:\…`). */
+const NAMED_VALUE = /^([^\s:=]{2,})([:=])(?!\/\/)/;
+/** A file's path (`C:\…`, `/…`, `~/…`, `./…`): its folders may hold a space and a word like "token" without it being a key. */
+const FILE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]|~[\\/]|\.{1,2}[\\/])/;
+/**
+ * A server's arguments as the window may see them: the value of one that looks like a key is `[redacted]`, whether it
+ * is the next argument (`--api-key v`), in the same one (`--token=v`, `Authorization: Bearer v`), or a header given to
+ * `--header`/`-H` under any name. Before, `Authorization: Bearer v` was shown whole and the argument after it hidden.
+ */
+export function publicArgs(args: unknown): string[] {
+  if (!Array.isArray(args)) return []; let hidden = false; let header = false;
+  const named = (s: string) => { const match = NAMED_VALUE.exec(s); return match ? `${match[1]}${match[2] === ':' ? ': ' : '='}[redacted]` : null; };
+  return args.map((a) => {
+    const s = String(a);
+    if (hidden) { hidden = false; return '[redacted]'; }
+    if (header) { header = false; const value = /^[^\s:=]+:/.test(s) ? named(s) : null; if (value) return value; }
+    if (/^(-H|--header)$/.test(s)) { header = true; return s; }
+    const inline = /^(--header=)([^\s:=]+:.*)$/s.exec(s); if (inline) return inline[1] + (named(inline[2]) ?? '[redacted]');
+    if (!SECRET_ARGUMENT.test(s)) return s;
+    const value = named(s); if (value) return value;
+    if (s.includes('=')) return s.split('=')[0] + '=[redacted]';
+    if (/\s/.test(s) && !FILE_PATH.test(s)) return '[redacted]';
+    hidden = true; return s;
+  }).slice(0, 100);
+}
 
 /** An entry Trace's own install wrote: a program, then memory-server.js, the memory folder and the key. */
 export const written = (entry: any): entry is { command: string; args: [string, string, string] } => typeof entry?.command === 'string' && Array.isArray(entry.args) && entry.args.length === 3 && entry.args.every((arg: unknown) => typeof arg === 'string') && path.basename(entry.args[0]) === 'memory-server.js';

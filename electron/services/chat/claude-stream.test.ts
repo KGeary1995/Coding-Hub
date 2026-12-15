@@ -487,6 +487,19 @@ describe('Claude chat protocol', () => {
       // And again for the next one.
       push(say('One more thing.')); push(result(notification)); expect(dones()).toBe(1); expect(events.filter((event) => event.type === 'settled')).toHaveLength(2);
     });
+    it('settles a turn Claude started by itself while a background subagent runs: no done nobody is waiting for', () => {
+      vi.useFakeTimers();
+      try {
+        const { events, stream, push, dones } = setup();
+        stream.send('watch the release in the background', []); push(tasks('local_bash')); push(say('Watching.')); push(result()); expect(dones()).toBe(1);
+        // The command reports back, and the turn Claude starts for it launches a background subagent before it ends.
+        push(tasks('local_agent')); push(say('Published. Checking the notes.')); push(result(notification));
+        expect(dones()).toBe(1); expect(events.at(-1)).toEqual({ type: 'settled' });
+        // The subagent ends and its own notification's turn too: still no turn of Trace's ended, now or later.
+        push(tasks()); push(say('The notes are right.')); push(result(notification)); vi.advanceTimersByTime(60000);
+        expect(dones()).toBe(1); expect(events.filter((event) => event.type === 'settled')).toHaveLength(2); expect(vi.getTimerCount()).toBe(0);
+      } finally { vi.useRealTimers(); }
+    });
     it('leaves a reply the person is owed open when a notification’s turn ends before it', () => {
       const { events, stream, push, dones } = setup();
       stream.send('first', []); push(say('one')); push(result()); expect(dones()).toBe(1);

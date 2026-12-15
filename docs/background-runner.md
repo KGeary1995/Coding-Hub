@@ -67,7 +67,7 @@ linked tiles keep getting the latest screen from Trace's mirrors, as now.
 - **Trace reattaches:** LIST, then TAIL for each terminal. The tail is replayed into each tile's xterm and into the mirrors, as herdr-core's `adopt` does. The saved workspace matches each terminal to its channel by the spawn id Trace gave it (its runId).
 - **Trace quits:** the runner keeps going. Quit Trace and stop channels (the tray menu) stops them first, as now. A plain quit leaves them running; this choice goes to the owner (question 1).
 - **Trace crashes:** the runner notices the connection drop and keeps running. Trace reattaches when it is opened again.
-- **Updating:** the new Trace sends HELLO; if the protocol version matches it simply takes over. If not, it sends DRAIN to the old runner and starts a new one for new channels. Running channels stay on the old runner until they end, so an update no longer waits for every channel to stop.
+- **Updating:** the new Trace sends HELLO; if the protocol version matches it simply takes over. If not, it sends DRAIN to the old runner and starts a new one for new channels. Running channels stay on the old runner until they end, so an update no longer waits for every channel to stop. (As built: nothing sends DRAIN to an older runner yet, since there is only protocol 1; see step 6 in section 7.)
 - **The computer restarts:** nothing survives a restart. 1.32.0's "start channels again" brings agents back on their conversations, as now.
 
 ## 4. Windows details that come with it (the rest of herdr item 4)
@@ -120,7 +120,7 @@ Status (1.47.0): the first two are done; the third is a switch, off by default a
    - Ctrl+C needed nothing: written as 0x03, it reached a program started by the detached runner (it exited with STATUS_CONTROL_C_EXIT, checked 2026-11-24), so no inherited "ignore Ctrl+C" reaches agents (node-pty clears it; section 4).
    - 1.47.0: the channels Trace runs itself get job objects too (section 4).
 6. Updates with DRAIN; the tray's **Quit and stop**; Settings. **Partly built (1.36.0):**
-   - On Windows, channels in the runner no longer hold an update back (`PtyManager.hasLocalSessions`). The update quits Trace, which lets go of them, and the new Trace takes them up.
+   - On Windows, channels in the runner no longer hold an update back (`PtyManager.blocksUpdate`, which leaves out the channels the runner keeps). The update quits Trace, which lets go of them, and the new Trace takes them up.
    - A Mac update no longer waits either (decided 2026-12-08, section 3): the runner keeps running the program of the app the update replaced, and the updated Trace takes its channels up. Both ways a Mac installs:
      - Squirrel (a Developer ID copy): `UpdateService.quitting` installs on quit with channels kept, and **Restart and install** and another computer's **Update** no longer ask to stop them.
      - The install script (`mac-script-update.ts`, an ad-hoc copy updated from another computer): it waits for Trace's own process (its pid), no longer for every process named Trace, because the runner and agents' MCP servers run as Trace's program too and would hold it until it gave up. It never stops them: when the new version does not answer and the old one is put back, it stops only Trace's app processes (those not running a `.js` script).
@@ -158,7 +158,7 @@ Status: **built for Claude Code and Codex chats, behind a preference that is off
 
 ### Turning it on
 
-**Settings → Preferences → Keep chats running after Trace quits too** (`chatsInRunner` in `preferences.json`, off unless `true`). The setting:
+**Settings → Starting and quitting → Keep chats running after Trace quits too** (`chatsInRunner` in `preferences.json`, off unless `true`). The setting:
 - is shown only while **Keep channels running after Trace quits** is on, and needs that runner. With the runner off, or held in herdr-core (section 9), chats run in Trace as before.
 - applies to chats started after saving.
 
@@ -249,7 +249,7 @@ A reply under way at that point is cut off, as it is today without the runner.
 
 - **Side chats** (`forkOf`) never start in the runner: they have no channel of their own.
 - **Round Tables:** a table's orchestration (`RoundTables`, `ReviewChains`) lives in Trace and is not kept. A kept chat that sits at a table is noted (`table`).
-  - **At a plain quit** it is stopped, not left running, so its table opens again from its saved table as before. `PtyManager.keeps` decides this, and `dispose`, `blocksUpdate`, `hasLocalSessions` and `hasHeldSessions` use it.
+  - **At a plain quit** it is stopped, not left running, so its table opens again from its saved table as before. `PtyManager.keeps` decides this, and `dispose`, `blocksUpdate`, `hasHeldSessions` and `heldCount` use it.
   - **After a crash** it is still running. When Trace opens again, the `table` note means it is not taken up: it is stopped and started again, with a line in its thread.
 
 ### Usage, counted once

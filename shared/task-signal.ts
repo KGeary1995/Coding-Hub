@@ -14,7 +14,6 @@ export const SIGNAL_INSTRUCTION = `When you are done, list the files you changed
  * ids existed are found by title.
  */
 export const promptMark = (task: { title: string; sendId?: string }) => { const line = task.title.trim().replace(/\s*\n\s*/g, ' '); return `Task${task.sendId ? ` ${task.sendId}` : ''}: ${line}${/[.!?]$/.test(line) ? '' : '.'}`; };
-export const isSendId = (value: unknown): value is string => typeof value === 'string' && /^t-[0-9a-f]{8}$/.test(value);
 /** A message carrying the start of another send's prompt ("Task t-…:" with a different send, or a different title). */
 const anotherSend = (text: string, mark: string) => [...text.matchAll(/Task t-[0-9a-f]{8}: /g)].some((found) => !text.startsWith(mark, found.index));
 /** A user message after the prompt marked `mark` that is the next task's prompt: its instruction, or another send's id. */
@@ -45,10 +44,15 @@ const TICK = '[\u2705\u2714\u2611]\uFE0F?';
 /**
  * A task's signal as a terminal shows it (Gemini, whose conversation Trace cannot read): after the task's prompt (`mark`),
  * the last line that is the signal alone. The screen goes on below the reply (the input box, the status line), so the
- * reply's last line is not the screen's.
+ * reply's last line is not the screen's. A prompt the program wrapped itself is found by its start alone ("Task t-…: ").
+ * With no prompt of this task on the screen, the whole screen is read (a long reply scrolled the prompt away, or the
+ * agent never showed it), unless another send's prompt is there: then what is on the screen may be that task's.
  */
 export function screenSignal(lines: string[], mark: string): string | null {
-  const text = lines.join('\n'); const at = text.lastIndexOf(mark); const after = (at < 0 ? text : text.slice(at + mark.length)).split('\n');
+  const text = lines.join('\n'); const start = /^Task t-[0-9a-f]{8}: /.exec(mark)?.[0]; let at = text.lastIndexOf(mark); let length = mark.length;
+  if (at < 0 && start) { at = text.lastIndexOf(start); length = start.length; }
+  if (at < 0 && /Task t-[0-9a-f]{8}: /.test(text)) return null;
+  const after = (at < 0 ? text : text.slice(at + length)).split('\n');
   // The prompt's own lines ("end with TASK COMPLETE") are sentences, never the signal alone.
   for (let i = after.length - 1; i >= 0; i--) if (taskSignal(after[i])) return after[i];
   return null;

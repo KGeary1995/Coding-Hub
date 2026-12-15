@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { BuiltInRunningSession, EngineInfo } from '../../../shared/ipc';
-import { AutoMemory, isSessionSummary, lastAssistantMessage, memoryContext, memoryEntries, normalizeRemote, projectMemoryKey, useAutomaticKey } from './auto-memory';
+import { AutoMemory, codexInstructions, isSessionSummary, lastAssistantMessage, memoryContext, memoryEntries, normalizeRemote, projectMemoryKey, useAutomaticKey } from './auto-memory';
 import { MemoryService } from './memory';
 import type { MemoryNote } from '../../../shared/hub';
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
@@ -47,6 +47,24 @@ describe('memory keys', () => {
 });
 
 describe('launch context', () => {
+  // Before, both files were read with the guard for edits, which refuses a symbolic link anywhere on the way: a linked
+  // home or a config.toml kept in a dotfiles folder lost the person's instructions, with no notice.
+  it('keeps the person\'s own Codex developer_instructions, also when their Codex home is reached through a link', () => {
+    const root = temp(); const real = path.join(root, 'dotfiles', 'codex'); fs.mkdirSync(real, { recursive: true }); const project = path.join(root, 'project'); fs.mkdirSync(path.join(project, '.codex'), { recursive: true });
+    fs.writeFileSync(path.join(real, 'config.toml'), '\uFEFFdeveloper_instructions = "Always run the linter."\nmodel = "gpt"\n'); fs.writeFileSync(path.join(project, '.codex', 'config.toml'), 'developer_instructions = "Use pnpm."\n');
+    // A junction on Windows (no Developer Mode needed), a symbolic link elsewhere.
+    const home = path.join(root, 'home-codex'); fs.symlinkSync(real, home, 'junction'); expect(fs.lstatSync(home).isSymbolicLink()).toBe(true);
+    const before = process.env.CODEX_HOME; process.env.CODEX_HOME = home;
+    try {
+      expect(codexInstructions(project, 'CONTEXT')).toBe('Always run the linter.\n\nUse pnpm.\n\nCONTEXT');
+      // A project's own `.codex` that is a link is not followed: a cloned repository controls it.
+      const cloned = path.join(root, 'cloned'); fs.mkdirSync(cloned); fs.symlinkSync(path.join(project, '.codex'), path.join(cloned, '.codex'), 'junction');
+      expect(codexInstructions(cloned, 'CONTEXT')).toBe('Always run the linter.\n\nCONTEXT');
+      // Missing, unparseable or the same text twice: theirs once, or the context alone.
+      fs.writeFileSync(path.join(project, '.codex', 'config.toml'), 'developer_instructions = "Always run the linter."\n'); expect(codexInstructions(project, 'CONTEXT')).toBe('Always run the linter.\n\nCONTEXT');
+      fs.writeFileSync(path.join(real, 'config.toml'), 'not = [toml'); fs.rmSync(path.join(project, '.codex', 'config.toml')); expect(codexInstructions(project, 'CONTEXT')).toBe('CONTEXT');
+    } finally { if (before === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = before; }
+  });
   it('lists newest notes within the size limit and labels them as history, not instructions', () => {
     const notes = Array.from({ length: 12 }, (_, index) => ({ id: randomUUID(), project: 'app-1', title: `Note ${index}`, content: 'x'.repeat(2000), author: 'claude' as const, createdAt: new Date().toISOString() }));
     const text = memoryContext('app-1', notes);

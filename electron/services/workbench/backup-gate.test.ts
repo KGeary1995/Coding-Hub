@@ -11,7 +11,7 @@ describe('what waits out a backup', () => {
       'bot-list', 'bot-runs', 'plugin-list', 'plugin-log', 'plugin-browse', 'plugin-check', 'verification-list', 'verification-fresh', 'verification-cancel', 'hook-list', 'hook-test', 'experiment-list',
       'backup-status', 'native-list', 'usage-today', 'remote-status']) expect(workbenchWrite(action), action).toBe(false);
   });
-  it('lets Drive sign-in status through: drive-connect only reads it', () => {
-    expect(HUB_READS).toContain('drive-connect'); expect(HUB_READS).not.toContain('drive-disconnect');
+  it('lets the Drive folder status through: drive-status only reads it', () => {
+    expect(HUB_READS).toContain('drive-status'); expect(HUB_READS).not.toContain('save-preferences');
   });
 });

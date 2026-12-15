@@ -183,7 +183,7 @@ export class UpdateService {
     try {
       if (step === 'check') {
         this.set({ phase: 'checking', lastChecked: new Date().toISOString(), message: 'Checking GitHub for stable releases…' }); await this.dependencies.updater.checkForUpdates();
-        if (this.state.phase === 'current') { this.asked = null; return { state: 'current', version: null, message: `Trace ${this.dependencies.version} there is the latest version.` }; }
+        if (this.state.phase === 'current') { this.busy = false; this.asked = null; return { state: 'current', version: null, message: `Trace ${this.dependencies.version} there is the latest version.` }; }
         if (this.state.phase !== 'available') throw new Error('no answer');
       }
       this.set({ phase: 'downloading', progress: 0, message: 'Downloading and verifying the update…' });
@@ -218,6 +218,8 @@ export class UpdateService {
   }
   /** Trace was opened again while a Mac quits to install: it opens again, on the new version, once installed. */
   reopenAfterInstall() { if (this.giveUp) this.dependencies.updater.autoRunAppAfterInstall = true; return Boolean(this.giveUp); }
+  /** The restart to install was called off (main.ts quitAborted: Keep Trace open on a Mac): the update is ready again, for the next quit or Restart and install. */
+  installCalledOff() { if (this.state.phase === 'installing') this.set({ phase: 'ready', progress: 100, message: this.readyMessage() }); }
   private set(patch: Partial<UpdateStatus>) { this.state = { ...this.state, ...patch }; this.dependencies.publish(this.status()); }
   /** A Mac quitting to install (quitting): told when the updater fails, so Trace quits instead of waiting. */
   private giveUp?: () => void;

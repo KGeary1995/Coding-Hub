@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { lessonContent, lessonInstruction, lessonTitle, MAX_PENDING, parseLessons, retiredLessonTitle, skillDraft, SKILL_STREAK, type BotLearningSummary, type BotLearningView, type LearnedItem, type SkillOffer } from '../../../shared/bot-learning';
 import { botMemoryKey, type Bot, type BotSkill, type Routine } from '../../../shared/bots';
+import { localDay } from '../../../shared/hub';
 import { HubError } from '../cli/engine-adapter';
 import { load, save } from '../workbench/local-store';
 import { botSkillSchema, type BotStore } from './store';
@@ -158,7 +159,7 @@ export class BotLearning {
     if (entry.kind === 'lesson') {
       const after = entry.after as LessonState | null; if (!after?.noteId) throw new HubError('LEARNING_MISSING', 'This lesson’s note is not known, so it cannot be undone here.');
       let retiredNoteId: string | null = null;
-      try { retiredNoteId = this.memory.write(botMemoryKey(bot.id), retiredLessonTitle(lessonTitle(entry.routine, entry.run?.at ?? entry.at)), `Undone by the person on ${this.now().toISOString().slice(0, 10)}. The lesson it replaces no longer counts.`, after.noteId) || null; }
+      try { retiredNoteId = this.memory.write(botMemoryKey(bot.id), retiredLessonTitle(lessonTitle(entry.routine, entry.run?.at ?? entry.at)), `Undone by the person on ${localDay(this.now())}. The lesson it replaces no longer counts.`, after.noteId) || null; }
       catch (error) { if (error instanceof HubError) throw error; }
       if (!retiredNoteId) throw new HubError('LEARNING_MEMORY', 'Trace’s memory could not be written. Check Shared memory in Settings, then try again.');
       this.write(bot.id, { ...data, entries: [...data.entries, this.entry(routine, { kind: 'lesson', action: 'undone', undoes: id, ...(entry.run ? { run: entry.run } : {}), before: after, after: { retiredNoteId } })] });

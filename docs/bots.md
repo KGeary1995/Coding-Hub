@@ -214,7 +214,10 @@ sends it once more, as the store has it, before Trace lets go of the runner (`Bo
 sealing and sending run one at a time, in order. The runner fires only while no Trace is connected, and the table
 always carries the store's current `checkedAt` (only the spawns are sealed every 10 minutes), so no run is made twice; a
 runner that already advanced a routine keeps its own later `checkedAt`. A runner with routines armed (any not
-paused, or a run going or waiting) does not leave after its 60 seconds idle; a draining runner drops its table.
+paused, or a run going or waiting) does not leave after its 60 seconds idle; a draining runner drops its table. The
+runner keeps its records in memory only, so a run collected as `running` that the runner no longer lists, past its
+minutes and two more (the runner went away while it ran: a restart, a crash), is ended as failed with "Interrupted: the
+background runner stopped while it ran." (`closeLost`); one the runner reports after all is saved as it really went.
 
 **What the runner holds:** the sealed spawns are in its memory only, never on disk. Their environment is the one Trace
 gives any channel (which the runner already holds for every channel it runs), without Trace's per-run secrets: an
@@ -1290,7 +1293,9 @@ stands). **Connect Discord** shows the steps, each ticked off as it is done:
 
 ### 18.2 The token
 
-The one credential Trace keeps for itself. Checked before it is kept: its shape (three base64url parts joined by dots),
+Trace's own secret for Discord. (It keeps a few others for itself, none of them a model or agent credential: bots'
+webhook secrets, sections 5.3 and 17.5, and a linked computer's saved Screen Sharing sign-in.) Checked before it is
+kept: its shape (three base64url parts joined by dots),
 then `GET /users/@me` (must be a bot; its name is shown) and `GET /applications/@me` (the app's id, for the invite link).
 `bot_public: true` refuses it ("Public Bot is on, so anyone with the link could add this bot to their own server …") and
 nothing is saved until it is off. The app's `flags` without `GATEWAY_MESSAGE_CONTENT` (1 << 18) or
@@ -1357,7 +1362,10 @@ when `X-RateLimit-Remaining` is 0, for `X-RateLimit-Reset-After`; at most 50 req
 `retry_after` (a global one pauses every route) and tries again, 3 tries; a 5xx is tried again. **A 401 stops every
 request** until the token is replaced or **Try again** (Discord stops, saying to replace the token), and **a 403 stops that
 route** until Try again, because 401, 403 and 429 answers count toward Discord's invalid-request limit (10,000 in 10 minutes
-bans the address for a while). One request at a time per route, in order.
+bans the address for a while). While Discord is connected and a route is stopped by a 403, Settings' warning has **Try
+again** (`DiscordView.retry`): it asks Discord again on the connection there is (`rest.reset()`, then a sync), without
+connecting anew, which would let go the turns and approvals under way and count toward the day's connections. One request
+at a time per route, in order.
 
 ### 18.6 Pairing and owners
 
@@ -1388,10 +1396,10 @@ are added or removed, each channel's overwrites follow (`discord.json` `access` 
 channel taken up, or made before this, is made private the same way. A channel of that name already under the category (from an earlier connection) is taken up rather than doubled. The
 bot renamed: its channel is renamed (not when the person renamed the channel in Discord: Trace keeps their name). Its
 channel deleted in Discord (`CHANNEL_DELETE`, or found missing at the next sync, or a post answered 10003 Unknown Channel):
-Trace does not make it again against the person's delete; Post to Discord turns off with a note on the bot's card, in its
+Trace does not make it again against the person's delete (nor in the sync that finds it missing); Post to Discord turns off with a note on the bot's card, in its
 settings and in Settings → Discord, and a desktop notification; turning it on again makes a new channel. A deleted bot's
 channel is forgotten and left in Discord with its history. A 403 making, renaming or changing a channel's overwrites sets
-Settings' warning (which permission to check, and to invite the bot again) and tells the desktop once.
+Settings' warning (which permission to check, and to invite the bot again, then **Try again**) and tells the desktop once.
 
 ### 18.8 What is posted
 
@@ -1414,14 +1422,15 @@ Through `BotNotifier` (section 14): Discord is one more sink, `quiet: 'silent'`.
   parts stay together; at most 30 posts an hour per bot, then one "More this hour is on the Bots page in Trace". A post
   that fails part of the way says how far it went ("was cut short: 1 of its 2 messages went"), in Settings, and on the
   desktop once until a post to that bot's channel goes through again; a 403 says "Trace can't post in #x: check the bot's
-  permissions there", once. Nothing is posted while no owner is paired.
+  permissions there (View Channel and Send Messages), then choose Try again.", once. Nothing is posted while no owner is paired.
 - **When:** only while Trace runs (the Gateway and the posts are Trace's; the runner does not post). A run the runner made
   while Trace was closed is posted when Trace collects it, marked with when it ran.
 
 ### 18.9 Where it shows
 
 - **Settings → Discord:** its state (Off, Connecting, Invite the bot, Pair with your server, Connected, Can't reach Discord,
-  Stopped, with what to do and **Try again**), the bot's name, the server, owners (Remove, Add an owner), messages not acted
+  Stopped, with what to do and **Try again**; while Connected, a warning about a permission Discord refused has **Try
+  again** too), the bot's name, the server, owners (Remove, Add an owner), messages not acted
   on, each posting bot's channel with **Send a test** (one each 5 seconds per bot), **Replace token** and **Disconnect**.
 - **The Bots page:** Connect Discord (or "Discord: <server>"); a card says "Posts to Discord in #<channel>" or Trace's
   note; a bot's settings have the Discord field with Send a test.
@@ -1508,7 +1517,8 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   a bot's channel, from a paired owner; that is checked before any pairing code is looked for, so an owner's six digits in
   a bot's channel go to the bot. Bots, webhooks (`webhook_id`), Trace's own bot, direct messages, joins, pins and other
   people are never acted on (others are counted as before). While the bot, or every bot, is paused, a message is not sent:
-  "Bots are paused; send resume all." (or "<bot> is paused; send resume.").
+  "Bots are paused; send resume all." (or "<bot> is paused; send resume."). The turn itself is refused the same way when
+  every bot was paused after the message was taken in (a stop or Pause all while its chat was being started).
 - **The turn:** sent through the same path as a routine's chat run (`BotHost.deliver` → the window's `bot-run`, which
   opens the chat when needed and holds while the person writes in it, it replies or waits on an approval), with
   `[Discord · <owner name>]` as its first line (the name loses brackets and line breaks) and, when read at a reconnect,
@@ -1585,7 +1595,8 @@ path or a program's words never reach Discord. **`stop`** runs at once, outside 
 may wait minutes for its chat), and is Pause all (queued runs
 dropped, the runner's table resent paused), and then what Pause all alone lets finish is stopped too: each fresh run Trace
 started, the reply under way in every bot's chat (`interruptTurn`, only when one is), every message waiting to go to a
-bot, and every approval posted in Discord, answered No. A desktop notice and a line in every bot's chat say "Stopped from
+bot, a message on its way to a chat that has not yet said it took it (the chat was starting: it is stopped when the chat
+takes it, `host.interrupt`, and nothing is posted), and every approval posted in Discord, answered No. A desktop notice and a line in every bot's chat say "Stopped from
 Discord by <owner>". The runner's runs going while Trace was away finish. `resume all` undoes it. A `run` or `stop` read at
 a catch-up and sent more than 10 minutes earlier (its `timestamp`, else its snowflake's time) is not done, and the reply
 says so; other late messages and commands are answered. Commands work while Talk is off, and for every agent.

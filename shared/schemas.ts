@@ -70,12 +70,6 @@ const customConfigSchema = z.object({ engine: z.literal('custom'), agentId: z.st
 const shellConfigSchema = z.object({ engine: z.literal('shell'), plugin: z.object({ id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/), tile: z.string().regex(/^[A-Za-z0-9:_-]{1,64}$/) }).strict().optional() }).strict();
 /** Every channel type: the agents, and a plain terminal, which takes no settings. */
 export const channelConfigSchema = z.discriminatedUnion('engine', [...engineConfigSchema.options, customConfigSchema, shellConfigSchema]);
-/**
- * A Gemini channel, or Trace 1.20's hidden Gemini seat at a hierarchy table (`chat`). Loading only: migrateWorkspace
- * removes the seats, and nothing can start one.
- */
-const legacyGeminiConfigSchema = z.object({ ...geminiFields, chat: z.boolean().optional() }).strict();
-const legacyChannelConfigSchema = z.discriminatedUnion('engine', [...chatEngineOptions, legacyGeminiConfigSchema, customConfigSchema, shellConfigSchema]);
 export const dimensions = { cols: z.number().int().min(2).max(500), rows: z.number().int().min(1).max(300) };
 export const runReferenceSchema = z.object({ sessionId: identifier, runId: z.string().uuid() }).strict();
 export const startSessionSchema = z.object({ sessionId: identifier, cwd: z.string().min(1).max(4096).refine((value) => !value.includes('\0'), 'Invalid folder path.'), config: channelConfigSchema, ...dimensions, firstRequest: z.string().min(1).max(MAX_AGENT_PROMPT).refine((value) => !value.includes('\0')).optional() }).strict();
@@ -131,7 +125,7 @@ export const savedWorkspaceSchema = z.object({
  */
 export const legacyWorkspaceSchema = z.object({
   ...workspaceShape,
-  sessions: z.array(z.object({ ...sessionFields, config: legacyChannelConfigSchema, roundTable: z.object({ ...tableFields, challenger: identifier.optional(), chain: legacyChainSchema.optional() }).strict().optional() }).strict()).min(1).max(MAX_CHANNELS),
+  sessions: z.array(z.object({ ...sessionFields, config: channelConfigSchema, roundTable: z.object({ ...tableFields, challenger: identifier.optional(), chain: legacyChainSchema.optional() }).strict().optional() }).strict()).min(1).max(MAX_CHANNELS),
 }).strict().superRefine(checkLayout);
 export type LegacySavedWorkspace = z.infer<typeof legacyWorkspaceSchema>;
 export const readRunLogSchema = z.object({ runId: z.string().uuid() }).strict();

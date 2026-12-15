@@ -19,3 +19,9 @@ export function withUndoNote(sessionId: string, message: string) { const note = 
 
 ${message}` : message; }
 export function undoNoteSent(sessionId: string) { undoNotes.delete(sessionId); }
+/** Drops what is kept for channels no longer in the workspace: a bot's chat made again under the same id showed the old notice, and sent the old note. */
+export function forgetUndoExcept(sessionIds: Iterable<string>) {
+  const kept = new Set(sessionIds); const only = <T,>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([id]) => kept.has(id)));
+  for (const id of [...undoNotes.keys()]) if (!kept.has(id)) undoNotes.delete(id);
+  const state = useUndoStore.getState(); if ([...Object.keys(state.bySession), ...Object.keys(state.notices)].some((id) => !kept.has(id))) useUndoStore.setState({ bySession: only(state.bySession), notices: only(state.notices) });
+}

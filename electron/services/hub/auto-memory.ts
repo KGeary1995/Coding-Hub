@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import os from 'node:os';
+import TOML from '@iarna/toml';
 import type { ChatEngine, CLIEngine } from '../../../shared/types';
 import type { EngineInfo, BuiltInRunningSession } from '../../../shared/ipc';
 import type { MemoryNote } from '../../../shared/hub';
@@ -146,12 +147,24 @@ async function git(cwd: string, args: string[]): Promise<string[]> {
 /** `--ignore-submodules=dirty` wins over any submodule setting, so a submodule's own config never runs here (see readOnlyGitOptions). */
 const changedFiles = (cwd: string) => git(cwd, ['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=dirty']);
 
+/**
+ * A Codex config.toml's own developer_instructions, or null. Only read, so not through readConfig: that refuses any
+ * symbolic link on the way (it guards edits), and a config.toml kept in a dotfiles folder, or a linked home, lost the
+ * person's instructions with no notice. `links` false (a project's file, which a cloned repository controls): `.codex`
+ * and the file must not be links, so nothing outside the project is read on its say.
+ */
+function ownInstructions(file: string, links: boolean): string | null {
+  try {
+    if (!links && [path.dirname(file), file].some((item) => fs.lstatSync(item).isSymbolicLink())) return null;
+    if (fs.statSync(file).size > 2 * 1024 * 1024) return null;
+    const value = (TOML.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as Record<string, unknown>).developer_instructions;
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  } catch { return null; /* Missing or unreadable. */ }
+}
 /** A `-c developer_instructions` override replaces the user's own; keep theirs (user, then project) first. */
 export function codexInstructions(cwd: string, context: string): string {
   const home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'); const root = gitLocation(cwd)?.root ?? cwd; const parts: string[] = [];
-  for (const file of [path.join(home, 'config.toml'), path.join(root, '.codex', 'config.toml')]) {
-    try { const value = (readConfig(file).data as Record<string, unknown>).developer_instructions; if (typeof value === 'string' && value.trim() && !parts.includes(value.trim())) parts.push(value.trim()); } catch { /* Missing or unreadable. */ }
-  }
+  for (const value of [ownInstructions(path.join(home, 'config.toml'), true), ownInstructions(path.join(root, '.codex', 'config.toml'), false)]) if (value && !parts.includes(value)) parts.push(value);
   return [...parts, context].join('\n\n');
 }
 
