@@ -24,6 +24,8 @@ let bots: TalkBot[]; let turns: { botId: string; text: string; images: ChatImage
 let answers: { requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string> }[]; let did: string[]; let notes: { title: string; body: string }[]; let routineIn: boolean; let downloads: string[]; let pausedState: 'bot' | 'all' | null; let hold: Promise<void> | null;
 /** What the chat says while a message is being sent to it (a running chat takes it before the send is answered). */
 let during: ((text: string) => void) | null;
+/** How long an approval waits before it counts as No. Long, so a busy computer never expires one mid-test (150 ms did: the press came after it); the test about waiting too long sets its own. */
+let approvalWait = 60_000;
 function talkHost(): TalkHost {
   return {
     turn: async (botId, text, images, level, marker) => { if (hold) await hold; if (answer === 'sent') { turns.push({ botId, text, images, level, marker }); during?.(text); } return answer; },
@@ -33,14 +35,14 @@ function talkHost(): TalkHost {
     answer: (reference, requestId, allow, allowEdits, given) => { if (requestId === 'gone') throw new HubError('ANSWERED', 'That request was already answered.'); answers.push({ requestId, allow, ...(allowEdits ? { allowEdits } : {}), ...(given ? { answers: given } : {}) }); },
     notify: (title, body) => notes.push({ title, body }),
     download: async (url) => { downloads.push(url); if (url.includes('big')) return new Uint8Array(6 * 1024 * 1024); if (url.includes('text')) return Uint8Array.from([104, 105]); return PNG; },
-    timing: { retryMs: 50, approvalMs: () => 150 },
+    timing: { retryMs: 50, approvalMs: () => approvalWait },
   };
 }
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-talk-')); fake = new FakeDiscord(TOKEN); api = (await fake.listen()).api; fake.heartbeatInterval = 60_000;
   bots = [{ id: OPS, name: 'Ops', discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
     { id: CODEX, name: 'Coder', discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
-  turns = []; answer = 'sent'; answers = []; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
+  turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
   fake.members.set(PERSON.id, { username: PERSON.username, global_name: PERSON.global_name });
   service = make();
 });
@@ -197,7 +199,7 @@ describe('Discord: approvals as buttons', () => {
     const { ops, message } = await asked();
     chat({ type: 'permission-done', requestId: 'r1' }); await until(() => /Answered in Trace\./.test(fake.messages.find((item) => item.id === message.id)!.content));
     expect(fake.messages.find((item) => item.id === message.id)!.components).toEqual([]);
-    chat(permission('r2')); await until(() => answers.length === 1); expect(answers[0]).toEqual({ requestId: 'r2', allow: false });
+    approvalWait = 150; chat(permission('r2')); await until(() => answers.length === 1); expect(answers[0]).toEqual({ requestId: 'r2', allow: false });
     await until(() => posts(ops).some((item) => /No answer in 15 min, so I said no\./.test(item.content)));
   });
 
