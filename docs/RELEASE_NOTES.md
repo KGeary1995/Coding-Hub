@@ -1,5 +1,16 @@
 ## What's new
 
+1.76.0 turns the Bots page into teams: a team of bots for each project.
+
+- **A team for each project.** The Bots page now lists your projects down the left, each with its own team of bots and a count of what needs you. A bot joins the team of the project folder it works in; bots with a folder of their own are under **Not in a project**. Your bots, routines and settings are unchanged.
+- **See what each bot is doing.** Every bot shows its state in words: Ready, Working on a routine, Waiting to start, Paused, or Needs you when it has a lesson or skill for you to review or something is wrong.
+- **Details beside the list.** Choose a bot to see four sections: **About** (edit its job), **Routines** (turn each on or off, Run now, add, edit, delete), **Memory** (approve or dismiss what it wants to keep) and **Work** (what it has run). On a wide window all four show at once.
+- **Team overview.** Each team has one view of what needs you, what is coming up and the latest work.
+- **Everything from before is still here.** **All settings** opens the full bot editor, and New bot, Discord, Pause all, run history and secrets work as they did. A bot's chat still opens as a channel.
+- **Times in your own time zone.** A routine that ran late, catching up after Trace was closed, no longer shows its time in UTC.
+
+This is the first step of a larger change. Adding bots by role, a team lead, chat on the Bots page and a Team room come in later versions.
+
 1.75.1 hides passwords written inside an address on the Tools page, and cleans up Undo copies when you close a channel.
 
 - **Passwords in addresses stay hidden.** A tool server started with an address that holds a user and password, such as `postgresql://user:password@host/db`, showed them in full on the Tools page. Trace now shows `postgresql://[redacted]@host/db`, wherever the address appears. The value after short key options (`--key`, `--pat`, `--pwd`) is hidden too.
