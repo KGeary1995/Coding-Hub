@@ -7,36 +7,54 @@ import type { Bot } from '../../../shared/bots';
 import { CONTINUE_REQUEST, type BotChatView } from '../../../shared/bot-chat';
 import type { ChannelConfig } from '../../../shared/types';
 import { HubError } from '../cli/engine-adapter';
-import { BOT_CHATS_FILE, BotChats, type BotChatsHost } from './chats';
+import { BOT_CHATS_FILE, BotChats, exitReason, type BotChatsHost } from './chats';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 const makeBot = (name: string, change: Partial<Bot> = {}): Bot => ({ id: randomUUID(), name, title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: 'opus' }, folder: { kind: 'project', directory: '/work/app' }, instructions: '', facts: [], skills: [], apps: [], permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, chatSessionId: randomUUID(), paused: false, routines: [], createdAt: '2026-12-15T10:00:00Z', ...change });
 
-/** A stand-in for Trace around the bots' chats: runs that start and stop at once, and what was sent to them. */
-function setup(count = 1) {
+/**
+ * A stand-in for Trace around the bots' chats, and what was sent to them. Runs start and stop at once unless `hold.start`
+ * or `hold.stop` is set: then the host's start (after its run is there and said `started`, as PtyManager's does) or stop
+ * (its run no longer answering meanwhile, as a stopping run does not) waits for `release`. `exit` ends a run by itself.
+ */
+function setup(count = 1, options: { stopWaitMs?: number } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-chats-')); roots.push(root);
   const clock = { now: 1_000_000 }; const bots = Array.from({ length: count }, (_, index) => makeBot(['Scout', 'Vera', 'Tess', 'Quill', 'Rhea', 'Bram'][index] ?? `Bot ${index}`));
-  const runs = new Map<string, { runId: string; turnOpen: boolean; awaiting: boolean }>();
+  const runs = new Map<string, { runId: string; turnOpen: boolean; awaiting: boolean; stopping?: boolean }>();
+  const hold = { start: false, stop: false }; const gates = { start: [] as (() => void)[], stop: [] as (() => void)[] };
+  const waitFor = (kind: 'start' | 'stop') => hold[kind] ? new Promise<void>((resolve) => { gates[kind].push(resolve); }) : Promise.resolve();
+  /** Lets the oldest held start or stop go on. */
+  const release = (kind: 'start' | 'stop') => { gates[kind].shift()?.(); };
+  const notices: { sessionId: string; text: string }[] = []; const interrupted: string[] = []; const levels: { sessionId: string; level: string }[] = [];
   const started: { sessionId: string; config: ChannelConfig }[] = []; const stopped: string[] = []; const sent: { sessionId: string; text: string; shown?: true }[] = []; const caps: string[] = []; const uncaps: string[] = []; const capped: { level: string; marker: string; strict: boolean }[] = []; const pictures: number[] = []; const lists: BotChatView[][] = [];
-  const state = { conversations: new Set<string>(), workspace: new Set<string>(), paused: new Map<string, string>(), kept: [] as string[], continueOn: true, failSend: false, tiles: [] as { sessionId: string; engine: string; conversation: string; profile: string | null }[] };
-  let chats!: BotChats;
+  const state = { conversations: new Set<string>(), workspace: new Set<string>(), paused: new Map<string, string>(), kept: [] as string[], continueOn: true, failSend: false, tiles: [] as { sessionId: string; engine: string; conversation: string; profile: string | null }[], folder: root, failStart: null as HubError | null };
+  let chats!: BotChats; let target!: BotChats;
+  /** The BotChats the stand-in's runs tell their events to (another one built on the same host, as after a restart). */
+  const use = (instance: BotChats) => { target = instance; };
   const host: BotChatsHost = {
-    bots: () => bots, refusal: (bot) => state.paused.get(bot.id) ?? null, folderOf: () => root, profileOf: () => null, inWorkspace: (id) => state.workspace.has(id),
+    bots: () => bots, refusal: (bot) => state.paused.get(bot.id) ?? null, folderOf: () => state.folder, profileOf: () => null, inWorkspace: (id) => state.workspace.has(id),
     hasConversation: (_engine, id) => state.conversations.has(id),
-    start: async (sessionId, _cwd, config) => { started.push({ sessionId, config }); const runId = randomUUID(); runs.set(sessionId, { runId, turnOpen: false, awaiting: false }); chats.sessionEvent({ type: 'started', sessionId, runId, engine: 'claude', pid: 4242, cwd: root }); return { runId }; },
-    stop: async (sessionId, runId) => { stopped.push(sessionId); runs.delete(sessionId); chats.sessionEvent({ type: 'exit', sessionId, runId, exitCode: 0 }); },
+    start: async (sessionId, _cwd, config) => {
+      if (state.failStart) throw state.failStart; if (runs.has(sessionId)) throw new HubError('ALREADY_RUNNING', 'This channel is already starting or running.');
+      started.push({ sessionId, config }); const runId = randomUUID(); runs.set(sessionId, { runId, turnOpen: false, awaiting: false }); target.sessionEvent({ type: 'started', sessionId, runId, engine: 'claude', pid: 4242, cwd: root });
+      await waitFor('start'); return { runId };
+    },
+    stop: async (sessionId, runId) => { stopped.push(sessionId); const run = runs.get(sessionId); if (run) run.stopping = true; await waitFor('stop'); if (runs.get(sessionId)?.runId === runId) { runs.delete(sessionId); target.sessionEvent({ type: 'exit', sessionId, runId, exitCode: 0 }); } },
+    notice: (sessionId, text) => { notices.push({ sessionId, text }); }, interrupt: (sessionId) => { interrupted.push(sessionId); }, setLevel: (reference, level) => { levels.push({ sessionId: reference.sessionId, level }); },
     send: (reference, text, _images, shown) => { if (state.failSend) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'); sent.push({ sessionId: reference.sessionId, text, ...(shown ? { shown: true } : {}) }); pictures.push(_images.length); runs.get(reference.sessionId)!.turnOpen = true; },
     tiles: () => state.tiles,
-    state: (id) => runs.get(id) ?? null,
+    state: (id) => { const run = runs.get(id); return run && !run.stopping ? run : null; },
     cap: (id, level, marker, strict) => { caps.push(id); capped.push({ level, marker, strict: Boolean(strict) }); }, uncap: (id) => { uncaps.push(id); },
     changed: (list) => { lists.push(list); }, kept: async () => state.kept, continueOn: () => state.continueOn,
   };
-  chats = new BotChats(root, host, { now: () => clock.now, idleMs: 5 * 60_000 });
+  chats = new BotChats(root, host, { now: () => clock.now, idleMs: 5 * 60_000, ...options }); target = chats;
+  /** A run ends by itself: cleanly, or (`code`, `diagnostic`) with an error. */
+  const exit = (bot: Bot, code = 0, diagnostic?: string) => { const run = runs.get(bot.chatSessionId)!; runs.delete(bot.chatSessionId); target.sessionEvent({ type: 'exit', sessionId: bot.chatSessionId, runId: run.runId, exitCode: code, ...(diagnostic ? { diagnostic } : {}) }); };
   /** A reply ends (its `done`), as the run's stream says it. */
   const replied = (bot: Bot) => { const run = runs.get(bot.chatSessionId)!; run.turnOpen = false; chats.chatEvent({ sessionId: bot.chatSessionId, runId: run.runId, event: { type: 'done', isError: false, error: null } }); };
   const view = (bot: Bot) => chats.list().find((chat) => chat.botId === bot.id);
-  return { root, clock, bots, runs, started, stopped, sent, caps, uncaps, capped, pictures, lists, state, chats, host, replied, view };
+  return { root, clock, bots, runs, started, stopped, sent, caps, uncaps, capped, pictures, lists, state, chats, host, replied, view, hold, release, exit, use, notices, interrupted, levels };
 }
 const request = (bot: Bot, message = '[Routine "Check" · schedule]\n\nCheck.') => ({ botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: '/work/app', permissions: bot.permissions, message });
 const turn = { level: 'ask' as const, marker: '[Routine "Check" · schedule]' };
@@ -59,7 +77,7 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     await chats.say(scout.id, 'hello'); const runId = view(scout)!.runId!;
     const conversation = '11111111-2222-4333-8444-555555555555';
     chats.chatEvent({ sessionId: scout.chatSessionId, runId, event: { type: 'ready', conversationId: conversation, model: 'fixture' } });
-    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats[scout.id]).toEqual({ conversation, engine: 'claude' });
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats[scout.id]).toEqual({ conversation, engine: 'claude', cwd: root });
     expect(view(scout)?.saved).toBe(true); expect(chats.transcript(scout.chatSessionId)).toEqual({ engine: 'claude', conversation, profile: null });
     await chats.close(scout.chatSessionId); expect(view(scout)?.status).toBe('stopped');
     // The CLI no longer has it: a new conversation. It has it: resumed.
@@ -142,13 +160,14 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
   });
 
   it('notes the chats a quit cut off mid-reply, then starts them again and asks them to go on; takes up those the runner kept; none with restarting off', async () => {
-    const { bots: [scout, vera, tess], chats, root, state, host } = setup(3);
+    const { bots: [scout, vera, tess], chats, root, state, host, runs } = setup(3);
     await chats.say(scout.id, 'long job'); await chats.say(tess.id, 'other');
     chats.quitting([scout.chatSessionId, 'not-a-bot-chat']);
     expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).quit).toEqual({ interrupted: [scout.chatSessionId] });
     const started: string[] = []; const sent: string[] = [];
     const next = new BotChats(root, { ...host, start: async (sessionId, cwd, config) => { started.push(sessionId); return host.start(sessionId, cwd, config); }, send: (reference, text) => { sent.push(text); host.send(reference, text, []); } });
-    state.kept = [vera.chatSessionId];
+    // Trace quit: its runs ended with it. The next one's runs tell it their events.
+    runs.clear(); state.kept = [vera.chatSessionId];
     expect(await next.takeUp()).toEqual({ kept: 1, resumed: 1 });
     expect(started).toEqual([scout.chatSessionId, vera.chatSessionId]);
     expect(sent).toEqual([CONTINUE_REQUEST]);
@@ -197,5 +216,198 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     expect(await chats.execute({ action: 'bot-chat-resync', sessionId: randomUUID() })).toBe(false);
     await expect(chats.execute({ action: 'bot-chat-say', botId: 'not-a-bot', text: 'hi' })).rejects.toThrow();
     await expect(chats.execute({ action: 'bot-chat-run', botId: scout.id })).rejects.toThrow();
+  });
+});
+
+describe('BotChats: starts and stops that take time, and what the review found (docs/bots.md, section 22)', () => {
+  it('never marks a chat running whose run ended while it was starting; its next message starts it again', async () => {
+    const { bots: [scout], chats, hold, release, exit, view, started, sent } = setup();
+    hold.start = true; const said = chats.say(scout.id, 'hello'); await flush();
+    expect(view(scout)?.status).toBe('running'); // its `started` came; the host's start has not answered yet
+    exit(scout); expect(view(scout)).toMatchObject({ status: 'stopped', runId: null });
+    release('start'); await expect(said).rejects.toThrow(/stopped as it started/);
+    expect(view(scout)).toMatchObject({ status: 'stopped', runId: null }); expect(sent).toEqual([]);
+    // The place is not lost, and nothing goes to the dead run: the next message starts a run of its own.
+    hold.start = false; expect(await chats.say(scout.id, 'hello again')).toEqual({}); expect(started).toHaveLength(2); expect(view(scout)?.status).toBe('running');
+    expect(sent).toEqual([{ sessionId: scout.chatSessionId, text: 'hello again' }]);
+  });
+
+  it('waits for a chat that is being stopped before starting it again: a message that arrives then is not refused, and a routine is held, not failed', async () => {
+    const { bots: [scout], chats, hold, release, clock, replied, view, started, stopped, sent } = setup();
+    await chats.say(scout.id, 'hello'); replied(scout);
+    hold.stop = true; clock.now += 6 * 60_000; chats.tick(); await flush(); expect(stopped).toEqual([scout.chatSessionId]);
+    // The idle stop is under way: a routine waits for the chat's next run, and the person's message waits for the stop.
+    expect(await chats.deliver(request(scout), turn)).toBe('held');
+    let answer: unknown = null; const said = chats.say(scout.id, 'one more').then((value) => { answer = value; }); await flush(); await flush();
+    expect(answer).toBeNull(); expect(started).toHaveLength(1);
+    hold.stop = false; release('stop'); await said;
+    expect(answer).toEqual({}); expect(started).toHaveLength(2); expect(view(scout)).toMatchObject({ status: 'running', error: null }); expect(sent.at(-1)?.text).toBe('one more');
+  });
+
+  it('waits for a stop that was not its own (the bot’s account changed, say), and says to try again only when it never ends', async () => {
+    const { bots: [scout], chats, runs, exit, started, view } = setup(1, { stopWaitMs: 30 });
+    await chats.say(scout.id, 'hello'); chats.chatEvent({ sessionId: scout.chatSessionId, runId: view(scout)!.runId!, event: { type: 'done', isError: false, error: null } }); runs.get(scout.chatSessionId)!.turnOpen = false;
+    // Its run is stopping somewhere else: it no longer answers, and its exit has not come.
+    runs.get(scout.chatSessionId)!.stopping = true;
+    const said = chats.say(scout.id, 'again'); await flush(); exit(scout); expect(await said).toEqual({}); expect(started).toHaveLength(2);
+    runs.get(scout.chatSessionId)!.turnOpen = false; runs.get(scout.chatSessionId)!.stopping = true;
+    await expect(chats.say(scout.id, 'and again')).rejects.toThrow(/still stopping/); expect(await chats.deliver(request(scout), turn)).toBe('held');
+    expect(started).toHaveLength(2);
+  });
+
+  it('keeps the folder a conversation was made in and resumes it only from there', async () => {
+    const { bots: [scout], chats, state, started, root, view } = setup();
+    const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation);
+    await chats.say(scout.id, 'hello'); chats.chatEvent({ sessionId: scout.chatSessionId, runId: view(scout)!.runId!, event: { type: 'ready', conversationId: conversation, model: 'fixture' } });
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats[scout.id]).toEqual({ conversation, engine: 'claude', cwd: root });
+    await chats.close(scout.chatSessionId); await chats.say(scout.id, 'again'); expect(started[1].config).toMatchObject({ resumeId: conversation }); await chats.close(scout.chatSessionId);
+    // The bot's folder was changed in All settings: Claude Code would not find the conversation from there, so a new one.
+    state.folder = path.join(root, 'elsewhere'); await chats.say(scout.id, 'from another folder'); expect(started[2].config).not.toHaveProperty('resumeId');
+  });
+
+  it('starts a new conversation, once, when the kept one cannot be continued, says so in the thread with the CLI’s own words, and sends the message again', async () => {
+    const { bots: [scout], state, started, sent, notices, exit, root, caps, host, use } = setup();
+    const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation);
+    fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: { [scout.id]: { conversation, engine: 'claude' } } }));
+    const again = new BotChats(root, host, { now: () => 1 }); use(again);
+    // The routine's message goes to the run that resumed; that run then ends with an error before it named its conversation.
+    expect(await again.deliver(request(scout), turn)).toBe('sent'); expect(started[0].config).toMatchObject({ resumeId: conversation });
+    exit(scout, 1, 'CLI exited with code 1.\nError: No conversation found with session ID 11111111'); await flush(); await flush();
+    expect(started).toHaveLength(2); expect(started[1].config).not.toHaveProperty('resumeId');
+    expect(notices).toEqual([{ sessionId: scout.chatSessionId, text: 'Scout’s earlier conversation could not be continued, so this is a new one. (Error: No conversation found with session ID 11111111 (CLI exited with code 1.))' }]);
+    expect(sent.map((item) => item.text)).toEqual([request(scout).message, request(scout).message]); expect(caps).toHaveLength(2);
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats).toEqual({});
+    expect(again.list()[0]).toMatchObject({ status: 'running', resumed: false, error: null });
+    // Once: the new conversation failing too is said as it is, with no third start.
+    exit(scout, 1, 'CLI exited with code 1.\nNot signed in'); await flush(); await flush();
+    expect(started).toHaveLength(2); expect(again.list()[0]).toMatchObject({ status: 'stopped', error: 'Not signed in (CLI exited with code 1.)' });
+    expect(exitReason('CLI exited with code 3. No terminal error was reported.')).toBe('CLI exited with code 3. No terminal error was reported.');
+  });
+
+  it('answers the start that was waiting with the new conversation when the resumed run fails while it starts', async () => {
+    const { bots: [scout], state, started, sent, exit, hold, release, root, host, use } = setup();
+    const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation);
+    fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: { [scout.id]: { conversation, engine: 'claude' } } }));
+    const again = new BotChats(root, host, { now: () => 1 }); use(again);
+    hold.start = true; const said = again.say(scout.id, 'hello'); await flush();
+    exit(scout, 1, 'CLI exited with code 1.\nNo conversation found'); hold.start = false; release('start');
+    expect(await said).toEqual({}); expect(started).toHaveLength(2); expect(started[1].config).not.toHaveProperty('resumeId');
+    expect(sent).toEqual([{ sessionId: scout.chatSessionId, text: 'hello' }]); expect(again.list()[0]).toMatchObject({ status: 'running', resumed: false });
+  });
+
+  it('holds a routine while a start is refused for something that passes (a Git delivery, a backup, an update), and tells the person why', async () => {
+    const { bots: [scout], chats, state, view } = setup();
+    for (const code of ['DELIVERY_BUSY', 'WORKTREE_BUSY', 'BACKUP_BUSY', 'HOST_CLOSING', 'UPDATE_RUNNING', 'PROFILE_BUSY']) {
+      state.failStart = new HubError(code, `Refused: ${code}.`);
+      expect(await chats.deliver(request(scout), turn), code).toBe('held');
+      await expect(chats.say(scout.id, 'hello')).rejects.toThrow(`Refused: ${code}.`); expect(view(scout)).toMatchObject({ status: 'stopped', error: `Refused: ${code}.` });
+    }
+    // Anything else is a failed start, as before.
+    state.failStart = new HubError('ENGINE_UNAVAILABLE', 'The CLI executable is unavailable.'); await expect(chats.deliver(request(scout), turn)).rejects.toThrow(/unavailable/);
+  });
+
+  it('takes a kept chat up as the one start there is for it, and tries again one it could not take up', async () => {
+    const { bots: [scout, vera], chats, state, hold, release, started, sent, view } = setup(2);
+    state.kept = [scout.chatSessionId, vera.chatSessionId]; hold.start = true;
+    const taking = chats.takeUp(); await flush(); await flush();
+    // While Scout's is being taken up: a routine waits, and the person's message waits for that same start.
+    expect(await chats.deliver(request(scout), turn)).toBe('held'); const said = chats.say(scout.id, 'hello'); await flush();
+    expect(started.map((item) => item.sessionId)).toEqual([scout.chatSessionId]);
+    // Vera's cannot be taken up yet (a backup runs): it stays in the runner, so it is tried again at each tick.
+    state.failStart = new HubError('BACKUP_BUSY', 'A backup or restore is running.'); release('start');
+    expect(await taking).toEqual({ kept: 1, resumed: 0 }); await said; expect(sent).toEqual([{ sessionId: scout.chatSessionId, text: 'hello' }]);
+    expect(started.filter((item) => item.sessionId === scout.chatSessionId)).toHaveLength(1); expect(view(vera)?.status).toBe('stopped');
+    hold.start = false; chats.tick(); await flush(); expect(view(vera)?.status).toBe('stopped');
+    state.failStart = null; chats.tick(); await flush(); await flush(); expect(view(vera)?.status).toBe('running');
+    const count = started.length; chats.tick(); await flush(); expect(started).toHaveLength(count);
+  });
+
+  it('/clear during a start waits for it, then stops that run: the old conversation is not written back', async () => {
+    const { bots: [scout], chats, state, hold, release, started, stopped, root, view } = setup();
+    const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation);
+    await chats.say(scout.id, 'hello'); const first = view(scout)!.runId!; chats.chatEvent({ sessionId: scout.chatSessionId, runId: first, event: { type: 'ready', conversationId: conversation, model: 'fixture' } });
+    chats.chatEvent({ sessionId: scout.chatSessionId, runId: first, event: { type: 'done', isError: false, error: null } }); await chats.close(scout.chatSessionId);
+    hold.start = true; const opening = chats.open(scout); await flush(); const clearing = chats.newConversation(scout.id); await flush();
+    expect(stopped).toHaveLength(1); // not stopped yet: the start is still under way
+    hold.start = false; release('start'); await opening; await clearing;
+    expect(stopped).toHaveLength(2); expect(view(scout)).toMatchObject({ status: 'stopped', saved: false }); expect(chats.transcript(scout.chatSessionId)).toBeNull();
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats).toEqual({});
+    await chats.say(scout.id, 'afresh'); expect(started.at(-1)!.config).not.toHaveProperty('resumeId');
+  });
+
+  it('keeps Needs you while another approval is still open after one is answered', async () => {
+    const { bots: [scout], chats, runs, view } = setup();
+    await chats.say(scout.id, 'two writes'); const run = runs.get(scout.chatSessionId)!; const at = '2026-12-15T10:00:00Z';
+    const ask = (requestId: string, file: string) => { run.awaiting = true; chats.sessionEvent({ type: 'attention', sessionId: scout.chatSessionId, runId: run.runId, message: `Approve Write: ${file}`, at }); chats.chatEvent({ sessionId: scout.chatSessionId, runId: run.runId, event: { type: 'permission', requestId, toolName: 'Write', description: file, input: {}, canAllowEdits: true } }); };
+    ask('p1', 'a.txt'); ask('p2', 'b.txt'); expect(view(scout)?.waiting?.message).toBe('Approve Write: b.txt');
+    // The second is answered (its `answered`, then its `permission-done`): the first still waits, and says which.
+    chats.sessionEvent({ type: 'answered', sessionId: scout.chatSessionId, runId: run.runId, at }); expect(view(scout)?.waiting).not.toBeNull();
+    chats.chatEvent({ sessionId: scout.chatSessionId, runId: run.runId, event: { type: 'permission-done', requestId: 'p2' } }); expect(view(scout)?.waiting?.message).toBe('Approve Write: a.txt');
+    run.awaiting = false; chats.sessionEvent({ type: 'answered', sessionId: scout.chatSessionId, runId: run.runId, at }); chats.chatEvent({ sessionId: scout.chatSessionId, runId: run.runId, event: { type: 'permission-done', requestId: 'p1' } });
+    expect(view(scout)?.waiting).toBeNull();
+  });
+
+  it('takes a channel the window reported closed as closed, before the workspace is saved without it', async () => {
+    const { bots: [scout], chats, state, started } = setup();
+    state.workspace.add(scout.chatSessionId); expect(chats.tiled(scout.chatSessionId)).toBe(true);
+    await expect(chats.say(scout.id, 'hello')).rejects.toThrow(/open as a channel/);
+    // Closed in the window, not saved yet: the host's from now (a routine is not sent to the window, which would make the tile again).
+    await chats.execute({ action: 'bot-chat-untiled', sessionIds: [scout.chatSessionId, 'a-channel-that-is-no-bots'] });
+    expect(chats.tiled(scout.chatSessionId)).toBe(false); expect(await chats.say(scout.id, 'hello')).toEqual({}); expect(started).toHaveLength(1);
+    // Saved without it: nothing more to remember. Should it be a channel again later, it is the window's again.
+    state.workspace.clear(); chats.tick(); state.workspace.add(scout.chatSessionId); expect(chats.tiled(scout.chatSessionId)).toBe(true);
+  });
+
+  it('reads a bot-chats.json a later Trace wrote more into, and says so once when the file cannot be read', () => {
+    const { bots: [scout], root, host } = setup(); const conversation = '11111111-2222-4333-8444-555555555555';
+    fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ version: 2, chats: { [scout.id]: { conversation, engine: 'claude', pinned: true, cwd: '/work/app' } }, quit: { interrupted: [], at: 'later' }, more: {} }));
+    let unread = 0; const later = new BotChats(root, { ...host, unreadable: () => { unread++; } });
+    expect(later.transcript(scout.chatSessionId)).toEqual({ engine: 'claude', conversation, profile: null }); expect(unread).toBe(0);
+    fs.writeFileSync(path.join(root, BOT_CHATS_FILE), '{ not json');
+    const broken = new BotChats(root, { ...host, unreadable: () => { unread++; } }); expect(unread).toBe(1); expect(broken.transcript(scout.chatSessionId)).toBeNull();
+    // Left as it is: never written over.
+    broken.quitting([]); expect(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).toBe('{ not json');
+  });
+
+  it('gives a turn with no sign of work an honest end: stopped, said in the thread, and its place freed; never one waiting for an answer', async () => {
+    const { bots: [scout, vera], chats, clock, runs, interrupted, notices, stopped, view } = setup(2);
+    vera.budgets = { runsPerDay: 24, minutesPerRun: 10 };
+    await chats.say(scout.id, 'a long job'); expect(await chats.deliver(request(vera), turn)).toBe('sent');
+    // A routine's turn is given its bot's minutes a run; the person's own, 30 minutes.
+    clock.now += 11 * 60_000; chats.tick(); expect(interrupted).toEqual([vera.chatSessionId]);
+    expect(notices.at(-1)).toEqual({ sessionId: vera.chatSessionId, text: 'Trace stopped this reply: there was no sign of work for 10 minutes. Send a message to go on.' });
+    // Any sign of work counts (a tool's result), and so the limit starts again from it.
+    clock.now += 15 * 60_000; chats.chatEvent({ sessionId: scout.chatSessionId, runId: view(scout)!.runId!, event: { type: 'tool-result', toolUseId: 't1', text: 'ok', isError: false, image: false } });
+    clock.now += 20 * 60_000; chats.tick(); expect(interrupted).toEqual([vera.chatSessionId]);
+    clock.now += 11 * 60_000; chats.tick(); expect(interrupted).toEqual([vera.chatSessionId, scout.chatSessionId]);
+    expect(notices.at(-1)?.text).toBe('Trace stopped this reply: there was no sign of work for 30 minutes. Send a message to go on.');
+    // Its reply ends as stopped: at rest, it idle-stops like any other. One that does not end is stopped whole a minute later.
+    runs.get(scout.chatSessionId)!.turnOpen = false; chats.chatEvent({ sessionId: scout.chatSessionId, runId: view(scout)!.runId!, event: { type: 'done', isError: true, error: 'Stopped.', stopped: 'trace' } });
+    await flush(); expect(stopped).toContain(vera.chatSessionId); expect(view(vera)?.status).toBe('stopped');
+    // Waiting for the person's answer is not silence.
+    await chats.say(vera.id, 'write it'); runs.get(vera.chatSessionId)!.awaiting = true; clock.now += 3 * 60 * 60_000; chats.tick(); expect(interrupted).toHaveLength(2);
+  });
+
+  it('stops a chat at rest when its bot’s level, model or folder changes, at the reply’s end when it is mid-reply, and lowers a level at once', async () => {
+    const { bots: [scout, vera], chats, levels, stopped, replied, started, view } = setup(2);
+    await chats.say(scout.id, 'hello'); replied(scout); await chats.say(vera.id, 'a long job');
+    // At rest: stopped now, so its next message starts it on the new level.
+    scout.permissions = 'ask'; chats.refresh(); await flush(); expect(stopped).toEqual([scout.chatSessionId]); expect(levels).toEqual([]);
+    await chats.say(scout.id, 'again'); expect(started.at(-1)!.config).toMatchObject({ permissions: 'ask' });
+    // Mid-reply, lowered: the running chat is set to the lower level at once (never ignored for the person's own messages), and stops when the reply ends.
+    vera.permissions = 'ask'; chats.refresh(); expect(levels).toEqual([{ sessionId: vera.chatSessionId, level: 'ask' }]); expect(stopped).toEqual([scout.chatSessionId]);
+    expect(await chats.deliver(request(vera), turn)).toBe('held');
+    replied(vera); await flush(); expect(stopped).toEqual([scout.chatSessionId, vera.chatSessionId]); expect(view(vera)?.status).toBe('stopped');
+    // Mid-reply, another model: nothing to apply at once; it stops at the reply's end. Unchanged bots' chats are left alone.
+    replied(scout); await chats.say(scout.id, 'more'); scout.engine = { engine: 'claude', model: 'sonnet' }; chats.refresh(); expect(levels).toHaveLength(1); expect(view(scout)?.status).toBe('running');
+    replied(scout); await flush(); expect(view(scout)?.status).toBe('stopped');
+    await chats.say(scout.id, 'on the new model'); expect(started.at(-1)!.config).toMatchObject({ model: 'sonnet' }); const count = stopped.length; chats.refresh(); await flush(); expect(stopped).toHaveLength(count);
+  });
+
+  it('forgets the chats to ask to go on when the quit is called off', async () => {
+    const { bots: [scout], chats, root } = setup();
+    await chats.say(scout.id, 'long job'); chats.quitting([scout.chatSessionId]);
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).quit).toEqual({ interrupted: [scout.chatSessionId] });
+    chats.quitCalledOff(); expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).quit).toBeUndefined();
   });
 });

@@ -348,6 +348,8 @@ export class PtyManager {
       /** How long Stop waits for a custom agent's cancelled turn to end (CANCEL_WAIT_MS; tests shorten it). */
       turnEndMilliseconds?: number;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
+      /** What a window that loaded again is given of a chat that ran on (replayChat): for that window only, never the other listeners of `onChat`. */
+      onReplay?: (owner: number, envelope: ChatEnvelope) => void;
       chatHistory?: (config: CLIEngineConfig) => Promise<Extract<ChatEvent, { type: 'history' }>> | Extract<ChatEvent, { type: 'history' }> | null;
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
       thumbnails?: (images: ChatImage[]) => Promise<string[]>;
@@ -1019,7 +1021,9 @@ export class PtyManager {
   async replayChat(sessionId: string): Promise<boolean> {
     const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.config) return false;
     const { runId } = run.session; const config = run.config;
-    const said = (event: ChatEvent) => { try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } };
+    // To the window alone (onReplay): nothing here is new, so it is not saved to the log again, passed to phones, or taken
+    // by Discord for an approval to post a second time.
+    const said = (event: ChatEvent) => { try { (this.dependencies.onReplay ?? this.dependencies.onChat)?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } };
     const conversation = run.ready?.type === 'ready' ? run.ready.conversationId : '';
     let history: Extract<ChatEvent, { type: 'history' }> | null = null;
     if (conversation && isBuiltInAgent(config)) try { history = await this.dependencies.chatHistory?.({ ...config, resumeId: conversation }) ?? null; } catch { /* Shown without its earlier messages. */ }

@@ -5,7 +5,8 @@ import { handoffHead } from '../../../shared/bot-handoff';
 import { botRole, DEFAULT_ROLE } from '../../../shared/bot-roles';
 import { BOT_CHAT_LIMIT, type BotChatView } from '../../../shared/bot-chat';
 import { ChatView, type BotChatOptions } from '../chat/ChatView';
-import { botChatSeen, botChatSession, reportWriting, showSavedConversation, wakeBotChat } from '../../state/bot-chats';
+import { botChatSeen, botChatSession, botChatShown, reportWriting, showSavedConversation, wakeBotChat } from '../../state/bot-chats';
+import { useWorkspaceStore } from '../../state/workspace-store';
 import { forgetChat, keptChats, useChatStore } from '../../state/chat-store';
 import { workbench } from '../../runtime/workbench';
 import { jumpToChannel } from '../shell/StatusBar';
@@ -23,6 +24,7 @@ export interface BotTalkProps {
   bot: BotView; /** Its chat as the host runs it (none: never started in this Trace). */ chat: BotChatView | undefined; /** Its chat is still a channel in the workspace. */ tile: boolean; /** Its replies not read yet. */ unread: number;
   /** The intro, drawn at the top of the conversation; `ask` sends a question as it is pressed (none: no chat to ask in). */ intro: (ask?: (text: string) => void) => ReactNode;
   /** Why nothing may be sent (the bot or its team is paused), and what resumes it. */ held?: { reason: string; action?: ReactNode };
+  /** The details lie over the page (a narrow size): the conversation is not seen, so its replies are not read. */ covered?: boolean;
 }
 /** The agent's name as the chat says it. */
 export const agentWord = (bot: Pick<BotView, 'engine'>) => bot.engine.engine === 'custom' ? lookOf(useAgentStore.getState().agents, bot.engine.agent).name : AGENT_NAME[bot.engine.engine];
@@ -49,11 +51,13 @@ export function runMessage(bot: Pick<BotView, 'routines' | 'chatSessionId'>, run
   return said[said.length - 1 - later]?.id ?? null;
 }
 
-export function BotTalk({ bot, chat, tile, unread, intro, held }: BotTalkProps) {
+export function BotTalk({ bot, chat, tile, unread, intro, held, covered = false }: BotTalkProps) {
   const chats = botHasChat(bot.engine.engine); const running = Boolean(chat && chat.status !== 'stopped');
   // Looking at it reads its replies.
-  useEffect(() => { if (unread && document.hasFocus()) botChatSeen(bot.id); }, [bot.id, unread]);
-  useEffect(() => { const seen = () => botChatSeen(bot.id); window.addEventListener('focus', seen); return () => window.removeEventListener('focus', seen); }, [bot.id]);
+  // Only while its conversation is really seen (botChatShown): not under the details laid over the page, nor while another page is shown.
+  const view = useWorkspaceStore((state) => state.activeView);
+  useEffect(() => { if (unread && botChatShown(bot.chatSessionId)) botChatSeen(bot.id); }, [bot.id, bot.chatSessionId, unread, covered, view]);
+  useEffect(() => { const seen = () => { if (botChatShown(bot.chatSessionId)) botChatSeen(bot.id); }; window.addEventListener('focus', seen); return () => window.removeEventListener('focus', seen); }, [bot.id, bot.chatSessionId]);
   // Its thread and the message being written in it are no workspace channel's: kept when the workspace forgets its closed channels' (forgetChatsExcept).
   useEffect(() => { if (chats && !tile) keptChats.add(bot.chatSessionId); }, [bot.chatSessionId, chats, tile]);
   // Stopped: its conversation as its CLI saved it, read while it is not running.
@@ -72,7 +76,7 @@ export function BotTalk({ bot, chat, tile, unread, intro, held }: BotTalkProps) 
   if (tile) return <div className="bot-main-scroll"><div className="bot-col">{intro()}
     <div className="ui-banner bot-chat-tile" role="status"><p>{bot.name}’s chat is open as a channel in the workspace. Write to it there. Once you close that channel, its chat is here, on the same conversation.</p>
       <p><button type="button" className="button secondary small" onClick={() => jumpToChannel(bot.chatSessionId)}><MessageSquare aria-hidden="true" />Go to its channel</button></p></div></div></div>;
-  return <div className="bot-talk">
+  return <div className="bot-talk" data-bot-chat={bot.chatSessionId}>
     {(chat?.queued ?? 0) > 0 && <p className="ui-banner bot-queued" role="status">Your message waits: all {BOT_CHAT_LIMIT} bots’ chats are busy. It goes as soon as one is free.</p>}
     {chat?.status === 'stopped' && chat.error && <p className="error-message bot-chat-error" role="alert">{chat.error}</p>}
     <ChatView key={bot.chatSessionId} session={botChatSession(bot, chat)} bot={options} />

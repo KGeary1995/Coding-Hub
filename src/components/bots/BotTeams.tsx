@@ -125,7 +125,7 @@ function BotMain({ bot, team, data, learned, panelOpen, busy, started, local, ac
       {team.paused ? <button type="button" className="button secondary" title="Let the whole team work again" {...whileBusy(busy)} onClick={() => actions.pauseTeam(team, false)}><Play aria-hidden="true" />Resume the team</button>
         : <button type="button" className="button secondary" title={bot.paused ? 'Let it work again' : 'Stops what it is doing. It does nothing until you resume it'} {...whileBusy(busy)} onClick={() => actions.pause(bot)}>{bot.paused ? <><Play aria-hidden="true" />Resume</> : <><Pause aria-hidden="true" />Pause</>}</button>}
       <button type="button" className="quiet-button bot-narrow" data-bot-details aria-expanded={panelOpen} onClick={actions.togglePanel}>Details</button></header>
-    <BotTalk bot={bot} chat={chat} tile={Boolean(tiles?.has(bot.chatSessionId))} unread={unread?.[bot.id] ?? 0} intro={intro} {...(chatHeld ? { held: chatHeld } : {})} />
+    <BotTalk bot={bot} chat={chat} tile={Boolean(tiles?.has(bot.chatSessionId))} unread={unread?.[bot.id] ?? 0} intro={intro} covered={panelOpen} {...(chatHeld ? { held: chatHeld } : {})} />
   </section>;
 }
 /** A team's overview in the page's middle: what the team is, its numbers, and, where the details are not beside the page, its three lists. */

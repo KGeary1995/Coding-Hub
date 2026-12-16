@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotChatView } from '../../shared/bot-chat';
 import type { BotView } from '../../shared/bots';
 import { applyChatEvent, chatDrafts, chatRested, chatSent, forgetChatsExcept, keptChats, useChatStore } from './chat-store';
-import { applyBotChats, botChatEvent, botChatReplied, botChatSeen, botChatSession, lookingAt, reportWriting, useBotChats, watchBotDrafts } from './bot-chats';
+import { applyBotChats, botChatEvent, botChatReplied, botChatSeen, botChatSession, botChatShown, loadBotChats, reportWriting, useBotChats, watchBotDrafts, watchBotTiles } from './bot-chats';
 import { createSession, useWorkspaceStore } from './workspace-store';
 import { needsYou } from './needs-you';
 
 const view = (change: Partial<BotChatView> = {}): BotChatView => ({ botId: 'bot-1', name: 'Scout', sessionId: 'chat-1', team: 'project:c:/work/app', status: 'running', runId: 'run-1', config: { engine: 'claude', chat: true, permissions: 'edits', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cwd: 'C:\\Work\\App', resumed: false, busy: false, waiting: null, queued: 0, error: null, saved: false, ...change });
-afterEach(() => { useBotChats.setState({ chats: {}, unread: {}, loaded: false }); useChatStore.setState({ threads: {} }); useWorkspaceStore.setState({ sessions: [] }); lookingAt(() => null); });
+afterEach(() => { useBotChats.setState({ chats: {}, unread: {}, loaded: false }); useChatStore.setState({ threads: {} }); useWorkspaceStore.setState({ sessions: [] }); });
 
 describe('bots’ chats in the window (docs/bots.md, section 22)', () => {
   it('starts a chat’s thread with each run from the host’s list, keeps it through a restart, closes its approvals when it stops, and keeps it when the workspace forgets its channels', () => {
@@ -61,6 +61,38 @@ describe('bots’ chats in the window (docs/bots.md, section 22)', () => {
     botChatReplied('chat-1'); botChatReplied('chat-1'); botChatReplied('not-a-bot-chat');
     expect(useBotChats.getState().unread).toEqual({ 'bot-1': 2 });
     botChatSeen('bot-1'); expect(useBotChats.getState().unread).toEqual({});
+  });
+  it('asks for a running chat’s conversation as the window loads again, also when a push already started its thread empty', async () => {
+    const asked: { action: string; sessionId?: string }[] = []; const list = [view(), view({ sessionId: 'chat-2', botId: 'bot-2', runId: 'run-7' }), view({ sessionId: 'chat-3', botId: 'bot-3', status: 'stopped', runId: null })];
+    vi.stubGlobal('window', { codingHub: { workbench: async (request: { action: string; sessionId?: string }) => { asked.push(request); return { ok: true, value: request.action === 'bot-chat-list' ? list : true }; } } });
+    try {
+      // The host's push landed first: chat-1's thread is on its run already, with nothing in it. chat-2 shows its conversation.
+      applyBotChats([list[0], list[1]]); applyChatEvent({ sessionId: 'chat-2', runId: 'run-7', event: { type: 'user', text: 'seen here', images: 0, remote: true } });
+      await loadBotChats(); await Promise.resolve();
+      expect(asked.filter((request) => request.action === 'bot-chat-resync')).toEqual([{ action: 'bot-chat-resync', sessionId: 'chat-1' }]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('reads a bot’s replies only while its conversation is really seen: Trace in front, the Bots page shown, nothing laid over it', () => {
+    const node = (change: { covered?: boolean; hidden?: boolean } = {}) => ({ closest: (selector: string) => change.covered && selector === '[inert]' ? {} : null, checkVisibility: () => !change.hidden });
+    const page = (focused: boolean, found: ReturnType<typeof node> | null) => ({ hasFocus: () => focused, querySelector: (selector: string) => selector === '.bot-talk[data-bot-chat="chat-1"]' ? found : null }) as unknown as Document;
+    useWorkspaceStore.setState({ activeView: 'bots' });
+    expect(botChatShown('chat-1', page(true, node()))).toBe(true);
+    expect(botChatShown('chat-1', page(false, node()))).toBe(false); // Trace is not in front
+    expect(botChatShown('chat-1', page(true, node({ covered: true })))).toBe(false); // the details lie over it (a narrow page)
+    expect(botChatShown('chat-1', page(true, node({ hidden: true })))).toBe(false);
+    expect(botChatShown('chat-1', page(true, null))).toBe(false); // another bot, or the team's overview, is shown
+    useWorkspaceStore.setState({ activeView: 'workspace' }); expect(botChatShown('chat-1', page(true, node()))).toBe(false); // another page
+    expect(botChatShown('chat-1', undefined)).toBe(false);
+  });
+  it('tells the host at once which channels were closed, so a bot’s chat among them is the host’s before the workspace is saved', async () => {
+    const asked: unknown[] = []; vi.stubGlobal('window', { codingHub: { workbench: async (request: unknown) => { asked.push(request); return { ok: true, value: null }; } } });
+    try {
+      useWorkspaceStore.setState({ sessions: [{ ...createSession('claude'), id: 'chat-1' }, { ...createSession('codex'), id: 'other' }] });
+      const stop = watchBotTiles();
+      useWorkspaceStore.setState({ sessions: [{ ...createSession('codex'), id: 'other' }, { ...createSession('claude'), id: 'new' }] }); await Promise.resolve();
+      expect(asked).toEqual([{ action: 'bot-chat-untiled', sessionIds: ['chat-1'] }]);
+      stop(); useWorkspaceStore.setState({ sessions: [] }); await Promise.resolve(); expect(asked).toHaveLength(1);
+    } finally { vi.unstubAllGlobals(); }
   });
   it('lists a bot’s chat waiting for an approval in Needs you, by its bot, to open on the Bots page', () => {
     const waiting = view({ waiting: { message: 'Approve Write: notes.txt', at: '2026-12-15T10:00:00.000Z' } });

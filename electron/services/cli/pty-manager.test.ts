@@ -521,9 +521,9 @@ describe('Chat channels', () => {
     expect(events.at(-1)).toMatchObject({ type: 'exit' });
   });
   it('lets the window write to and answer a bot’s chat the host runs, says where its turn is, and gives a window that loaded again its conversation and open approval', async () => {
-    const chats: { owner: number; envelope: ChatEnvelope }[] = []; const asked: unknown[] = [];
+    const live: { owner: number; envelope: ChatEnvelope }[] = []; const replays: { owner: number; envelope: ChatEnvelope }[] = []; let chats = live; const asked: unknown[] = [];
     const history = { type: 'history' as const, messages: [{ role: 'user' as const, text: 'earlier', images: 0 }], results: {} };
-    const manager = new PtyManager(() => {}, { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (owner, envelope) => chats.push({ owner, envelope }), chatHistory: (config) => { asked.push(config); return history; } });
+    const manager = new PtyManager(() => {}, { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (owner, envelope) => live.push({ owner, envelope }), onReplay: (owner, envelope) => replays.push({ owner, envelope }), chatHistory: (config) => { asked.push(config); return history; } });
     managers.push(manager);
     const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
     const session = await manager.start(HOST_OWNER, chatRequest('bot-chat'));
@@ -540,14 +540,15 @@ describe('Chat channels', () => {
     expect(chats.every((chat) => chat.owner === HOST_OWNER)).toBe(true); expect(manager.chatState('bot-chat')?.awaiting).toBe(true);
     const permission = chats.find((chat) => chat.envelope.event.type === 'permission')!.envelope.event as { requestId: string };
     // A window that loaded again: the conversation from the CLI's transcript, the reply under way, the model and the approval still open.
-    chats.length = 0; expect(await manager.replayChat('bot-chat')).toBe(true);
+    // For that window alone (onReplay): the chat's other listeners (the saved log, phones, Discord's approvals) are told nothing twice.
+    live.length = 0; chats = replays; expect(await manager.replayChat('bot-chat')).toBe(true); expect(live).toEqual([]);
     expect(asked).toEqual([expect.objectContaining({ resumeId: '11111111-2222-4333-8444-555555555555' })]);
     expect(chats.map((chat) => chat.envelope.event.type)).toEqual(['history', 'ready', 'permission']);
     expect(chats[0].envelope.event).toMatchObject({ type: 'history', working: true, messages: history.messages });
     expect((chats[2].envelope.event as { requestId: string }).requestId).toBe(permission.requestId);
     manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: permission.requestId, allow: true });
     await until(() => manager.chatState('bot-chat')?.turnOpen === false);
-    chats.length = 0; await manager.replayChat('bot-chat'); expect(chats.map((chat) => chat.envelope.event.type)).toEqual(['history', 'ready']);
+    replays.length = 0; await manager.replayChat('bot-chat'); expect(chats.map((chat) => chat.envelope.event.type)).toEqual(['history', 'ready']);
     expect(await manager.replayChat('no-such-chat')).toBe(false);
   });
   it('declines an approval with what the person wrote instead, and records that as their message', async () => {

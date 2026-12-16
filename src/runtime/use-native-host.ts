@@ -9,7 +9,7 @@ import { refreshLinked, routeLinkedEvent } from './linked-terminals';
 import { linkedChatKey, receiveChat, receiveReplay } from '../components/chat/RemoteChat';
 import { archiveFindings, forgetTable, rememberTable, restoreTables } from './round-table';
 import { sideEvent, watchSideChats } from './side-chat';
-import { applyBotChats, botChatEvent, botChatReplied, loadBotChats, watchBotDrafts } from '../state/bot-chats';
+import { applyBotChats, botChatEvent, botChatReplied, loadBotChats, watchBotDrafts, watchBotTiles } from '../state/bot-chats';
 import { openBotPage } from '../state/bot-store';
 import { applyChatEvent, chatEnded, chatStarted } from '../state/chat-store';
 import { arrangeTiles, channelsFullNote, channelsOf, createSession, hiddenSeats, resumeConfig, RESUMED_TITLE, leadOf, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
@@ -182,7 +182,7 @@ export function useNativeHost() {
     // A side chat closes with its channel's run.
     const unsubscribeSides = watchSideChats();
     // Bots' chats the host runs on the Bots page (docs/bots.md, section 22): the whole list on each change, and as the window opens.
-    const unsubscribeBotChats = host.onBotChats(applyBotChats); void loadBotChats(); const stopBotDrafts = watchBotDrafts();
+    const unsubscribeBotChats = host.onBotChats(applyBotChats); void loadBotChats(); const stopBotDrafts = watchBotDrafts(); const stopBotTiles = watchBotTiles();
     const stopRecent = rememberProjects();
     const stopTasks = startTaskAutomation();
     // A closed Round Table's findings that could not be written to shared memory stay with its channel (Needs you lists
@@ -283,7 +283,7 @@ export function useNativeHost() {
     });
     void load(); reloadWorkspace = () => { void load(); };
     void refreshEngines();
-    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeBotChats(); stopBotDrafts(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribeBots(); unsubscribePreview(); unsubscribeScreen(); };
+    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeBotChats(); stopBotDrafts(); stopBotTiles(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribeBots(); unsubscribePreview(); unsubscribeScreen(); };
   }, []);
   useEffect(() => { releaseRemovedTerminals(sessionIds ? sessionIds.split('\n') : []); }, [sessionIds]);
 }

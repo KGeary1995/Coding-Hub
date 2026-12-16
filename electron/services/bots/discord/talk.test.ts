@@ -175,6 +175,13 @@ describe('Discord: approvals as buttons', () => {
     chat(permission(requestId, extra)); await until(() => customIds(last(ops)).length > 0); return { ops, message: last(ops)! };
   }
 
+  it('posts one message for a request it is told of twice (a window that loaded again was given its open approvals), with one timer', async () => {
+    const { ops, message } = await asked(); const count = posts(ops).length;
+    chat(permission('r1')); chat(permission('r1')); await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(posts(ops)).toHaveLength(count); expect(last(ops)!.id).toBe(message.id);
+    // Still the one that answers it: nothing was left behind to expire as No later.
+    fake.press(PERSON, customIds(message)[0].custom_id, ops, GUILD, message.id); await until(() => fake.callbacks.length === 1); expect(answers).toEqual([{ requestId: 'r1', allow: true }]);
+  });
   it('posts Yes, No and Allow edits; an owner’s Yes answers it and updates the message within the interaction', async () => {
     const { ops, message } = await asked(); expect(message.content).toMatch(/^\*\*Ops\*\* wants to use \*\*Bash\*\*:\n```\nnpm test\n```\nAnswer within 15 minutes/);
     const buttons = customIds(message); expect(buttons.map((button) => [button.label, button.style])).toEqual([['Yes', 3], ['No', 4], ['Yes, and allow edits for this chat', 2]]);

@@ -57,7 +57,9 @@ async function botChatSmoke() {
     await sleep(600); assert.equal(await page.locator('.bot-roster [aria-current="true"]').getAttribute('data-member'), bot.id, 'the roster still marks the bot shown');
     await say('hello there');
     // Shown at once, as the person's, while its chat starts; the box keeps the keyboard.
-    await page.locator('.bot-talk .chat-message.user').getByText('hello there', { exact: true }).waitFor({ timeout: 2000 });
+    // Before its chat runs: waited for as a condition (no fixed time), then checked against the host, whose chat is still starting or has only just started with no reply.
+    await page.locator('.bot-talk .chat-message.user').getByText('hello there', { exact: true }).waitFor();
+    assert.ok(!(await thread()).includes('Reply 1 to: hello there'), 'the message shows before any reply');
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Message to Scout');
     await page.locator('.bot-talk .chat-working').waitFor();
     await until(async () => (await thread()).includes('Reply 1 to: hello there'), 'the reply');

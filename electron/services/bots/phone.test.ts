@@ -102,5 +102,9 @@ describe('bots on the phone', () => {
     server.onSessionEvent({ type: 'attention', sessionId: chatSession, runId: '12121212-1212-4121-8121-121212121212', message: 'Approve Write: notes.txt', at: '2026-12-15T10:00:00Z' });
     for (let i = 0; i < 50 && !pushes.length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
     expect(pushes[0]).toMatchObject({ title: 'ops needs you', view: 'bots', botId: data.bots[0].id });
+    // Its failure too: named by its bot, opening the phone's Bots at it (the phone has no channel for it).
+    server.onSessionEvent({ type: 'exit', sessionId: chatSession, runId: '12121212-1212-4121-8121-121212121212', exitCode: 1, diagnostic: 'CLI exited with code 1.\nNot signed in' });
+    for (let i = 0; i < 50 && pushes.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(pushes[1]).toMatchObject({ title: 'ops’s chat stopped with an error', body: 'Not signed in (CLI exited with code 1.)', view: 'bots', botId: data.bots[0].id });
   });
 });

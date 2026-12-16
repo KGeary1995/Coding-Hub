@@ -42,20 +42,29 @@ export function applyBotChats(list: BotChatView[]) {
  */
 export async function loadBotChats() {
   let list: BotChatView[]; try { list = await workbench<BotChatView[]>({ action: 'bot-chat-list' }); } catch { return; }
-  const fresh = list.filter((chat) => chat.status === 'running' && chat.runId && useChatStore.getState().threads[chat.sessionId]?.runId !== chat.runId);
+  // Also one whose thread is on this run but empty: a push that landed between this window loading and this answer
+  // started the thread already, with nothing of the conversation or its open approvals in it.
+  const fresh = list.filter((chat) => { const thread = useChatStore.getState().threads[chat.sessionId]; return chat.status === 'running' && chat.runId && (thread?.runId !== chat.runId || !thread.items.length); });
   applyBotChats(list);
   for (const chat of fresh) void workbench({ action: 'bot-chat-resync', sessionId: chat.sessionId }).catch(() => {});
 }
 /** A session event of a bot's chat the host runs (it is no channel): its state comes with the host's list. True when it was one. */
 export const botChatEvent = (event: Pick<SessionEvent, 'sessionId'>) => Boolean(botChatOf(event.sessionId)) && !useWorkspaceStore.getState().sessions.some((session) => session.id === event.sessionId);
 
-/** The bot shown on the Bots page now (`bot-store` says it), for unread: set by the page. */
-let looking: (() => string | null) = () => null;
-export function lookingAt(read: () => string | null) { looking = read; }
-/** A reply ended in a bot's chat: unread, unless the person is looking at that bot on the Bots page with Trace in front. */
+/**
+ * Whether the person can see a bot's conversation now: Trace is in front, the Bots page is the page shown, that bot's
+ * conversation is drawn (BotTalk marks it `data-bot-chat`) and nothing covers it (the details laid over the page at a
+ * narrow size make what is under them `inert`). Only then are its replies read.
+ */
+export function botChatShown(sessionId: string, page: Pick<Document, 'hasFocus' | 'querySelector'> | undefined = typeof document === 'undefined' ? undefined : document): boolean {
+  if (!page?.hasFocus() || useWorkspaceStore.getState().activeView !== 'bots') return false;
+  const node = page.querySelector(`.bot-talk[data-bot-chat="${sessionId}"]`); if (!node || node.closest('[inert]')) return false;
+  return typeof node.checkVisibility === 'function' ? node.checkVisibility() : true;
+}
+/** A reply ended in a bot's chat: unread, unless the person can see that conversation. */
 export function botChatReplied(sessionId: string) {
   const chat = botChatOf(sessionId); if (!chat) return;
-  if (typeof document !== 'undefined' && document.hasFocus() && looking() === chat.botId) return;
+  if (botChatShown(sessionId)) return;
   useBotChats.setState((state) => ({ unread: { ...state.unread, [chat.botId]: (state.unread[chat.botId] ?? 0) + 1 } }));
 }
 /** The person looked at the bot: its replies are read. */
@@ -79,6 +88,18 @@ export async function showSavedConversation(sessionId: string, agent: string) {
 /** The person's message for a bot's chat that is not running: the host starts it and sends it (the thread shows it from the chat's own event). Why not, or null. */
 export async function wakeBotChat(botId: string, text: string, images: ChatImage[]): Promise<{ queued?: true } | string> {
   try { return await workbench<{ queued?: true }>({ action: 'bot-chat-say', botId, text, images }); } catch (error) { return (error as Error).message; }
+}
+/**
+ * Channels closed in this window are told to the host at once (docs/bots.md, section 22.6): a bot's chat among them is
+ * the host's from then, though the workspace is saved without it only a moment later. In that gap a routine went to the
+ * window (which made the tile again) and the page's own message was refused. Returns the function that stops it.
+ */
+export function watchBotTiles(): () => void {
+  let before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id));
+  return useWorkspaceStore.subscribe((state) => {
+    const now = new Set(state.sessions.map((session) => session.id)); const closed = [...before].filter((id) => !now.has(id)); before = now;
+    if (closed.length) void workbench({ action: 'bot-chat-untiled', sessionIds: closed.slice(0, 64) }).catch(() => {});
+  });
 }
 /**
  * Whether a message is being written in a bot's chat (the hold that keeps routines out of it): told when it starts, at

@@ -13,6 +13,7 @@ import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
 import { chatImage, chatRequestSchema, modelValue, permissionLevelSchema } from '../../../shared/schemas';
 import { MAX_SEATS } from '../../../shared/table-seats';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
+import { exitReason } from '../../../shared/bot-chat';
 import { exitNotice, isPersonInput } from '../../../shared/terminal-input';
 import { sessionTopic } from '../../../shared/channel-name';
 import { HubError } from '../cli/engine-adapter';
@@ -618,7 +619,9 @@ export class RemoteServer {
     if (event.type === 'exit') this.output(event.sessionId, event.runId, exitNotice(event.exitCode, event.signal, event.diagnostic));
     // A run that failed carries a diagnostic; a run the person stopped does not.
     if (event.type === 'exit' && event.exitCode !== 0 && event.diagnostic) this.failures.set(event.sessionId, event.diagnostic.split('\n')[0].slice(0, 160));
-    if (event.type === 'exit' && event.exitCode !== 0 && event.diagnostic && this.server) void this.alert(event.sessionId, 'failed', `${this.channelLabel(event.sessionId)} stopped with an error`, event.diagnostic.split('\n')[0].slice(0, 160)).catch(() => {});
+    // A bot's chat on the Bots page is no channel: its alert names the bot and opens the phone's Bots at it, as its approval's does.
+    if (event.type === 'exit' && event.exitCode !== 0 && event.diagnostic && this.server) { const bot = this.host.botChatName?.(event.sessionId) ?? null; const why = event.diagnostic.split('\n')[0].slice(0, 160);
+      void (bot ? this.alert(event.sessionId, 'failed', `${bot.name}’s chat stopped with an error`, exitReason(event.diagnostic).slice(0, 160), undefined, { view: 'bots', botId: bot.botId }) : this.alert(event.sessionId, 'failed', `${this.channelLabel(event.sessionId)} stopped with an error`, why)).catch(() => {}); }
     if (event.type === 'exit') this.done.delete(event.sessionId);
     if (event.type === 'answered' || event.type === 'exit') { this.attention.delete(event.sessionId); this.broadcastChannels(); }
   }

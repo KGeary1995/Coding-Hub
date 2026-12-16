@@ -13,6 +13,12 @@ export const BOT_CHAT_LIMIT = 4;
 export const BOT_CHAT_IDLE_MS = 5 * 60_000;
 /** How long the person counts as writing in a bot's chat after the window last said so: a reload or a crash cannot hold it for good. */
 export const BOT_CHAT_WRITING_MS = 60_000;
+/**
+ * A reply of the person's own with no sign of work at all for this long (no text, tool call or result, no approval asked)
+ * is stopped by Trace, which says so in the thread: a turn that never ends would keep one of the BOT_CHAT_LIMIT places and
+ * hold backups for good. A routine's turn is given its bot's minutes a run instead.
+ */
+export const BOT_CHAT_SILENT_MS = 30 * 60_000;
 /** Messages the person sent while every bot chat was busy, kept for one bot until one is free. */
 export const BOT_CHAT_QUEUE = 5;
 
@@ -37,11 +43,13 @@ export type BotChatRequestOf =
   /** The person's message for a bot's chat that is not running (it starts, then takes it), or that waits for a free chat. */
   | { action: 'bot-chat-say'; botId: string; text: string; images?: import('./chat').ChatImage[] }
   /** Whether the person is writing in a bot's chat on the page (the hold). */
-  | { action: 'bot-chat-writing'; sessionId: string; writing: boolean }
+  | { action: 'bot-chat-writing'; sessionId: string; writing: boolean; /** The person typed just now (a draft only left in the box holds routines out, but does not keep the chat from its idle stop). */ typed?: boolean }
   /** A window that loaded again: a running chat's conversation, from its CLI's transcript, with its open approvals. */
   | { action: 'bot-chat-resync'; sessionId: string }
   /** /clear in a bot's chat: it stops, and its next message starts a new conversation. */
-  | { action: 'bot-chat-new'; botId: string };
+  | { action: 'bot-chat-new'; botId: string }
+  /** Channels the window just closed: a bot's chat among them is the host's from now, before the workspace is saved without it. */
+  | { action: 'bot-chat-untiled'; sessionIds: string[] };
 /** What the phone gets of every bot's chat (GET /api/bot-chats): the same for a chat that is a channel in the workspace (`workspace`). */
 export interface RemoteBotChat { botId: string; sessionId: string; running: boolean; runId: string | null; busy: boolean; waiting: string | null; workspace: boolean; queued: number; engine: 'claude' | 'codex' | 'custom'; agentName?: string }
 
@@ -65,6 +73,14 @@ export function botChatConfig(request: Pick<BotChatRequest, 'engine' | 'permissi
   return { ...rest, ...(request.profile ? { accountProfileId: request.profile } : {}), ...(resumeId && (was ?? null) === (request.profile ?? null) ? { resumeId } : {}) };
 }
 
+/**
+ * Why a bot's chat stopped with an error, as its page and its alerts say it: the CLI's own last line, then the exit code
+ * (a run's diagnostic is "CLI exited with code N." and under it the end of what the CLI printed).
+ */
+export function exitReason(diagnostic: string): string {
+  const lines = diagnostic.split('\n').map((line) => line.trim()).filter(Boolean); const code = lines[0] ?? ''; const last = lines.length > 1 ? lines[lines.length - 1] : '';
+  return (last ? `${last.slice(0, 260)} (${code})` : code).slice(0, 300);
+}
 /** What a chat cut off mid-reply by Trace closing is sent once it is running again (T3 Code's restart continuation). */
 export const CONTINUE_REQUEST = 'Trace closed while you were in the middle of your reply (an update or a restart), so that reply was cut off. Check what you had already done, then continue where you left off.';
 
