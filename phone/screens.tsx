@@ -250,7 +250,8 @@ type ActNote = { text: string; undo?: { action: RemoteBotAction; done: string } 
  * watch-only meanwhile) means the list shown is stale, and the screen has no other refresh.
  */
 export async function botAct(send: () => Promise<unknown>, done: string, undo: ActNote['undo'], say: (note: ActNote) => void, reload: () => void) {
-  try { await send(); say({ text: done, ...(undo ? { undo } : {}) }); } catch (error) { say({ text: (error as Error).message }); }
+  // The computer words a pause itself, once its background runner answered (stopped, stopping, or finishing first): said as it is.
+  try { const answer = await send() as { said?: unknown } | null | undefined; say({ text: typeof answer?.said === 'string' ? answer.said : done, ...(undo ? { undo } : {}) }); } catch (error) { say({ text: (error as Error).message }); }
   reload();
 }
 interface BotsListProps { data: RemoteBots; chats: RemoteBotChat[] | null; seen: Record<string, BotReplies>; canRun: boolean; act: Act; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean; openBotChat?: (botId: string, name: string) => void }
@@ -295,7 +296,7 @@ export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = 
     {/* A bot's chat waiting for an approval says so, as Needs you does on the computer. */}
     {chatOf(chats, bot.id)?.waiting && <p className="meta bot-needs" role="status">Needs you: {chatOf(chats, bot.id)!.waiting}</p>}
     <div className="row">{bot.chat !== false && (go ? <button type="button" className="primary small" onClick={go}>Open chat</button> : <span className="dim bot-chat-off">Its chat opens here once it runs on the computer.</span>)}
-      {canRun && <button type="button" className="small" onClick={() => act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused: what it was doing was stopped.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
+      {canRun && <button type="button" className="small" onClick={() => act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
     {/* A paused bot does nothing (docs/bots.md, section 21): Run now is off, and why is said, as its chat takes no message. */}
     {botPausedNote(bot, data.pausedAll) && <p className="meta bot-paused" role="status">{botPausedNote(bot, data.pausedAll)}</p>}
     {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused && <span className="routine-paused"> · Off: runs only with Run now</span>}</span>
@@ -308,7 +309,7 @@ export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = 
     return <section key={team.key} className="bot-team" aria-labelledby={`team-${team.key}`}>
       <div className="bot-team-head"><h2 id={`team-${team.key}`}>{team.name}{needs > 0 && <span className="count waiting" aria-hidden="true">{needs}</span>}</h2>
         {/* A team is paused and resumed as a whole; the group of bots with their own folder is no team (Pause all, or each bot's own). */}
-        {canRun && !team.own && <button type="button" className="small" aria-label={`${team.paused ? 'Resume' : 'Pause'} the team ${team.name}`} onClick={() => act({ action: team.paused ? 'team-resume' : 'team-pause', team: team.key }, team.paused ? `${team.name} resumed: its bots’ schedules go on from now.` : `${team.name} paused: what its bots were doing was stopped.`)}>{team.paused ? 'Resume the team' : 'Pause the team'}</button>}</div>
+        {canRun && !team.own && <button type="button" className="small" aria-label={`${team.paused ? 'Resume' : 'Pause'} the team ${team.name}`} onClick={() => act({ action: team.paused ? 'team-resume' : 'team-pause', team: team.key }, team.paused ? `${team.name} resumed: its bots’ schedules go on from now.` : `${team.name} paused.`)}>{team.paused ? 'Resume the team' : 'Pause the team'}</button>}</div>
       <p className="meta bot-team-line">{teamLine(team, bots, needs, fresh)}{lead ? ` · Led by ${lead.name}` : ''}</p>
       {team.paused && <p className="meta bot-paused" role="status">This team is paused: its bots run nothing and take no messages until the team is resumed{canRun ? '.' : ' on the computer, or from a phone that may start and stop agents.'}</p>}
       <TeamNeeds bots={bots} chats={chats} canRun={canRun} act={act} open={open} />

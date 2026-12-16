@@ -1,0 +1,36 @@
+import { describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { ChatImage } from '../../../shared/chat';
+// Server rendering reads a store's initial state, so the threads come from this stand-in.
+vi.mock('../../state/chat-store', async (actual) => ({ useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads: {} }), chatAnswered: () => {}, chatSuggestionUsed: () => {}, chatWorking: (await actual<typeof import('../../state/chat-store')>()).chatWorking }));
+const { RemoteChat, changeDraft, chatDraft, draftSent, hasChatDrafts, linkedChatKey } = await import('./RemoteChat');
+
+const image = (data: string): ChatImage => ({ mediaType: 'image/png', data });
+
+describe('a message being written in a chat on the phone or another computer’s tab (audit #10)', () => {
+  it('keeps what is written and attached while a send is on its way, and drops only what went once it is taken', () => {
+    const first = image('Zmlyc3Q='); const second = image('c2Vjb25k');
+    changeDraft('chat', () => ({ text: 'the first message', images: [first] })); const submitted = chatDraft('chat');
+    // The answer is held back: a follow-up is written and another image attached meanwhile.
+    changeDraft('chat', (draft) => ({ ...draft, text: 'the follow-up' })); changeDraft('chat', (draft) => ({ ...draft, images: [...draft.images, second] }));
+    draftSent('chat', submitted);
+    expect(chatDraft('chat')).toEqual({ text: 'the follow-up', images: [second] });
+    // Nothing changed while it went: the box is empty again, and no draft is left over.
+    draftSent('chat', chatDraft('chat')); expect(chatDraft('chat')).toEqual({ text: '', images: [] }); expect(hasChatDrafts()).toBe(false);
+  });
+  it('shows an unsent message again when the chat is drawn again (a new run, an idle stop, the chat opened again)', () => {
+    changeDraft('bot-chat', () => ({ text: 'not sent yet', images: [image('aW1hZ2U=')] }));
+    for (const running of [false, true]) {
+      const html = renderToStaticMarkup(<RemoteChat sessionId="bot-chat" runId={running ? 'run-2' : null} engine="claude" running={running} send={async () => {}} wake={async () => {}} />);
+      expect(html).toMatch(/<textarea[^>]*>not sent yet<\/textarea>/); expect(html).toContain('src="data:image/png;base64,aW1hZ2U="');
+    }
+    expect(hasChatDrafts()).toBe(true); changeDraft('bot-chat', () => ({ text: '', images: [] })); expect(hasChatDrafts()).toBe(false);
+  });
+  it('keeps each computer’s chats apart', () => {
+    changeDraft(linkedChatKey('pc-a')('chat'), () => ({ text: 'for A', images: [] }));
+    const other = renderToStaticMarkup(<RemoteChat sessionId="chat" runId="r" engine="codex" running keyOf={linkedChatKey('pc-b')} send={async () => {}} />);
+    expect(other).not.toContain('for A');
+    expect(renderToStaticMarkup(<RemoteChat sessionId="chat" runId="r" engine="codex" running keyOf={linkedChatKey('pc-a')} send={async () => {}} />)).toMatch(/<textarea[^>]*>for A<\/textarea>/);
+    changeDraft(linkedChatKey('pc-a')('chat'), () => ({ text: '', images: [] }));
+  });
+});

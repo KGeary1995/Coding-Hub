@@ -170,4 +170,10 @@ describe('a bot action from the phone (docs/bots.md, section 24)', () => {
     await botAct(async () => { throw new Error('This lesson is no longer waiting. Refresh the list.'); }, 'Approved.', undo, (note) => said.push(note), () => { reads++; });
     expect(said[1]).toEqual({ text: 'This lesson is no longer waiting. Refresh the list.' }); expect(reads).toBe(2);
   });
+  it('says a pause as the computer worded it once its background runner answered, not its own guess (audit finding 8)', async () => {
+    const said: { text: string }[] = [];
+    await botAct(async () => ({ ok: true, said: 'Tess paused: the run it started while Trace was closed is still being stopped.' }), 'Tess paused.', undefined, (note) => said.push(note), () => {});
+    await botAct(async () => ({ ok: true }), 'Tess paused.', undefined, (note) => said.push(note), () => {});
+    expect(said.map((note) => note.text)).toEqual(['Tess paused: the run it started while Trace was closed is still being stopped.', 'Tess paused.']);
+  });
 });

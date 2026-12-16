@@ -6,7 +6,7 @@ import type { HeldMeta, HeldRun, HeldTerminals, NotedChat } from '../cli/pty-man
 import { RunnerClient } from './client';
 import { ensureKit, ensureServers, removeOldKits, RUNNER_EXECUTABLE, runnerPlace, runnerSecret, startRunner, type KitServers, type RunnerPlace } from './kit';
 import type { RunnerTerminal, SpawnRequest } from './protocol';
-import type { FiredRun, RunnerRoutine } from './routines';
+import type { FiredRun, RoutineStop, RunnerRoutine } from './routines';
 
 /**
  * Trace's side of the background runner (docs/background-runner.md): PtyManager's terminal runs start in it, and the
@@ -112,6 +112,11 @@ export class BackgroundRunner implements HeldTerminals {
   async firedRoutines(): Promise<{ runs: FiredRun[]; forget: (ids: string[]) => void }> {
     let client: RunnerClient; try { client = await this.connect(false); } catch { return { runs: [], forget: () => {} }; }
     return { runs: await client.fired() ?? [], forget: (ids) => client.forgetFired(ids) };
+  }
+  /** Stops these bots' routine runs in a runner already running (a pause): their records once ended; false from an earlier runner that cannot; null when it cannot say. */
+  async cancelRoutines(stops: RoutineStop[]): Promise<FiredRun[] | null | false> {
+    let client: RunnerClient; try { client = await this.connect(false); } catch { return null; }
+    return client.cancelRoutines(stops);
   }
   /** Lets go of the runner, which keeps every terminal running. */
   close() { this.client?.close(); this.client = null; }

@@ -2,10 +2,11 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encode, FrameReader, Kind, MAX_FRAME_BYTES, RUNNER_PROTOCOL, type Frame, type SpawnRequest } from './protocol';
 import { Runner, type RunnerPty } from './runner';
-import { FIRED_PAGE_BYTES, OUTPUT_BYTES, RunnerRoutines, type FiredRun, type RunnerRoutine } from './routines';
+import { RunnerClient } from './client';
+import { FIRED_PAGE_BYTES, OUTPUT_BYTES, RunnerRoutines, STOP_WAIT_MS, type FiredRun, type RunnerRoutine } from './routines';
 
 class FakePty implements RunnerPty {
   pid = 7; killed = false;
@@ -132,6 +133,31 @@ describe('the runner’s bot routines', () => {
     expect(requests).toHaveLength(1);
   });
 
+  it('stops only the named bots’ runs on a pause, marks them stopped, and answers once they ended (docs/bots.md, section 21.5)', async () => {
+    // Two teams' bots each started a run while Trace was away; Trace pauses b1's team.
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys, requests } = routines(now);
+    clock.set([routine({ id: 'r1', botId: 'b1' }), routine({ id: 'r2', botId: 'b2' })]); clock.tick(); expect(ptys).toHaveLength(2);
+    ptys[0].emit('{"type":"result","result":"Half an answer."}');
+    const answer = await clock.stopBots([{ botId: 'b1', note: 'Stopped: its team was paused.' }]);
+    expect(ptys.map((pty) => pty.killed)).toEqual([true, false]);
+    expect(answer).toMatchObject([{ id: requests[0].id, botId: 'b1', stopped: 'Stopped: its team was paused.', exitCode: 143 }]); expect(answer[0].endedAt).toBeDefined();
+    // The other bot's run goes on, and is not marked.
+    expect(clock.fired().find((record) => record.botId === 'b2')).toMatchObject({ startedAt: expect.any(String) }); expect(clock.fired().find((record) => record.botId === 'b2')!.endedAt).toBeUndefined(); expect(clock.fired().find((record) => record.botId === 'b2')!.stopped).toBeUndefined();
+    // A bot with nothing going: nothing to stop, an empty answer.
+    expect(await clock.stopBots([{ botId: 'b3', note: 'Stopped: the bot was paused.' }])).toEqual([]);
+  });
+
+  it('answers with the run still going when it does not end in time, for Trace to ask again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const now = { value: new Date('2026-12-06T08:00:20Z') }; const stuck = new FakePty(); stuck.kill = () => { stuck.killed = true; };
+      const clock = new RunnerRoutines({ spawn: () => stuck, stop: async (pty) => { pty.kill(); }, now: () => now.value });
+      clock.set([routine()]); clock.tick(); const answer = clock.stopBots([{ botId: 'b1', note: 'Stopped: the bot was paused.' }]);
+      await vi.advanceTimersByTimeAsync(STOP_WAIT_MS); const [record] = await answer;
+      expect(stuck.killed).toBe(true); expect(record).toMatchObject({ stopped: 'Stopped: the bot was paused.' }); expect(record.endedAt).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('stays armed while a routine may run, and not once all are paused', () => {
     const { clock } = routines({ value: new Date() });
     expect(clock.armed()).toBe(false); clock.set([routine()]); expect(clock.armed()).toBe(true); clock.set([routine({ paused: true })]); expect(clock.armed()).toBe(false);
@@ -139,8 +165,8 @@ describe('the runner’s bot routines', () => {
 });
 
 describe('routines over the runner protocol', () => {
-  const servers: net.Server[] = []; const sockets: net.Socket[] = [];
-  afterEach(() => { for (const socket of sockets.splice(0)) socket.destroy(); for (const server of servers.splice(0)) server.close(); });
+  const servers: net.Server[] = []; const sockets: net.Socket[] = []; const clients: RunnerClient[] = [];
+  afterEach(() => { for (const client of clients.splice(0)) client.close(); for (const socket of sockets.splice(0)) socket.destroy(); for (const server of servers.splice(0)) server.close(); });
   it('says routines in its welcome, takes a table, stays while it is armed, and answers fired', async () => {
     let exits = 0; const runner = new Runner('s3cret', { spawn: () => new FakePty(), exit: () => { exits++; }, idleMs: 30 });
     const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-routines-test-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-routines-${randomBytes(6).toString('hex')}.sock`);
@@ -149,12 +175,39 @@ describe('routines over the runner protocol', () => {
     const reader = new FrameReader(); const frames: Frame[] = []; socket.on('data', (chunk: Buffer) => frames.push(...reader.push(chunk)));
     const next = async (kind: number) => { for (let i = 0; i < 100; i++) { const index = frames.findIndex((frame) => frame.kind === kind); if (index >= 0) return frames.splice(index, 1)[0]; await new Promise((resolve) => setTimeout(resolve, 20)); } throw new Error(`no frame ${kind}`); };
     socket.write(encode(Kind.hello, 0, { version: RUNNER_PROTOCOL, secret: 's3cret' }));
-    expect(JSON.parse((await next(Kind.welcome)).payload.toString())).toMatchObject({ routines: true });
+    expect(JSON.parse((await next(Kind.welcome)).payload.toString())).toMatchObject({ routines: true, cancel: true });
+    // A pause's stop with nothing going is answered at once, with no runs; a bad entry is ignored.
+    socket.write(encode(Kind.cancel, 0, { id: 1, stops: [{ botId: 'b1', note: 'Stopped: the bot was paused.' }, { botId: 7 }, null] })); expect(JSON.parse((await next(Kind.cancel)).payload.toString())).toEqual({ id: 1, runs: [] });
     socket.write(encode(Kind.routines, 0, { routines: [routine(), { id: 'bad' }] }));
     socket.write(encode(Kind.fired, 0)); expect(JSON.parse((await next(Kind.fired)).payload.toString()) as FiredRun[]).toEqual([]);
     expect(runner.routines.armed()).toBe(true);
     // Trace leaves: an armed runner does not leave after its idle time.
     socket.destroy(); await new Promise((resolve) => setTimeout(resolve, 120)); expect(exits).toBe(0);
+  });
+
+  /** Two bots' runs started while no Trace was connected; b1's process takes `slow` ms to end once stopped. */
+  async function twoRuns(slow: number, requestMs?: number) {
+    const ptys: FakePty[] = []; const runner = new Runner('s3cret', { spawn: () => { const pty = new FakePty(); pty.kill = () => { pty.killed = true; setTimeout(() => pty.end(143), ptys[0] === pty ? slow : 0); }; ptys.push(pty); return pty; }, exit: () => {}, idleMs: 60_000 });
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-routines-cancel-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-routines-cancel-${randomBytes(6).toString('hex')}.sock`);
+    const server = net.createServer((socket) => runner.connect(socket)); servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
+    runner.routines.set([routine({ id: 'r1', botId: 'b1', checkedAt: '2020-01-01T00:00:00.000Z', cron: '* * * * *' }), routine({ id: 'r2', botId: 'b2', checkedAt: '2020-01-01T00:00:00.000Z', cron: '* * * * *' })]); runner.routines.tick(); expect(ptys).toHaveLength(2);
+    const client = new RunnerClient(address, 's3cret', requestMs); clients.push(client); await client.connect(); return { client, ptys };
+  }
+  it('matches each pause’s answer to its own request when they overlap and answer out of order', async () => {
+    const { client, ptys } = await twoRuns(150);
+    // b1's run takes a while to end; b2's ends at once, so the second request is answered first.
+    const first = client.cancelRoutines([{ botId: 'b1', note: 'Stopped: its team was paused.' }]); const second = client.cancelRoutines([{ botId: 'b2', note: 'Stopped: the bot was paused.' }]);
+    const [one, two] = await Promise.all([first, second]);
+    expect(one).toMatchObject([{ botId: 'b1', stopped: 'Stopped: its team was paused.' }]); expect(two).toMatchObject([{ botId: 'b2', stopped: 'Stopped: the bot was paused.' }]); expect(ptys.map((pty) => pty.killed)).toEqual([true, true]);
+  });
+  it('drops a pause given up on, so its late answer is not taken as the next one’s', async () => {
+    const { client } = await twoRuns(300, 100);
+    expect(await client.cancelRoutines([{ botId: 'b1', note: 'Stopped: its team was paused.' }])).toBeNull();
+    // Asked after the first gave up, answered after the first's late answer came: each its own.
+    await new Promise((resolve) => setTimeout(resolve, 250)); expect(await client.cancelRoutines([{ botId: 'b2', note: 'Stopped: the bot was paused.' }])).toMatchObject([{ botId: 'b2' }]);
+  });
+  it('says false, not unknown, for a runner that does not say cancel (an earlier one)', async () => {
+    const { client } = await twoRuns(0); client.cancel = false; expect(await client.cancelRoutines([{ botId: 'b1', note: 'x' }])).toBe(false);
   });
 
   it('drops its table on stop, and leaves once Trace is gone and nothing else runs', async () => {

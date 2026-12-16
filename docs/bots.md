@@ -55,7 +55,16 @@ Run records are kept apart, `bots/runs/<bot id>.json`, newest 200 per bot: `id`,
 in words, at most 500 characters), `at` (the time it was due or the event came), `startedAt`, `endedAt`, `where`
 (`chat`, `fresh`, `runner`), `result` (`running`, `done`, `failed`, `skipped`, `missed`, `held`, `limited`), `note`,
 `summary` (the reply's text, at most 4,000 characters), `usage` (tokens and cost when the CLI reported them) and, only
-while the run waits, `details` (an event's details, at most 8,000 characters, for a catch-up after a quit: 4.3).
+while the run waits or runs, `details` (an event's details: the at most 8,000 characters its message uses, an empty
+webhook body included, for a catch-up after a quit: 4.3; dropped as the run ends).
+
+**Runs a day** are counted apart from these records, in `bot-starts.json` (this computer's day, local midnight to
+midnight: `{ day, bots: { <bot id>: [run ids] } }`), as each run starts, Trace's and the runner's collected alike, each once by its
+id. So no number of skipped, waiting or Team room records pushing older ones out of the newest 200 gives a bot more runs,
+a restart keeps the count, and the runner's runs left are counted the same way. A started run its history still shows
+today counts too (runs started before the file was kept). A file that cannot be read (in use for a moment, or damaged) is never
+written over: the count reads the run records meanwhile, and the next start tries the file again. Team room requests, the person's messages and Discord turns
+never count (audit 1.79.0, finding 9).
 
 Webhook secrets are in `bot-secrets.json` (mode 0600), not in `bots.json`, so the Bots page and the phone never read
 them: see section 5.3.
@@ -177,7 +186,12 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   run it again. The queue is kept in the run records (`queued`, with an event's `details`), and when the next Trace's
   clock first starts (`reconcile`), each run an earlier Trace left `queued` or `running` (not the runner's) is recorded
   as interrupted (`skipped` if it had not started, `failed` if it had) and queued once more: a schedule's once per
-  routine, an event's each with its details; not for a bot or routine paused since. That is the **one** recovery of a
+  routine, an event's each with its details; not for a bot or routine paused since. An event's details are kept while
+  its run runs too, so one cut off as it ran is made again with them. One recorded without them that needed them (a
+  webhook's or GitHub's event, or a job another bot handed it, recorded by a Trace up to 1.79.0, which dropped them as
+  the run started) is not run blind: it is recorded `failed`, "Needs you: … was not kept, so it was not run again without
+  it." (a handed-on job: run the routine that handed it on again), told as a failure but not counted against
+  the routine's clean runs; for a bot or routine paused since it is only recorded, "Interrupted: …" (audit 1.79.0, finding 7). That is the **one** recovery of a
   run cut off in a bot's chat, at the run's own limits (its routine level's cap, its day's runs): the chat is never asked
   to go on as the person's (section 22.4). When the runner kept that chat, a reply still under way as Trace takes it up
   is stopped, and the run goes again; a reply that had already ended there is **not** run again (`keptEnded`: the
@@ -2000,7 +2014,20 @@ nothing at all (`BotService.pausedBot`: its own switch, or its team's):
   own), and a task routine's channel still at work (its reply for Claude Code and Codex, the channel itself for an agent
   with no chat). The run is recorded `failed` with "Stopped: the bot was paused." (or "its team was paused."), nothing is
   told, and nothing is read from the half answer: no lesson, no hand-off. A run the background runner made while Trace
-  was away is the runner's, and finishes.
+  was away is stopped too (audit finding 8): Trace asks the runner (`cancel`, 23, only to a runner that says `cancel` in
+  its welcome) to stop the paused bots' runs, only theirs (`RunnerRoutines.stopBots`: marked `stopped`, stopped, and
+  answered with their records once they ended, or after 5 s still going). The pause answers once the runner did, and
+  each run it stopped is recorded `failed` with the same note, nothing read from it. Until a run is known to have
+  stopped (no answer, an earlier runner, not collected yet), the bot shows **Stopping** (`BotView.stopping`: "Paused,
+  stopping its background run"), the team's banner and its Pause notice say its bots are still stopping what they
+  started while Trace was closed rather than that it was stopped, and each tick asks the runner again
+  (`pausedInRunner`). A run still listed as going past its minutes and one more is no longer shown as stopping
+  (`closeLost` ends it later). Each request has an `id` the answer repeats (answers come as runs end, not in order; one
+  given up on after 10 s is dropped). An earlier runner (still running after an update, no `cancel` in its welcome)
+  cannot stop one bot's run: the run finishes within its minutes, and the bot, its note and the team's banner and
+  notice say so (`BotView.finishing`: "its background run finishes first"), never that it is being stopped.
+  A phone's Pause and Pause the team (`POST /api/bot-action` answers `{ ok, said }`, worded by `runBotAction`) and
+  Discord's `pause` say the same three things from the same flags (`pausedWorkWords`, `teamPausedWords`).
 - **What waits is dropped**, a Run now too, recorded `skipped`.
 - **Refused, each with what to do:** Run now (`BOT_PAUSED` "Ops is paused, so nothing runs. Resume it, then run this.",
   `TEAM_PAUSED`), a routine's time (not queued), a GitHub event or webhook (the webhook answers 401 as for any paused
@@ -2010,7 +2037,7 @@ nothing at all (`BotService.pausedBot`: its own switch, or its team's):
   not sent. Resume it on the Bots page, then send it again."). Approvals and Stop still reach the chat. A line in the
   chat's thread says it was paused, and that it is on again.
 - **The background runner:** `BotService.table` sends each routine `paused` when its bot or its team is, so the runner
-  runs none of them while Trace is away.
+  runs none of them while Trace is away; a run of theirs it already started is stopped as above.
 - **Resuming** continues schedules from now (`checkedAt`, as `BotStore.resumed`): what fell due meanwhile is not owed.
   A team resumed leaves a bot paused by its own switch paused.
 - **`pausedAll` is as it was** (section 7): the one switch, which lets a run under way finish and leaves chats open.
@@ -2130,7 +2157,7 @@ spellings, roles and the lead, the removed list, name twins), `roles.test.ts` (e
 copy and what it brings, a bot's and a team's pause: a fresh run and a chat turn stopped, the queue dropped, Run now and
 chat refused, the runner's table, the GitHub watch, Discord; resume from now; removal with Undo, for good, the lead handed
 on, a team, a routine, a removal an earlier Trace left; an unreadable teams file), `learning.test.ts` (un-dismiss, copied
-notes are new notes, retiring), `routines.test.ts` (the runner runs nothing of a paused team), `pty-manager.test.ts` (a
+notes are new notes, retiring), `routines.test.ts` (the runner runs nothing of a paused team; a pause stops only the named bots' runs), `team-service.test.ts` (two teams' runs started while Trace was closed, one team paused over the real runner protocol; Stopping until the runner answers), `pty-manager.test.ts` (a
 paused bot's chat refuses a message from the window and from a phone, and Stop still reaches it), `phone.test.ts` and
 `phone/screens.test.tsx`, `discord/talk.test.ts` and `discord/service.test.ts` (wording, twin channels),
 `BotDialogs.test.tsx`, `BotTeams.test.tsx`, `page-notice.test.ts`, `PageNotices.test.tsx`, `bot-remove.test.ts`,

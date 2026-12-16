@@ -1,7 +1,7 @@
 import net from 'node:net';
 import { encode, FrameReader, json, Kind, RUNNER_PROTOCOL, type Frame, type RunnerTerminal, type SpawnRequest } from './protocol';
 import { decodeJournal, type JournalEntry } from './journal';
-import type { FiredRun, RunnerRoutine } from './routines';
+import type { FiredRun, RoutineStop, RunnerRoutine } from './routines';
 
 type Listener<T> = (value: T) => void;
 /** How long a request waits for the runner's answer: a runner that hangs must not hold a start, Stop or quit forever. */
@@ -69,7 +69,9 @@ export class RunnerClient {
   notes = false;
   /** Whether it runs bot routines while Trace is away (Kind.routines, docs/bots.md section 4.4). */
   routines = false;
-  private fireds: ((runs: FiredRun[] | null) => void)[] = [];
+  /** Whether it stops one bot's routine runs on request (Kind.cancel, a pause); an older one stops them only all at once. */
+  cancel = false;
+  private fireds: ((runs: FiredRun[] | null) => void)[] = []; private cancels = new Map<number, (runs: FiredRun[] | null) => void>(); private cancelId = 0;
   /** Spawns given up on (not answered in time): the terminal is stopped if the runner starts it after all, and forgotten once it ends. */
   private abandoned = new Set<string>(); private abandonedTerms = new Set<number>();
   /** `requestMs`: how long a request waits for its answer (REQUEST_TIMEOUT_MS). */
@@ -78,7 +80,7 @@ export class RunnerClient {
   get connected() { return Boolean(this.socket && !this.socket.destroyed); }
 
   /** Connects and says hello; resolves with the runner's welcome. Rejects when nothing answers, or on another protocol. */
-  connect(timeoutMs = 3000): Promise<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean }> {
+  connect(timeoutMs = 3000): Promise<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean; cancel?: boolean }> {
     return new Promise((resolve, reject) => {
       const socket = net.connect(this.address); const reader = new FrameReader(); let welcomed = false;
       const timer = setTimeout(() => { socket.destroy(); reject(new Error('The background runner did not answer.')); }, timeoutMs);
@@ -89,9 +91,9 @@ export class RunnerClient {
         for (const frame of frames) {
           if (!welcomed) {
             if (frame.kind !== Kind.welcome) { socket.destroy(); return; }
-            welcomed = true; clearTimeout(timer); const welcome = json<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean }>(frame);
+            welcomed = true; clearTimeout(timer); const welcome = json<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean; cancel?: boolean }>(frame);
             if (welcome.version !== RUNNER_PROTOCOL || welcome.draining) { socket.destroy(); reject(Object.assign(new Error(`The background runner speaks protocol ${welcome.version}.`), { welcome })); return; }
-            this.socket = socket; this.pipes = welcome.pipes === true; this.notes = welcome.notes === true; this.routines = welcome.routines === true; resolve(welcome); continue;
+            this.socket = socket; this.pipes = welcome.pipes === true; this.notes = welcome.notes === true; this.routines = welcome.routines === true; this.cancel = welcome.cancel === true; resolve(welcome); continue;
           }
           this.receive(frame);
         }
@@ -147,6 +149,17 @@ export class RunnerClient {
     if (!this.connected || !this.routines) return Promise.resolve(null);
     return new Promise((resolve) => { let done = false; const once = (runs: FiredRun[] | null) => { if (!done) { done = true; resolve(runs); } }; this.fireds.push(once); this.late(() => once(null)); this.send(Kind.fired, 0); });
   }
+  /**
+   * Stops these bots' routine runs going (a pause, docs/bots.md section 21.5): their records once they ended, the
+   * acknowledgement. False: the runner answering is an earlier one, which cannot stop one bot's runs. Null: not
+   * connected, it went away or did not answer. Each request has its id, echoed in its answer: answers come in the order
+   * runs end (one with nothing going at once), and one given up on is dropped, so a late answer goes to nobody.
+   */
+  cancelRoutines(stops: RoutineStop[]): Promise<FiredRun[] | null | false> {
+    if (!this.connected) return Promise.resolve(null); if (!this.cancel) return Promise.resolve(false);
+    const id = ++this.cancelId;
+    return new Promise((resolve) => { this.cancels.set(id, (runs) => { this.cancels.delete(id); resolve(runs); }); this.late(() => this.cancels.get(id)?.(null)); this.send(Kind.cancel, 0, { id, stops }); });
+  }
   /** Trace saved these runs: the runner drops the ended ones. */
   forgetFired(ids: string[]) { if (ids.length) this.send(Kind.fired, 0, { forget: ids }); }
   /** A terminal the runner kept while Trace was closed, taken up again. */
@@ -193,6 +206,7 @@ export class RunnerClient {
     }
     if (frame.kind === Kind.list) { this.lists.shift()?.resolve(json<RunnerTerminal[]>(frame)); return; }
     if (frame.kind === Kind.fired) { let runs: FiredRun[] | null = null; try { const value = json<unknown>(frame); runs = Array.isArray(value) ? value as FiredRun[] : null; } catch { /* Not a list: none. */ } this.fireds.shift()?.(runs); return; }
+    if (frame.kind === Kind.cancel) { try { const value = json<{ id?: unknown; runs?: unknown }>(frame); if (typeof value?.id === 'number') this.cancels.get(value.id)?.(Array.isArray(value.runs) ? value.runs as FiredRun[] : null); } catch { /* Not an answer: its request gives up in time. */ } return; }
     if (frame.kind === Kind.tail) { const waiting = this.tails.get(frame.term); waiting?.shift()?.(frame.payload); if (waiting && !waiting.length) this.tails.delete(frame.term); return; }
     if (frame.kind === Kind.stderr) { const pty = this.ptys.get(frame.term); if (pty) pty.emitStderr(frame.payload.toString('utf8')); return; }
     // A chat being taken up: the output held so far came before its journal, so the journal has it.
@@ -231,7 +245,7 @@ export class RunnerClient {
     this.socket = null;
     for (const waiting of this.spawns.values()) waiting.reject(new Error('The background runner went away.')); this.spawns.clear();
     for (const waiting of this.lists.splice(0)) waiting.reject(new Error('The background runner went away.')); for (const waiting of this.tails.values()) for (const resolve of waiting) resolve(Buffer.alloc(0)); this.tails.clear();
-    for (const waiting of this.journals.values()) for (const resolve of waiting) resolve(null); this.journals.clear(); for (const resolve of this.fireds.splice(0)) resolve(null);
+    for (const waiting of this.journals.values()) for (const resolve of waiting) resolve(null); this.journals.clear(); for (const resolve of this.fireds.splice(0)) resolve(null); for (const resolve of [...this.cancels.values()]) resolve(null);
     const ptys = [...this.ptys.values()]; this.ptys.clear(); this.decoders.clear(); this.redrawing.clear(); this.endedEarly.clear(); this.abandoned.clear(); this.abandonedTerms.clear();
     for (const pty of ptys) pty.emitExit(1);
     this.onLost?.();

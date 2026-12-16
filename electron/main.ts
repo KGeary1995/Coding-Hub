@@ -38,7 +38,7 @@ import type { AccountLabel, AccountLabels } from '../shared/accounts';
 import type { ChannelConfig, ChannelEngine, CustomChannelConfig } from '../shared/types';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
 import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
-import type { BotChatRequest } from '../shared/bots';
+import type { BotChatRequest, BotData } from '../shared/bots';
 import { CLAUDE_MODELS, modelChoices } from '../shared/model-name';
 import type { NativeResume, Task } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
@@ -1664,7 +1664,7 @@ else app.whenReady().then(() => {
         await bots.discordRun(botId, name);
       },
       paused: (botId) => { try { return bots?.discordPaused(botId) ?? null; } catch { return null; } },
-      pause: async (botId, paused) => { await bots?.execute({ action: 'bot-pause', id: botId, paused }); },
+      pause: async (botId, paused) => { const data = await bots?.execute({ action: 'bot-pause', id: botId, paused }) as BotData | undefined; return data?.bots.find((bot) => bot.id === botId); },
       resumeAll: async () => { await bots?.execute({ action: 'bot-pause-all', paused: false }); },
       stop: (by) => bots?.stopAll(by),
       interrupt: (sessionId) => { manager.interruptTurn(sessionId); },
@@ -1934,7 +1934,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     bots: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBots(bots.data(), (id) => customAgents?.look(id)?.name ?? id, (botId) => { try { return bots!.learning.view(bots!.store.bot(botId)).items; } catch { return []; } }); },
     botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
       // A team by the key the device was given; no skill is saved from a phone or a linked computer (docs/bots.md, section 24): phone-data.ts.
-      await runBotAction(bots, request); },
+      return await runBotAction(bots, request); },
     botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },
     // Bots' chats (docs/bots.md, section 22): every bot's that can chat, whether the host runs it or it is a channel in the workspace.
     botChats: () => botChats?.sessions() ?? [],

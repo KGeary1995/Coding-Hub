@@ -311,4 +311,6 @@ sealed spawn Trace prepared) and `fired` (22, the runs made while Trace was away
 `routines: true` in the welcome; `RUNNER_SCRIPTS` gains `routines.js` and the kit copies `shared/routine-clock.js` and
 `shared/cron.js`. The runner still builds no launch: it ticks every 30 s only while no Trace is connected, runs a due
 routine's spawn as a pipe run with its message on stdin, and keeps the output (256 KB) for Trace. It does not leave idle
-while routines are armed; a drain drops the table. `npm run test:runner` checks it with the real runner.
+while routines are armed; a drain drops the table. `npm run test:runner` checks it with the real runner. Since audit
+finding 8 (1.79.0), `cancel` (23, announced as `cancel: true`) stops only the named bots' runs going when Trace pauses a
+bot or a team, and answers `{ id, runs }` with the request's id once they ended (docs/bots.md, section 21.5).

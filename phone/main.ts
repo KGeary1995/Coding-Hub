@@ -218,7 +218,7 @@ function computerVersion(version: string) {
   newer = version; reloadWhenIdle();
 }
 function reloadWhenIdle() {
-  if (!newer || current || viewer || drafts.size || document.querySelector('.copy-sheet')) return false;
+  if (!newer || current || viewer || drafts.size || chatModule?.hasChatDrafts() || document.querySelector('.copy-sheet')) return false;
   sessionStorage.setItem(RELOADED_KEY, newer); newer = null; location.reload(); return true;
 }
 /** A link's encoded part; a mistyped or cut-off link gives '' rather than a blank page. */

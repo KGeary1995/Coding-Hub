@@ -165,7 +165,14 @@ export const PAUSED_ALL_RUN = 'Every bot is paused, so nothing runs now. Resume 
 export const PAUSED_NOTE = 'Paused: what it was doing was stopped, and it does nothing until you resume it. Run now does not run, and messages are not sent to it.';
 export const TEAM_PAUSED_NOTE = 'Paused with its team: it does nothing until you resume the team. Run now does not run, and messages are not sent to it.';
 /** What to say beside a bot that is paused by its own switch or its team's; '' when it is not, or when every bot is paused (the page says that itself). */
-export const pausedNote = (bot: Pick<BotView, 'paused' | 'teamPaused'>, pausedAll: boolean) => pausedAll ? '' : bot.paused ? PAUSED_NOTE : bot.teamPaused ? TEAM_PAUSED_NOTE : '';
+/** Paused, while the background runner has not yet said the run it made stopped (docs/bots.md, section 21.5): not said to be stopped. */
+export const PAUSED_STOPPING_NOTE = 'Paused: the run it started while Trace was closed is still being stopped, and it does nothing more until you resume it. Run now does not run, and messages are not sent to it.';
+/** Paused while an earlier background runner, which cannot stop one bot's run, lets it finish. */
+export const PAUSED_FINISHING_NOTE = 'Paused: the run it started while Trace was closed finishes first, within its time limit, because this background runner cannot stop it. After that it does nothing until you resume it. Run now does not run, and messages are not sent to it.';
+export const TEAM_PAUSED_STOPPING_NOTE = 'Paused with its team: the run it started while Trace was closed is still being stopped, and it does nothing more until you resume the team. Run now does not run, and messages are not sent to it.';
+export const TEAM_PAUSED_FINISHING_NOTE = 'Paused with its team: the run it started while Trace was closed finishes first, within its time limit, because this background runner cannot stop it. After that it does nothing until you resume the team. Run now does not run, and messages are not sent to it.';
+export const pausedNote = (bot: Pick<BotView, 'paused' | 'teamPaused' | 'stopping' | 'finishing'>, pausedAll: boolean) => pausedAll ? '' : bot.paused ? bot.stopping ? PAUSED_STOPPING_NOTE : bot.finishing ? PAUSED_FINISHING_NOTE : PAUSED_NOTE
+  : bot.teamPaused ? bot.stopping ? TEAM_PAUSED_STOPPING_NOTE : bot.finishing ? TEAM_PAUSED_FINISHING_NOTE : TEAM_PAUSED_NOTE : '';
 /**
  * What N waits for while any is open: a sheet or dialog (the Needs you list is one, `role="dialog"`), a list of choices or a
  * menu. Only a dialog element was checked, so N opened New bot behind the Needs you list or a listbox (1.72 review).

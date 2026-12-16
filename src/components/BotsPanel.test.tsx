@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BOT_KEY_OVERLAYS, BotSheet, listWords, newBotKey, PAUSED_ALL_RUN, SheetHead, tokenWords, WEBHOOK_WORDS, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, triggerWords, learnedSkillChange, within } from './BotsPanel';
+import { BOT_KEY_OVERLAYS, BotSheet, listWords, newBotKey, PAUSED_ALL_RUN, SheetHead, tokenWords, WEBHOOK_WORDS, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, triggerWords, learnedSkillChange, within, PAUSED_NOTE, pausedNote, TEAM_PAUSED_NOTE } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { besideWarning } from '../state/bot-store';
 import { BotModelField, PickList } from './BotPickers';
@@ -196,6 +196,15 @@ describe('the Bots page', () => {
     expect(routineSave(bot, { ...NEW_ROUTINE(), webhook: { url: '  ', send: 'important', local: false } }, 'claude')).not.toHaveProperty('webhook');
     const view = { ...NEW_BOT(), id: bot, routines: [], webhook: { shown: hook.shown, send: 'important', local: false } } as unknown as BotView; expect(botSave(botForm(view))).not.toHaveProperty('webhook');
     expect(botSave({ ...botForm(view), webhook: { ...hook, local: true } })).toMatchObject({ webhook: { local: true } });
+  });
+});
+
+describe('a paused bot’s note while a run of the background runner is still going (audit finding 8)', () => {
+  it('says stopping or finishing, for the bot’s own pause and its team’s alike, and stopped only once it is', () => {
+    expect(pausedNote({ paused: true }, false)).toBe(PAUSED_NOTE); expect(pausedNote({ paused: false, teamPaused: true }, false)).toBe(TEAM_PAUSED_NOTE);
+    expect(pausedNote({ paused: true, stopping: true }, false)).toMatch(/still being stopped/); expect(pausedNote({ paused: false, teamPaused: true, stopping: true }, false)).toMatch(/^Paused with its team: .*still being stopped/);
+    expect(pausedNote({ paused: true, finishing: true }, false)).toMatch(/finishes first/); expect(pausedNote({ paused: false, teamPaused: true, finishing: true }, false)).toMatch(/^Paused with its team: .*finishes first/);
+    for (const note of [pausedNote({ paused: true, stopping: true }, false), pausedNote({ paused: true, finishing: true }, false)]) expect(note).not.toMatch(/was stopped/);
   });
 });
 

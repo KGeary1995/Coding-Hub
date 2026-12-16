@@ -25,7 +25,13 @@ export interface RunnerRoutine {
 export interface FiredRun {
   id: string; routineId: string; botId: string; at: string; checkedAt: string; missed?: true; startedAt?: string; endedAt?: string;
   exitCode?: number; output?: string; error?: string; timedOut?: true; limited?: true; pausedUntil?: string;
+  /** Stopped because Trace paused its bot or team (`stopBots`): the note its record ends with. Nothing is read from its output. */
+  stopped?: string;
 }
+/** A bot whose runs Trace asks the runner to stop (a pause, docs/bots.md section 21.5), with the note its run ends with. */
+export interface RoutineStop { botId: string; note: string }
+/** How long `stopBots` waits for a stopped run to end before it answers with the run still going. */
+export const STOP_WAIT_MS = 5000;
 export const OUTPUT_BYTES = 256 * 1024; const ERROR_BYTES = 16 * 1024;
 /**
  * At most this much JSON in one `fired` answer (at least one record): far below a frame's limit (40 MB; 16 MB when all
@@ -42,7 +48,7 @@ export class RunnerRoutines {
   private table = new Map<string, RunnerRoutine>(); private records = new Map<string, FiredRun>();
   /** Bots with a run going, and the due runs waiting for it (one run per bot at a time). */
   /** What waits is kept by routine id: when it starts, the routine is read from the table as it is then (its spawn, its pauses). */
-  private running = new Map<string, { pty: RunnerPty; exited: Promise<void> }>(); private queue: { id: string; at: Date }[] = [];
+  private running = new Map<string, { pty: RunnerPty; exited: Promise<void>; record: FiredRun }>(); private queue: { id: string; at: Date }[] = [];
   private timer: ReturnType<typeof setInterval> | null = null; private connected: () => boolean = () => false;
   constructor(private deps: RoutineDependencies) {}
   private now() { return this.deps.now?.() ?? new Date(); }
@@ -103,7 +109,7 @@ export class RunnerRoutines {
     // A pipe run (chat-process.ts) closes its stdin with end(), so a CLI that reads its prompt from there starts.
     if (routine.spawn.stdin !== undefined) { try { pty.write(routine.spawn.stdin); (pty as RunnerPty & { end?: () => void }).end?.(); } catch { /* It ended at once: its exit says so. */ } }
     let ended!: () => void; const exited = new Promise<void>((resolve) => { ended = resolve; });
-    this.running.set(routine.botId, { pty, exited }); let output = ''; let error = '';
+    this.running.set(routine.botId, { pty, exited, record }); let output = ''; let error = '';
     pty.onData((data) => { output = keep(output, data, OUTPUT_BYTES); });
     pty.onStderr?.((data) => { error = keep(error, data, ERROR_BYTES); });
     const limit = setTimeout(() => { record.timedOut = true; void this.deps.stop(pty, exited).catch(() => {}); }, routine.minutesPerRun * 60_000); limit.unref?.();
@@ -139,4 +145,15 @@ export class RunnerRoutines {
    * sends one again.
    */
   async stopAll() { this.table.clear(); this.queue = []; await Promise.all([...this.running.values()].map(({ pty, exited }) => this.deps.stop(pty, exited).catch(() => {}))); }
+  /**
+   * A pause of these bots or their team (docs/bots.md, section 21.5): their runs going are marked `stopped` and stopped, and
+   * their records are the answer once each has ended (or after STOP_WAIT_MS, still going, for Trace to ask again). Only
+   * these bots' runs: every other bot's go on. What waits needs nothing: Trace's table already has them paused.
+   */
+  async stopBots(stops: RoutineStop[]): Promise<FiredRun[]> {
+    const notes = new Map(stops.map((stop) => [stop.botId, stop.note])); const going = [...this.running].filter(([botId]) => notes.has(botId)).map(([botId, run]) => ({ ...run, note: notes.get(botId)! }));
+    for (const run of going) run.record.stopped = run.note;
+    await Promise.all(going.map(({ pty, exited }) => { let timer: ReturnType<typeof setTimeout> | undefined; return Promise.race([this.deps.stop(pty, exited).catch(() => {}).then(() => exited), new Promise<void>((resolve) => { timer = setTimeout(resolve, STOP_WAIT_MS); timer.unref?.(); })]).finally(() => clearTimeout(timer)); }));
+    return going.map(({ record }) => record);
+  }
 }

@@ -9,7 +9,7 @@ import { TeamRoom } from './TeamRoom';
 import { BotTalk, roleAsks, RunNowRow, runMessage } from './BotTalk';
 import { jumpToChannel } from '../shell/StatusBar';
 import { useWorkspaceStore } from '../../state/workspace-store';
-import { botDoing, botDoingKind, botTeams, botWaiting, countWords, DOING_WORD, memberLabel, OWN_TEAM, teamNeeds, teamWords, type BotTeam } from '../../../shared/bot-teams';
+import { botDoing, botDoingKind, botTeams, botWaiting, countWords, DOING_WORD, memberLabel, OWN_TEAM, teamKey, teamNeeds, teamPausedWords, teamWords, type BotTeam } from '../../../shared/bot-teams';
 import { localZone } from '../../../shared/cron';
 import { botAct, botLearn, botRunNow, loadShown, selectBot, selectMember, selectTeam, shownBots, TEAM_OVERVIEW, useBotStore, type BotStore, type BotTab } from '../../state/bot-store';
 import { showNotice } from '../../state/page-notice';
@@ -142,7 +142,7 @@ function TeamMain({ team, data, learned, busy, local, actions, how }: BotTeamsVi
     <header className="bot-main-head"><TeamMark size="large" /><div className="bot-main-title"><h2 tabIndex={-1} data-bot-fallback>Team overview</h2><p>{data.pausedAll ? 'Every bot is paused' : team.paused ? 'The team is paused' : teamWords(team)}</p></div>
       {team.paused && <button type="button" className="button secondary" title="Let the whole team work again" {...whileBusy(busy)} onClick={() => actions.pauseTeam(team, false)}><Play aria-hidden="true" />Resume the team</button>}</header>
     <div className="bot-main-scroll"><div className="bot-col">
-      {team.paused && !data.pausedAll && <p className="ui-banner warning" role="status">The {team.name} team is paused. What its bots were doing was stopped, and they do nothing, their chats included, until you resume the team.</p>}
+      {team.paused && !data.pausedAll && <p className="ui-banner warning" role="status">{teamPausedWords(team)}</p>}
       <div className="bot-intro-top"><TeamMark size="large" /><div><h3>{count ? team.name : `No bots in ${team.name} yet`}</h3>
         {/* No bots: what to do first. (A project's team says this in its Team room now.) */}
         {!count ? <><p>Its bots will work in {team.directory}. Start with the bot whose job you need first, or with a team lead.</p><p><button type="button" className="button primary" onClick={() => actions.addBot(team)}><Plus aria-hidden="true" />Add a bot</button></p></>
@@ -255,7 +255,8 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
     review: (view, offer) => { if (offer.skill) sheets.review(view, offer.routineId, offer.routine, offer.skill); },
     pickTeam: (key) => { if (key !== team.key) selectTeam(key); },
     addTeam: sheets.addTeam, addBot: sheets.addBot, newBot: sheets.newBot, copyToTeam: sheets.copyToTeam,
-    pauseTeam: (item, paused) => { if (item.directory === null) return; void botAct({ action: 'bot-team-pause', directory: item.directory, paused }).then((value) => { if (value) showNotice(paused ? `The ${item.name} team is paused. Nothing runs until you resume it.` : `The ${item.name} team is back at work.`); settle(); }); },
+    // Paused: said from the answer, which comes once the background runner said whether it stopped the team's runs (docs/bots.md, section 21.5).
+    pauseTeam: (item, paused) => { if (item.directory === null) return; void botAct({ action: 'bot-team-pause', directory: item.directory, paused }).then((value) => { if (value) showNotice(paused ? teamPausedWords({ name: item.name, bots: value.bots.filter((view) => teamKey(view.folder) === item.key) }, true) : `The ${item.name} team is back at work.`); settle(); }); },
     removeTeam: sheets.removeTeam,
     setLead: (view, leads) => { if (view.folder.kind === 'project') void botAct({ action: 'bot-team-lead', directory: view.folder.directory, botId: leads ? view.id : null }).then(said); },
     // From the Team room, when a message found no lead: whether it was done, so the room can say the message may be sent again.

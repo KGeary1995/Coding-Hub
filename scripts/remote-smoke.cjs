@@ -387,6 +387,19 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('.phone-chat .chat-permission').getByRole('button', { name: 'Allow', exact: true }).click();
     await phone.locator('.phone-chat').filter({ hasText: 'Wrote notes.txt.' }).waitFor();
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-chat.png') });
+    // A message on its way keeps what is written after it (audit #10): its answer held back, a follow-up is written and an
+    // image attached; once it is taken only it leaves the box. The follow-up outlives the chat being drawn again.
+    let letGo; const heldBack = new Promise((resolve) => { letGo = resolve; });
+    await phone.route('**/api/chat', async (route) => { await heldBack; await route.continue(); }, { times: 1 });
+    await box.fill('held back'); await phone.getByRole('button', { name: 'Send', exact: true }).click(); await box.fill('the follow-up');
+    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); const chooser = phone.waitForEvent('filechooser');
+    await phone.getByRole('menuitem', { name: 'Attach images', exact: true }).click(); await (await chooser).setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await phone.getByRole('img', { name: 'Attached image 1', exact: true }).waitFor();
+    letGo(); await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'held back' }).waitFor(); await phone.locator('.phone-chat').filter({ hasText: 'You said: held back' }).waitFor();
+    assert.equal(await box.inputValue(), 'the follow-up', 'the follow-up stays once the first message is taken'); assert.equal(await phone.locator('.phone-chat .chat-attachments img').count(), 1, 'and so does its image');
+    await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).click();
+    await phone.locator('.phone-chat .chat-attachments img').waitFor(); assert.equal(await box.inputValue(), 'the follow-up', 'the draft is kept when the chat is drawn again');
+    await phone.getByRole('button', { name: 'Remove image 1', exact: true }).click(); await box.fill('');
     // A Round Table from the phone: Codex joins this chat as a chat channel in the same folder, started, and seated.
     // On the phone the Round Table is under the message box's + (2026-12 critique: three icons squeezed the box).
     // The chat's + is a menu as + Channel is (audit A3): Escape closes it back on +.
@@ -554,7 +567,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).uncheck();
     await card.locator('.storage-status').filter({ hasText: 'Off' }).waitFor();
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
-    console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, a bot’s chat read by a watch-only phone and refused its message (403), then started, written to and its approval answered from the phone, the phone’s Bots screen by team (no folder path sent), a team’s pause refused to a watch-only phone (403) and done from one that may start agents, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
+    console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop; a draft kept through a held-back send and the chat drawn again), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, a bot’s chat read by a watch-only phone and refused its message (403), then started, written to and its approval answered from the phone, the phone’s Bots screen by team (no folder path sent), a team’s pause refused to a watch-only phone (403) and done from one that may start agents, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
   } finally {
     clearTimeout(watchdog);
     await app?.close().catch(() => {});

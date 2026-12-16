@@ -14,7 +14,7 @@ export const MAX_FRAME_BYTES = 40 * 1024 * 1024;
 export const Kind = {
   /** Trace → runner: `{ version, secret }`. The newest connection that says hello takes over; the older is closed. */
   hello: 1,
-  /** Runner → Trace: `{ version, pid, draining, home?, pipes?, notes?, routines? }`, the answer to hello. `routines`: it runs bot routines while Trace is away (Kind.routines). `pipes`: it runs chats too (pipe runs,
+  /** Runner → Trace: `{ version, pid, draining, home?, pipes?, notes?, routines?, cancel? }`, the answer to hello. `routines`: it runs bot routines while Trace is away (Kind.routines); `cancel`: it stops one bot's runs on request (Kind.cancel). `pipes`: it runs chats too (pipe runs,
    * 1.47.0). `notes`: it keeps Trace's notes in a chat's journal (Kind.note), so a chat can be taken up again (docs/background-runner.md, section 10). */
   welcome: 2,
   /** Trace → runner: `{ id, file, args, cwd, env, cols, rows }`. The runner answers spawned or failed. */
@@ -60,6 +60,9 @@ export const Kind = {
   /** Trace → runner: empty, answered with `FiredRun[]` (the routine runs made while Trace was away); or `{ forget: ids }`
    * once Trace saved them. */
   fired: 22,
+  /** Trace → runner: `{ id, stops: RoutineStop[] }`, stop these bots' routine runs going (a pause of the bot or its team, routines.ts
+   * `stopBots`); answered `{ id, runs: FiredRun[] }` once they ended (answers may come out of order: matched by id). Added without a new protocol: a runner that has it says `cancel`. */
+  cancel: 23,
 } as const;
 export type FrameKind = typeof Kind[keyof typeof Kind];
 

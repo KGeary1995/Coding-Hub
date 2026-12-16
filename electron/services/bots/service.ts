@@ -18,7 +18,7 @@ import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Task } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
 import type { SpawnRequest } from '../runner/protocol';
-import type { FiredRun, RunnerRoutine } from '../runner/routines';
+import type { FiredRun, RoutineStop, RunnerRoutine } from '../runner/routines';
 import { freshArgs, readFresh, type FreshResult, type OwnOnly } from './fresh';
 import { claudeOwnSettings, codexOwnConfig } from './isolate';
 import { botInputSchema, botSkillSchema, BotStore, routineInputSchema } from './store';
@@ -80,7 +80,8 @@ export interface BotHost {
   /** Runs a sealed spawn in Trace; `done` has its output. */
   run(spawn: SealedSpawn, minutes: number): { done: Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>; stop(): void };
   /** The background runner, when it is on. */
-  runner(): { setRoutines(table: RunnerRoutine[], start: boolean, stop?: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }> } | null;
+  /** `cancelRoutines`: stops these bots' runs going in it (a pause); their records once ended, false from an earlier runner that cannot, null when it cannot say. */
+  runner(): { setRoutines(table: RunnerRoutine[], start: boolean, stop?: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }>; cancelRoutines?(stops: RoutineStop[]): Promise<FiredRun[] | null | false> } | null;
   memoryTitles(key: string): string[];
   /** A new memory note (immutable: rule 6); `supersedes`: the note it replaces. Its id, when it was written. */
   writeMemory(key: string, title: string, content: string, supersedes?: string): string | void;
@@ -256,6 +257,14 @@ interface TaskReply { botId: string; routineId: string; runId: string; at: strin
 const untrustedRun = (routine: Routine, details: string | null | undefined) => Boolean(details) || routine.trigger.kind !== 'schedule';
 /** A task's details hold 2,000 characters (workbench/tasks.ts); the lesson instruction joins them only when it fits. */
 const TASK_DETAILS = 2000;
+/** A run's states before its end: its event's details are kept through them (record). */
+const LIVE = new Set<BotRun['result']>(['queued', 'running']);
+/**
+ * Whether a run needs its event's details to be made again: a job another bot handed it, or a GitHub or webhook routine's
+ * run that an event fired (not a Run now, whose trigger says so). One recorded without them (an earlier Trace dropped them
+ * as it started) is not run blind after a quit (reconcile).
+ */
+const needsDetails = (routine: Routine, run: Pick<BotRun, 'trigger'>, handoff: string) => routine.id === handoff || routine.trigger.kind !== 'schedule' && !run.trigger.startsWith('run by hand');
 const sameDay = (iso: string | undefined, now: Date) => Boolean(iso) && new Date(iso!).toDateString() === now.toDateString();
 
 /**
@@ -274,6 +283,8 @@ export class BotService {
   private staleBots = new Set<string>(); private generation = 0;
   /** Stop all channels and quit: nothing more is sent to the runner (a tick or a change still in flight included) until the clock starts again. */
   private halted = false;
+  /** The runner last asked to stop a paused bot's run is an earlier one that cannot: its runs finish (`BotView.finishing`). */
+  private runnerCannotStop = false;
   /** Each runner-eligible routine's sealed spawn (prepared every 10 minutes, or after a change); the rest of its row is read from the store each time it is sent. */
   private spawns: Map<string, SpawnRequest> | null = null;
   /** What each bot learned (learning.ts). */
@@ -346,6 +357,15 @@ export class BotService {
           if (room) rooms.push({ run, room }); continue;
         }
         const routine = this.routineOf(bot, run.routineId); const going = run.result === 'running';
+        // Its event's details were not kept (an earlier Trace dropped them as it started): not made again without them. The
+        // person is told unless the bot or routine was paused since (recorded quietly then); it is no run of the routine's, so its clean runs are not broken.
+        if (routine && run.details === undefined && needsDetails(routine, run, handoffRoutineId(bot.id))) {
+          const job = routine.id === handoffRoutineId(bot.id); const quiet = data.pausedAll || this.pausedBot(bot, teams) || routine.paused;
+          const note = `Interrupted: Trace quit ${going ? 'while it ran' : 'before it ran'}, and ${job ? 'the job another bot handed it' : 'what the event sent'} was not kept, so it was not run again without it. ${job ? 'Run the routine that handed it on again' : 'Run it again'} if it still needs doing.`;
+          this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: 'failed', endedAt: this.now().toISOString(), note: quiet ? note : `Needs you: ${note.slice('Interrupted: '.length)}` });
+          if (!quiet) this.report(bot.id, run.routineId, run.id, { result: 'failed', note, reply: null, untrusted: true });
+          continue;
+        }
         // A job another bot handed it runs again only while it still takes jobs from that bot (its hand-off in the log).
         const sent = routine?.id === handoffRoutineId(bot.id) ? this.handoffs.byRun(run.id) : undefined; const handoff = sent && this.handoffContext(bot, sent);
         const again = Boolean(routine) && (routine!.id !== handoffRoutineId(bot.id) || Boolean(handoff)) && !data.pausedAll && !this.pausedBot(bot, teams) && !routine!.paused && !owed.some((other) => other.run.routineId === run.routineId && !other.run.details && !run.details);
@@ -417,6 +437,8 @@ export class BotService {
     const runs = this.store.runs(bot.id);
     return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot, teams, pausedAll), lastRun: runs.filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, ...this.doingOf(bot, runs), learning: this.learning.summary(bot),
       role: lead ? LEAD_ROLE : this.teams.role(bot.id, teams), ...(lead ? { lead: true as const } : {}), ...(this.teams.paused(bot, teams) ? { teamPaused: true as const } : {}),
+      // Paused, but a run the background runner made is not yet known to have stopped (docs/bots.md, section 21.5): said as it is.
+      ...(paused && this.runnerGoing(bot.id) ? this.runnerCannotStop ? { finishing: true as const } : { stopping: true as const } : {}),
       notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true, ...(bot.routines.some((routine) => this.runnerProblems.has(routine.id)) ? { runnerProblem: Object.fromEntries(bot.routines.filter((routine) => this.runnerProblems.has(routine.id)).map((routine) => [routine.id, this.runnerProblems.get(routine.id)!])) } : {}), ...(extra.bots[bot.id]?.profile ? { profile: extra.bots[bot.id]!.profile } : {}),
       ...(extra.bots[bot.id]?.handoff ? { handoff: { ...extra.bots[bot.id]!.handoff!, routineId: handoffRoutineId(bot.id) } } : {}),
       // The id its Team room requests run under, so the window names those runs as what they are (section 23).
@@ -695,7 +717,7 @@ export class BotService {
       if (request.paused) this.stopWork(team.bots, 'its team was paused.', `The ${name} team is paused. Its bots do nothing, and messages here are not sent, until you resume the team on the Bots page.`);
       // Resumed: what fell due while it was paused is not owed (as a bot's own switch).
       else if (was) { this.store.resumeBots(team.bots.map((bot) => bot.id)); for (const bot of team.bots) this.say(bot, `The ${name} team is on again.`); }
-      this.staleAll(); this.reseal(); return this.data();
+      this.staleAll(); this.reseal(); if (request.paused) await this.stopInRunner(team.bots, 'its team was paused.'); return this.data();
     }
     if (request.action === 'bot-team-lead') { this.setLead(this.teamAt(request.directory), request.botId); this.staleAll(); this.reseal(); return this.data(); }
     if (request.action === 'bot-remove') {
@@ -757,7 +779,7 @@ export class BotService {
       const bot = this.store.bot(request.id); this.store.setPaused(request.id, request.paused);
       if (request.paused) this.stopWork([bot], 'the bot was paused.', `${bot.name} is paused. It does nothing, and messages here are not sent to it, until you resume it on the Bots page.`);
       else if (bot.paused) this.say(bot, this.teams.paused(bot) ? `${bot.name} is resumed, but its team is still paused.` : `${bot.name} is on again.`);
-      if (this.store.bots().some((item) => this.extra.handoff(item.id)?.acceptsFrom.length)) this.staleAll(); this.reseal(); return this.data();
+      if (this.store.bots().some((item) => this.extra.handoff(item.id)?.acceptsFrom.length)) this.staleAll(); this.reseal(); if (request.paused) await this.stopInRunner([bot], 'the bot was paused.'); return this.data();
     }
     if (request.action === 'bot-stop') { const bot = this.store.bot(request.id); this.stopWork([bot], 'you stopped it.', undefined, 'you'); return this.data(); }
     if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
@@ -832,7 +854,7 @@ export class BotService {
    * A pause or a removal stops what the bots are doing (the owner's decision of 2026-12-15): what waits for them is dropped,
    * a Run now too; a run under way ends as stopped (a fresh run's process, the reply in its chat, a task routine's channel:
    * its reply, or the terminal itself for an agent with no chat); and the reply to the person's own message in its chat
-   * stops. A run the runner made while Trace was away is the runner's, and finishes. `say`: a line in each bot's chat.
+   * stops. A run the runner made while Trace was away is stopped by a pause only (`stopInRunner`). `say`: a line in each bot's chat.
    */
   private stopWork(bots: readonly Bot[], why: string, say?: string, by: StopBy = 'trace') {
     const ids = new Set(bots.map((bot) => bot.id)); const ended = this.now().toISOString();
@@ -1242,7 +1264,8 @@ export class BotService {
     if (!manual && this.queue.some((item) => item.routineId === routine.id && !item.details && !details)) return undefined;
     let folder: string | undefined; try { folder = this.store.folderOf(bot); } catch { /* Its own folder could not be made: its start says so. */ }
     const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual, untrusted: room ? Boolean(room.from) : handoff ? handoff.untrusted : untrustedRun(routine, details), ...(extra ? { extra } : {}), ...(handoff ? { handoff } : {}), ...(room ? { room } : {}), ...(folder !== undefined ? { folder } : {}) }; this.queue.push(item);
-    this.record(item, { result: 'queued', note: 'Waiting for its turn.', ...(details ? { details: details.slice(0, 8000) } : {}) }); this.host.changed(); return item;
+    // Kept even when empty (an empty webhook body), so a run with no details recorded is known to have had none (reconcile).
+    this.record(item, { result: 'queued', note: 'Waiting for its turn.', ...(details !== null ? { details: details.slice(0, 8000) } : {}) }); this.host.changed(); return item;
   }
   private dropQueued(match: (item: Queued) => boolean, note: string) {
     for (const item of this.queue.filter(match)) { this.queue.splice(this.queue.indexOf(item), 1); this.record(item, { result: 'skipped', note }); }
@@ -1251,9 +1274,12 @@ export class BotService {
   private record(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>) {
     const existing = this.store.runs(item.botId).find((run) => run.id === item.id);
     const next: BotRun = { ...(existing ?? { id: item.id, botId: item.botId, routineId: item.routineId, trigger: item.fired.slice(0, 500), at: item.at.toISOString() }), ...change, note: change.note.slice(0, 1000) };
-    // An event's details are kept only while the run waits (for a catch-up after a quit), not in its history.
-    if (next.result !== 'queued') delete next.details;
+    // An event's details (the 8,000 characters its message uses) are kept until the run ends, so a quit while it waits or
+    // runs can make it again with them (reconcile); never in its history.
+    if (!LIVE.has(next.result)) delete next.details;
     try { this.store.putRun(next); } catch { /* Storage unwritable: nothing more can be kept. */ }
+    // Its start counts in the bot's runs today (store.startsToday), apart from the 200 records shown; a Team room request is the person's and never counts.
+    if (change.startedAt && next.routineId !== roomRoutineId(next.botId)) { try { this.store.countStart(next.botId, next.id, change.startedAt); } catch { /* Counted from its record while that is kept. */ } }
     if (item.routineId === roomRoutineId(item.botId)) this.roomRecord(item, next);
   }
 
@@ -1267,6 +1293,8 @@ export class BotService {
       // Quiet hours over: phone alerts held through them go as one (notify.ts).
       try { await this.notifier.flush(); } catch { /* Tried again at the next tick. */ }
       await this.serial(() => this.collectFired());
+      // A paused bot's run the runner still has going (not reached at the pause, or not answered): asked to stop again.
+      await this.serial(() => this.cancelInRunner(this.pausedInRunner()));
       const due = this.host.ready() && !this.host.held(); if (due) this.queueDue();
       await this.serial(() => this.sendTable());
       if (due) await this.pump();
@@ -1316,7 +1344,7 @@ export class BotService {
     if (this.movedFrom(bot, item)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} moved to another folder after this was queued, so Trace did not run it there. ${item.room ? 'Ask again' : 'Run it again'} if it still needs doing.` }); return; }
     // The bot's runs for this computer's day (docs/bots.md, section 2). Team room requests are the person's, as their own chat
     // messages and Discord turns are: they neither count nor wait for it (the owner's decision); minutesPerRun holds them all.
-    const today = this.store.runs(bot.id).filter((run) => run.id !== item.id && run.startedAt && sameDay(run.startedAt, this.now()) && run.routineId !== roomRoutineId(bot.id)).length;
+    const today = this.usedToday(bot, this.now(), item.id);
     if (!item.room && today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
     const where = this.whereOf(bot, routine);
     // A room request never becomes a task: a bot switched to Gemini CLI since it was queued has no chat to take it in.
@@ -1373,6 +1401,16 @@ export class BotService {
     void run.done.then(({ exitCode, output, stderr, timedOut }) => { if (mine()) this.fresh(bot, routine, item, readFresh(engine, output, stderr, exitCode), timedOut); }, () => { if (mine()) this.finish(item, { result: 'failed', note: 'The run could not be read.' }); });
   }
 
+  /**
+   * The bot's runs started this computer's day (docs/bots.md, section 2): its own count (`bot-starts.json`), which no number of
+   * records can push out, with any started run its history still shows today (counted before that file was kept). Each start
+   * counts once, Trace's and the runner's alike (by run id). Team room requests are the person's: never counted.
+   */
+  private usedToday(bot: Bot, now: Date, except?: string): number {
+    const ids = this.store.startsToday(bot.id);
+    for (const run of this.store.runs(bot.id)) if (run.startedAt && sameDay(run.startedAt, now) && run.routineId !== roomRoutineId(bot.id)) ids.add(run.id);
+    if (except) ids.delete(except); return ids.size;
+  }
   /** Whether the bot works in another folder now than the one a queued item was queued for. One that cannot be said is left to its start. */
   private movedFrom(bot: Bot, item: Pick<Queued, 'folder'>): boolean { if (item.folder === undefined) return false; try { return !sameFolder(item.folder, this.store.folderOf(bot)); } catch { return false; } }
   /**
@@ -1708,6 +1746,25 @@ export class BotService {
     catch { /* Read again at the next tick. */ }
   }
   /**
+   * A pause of these bots (docs/bots.md, section 21.5): the runner stops their runs made while Trace was away (only theirs),
+   * and the pause answers once it has said so (or could not), so the window shows what is so. A run it did not answer
+   * for stays recorded as going, shown as Stopping (`BotView.stopping`), and is asked again at each tick (`pausedInRunner`).
+   * An earlier runner, which cannot stop one bot's runs, lets them finish: said so (`BotView.finishing`), not Stopping.
+   */
+  private async stopInRunner(bots: readonly Bot[], why: string) { await this.cancelInRunner(bots.map((bot) => ({ botId: bot.id, note: `Stopped: ${why}` }))); this.host.changed(); }
+  /** Asks the runner to stop these bots' runs and saves each as stopped once it ended (collect reads nothing from its output). */
+  private async cancelInRunner(stops: RoutineStop[]) {
+    const runner = this.host.runner(); if (!runner?.cancelRoutines || !stops.length) return;
+    const stopped = await runner.cancelRoutines(stops).catch(() => null); if (stopped === null) return;
+    if (this.runnerCannotStop !== (stopped === false)) { this.runnerCannotStop = stopped === false; this.host.changed(); }
+    if (stopped && stopped.length) this.collect(stopped);
+  }
+  /** Paused bots with a run of the runner's still recorded as going. */
+  private pausedInRunner(): RoutineStop[] {
+    let data; try { data = this.store.data(); } catch { return []; } const teams = this.teams.read();
+    return (data.bots as Bot[]).filter((bot) => this.pausedBot(bot, teams) && this.runnerGoing(bot.id)).map((bot) => ({ botId: bot.id, note: bot.paused ? 'Stopped: the bot was paused.' : 'Stopped: its team was paused.' }));
+  }
+  /**
    * Runs collected as running that the runner, asked just now, no longer lists, past their minutes and two more (it stops
    * a run at its minutes): it went away while they ran, so they end as interrupted rather than stay running for good. One
    * it does report later (its answer comes a page at a time) replaces that (collect).
@@ -1734,7 +1791,7 @@ export class BotService {
     if (!this.spawns) return null; let data; try { data = this.store.data(); } catch { return null; }
     const table: RunnerRoutine[] = []; const today = this.now(); const teams = this.teams.read(); const unknown = this.teams.unreadable();
     for (const bot of data.bots as Bot[]) {
-      const used = this.store.runs(bot.id).filter((run) => sameDay(run.startedAt, today) && run.routineId !== roomRoutineId(bot.id)).length;
+      const used = this.usedToday(bot, today);
       for (const routine of bot.routines) {
         const spawn = this.spawns.get(routine.id); if (!spawn || routine.trigger.kind !== 'schedule' || this.staleBots.has(bot.id)) continue;
         table.push({ id: routine.id, botId: bot.id, cron: routine.trigger.cron, timezone: routine.trigger.timezone, checkedAt: routine.checkedAt, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}), paused: routine.paused || this.pausedBot(bot, teams) || data.pausedAll || unknown && bot.folder.kind === 'project', runsLeft: Math.max(0, bot.budgets.runsPerDay - used), runsPerDay: bot.budgets.runsPerDay, day: today.toDateString(), minutesPerRun: bot.budgets.minutesPerRun, spawn });
@@ -1757,6 +1814,8 @@ export class BotService {
       // Only from a runner of a Trace before missed runs always caught up.
       if (fired.missed) { this.record(item, { result: 'missed', where: 'runner', note: 'Missed while Trace was closed: it was more than 12 hours late.', endedAt: fired.at }); saved.push(fired.id); continue; }
       if (!fired.endedAt) { this.record(item, { result: 'running', where: 'runner', startedAt: fired.startedAt, note: 'Running in the background runner.' }); continue; }
+      // Stopped by a pause: nothing is read from the half answer (no lesson, hand-off or alert), as for a run of Trace's (stopWork).
+      if (fired.stopped) { this.record(item, { result: 'failed', where: 'runner', startedAt: fired.startedAt, endedAt: fired.endedAt, note: fired.stopped }); saved.push(fired.id); continue; }
       if (fired.output === undefined) { this.record(item, { result: 'skipped', where: 'runner', startedAt: fired.startedAt, endedAt: fired.endedAt, note: fired.error ?? 'Skipped.' }); saved.push(fired.id); continue; }
       const engine = bot.engine.engine === 'codex' ? 'codex' : 'claude';
       // What it tells is marked as made while Trace was closed, at the time it ended (section 14).

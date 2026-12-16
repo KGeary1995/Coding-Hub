@@ -1,6 +1,6 @@
 import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
 import { createHmac, randomBytes } from 'node:crypto';
-import { botDoing, botLabels, botProblem, botTeams, OWN_TEAM, OWN_TEAM_NAME, teamLabel, type BotTeam } from '../../../shared/bot-teams';
+import { botDoing, botLabels, botProblem, botTeams, OWN_TEAM, OWN_TEAM_NAME, pausedWorkWords, teamLabel, teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import type { RemoteBot, RemoteBotAction, RemoteBots, RemoteBotTeam, RemoteBotWaiting, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteTaskStatus, RemoteUsage } from '../../../shared/remote';
@@ -110,9 +110,16 @@ export function botActionRequest(action: RemoteBotAction, data: Pick<BotData, 'b
 }
 /**
  * A device's bot action, done: the one place it reaches the bots (main.ts gives the service), so what a phone may ask
- * is exactly what `botActionRequest` allows, under every rule of the Bots page (`BotService.execute`).
+ * is exactly what `botActionRequest` allows, under every rule of the Bots page (`BotService.execute`). A pause answers
+ * with what to say, as the computer says it once the background runner answered (stopped, stopping, or finishing first:
+ * docs/bots.md, section 21.5); other actions with nothing (the phone says its own words).
  */
-export async function runBotAction(bots: { data(): Pick<BotData, 'bots' | 'teams'>; execute(request: BotRequest): Promise<unknown> }, action: RemoteBotAction): Promise<void> { await bots.execute(botActionRequest(action, bots.data())); }
+export async function runBotAction(bots: { data(): Pick<BotData, 'bots' | 'teams'>; execute(request: BotRequest): Promise<unknown> }, action: RemoteBotAction): Promise<string | undefined> {
+  const request = botActionRequest(action, bots.data()); await bots.execute(request);
+  if (request.action === 'bot-pause' && request.paused) { const view = bots.data().bots.find((bot) => bot.id === request.id); return view ? `${view.name} paused: ${pausedWorkWords(view)}.` : undefined; }
+  if (request.action === 'bot-team-pause' && request.paused && action.action === 'team-pause') { const found = phoneTeams(bots.data()).find((item) => item.key === action.team); return found ? teamPausedWords({ name: found.name, bots: found.team.bots }, true) : undefined; }
+  return undefined;
+}
 export const HISTORY_LIMIT = 100;
 /** The desktop's list (already newest first) under the names the person gave conversations there. */
 export function remoteHistory(items: (NativeConversation & { label?: string })[]): RemoteHistoryItem[] {

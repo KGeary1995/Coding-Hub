@@ -3,7 +3,7 @@ import type { Socket } from 'node:net';
 import { encode, FrameReader, json, Kind, RUNNER_PROTOCOL, type Frame, type RunnerTerminal, type SpawnRequest } from './protocol';
 import { Tail } from './tail';
 import { Journal } from './journal';
-import { RunnerRoutines, type RunnerRoutine } from './routines';
+import { RunnerRoutines, type RoutineStop, type RunnerRoutine } from './routines';
 
 /** What the runner needs of a terminal: node-pty's IPty, or a stand-in in tests. */
 export interface RunnerPty {
@@ -71,7 +71,7 @@ export class Runner {
           // A Trace on another protocol may only drain this runner (an update): it runs its own runner beside this one.
           // Routine runs waiting here are Trace's now (RunnerRoutines.handOver): one clock, one run per bot.
           if (current) { const previous = this.client; this.client = socket; previous?.destroy(); this.routines.handOver(); this.busy(); }
-          this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, routines: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}), ...(this.dependencies.program ? { program: this.dependencies.program } : {}) }));
+          this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, routines: true, cancel: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}), ...(this.dependencies.program ? { program: this.dependencies.program } : {}) }));
           continue;
         }
         if (!current) { if (frame.kind === Kind.drain) this.drain(); else this.send(socket, encode(Kind.error, 0, { message: `This runner speaks protocol ${RUNNER_PROTOCOL}.` })); continue; }
@@ -95,6 +95,12 @@ export class Runner {
       if (given?.stop === true) void this.routines.stopAll().finally(() => this.idle());
       else if (Array.isArray(table) && !this.draining) this.routines.set(table.filter(routineShape));
       this.idle(); return;
+    }
+    if (frame.kind === Kind.cancel) {
+      // A pause (docs/bots.md, section 21.5): only the named bots' runs stop; the answer, once they ended, is Trace's acknowledgement.
+      const given = safeJson<{ id?: unknown; stops?: unknown }>(frame); const stops = given?.stops; const id = typeof given?.id === 'number' ? given.id : null; const list = Array.isArray(stops) ? stops.filter((item): item is RoutineStop => typeof (item as RoutineStop | null)?.botId === 'string' && typeof (item as RoutineStop).note === 'string') : [];
+      void this.routines.stopBots(list).catch(() => []).then((records) => { if (!socket.destroyed) this.send(socket, encode(Kind.cancel, 0, { id, runs: records })); this.idle(); });
+      return;
     }
     if (frame.kind === Kind.fired) {
       const forget = frame.payload.length ? safeJson<{ forget?: unknown }>(frame)?.forget : undefined;

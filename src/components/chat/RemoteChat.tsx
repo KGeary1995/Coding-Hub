@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown, ImagePlus, MessagesSquare, Mic, Plus, Send, Square, Users, X } from 'lucide-react';
 import { listenInto, withSpoken } from '../../runtime/dictation';
@@ -43,6 +43,29 @@ export function receiveReplay(replay: ChatReplay, keyOf: (sessionId: string) => 
 /** Another computer's channels share this window's chat store, so their threads are kept by computer and channel. */
 export const linkedChatKey = (computerId: string) => (sessionId: string) => `${computerId}:${sessionId}`;
 
+/** A message being written to a chat here: its words and the images attached to it. */
+export interface ChatDraft { text: string; images: ChatImage[] }
+const NO_DRAFT: ChatDraft = { text: '', images: [] };
+/**
+ * Unsent messages by chat (its `keyOf` key: by computer and channel), kept outside the view (audit #10): the phone draws a
+ * chat again for each run (a bot's idle stop, a routine starting it) and each time it is opened, and a send's answer can
+ * come after that. In memory only, as the phone's terminal drafts are (phone/main.ts).
+ */
+const drafts = new Map<string, ChatDraft>(); const draftWatchers = new Set<() => void>();
+const watchDrafts = (watch: () => void) => { draftWatchers.add(watch); return () => { draftWatchers.delete(watch); }; };
+export const chatDraft = (key: string) => drafts.get(key) ?? NO_DRAFT;
+/** Whether any chat has an unsent message (the phone does not reload itself over one). */
+export const hasChatDrafts = () => drafts.size > 0;
+export function changeDraft(key: string, change: (draft: ChatDraft) => ChatDraft) {
+  const next = change(chatDraft(key)); if (next.text || next.images.length) drafts.set(key, next); else drafts.delete(key);
+  draftWatchers.forEach((watch) => watch());
+}
+/**
+ * The message the computer took leaves the draft, and only it: words written and images attached while it was on its way
+ * stay (the whole box was emptied before). Words changed since are kept whole.
+ */
+export const draftSent = (key: string, sent: ChatDraft) => changeDraft(key, (draft) => ({ text: draft.text === sent.text ? '' : draft.text, images: draft.images.filter((image) => !sent.images.includes(image)) }));
+
 export interface RemoteChatProps {
   /** `gemini`: a Gemini chat that leads a Round Table (from 1.39); `custom`: a custom agent's ACP chat (phase 2), named by `agentName`; `agentId`: its agent (Hermes takes a message during its reply). */
   sessionId: string; runId: string | null; engine: SeatEngine; running: boolean; agentName?: string; agentId?: string;
@@ -85,7 +108,10 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const hiddenIds = useMemo(() => hiddenKey ? hiddenKey.split('|') : [], [hiddenKey]);
   const threads = useChatStore(useShallow((state) => hiddenIds.map((id) => state.threads[keyOf(id)] ?? EMPTY)));
   const busy = chatWorking(chat, threads);
-  const [text, setText] = useState(''); const [images, setImages] = useState<ChatImage[]>([]); const [error, setError] = useState(''); const [sending, setSending] = useState(false);
+  const draftKey = keyOf(sessionId); const { text, images } = useSyncExternalStore(watchDrafts, () => chatDraft(draftKey), () => chatDraft(draftKey));
+  const setText = (value: string) => changeDraft(draftKey, (draft) => ({ ...draft, text: value }));
+  const setImages = (change: (current: ChatImage[]) => ChatImage[]) => changeDraft(draftKey, (draft) => ({ ...draft, images: change(draft.images) }));
+  const [error, setError] = useState(''); const [sending, setSending] = useState(false);
   const [viewing, setViewing] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const lastTop = useRef(0); const [away, setAway] = useState(false); const file = useRef<HTMLInputElement>(null); const input = useRef<HTMLTextAreaElement>(null);
   /** Words quoted from a reply join the message box below what is written, as on the computer (Quote.tsx). */
@@ -108,16 +134,17 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   /** Requests Claude is waiting on here (not at a table): a message written now declines them, saying why, as on the computer. */
   const declining = !table && declinesWithMessage(engine) && live ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
   const submit = async () => {
-    const message = text.trim();
-    if (wakes && wake) { if (sending || (!message && !images.length)) return; setSending(true); setError(''); pinned.current = true; try { await wake(message, images); setText(''); setImages([]); } catch (e) { setError((e as Error).message); } finally { setSending(false); } return; }
+    // The box stays open while it goes: only this version leaves it once taken, even if the view was drawn again meanwhile.
+    const message = text.trim(); const submitted = { text, images };
+    if (wakes && wake) { if (sending || (!message && !images.length)) return; setSending(true); setError(''); pinned.current = true; try { await wake(message, images); draftSent(draftKey, submitted); } catch (e) { setError((e as Error).message); } finally { setSending(false); } return; }
     if (!live || sending || (!message && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))) return;
     setSending(true); pinned.current = true;
     if (declining.length && !images.length) {
       let sent = false; for (const requestId of declining) if (await act({ action: 'answer', sessionId, runId: runId!, requestId, allow: false, reason: message })) { sent = true; chatAnswered(keyOf(sessionId), requestId, false); }
-      if (sent) setText(''); setSending(false); return;
+      if (sent) draftSent(draftKey, submitted); setSending(false); return;
     }
     // The message appears when the computer passes it back, so the thread shows what the agent actually received.
-    if (await act(table ? { action: 'table-send', sessionId, runId: runId!, text: message, images } : { action: 'send', sessionId, runId: runId!, text: message, images })) { setText(''); setImages([]); }
+    if (await act(table ? { action: 'table-send', sessionId, runId: runId!, text: message, images } : { action: 'send', sessionId, runId: runId!, text: message, images })) draftSent(draftKey, submitted);
     setSending(false);
   };
   // Steady across renders, so a message that did not change is not drawn again (sameItem); an approval goes to the run of the seat it came from.

@@ -86,6 +86,10 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   doing?: { routineId: string; routine: string };
   /** Its role in its team (shared/bot-roles.ts; Teammate when it was given none), whether it leads the team, and whether its team is paused (its `state` is then paused too). */
   role?: import('./bot-roles').BotRoleId; lead?: true; teamPaused?: true;
+  /** Paused (by its own switch or its team's), while a run the background runner made while Trace was away is not yet known to have stopped (docs/bots.md, section 21.5). */
+  stopping?: true;
+  /** As `stopping`, but the background runner is an earlier one that cannot stop one bot's run: it finishes within its minutes. */
+  finishing?: true;
   /** Whether it learns from its runs, lessons waiting for the person, and skills offered (docs/bots.md, section 12). */
   learning?: import('./bot-learning').BotLearningSummary;
   /** Each routine's "Tell me" choice, from bots-extra.json (docs/bots.md, section 14). */

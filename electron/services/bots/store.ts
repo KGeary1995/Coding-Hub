@@ -17,6 +17,15 @@ import type { SecretCipher } from '../remote/screen-sharing';
  * once). Trace's own data, written as scheduled jobs' is (local-store.ts: a temp file renamed, links refused).
  */
 const FILE = 'bots.json'; const SECRETS = 'bot-secrets.json';
+/**
+ * `bot-starts.json`: each bot's runs started on this computer's day (`day`, local midnight to midnight), by run id, so the
+ * day's count (`runsPerDay`) does not depend on the 200 run records kept for display, and a run counted by Trace and again
+ * when the runner's record of it is collected counts once. A new day starts it empty.
+ */
+const STARTS = 'bot-starts.json'; const MAX_STARTS = 1000;
+const startsSchema = z.object({ day: z.string().max(20), bots: z.record(z.uuid(), z.array(z.uuid()).max(MAX_STARTS)) });
+/** This computer's day for a time, `YYYY-MM-DD` (local midnight to midnight, as `Date.toDateString` counts it). */
+export const localDay = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 const level = z.enum(['ask', 'edits', 'full']);
 const text = (max: number) => z.string().max(max);
 const name = z.string().trim().min(1).max(80);
@@ -221,6 +230,20 @@ export class BotStore {
   /** Whether some webhook secret is kept in plain text (this computer cannot encrypt): Settings says so. */
   plainSecrets(): boolean { try { return Object.values(this.secrets().routines).some((entry) => entry.secret); } catch { return false; } }
 
+  /** The bot's runs started today as counted (`bot-starts.json`); empty on another day, or when the file cannot be read. */
+  startsToday(botId: string): Set<string> {
+    try { const file = load(this.root, STARTS, startsSchema, { day: '', bots: {} }); return new Set(file.day === localDay(this.now()) ? file.bots[botId] ?? [] : []); } catch { return new Set(); }
+  }
+  /** Counts a run's start (`at`) in its bot's day, once by its id; a start on another day than today is not today's. */
+  countStart(botId: string, runId: string, at: string) {
+    const day = localDay(this.now()); if (localDay(new Date(at)) !== day) return;
+    // Missing: a new file. Unreadable (in use just now, or damaged): left as it is, never written over, so no other bot's
+    // starts today are lost; the day's count reads the run records meanwhile, and the next start tries again.
+    let file: z.infer<typeof startsSchema>; try { file = load(this.root, STARTS, startsSchema, { day, bots: {} }); } catch { return; }
+    if (file.day !== day) file = { day, bots: {} };
+    const ids = file.bots[botId] ?? []; if (ids.includes(runId)) return;
+    save(this.root, STARTS, { day, bots: { ...file.bots, [botId]: [...ids, runId].slice(-MAX_STARTS) } });
+  }
   private runsRoot() { return path.join(this.root, 'bots', 'runs'); }
   runs(botId: string): BotRun[] { try { return load(this.runsRoot(), `${botId}.json`, runsSchema, { runs: [] }).runs as BotRun[]; } catch { return []; } }
   /** Adds or replaces a run record (by id); the newest 200 are kept. */
