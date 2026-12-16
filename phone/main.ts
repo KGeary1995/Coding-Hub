@@ -16,6 +16,7 @@ import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME } from '../src/runtime/ter
 import { unlockKeys, type KeyStroke } from '../src/runtime/screen-channel';
 import type RFB from '@novnc/novnc';
 import type { ChannelEngine } from '../shared/types';
+import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
 import { PAIRING_PREFIX, type ChannelTranscript, type RemoteChannel, type RemoteChannelChange, type RemoteMe, type RemoteTask } from '../shared/remote';
 import { modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
@@ -142,7 +143,7 @@ function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory', bot: 
   const links: ScreenLinks = { hasChannel: (sessionId) => channels.some((channel) => channel.sessionId === sessionId), openAlerts: () => { showList(); requestAnimationFrame(() => document.getElementById('alerts-title')?.scrollIntoView({ block: 'center' })); } };
   const mount = (module: ScreensModule) => {
     const canRun = me?.canRun ?? false;
-    unmountScreen = module.mountScreen(screen, which, canRun, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); }, bot, links);
+    unmountScreen = module.mountScreen(screen, which, canRun, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); }, bot, links, (botId, name) => void showBotChat(botId, name));
     shownTab = { canRun, again: () => { if (!screen.isConnected) return; closeScreen(); mount(module); } };
   };
   if (screensModule) mount(screensModule);
@@ -1185,6 +1186,36 @@ function showSwitcher() {
   close = openSheet(sheet);
 }
 
+/**
+ * A bot's chat the computer runs on its Bots page (docs/bots.md, section 22): no channel, so it opens from Bots, by its bot.
+ * Running, it is followed, written to and answered as a channel's chat (the computer counts it as one of its own for that);
+ * stopped, its saved conversation shows and a message to it starts it there (POST /api/bot-chat). A watch-only phone
+ * reads it and writes nothing (the computer refuses with 403 all the same).
+ */
+async function showBotChat(botId: string, name: string) {
+  enterInner(); leaveScreen(); closeScreen(); leaveChannel(); closeSheets(); disposeTerminal(); closeChat(); shownChat = null; current = null;
+  app.replaceChildren(h('p', { className: 'dim', aria: { role: 'status' } }, 'Opening…'));
+  const read = async () => (await (await api('/api/bot-chats')).json() as RemoteBotChat[]).find((chat) => chat.botId === botId);
+  let module: ChatModule; let entry: RemoteBotChat | undefined;
+  try { module = chatModule ?? await loadChat(); entry = await read(); } catch (error) { app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, (error as Error).message)); return; }
+  if (!entry) { app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, `${name} has no chat on the computer now.`)); return; }
+  const sessionId = entry.sessionId; current = sessionId;
+  const container = h('main', { className: 'chat-host' }); const bar = header(() => showTab('more', 'bots', botId), h('h1', { className: 'title' }, h('span', { className: 'title-line' }, h('span', { className: 'title-name' }, `${name}’s chat`))));
+  bar.querySelector('button.icon')?.setAttribute('aria-label', 'Back to Bots');
+  app.replaceChildren(bar, offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
+  const agent = entry.agentName ?? (entry.engine === 'codex' ? 'Codex' : entry.engine === 'claude' ? 'Claude' : 'Agent');
+  // Stopped: its saved conversation, read on the computer. Either way its next run goes on in this thread.
+  let saved: ChannelTranscript = null; if (!entry.running) try { saved = (await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript }).transcript; } catch { /* Shown without it. */ }
+  module.showSaved(sessionId, saved, agent);
+  const mount = (now: RemoteBotChat) => { if (current !== sessionId) return; closeChat(); unmountChat = module.mountChat(container, { sessionId, runId: now.runId, engine: now.engine, running: now.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(now.agentName ? { agentName: now.agentName } : {}),
+    // A message to it while it is stopped: the computer starts it and sends it; drawn again once it runs.
+    wake: async (text, images) => {
+      const answer = await (await api('/api/bot-chat', { method: 'POST', body: JSON.stringify({ botId, text, images }) })).json() as { queued?: true };
+      if (answer.queued) alertText(`All ${BOT_CHAT_LIMIT} of the computer’s bots’ chats are busy: your message goes as soon as one is free.`);
+      for (let tries = 0; tries < 60 && current === sessionId; tries++) { const next = await read().catch(() => undefined); if (next?.running) { mount(next); return; } await new Promise((resolve) => setTimeout(resolve, 1000)); }
+    } }); };
+  mount(entry); listen(sessionId);
+}
 /** Opens the channel an alert was for: now if the phone knows it, otherwise once the next channel list includes it. */
 function openChannel(id: string) {
   if (channels.some((item) => item.sessionId === id)) { opening = null; showChannel(id); return; }

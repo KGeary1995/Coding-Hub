@@ -4,7 +4,7 @@ import { ArrowDown, ImagePlus, MessagesSquare, Mic, Plus, Send, Square, Users, X
 import { listenInto, withSpoken } from '../../runtime/dictation';
 import { wireMenu } from '../../runtime/menu-keys';
 import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat';
-import type { ChatReplay } from '../../../shared/remote';
+import type { ChannelTranscript, ChatReplay } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, chatSuggestionUsed, chatWorking, useChatStore } from '../../state/chat-store';
 import { AGENT, ChainBar, WatchOnly, followsBottom, declinesWithMessage, EMPTY, joinsReply, readImage, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, currentStep, waitsForAnswer, workingText } from './ChatParts';
@@ -21,9 +21,16 @@ import { QuoteButton, useQuoteInto } from './Quote';
 const asSeen = (envelope: ChatEnvelope): ChatEnvelope => envelope.event.type === 'user' ? { ...envelope, event: { ...envelope.event, remote: true } } : envelope;
 /** A chat event from the stream, into the shared chat state (a new run starts a new thread). */
 export function receiveChat(envelope: ChatEnvelope, keyOf: (sessionId: string) => string = (id) => id) {
-  const key = keyOf(envelope.sessionId); const keyed = { ...asSeen(envelope), sessionId: key };
-  if (useChatStore.getState().threads[key]?.runId !== envelope.runId) chatStarted(key, envelope.runId, false);
+  const key = keyOf(envelope.sessionId); const keyed = { ...asSeen(envelope), sessionId: key }; const thread = useChatStore.getState().threads[key];
+  if (thread?.runId !== envelope.runId) chatStarted(key, envelope.runId, continuing.has(key) && Boolean(thread?.items.length));
   applyChatEvent(keyed);
+}
+/** A bot's chat (docs/bots.md, section 22) starts and stops by itself: its next run goes on in the thread shown, which keeps what it had. */
+const continuing = new Set<string>();
+/** A bot's chat shown while it is stopped: its saved conversation (the computer's transcript) in its thread, kept when it starts again. */
+export function showSaved(sessionId: string, history: ChannelTranscript, agent: string) {
+  continuing.add(sessionId); if (!history?.messages.length || useChatStore.getState().threads[sessionId]?.items.length) return;
+  const saved = `saved:${sessionId}`; chatStarted(sessionId, saved, true, agent); applyChatEvent({ sessionId, runId: saved, event: history });
 }
 /** A chat's recent events, sent once when the phone starts following it: the thread is rebuilt from them. */
 export function receiveReplay(replay: ChatReplay, keyOf: (sessionId: string) => string = (id) => id) {
@@ -51,6 +58,8 @@ export interface RemoteChatProps {
   compact?: boolean;
   /** A watch-only phone: this line instead of the message box and the answer buttons (the computer refuses what it would send anyway). */
   watchOnly?: string;
+  /** A bot's chat that is not running (docs/bots.md, section 22): a message to it starts it on the computer, then goes to it. */
+  wake?: (text: string, images: ChatImage[]) => Promise<void>;
 }
 
 const same = (id: string) => id;
@@ -62,7 +71,7 @@ export function TableControls({ watchOnly, children }: { watchOnly?: string; chi
   if (!watchOnly) return <>{children}</>;
   return <fieldset className="table-locked" disabled aria-describedby="table-watch-only">{children}<p id="table-watch-only" className="chat-watch-only">{watchOnly}</p></fieldset>;
 }
-export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false, watchOnly }: RemoteChatProps) {
+export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false, watchOnly, wake }: RemoteChatProps) {
   const agent = (engine === 'custom' && agentName) || AGENT[engine];
   const [opening, setOpening] = useState(false); const [extras, setExtras] = useState(false);
   /** The phone's + menu (compact) works as every menu does: arrows, Escape back to +, a press outside closes it. */
@@ -93,12 +102,14 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const sources: SeatThread[] = table ? views.map((seat) => ({ seat, thread: seat.lead ? chat : threads[hiddenIds.indexOf(seat.id)] ?? EMPTY })) : [{ seat: { id: sessionId, engine, lead: true, name: agent, working: agent, duties: [], driver: false, colour: engine }, thread: chat }];
   const entries = useMergedThread(sources);
   useLayoutEffect(() => { const element = scroller.current; if (element && pinned.current) element.scrollTop = element.scrollHeight; }, [chat, entries]);
-  const live = running && runId !== null;
+  const live = running && runId !== null; const wakes = !live && Boolean(wake); const writable = live || wakes;
   const act = async (request: ChatRequest) => { setError(''); try { await send(request); return true; } catch (e) { setError((e as Error).message); return false; } };
   /** Requests Claude is waiting on here (not at a table): a message written now declines them, saying why, as on the computer. */
   const declining = !table && declinesWithMessage(engine) && live ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
   const submit = async () => {
-    const message = text.trim(); if (!live || sending || (!message && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))) return;
+    const message = text.trim();
+    if (wakes && wake) { if (sending || (!message && !images.length)) return; setSending(true); setError(''); pinned.current = true; try { await wake(message, images); setText(''); setImages([]); } catch (e) { setError((e as Error).message); } finally { setSending(false); } return; }
+    if (!live || sending || (!message && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))) return;
     setSending(true); pinned.current = true;
     if (declining.length && !images.length) {
       let sent = false; for (const requestId of declining) if (await act({ action: 'answer', sessionId, runId: runId!, requestId, allow: false, reason: message })) { sent = true; chatAnswered(keyOf(sessionId), requestId, false); }
@@ -131,10 +142,10 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const step = sources.map(({ seat, thread }) => (seat.lead ? chat.busy : thread.busy) ? currentStep(thread) : null).find(Boolean) ?? null;
   const everyone = views.length > 2 ? `all ${views.length} agents` : joinNames(views.map((view) => view.name));
   /** The message box's hint, then shorter forms for a narrow tile or the phone (useHint). */
-  const placeholder = useHint(input, !live ? ['Not running'] : hierarchy ? (table?.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : ['Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? ['Or write here to decline and say why', 'Decline and say why', 'Say why'] : [`Message ${agent}`]);
+  const placeholder = useHint(input, wakes ? [`Message ${agent}`] : !live ? ['Not running'] : hierarchy ? (table?.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : ['Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? ['Or write here to decline and say why', 'Decline and say why', 'Say why'] : [`Message ${agent}`]);
 
   const startTable = () => { if (!openTable) return; setOpening(true); setError(''); void openTable().then((failure) => { setOpening(false); if (failure) setError(failure); }); };
-  const attachButton = <button type="button" className="chat-icon" aria-label="Attach images or take a photo" disabled={!live} onClick={() => file.current?.click()}><ImagePlus size={18} /></button>;
+  const attachButton = <button type="button" className="chat-icon" aria-label="Attach images or take a photo" disabled={!writable} onClick={() => file.current?.click()}><ImagePlus size={18} /></button>;
   const tableButton = openTable && !table && live ? <button type="button" className="chat-icon" aria-label={`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`} title={opening ? 'Adding the other agent…' : `Round Table: bring ${engine === 'claude' ? 'Codex' : 'Claude Code'} into this conversation`} disabled={opening} onClick={startTable}><Users size={18} /></button> : null;
   return <WatchOnly.Provider value={watchOnly ?? null}><div ref={root} className={`chat-view remote-chat ${className} ${table ? 'at-table' : ''}${watchOnly ? ' watch-only' : ''}`}>
     {table && runId && <TableControls watchOnly={watchOnly}>
@@ -142,7 +153,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
         : <TableBar leadEngine={engine} table={table} busy={busy} onRequest={(request) => void act({ ...request, sessionId, runId })} />}
     </TableControls>}
     <div className="chat-thread" ref={scroller} role="log" aria-label="Conversation" aria-live="polite" onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop); setAway(!pinned.current); }}>
-      {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{live ? <><strong>No messages yet</strong><p>Ask {agent} anything. The conversation is the same one as on the computer.</p></> : <><strong>This chat is not running</strong><p>Start it to write to it.</p></>}</div>}
+      {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{live || wakes ? <><strong>No messages yet</strong><p>Ask {agent} anything. The conversation is the same one as on the computer.</p></> : <><strong>This chat is not running</strong><p>Start it to write to it.</p></>}</div>}
       <ThreadItems entries={entries} table={table !== null} answerFor={answerSeat} view={setViewing} />
       {busy && <p className={`chat-working${waitingAnswer ? ' waiting' : ''}`} aria-live="polite">{!waitingAnswer && <span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>}{workingText(waitingAnswer ? waitingSeats : workers, step, Boolean(table), waitingAnswer)}</p>}
       {/* Scrolled up to read: one press back to the newest message, where new content follows again (1.31.2). */}
@@ -156,17 +167,17 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
       <div className="chat-input-row">
         {!compact && attachButton}
         {!compact && tableButton}
-        {compact && <span className="chat-extras"><button ref={extrasButton} type="button" className="chat-icon" aria-label="Attach or add an agent" aria-expanded={extras} aria-haspopup="menu" disabled={!live} onClick={() => setExtras((open) => !open)}><Plus size={18} /></button>
+        {compact && <span className="chat-extras"><button ref={extrasButton} type="button" className="chat-icon" aria-label="Attach or add an agent" aria-expanded={extras} aria-haspopup="menu" disabled={!writable} onClick={() => setExtras((open) => !open)}><Plus size={18} /></button>
           {extras && <span ref={extrasMenu} className="chat-extras-menu" role="menu" aria-label="Attach or add an agent"><button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); file.current?.click(); }}><ImagePlus size={16} aria-hidden="true" />Attach images</button>
             {tableButton && <button type="button" role="menuitem" className="quiet-button" disabled={opening} onClick={() => { setExtras(false); startTable(); }}><Users size={16} aria-hidden="true" />{`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`}</button>}</span>}</span>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         {dictation && <button type="button" className={`chat-icon${listening ? ' listening' : ''}`} aria-label="Speak a message" aria-pressed={listening} title={listening ? 'Listening… tap to stop' : 'Speak a message'} disabled={!live} onClick={listen}><Mic size={18} /></button>}
-        <textarea ref={input} rows={1} value={text} disabled={!live} placeholder={listening ? 'Listening… tap the microphone to stop' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(keyOf(sessionId)); }} onKeyDown={onKey} />
+        <textarea ref={input} rows={1} value={text} disabled={!writable} placeholder={listening ? 'Listening… tap the microphone to stop' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(keyOf(sessionId)); }} onKeyDown={onKey} />
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {/* At a table the bar's Stop is the one, as on the desktop (1.72). */}
         {busy && !table && <button type="button" className="chat-icon stop" aria-label={`Stop ${agent}'s reply`} onClick={stop}><Square size={16} /></button>}
-        {(!busy || table || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!live || sending || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))}><Send size={18} /></button>}
+        {(!busy || table || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!writable || sending || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))}><Send size={18} /></button>}
       </div>
     </form>}
     {!watchOnly && <QuoteButton root={root} onQuote={quote} disabled={!live} />}
