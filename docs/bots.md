@@ -2232,6 +2232,13 @@ workspace; the window is not asked. It answers `sent`, `held` or `full`:
 - **Pause is kept** (section 21.5): `BotChats.open` asks `BotService.chatRefusal` first, so a paused bot's or team's chat
   is not started and takes no message, and `PtyManager.refuseSend` still refuses one to a chat that runs. Pausing stops
   the reply under way as before (`interruptChat`). Pause all holds routines and leaves chats as they were (section 7).
+- **A chat that ends with a routine's turn under way** (the CLI crashed, or the chat was stopped whole) will never say
+  that its reply ended, so the run sent there ends at once (`BotChatsHost.lost` → `BotService.chatLost`): `failed`, "The
+  bot’s chat stopped with an error before it replied: <the CLI's last line> (CLI exited with code 1.)", or "The bot’s
+  chat was stopped before it replied." Before, the run stayed "running" until its bot's minutes a run had passed, with
+  everything queued for the bot waiting behind it. A routine's, a hand-off's and a Team room request's alike. Not when
+  the kept conversation is being started anew (the message is sent again), and not as Trace quits (a run cut off by a
+  quit is the next start's to record and run once more: section 4).
 - **Refusals that pass** hold a routine instead of failing it: a start refused because an update is installing, a backup
   or restore runs, **Git delivery or a reviewed workflow is running** or **the folder is a worktree being removed** (both
   refused for a bot's chat as for a channel's start), a Claude account is signing in, or the chat is still stopping. The
@@ -2479,7 +2486,12 @@ are started again on the Bots page):
 
 - **`bot-room { directory }`**: read a team's room.
 - **`bot-room-send { directory, text }`** (1 to 4,000 characters): the person's message.
-- **`bot-room-stop { directory, botId }`**: stop that bot's room work.
+- **`bot-room-stop { directory, botId, work? }`**: stop one work message's request (`work`, its id: a card's Stop), or,
+  with no `work`, all of that bot's room work. Its answer also carries `stopped: { running, waiting }`: whether a turn
+  under way was stopped and how many waiting requests were taken off the bot's list (both nothing: it had ended).
+
+A message over 4,000 characters (a bot's name before it counted) is refused as a sentence, `ROOM_TOO_LONG` ("This
+message is 6 characters over the 4,000 a team room message can hold…"), not as the schema's "text: Too big".
 
 The team is named by its folder exactly as stage 2's requests name it (`teamAt`: a record, or a bot in that folder;
 never a folder on the window's word), and `botId` must be one of its bots. **No new push channel**: the room changing
@@ -2642,9 +2654,14 @@ routine run's; its result goes to the room only: **no alert, phone, desktop noti
 
 ### 23.8 Stop, pause, removal
 
-- **`bot-room-stop`**: the bot's room work under way is stopped (its chat interrupted; nothing is read from the half
-  answer: no lesson, no hand-off) and its room requests waiting are dropped, each "Stopped by you.". Its routines are left
-  alone (one that waited runs next). It is the person's Stop (`StopBy` `you`, as Stop on a bot's page: section 22.5), so
+- **`bot-room-stop`**, with a work message's id (every Stop the room draws sends one): **only that request**. When it is
+  the turn under way, that turn is stopped (its chat interrupted; nothing is read from the half answer: no lesson, no
+  hand-off) and what else of the room waits for the bot stays, and runs next; when it waits, that one request is taken
+  off the bot's list and no chat is touched. Each ends "Stopped by you.". A request that had already ended stops
+  nothing, and the page says so ("Nothing was stopped: Vera had already finished that."; "Taken off Vera’s list: it
+  will not start that."; "Vera stopped." only when a turn was). With no id (no control sends that now), all of the bot's
+  room work is stopped, the turn under way and every room request waiting. Its routines are left alone either way (one
+  that waited runs next). It is the person's Stop (`StopBy` `you`, as Stop on a bot's page: section 22.5), so
   the bot's own chat says "Stopped by you." too, and a Round Table is never stopped by it.
   **A Stop while the chat is starting** (the request is still being delivered: `BotChats.open` waits for the start):
   the request is dropped at once, and when its message goes in all the same the turn is stopped then (`begin` sees the
@@ -2696,7 +2713,9 @@ approval asked during its turn shows there, as any approval in that bot's chat.
   time for a team (changes told meanwhile are read once that one has answered). A send's or a Stop's answer is the room
   as it is then; a read asked before it never overwrites it. Only the room shown is read: the file can be megabytes.
 - **The conversation** is a log (`role="log"`, polite, additions and text): messages are keyed by their ids, so only what
-  is new is announced. Each day begins with a divider in the computer's own date (**Today**, **Yesterday**, else the
+  is new is announced. Only the conversation is: the team's lists, How this works and the banners that share its scroll
+  are `aria-live="off"`, so their changes are not read out as conversation; and the history a room is first read with is
+  not announced (the log is `off` until that first read has been drawn, then `polite`). Each day begins with a divider in the computer's own date (**Today**, **Yesterday**, else the
   weekday and date; never UTC), and each message has its local time, with the whole date as its tooltip.
   - **The person's message** is drawn as theirs in every chat (`.chat-message.user`), the bots it names at its start
     picked out.
@@ -2720,19 +2739,24 @@ approval asked during its turn shows there, as any approval in that bot's chat.
     "Vera will start this as soon as it is free." or the host's words when it waits for a free chat or for the person to
     stop writing in that bot's chat (23.6).
 - **Following:** the newest message is followed only while the person is at the bottom (`followsBottom`, as a chat);
-  scrolled up, a button brings them back, and says **New messages** when something arrived meanwhile.
+  scrolled up, a button brings them back, and says **New messages** when something arrived meanwhile: a message added, or
+  a card that changed where it stands (its result in place of "Working": `roomMark`), which a count of messages missed.
 - **The message box:** Enter sends, Shift+Enter is a new line, nothing is sent during IME composition, at most 4,000
-  characters. It is emptied as the message is sent and filled again, with why, if the host refuses it. What is being
-  written is kept per team while the person looks elsewhere (in memory).
+  characters. It is emptied as the message is sent; the text is kept until the host has taken it (`roomSendKept`,
+  `src/state/bot-rooms.ts`), and a message the host refuses goes back in the box, with why, **also when the room was left
+  before the answer came** (it is in that room's draft, and said when the room is next shown). What is being written is
+  kept per team while the person looks elsewhere (in memory). A message that a bot's name put before it takes past 4,000
+  characters is not sent: the box says how much to cut ("This message is 6 characters too long to send…").
   - **Name a bot** (a team of two or more): a chip for each bot, which puts `@Name ` at the **front** of the message
     (`withMention`): the host reads names only at the start (23.3), so a chip never puts one elsewhere, several may be
-    named, and one already named there is not named twice. A named bot's chip says so (`aria-pressed`). A paused bot's and
-    a Gemini CLI bot's chips are off, with why in their tooltip.
+    named, and one already named there is not named twice. A chip is a switch: a named bot's chip says so
+    (`aria-pressed`), and pressed again it takes that name off the front (`withoutMention`). A paused bot's and a Gemini
+    CLI bot's chips are off, with why in their tooltip.
   - **Ask the team:** four questions (the mock-up's), each sent as it is pressed.
   - **Off, with the reason** in the box and above it: the team paused (with **Resume the team**), every bot paused, no
     bots ("Add a bot to start."), the teams' records unreadable.
   - **What the host refuses** is said as its sentence, as an alert: a name not in the team, two bots answering to one
-    name, a message of names only, `ROOM_FILE`, `ROOM_RECORDS`.
+    name, a message of names only, `ROOM_FILE`, `ROOM_RECORDS`, `ROOM_TOO_LONG`.
   - **No lead** (`ROOM_NO_LEAD`: none, or one that is paused, a Gemini CLI bot, or at a Round Table): the sentence, then
     **Send it to** with a button for each bot, which sends the same message with that bot named, and **Choose a team
     lead**, which offers each bot as the lead (`bot-team-lead`); once chosen, the message is in the box to send, never
@@ -2746,8 +2770,22 @@ approval asked during its turn shows there, as any approval in that bot's chat.
   control that leaves with its action (Stop, a bot offered) hands it to the message box, never to the page.
 - **In the bot's own chat** a room turn is folded into one line, **Worked on a team room request** ("Working on…" while
   it is under way; `RoomTurns.tsx`, ChatView's `fold` option, told by `roomTurnHead`: the head on the message's first
-  line, or under a custom agent's preamble). It opens to the whole turn. An approval or a question that still waits
-  stays outside the fold, where it can be answered, so Needs you still leads to something to press.
+  line, or under a custom agent's preamble **and above its first `<untrusted>` block**). It opens to the whole turn. An
+  approval or a question that still waits stays outside the fold, where it can be answered, so Needs you still leads to
+  something to press. **So does every line that is not the turn's own** (`turnSplit`): an error line (why a message the
+  person then wrote there was not sent), and Trace's lines after the last thing the bot did once the turn is over
+  ("Stopped by you.", a pause, a routine that ran on its own); the room's card leaves the same lines out of its turn.
+  The thread does not record where a reply ended, so a plain line of Trace's with more of the turn after it (a window
+  loaded again mid-turn) stays in the fold. Every part of a bot's chat is drawn in a keyed box of its own from the
+  start, so a chat's first room turn does not make the earlier messages again.
+- **Outside text cannot pass as room traffic.** A routine's message to a custom agent starts with the same preamble and
+  carries an event's details: a GitHub comment that copied a room head used to fold that routine's turn as the room's
+  and count its reply for the room. The head is now read only above the first fence, the fence itself writes `[Team
+  room` as `(Team room` (`fenced`, `shared/bots.ts`, for every routine and hand-off), and the room's card takes the
+  message whose head **is** its marker (`roomTurnHead(text) === marker`), never one that only contains those words.
+- **Cards are drawn again only for their own changes**: Stop and an answer are the same functions for as long as the
+  room is shown and each card is memoised, so a key typed in the box, or another bot's streamed words, redraws no other
+  card. The window keeps the room shown and the two read before it (`ROOMS_KEPT`); an older room is read again when shown.
 - **Work and Latest work** name such a run **Team room request** (`BotView.roomRoutine`, the id those runs are recorded
   under, sent with the bot's view), not as a routine; its **Show in its chat** goes to the folded turn. The roster says
   "Working on a team room request".
@@ -2856,6 +2894,29 @@ result counted unread on the room's row and not on the bot's; a message with no 
 box off with Resume), and `scripts/design-smoke.cjs` (the room with every kind of message, written as the host keeps it,
 at each of its seven sizes: nothing past its column, Stop named for each bot at work, the hand-off as a sentence, the
 chips, and the message box in the page above the status bar).
+
+After the review of the window half (2026-12-15): `RoomTurns.test.tsx` (a refused message's reason, a pause and "ran on
+its own" never folded away, and left out of the room's card; a line with more of the turn after it kept; the same keys
+before and after a chat's first room turn; a routine whose outside text copies a room head not folded and not
+mirrored), `shared/bot-room.test.ts` (the head read only above the first fence, the fence taking it out, a job handed
+to a custom agent), `TeamRoom.test.tsx` (a chip as a switch, Enter and IME, the too-long sentence, what Stop did in
+words, the message back in the box once a lead is chosen, New messages by a card's change, each Stop on its own work
+message, the lists outside what the log announces and the quiet first read; **its zone set to one 14 hours from UTC**,
+so a day worked out in UTC fails there on any computer), `bot-rooms.test.ts` (a send kept until taken, refused after
+the room was left, never over what was written meanwhile; one work message's Stop and its answer; an approval
+answered from the room; three rooms kept), `room-service.test.ts` (a waiting card's Stop taking only that request off
+the list, the running card's leaving what waits, nothing stopped said so; the too-long refusal as a sentence),
+`room-chats.test.ts` (a chat that dies or is stopped whole during a room turn or a routine's ending the run at once,
+and the request behind it running), `pty-manager.test.ts` (**the real cap**: a handed-on room turn at Ask in a chat at
+Full access and back, a named one at the chat's own level, one lowered since the chat started), `scripts/lib/quit.test.ts`
+(a smoke's Trace that will not quit is stopped, tree and all, and the test fails). The room's smoke no longer rests on
+how long the stand-in takes (a reply is held until the test lets it go: `hold:<token>`), sets its own window size and
+opens Work at any width, counts unread as a change, has no idle stop falling among its requests, and presses a waiting
+card's Stop.
+
+Not verified by a test: the keyboard's place after each of the room's actions and what a screen reader says of the log
+(there is no DOM in the unit tests; the smoke checks focus after a chip, a send and Stop), and a send refused after the
+room was left, in the running app.
 
 Not tried: any real Claude Code or Codex turn sent through the room (the spike ran the lead's message as a routine's
 `fresh` run, not in a chat, and with the teammates in the bot's instructions rather than its message; every check of

@@ -42,12 +42,14 @@ export type RoomMessage = RoomPerson | RoomHandoff | RoomNote | RoomWork;
  * the Bots page (as `BotData.teamsUnread` says there); Stop still works.
  */
 export interface BotRoomView { team: { id: string | null; directory: string; lead: string | null }; messages: RoomMessage[];
-  working: { botId: string; runId: string; work: string; state: 'waiting' | 'working' }[]; unreadable?: true; teamsUnread?: true }
+  working: { botId: string; runId: string; work: string; state: 'waiting' | 'working' }[]; unreadable?: true; teamsUnread?: true;
+  /** `bot-room-stop`'s answer only: whether a turn under way was stopped, and how many waiting requests were taken off the bot's list (both nothing: it had ended already). */ stopped?: { running: boolean; waiting: number } }
 /** The requests (through `bot-` routing). `directory` names the team as stage 2's requests do; the host checks it is a team's. */
 export type BotRoomRequest =
   | { action: 'bot-room'; directory: string }
   | { action: 'bot-room-send'; directory: string; text: string }
-  | { action: 'bot-room-stop'; directory: string; botId: string };
+  /** `work`: only that work message's request (a card's Stop); none: all of that bot's room work. */
+  | { action: 'bot-room-stop'; directory: string; botId: string; work?: string };
 
 /** A room turn's first line: the marker that caps that turn in the bot's chat (docs/bots.md, section 7), with no user text in it. */
 export const roomHead = (runId: string) => `${ROOM_MARK} · request ${runId.replace(/-/g, '').slice(0, 8).toLowerCase()}]`;
@@ -56,10 +58,16 @@ export const isRoomTurn = (text: string) => text.startsWith(`${ROOM_MARK} · req
 const ROOM_HEAD_LINE = /^\[Team room · request [0-9a-f]{8}\]$/m;
 /**
  * A chat message's room head (a work message's `marker`), when the message is a Team room turn: its first line, or,
- * for a custom agent, a line of its own under the preamble Trace writes above it ("Your instructions as …"). Null: not
- * a room turn. The window shows such a turn collapsed in the bot's own chat, and mirrors it in the room.
+ * for a custom agent, a line of its own under the preamble Trace writes above it ("Your instructions as …") and above
+ * any fenced outside text. Null: not a room turn. The window shows such a turn collapsed in the bot's own chat, and mirrors it in the room.
  */
-export const roomTurnHead = (text: string): string | null => isRoomTurn(text) || text.startsWith('Your instructions as ') ? ROOM_HEAD_LINE.exec(text)?.[0] ?? null : null;
+export function roomTurnHead(text: string): string | null {
+  if (isRoomTurn(text)) return ROOM_HEAD_LINE.exec(text.split('\n', 1)[0])?.[0] ?? null;
+  if (!text.startsWith('Your instructions as ')) return null;
+  // Under a custom agent's preamble the head is read only above the first fenced block: outside text (an event's details, a
+  // bot's job) is always inside one, so a line there that copies a head never makes a routine's turn look like the room's.
+  const fence = text.indexOf('<untrusted>'); return ROOM_HEAD_LINE.exec(fence < 0 ? text : text.slice(0, fence))?.[0] ?? null;
+}
 
 /**
  * The bots a room message names at its start ("@Vera @Tess check this", "@Code Reviewer, look"), as leadingMentions reads

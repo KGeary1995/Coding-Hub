@@ -1779,6 +1779,9 @@ else app.whenReady().then(() => {
     setLevel: (reference, level) => manager.chat(HOST_OWNER, { action: 'permissions', ...reference, level }),
     // Said once a window is there to say it to (the bot-chat-list it asks for as it opens), and kept in the health record.
     unreadable: () => { hostHealth?.record('bot-chats-unreadable'); botChatsUnread = true; },
+    // A chat that ended with a routine's or a Team room request's turn under way: that run ends now, failed, with why. Not as Trace
+    // quits: a run cut off by a quit is the next start's to record, and to run once more (BotService.reconcile).
+    lost: (sessionId, why) => { if (quitAttempt) return; try { bots?.chatLost(sessionId, why); } catch { hostHealth?.record('bots-event-failed'); } },
     changed: (list) => { sendToRenderer(IPC_CHANNELS.botChats, list); try { remote?.botChatsChanged(); } catch { hostHealth?.record('remote-event-failed'); } },
     kept: async () => await runner()?.kept().catch(() => []) ?? [],
     continueOn: () => preference((saved) => saved.resumeOnStart !== false, true),

@@ -638,3 +638,35 @@ describe('removing and the phone', () => {
     const wire = JSON.stringify(sent); expect(wire).not.toContain('secret plan'); expect(wire).not.toContain(path.dirname(env.app)); expect(wire).not.toMatch(/"room|roomRoutine|rooms\//);
   });
 });
+
+describe('Stop on one card, and a message too long', () => {
+  it('stops only the work message named: a waiting request is taken off the list while the turn under way goes on, and the other way round', async () => {
+    const env = setup(); const { Vera } = await env.team();
+    await env.send('@Vera first job'); await env.send('@Vera second job'); await env.send('@Vera third job');
+    const [first, second, third] = await env.works(); expect([first.state, second.state, third.state]).toEqual(['working', 'waiting', 'waiting']);
+    // The second card's Stop: that request only. The first still runs, the third still waits, and no chat was interrupted.
+    const taken = await env.room({ action: 'bot-room-stop', directory: env.app, botId: Vera.id, work: second.id });
+    expect(taken.stopped).toEqual({ running: false, waiting: 1 }); expect(env.interrupted).toEqual([]);
+    expect((await env.works()).map((work) => [work.state, work.text])).toEqual([['working', undefined], ['stopped', 'Stopped by you.'], ['waiting', undefined]]);
+    // The first card's Stop: the turn under way only. What waits is left, and runs next.
+    const stopped = await env.room({ action: 'bot-room-stop', directory: env.app, botId: Vera.id, work: first.id }); await flush();
+    expect(stopped.stopped).toEqual({ running: true, waiting: 0 }); expect(env.interrupted).toEqual([Vera.chatSessionId]);
+    expect((await env.works()).map((work) => work.state)).toEqual(['stopped', 'stopped', 'working']); expect(env.to(Vera.chatSessionId).at(-1)!.message).toContain('third job');
+    // A card whose work has ended: nothing is stopped, and the answer says so (the window does not say "stopped").
+    const none = await env.room({ action: 'bot-room-stop', directory: env.app, botId: Vera.id, work: first.id });
+    expect(none.stopped).toEqual({ running: false, waiting: 0 }); expect(env.interrupted).toEqual([Vera.chatSessionId]); expect((await env.works())[2].state).toBe('working');
+    // No work message named: all of that bot's room work, as before.
+    await env.send('@Vera fourth job'); const all = await env.room({ action: 'bot-room-stop', directory: env.app, botId: Vera.id }); await flush();
+    expect(all.stopped).toEqual({ running: true, waiting: 1 }); expect((await env.works()).map((work) => work.state)).toEqual(['stopped', 'stopped', 'stopped', 'stopped']);
+    await expect(env.room({ action: 'bot-room-stop', directory: env.app, botId: Vera.id, work: 'not-an-id' })).rejects.toThrow();
+  });
+
+  it('refuses a message over 4,000 characters with a sentence that says how much to cut, and writes nothing', async () => {
+    const env = setup(); await env.team(); const before = (await env.read()).messages.length;
+    const error = await env.room({ action: 'bot-room-send', directory: env.app, text: `@Vera ${'x'.repeat(4000)}` }).then(() => null, (thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(HubError); expect(error).toMatchObject({ code: 'ROOM_TOO_LONG', message: 'This message is 6 characters over the 4,000 a team room message can hold (a bot’s name before it counts too). Shorten it and send it again.' });
+    expect((await env.read()).messages).toHaveLength(before);
+    // At the limit it goes.
+    await env.send('x'.repeat(4000)); expect((await env.read()).messages.length).toBeGreaterThan(before);
+  });
+});

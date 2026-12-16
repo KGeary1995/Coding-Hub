@@ -6,6 +6,8 @@
 // stopped chat can be resumed and its history read while it is not running. Every start and message is appended to
 // BOT_CHAT_LOG as one JSON line.
 //   "slow …"    is answered after 8 s (a first word streams at once), so the turn can be interrupted or found busy;
+//   "… hold:<token> …" is answered only once the file `release-<token>` stands beside BOT_CHAT_LOG (a first word streams at
+//                once): the test lets the reply go when it has seen what it came to see, so nothing rests on a fixed time;
 //   "approve …" asks to write a file (Claude: control_request/can_use_tool; Codex: not supported here);
 //   "handoff <name> <job>", asked of a team's lead in its Team room turn (the message says "You lead this team" and gives
 //                the Handoff line to use), is answered with one sentence and a closing `Handoff: <name>: <job>` line, as a
@@ -101,6 +103,13 @@ if (ENGINE === 'codex' && args[0] === 'app-server') {
     // A team lead handing its Team room request to a teammate: one sentence, then the Handoff line Trace reads.
     const handed = /You lead this team/.test(text) && /Handoff: <bot name>/.test(text) ? /The person asks the team:\s*handoff (\S+) ([^\n]+)/.exec(text) : null;
     const answer = () => { reply(id, handed ? `${handed[1]} should take this.\nHandoff: ${handed[1]}: ${handed[2]}` : `Reply ${count} to: ${text.slice(0, 200)}`); done(); };
+    // Held until the test releases it (a file beside the log): the turn stays under way for exactly as long as the test needs.
+    const held = /hold:([a-z0-9]+)/.exec(text);
+    if (held) {
+      out({ type: 'stream_event', event: { type: 'message_start', message: { id: id + '-early' } } }); out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Working… ' } } });
+      const file = path.join(path.dirname(process.env.BOT_CHAT_LOG), `release-${held[1]}`);
+      slow = setInterval(() => { if (!fs.existsSync(file)) return; clearInterval(slow); slow = null; answer(); }, 100); return;
+    }
     if (/slow/.test(text)) {
       out({ type: 'stream_event', event: { type: 'message_start', message: { id: id + '-early' } } }); out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Working… ' } } });
       slow = setTimeout(() => { slow = null; answer(); }, 8000); return;

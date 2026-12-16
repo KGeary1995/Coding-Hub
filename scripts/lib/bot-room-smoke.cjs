@@ -15,27 +15,35 @@ const { openView } = require('./navigate.cjs');
 const { removeFolder } = require('./cleanup.cjs');
 const { NO_DRIVE } = require('./no-drive.cjs');
 const { botChatClis, botChatLog, chatBot } = require('./bot-chat-fixture.cjs');
+const { quitTrace } = require('./quit.cjs');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 
 async function botRoomSmoke() {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'coding-hub-bot-room-'))); const bin = path.join(root, 'bin'); const log = path.join(root, 'received.log');
   const project = path.join(root, 'App'); await botChatClis(bin); await mkdir(path.join(root, 'home')); await mkdir(project);
   const env = { ...process.env, ...NO_DRIVE, BOT_CHAT_LOG: log, CODING_HUB_STORAGE_DIR: path.join(root, 'storage'), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), CODING_HUB_TEST_NO_CLI_UPDATES: '1',
-    // A chat with nothing to do stops after 6 seconds here (source runs only): later room requests start their bot's chat again.
-    CODING_HUB_TEST_BOT_CHAT_IDLE_MS: '6000' };
+    // No chat stops for being idle while this runs (10 minutes): an idle stop would otherwise fall anywhere among the requests
+    // sent here. A room request starting a stopped chat is the first one below; one starting it again after its idle stop is
+    // room-chats.test.ts's, and the idle stop itself in a running Trace is the bot-chat part's.
+    CODING_HUB_TEST_BOT_CHAT_IDLE_MS: '600000' };
   env.USERPROFILE = env.HOME = path.join(root, 'home'); delete env.ELECTRON_RUN_AS_NODE; delete env.CODING_HUB_RUNNER;
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'; env[pathKey] = bin + path.delimiter + (env[pathKey] ?? '');
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..', '..'), '--production'];
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
   let app; let page; const errors = [];
   const launch = async () => { app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', (error) => errors.push(error.stack ?? String(error))); await page.waitForFunction(() => window.codingHub && (document.querySelector('.tr-empty') || document.querySelector('.session-tile'))); };
-  // Trace's own Quit (before-quit and its clean-up), waited for until its process is gone: app.close() never returns once the background runner is on.
-  const quit = async () => { const pid = await app.evaluate(() => process.pid); app.process().removeAllListeners(); await app.evaluate(({ app: electron }) => { setTimeout(() => electron.quit(), 50); }).catch(() => {}); for (let i = 0; i < 300 && alive(pid); i++) await sleep(100); app = null; };
+  // Trace's own Quit, waited for until its process is gone (lib/quit.cjs): one that does not go is stopped, tree and all, and the test fails.
+  const quit = async () => { const running = app; app = null; await quitTrace(running); };
   const until = async (check, what, timeout = 30000) => { const end = Date.now() + timeout; let last; while (Date.now() < end) { last = await check(); if (last) return last; await sleep(150); } throw new Error(`Timed out: ${what}`); };
   const ok = async (request) => { const result = await page.evaluate((value) => window.codingHub.workbench(value), request); assert.ok(result.ok, `${request.action}: ${result.ok ? '' : result.error.message}`); return result.value; };
   const room = () => ok({ action: 'bot-room', directory: project });
+  /** Lets the stand-in answer the message that carries `hold:<token>` (it waits for this file: fixtures/bot-chat-cli.cjs), so nothing here depends on how long a reply takes. */
+  const release = (token) => writeFile(path.join(root, `release-${token}`), '');
+  /** The room's replies not read yet, as its roster row says them (", 2 new"; none: 0). */
+  const unread = async () => Number(/, (\d+) new$/.exec(await page.locator('.bot-roster [data-member="team"]').getAttribute('aria-label') ?? '')?.[1] ?? 0);
+  /** The details' Work part, at any width: Details opens them where they are not beside the page, and Work is a tab only where the panel is too narrow to show its four parts at once. */
+  const showWork = async () => { const details = page.locator('[data-bot-details]'); if (await details.isVisible() && (await details.getAttribute('aria-expanded')) !== 'true') await details.click(); const tab = page.locator('.bot-desk').getByRole('tab', { name: 'Work' }); if (await tab.isVisible()) await tab.click(); };
   const works = async () => (await room()).messages.filter((message) => message.kind === 'work');
   const box = () => page.locator('.bot-room').getByRole('textbox', { name: 'Message to the team', exact: true });
   const say = async (text) => { await until(() => box().isEnabled(), 'the room’s message box takes a message'); await box().fill(text); await box().press('Enter'); };
@@ -49,6 +57,8 @@ async function botRoomSmoke() {
     await capture(); await sleep(400); await writeFile(path.join(process.env.CODING_HUB_BOT_ROOM_SCREENSHOTS, `bot-room-${name}.png`), Buffer.from(await capture(), 'base64')); };
   try {
     await launch();
+    // A size of its own, as design-smoke sets one (the details beside the page), and Trace in front: unread goes by whether the person can see the room.
+    await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; if (win.isMaximized()) win.unmaximize(); win.setSize(1440, 960); win.show(); win.focus(); win.webContents.focus(); });
     // A team of three in one project folder, Scout its lead. Each asks before it edits, with the stand-in as its agent.
     const made = {}; for (const [name, title] of [['Scout', 'Team lead'], ['Vera', 'Reviewer'], ['Tess', 'Tester']]) made[name] = (await ok({ action: 'bot-save', bot: { ...chatBot(name), title, folder: { kind: 'project', directory: project } } })).bots.find((item) => item.name === name);
     const { Scout: scout, Vera: vera, Tess: tess } = made;
@@ -67,13 +77,14 @@ async function botRoomSmoke() {
     // starts its chat (no tile), its work block shows while it works, and then its result.
     await page.locator('.bot-room').getByRole('button', { name: 'Name Vera', exact: true }).click();
     assert.equal(await box().inputValue(), '@Vera '); await until(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Message to the team'), 'the message box has the keyboard after a chip');
-    await page.keyboard.type('check the docs'); await page.keyboard.press('Enter');
+    await page.keyboard.type('check the docs (hold:one)'); await page.keyboard.press('Enter');
     await page.locator('.bot-room .chat-message.user').getByText('check the docs').waitFor(); assert.equal(await page.locator('.bot-room .bot-room-at').textContent(), '@Vera ');
-    await block(vera).waitFor(); await until(async () => ['waiting', 'working'].includes(await stateOf(vera)), 'Vera’s work block while it works');
+    // Its reply waits for `release`, so the card is at work, with Stop, for as long as these checks take.
+    await block(vera).waitFor(); await until(async () => (await stateOf(vera)) === 'working', 'Vera’s work block while it works', 60000);
     await block(vera).getByRole('button', { name: 'Stop Vera', exact: true }).waitFor();
     // The box is empty again and still has the keyboard.
     assert.equal(await box().inputValue(), ''); assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Message to the team');
-    await until(async () => (await stateOf(vera)) === 'done', 'Vera’s result in the room', 60000);
+    await release('one'); await until(async () => (await stateOf(vera)) === 'done', 'Vera’s result in the room', 60000);
     assert.match(await block(vera).locator('.bot-room-result').textContent(), /^Reply 1 to: \[Team room · request [0-9a-f]{8}\]/);
     assert.equal(await block(vera).getByRole('button', { name: 'Stop Vera', exact: true }).count(), 0);
     assert.equal(await page.locator('.session-tile').count(), 0);
@@ -84,8 +95,9 @@ async function botRoomSmoke() {
     await shoot('answered');
 
     // Stop: the turn's own steps show in its block as its chat has them (the stand-in's first words stream at once), and Stop ends it as stopped by you.
-    await say('@Vera slow job please');
-    await until(async () => (await stateOf(vera)) === 'working', 'Vera at work on the slow job');
+    // Never released: the reply cannot end by itself while Stop is found and pressed.
+    await say('@Vera a long job please (hold:never)');
+    await until(async () => (await stateOf(vera)) === 'working', 'Vera at work on the long job');
     await block(vera).locator('.bot-room-steps').getByText('Working…').waitFor();
     await shoot('working');
     const stop = block(vera).getByRole('button', { name: 'Stop Vera', exact: true }); await stop.focus(); await page.keyboard.press('Enter');
@@ -109,33 +121,45 @@ async function botRoomSmoke() {
     await shoot('handed-on');
 
     // A busy bot: its second request waits (the room's note, and a waiting block), then runs when the first is done.
-    await say('@Vera slow first'); await until(async () => (await stateOf(vera)) === 'working', 'Vera at work on the first');
+    await say('@Vera the first (hold:first)'); await until(async () => (await stateOf(vera)) === 'working', 'Vera at work on the first');
     await say('@Vera then the second');
-    await page.locator('.bot-room .bot-room-line').getByText('Vera is in the middle of “slow first”. It will do this as soon as that is done.', { exact: true }).waitFor();
+    await page.locator('.bot-room .bot-room-line').getByText('Vera is in the middle of “the first (hold:first)”. It will do this as soon as that is done.', { exact: true }).waitFor();
     await until(async () => (await stateOf(vera)) === 'waiting', 'the second request waiting'); assert.equal(await block(vera).locator('.ui-badge').textContent(), 'Waiting');
     assert.equal(await block(vera).getByRole('button', { name: 'Stop Vera', exact: true }).count(), 1);
     await shoot('waiting');
-    await until(async () => { const list = (await works()).filter((item) => item.botId === vera.id).slice(-2).map((item) => item.state); return list[0] === 'done' && list[1] === 'done'; }, 'the first done, then the second run', 90000);
-    assert.equal(await stateOf(vera), 'done'); assert.match(await block(vera).locator('.bot-room-result').textContent(), /then the second/);
+    // A third waits behind it, and its card's Stop takes only that one off Vera's list: the first still runs, the second still waits.
+    await say('@Vera and a third'); await until(async () => (await works()).filter((item) => item.botId === vera.id).slice(-3).map((item) => item.state).join() === 'working,waiting,waiting', 'three requests: one at work, two waiting');
+    await block(vera).getByRole('button', { name: 'Stop Vera', exact: true }).click();
+    await until(async () => (await works()).filter((item) => item.botId === vera.id).slice(-3).map((item) => item.state).join() === 'working,waiting,stopped', 'only the third taken off the list');
+    await page.locator('.tr-toast, .tr-notice').getByText('Taken off Vera’s list: it will not start that.').first().waitFor();
+    assert.ok(!(await botChatLog(log)).filter((entry) => entry.type === 'interrupt').at(1), 'no turn was interrupted by a waiting card’s Stop');
+    await release('first');
+    await until(async () => (await works()).filter((item) => item.botId === vera.id).slice(-3).map((item) => item.state).join() === 'done,done,stopped', 'the first done, then the second run', 90000);
+    assert.match(await page.locator(`.bot-room [data-room-work="${vera.id}"][data-state="done"]`).last().locator('.bot-room-result').textContent(), /then the second/);
 
     // In Vera's own chat each room turn is folded into one line, which opens to all of it.
     await openBot(vera);
+    // Four turns reached its chat (the request taken off its list while it waited never did).
     const folds = page.locator('.bot-talk details.bot-room-turn'); await folds.first().waitFor(); assert.equal(await folds.count(), 4);
     assert.equal(await folds.first().locator('summary span').textContent(), 'Worked on a team room request'); assert.equal(await folds.first().evaluate((node) => node.open), false);
     assert.equal(await page.locator('.bot-talk .chat-user-text').filter({ hasText: 'The person asks you, in the team room' }).first().isVisible(), false, 'a room turn’s message is folded away');
     await folds.first().locator('summary').click(); await page.locator('.bot-talk .chat-user-text').filter({ hasText: 'check the docs' }).first().waitFor();
     await shoot('folded');
     // Work names the run as what it was, and shows its turn in the conversation.
-    await page.locator('.bot-desk').getByRole('tab', { name: 'Work' }).click();
+    await showWork();
     await page.locator('.bot-desk').getByText('Team room request', { exact: true }).first().waitFor(); assert.equal(await page.locator('.bot-desk').getByText('A deleted routine', { exact: true }).count(), 0);
 
     // A result that arrives while another bot is shown: counted on the room's row, quieter than Needs you, until the room is opened.
+    // The count goes up by this one reply, whatever it was (a room left drawn while Trace was not in front keeps what it had).
+    const before1 = await unread();
     await ok({ action: 'bot-room-send', directory: project, text: '@Tess one more check' });
     await until(async () => (await works()).at(-1).state === 'done', 'Tess’s result while Vera is shown', 60000);
-    const row = page.locator('.bot-roster [data-member="team"]'); await row.locator('.bot-member-new').waitFor(); assert.match(await row.getAttribute('aria-label'), /^Team room, 3 bots.*, 1 new$/);
+    const row = page.locator('.bot-roster [data-member="team"]'); await until(async () => (await unread()) === before1 + 1, 'the room’s row counts the new result'); await row.locator('.bot-member-new').waitFor(); assert.match(await row.getAttribute('aria-label'), /^Team room, 3 bots.*, \d+ new$/);
     // Not counted as a reply in Tess's own chat: the room is where it shows.
     assert.equal(await page.locator(`.bot-roster [data-member="${tess.id}"] .bot-member-new`).count(), 0);
-    await openRoom(); await row.locator('.bot-member-new').waitFor({ state: 'detached' });
+    // Opening the room reads them, when Trace is in front to be read; behind another window they stay counted (the rule the count goes by).
+    await openRoom();
+    if (await page.evaluate(() => document.hasFocus())) await row.locator('.bot-member-new').waitFor({ state: 'detached' }); else { await sleep(500); assert.equal(await unread(), before1 + 1, 'a room shown while Trace is not in front keeps its count'); console.log('NOTE: Trace’s window was not in front, so “opening the room reads its replies” was not checked; that it keeps its count there was.'); }
     await page.locator('.bot-room .chat-message.user').getByText('one more check').waitFor();
 
     // No lead: the message is refused with what to do, each bot is offered for it, and one press sends it to that bot.

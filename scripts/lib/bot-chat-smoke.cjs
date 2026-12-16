@@ -15,9 +15,9 @@ const { openView } = require('./navigate.cjs');
 const { removeFolder } = require('./cleanup.cjs');
 const { NO_DRIVE } = require('./no-drive.cjs');
 const { botChatClis, botChatLog, chatBot } = require('./bot-chat-fixture.cjs');
+const { quitTrace } = require('./quit.cjs');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 
 async function botChatSmoke() {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'coding-hub-bot-chat-'))); const bin = path.join(root, 'bin'); const log = path.join(root, 'received.log');
@@ -31,8 +31,8 @@ async function botChatSmoke() {
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
   let app; let page; const errors = [];
   const launch = async () => { app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', (error) => errors.push(error.stack ?? String(error))); await page.waitForFunction(() => window.codingHub && (document.querySelector('.tr-empty') || document.querySelector('.session-tile'))); };
-  // Trace's own Quit (before-quit and its clean-up), waited for until its process is gone.
-  const quit = async () => { const pid = await app.evaluate(() => process.pid); app.process().removeAllListeners(); await app.evaluate(({ app: electron }) => { setTimeout(() => electron.quit(), 50); }).catch(() => {}); for (let i = 0; i < 300 && alive(pid); i++) await sleep(100); app = null; };
+  // Trace's own Quit, waited for until its process is gone (lib/quit.cjs): one that does not go is stopped, tree and all, and the test fails.
+  const quit = async () => { const running = app; app = null; await quitTrace(running); };
   const until = async (check, what, timeout = 30000) => { const end = Date.now() + timeout; let last; while (Date.now() < end) { last = await check(); if (last) return last; await sleep(150); } throw new Error(`Timed out: ${what}`); };
   const ok = async (request) => { const result = await page.evaluate((value) => window.codingHub.workbench(value), request); assert.ok(result.ok, `${request.action}: ${result.ok ? '' : result.error.message}`); return result.value; };
   const thread = () => page.locator('.bot-talk .chat-thread').textContent();

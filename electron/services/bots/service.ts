@@ -176,7 +176,8 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   // The Team room (docs/bots.md, section 23): a team named as above; a bot by id, checked to be in that team.
   z.object({ action: z.literal('bot-room'), directory: folderText }).strict(),
   z.object({ action: z.literal('bot-room-send'), directory: folderText, text: z.string().trim().min(1, 'Write a message.').max(MAX_ROOM_TEXT) }).strict(),
-  z.object({ action: z.literal('bot-room-stop'), directory: folderText, botId: z.uuid() }).strict(),
+  // `work`: the one work message to stop (its card's Stop); none: all of that bot's room work.
+  z.object({ action: z.literal('bot-room-stop'), directory: folderText, botId: z.uuid(), work: z.uuid().optional() }).strict(),
   // What a bot learned (docs/bots.md, section 12).
   z.object({ action: z.literal('bot-learning'), botId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-learning-switch'), botId: z.uuid(), on: z.boolean() }).strict(),
@@ -628,11 +629,14 @@ export class BotService {
   promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return botPrompt(bot, { key, titles }); }
 
   async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotLearningView | BotRoomView> {
+    // Said as a sentence the room can show, not as the schema's "text: Too big".
+    const sent = input as { action?: unknown; text?: unknown } | null;
+    if (sent?.action === 'bot-room-send' && typeof sent.text === 'string' && sent.text.trim().length > MAX_ROOM_TEXT) throw new HubError('ROOM_TOO_LONG', `This message is ${(sent.text.trim().length - MAX_ROOM_TEXT).toLocaleString('en')} characters over the ${MAX_ROOM_TEXT.toLocaleString('en')} a team room message can hold (a bot’s name before it counts too). Shorten it and send it again.`);
     const request = botRequestSchema.parse(input);
     if (request.action === 'bot-list') return this.data();
     if (request.action === 'bot-room') return this.roomView(this.teamAt(request.directory));
     if (request.action === 'bot-room-send') return this.roomSend(request.directory, request.text);
-    if (request.action === 'bot-room-stop') return this.roomStop(request.directory, request.botId);
+    if (request.action === 'bot-room-stop') return this.roomStop(request.directory, request.botId, request.work);
     if (learningRequest(request)) return this.learn(request);
     if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
     if (request.action === 'bot-save') {
@@ -1151,20 +1155,26 @@ export class BotService {
       this.host.changed(); void this.pump().catch(() => {});
     } catch { /* Not handed on: the lead's run itself is recorded. */ }
   }
-  /** Stop (the room's, for one bot): its room work under way and its room requests waiting end "Stopped by you."; its routines are left alone. */
-  private roomStop(directory: string, botId: string): BotRoomView {
+  /**
+   * Stop (the room's, for one bot): its routines are left alone. With `work` (a card's Stop), only that work message's
+   * request: the turn under way when it is that one, or that one request taken off the bot's list; whatever else of the
+   * room waits for the bot stays. Without it, all of the bot's room work: the turn under way and every room request
+   * waiting. Each ends "Stopped by you.". `stopped` in the answer says what was (nothing, when it had ended already).
+   */
+  private roomStop(directory: string, botId: string, work?: string): BotRoomView {
     const team = this.teamAt(directory); const bot = team.bots.find((item) => item.id === botId); if (!bot) throw new HubError('BOT_MISSING', 'This bot is not in this team any more.');
-    const active = this.active.get(bot.id); const note = 'Stopped by you.';
-    if (active?.room) {
+    const active = this.active.get(bot.id); const note = 'Stopped by you.'; const running = Boolean(active?.room && (!work || active.room.work === work));
+    const waiting = this.queue.filter((item) => item.botId === bot.id && Boolean(item.room) && (!work || item.room!.work === work)).length;
+    if (active?.room && running) {
       // No longer its run before its chat is stopped: what the chat says as it ends is not read as a result (no lesson, no hand-off).
       if (active.timer) clearTimeout(active.timer); this.active.delete(bot.id);
       const run = this.store.runs(bot.id).find((item) => item.id === active.runId);
       if (run) this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, room: active.room }, { result: 'failed', endedAt: this.now().toISOString(), note });
       this.stopRoomTurn(bot, active.runId);
     }
-    this.dropQueued((item) => item.botId === bot.id && Boolean(item.room), note);
+    this.dropQueued((item) => item.botId === bot.id && Boolean(item.room) && (!work || item.room!.work === work), note);
     setTimeout(() => void this.pump().catch(() => {}), 0);
-    return this.roomView(this.teamAt(directory));
+    return { ...this.roomView(this.teamAt(directory)), stopped: { running, waiting } };
   }
 
   /** Room turns stopped before their message reached the chat, by the turn's marker: the chat, and when the Stop is given up. */
@@ -1558,6 +1568,18 @@ export class BotService {
     setTimeout(() => void this.pump().catch(() => {}), 0);
   }
 
+  /**
+   * A bot's chat that the host runs ended with a turn under way (it crashed, or was stopped whole): no reply's end will
+   * come, so the run sent there (a routine's, a job's, a Team room request's) ends now, failed, with why, instead of
+   * holding the bot (and what waits behind it) until its minutes a run have passed. Nothing is read from the half answer.
+   */
+  chatLost(sessionId: string, why: string | null) {
+    for (const [botId, active] of this.active) {
+      if (active.where !== 'chat' || active.sessionId !== sessionId) continue;
+      const run = this.store.runs(botId).find((entry) => entry.id === active.runId); if (!run) { this.active.delete(botId); continue; }
+      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, ...(active.room ? { room: active.room } : {}) }, { result: 'failed', note: (why ? `The bot’s chat stopped with an error before it replied: ${why}` : 'The bot’s chat was stopped before it replied.').slice(0, 500) }, { reply: null, denied: Boolean(active.denied), untrusted: Boolean(active.untrusted) });
+    }
+  }
   /**
    * A chat event of a bot's chat, or of a task routine's run channel: `assistant` (its text) keeps the reply so far; the
    * reply's end (`done`) closes the routine run sent there, and its lessons are read from that reply; `user` (its text):

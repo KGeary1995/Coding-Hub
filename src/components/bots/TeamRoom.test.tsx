@@ -1,4 +1,7 @@
 import { readFileSync } from 'node:fs';
+// A zone far from UTC (14 hours ahead), set before any date is made: a day worked out in UTC would then be the wrong day
+// for most of these times, on a computer or a CI runner whose own zone is UTC too.
+process.env.TZ = 'Pacific/Kiritimati';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { BotView } from '../../../shared/bots';
@@ -6,7 +9,7 @@ import type { BotRoomView, RoomMessage, RoomWork } from '../../../shared/bot-roo
 import { botTeams } from '../../../shared/bot-teams';
 import type { RoomState } from '../../state/bot-rooms';
 import type { ChatThread } from '../../state/chat-store';
-import { chipOff, dayLabel, EMPTY_DRAFT, roomHeld, roomLine, roomTurn, TeamRoomView, timeOf, withMention, workTitle, type RoomActions, type RoomDraft, type TeamRoomViewProps } from './TeamRoom';
+import { afterLead, chipOff, dayLabel, EMPTY_DRAFT, roomHeld, roomLine, roomMark, roomTurn, sendsOn, stopWords, TeamRoomView, timeOf, tooLong, withMention, withoutMention, workTitle, type RoomActions, type RoomDraft, type TeamRoomViewProps } from './TeamRoom';
 
 /** The Team room's screen (docs/bots.md, section 23), drawn as markup from what it is given. */
 const view = (id: string, name: string, change: Partial<BotView> = {}) => ({ id, name, title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'project', directory: 'C:\\Work\\App' }, instructions: 'Work.', facts: [], skills: [], apps: [],
@@ -76,6 +79,9 @@ describe('each kind of message', () => {
     const html = draw({ room: room([person('p1', 'late', local(14, 23, 30)), person('p2', 'early', local(15, 0, 10)), person('p3', 'again', local(15, 9))]) });
     expect(html.match(/<p class="bot-room-day">[^<]*<\/p>/g)).toEqual(['<p class="bot-room-day">Yesterday</p>', '<p class="bot-room-day">Today</p>']);
     expect(dayLabel(local(15, 0, 10), NOW)).toBe('Today'); expect(dayLabel(local(14, 23, 30), NOW)).toBe('Yesterday');
+    // The test's zone is not UTC, and these two instants are one UTC day: only the computer's own date parts them.
+    expect(new Date().getTimezoneOffset()).toBe(-840); expect(local(14, 23, 30).slice(0, 10)).toBe(local(15, 0, 10).slice(0, 10));
+    expect(timeOf(local(15, 0, 10))).toMatch(/^(12:10\s?AM|0?0:10)$/i);
     const older = dayLabel(local(3, 12), NOW); expect(older).toMatch(/3/); expect(older).not.toMatch(/UTC|GMT|Z$/); expect(dayLabel(new Date(2025, 5, 3, 12).toISOString(), NOW)).toMatch(/2025/);
   });
 });
@@ -133,7 +139,7 @@ describe('the message box', () => {
     expect(withMention('ask @Vera about this', vera, bots)).toBe('@Vera ask @Vera about this');
     const html = draw({ draft: draft({ text: '@Vera review this' }) });
     expect(html).toContain('<div class="bot-room-picks" role="group" aria-label="Name a bot"><span class="bot-asks-lead">Name a bot</span>');
-    expect(html).toMatch(/data-room-name="b" aria-pressed="true" title="Vera is named: this goes straight to it" aria-label="Name Vera"/); expect(html).toMatch(/data-room-name="c" aria-pressed="false" title="Send this straight to Tess" aria-label="Name Tess"/);
+    expect(html).toMatch(/data-room-name="b" aria-pressed="true" title="Vera is named: this goes straight to it. Press again to take its name off" aria-label="Name Vera"/); expect(html).toMatch(/data-room-name="c" aria-pressed="false" title="Send this straight to Tess" aria-label="Name Tess"/);
   });
   it('turns a chip off, with why, for a paused bot and for a Gemini CLI bot', () => {
     const quill = view('d', 'Quill', { engine: { engine: 'gemini', model: '' } as BotView['engine'] }); const paused = view('c', 'Tess', { paused: true, state: 'paused' });
@@ -216,5 +222,53 @@ describe('the room’s styles', () => {
   it('fills the middle as a bot’s conversation does, on the window, and stills its spinner with reduced motion', () => {
     expect(css).toContain('.bot-room { flex: 1; min-height: 0; display: flex; flex-direction: column; }'); expect(css).toContain('.bot-room > .chat-view { flex: 1; background: var(--tr-bg); }');
     expect(css).toContain('@media (prefers-reduced-motion: reduce) { .bot-room-spin { animation: none; } }');
+  });
+});
+
+describe('what the room’s box and cards do, as the functions they call', () => {
+  const bots = [scout, vera, tess];
+  it('a chip is a switch: pressed again it takes that bot’s name off the front, keeping the others and the message', () => {
+    expect(withoutMention('@Vera review this', vera, bots)).toBe('review this'); expect(withoutMention('@Vera @Tess review this', vera, bots)).toBe('@Tess review this');
+    expect(withoutMention('@Tess, @Vera: review this', tess, bots)).toBe('@Vera review this'); expect(withoutMention('@Vera ', vera, bots)).toBe('');
+    // Not named at the front: nothing to take off (a name later in the text is only text).
+    expect(withoutMention('ask @Vera about this', vera, bots)).toBe('ask @Vera about this'); expect(withoutMention('review', vera, bots)).toBe('review');
+    expect(withoutMention(withMention('review this', vera, bots), vera, bots)).toBe('review this');
+  });
+  it('sends on Enter alone: Shift+Enter is a new line, and nothing is sent while an IME is composing', () => {
+    expect(sendsOn({ key: 'Enter', shiftKey: false, isComposing: false })).toBe(true); expect(sendsOn({ key: 'Enter', shiftKey: false })).toBe(true);
+    expect(sendsOn({ key: 'Enter', shiftKey: true, isComposing: false })).toBe(false); expect(sendsOn({ key: 'Enter', shiftKey: false, isComposing: true })).toBe(false); expect(sendsOn({ key: 'a', shiftKey: false })).toBe(false);
+  });
+  it('says how much to cut when a bot’s name put before a message takes it past 4,000 characters, as a sentence', () => {
+    const full = 'x'.repeat(4000); expect(tooLong(full)).toBe(''); expect(tooLong(` ${full} `)).toBe('');
+    expect(tooLong(withMention(full, vera, bots))).toBe('This message is 6 characters too long to send (4,000 at most, a bot’s name before it counted). Shorten it by 6 and send it again.');
+    expect(tooLong(`${full}y`)).toMatch(/^This message is 1 character too long/);
+  });
+  it('says what Stop did: a turn stopped, a request taken off the list, or nothing left to stop', () => {
+    expect(stopWords('Vera', { running: true, waiting: 0 })).toBe('Vera stopped.'); expect(stopWords('Vera', { running: false, waiting: 1 })).toBe('Taken off Vera’s list: it will not start that.');
+    expect(stopWords('Vera', { running: false, waiting: 0 })).toBe('Nothing was stopped: Vera had already finished that.');
+  });
+  it('puts the message in the box once a lead is chosen for it, and never sends it by itself', () => {
+    expect(afterLead(draft({ noLead: 'Review it', choosing: true, error: 'This team has no lead.' }))).toEqual({ ...EMPTY_DRAFT, text: 'Review it' });
+    // Something else written meanwhile is kept.
+    expect(afterLead(draft({ text: 'other words', noLead: 'Review it', choosing: true }))).toMatchObject({ text: 'other words', noLead: null, choosing: false });
+  });
+  it('knows a card that changed where it stands, not only a message added: what New messages goes by', () => {
+    const asked = person('p1', 'check'); const before = roomMark([asked, work('w1', vera, 'working')]);
+    expect(roomMark([asked, work('w1', vera, 'working')])).toBe(before);
+    expect(roomMark([asked, work('w1', vera, 'done', { text: 'Fine.' })])).not.toBe(before); expect(roomMark([asked, work('w1', vera, 'working'), person('p2', 'more')])).not.toBe(before);
+  });
+  it('each card’s Stop names its own work message, and the turn it mirrors is the one whose head is its marker', () => {
+    const stops: [string, string][] = []; const mine = { ...actions, stop: (bot: { id: string }, id: string) => { stops.push([bot.id, id]); } } as RoomActions;
+    // Drawn with a Stop on each: one working, one waiting. (The press itself is a click: the smoke's.)
+    const html = draw({ room: room([person('p1', '@Vera a'), work('w1', vera, 'working'), work('w2', vera, 'waiting')]), actions: mine });
+    expect(html.match(/data-room-item="w\d" data-room-work="b"/g)).toEqual(['data-room-item="w1" data-room-work="b"', 'data-room-item="w2" data-room-work="b"']); expect(html.match(/data-room-stop="b"/g)).toHaveLength(2);
+    expect(html).toContain('title="Vera has not started this yet: Stop takes it off its list"');
+    const mark = work('w1', vera, 'working').marker; const turn = thread([{ kind: 'user', id: 'u0', text: `what is ${mark}?`, images: [], at: '' }, { kind: 'assistant', id: 'a0', blocks: [{ type: 'text', text: 'A head.' }], streaming: '' }]);
+    expect(roomTurn(turn, mark)).toBeNull();
+  });
+  it('keeps the team’s lists and banners out of what the log announces, and does not announce a room’s history as it is first read', () => {
+    const html = draw({ room: room([person('p1', 'hello')]), lead: <p>Needs you</p> });
+    expect(html).toContain('<div class="bot-col bot-lead bot-room-lead" aria-live="off">'); expect(html).toContain('role="log" aria-label="Team room conversation" aria-live="polite"');
+    expect(draw({ room: room([person('p1', 'hello')]), quiet: true })).toContain('role="log" aria-label="Team room conversation" aria-live="off"');
   });
 });

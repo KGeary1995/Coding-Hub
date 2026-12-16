@@ -62,6 +62,8 @@ function setup() {
     send: (reference, text) => { sent.push({ sessionId: reference.sessionId, text }); runs.get(reference.sessionId)!.turnOpen = true; chats.chatEvent({ sessionId: reference.sessionId, runId: reference.runId, event: { type: 'user', text, images: 0 } }); service.chatEvent(reference.sessionId, 'user', false, text); },
     state: (sessionId) => runs.get(sessionId) ?? null,
     cap: (sessionId, level, marker) => { caps.push({ sessionId, level, marker }); }, uncap: () => {}, changed: () => {},
+    // As main.ts: a chat that ended with a turn under way ends the run sent there.
+    lost: (sessionId, why) => { service.chatLost(sessionId, why); },
     notice: (_sessionId, said) => { notices.push(said); }, setLevel: (_reference, level) => { levels.push(level); },
     // PtyManager.interruptTurn as Trace's own: the reply ends as stopped.
     interrupt: (sessionId) => { const run = runs.get(sessionId); if (!run?.turnOpen) return; run.turnOpen = false; chats.chatEvent({ sessionId, runId: run.runId, event: { type: 'done', isError: true, error: 'STOPPED', stopped: 'trace' } }); service.chatEvent(sessionId, 'done', true); },
@@ -263,5 +265,36 @@ describe('what stage 3’s review gave the host’s chats, for a room turn', () 
     expect(env.notices).toEqual([`Trace stopped this reply: there was no sign of work for ${minutes} minutes. Send a message to go on.`]);
     expect(env.runs.get(Vera.chatSessionId)!.turnOpen).toBe(false); expect((await env.works())[0]).toMatchObject({ state: 'failed', text: 'The bot’s reply ended with an error.' });
     expect(env.service.running).toBe(false); expect((await env.read()).working).toEqual([]);
+  });
+});
+
+describe('a bot’s chat that dies during a room turn', () => {
+  it('ends the room’s work at once, failed, with the CLI’s last line, and the request that waited behind it runs', async () => {
+    const env = setup(); const { Vera } = await env.team();
+    await env.send('@Vera first job'); await env.send('@Vera second job'); expect((await env.works()).map((work) => work.state)).toEqual(['working', 'waiting']);
+    // The CLI crashes mid-reply: no end of the reply ever comes.
+    const run = env.runs.get(Vera.chatSessionId)!; env.runs.delete(Vera.chatSessionId);
+    env.chats.sessionEvent({ type: 'exit', sessionId: Vera.chatSessionId, runId: run.runId, exitCode: 1, diagnostic: 'CLI exited with code 1.\nfatal: out of memory' }); await flush();
+    const [first, second] = await env.works();
+    expect(first).toMatchObject({ state: 'failed', text: 'The bot’s chat stopped with an error before it replied: fatal: out of memory (CLI exited with code 1.)' });
+    // Not left "Working" with Stop until its minutes a run: the next request started the chat again and is under way.
+    expect(second.state).toBe('working'); expect(env.started).toHaveLength(2); expect(env.to(Vera)).toHaveLength(2); expect((await env.read()).working).toEqual([expect.objectContaining({ work: second.id, state: 'working' })]);
+    await env.reply(Vera, 'Second done.'); expect((await env.works()).map((work) => work.state)).toEqual(['failed', 'done']); expect(env.service.running).toBe(false);
+  });
+
+  it('a chat stopped whole mid-turn (no error) ends the work too, and a routine’s run in a chat likewise; a chat that ends at rest ends nothing', async () => {
+    const env = setup(); const { Vera, Tess } = await env.team();
+    await env.send('@Vera long job'); const run = env.runs.get(Vera.chatSessionId)!; env.runs.delete(Vera.chatSessionId);
+    env.chats.sessionEvent({ type: 'exit', sessionId: Vera.chatSessionId, runId: run.runId, exitCode: 0 }); await flush();
+    expect((await env.works())[0]).toMatchObject({ state: 'failed', text: 'The bot’s chat was stopped before it replied.' });
+    // A routine sent to a chat: its run ends the same way.
+    const saved = await env.ask({ action: 'bot-routine-save', botId: Tess.id, routine: { name: 'Check', instruction: 'Look around.', trigger: { kind: 'webhook' }, target: 'chat', paused: false } });
+    const routine = saved.bots.find((bot) => bot.id === Tess.id)!.routines[0]; await env.ask({ action: 'bot-run-now', botId: Tess.id, routineId: routine.id }); await flush();
+    expect(env.to(Tess)).toHaveLength(1); const going = env.runs.get(Tess.chatSessionId)!; env.runs.delete(Tess.chatSessionId);
+    env.chats.sessionEvent({ type: 'exit', sessionId: Tess.chatSessionId, runId: going.runId, exitCode: 3, diagnostic: 'CLI exited with code 3.\nsegfault' }); await flush();
+    expect(env.service.store.runs(Tess.id).at(-1)).toMatchObject({ result: 'failed', note: expect.stringMatching(/^The bot’s chat stopped with an error before it replied: segfault \(CLI exited with code 3\.\)/) });
+    // At rest (its idle stop): nothing was under way, so nothing is ended.
+    await env.send('@Vera quick'); await env.reply(Vera, 'Done.'); env.clock.now = new Date(env.clock.now.getTime() + 6 * 60_000); env.chats.tick(); await flush();
+    expect((await env.works()).at(-1)).toMatchObject({ state: 'done', text: 'Done.' });
   });
 });

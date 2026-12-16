@@ -205,9 +205,10 @@ export function botPrompt(bot: Pick<Bot, 'name' | 'title' | 'instructions' | 'fa
 /**
  * Outside text made safe inside the `<untrusted>` fence: `&`, `<` and `>` are written as entities, so no tag of any
  * spelling (nested, another case, with spaces) can close the fence or open another. Removing the tags instead was undone
- * by nesting them (`<</untrusted>/untrusted>`).
+ * by nesting them (`<</untrusted>/untrusted>`). A Team room turn's head (`[Team room`, shared/bot-room.ts) is written
+ * `(Team room` there too, so no line of outside text reads as the head Trace gives a room turn (section 23).
  */
-export const fenced = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export const fenced = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\[(?=\s*team\s+room)/giu, '(');
 /** A routine message's first line, which tells the bot (and Trace, capping that turn's level) that a routine sent it. */
 export const routineHead = (name: string, fired: string) => `[Routine "${name}" · ${fired}]`;
 /**

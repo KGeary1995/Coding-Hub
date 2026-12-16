@@ -4,7 +4,7 @@ import type { BotRoomView } from '../../shared/bot-room';
 import { roomHead } from '../../shared/bot-room';
 import { applyChatEvent, useChatStore } from './chat-store';
 import { applyBotChats, botChatReplied, useBotChats } from './bot-chats';
-import { loadRoom, roomReplied, roomSeen, roomSend, roomShown, roomStop, useBotRooms } from './bot-rooms';
+import { loadRoom, roomAnswer, roomDrafts, roomReplied, ROOMS_KEPT, roomSeen, roomSend, roomSending, roomSendKept, roomShown, roomStop, takeRefused, useBotRooms } from './bot-rooms';
 import { useWorkspaceStore } from './workspace-store';
 
 /** Teams' rooms in the window (docs/bots.md, section 23): what was read, and unread. */
@@ -21,7 +21,7 @@ function bridge(answer: (request: { action: string; text?: string }) => Promise<
   return asked;
 }
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { code });
-afterEach(() => { vi.unstubAllGlobals(); useBotRooms.setState({ rooms: {}, unread: {} }); useBotChats.setState({ chats: {}, unread: {}, loaded: false }); useChatStore.setState({ threads: {} }); useWorkspaceStore.setState({ sessions: [], activeView: 'workspace' }); });
+afterEach(() => { vi.unstubAllGlobals(); useBotRooms.setState({ rooms: {}, unread: {}, refused: {} }); roomDrafts.clear(); roomSending.clear(); useBotChats.setState({ chats: {}, unread: {}, loaded: false }); useChatStore.setState({ threads: {} }); useWorkspaceStore.setState({ sessions: [], activeView: 'workspace' }); });
 
 describe('a room as the window reads it', () => {
   it('keeps what the host answered, and says why a read failed without losing what it showed', async () => {
@@ -48,8 +48,62 @@ describe('a room as the window reads it', () => {
     const asked = bridge((request) => request.action === 'bot-room' ? room(1) : refusal('ROOM_NO_LEAD', 'This team has no lead. Name the bot you want, or choose a team lead.'));
     await loadRoom(TEAM, 'C:\\Work\\App');
     expect(await roomSend(TEAM, 'C:\\Work\\App', 'Review it')).toEqual({ code: 'ROOM_NO_LEAD', message: 'This team has no lead. Name the bot you want, or choose a team lead.' });
-    expect(await roomStop(TEAM, 'C:\\Work\\App', 'bot-1')).toMatchObject({ code: 'ROOM_NO_LEAD' });
+    expect(await roomStop(TEAM, 'C:\\Work\\App', 'bot-1')).toMatchObject({ refused: { code: 'ROOM_NO_LEAD' } });
     expect(asked.map((request) => request.action)).toEqual(['bot-room', 'bot-room-send', 'bot-room-stop']); expect(useBotRooms.getState().rooms[TEAM]).toMatchObject({ error: '' }); expect(useBotRooms.getState().rooms[TEAM].view?.messages).toHaveLength(1);
+  });
+  it('keeps only the room shown and the few read before it: an older room’s whole log is let go of, and read again when shown', async () => {
+    bridge(() => room(2)); const keys = ['a', 'b', 'c', 'd', 'e'].map((name) => `project:c:/work/${name}`);
+    for (const key of keys) await loadRoom(key, 'C:\\Work\\App');
+    expect(ROOMS_KEPT).toBe(3); expect(Object.keys(useBotRooms.getState().rooms)).toEqual(keys.slice(-3));
+    // Looked at again, a kept room goes last, so it is not the next to go.
+    await loadRoom(keys[2], 'C:\\Work\\App'); await loadRoom(keys[0], 'C:\\Work\\App'); expect(Object.keys(useBotRooms.getState().rooms)).toEqual([keys[4], keys[2], keys[0]]);
+  });
+});
+
+describe('a message sent from the room’s box', () => {
+  it('is kept until the host has taken it, then let go of', async () => {
+    let release!: (value: BotRoomView) => void; bridge(() => new Promise<BotRoomView>((resolve) => { release = resolve; }));
+    const sending = roomSendKept(TEAM, 'C:\\Work\\App', '@Vera review it', '@Vera review it'); await Promise.resolve();
+    expect(roomSending.get(TEAM)).toBe('@Vera review it'); release(room(2));
+    expect(await sending).toBe(true); expect(roomSending.has(TEAM)).toBe(false); expect(roomDrafts.has(TEAM)).toBe(false); expect(useBotRooms.getState().refused).toEqual({});
+  });
+  it('refused after the room was left, the text is back in that room’s draft with why, for when the room is next shown', async () => {
+    bridge(() => refusal('TEAM_PAUSED', 'The App team is paused, so nobody would see this. Resume the team first.'));
+    // No room is on the page: nothing but the store is there to take the answer.
+    expect(await roomSendKept(TEAM, 'C:\\Work\\App', 'review it', 'review it')).toBe(false);
+    expect(roomDrafts.get(TEAM)).toBe('review it'); expect(roomSending.has(TEAM)).toBe(false);
+    expect(useBotRooms.getState().refused[TEAM]).toEqual({ text: 'review it', error: 'The App team is paused, so nobody would see this. Resume the team first.', noLead: null });
+    takeRefused(TEAM); expect(useBotRooms.getState().refused).toEqual({});
+  });
+  it('never writes over what was written meanwhile, keeps a message that found no lead to send on, and says so when the host did not answer', async () => {
+    bridge(() => refusal('ROOM_NO_LEAD', 'This team has no lead. Name the bot you want, or choose a team lead.'));
+    const sending = roomSendKept(TEAM, 'C:\\Work\\App', 'review it', 'review it'); roomDrafts.set(TEAM, 'something else'); await sending;
+    expect(roomDrafts.get(TEAM)).toBe('something else'); expect(useBotRooms.getState().refused[TEAM]).toMatchObject({ text: 'review it', noLead: 'review it' });
+    // One of the questions, or a message sent on to a bot: the box was left as it was, so nothing is put back in it.
+    takeRefused(TEAM); roomDrafts.clear(); await roomSendKept(TEAM, 'C:\\Work\\App', 'What needs me today?', null);
+    expect(roomDrafts.has(TEAM)).toBe(false); expect(useBotRooms.getState().refused[TEAM]).toMatchObject({ text: '', noLead: 'What needs me today?' });
+    vi.stubGlobal('window', { codingHub: { workbench: async () => { throw new Error('The window lost the host.'); } } }); takeRefused(TEAM);
+    expect(await roomSendKept(TEAM, 'C:\\Work\\App', 'again', 'again')).toBe(false); expect(useBotRooms.getState().refused[TEAM]).toMatchObject({ text: 'again', error: 'The window lost the host.' });
+  });
+});
+
+describe('Stop and an answer from the room', () => {
+  it('asks to stop one work message only, and gives what the host stopped', async () => {
+    const asked = bridge((request) => ({ ...room(1), ...(request.action === 'bot-room-stop' ? { stopped: { running: false, waiting: 1 } } : {}) }));
+    expect(await roomStop(TEAM, 'C:\\Work\\App', 'bot-1', 'work-9')).toEqual({ stopped: { running: false, waiting: 1 } });
+    expect(asked.at(-1)).toEqual({ action: 'bot-room-stop', directory: 'C:\\Work\\App', botId: 'bot-1', work: 'work-9' });
+    await roomStop(TEAM, 'C:\\Work\\App', 'bot-1'); expect(asked.at(-1)).toEqual({ action: 'bot-room-stop', directory: 'C:\\Work\\App', botId: 'bot-1' });
+  });
+  it('answers an approval a bot asked during its room turn through that chat’s own request, and says why when it cannot', async () => {
+    applyBotChats([chat()]); applyChatEvent({ sessionId: 'chat-1', runId: 'run-1', event: { type: 'permission', requestId: 'req-1', toolName: 'Write', description: 'notes.txt', input: {}, canAllowEdits: true } });
+    const sent: unknown[] = []; let fail = false;
+    vi.stubGlobal('window', { codingHub: { chat: async (request: unknown) => { sent.push(request); return fail ? { ok: false, error: { code: 'CHAT_GONE', message: 'That chat stopped.' } } : { ok: true, value: null }; } } });
+    expect(await roomAnswer('chat-1', 'req-1', true, true)).toBeNull();
+    expect(sent).toEqual([{ action: 'answer', sessionId: 'chat-1', runId: 'run-1', requestId: 'req-1', allow: true, allowEdits: true }]);
+    expect(useChatStore.getState().threads['chat-1'].items.find((item) => item.kind === 'permission')).toMatchObject({ answer: 'allowed' });
+    fail = true; expect(await roomAnswer('chat-1', 'req-1', false)).toBe('That chat stopped.');
+    // A chat this window has no run of: nothing to answer through.
+    expect(await roomAnswer('chat-none', 'req-1', true)).toMatch(/^The answer could not be delivered/);
   });
 });
 
