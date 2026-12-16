@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { IPty, IPtyForkOptions } from 'node-pty';
 import type { HeldMeta, HeldRun, HeldTerminals, NotedChat } from '../cli/pty-manager';
 import { RunnerClient } from './client';
-import { ensureKit, removeOldKits, RUNNER_EXECUTABLE, runnerPlace, runnerSecret, startRunner, type RunnerPlace } from './kit';
+import { ensureKit, ensureServers, removeOldKits, RUNNER_EXECUTABLE, runnerPlace, runnerSecret, startRunner, type KitServers, type RunnerPlace } from './kit';
 import type { RunnerTerminal, SpawnRequest } from './protocol';
 import type { FiredRun, RunnerRoutine } from './routines';
 
@@ -85,6 +85,20 @@ export class BackgroundRunner implements HeldTerminals {
     if (this.home) { const program = path.join(this.home, RUNNER_EXECUTABLE); if (fs.existsSync(program)) return program; }
     try { const kit = ensureKit(this.place, this.appPath, this.execPath, platform); this.made.add(kit.folder); return kit.program; } catch { return null; }
   }
+  /** The servers' copies already found or made, by kit; null for a kit they could not be copied into (not tried at every launch). */
+  private served = new Map<string, KitServers | null>();
+  /**
+   * The scripts of Trace's MCP servers as a launch names them on Windows: this Trace's own, copied into the kit of
+   * `serverProgram` (kit.ts `ensureServers`), never those in the install folder, which the installer removes and writes
+   * again while it updates. Null without that program (elsewhere, or no kit) or when they cannot be copied: the launch
+   * then names the install folder's, as before.
+   */
+  serverScripts(platform: NodeJS.Platform = process.platform): KitServers | null {
+    const program = this.serverProgram(platform); if (!program) return null;
+    const kit = path.dirname(program); const known = this.served.get(kit);
+    if (known === null || known && fs.existsSync(known.memory) && fs.existsSync(known.channels)) return known;
+    try { const servers = ensureServers(kit, this.appPath); this.served.set(kit, servers); return servers; } catch { this.served.set(kit, null); return null; }
+  }
 
   /**
    * Bot routines (docs/bots.md, section 4.4): gives the runner the table it may run while Trace is away, starting it when
@@ -147,6 +161,9 @@ export class BackgroundRunner implements HeldTerminals {
     this.client = client; if (welcome.home) this.home = welcome.home;
     this.program = welcome.program ?? null; if (!welcome.program && process.platform === 'darwin') void commandLine(welcome.pid).then((line) => { if (this.client === client && line) this.program = line; });
     try { removeOldKits(this.place, [...this.made, ...(welcome.home ? [welcome.home] : [])]); } catch { /* Tried again next time. */ }
+    // The servers' copies are made now, in the answering runner's kit, not at the first channel's start: they are read
+    // from the app's folder, which an update under way may already be removing by then.
+    this.serverScripts();
     return client;
   }
 }
