@@ -24,7 +24,7 @@ export function PageNotices() {
   const items = usePageNotices((state) => state.items); const undoable = Boolean(latestUndo(items));
   useEffect(() => {
     if (!undoable) return;
-    const key = (event: KeyboardEvent) => { if (!undoKey(event, event.target as HTMLElement | null)) return; const notice = latestUndo(usePageNotices.getState().items); if (!notice) return; event.preventDefault(); void undoNotice(notice.id); };
+    const key = (event: KeyboardEvent) => { if (!undoKey(event, event.target as HTMLElement | null, Boolean(document.querySelector('dialog[open], [role="dialog"], [role="menu"]')))) return; const notice = latestUndo(usePageNotices.getState().items); if (!notice) return; event.preventDefault(); void undoNotice(notice.id); };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   }, [undoable]);
   return <>{items.map((notice) => <PageNoticeCard key={notice.id} notice={notice} onUndo={() => void undoNotice(notice.id)} onDismiss={() => dismissNotice(notice.id)} />)}</>;

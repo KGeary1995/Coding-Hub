@@ -261,7 +261,7 @@ export const botProblem = (form: Pick<BotForm, 'name' | 'folder'>) => !form.name
  * skills and apps. The rest folds under "More" (connectors, a web address, jobs from other bots, Discord), open when set.
  * `children`: what follows in the sheet (What it learned); `remove`: Delete bot, which asks first.
  */
-export function BotEditor({ form, setForm, agents, bots = [], busy, error, onSave, onCancel, onTest = () => Promise.resolve(null), onSecret = () => {}, discord, remove, children }: { form: BotForm; setForm: (form: BotForm) => void; agents: { id: string; name: string }[]; /** The bots there are, which may hand it work. */ bots?: { id: string; name: string }[]; busy: boolean; error?: string; onSave: () => void; onCancel: () => void;
+export function BotEditor({ form, setForm, agents, bots = [], busy, error, nameError = '', onSave, onCancel, onTest = () => Promise.resolve(null), onSecret = () => {}, discord, remove, children }: { form: BotForm; setForm: (form: BotForm) => void; agents: { id: string; name: string }[]; /** The bots there are, which may hand it work. */ bots?: { id: string; name: string }[]; busy: boolean; error?: string; /** Why the host refused its name (another bot of its team has it), said under the name. */ nameError?: string; onSave: () => void; onCancel: () => void;
   /** Its saved web address: a test request, and a new secret. */ onTest?: () => Promise<{ ok: boolean; text: string } | null>; onSecret?: () => void;
   /** Discord's state, the bot's channel and Trace's note, and Send a test (docs/bots.md, section 18); none: no Discord field (the wizard). */ discord?: { state?: DiscordView['state']; channel?: string | null; note?: string | null; test: () => Promise<{ ok: boolean; text: string } | null> };
   remove?: { asking: boolean; ask: () => void; keep: () => void; confirm: () => void }; children?: ReactNode }) {
@@ -277,7 +277,8 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, onSav
     <div className="bot-sheet-body">
       <Section title="Who it is">
         <div className="task-form-pair">
-          <label className="ui-field">Name<input aria-label="Bot name" required maxLength={80} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="For example: Ops" /></label>
+          <label className="ui-field">Name<input aria-label="Bot name" required maxLength={80} value={form.name} aria-invalid={nameError ? true : undefined} aria-describedby="bot-name-error" onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="For example: Ops" />
+            <span id="bot-name-error" className="bot-field-error" role="alert">{nameError}</span></label>
           <label className="ui-field">Title<input aria-label="Bot title" maxLength={120} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="For example: Release manager" /></label>
         </div>
         <fieldset className="bot-avatar-pick"><legend>Picture</legend><BotAvatar bot={form} />

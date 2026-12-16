@@ -390,10 +390,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await railTeam.locator('.ui-count').count(), 0);
     // Dismiss says so in a notice with Undo (stage 2), in the window's corner of notices: Undo brings the lesson back as it was; so does Ctrl+Z.
     const notice = page.locator('.tr-toasts .tr-notice'); await notice.waitFor(); assert.equal(await notice.locator('p').textContent(), 'Vera will not keep that lesson.');
-    assert.equal(await page.locator('.tr-toasts').getAttribute('aria-live'), 'polite'); await shoot('notice-undo');
+    // No picture is taken between a notice coming and its Undo being pressed: it has only seconds, and a slow computer would miss it.
+    assert.equal(await page.locator('.tr-toasts').getAttribute('aria-live'), 'polite');
     await notice.getByRole('button', { name: /^Undo/ }).click(); await card.waitFor(); await notice.waitFor({ state: 'detached' }); assert.equal(await railTeam.locator('.ui-count').textContent(), '1');
     await dismiss(); await notice.waitFor(); await page.keyboard.press('Control+z'); await card.waitFor(); await notice.waitFor({ state: 'detached' });
-    await dismiss(); await notice.waitFor(); await notice.getByRole('button', { name: 'Close this notice', exact: true }).click(); await notice.waitFor({ state: 'detached' }); assert.equal(await card.count(), 0);
+    await dismiss(); await notice.waitFor(); await shoot('notice-undo'); await notice.getByRole('button', { name: 'Close this notice', exact: true }).click(); await notice.waitFor({ state: 'detached' }); assert.equal(await card.count(), 0);
     // All settings opens the bot's settings sheet as before, and New bot still opens the wizard.
     await show(scoutId, 'Scout'); await page.getByRole('tab', { name: 'About', exact: true }).click(); await page.getByRole('button', { name: 'All settings', exact: true }).click();
     await page.getByRole('dialog', { name: 'Settings · Scout', exact: true }).waitFor(); await page.keyboard.press('Escape'); await page.locator('dialog.bot-sheet').waitFor({ state: 'detached' });

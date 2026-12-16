@@ -14,6 +14,7 @@ import { showNotice } from '../../state/page-notice';
 import { openSettings } from '../../state/settings-section';
 import { BOT_KEY_OVERLAYS, botForm, BotEditor, botSave, BotSheet, ENGINE_NAMES, learnedSkillChange, LearnedList, NEW_BOT, NEW_ROUTINE, newBotKey, pausedNote, reveal, RoutineEditor, routineForm, routineSave, RunsList, SkillOfferEditor, useLostBotWarning } from '../BotsPanel';
 import { useProjectCards } from '../ProjectsPanel';
+import { ConfirmStep } from '../ConfirmStep';
 import { AddBotDialog, AddTeamDialog, CopyToTeamDialog, RemoveTeamDialog, type TeamProject } from './BotDialogs';
 import { removeWithUndo } from '../../runtime/bot-remove';
 import { BotWizard } from '../BotWizard';
@@ -29,6 +30,19 @@ type BotForm = ReturnType<typeof botForm>; type RoutineForm = ReturnType<typeof 
  * so New bot is never out of reach.
  */
 export const pageShows = (loaded: boolean, failed: boolean, bots: number, teams = 0): 'teams' | 'none' | 'unread' | 'wait' => loaded ? bots || teams ? 'teams' : 'none' : failed ? 'unread' : 'wait';
+/** What cannot be read, what that means meanwhile, and what starting again loses (docs/bots.md, section 21.1). */
+export const RECORDS_WORDS = {
+  teams: { problem: 'Trace could not read its teams’ records (bot-teams.json in its storage folder). Until this is put right, teams are shown without their pauses, leads and roles, a team with no bots is not shown, and scheduled routines of bots in projects are not run, because Trace cannot tell which teams are paused. The bots themselves are as they were.',
+    question: 'Start again with empty team records? Every team’s pause, its lead and each bot’s role are lost: no team is paused, and scheduled routines continue from now. The bots are not touched, and the file as it is now is kept in Trace’s storage folder (config-backups).' },
+  removed: { problem: 'Trace could not read its list of what was just removed (bot-removed.json in its storage folder). Until this is put right, no bot, team or routine can be removed with Undo.',
+    question: 'Start again with an empty list? Whatever was removed in the last seconds and could still be brought back stays removed. The file as it is now is kept in Trace’s storage folder (config-backups).' },
+} as const;
+/** A record file that cannot be read: what it means, and the one way to put it right from here, which asks first. */
+export function RecordsRepair({ file, busy, asking, onAsk, onKeep, onReset }: { file: keyof typeof RECORDS_WORDS; busy: boolean; asking: boolean; onAsk(): void; onKeep(): void; onReset(): void }) {
+  return <div className="ui-banner warning bot-repair" role="status"><div><p>{RECORDS_WORDS[file].problem}</p>
+    {asking ? <ConfirmStep question={RECORDS_WORDS[file].question} action="Start again" busy={busy} onCancel={onKeep} onConfirm={onReset} />
+      : <p><button type="button" className="button secondary small" onClick={onAsk}>Start again with empty records</button></p>}</div></div>;
+}
 /** The projects Add a team offers: those Trace knows (the Projects page's own list, on this computer) that have no team yet, by name. The host checks the one chosen again. */
 export function teamlessProjects(cards: readonly { directory: string | null; name: string }[], teams: readonly Pick<BotTeam, 'directory'>[]): TeamProject[] {
   const seen: TeamProject[] = [];
@@ -59,6 +73,8 @@ export function BotsPage() {
   const [runsOf, setRunsOf] = useState<string | null>(null); const [removing, setRemoving] = useState(false);
   /** The dialogs of section 21: Add a bot (to the team with that key), Add a team, Copy to a team (the bot with that id). */
   const [dialog, setDialog] = useState<{ kind: 'bot' | 'remove'; team: string } | { kind: 'team' } | { kind: 'copy'; bot: string } | null>(null);
+  /** Which unreadable record file the person is being asked about, before it is started again. */
+  const [repairing, setRepairing] = useState<'teams' | 'removed' | null>(null);
   const use = useEngineUse(); const cards = useProjectCards(); const teams = useMemo(() => botTeams(data.bots, data.teams), [data.bots, data.teams]);
   /** A skill being reviewed before it is saved (docs/bots.md, section 12). */
   const [offer, setOffer] = useState<{ botId: string; name: string; routineId: string; routine: string; skill: BotSkill } | null>(null);
@@ -80,10 +96,15 @@ export function BotsPage() {
     if (saved && learnedSkillChange(request.action, kind)) setBot((form) => form?.id === saved.id ? { ...form, skills: saved.skills } : form); return true;
   };
   const chatAgents = agents.filter((agent) => agent.active && agent.definition?.acp).map((agent) => ({ id: agent.id, name: agent.look.name }));
-  const saveBot = () => { if (!bot) return; void botAct(botSave(bot)).then((value) => { if (!value) return; setBot(null); if (value.sendSecret) setSendSecret(value.sendSecret); if (value.warning) setError(value.warning); if (!bot.id) { const made = value.bots.find((item) => !data.bots.some((had) => had.id === item.id)); if (made) selectBot(made); return; }
+  /** A name the host refused (another bot of the team has it) is said under the name in the settings sheet, as Add a bot says it; it goes as the name is changed. */
+  const [nameError, setNameError] = useState<{ name: string; text: string } | null>(null);
+  const saveBot = () => { if (!bot) return; setNameError(null); let saved: (BotData & Partial<BotSaved>) | null = null;
+    // What follows a save runs once the store is no longer busy, as it did when Save went through botAct: the sheet closes then, and focus goes where it is sent.
+    const done = (value: BotData & Partial<BotSaved>) => { setBot(null); if (value.sendSecret) setSendSecret(value.sendSecret); if (value.warning) setError(value.warning); if (!bot.id) { const made = value.bots.find((item) => !data.bots.some((had) => had.id === item.id)); if (made) selectBot(made); return; }
     // The bot shown, saved into another folder, is in another team now: the page goes there with it, and its heading takes focus (the button that opened its settings may be gone).
     const after = value.bots.find((item) => item.id === bot.id);
-    if (after && useBotStore.getState().member === bot.id && movedTeam(data.bots.find((item) => item.id === bot.id)?.folder, after.folder)) { selectBot(after); focusSoon(() => document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); } }); };
+    if (after && useBotStore.getState().member === bot.id && movedTeam(data.bots.find((item) => item.id === bot.id)?.folder, after.folder)) { selectBot(after); focusSoon(() => document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); } };
+    void botAsk(botSave(bot), (value) => { saved = value; }).then((refused) => { if (!refused) { if (saved) done(saved); return; } if (refused.code === 'BOT_NAME_TAKEN') { setNameError({ name: bot.name, text: refused.message }); focusSoon(() => document.querySelector<HTMLElement>('.bot-sheet [aria-label="Bot name"]')); } else setError(refused.message); }); };
   /** Saves the routine, then (Save and run now) runs it once: a new routine is the bot's last after the save. */
   const saveRoutine = async (run = false) => {
     if (!routine) return; const { botId, form } = routine; const value = await botAct(routineSave(botId, form, routine.engine)); if (!value) return;
@@ -135,9 +156,10 @@ export function BotsPage() {
         <button type="button" className="button secondary" aria-disabled={busy || undefined} onClick={() => void botAct({ action: 'bot-pause-all', paused: !data.pausedAll })}>{data.pausedAll ? <><Play aria-hidden="true" />Resume all</> : <><Pause aria-hidden="true" />Pause all</>}</button>
         {/* Add a bot is at the foot of each team's roster, and Add a team at the foot of the rail (section 21): New bot left this heading. */}
       </div></header></div>
-    {(data.pausedAll || data.teamsUnread || (error && !sheet) || secret || sendSecret) && <div className="bot-page-notes">
+    {(data.pausedAll || data.teamsUnread || data.removedUnread || (error && !sheet) || secret || sendSecret) && <div className="bot-page-notes">
       {data.pausedAll && <p className="ui-banner warning" role="status">Every bot is paused. Nothing runs, Run now included, until you press Resume all.</p>}
-      {data.teamsUnread && <p className="ui-banner warning" role="status">Trace could not read its teams file (bot-teams.json in its storage folder), so teams are shown without their pauses, leads and roles, and a team with no bots is not shown. The bots themselves are as they were.</p>}
+      {data.teamsUnread && <RecordsRepair file="teams" busy={busy} asking={repairing === 'teams'} onAsk={() => setRepairing('teams')} onKeep={() => setRepairing(null)} onReset={() => { setRepairing(null); void botAct({ action: 'bot-records-reset', file: 'teams' }); }} />}
+      {data.removedUnread && <RecordsRepair file="removed" busy={busy} asking={repairing === 'removed'} onAsk={() => setRepairing('removed')} onKeep={() => setRepairing(null)} onReset={() => { setRepairing(null); void botAct({ action: 'bot-records-reset', file: 'removed' }); }} />}
       {error && !sheet && <p key={error} className="error-message" role="alert" ref={reveal}>{error}</p>}
       {secret && <div key={secret.secret} className="ui-card bot-secret" role="status" ref={reveal}><h2>The webhook’s secret</h2><p>Shown once. Copy it now: Trace keeps it, but never shows it again (make a new one to change it).</p>
         <code className="bot-secret-value">{secret.secret}</code>
@@ -153,7 +175,7 @@ export function BotsPage() {
     {dialog?.kind === 'team' && <AddTeamDialog projects={teamlessProjects(cards, teams)} teams={teams} use={use} busy={busy} onAdd={(request) => botAsk(request, founded)} onClose={() => setDialog(null)} />}
     {dialogBot && <CopyToTeamDialog bot={dialogBot} teams={teams} busy={busy} onAdd={(request) => botAsk(request, joined(teams.find((item) => item.directory !== null && sameFolder(item.directory, request.directory))?.name ?? 'project'))} onClose={() => setDialog(null)} />}
     {wizard && <BotSheet busy={wizardBusy} onClose={() => setWizard(false)}><BotWizard bots={data.bots} pausedAll={data.pausedAll} agents={chatAgents} onData={taken} onBusy={setWizardBusy} onLost={(text) => useLostBotWarning.setState({ text })} onScratch={() => { setWizard(false); setBot(NEW_BOT()); }} onClose={() => setWizard(false)} /></BotSheet>}
-    {bot && <BotSheet busy={busy} onClose={() => setBot(null)}><BotEditor form={bot} setForm={setBot} agents={chatAgents} bots={data.bots.map((item) => ({ id: item.id, name: item.name }))} busy={busy} error={error} onSave={saveBot} onCancel={() => setBot(null)}
+    {bot && <BotSheet busy={busy} onClose={() => setBot(null)}><BotEditor form={bot} setForm={setBot} agents={chatAgents} bots={data.bots.map((item) => ({ id: item.id, name: item.name }))} busy={busy} error={error} nameError={nameError && nameError.name === bot.name ? nameError.text : ''} onSave={saveBot} onCancel={() => setBot(null)}
       onTest={() => bot.id ? hookTest(bot.id) : Promise.resolve(null)} onSecret={() => { if (bot.id) hookSecret(bot.id); }}
       discord={{ state: data.discord?.state, ...(bot.id ? { channel: data.bots.find((item) => item.id === bot.id)?.discord?.channel ?? null, note: data.bots.find((item) => item.id === bot.id)?.discord?.note ?? null } : {}), test: () => bot.id ? discordTest(bot.id) : Promise.resolve(null) }}
       remove={bot.id ? { asking: removing, ask: () => setRemoving(true), keep: () => setRemoving(false), confirm: () => { const id = bot.id!; setRemoving(false); void botAct({ action: 'bot-delete', id }).then((value) => { if (value) setBot(null); }); } } : undefined}>

@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { BotView } from '../../../shared/bots';
 import { botTeams } from '../../../shared/bot-teams';
-import { AddBotDialog, AddTeamDialog, COPY_NOTE, copyLabel, copySources, CopyToTeamDialog, nameProblem, projectLabel, RemoveTeamDialog, removeTeamWords, roleEngine, teamRoles } from './BotDialogs';
+import { AddBotDialog, AddTeamDialog, COPY_NOTE, copyLabel, copySources, CopyToTeamDialog, GEMINI_NOTE, nameProblem, projectLabel, RemoveTeamDialog, removeTeamWords, roleEngine, teamRoles } from './BotDialogs';
+import { BotEditor, botForm } from '../BotsPanel';
 import { RemoveBotQuestion } from './BotDesk';
-import { BotsPage, pageShows, teamlessProjects } from './BotsPage';
+import { BotsPage, pageShows, RECORDS_WORDS, RecordsRepair, teamlessProjects } from './BotsPage';
 
 /** The Bots page's dialogs (docs/bots.md, section 21), as markup: what each offers as it opens, and the rules it shares with the host. */
 const view = (id: string, name: string, change: Partial<BotView> = {}) => ({ id, name, title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'project', directory: 'C:\\Work\\App' }, instructions: '', facts: [], skills: [], apps: [],
@@ -43,13 +44,16 @@ describe('Add a bot', () => {
     expect(draw(botTeams([view('x', 'VERA'), scout], [record('t1', 'C:\\Work\\App', 'a')])[0])).toMatch(/value="Ada"\/>/);
   });
   it('offers the role’s agent only while it is used on this computer, and says a Gemini CLI bot has no chat', () => {
-    expect(roleEngine('writer', { claude: true, codex: true, gemini: true })).toBe('gemini'); expect(roleEngine('writer', { claude: true, codex: true, gemini: false })).toBe('claude'); expect(roleEngine('reviewer', { claude: false, codex: false, gemini: true })).toBe('gemini');
+    expect(roleEngine('writer', { claude: true, codex: true, gemini: true })).toBe('claude'); expect(roleEngine('researcher', { claude: true, codex: true, gemini: true })).toBe('claude'); expect(roleEngine('writer', { claude: false, codex: true, gemini: true })).toBe('codex'); expect(roleEngine('reviewer', { claude: false, codex: false, gemini: true })).toBe('gemini');
     expect(roleEngine('reviewer', { claude: false, codex: false, gemini: false })).toBe('codex');
-    // Gemini CLI switched off in Settings: it is not offered, and the Writer starts on another agent.
+    // Gemini CLI switched off in Settings: it is not offered.
     const off = draw(botTeams([scout, vera, view('t', 'Tess', { role: 'tester' })], [record('t1', 'C:\\Work\\App', 'a')])[0], { use: { claude: true, codex: true, gemini: false } });
     expect(off).toMatch(/checked="" value="writer"/); expect(options(off, 'Agent it runs on')).toEqual([['claude', 'Claude Code'], ['codex', 'Codex']]); expect(off).not.toContain('Gemini CLI bot has no chat');
+    // The Writer starts on Claude Code (no role starts on Gemini CLI, which has no chat); Gemini CLI is still there to pick, and the hint comes only then.
     const on = draw(botTeams([scout, vera, view('t', 'Tess', { role: 'tester' })], [record('t1', 'C:\\Work\\App', 'a')])[0]);
-    expect(on).toMatch(/<option value="gemini" selected="">Gemini CLI<\/option>/); expect(on).toContain('<p class="ui-hint">A Gemini CLI bot has no chat in Trace. It works through its routines, each as a task in a new channel.</p>');
+    expect(on).toMatch(/<option value="claude" selected="">Claude Code<\/option>/); expect(options(on, 'Agent it runs on').map(([value]) => value)).toContain('gemini'); expect(on).not.toContain('Gemini CLI bot has no chat');
+    // Only Claude Code switched off and Gemini CLI on: a role lands on Gemini CLI by necessity, and the hint says what that means.
+    const only = draw(viewer, { use: { claude: false, codex: false, gemini: true } }); expect(only).toMatch(/<option value="gemini" selected="">Gemini CLI<\/option>/); expect(only).toContain(`<p class="ui-hint">${GEMINI_NOTE}</p>`); expect(GEMINI_NOTE).toBe('A Gemini CLI bot has no chat in Trace. It works through its routines, each as a task in a new channel.');
   });
   it('says a name’s problem under the name, as the host would: none given, or one a bot of the team has, case and spaces aside', () => {
     expect(nameProblem('  ', [])).toBe('Give it a name.'); expect(nameProblem('Vera', ['Scout'])).toBe(''); expect(nameProblem(' vera ', ['Scout', 'VERA'])).toBe('There is already a vera in this team. Pick another name.');
@@ -103,6 +107,27 @@ describe('Copy to a team, Remove this team and Remove a bot', () => {
     expect(lead).toMatch(/<button type="button" class="button danger small">Remove Scout<\/button><button type="button" class="button secondary small" autofocus="">Keep<\/button>/);
     // Not the lead, or the only bot: nobody is asked for.
     expect(question(vera, [scout])).not.toContain('<select'); expect(question(scout, [])).not.toContain('<select');
+  });
+});
+
+describe('a record file that cannot be read', () => {
+  it('says what it means meanwhile, and offers one way to put it right, which asks first and says what is lost', () => {
+    const banner = (file: 'teams' | 'removed', asking: boolean) => renderToStaticMarkup(<RecordsRepair file={file} busy={false} asking={asking} onAsk={() => {}} onKeep={() => {}} onReset={() => {}} />);
+    const teamsBanner = banner('teams', false);
+    expect(teamsBanner).toMatch(/^<div class="ui-banner warning bot-repair" role="status">/); expect(teamsBanner).toContain('bot-teams.json'); expect(teamsBanner).toContain('scheduled routines of bots in projects are not run, because Trace cannot tell which teams are paused');
+    expect(teamsBanner).toContain('<button type="button" class="button secondary small">Start again with empty records</button>'); expect(teamsBanner).not.toContain('confirm-step');
+    const asking = banner('teams', true); expect(asking).toContain('role="group" aria-label="Start again with empty team records? Every team’s pause, its lead and each bot’s role are lost'); expect(asking).toContain('kept in Trace’s storage folder (config-backups)'); expect(asking).toContain('>Start again</button>'); expect(asking).toContain('>Keep</button>'); expect(asking).not.toContain('Start again with empty records</button>');
+    expect(banner('removed', false)).toContain('bot-removed.json'); expect(banner('removed', false)).toContain('no bot, team or routine can be removed with Undo');
+    expect(RECORDS_WORDS.removed.question).toBe('Start again with an empty list? Whatever was removed in the last seconds and could still be brought back stays removed. The file as it is now is kept in Trace’s storage folder (config-backups).');
+  });
+});
+
+describe('renaming a bot in All settings', () => {
+  it('says a name another bot of the team has under the name, as Add a bot does, with the field marked and tied to it', () => {
+    const editor = (nameError?: string) => renderToStaticMarkup(<BotEditor form={botForm(vera)} setForm={() => {}} agents={[]} busy={false} nameError={nameError} onSave={() => {}} onCancel={() => {}} />);
+    const plain = editor(); expect(plain).toContain('<input aria-label="Bot name" required="" maxLength="80" aria-describedby="bot-name-error"'); expect(plain).toContain('<span id="bot-name-error" class="bot-field-error" role="alert"></span>'); expect(plain).not.toContain('aria-invalid');
+    const refusedName = editor('There is already a Scout in this team. Pick another name.');
+    expect(refusedName).toContain('<input aria-label="Bot name" required="" maxLength="80" aria-invalid="true" aria-describedby="bot-name-error"'); expect(refusedName).toContain('<span id="bot-name-error" class="bot-field-error" role="alert">There is already a Scout in this team. Pick another name.</span>');
   });
 });
 

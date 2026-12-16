@@ -11,6 +11,8 @@
 /* What the page says after an action (an error, a secret shown once, every bot paused) stands over the teams and scrolls in itself. */
 .bot-page-notes { flex: none; max-height: 40%; overflow-y: auto; display: grid; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--tr-line-faint); }
 .bot-page-notes > * { margin: 0; }
+/* A record file that cannot be read: what it means, and Start again with empty records under it. */
+.bot-repair > div { display: grid; gap: 8px; min-width: 0; } .bot-repair p { margin: 0; }
 .bot-page-wait { margin: 0; padding: 24px; }
 .bot-page-none { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; }
 .bot-page-none > .bot-empty { max-width: 640px; margin: 0 auto; }
