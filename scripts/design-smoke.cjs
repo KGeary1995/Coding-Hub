@@ -262,7 +262,9 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await page.locator('.bot-page-top p').textContent(), 'A team for each project. This page shows every team, whichever project your channels have open.');
     // Teams by name, the bots with a folder of their own last; the two spellings of this project's folder are one team.
     const thisTeam = path.basename(process.cwd());
-    assert.deepEqual(await page.locator('.bot-rail-team .bot-rail-name').allTextContents(), [thisTeam, 'Other-Project'].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })).concat('Not in a project'));
+    assert.deepEqual(await page.locator('.bot-rail-team[data-team] .bot-rail-name').allTextContents(), [thisTeam, 'Other-Project'].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })).concat('Not in a project'));
+    // After the teams, Add a team (stage 2); the heading no longer holds New bot, which is at the foot of each team's roster.
+    assert.equal(await page.locator('.bot-rail-team').last().getAttribute('aria-label'), 'Add a team'); assert.equal(await page.locator('.bot-page-top').getByRole('button', { name: 'New bot', exact: true }).count(), 0);
     // Chosen by what each is, never by words that another team's or bot's name could hold: the team by its key, a roster row by its bot.
     const thisKey = await page.evaluate((name) => [...document.querySelectorAll('.bot-rail-team')].find((team) => team.querySelector('.bot-rail-name').textContent === name)?.dataset.team, thisTeam); assert.ok(thisKey, 'this project has a team in the rail');
     const railTeam = page.locator(`.bot-rail-team[data-team=${JSON.stringify(thisKey)}]`); const scoutId = bots.find((item) => item.name === 'Scout').id; const veraId = bots.find((item) => item.name === 'Vera').id;
@@ -335,6 +337,29 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
         }
         await shoot(`${member === 'Scout' ? 'bot' : 'team'}-${width}-${scale}`);
       }
+      // Stage 2's dialogs at this size: Add a bot (from the roster's foot) and Add a team (from the rail). Each opens inside
+      // the window with nothing past its own edge, its roles in two columns where there is room and one where there is
+      // not, takes focus, and gives it back to the button that opened it on Escape. Team actions stays in reach too.
+      for (const [opener, title] of [['[data-bot-add]', 'Add a bot'], ['[data-team-add]', 'Add a team']]) {
+        const at = `${title} at ${width}px / ${scale}%`; const button = page.locator(opener);
+        assert.ok(await button.isVisible(), `its button shows: ${at}`); assert.equal(await button.getAttribute('aria-label'), title, `its button keeps its whole name: ${at}`);
+        await button.focus(); await page.keyboard.press('Enter'); const dialog = page.getByRole('dialog', { name: title, exact: true }); await dialog.waitFor();
+        const shown = await page.evaluate(() => {
+          const box = (node) => { const { left, right, top, bottom, width } = node.getBoundingClientRect(); return { left, right, top, bottom, width }; };
+          const dialog = document.querySelector('dialog.bot-dialog[open]'); const edge = box(dialog); const body = box(document.body);
+          const past = [...dialog.querySelectorAll('button, select, input, label, legend, h2, p')].filter((node) => node.checkVisibility()).filter((node) => { const b = box(node); return b.left < edge.left - 1 || b.right > edge.right + 1; }).map((node) => (node.textContent || node.tagName).trim().slice(0, 40));
+          const roles = [...dialog.querySelectorAll('.bot-role')].map((role) => Math.round(box(role).left));
+          return { inside: edge.left >= body.left - 1 && edge.right <= body.right + 1 && edge.top >= body.top - 1 && edge.bottom <= body.bottom + 1, edge, body, past, sideways: dialog.scrollWidth > dialog.clientWidth + 1,
+            columns: new Set(roles).size, roles: roles.length, narrow: matchMedia('(max-width: 600px)').matches, focus: dialog.contains(document.activeElement) && document.activeElement.tagName, modal: dialog.matches(':modal') };
+        });
+        assert.ok(shown.inside, `the dialog is inside the window: ${at}: ${JSON.stringify([shown.edge, shown.body])}`); assert.deepEqual(shown.past, [], `parts of the dialog past its edge: ${at}`); assert.equal(shown.sideways, false, `the dialog scrolls sideways: ${at}`);
+        assert.equal(shown.modal, true, `the dialog is modal: ${at}`); assert.ok(shown.focus, `the dialog takes focus: ${at}`);
+        if (title === 'Add a bot') { assert.ok(shown.roles >= 6, `the roles are offered: ${at}`); assert.equal(shown.columns, shown.narrow ? 1 : 2, `the roles are in ${shown.narrow ? 'one column' : 'two columns'}: ${at}`); }
+        await shoot(`${title === 'Add a bot' ? 'add-bot' : 'add-team'}-${width}-${scale}`);
+        await page.keyboard.press('Escape'); await dialog.waitFor({ state: 'detached' });
+        await page.waitForFunction((selector) => document.activeElement?.matches(selector), opener);
+      }
+      assert.ok(await page.getByRole('button', { name: 'Team actions', exact: true }).isVisible(), `Team actions shows at ${width}px / ${scale}%`);
     }
     // An action keeps the keyboard's place: a routine's switch stays focused after it saves, and Pause keeps focus as it becomes Resume.
     await sized(1440, 960, 100);
@@ -360,9 +385,15 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await row(veraId).getAttribute('aria-label'), 'Vera, Reviewer with a long title that must shorten in the roster, Wants to keep a lesson');
     const card = page.locator('.bot-desk .bot-ask'); await card.waitFor();
     assert.deepEqual([await card.locator('strong').textContent(), ...await card.locator('li').allTextContents()], ['Vera wants to keep these 2 lessons', 'Name the pull request that started a failed check.', 'A skipped nightly run is not a failure.']);
-    await shoot('needs-you'); await card.getByRole('button', { name: 'Dismiss these 2 lessons from Review new pull requests', exact: true }).focus(); await page.keyboard.press('Enter');
-    await card.waitFor({ state: 'detached' }); await page.waitForFunction(() => document.activeElement?.matches('.bot-desk [data-bot-fallback]'));
+    const dismiss = async () => { await card.getByRole('button', { name: 'Dismiss these 2 lessons from Review new pull requests', exact: true }).focus(); await page.keyboard.press('Enter'); await card.waitFor({ state: 'detached' }); await page.waitForFunction(() => document.activeElement?.matches('.bot-desk [data-bot-fallback]')); };
+    await shoot('needs-you'); await dismiss();
     assert.equal(await railTeam.locator('.ui-count').count(), 0);
+    // Dismiss says so in a notice with Undo (stage 2), in the window's corner of notices: Undo brings the lesson back as it was; so does Ctrl+Z.
+    const notice = page.locator('.tr-toasts .tr-notice'); await notice.waitFor(); assert.equal(await notice.locator('p').textContent(), 'Vera will not keep that lesson.');
+    assert.equal(await page.locator('.tr-toasts').getAttribute('aria-live'), 'polite'); await shoot('notice-undo');
+    await notice.getByRole('button', { name: /^Undo/ }).click(); await card.waitFor(); await notice.waitFor({ state: 'detached' }); assert.equal(await railTeam.locator('.ui-count').textContent(), '1');
+    await dismiss(); await notice.waitFor(); await page.keyboard.press('Control+z'); await card.waitFor(); await notice.waitFor({ state: 'detached' });
+    await dismiss(); await notice.waitFor(); await notice.getByRole('button', { name: 'Close this notice', exact: true }).click(); await notice.waitFor({ state: 'detached' }); assert.equal(await card.count(), 0);
     // All settings opens the bot's settings sheet as before, and New bot still opens the wizard.
     await show(scoutId, 'Scout'); await page.getByRole('tab', { name: 'About', exact: true }).click(); await page.getByRole('button', { name: 'All settings', exact: true }).click();
     await page.getByRole('dialog', { name: 'Settings · Scout', exact: true }).waitFor(); await page.keyboard.press('Escape'); await page.locator('dialog.bot-sheet').waitFor({ state: 'detached' });
@@ -371,9 +402,99 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await settings.getByLabel('Bot project folder', { exact: true }).fill(otherFolder); await settings.getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForFunction((id) => document.querySelector('.bot-rail-team[aria-current="true"] .bot-rail-name')?.textContent === 'Other-Project' && document.querySelector('.bot-member[aria-current="true"]')?.dataset.member === id && document.activeElement?.matches('.bot-main [data-bot-fallback]'), scoutId);
     assert.deepEqual(await page.locator('.bot-member .bot-member-short').allTextContents(), ['Team', 'Scout', 'Quill']); // in their saved order
-    await page.getByRole('button', { name: 'New bot', exact: true }).click(); await page.locator('dialog.bot-sheet[open]').waitFor(); await page.keyboard.press('Escape'); await page.locator('dialog.bot-sheet').waitFor({ state: 'detached' });
+
+    // ---- Bot teams, stage 2 (docs/bots.md, section 21): building a team. No agent runs. ----
+    const labelsNow = () => page.locator('.bot-member').evaluateAll((list) => list.map((item) => item.getAttribute('aria-label')));
+    const said = async (text) => { await page.waitForFunction((wanted) => [...document.querySelectorAll('.tr-toasts .tr-notice p')].some((line) => line.textContent === wanted), text); };
+    // Add a bot, by role: the team has no lead on record (Scout only has the title), so Team lead is offered and chosen first, with a name no bot of the team has.
+    await page.locator('[data-bot-add]').click(); const addBot = page.getByRole('dialog', { name: 'Add a bot', exact: true }); await addBot.waitFor();
+    assert.deepEqual(await addBot.locator('.bot-role b').allTextContents(), ['Team lead', 'Reviewer', 'Tester', 'Writer', 'Researcher', 'Builder', 'Teammate']);
+    assert.equal(await addBot.locator('.bot-role input:checked').getAttribute('value'), 'lead'); assert.equal(await addBot.getByLabel('Its name', { exact: true }).inputValue(), 'Ada');
+    // The roles are one group of radio buttons: the arrow keys move and choose, and the name and agent follow the role.
+    await addBot.locator('.bot-role input:checked').focus(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+    assert.equal(await addBot.locator('.bot-role input:checked').getAttribute('value'), 'tester'); assert.equal(await addBot.getByLabel('Its name', { exact: true }).inputValue(), 'Tess'); assert.equal(await addBot.getByLabel('Agent it runs on', { exact: true }).inputValue(), 'claude');
+    // A name a bot of the team has is refused in the dialog, under the name, which is marked invalid and takes focus.
+    const nameField = addBot.getByLabel('Its name', { exact: true }); await nameField.fill(' quill '); await addBot.getByRole('button', { name: 'Add a bot', exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-invalid') === 'true'); assert.equal(await addBot.getByRole('alert').first().textContent(), 'There is already a quill in this team. Pick another name.');
+    assert.equal(await nameField.getAttribute('aria-describedby'), await addBot.getByRole('alert').first().getAttribute('id')); await shoot('add-bot-name-error');
+    await nameField.fill('Tess'); assert.equal(await nameField.getAttribute('aria-invalid'), null); await page.keyboard.press('Enter'); await addBot.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Tess, Tester, Ready'); await said('Tess joined the Other-Project team.');
+    assert.deepEqual(await labelsNow(), ['Team overview, 3 bots', 'Scout, Team lead, Ready', 'Quill, Writer, Ready', 'Tess, Tester, Ready']);
+    // Its job is the role's, to rewrite under About; and the wizard of ready-made routines is one press from the dialog.
+    await page.getByRole('tab', { name: 'About', exact: true }).click(); assert.match(await page.locator('.bot-desk .bot-brief').textContent(), /^Run the build, the unit tests and the smoke tests/);
+    await page.locator('[data-bot-add]').click(); await addBot.waitFor(); await addBot.getByRole('button', { name: 'Start from a ready-made routine', exact: true }).click();
+    await addBot.waitFor({ state: 'detached' }); await page.getByRole('dialog', { name: 'New bot', exact: true }).waitFor(); await page.keyboard.press('Escape'); await page.locator('dialog.bot-sheet').waitFor({ state: 'detached' });
+    // The lead: set from a bot's details, shown in the roster by its title, and given up again.
+    const tessId = await page.evaluate(() => document.querySelector('.bot-member[aria-current="true"]').dataset.member);
+    await page.getByRole('button', { name: 'Make it the team lead', exact: true }).focus(); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Tess, Team lead, Ready' && document.activeElement?.textContent === 'Stop leading the team');
+    await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Tess, Tester, Ready');
+    // Pause the team, from Team actions: every bot says it is paused with the team, Run now is off, and the bot's header offers to resume the whole team.
+    const teamMenu = page.getByRole('button', { name: 'Team actions', exact: true }); await teamMenu.focus(); await page.keyboard.press('Enter');
+    assert.deepEqual(await page.getByRole('menu', { name: 'Team actions', exact: true }).getByRole('menuitem').allTextContents(), ['Pause the team', 'Remove this team']); await shoot('team-menu'); await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.bot-team-head p')?.textContent === 'The team is paused, 3 bots'); await said('The Other-Project team is paused. Nothing runs until you resume it.');
+    assert.deepEqual(await labelsNow(), ['Team overview, 3 bots, paused', 'Scout, Team lead, Paused with the team', 'Quill, Writer, Paused with the team', 'Tess, Tester, Paused with the team']);
+    await show(scoutId, 'Scout'); assert.ok(await page.locator('.bot-main').getByRole('button', { name: 'Run now, Morning briefing', exact: true }).isDisabled()); await shoot('team-paused');
+    await page.locator('.bot-main-head').getByRole('button', { name: 'Resume the team', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Scout, Team lead, Ready');
+    assert.ok(await page.locator('.bot-main').getByRole('button', { name: 'Run now, Morning briefing', exact: true }).isEnabled());
+    // A bot's own Pause says what it holds now.
+    await page.locator('.bot-main-head').getByRole('button', { name: 'Pause', exact: true }).click(); await page.locator('.bot-main .ui-hint', { hasText: 'Paused: what it was doing was stopped' }).waitFor();
+    await page.locator('.bot-main-head').getByRole('button', { name: 'Resume', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Scout, Team lead, Ready');
+    // Delete a routine acts at once, with Undo.
+    await page.getByRole('tab', { name: 'Routines', exact: true }).click(); await page.getByRole('button', { name: 'Delete routine Watch for failing checks', exact: true }).click();
+    await said('“Watch for failing checks” was deleted.'); await page.waitForFunction(() => !document.querySelector('[aria-label="Delete routine Watch for failing checks"]'));
+    await page.locator('.tr-notice', { hasText: 'Watch for failing checks' }).getByRole('button', { name: /^Undo/ }).click(); await page.getByRole('button', { name: 'Delete routine Watch for failing checks', exact: true }).waitFor();
+    assert.deepEqual(await page.locator('#bot-panel-routines .bot-item-head strong').allTextContents(), ['Morning briefing', 'Watch for failing checks']);
+    // Remove a bot: the question in place with Keep focused, then gone at once, a notice with Undo, and Undo puts it back and shows it.
+    await show(tessId, 'Tess'); await page.getByRole('tab', { name: 'About', exact: true }).click(); await page.getByRole('button', { name: 'Remove Tess from the team', exact: true }).click();
+    const question = page.getByRole('group', { name: 'Remove Tess?', exact: true }); await question.waitFor(); await page.waitForFunction(() => document.activeElement?.textContent === 'Keep'); await shoot('remove-bot');
+    await page.keyboard.press('Escape'); await question.waitFor({ state: 'detached' }); await page.waitForFunction(() => document.activeElement?.id === 'bot-remove');
+    await page.keyboard.press('Enter'); await question.getByRole('button', { name: 'Remove Tess', exact: true }).click();
+    await said('Tess was removed.'); await page.waitForFunction(() => !document.querySelector('.bot-member[aria-label^="Tess"]') && document.querySelector('.bot-member[aria-current="true"]')?.dataset.member === 'team');
+    await page.locator('.tr-notice', { hasText: 'Tess was removed.' }).getByRole('button', { name: /^Undo/ }).click();
+    await page.waitForFunction((id) => document.querySelector('.bot-member[aria-current="true"]')?.dataset.member === id, tessId); assert.deepEqual(await labelsNow(), ['Team overview, 3 bots', 'Scout, Team lead, Ready', 'Quill, Writer, Ready', 'Tess, Tester, Ready']);
+    // Add a team: only a project Trace knows that has none. Here every one has a team, and the dialog says so.
+    await page.locator('[data-team-add]').click(); const addTeam = page.getByRole('dialog', { name: 'Add a team', exact: true }); await addTeam.waitFor();
+    assert.match(await addTeam.locator('.bot-none').textContent(), /^Every project Trace knows already has a team\./); await addTeam.getByRole('button', { name: 'Close', exact: true }).click(); await addTeam.waitFor({ state: 'detached' });
+    // A third project Trace comes to know (a task in its folder): offered, and its team begins with nobody. A folder Trace does not know is refused by the host.
+    const third = path.join(root, 'Third-Project'); const stranger = path.join(root, 'Stranger'); await require('node:fs/promises').mkdir(third); await require('node:fs/promises').mkdir(stranger);
+    const refusedTeam = await page.evaluate(async ([known, unknown]) => { const ask = (request) => window.codingHub.workbench(request);
+      const task = await ask({ action: 'task-save', title: 'A task that makes this folder a project', directory: known, sessionId: null, scope: ['**'], status: 'queued', notes: '', verificationId: null }); if (!task.ok) throw new Error(task.error.message);
+      const answer = await ask({ action: 'bot-team-add', directory: unknown, start: 'empty' }); return answer.ok ? null : answer.error.code; }, [third, stranger]);
+    assert.equal(refusedTeam, 'PROJECT_UNKNOWN', 'the host adds a team only for a project it knows');
+    await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor(); await page.keyboard.press('g'); await page.keyboard.press('b'); await page.locator('.bot-teams').waitFor();
+    await page.locator('[data-team-add]').click(); await addTeam.waitFor(); await addTeam.getByLabel('Project', { exact: true }).locator('option', { hasText: 'Third-Project' }).waitFor({ state: 'attached' });
+    await addTeam.getByLabel('Project', { exact: true }).selectOption({ label: 'Third-Project' });
+    assert.ok((await addTeam.getByLabel('Bots to begin with', { exact: true }).locator('option').allTextContents()).some((text) => text === 'The same roles as Other-Project: teammate, teammate, tester'));
+    await addTeam.getByLabel('Bots to begin with', { exact: true }).selectOption('empty'); await addTeam.getByRole('button', { name: 'Add a team', exact: true }).click(); await addTeam.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.querySelector('.bot-rail-team[aria-current="true"]')?.getAttribute('aria-label') === 'Third-Project, no bots'); await said('Third-Project has a team.');
+    assert.equal(await page.locator('.bot-main h3').first().textContent(), 'No bots in Third-Project yet'); assert.deepEqual(await labelsNow(), ['Team overview, no bots']); await shoot('team-empty');
+    // Remove this team asks first, in a dialog with Keep focused; removed, Undo brings it back and shows it.
+    await teamMenu.click(); await page.getByRole('menuitem', { name: 'Remove this team', exact: true }).click(); const removeTeam = page.getByRole('dialog', { name: 'Remove the Third-Project team?', exact: true }); await removeTeam.waitFor();
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Keep'); await removeTeam.getByRole('button', { name: 'Remove the team', exact: true }).click(); await removeTeam.waitFor({ state: 'detached' });
+    await said('The Third-Project team was removed.'); await page.waitForFunction(() => ![...document.querySelectorAll('.bot-rail-name')].some((name) => name.textContent === 'Third-Project'));
+    await page.locator('.tr-notice', { hasText: 'Third-Project team was removed' }).getByRole('button', { name: /^Undo/ }).click(); await page.waitForFunction(() => document.querySelector('.bot-rail-team[aria-current="true"]')?.getAttribute('aria-label') === 'Third-Project, no bots');
+    // A copy of a bot of another team, from Add a bot: the roles leave, and the copy takes the bot's name where it is free.
+    await page.locator('.bot-main').getByRole('button', { name: 'Add a bot', exact: true }).click(); await addBot.waitFor();
+    await addBot.getByLabel('Start from', { exact: true }).selectOption({ label: 'A copy of Tess, the tester in Other-Project' }); assert.equal(await addBot.locator('.bot-roles').count(), 0); assert.equal(await nameField.inputValue(), 'Tess');
+    assert.match(await addBot.locator('.ui-hint').first().textContent(), /^A copy is a new bot\. It brings its job, its skills, its permissions and the lessons it keeps\./);
+    await addBot.getByRole('button', { name: 'Add a bot', exact: true }).click(); await addBot.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Tess, Tester, Ready'); assert.deepEqual(await labelsNow(), ['Team overview, 1 bot', 'Tess, Tester, Ready']);
+    // Remove this team says how many bots go with it, and removes them all.
+    await teamMenu.click(); await page.getByRole('menuitem', { name: 'Remove this team', exact: true }).click(); const removeBoth = page.getByRole('dialog', { name: 'Remove the Third-Project team and its 1 bot?', exact: true }); await removeBoth.waitFor(); await shoot('remove-team');
+    await removeBoth.getByRole('button', { name: 'Remove the team and its 1 bot', exact: true }).click(); await said('The Third-Project team was removed, with its 1 bot.');
+    await page.waitForFunction(() => ![...document.querySelectorAll('.bot-rail-name')].some((name) => name.textContent === 'Third-Project') && document.activeElement?.matches('.bot-main [data-bot-fallback]'));
+    // A bot that is not in a project: no team to manage, New bot (the wizard) at the roster's foot, and Copy to a team under About.
+    await page.locator('.bot-rail-team[data-team="own"]').click(); await page.waitForFunction(() => document.querySelector('.bot-rail-team[aria-current="true"]')?.dataset.team === 'own');
+    assert.equal(await page.getByRole('button', { name: 'Team actions', exact: true }).count(), 0); assert.equal(await page.locator('[data-bot-add]').getAttribute('aria-label'), 'New bot');
+    await page.locator('[data-bot-add]').click(); await page.getByRole('dialog', { name: 'New bot', exact: true }).waitFor(); await page.keyboard.press('Escape'); await page.locator('dialog.bot-sheet').waitFor({ state: 'detached' });
+    const soloId = bots.find((item) => item.name === 'Solo').id; await show(soloId, 'Solo'); await page.getByRole('tab', { name: 'About', exact: true }).click(); await page.getByRole('button', { name: 'Copy to a team', exact: true }).click();
+    const copyTo = page.getByRole('dialog', { name: 'Copy Solo to a team', exact: true }); await copyTo.waitFor(); await copyTo.getByLabel('Team', { exact: true }).selectOption({ label: 'Other-Project' }); assert.equal(await copyTo.getByLabel('Its name there', { exact: true }).inputValue(), 'Solo');
+    await copyTo.getByRole('button', { name: 'Copy to this team', exact: true }).click(); await copyTo.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.querySelector('.bot-rail-team[aria-current="true"] .bot-rail-name')?.textContent === 'Other-Project' && document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Solo, Ready');
+    assert.equal(await page.locator('.bot-rail-team[data-team="own"]').getAttribute('aria-label'), 'Not in a project, 1 bot'); // Solo itself stays where it was
     await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor();
-    console.log('PASS: four-channel workbench, responsive canvas, 125% zoom, visible status bar, explorer toggle, G-letter view shortcuts, AI coaching and Verification in the Activity menu, eight channels in the narrowest windows, and the teams of the Bots page at seven sizes.');
+    console.log('PASS: four-channel workbench, responsive canvas, 125% zoom, visible status bar, explorer toggle, G-letter view shortcuts, AI coaching and Verification in the Activity menu, eight channels in the narrowest windows, the teams of the Bots page at seven sizes with Add a bot and Add a team at each, and building a team: a bot by role, the lead, a team’s pause, removal with Undo, a new team, a copy.');
   } finally {
     await app?.close().catch(() => {});
     await removeFolder(root);

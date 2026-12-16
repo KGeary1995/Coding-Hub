@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotData, BotRun, BotView } from '../../shared/bots';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { botTeams, OWN_TEAM } from '../../shared/bot-teams';
-import { besideWarning, botAct, botLearn, botRunNow, loadShown, refreshBots, selectBot, selectMember, selectTeam, setBotData, shownBots, TEAM_OVERVIEW, useBotStore, watchBots } from './bot-store';
+import { besideWarning, botAct, botAsk, botLearn, botRunNow, loadShown, refreshBots, selectBot, selectMember, selectTeam, setBotData, shownBots, TEAM_OVERVIEW, useBotStore, watchBots } from './bot-store';
 
 const A = '11111111-1111-4111-8111-111111111111'; const B = '22222222-2222-4222-8222-222222222222'; const C = '33333333-3333-4333-8333-333333333333';
 const bot = (id: string, name: string, folder: BotView['folder'], pending = 0) => ({ id, name, title: '', folder, state: 'idle', paused: false, routines: [], routineNext: {}, lastRun: null, nextAt: null, learning: { on: true, pending, offers: [] } }) as unknown as BotView;
@@ -114,5 +114,31 @@ describe('what the Bots page shows', () => {
     // Leaving the page takes what was said on it and details left open with it: none of it is there on the next visit.
     useBotStore.setState({ error: 'The bot’s chat could not start.', started: { routineId: 'x', text: 'Started.' }, panelOpen: true });
     stop(); expect(host.listeners).toHaveLength(0); expect(useBotStore.getState()).toMatchObject({ error: '', started: null, panelOpen: false, loaded: true }); host.asked.length = 0; await vi.advanceTimersByTimeAsync(60_000); expect(host.asked).toEqual([]);
+  });
+});
+
+describe('the store with teams’ records, dialogs and Undo (section 21)', () => {
+  it('gives a dialog what the host refused, with its code, and takes the bots only when it is done', async () => {
+    bridge({ 'bot-add': new Error('There is already a Vera in this team. Pick another name.'), 'bot-team-add': { ...data(app), teams: [] } }); setBotData(data([]));
+    expect(await botAsk({ action: 'bot-add', directory: 'C:\\w\\app', name: 'Vera', role: 'reviewer' })).toEqual({ code: 'X', message: 'There is already a Vera in this team. Pick another name.' });
+    // The refusal is the dialog's to say: the page keeps no error of it, and is not left busy.
+    expect(useBotStore.getState()).toMatchObject({ busy: false, error: '', data: { bots: [] } });
+    const done: number[] = []; expect(await botAsk({ action: 'bot-team-add', directory: 'C:\\w\\app', start: 'empty' }, (value) => done.push(value.bots.length))).toBeNull(); expect(done).toEqual([3]); expect(useBotStore.getState().data.bots).toHaveLength(3);
+    // While another action is under way it is not sent, and says so.
+    useBotStore.setState({ busy: true }); expect(await botAsk({ action: 'bot-add', directory: 'C:\\w\\app', name: 'X' })).toMatchObject({ code: 'BUSY' }); expect(useBotStore.getState().busy).toBe(true);
+    vi.unstubAllGlobals(); vi.stubGlobal('window', {}); useBotStore.setState({ busy: false }); expect(await botAsk({ action: 'bot-add', directory: 'C:\\w\\app', name: 'X' })).toMatchObject({ code: 'NO_HOST' });
+  });
+  it('never drops an Undo because another action is under way', async () => {
+    const host = bridge({ 'bot-undo': data(app), 'bot-learning-undismiss': learnedView, 'bot-list': data(app), 'bot-pause': data(app) }); useBotStore.setState({ busy: true });
+    expect(await botAct({ action: 'bot-pause', id: A, paused: true })).toBeNull(); expect(await botLearn({ action: 'bot-learning-undismiss', botId: A, id: B })).toBeNull(); expect(host.actions()).toEqual([]);
+    expect(await botAct({ action: 'bot-undo', id: C }, false, true)).toEqual(data(app)); expect(await botLearn({ action: 'bot-learning-undismiss', botId: A, id: B }, true)).toEqual(data(app));
+    expect(host.actions()).toEqual(['bot-undo', 'bot-learning-undismiss', 'bot-list']);
+  });
+  it('shows a team that has only a record, and reads what a paused team shows as any other', async () => {
+    const teams = [{ id: 't1', directory: 'D:\\new\\viewer', paused: false, lead: null, createdAt: '2026-12-01T00:00:00.000Z' }, { id: 't2', directory: 'C:\\w\\app', paused: true, lead: A, createdAt: '2026-12-01T00:00:00.000Z' }];
+    const host = bridge({ 'bot-learning': learnedView, 'bot-runs': [] }); setBotData({ ...data(app), teams });
+    const list = botTeams(app, teams); expect(list.map((team) => [team.name, team.bots.length, team.paused, team.lead])).toEqual([['app', 2, true, A], ['viewer', 0, false, null], ['Not in a project', 1, false, null]]);
+    // The empty team chosen: its overview, with nothing to read for it.
+    selectTeam('project:d:/new/viewer'); expect(shownBots(list, useBotStore.getState())).toMatchObject({ team: { name: 'viewer', bots: [] }, bot: null }); await loadShown(); expect(host.actions()).toEqual([]);
   });
 });

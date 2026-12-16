@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { BotData, BotRun, BotSaved, BotView } from '../../shared/bots';
 import type { BotLearningRequest, BotLearningView } from '../../shared/bot-learning';
 import { botTeams, teamKey, type BotTeam } from '../../shared/bot-teams';
-import { workbench } from '../runtime/workbench';
+import { workbench, workbenchAsk } from '../runtime/workbench';
 
 /**
  * The Bots page's state (docs/bots.md, section 20): the bots as the host last gave them (`bot-list`, and each action's
@@ -47,13 +47,24 @@ export async function refreshBots(): Promise<BotData | null> {
 /**
  * One of the page's actions (pause, save, run now, delete): its answer is the bots as they are now. One at a time: a
  * second press while the first is under way does nothing (the controls stay focusable, so the keyboard keeps its place).
- * `keep`: a warning already shown stays, and an error is said beside it.
+ * `keep`: a warning already shown stays, and an error is said beside it. `force`: an Undo, which is never dropped
+ * because another action is under way (it has only seconds).
  */
-export async function botAct(request: Parameters<typeof workbench>[0], keep = false): Promise<(BotData & Partial<BotSaved>) | null> {
-  if (useBotStore.getState().busy) return null;
+export async function botAct(request: Parameters<typeof workbench>[0], keep = false, force = false): Promise<(BotData & Partial<BotSaved>) | null> {
+  if (useBotStore.getState().busy && !force) return null;
   useBotStore.setState(keep ? { busy: true } : { busy: true, error: '' });
   try { const value = await workbench<BotData & Partial<BotSaved>>(request); setBotData(value); return value; }
   catch (error) { const message = (error as Error).message; useBotStore.setState((state) => ({ error: keep ? besideWarning(state.error, message) : message })); return null; }
+  finally { useBotStore.setState({ busy: false }); }
+}
+/**
+ * A dialog's request (Add a bot, Add a team, Copy to a team): what the host refused, with its code, is the dialog's to say
+ * (a name's problem under the name); null once it is done, with the bots as they are now. One at a time, as botAct.
+ */
+export async function botAsk(request: Parameters<typeof workbench>[0], done?: (value: BotData & Partial<BotSaved>) => void): Promise<{ code: string; message: string } | null> {
+  if (useBotStore.getState().busy) return { code: 'BUSY', message: 'Trace is still doing the last thing you asked. Try again in a moment.' };
+  useBotStore.setState({ busy: true, error: '' });
+  try { const result = await workbenchAsk<BotData & Partial<BotSaved>>(request); if (!result.ok) return result.error; setBotData(result.value); done?.(result.value); return null; }
   finally { useBotStore.setState({ busy: false }); }
 }
 /** Run now, then a word beside the routine that it started (the bot's state follows as the run goes). */
@@ -74,8 +85,8 @@ export async function loadBotRuns(botId: string) {
  * the bots are read again. Gives the bots that read answered with (the store's own may be older: a list answered out of
  * turn is not kept), or as the store has them when it did not answer; null when the choice itself failed.
  */
-export async function botLearn(request: BotLearningRequest): Promise<BotData | null> {
-  if (useBotStore.getState().busy) return null;
+export async function botLearn(request: BotLearningRequest, force = false): Promise<BotData | null> {
+  if (useBotStore.getState().busy && !force) return null;
   useBotStore.setState({ busy: true, error: '' });
   try { const view = await workbench<BotLearningView>(request); useBotStore.setState((state) => ({ learned: { ...state.learned, [request.botId]: view } })); return await refreshBots() ?? useBotStore.getState().data; }
   catch (error) { useBotStore.setState({ error: (error as Error).message }); return null; }
@@ -100,7 +111,7 @@ export function selectBot(bot: Pick<BotView, 'id' | 'folder'>, tab?: BotTab) { u
  * already carries: twenty bots' whole run records are not read for it. `runs: false` leaves the runs as they are.
  */
 export async function loadShown(runs = true) {
-  const state = useBotStore.getState(); const { team, bot } = shownBots(botTeams(state.data.bots), state);
+  const state = useBotStore.getState(); const { team, bot } = shownBots(botTeams(state.data.bots, state.data.teams), state);
   if (bot) await Promise.all([loadBotLearned(bot.id), ...(runs ? [loadBotRuns(bot.id)] : [])]);
   else if (team) await Promise.all(team.bots.filter((item) => item.learning?.pending).map((item) => loadBotLearned(item.id)));
 }

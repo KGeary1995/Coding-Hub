@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotLearned, LeaveHandoff, LimitNote, LoadError, SettingResults, settingNumber, withNextStep } from './screens';
+import { BotLearned, botNameWords, botPausedNote, botStateWords, LeaveHandoff, LimitNote, LoadError, SettingResults, settingNumber, withNextStep } from './screens';
 
 describe('what a bot learned, on the phone', () => {
   it('lists it to read, with no buttons, and nothing when there is none', () => {
@@ -73,5 +73,19 @@ describe('a failure and what to do next (audit A16)', () => {
     expect(withNextStep('Unsupported fixture method', 'Refresh to try again.')).toBe('Unsupported fixture method. Refresh to try again.');
     expect(withNextStep('Codex could not be started. ', 'Refresh.')).toBe('Codex could not be started. Refresh.');
     expect(renderToStaticMarkup(<LimitNote limit={{ error: 'Unsupported fixture method', failed: true }} />)).toBe('<p class="limit-failed">Unsupported fixture method. Refresh to try again, or check the agent on the computer.</p>');
+  });
+});
+
+describe('a paused bot, and two bots of one name, on the phone (docs/bots.md, section 21)', () => {
+  it('says what Pause holds now, and whose pause it is', () => {
+    expect(botStateWords({ state: 'paused', paused: true }, false)).toBe('Paused'); expect(botStateWords({ state: 'paused', paused: false, teamPaused: true }, false)).toBe('Paused with its team');
+    expect(botStateWords({ state: 'paused', paused: true, teamPaused: true }, false)).toBe('Paused'); expect(botStateWords({ state: 'paused', paused: false, teamPaused: true }, true)).toBe('Paused'); expect(botStateWords({ state: 'running', paused: false }, false)).toBe('Running');
+    expect(botPausedNote({ state: 'paused', paused: true }, false)).toBe('Paused: it runs nothing and takes no messages until you resume it.');
+    expect(botPausedNote({ state: 'paused', paused: false, teamPaused: true }, false)).toBe('Its team is paused: it runs nothing and takes no messages. Resume the team on the computer.');
+    // Every bot paused is said by the list's own Resume all; a bot at work has nothing to say.
+    expect(botPausedNote({ state: 'paused', paused: true }, true)).toBe(''); expect(botPausedNote({ state: 'idle', paused: false }, false)).toBe('');
+  });
+  it('shows a bot’s team beside its name only when another bot has that name', () => {
+    expect(botNameWords({ name: 'Quill', team: 'Academy' })).toBe('Quill · Academy'); expect(botNameWords({ name: 'Vera' })).toBe('Vera');
   });
 });

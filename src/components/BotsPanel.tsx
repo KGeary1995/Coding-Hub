@@ -161,8 +161,11 @@ export const routineSave = (botId: string, form: RoutineForm, engine: BotEngine[
 export const learnedSkillChange = (action: string, kind?: LearnedItem['kind']) => action === 'bot-skill-save' || (action === 'bot-learning-undo' && kind === 'skill');
 /** Why Run now, Run again and Save and run now are off while every bot is paused: said beside them, not only in a tooltip. */
 export const PAUSED_ALL_RUN = 'Every bot is paused, so nothing runs now. Resume all on the Bots page to run it.';
-/** Beside a paused bot: what Pause holds and what it does not (Run now is a person's choice, so it still runs one: service.ts). */
-export const PAUSED_NOTE = 'Paused: its routines do not run on their own. Run now still runs one.';
+/** Beside a paused bot: what Pause does (the owner's decision of 2026-12-15: it stops what the bot was doing and holds everything, Run now and its chat too; docs/bots.md, section 21). */
+export const PAUSED_NOTE = 'Paused: what it was doing was stopped, and it does nothing until you resume it. Run now does not run, and messages are not sent to it.';
+export const TEAM_PAUSED_NOTE = 'Paused with its team: it does nothing until you resume the team. Run now does not run, and messages are not sent to it.';
+/** What to say beside a bot that is paused by its own switch or its team's; '' when it is not, or when every bot is paused (the page says that itself). */
+export const pausedNote = (bot: Pick<BotView, 'paused' | 'teamPaused'>, pausedAll: boolean) => pausedAll ? '' : bot.paused ? PAUSED_NOTE : bot.teamPaused ? TEAM_PAUSED_NOTE : '';
 /**
  * What N waits for while any is open: a sheet or dialog (the Needs you list is one, `role="dialog"`), a list of choices or a
  * menu. Only a dialog element was checked, so N opened New bot behind the Needs you list or a listbox (1.72 review).
@@ -187,7 +190,7 @@ export const runName = (bot: Pick<BotView, 'routines' | 'handoff'>, run: Pick<Bo
  * A bot's runs, newest first, in its sheet: each with its result as a badge, when and why it ran, Trace's note, its answer,
  * and, for one that failed, was rate limited or was missed, Run again and Open chat. Several routines: a filter by routine.
  */
-export function RunsList({ bot, runs, busy, pausedAll, error, onClose, onRunAgain, onOpenChat }: { bot: BotView; runs: BotRun[]; busy: boolean; pausedAll: boolean; error?: string; onClose: () => void; onRunAgain: (routineId: string) => void; onOpenChat: () => void }) {
+export function RunsList({ bot, runs, busy, pausedAll, held, error, onClose, onRunAgain, onOpenChat }: { bot: BotView; runs: BotRun[]; busy: boolean; pausedAll: boolean; /** Why Run again is off for this bot (it or its team is paused); none when it may run. */ held?: string; error?: string; onClose: () => void; onRunAgain: (routineId: string) => void; onOpenChat: () => void }) {
   const [only, setOnly] = useState(''); const shown = only ? runs.filter((run) => run.routineId === only) : runs;
   const name = (run: BotRun) => runName(bot, run);
   return <section className="bot-editor bot-sheet-form" aria-label={`Runs of ${bot.name}`}>
@@ -200,12 +203,12 @@ export function RunsList({ bot, runs, busy, pausedAll, error, onClose, onRunAgai
         {run.note && <small className={run.result === 'failed' || run.result === 'limited' ? 'error-message' : 'ui-hint'}>{run.note}</small>}
         {run.summary && <details><summary>Answer</summary><p className="bot-run-summary">{run.summary}</p></details>}
         {again && (routine || botHasChat(bot.engine.engine)) && <span className="bot-pick-actions">
-          {routine && <button type="button" className="button secondary small" disabled={busy || pausedAll} title={pausedAll ? 'Every bot is paused: resume them to run' : undefined} onClick={() => onRunAgain(run.routineId)}><Play aria-hidden="true" />Run again</button>}
+          {routine && <button type="button" className="button secondary small" disabled={busy || pausedAll || Boolean(held)} title={pausedAll ? 'Every bot is paused: resume them to run' : held ? 'It is paused: resume it to run' : undefined} onClick={() => onRunAgain(run.routineId)}><Play aria-hidden="true" />Run again</button>}
           {botHasChat(bot.engine.engine) && <button type="button" className="quiet-button small" onClick={onOpenChat}><MessageSquare aria-hidden="true" />Open chat</button>}</span>}
       </span></li>; })}</ul>}
     </div>
     <footer className="bot-sheet-foot">{error && <p className="error-message" role="alert">{error}</p>}
-      {pausedAll && shown.some((run) => ['failed', 'limited', 'missed'].includes(run.result)) && <small className="ui-hint" role="status">{PAUSED_ALL_RUN}</small>}
+      {(pausedAll || held) && shown.some((run) => ['failed', 'limited', 'missed'].includes(run.result)) && <small className="ui-hint" role="status">{pausedAll ? PAUSED_ALL_RUN : held}</small>}
       <div className="ui-actions"><button type="button" className="button secondary" onClick={onClose}>Close</button></div></footer>
   </section>;
 }
@@ -353,11 +356,11 @@ export function routineProblem(form: RoutineForm): string {
 }
 /**
  * A routine (a new one too), titled with its bot ("Morning check · Ops"): what it does, when, where it runs and what it
- * tells; a web address folds under More. Save, and Save and run now: a paused routine runs too (Run now is a person's
- * choice, service.ts), off only while every bot is paused, and then the reason is said beside it.
+ * tells; a web address folds under More. Save, and Save and run now: a routine that is switched off runs too (Run now is a
+ * person's choice, service.ts), off while every bot, this bot or its team is paused, and then the reason is said beside it.
  */
-export function RoutineEditor({ form, engine, hook, setForm, busy, error, onSave, onCancel, fallback, bot, canRun = true, onTest = () => Promise.resolve(null), onSecret = () => {} }: { form: RoutineForm; engine: BotEngine['engine']; hook?: BotData['webhook']; setForm: (form: RoutineForm) => void; busy: boolean; error?: string; onSave: (run?: boolean) => void; onCancel: () => void;
-  /** Its bot, named in the title. */ bot?: Pick<BotView, 'name' | 'avatar'>; /** Run now is allowed (not while every bot is paused). */ canRun?: boolean;
+export function RoutineEditor({ form, engine, hook, setForm, busy, error, onSave, onCancel, fallback, bot, canRun = true, held, onTest = () => Promise.resolve(null), onSecret = () => {} }: { form: RoutineForm; engine: BotEngine['engine']; hook?: BotData['webhook']; setForm: (form: RoutineForm) => void; busy: boolean; error?: string; onSave: (run?: boolean) => void; onCancel: () => void;
+  /** Its bot, named in the title. */ bot?: Pick<BotView, 'name' | 'avatar'>; /** Run now is allowed (not while every bot is paused, nor while this bot or its team is: `held` then says which). */ canRun?: boolean; held?: string;
   /** The bot's web address, used while the routine has none of its own; its own address's test and new secret. */ fallback?: string; onTest?: () => Promise<{ ok: boolean; text: string } | null>; onSecret?: () => void }) {
   const cron = form.pick ? pickCron(form.pick) : form.cron.trim(); const parsed = parseCron(cron); const zoneOk = validZone(form.timezone.trim());
   const upcoming = useMemo(() => { if (!parsed || !zoneOk) return []; const times: Date[] = []; let at = new Date(); for (let i = 0; i < 3; i++) { const next = nextCron(parsed, form.timezone.trim(), at); if (!next) break; times.push(next); at = next; } return times; }, [cron, form.timezone]);
@@ -411,9 +414,9 @@ export function RoutineEditor({ form, engine, hook, setForm, busy, error, onSave
         <BotSendField bare legend="Also send results to" value={form.webhook ?? null} onChange={(webhook) => setForm({ ...form, webhook })} saved={hookSaved(form)} fallback={fallback} busy={busy} onTest={onTest} onSecret={onSecret} /></Section>
     </div>
     <footer className="bot-sheet-foot">{error && <p className="error-message" role="alert">{error}</p>}
-      {(why || !canRun) && <small className="ui-hint" role="status">{why || PAUSED_ALL_RUN}</small>}
+      {(why || !canRun) && <small className="ui-hint" role="status">{why || held || PAUSED_ALL_RUN}</small>}
       <div className="ui-actions"><button className="button primary" disabled={busy || Boolean(why)}>{form.id ? 'Save routine' : 'Add routine'}</button>
-        <button type="button" className="button secondary" disabled={busy || Boolean(why) || !canRun} title={!canRun ? 'Every bot is paused: resume them to run' : undefined} onClick={() => onSave(true)}><Play aria-hidden="true" />{form.id ? 'Save and run now' : 'Add and run now'}</button>
+        <button type="button" className="button secondary" disabled={busy || Boolean(why) || !canRun} title={!canRun ? held ? 'It is paused: resume it to run' : 'Every bot is paused: resume them to run' : undefined} onClick={() => onSave(true)}><Play aria-hidden="true" />{form.id ? 'Save and run now' : 'Add and run now'}</button>
         <button type="button" className="quiet-button" onClick={onCancel}>Cancel</button></div></footer>
   </form>;
 }

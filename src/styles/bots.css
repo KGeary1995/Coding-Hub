@@ -28,7 +28,14 @@
 .bot-rail-count { position: absolute; top: 4px; right: 8px; display: inline-grid; border-radius: var(--tr-r-chip); background: var(--tr-panel); }
 /* The roster: the team's overview, then its bots. What a bot is doing is said in words; the dot on its picture only repeats it. */
 .bot-roster { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--tr-line-faint); background: var(--tr-panel); }
-.bot-team-head { flex: none; min-width: 0; padding: 16px 16px 8px; }
+.bot-rail-team.add .bot-rail-mark { border-style: dashed; color: var(--tr-fg-dim); }
+.bot-team-head { flex: none; display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 16px 12px 8px 16px; }
+.bot-team-title { flex: 1; min-width: 0; }
+/* Team actions (shell/MenuButton): three dots, no caret; its menu opens under it, inside the roster. */
+.bot-team-menu { flex: none; } .bot-team-menu .tr-caret { display: none; } .bot-team-menu .tr-menu-list { left: auto; right: 0; }
+.bot-team-menu .tr-menu-list [role="menuitem"]:last-child { color: var(--tr-danger); }
+/* Add a bot, at the roster's foot. */
+.bot-roster-foot { flex: none; display: grid; padding: 12px; border-top: 1px solid var(--tr-line-faint); }
 .bot-team-head h2 { font: var(--tr-t-section); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-team-head p { margin: 4px 0 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .bot-roster-list { flex: 1; min-width: 0; min-height: 0; overflow: hidden auto; display: grid; align-content: start; gap: 4px; padding: 4px 8px 12px; }
@@ -95,7 +102,10 @@ button.bot-fact:hover, button.bot-item:hover { border-color: var(--tr-line); bac
 .bot-kv dd small { display: block; margin-top: 4px; font: var(--tr-t-small); color: var(--tr-fg-faint); }
 .bot-brief { max-height: 320px; overflow-y: auto; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: var(--tr-surface); color: var(--tr-fg-muted); font: var(--tr-t-control); line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bot-form { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-panel); background: var(--tr-surface); }
-.bot-form-end { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.bot-form-end { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; } .bot-form-end.start { justify-content: flex-start; }
+/* Remove asks first, in place (the approved mock-up's confirm): the question, who leads next when the lead goes, Remove and Keep. */
+.bot-confirm { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-panel); background: var(--tr-surface); }
+.bot-confirm > p { margin: 0; font: var(--tr-t-control); line-height: 20px; color: var(--tr-fg-strong); }
 /* A row of the details: a card on the window (a .ui-row is a well, drawn inside a card: on the window it would not show). */
 .bot-list { display: grid; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .bot-item { display: grid; gap: 4px; width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-panel); background: var(--tr-surface); color: var(--tr-fg); font: var(--tr-t-control); text-align: left; }
@@ -133,7 +143,10 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
 }
 @container bots (max-width: 760px) {
   .bot-teams { grid-template-columns: 84px 84px minmax(0, 1fr); }
-  .bot-rail > h2, .bot-team-head, .bot-roster-list > h3, .bot-member-who, .bot-member > .ui-count { display: none; }
+  .bot-rail > h2, .bot-team-title, .bot-roster-list > h3, .bot-member-who, .bot-member > .ui-count { display: none; }
+  /* The team's heading keeps only Team actions, and the roster's foot only the plus (each keeps its whole name). */
+  .bot-team-head { justify-content: center; padding: 12px 4px 4px; } .bot-team-menu .tr-menu-list { left: 4px; right: auto; }
+  .bot-roster-foot { justify-items: center; padding: 8px 4px; } .bot-roster-foot .button { width: 32px; padding: 0; } .bot-roster-foot .button > span { display: none; }
   .bot-roster-list { padding: 12px 4px; }
   .bot-member { flex-direction: column; gap: 4px; padding: 8px 4px; }
   .bot-member-short, .bot-member-state { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11px/14px var(--tr-font-ui); color: var(--tr-fg-muted); }
@@ -145,7 +158,8 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
   .bot-teams { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
   .bot-rail { flex-direction: row; align-items: flex-start; padding: 4px 8px; overflow: auto hidden; border-right: 0; border-bottom: 1px solid var(--tr-line-faint); }
   .bot-rail-team { width: 64px; padding: 4px; } .bot-rail-name { -webkit-line-clamp: 1; } .bot-rail-count { right: 4px; }
-  .bot-roster { border-right: 0; border-bottom: 1px solid var(--tr-line-faint); }
+  .bot-roster { flex-direction: row; align-items: center; border-right: 0; border-bottom: 1px solid var(--tr-line-faint); }
+  .bot-team-head { padding: 4px 0 4px 8px; } .bot-roster-foot { border-top: 0; padding: 4px 8px 4px 0; }
   .bot-roster-list { display: flex; align-items: flex-start; overflow: auto hidden; padding: 4px 8px; } .bot-member { flex: none; width: 64px; }
   .bot-main-head { min-height: 52px; padding-top: 8px; padding-bottom: 8px; }
   .bot-teams.panel-open .bot-desk { width: 100%; }
@@ -221,6 +235,27 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
    right, whatever the page's scroll, at most 720 px wide so a form's lines stay readable on a wide screen. Its heading and
    its Save bar stay put while its body scrolls. The window's interface scale zooms the page, the sheet with it, so its size
    is divided by that scale, as the Round Table dialog's is (chat.css). */
+/* The page's dialogs (BotDialogs.tsx): Add a bot, Add a team, Copy to a team, Remove this team. Card surface, radius 14, the title in the section size, actions at the right with the main one last (Midnight, Dialogs). */
+.bot-dialog { width: min(560px, calc((100vw - 24px) / var(--display-scale, 1))); max-height: calc((100dvh - 24px) / var(--display-scale, 1)); padding: 0; overflow: auto; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
+.bot-dialog::backdrop { background: var(--tr-scrim); }
+.bot-dialog-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 20px; }
+.bot-dialog-body h2 { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
+.bot-dialog-body > p { margin: 0; } .bot-dialog-lead { font: var(--tr-t-body); color: var(--tr-fg-dim); }
+.bot-dialog-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.bot-dialog-end { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; } .bot-dialog-other { margin-right: auto; }
+.bot-field-error { min-height: 0; font: var(--tr-t-small); color: var(--tr-danger); } .bot-field-error:empty { display: none; }
+.bot-dialog [aria-invalid="true"] { border-color: var(--tr-danger); }
+/* The roles: one of a set, each a card with its name and what it does; the chosen one takes the accent's frame and tint, and a mark at its corner (never the colour alone). */
+.bot-roles { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.bot-roles legend { margin-bottom: 4px; padding: 0; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.bot-role { position: relative; display: grid; gap: 4px; min-width: 0; padding: 8px 32px 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); cursor: pointer; }
+.bot-role input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.bot-role b { font: 600 13px/16px var(--tr-font-ui); color: var(--tr-fg-strong); } .bot-role span { font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.bot-role:has(input:checked) { border-color: var(--tr-accent); background: var(--tr-accent-soft); }
+.bot-role:has(input:checked)::after { content: ""; position: absolute; top: 10px; right: 12px; width: 6px; height: 10px; border: solid var(--tr-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.bot-role:has(input:focus-visible) { outline: 2px solid var(--tr-accent); outline-offset: 2px; }
+@media (max-width: 600px) { .bot-roles, .bot-dialog-two { grid-template-columns: minmax(0, 1fr); } }
+[data-contrast="high"] :is(.bot-role, .bot-confirm) { border-color: var(--tr-line-strong); }
 .bot-sheet { position: fixed; inset: 0 0 0 auto; width: min(720px, calc(100vw / var(--display-scale, 1))); max-width: none; height: calc(100dvh / var(--display-scale, 1)); max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; border-left: 1px solid var(--tr-line-strong); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
 .bot-sheet::backdrop { background: var(--tr-scrim); }
 .bot-sheet-form { height: 100%; gap: 0; }

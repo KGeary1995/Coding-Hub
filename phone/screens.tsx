@@ -206,6 +206,13 @@ function SettingsScreen({ canRun, openAlerts }: { canRun: boolean; openAlerts: (
 const RUN_WORDS: Record<string, string> = { queued: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Skipped', missed: 'Missed', held: 'Not sent (chat busy)', limited: 'Rate limited' };
 const BOT_STATE: Record<RemoteBots['bots'][number]['state'], string> = { idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
 const LEARNED_STATUS: Record<NonNullable<RemoteBots['bots'][number]['learned']>[number]['status'], string> = { saved: 'in effect', pending: 'waiting for you on the computer', offered: 'offered as a skill', undone: 'undone' };
+type PhoneBot = RemoteBots['bots'][number];
+/** A bot's state in a word or two: paused with its team when that, not its own switch, holds it (docs/bots.md, section 21). */
+export const botStateWords = (bot: Pick<PhoneBot, 'state' | 'paused' | 'teamPaused'>, pausedAll: boolean) => bot.teamPaused && !bot.paused && !pausedAll ? 'Paused with its team' : BOT_STATE[bot.state];
+/** What Pause holds, said under a paused bot (it runs nothing, Run now included, and its chat takes no message); '' when it is not paused, or every bot is (the list's own button says that). */
+export const botPausedNote = (bot: Pick<PhoneBot, 'state' | 'paused' | 'teamPaused'>, pausedAll: boolean) => bot.state !== 'paused' || pausedAll ? '' : bot.teamPaused && !bot.paused ? 'Its team is paused: it runs nothing and takes no messages. Resume the team on the computer.' : 'Paused: it runs nothing and takes no messages until you resume it.';
+/** A bot's name as the list shows it: with its team beside it when another bot has the same name. */
+export const botNameWords = (bot: Pick<PhoneBot, 'name' | 'team'>) => bot.team ? `${bot.name} · ${bot.team}` : bot.name;
 /** What a bot learned (docs/bots.md, section 12), to read: approving, dismissing and undoing are on the computer. */
 export function BotLearned({ bot }: { bot: Pick<RemoteBots['bots'][number], 'name' | 'learned'> }) {
   if (!bot.learned?.length) return null;
@@ -228,14 +235,17 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
     {!data.bots.length && <Empty title="No bots">Make a bot on the computer (Bots).</Empty>}
     <div className="rows">{data.bots.map((bot) => <article key={bot.id} id={`bot-${bot.id}`} className={`task bot${bot.id === focus ? ' focused' : ''}`} aria-current={bot.id === focus ? 'true' : undefined}><div>
       <div className="row">{'image' in bot.avatar ? <img className="bot-avatar" src={bot.avatar.image} alt="" width={28} height={28} /> : <span className={`bot-avatar ${botTone(bot.avatar.color)}`} aria-hidden="true">{bot.avatar.initial}</span>}
-        <strong>{bot.name}</strong><span className="dim">{BOT_STATE[bot.state]}</span></div>
+        {/* Two bots of one name are told apart by their team (names are a team's own). */}
+        <strong>{bot.name}{bot.team && <span className="dim" title={botNameWords(bot)}> · {bot.team}</span>}</strong><span className="dim">{botStateWords(bot, data.pausedAll)}</span></div>
       {/* A failed or missed last run in the danger colour, not lost in the grey line. */}
       <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun && <> · Last run {when(bot.lastRun.at)}: <span className={bot.lastRun.result === 'failed' || bot.lastRun.result === 'missed' ? 'run-failed' : undefined}>{RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}</span></>}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
       {/* Open chat only while the chat is a channel here: before, it did nothing, and the reason was a footnote. */}
       <div className="row">{bot.chat !== false && (hasChannel(bot.chatSessionId) ? <button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button> : <span className="dim bot-chat-off">Its chat opens here once it runs on the computer.</span>)}
-        {canRun && <button type="button" className="small" onClick={() => void act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
-      {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused && <span className="routine-paused"> · Paused: runs only with Run now</span>}</span>
-        {canRun && <button type="button" className="small" disabled={data.pausedAll} onClick={() => void act({ action: 'run', botId: bot.id, routineId: routine.id }, `${routine.name} is running. Its answer goes to ${bot.name}’s chat.`)}>Run now</button>}</p>)}
+        {canRun && <button type="button" className="small" onClick={() => void act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused: what it was doing was stopped.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
+      {/* A paused bot does nothing (docs/bots.md, section 21): Run now is off, and why is said, as its chat takes no message. */}
+      {botPausedNote(bot, data.pausedAll) && <p className="meta bot-paused" role="status">{botPausedNote(bot, data.pausedAll)}</p>}
+      {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused && <span className="routine-paused"> · Off: runs only with Run now</span>}</span>
+        {canRun && <button type="button" className="small" disabled={data.pausedAll || bot.state === 'paused'} onClick={() => void act({ action: 'run', botId: bot.id, routineId: routine.id }, `${routine.name} is running. Its answer goes to ${bot.name}’s chat.`)}>Run now</button>}</p>)}
       <BotLearned bot={bot} />
     </div></article>)}</div>
     <p className="dim">Bots are made and changed on the computer.</p>
