@@ -1985,7 +1985,8 @@ seat at a Round Table that is not the table's lead.
   chat takes no message meanwhile ("Vera was removed, so this was not sent…").
 - **Undo** puts it back where it was, its schedules continuing from now, with the team's record, the lead and the titles
   a hand-on changed. Everything else of it (runs, lessons, secrets, choices, its Discord channel) was never touched.
-- **For good**, when the 8 seconds pass, or when Trace next starts if it quit meanwhile (`purgeRemoved`): its runs and
+- **For good**, when the 8 seconds pass (a few seconds later while a backup or an update holds every run, so the notes
+  that retire its lessons can be written), or when Trace next starts if it quit meanwhile (`purgeRemoved`): its runs and
   webhook secrets, its web addresses and their secrets, its choices in `bots-extra.json`, its role, and its chat is
   stopped. **Its lessons are retired, never deleted** (rule 6): each lesson in effect gets a "Retired lesson" note that
   supersedes it (`BotLearning.retire`), then its list goes. A bot found in `bots.json` after all (Trace quit just as an

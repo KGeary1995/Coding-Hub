@@ -10,7 +10,7 @@ import type { EngineInfo } from '../../../shared/ipc';
 import { HubError } from '../cli/engine-adapter';
 import type { RunnerRoutine } from '../runner/routines';
 import { remoteBots } from '../remote/phone-data';
-import { BotService, type BotChatRequest, type BotHost } from './service';
+import { BotService, HELD_PURGE_MS, type BotChatRequest, type BotHost } from './service';
 
 /** Bot teams, stage 2 (docs/bots.md, section 21): teams' records, roles and the lead, copies, the new pause, and removal with Undo. */
 const roots: string[] = [];
@@ -348,6 +348,15 @@ describe('removing with Undo', () => {
     expect(fs.existsSync(path.join(storage, 'bots', 'learning', `${vera.id}.json`))).toBe(false); expect(fs.existsSync(path.join(storage, 'bots', 'runs', `${vera.id}.json`))).toBe(false);
     expect(stopped).toEqual([vera.chatSessionId]); expect(service.teams.member(vera.id)).toBeUndefined(); expect(service.chatRefusal(vera.chatSessionId)).toBeNull();
     expect(await refused(ask({ action: 'bot-undo', id: gone.removal!.id }))).toMatchObject({ code: 'UNDO_GONE', message: 'It is too late to undo this: it was already removed for good.' });
+  });
+  it('waits to remove for good while Trace holds every run (a backup, an update), so its lessons are retired and not lost', async () => {
+    const { ask, bot, service, host, notes } = setup(); vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); const vera = await bot(null, { name: 'Vera' }, {});
+    await ask({ action: 'bot-run-now', botId: vera.id, routineId: vera.routines[0].id }); service.chatEvent(vera.chatSessionId, 'assistant', false, 'Done.\nLesson: wait for the checks'); service.chatEvent(vera.chatSessionId, 'done', false); await vi.advanceTimersByTimeAsync(0);
+    let held: string | null = 'A backup or restore is running.'; host.held = () => held; const gone = await ask({ action: 'bot-remove', id: vera.id });
+    await vi.advanceTimersByTimeAsync(REMOVE_UNDO_MS + HELD_PURGE_MS); expect(service.trash.list()).toHaveLength(1); expect(notes).toHaveLength(1);
+    // Still held, it can still be brought back; once Trace lets go, it goes, its lesson retired.
+    held = null; await vi.advanceTimersByTimeAsync(HELD_PURGE_MS); expect(service.trash.list()).toEqual([]); expect(notes.at(-1)).toMatchObject({ title: expect.stringMatching(/^Retired lesson: /), supersedes: notes[0].id });
+    expect(await refused(ask({ action: 'bot-undo', id: gone.removal!.id }))).toMatchObject({ code: 'UNDO_GONE' });
   });
   it('asks who leads next when the lead goes, and Undo gives the lead back', async () => {
     const { ask, app, academy, service } = setup(); await ask({ action: 'bot-team-add', directory: app, start: 'lead' }); const scout = service.data().bots[0];

@@ -123,6 +123,8 @@ export interface TaskHost {
   changed(): void;
 }
 export const HOLD_LIMIT_MS = 30 * 60_000;
+/** How soon a removal is made for good again when Trace held every run as its Undo passed (a backup, an update). */
+export const HELD_PURGE_MS = 5_000;
 /** How often the runner's sealed table is prepared again (the CLI found again, the memory titles read again). */
 export const SEAL_EVERY_MS = 10 * 60_000;
 const folderText = z.string().min(1).max(4096); const roleEngine = z.enum(['claude', 'codex', 'gemini']);
@@ -823,7 +825,9 @@ export class BotService {
   }
   /** A removal's answer: the bots without it, and how long Undo holds; its clock starts. */
   private removed(removal: Removal, bots: number): BotData & Partial<BotSaved> {
-    const timer = setTimeout(() => this.purgeRemoved(removal.id), REMOVE_UNDO_MS); timer.unref?.(); this.purges.set(removal.id, timer);
+    // While Trace holds every run (a backup or restore, an update installing), nothing is written: retiring its lessons waits, and it is tried again shortly (or when Trace next starts).
+    const clock = (wait: number) => { const timer = setTimeout(() => { if (this.host.held()) clock(HELD_PURGE_MS); else this.purgeRemoved(removal.id); }, wait); timer.unref?.(); this.purges.set(removal.id, timer); };
+    clock(REMOVE_UNDO_MS);
     return { ...this.data(), removal: { id: removal.id, until: new Date(Date.parse(removal.at) + REMOVE_UNDO_MS).toISOString(), bots } };
   }
   /**
