@@ -144,7 +144,7 @@ function TeamMain({ team, data, learned, busy, local, actions, how }: BotTeamsVi
     <div className="bot-main-scroll"><div className="bot-col">
       {team.paused && !data.pausedAll && <p className="ui-banner warning" role="status">The {team.name} team is paused. What its bots were doing was stopped, and they do nothing, their chats included, until you resume the team.</p>}
       <div className="bot-intro-top"><TeamMark size="large" /><div><h3>{count ? team.name : `No bots in ${team.name} yet`}</h3>
-        {/* A team with no bots yet (Add a team, Nobody yet): what to do first. The lead is a name only for now, so the words promise nothing of it. */}
+        {/* No bots: what to do first. (A project's team says this in its Team room now.) */}
         {!count ? <><p>Its bots will work in {team.directory}. Start with the bot whose job you need first, or with a team lead.</p><p><button type="button" className="button primary" onClick={() => actions.addBot(team)}><Plus aria-hidden="true" />Add a bot</button></p></>
           : <p>{team.directory !== null ? `${count === 1 ? 'This bot works' : `These ${count} bots work`} in ${team.directory}.` : `${count === 1 ? 'This bot works in a folder of its own, with its own memory' : 'These bots each work in a folder of their own, with their own memory'}.`} Choose a bot to see its job, routines, memory and work.</p>}</div></div>
       <dl className="bot-facts">

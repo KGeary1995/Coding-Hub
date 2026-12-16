@@ -848,7 +848,7 @@ export class BotService {
   /**
    * Who leads a team (null: nobody): the record points at one of its bots, whose title says Team lead. The bot that led
    * before has its own title back (the one it had, kept in its entry, else its role's name), unless the person wrote
-   * another since. The lead has no behaviour of its own yet.
+   * another since. The lead takes its team's Team room messages that name no bot (section 23).
    */
   private setLead(team: { directory: string; bots: Bot[] }, botId: string | null) {
     const title = botRole(LEAD_ROLE).name; const next = botId ? team.bots.find((bot) => bot.id === botId) : null;

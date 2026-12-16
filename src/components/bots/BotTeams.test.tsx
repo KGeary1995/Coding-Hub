@@ -169,7 +169,7 @@ describe('the details beside a bot', () => {
     expect(about).toContain('<dt>Name</dt><dd>Scout<small>Team lead</small></dd><dt>Agent</dt><dd>Claude Code</dd><dt>Model</dt><dd>The agent’s default</dd><dt>Works in</dt><dd>C:\\Work\\App</dd><dt>Permissions</dt><dd>Its chat: Ask<small>Its routines: Ask</small></dd><dt>Limits</dt><dd>24 runs a day, 30 minutes each<small>');
     expect(about).toContain('<h4>Skills</h4></div><ul class="bot-list"><li class="bot-item"><span class="bot-item-head"><strong>Read check results</strong></span><span class="bot-item-sub">Find the first step that failed</span></li></ul>');
     // Its place in the team and Remove (section 21): Remove asks only once pressed, so no field is drawn before.
-    expect(about).toContain('<h4>In the team</h4>'); expect(about).toContain('<dt>Role</dt><dd>Teammate<small>The App team has no lead yet. For now a lead is shown by name only.</small></dd>'); expect(about).toContain('>Make it the team lead</button>');
+    expect(about).toContain('<h4>In the team</h4>'); expect(about).toContain('<dt>Role</dt><dd>Teammate<small>The App team has no lead yet. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about).toContain('>Make it the team lead</button>');
     expect(about).toContain('<button type="button" id="bot-remove" class="quiet-button small">Remove Scout from the team</button>');
     for (const later of ['Write a skill', '<input', '<select', 'Copy to a team']) expect(about, later).not.toContain(later);
     // Being rewritten: a labelled field, Cancel and Save, and no Edit.
@@ -341,11 +341,11 @@ describe('teams with a record: a pause, a lead, and no bots yet (section 21)', (
     // A project's team has Team actions: a menu button that names itself, closed until pressed.
     expect(part(draw(), '<nav class="bot-roster"', '</nav>')).toMatch(/<button class="tr-menu-button icon-button\s*" aria-label="Team actions" title="Team actions" aria-haspopup="menu" aria-expanded="false">/);
   });
-  it('shows who leads under About, with the way to change it, and says a lead is a name only for now', () => {
+  it('shows who leads under About, with the way to change it, and says what a lead does', () => {
     const lead = { ...scout, role: 'lead', lead: true } as BotView; const reviewer = { ...vera, role: 'reviewer' } as BotView; const list = botTeams([lead, reviewer], [record('C:\\Work\\App', { lead: 'a' })]);
     const about = (bot: BotView) => renderToStaticMarkup(<BotDesk bot={bot} team={list[0]} data={{ bots: [lead, reviewer], pausedAll: false }} learned={{ on: true, items: [] }} runs={[]} tab="about" busy={false} started={null} local="UTC" agentName={() => 'Claude Code'} actions={actions} />);
-    expect(about(lead)).toContain('<dt>Role</dt><dd>Team lead<small>Scout leads the App team. For now a lead is shown by name only.</small></dd>'); expect(about(lead)).toContain('>Stop leading the team</button>');
-    expect(about(reviewer)).toContain('<dt>Role</dt><dd>Reviewer<small>Scout leads the App team. For now a lead is shown by name only.</small></dd>'); expect(about(reviewer)).toContain('>Lead the team instead of Scout</button>');
+    expect(about(lead)).toContain('<dt>Role</dt><dd>Team lead<small>Scout leads the App team. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about(lead)).toContain('>Stop leading the team</button>');
+    expect(about(reviewer)).toContain('<dt>Role</dt><dd>Reviewer<small>Scout leads the App team. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about(reviewer)).toContain('>Lead the team instead of Scout</button>');
   });
   it('keeps Team actions and Add a bot in reach at every width, each with its whole name', () => {
     const css = readFileSync(resolve(__dirname, '../../styles/bots.css'), 'utf8');
