@@ -39,7 +39,8 @@ async function botChatSmoke() {
   const box = () => page.locator('.bot-talk').getByRole('textbox', { name: 'Message to Scout', exact: true });
   const say = async (text) => { await until(() => box().isEnabled(), 'the message box takes a message'); await box().fill(text); await box().press('Enter'); };
   const chatState = async (botId) => (await ok({ action: 'bot-chat-list' })).find((chat) => chat.botId === botId) ?? null;
-  const openBot = async (bot) => { await openView(page, 'Bots'); await page.locator(`.bot-roster [data-member="${bot.id}"]`).click(); await page.locator('.bot-talk').waitFor(); };
+  const openBot = async (bot) => { await openView(page, 'Bots'); await page.locator(`.bot-roster [data-member="${bot.id}"]`).click(); await page.locator('.bot-talk').waitFor();
+    assert.equal(await page.locator('.bot-roster [aria-current="true"]').getAttribute('data-member'), bot.id, 'the roster marks the bot shown'); };
   // capturePage, not page.screenshot (which times out here: design-smoke.cjs).
   const shoot = async (name) => { if (!process.env.CODING_HUB_BOT_CHAT_SCREENSHOTS) return; const capture = () => app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'));
     await capture(); await sleep(400); await writeFile(path.join(process.env.CODING_HUB_BOT_CHAT_SCREENSHOTS, `bot-chat-${name}.png`), Buffer.from(await capture(), 'base64')); };
@@ -53,6 +54,7 @@ async function botChatSmoke() {
 
     // A message from the page starts its chat (no tile, nothing in the saved workspace) and the reply streams in.
     await shoot('intro');
+    await sleep(600); assert.equal(await page.locator('.bot-roster [aria-current="true"]').getAttribute('data-member'), bot.id, 'the roster still marks the bot shown');
     await say('hello there');
     // Shown at once, as the person's, while its chat starts; the box keeps the keyboard.
     await page.locator('.bot-talk .chat-message.user').getByText('hello there', { exact: true }).waitFor({ timeout: 2000 });

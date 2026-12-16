@@ -529,8 +529,13 @@ describe('Chat channels', () => {
     const session = await manager.start(HOST_OWNER, chatRequest('bot-chat'));
     expect(manager.chatState('bot-chat')).toEqual({ runId: session.runId, turnOpen: false, awaiting: false });
     // The window (owner 1) writes to it as to its own chat; its events say the host's owner.
+    // At rest it would not be cut off by a quit; with channels started again after one, a chat never holds an update back.
+    expect(manager.interrupted()).toEqual([]); expect(manager.blocksUpdate(false, true)).toBe(false);
     manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'please write a file', images: [] });
     expect(manager.chatState('bot-chat')?.turnOpen).toBe(true);
+    // Mid-reply: a quit now would cut it off, so the next start asks it to go on (BotChats.quitting); with starting again
+    // turned off nothing would, so it holds the update back instead of being cut off silently.
+    expect(manager.interrupted()).toEqual(['bot-chat']); expect(manager.blocksUpdate(false, true)).toBe(false); expect(manager.blocksUpdate(false, false)).toBe(true);
     await until(() => chats.some((chat) => chat.envelope.event.type === 'permission'));
     expect(chats.every((chat) => chat.owner === HOST_OWNER)).toBe(true); expect(manager.chatState('bot-chat')?.awaiting).toBe(true);
     const permission = chats.find((chat) => chat.envelope.event.type === 'permission')!.envelope.event as { requestId: string };

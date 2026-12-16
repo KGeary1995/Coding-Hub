@@ -18,7 +18,7 @@ function setup(count = 1) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-chats-')); roots.push(root);
   const clock = { now: 1_000_000 }; const bots = Array.from({ length: count }, (_, index) => makeBot(['Scout', 'Vera', 'Tess', 'Quill', 'Rhea', 'Bram'][index] ?? `Bot ${index}`));
   const runs = new Map<string, { runId: string; turnOpen: boolean; awaiting: boolean }>();
-  const started: { sessionId: string; config: ChannelConfig }[] = []; const stopped: string[] = []; const sent: { sessionId: string; text: string; shown?: true }[] = []; const caps: string[] = []; const uncaps: string[] = []; const lists: BotChatView[][] = [];
+  const started: { sessionId: string; config: ChannelConfig }[] = []; const stopped: string[] = []; const sent: { sessionId: string; text: string; shown?: true }[] = []; const caps: string[] = []; const uncaps: string[] = []; const capped: { level: string; marker: string; strict: boolean }[] = []; const pictures: number[] = []; const lists: BotChatView[][] = [];
   const state = { conversations: new Set<string>(), workspace: new Set<string>(), paused: new Map<string, string>(), kept: [] as string[], continueOn: true, failSend: false, tiles: [] as { sessionId: string; engine: string; conversation: string; profile: string | null }[] };
   let chats!: BotChats;
   const host: BotChatsHost = {
@@ -26,17 +26,17 @@ function setup(count = 1) {
     hasConversation: (_engine, id) => state.conversations.has(id),
     start: async (sessionId, _cwd, config) => { started.push({ sessionId, config }); const runId = randomUUID(); runs.set(sessionId, { runId, turnOpen: false, awaiting: false }); chats.sessionEvent({ type: 'started', sessionId, runId, engine: 'claude', pid: 4242, cwd: root }); return { runId }; },
     stop: async (sessionId, runId) => { stopped.push(sessionId); runs.delete(sessionId); chats.sessionEvent({ type: 'exit', sessionId, runId, exitCode: 0 }); },
-    send: (reference, text, _images, shown) => { if (state.failSend) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'); sent.push({ sessionId: reference.sessionId, text, ...(shown ? { shown: true } : {}) }); runs.get(reference.sessionId)!.turnOpen = true; },
+    send: (reference, text, _images, shown) => { if (state.failSend) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'); sent.push({ sessionId: reference.sessionId, text, ...(shown ? { shown: true } : {}) }); pictures.push(_images.length); runs.get(reference.sessionId)!.turnOpen = true; },
     tiles: () => state.tiles,
     state: (id) => runs.get(id) ?? null,
-    cap: (id) => { caps.push(id); }, uncap: (id) => { uncaps.push(id); },
+    cap: (id, level, marker, strict) => { caps.push(id); capped.push({ level, marker, strict: Boolean(strict) }); }, uncap: (id) => { uncaps.push(id); },
     changed: (list) => { lists.push(list); }, kept: async () => state.kept, continueOn: () => state.continueOn,
   };
   chats = new BotChats(root, host, { now: () => clock.now, idleMs: 5 * 60_000 });
   /** A reply ends (its `done`), as the run's stream says it. */
   const replied = (bot: Bot) => { const run = runs.get(bot.chatSessionId)!; run.turnOpen = false; chats.chatEvent({ sessionId: bot.chatSessionId, runId: run.runId, event: { type: 'done', isError: false, error: null } }); };
   const view = (bot: Bot) => chats.list().find((chat) => chat.botId === bot.id);
-  return { root, clock, bots, runs, started, stopped, sent, caps, uncaps, lists, state, chats, host, replied, view };
+  return { root, clock, bots, runs, started, stopped, sent, caps, uncaps, capped, pictures, lists, state, chats, host, replied, view };
 }
 const request = (bot: Bot, message = '[Routine "Check" · schedule]\n\nCheck.') => ({ botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: '/work/app', permissions: bot.permissions, message });
 const turn = { level: 'ask' as const, marker: '[Routine "Check" · schedule]' };
@@ -112,6 +112,23 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     const sentBefore = sent.length; clock.now += 61_000; expect(await chats.deliver(request(scout), turn)).toBe('sent'); expect(sent).toHaveLength(sentBefore + 1); replied(scout);
     chats.setWriting(scout.chatSessionId, true); chats.setWriting(scout.chatSessionId, false); state.failSend = true;
     await expect(chats.deliver(request(scout), turn)).rejects.toThrow(/stale/); expect(uncaps).toEqual([scout.chatSessionId]);
+  });
+
+  it('delivers a hand-off from another bot and a turn from Discord the same way, with no window: each starts the chat if it must, capped, Discord’s at a strict Ask with its pictures', async () => {
+    const { bots: [scout, vera], chats, sent, capped, pictures, started, lists, replied } = setup(2);
+    // A hand-off (docs/bots.md, section 16): Vera's chat is not running, so the host starts it for the job.
+    const handoff = '[Handoff from "Scout" · chain 0a1b2c3d · step 1/4]\n\nReview the change.';
+    expect(await chats.deliver(request(vera, handoff), { level: 'ask', marker: '[Handoff from "Scout" · chain 0a1b2c3d · step 1/4]' })).toBe('sent');
+    expect(started.map((item) => item.sessionId)).toEqual([vera.chatSessionId]); expect(sent.at(-1)).toEqual({ sessionId: vera.chatSessionId, text: handoff });
+    // A turn from Discord (section 19): the owner's message and picture, at Claude's default mode whatever the chat's level.
+    const picture = { mediaType: 'image/png' as const, data: 'aGk=' };
+    expect(await chats.deliver({ ...request(scout, '[Discord · kevin]\n\nWhat failed?'), images: [picture] }, { level: 'ask', marker: '[Discord · kevin]', strict: true })).toBe('sent');
+    expect(capped).toEqual([{ level: 'ask', marker: '[Handoff from "Scout" · chain 0a1b2c3d · step 1/4]', strict: false }, { level: 'ask', marker: '[Discord · kevin]', strict: true }]); expect(pictures).toEqual([0, 1]);
+    // Neither is the window's own message: both are marked for it to add, and the window is told the chats changed.
+    expect(sent.every((item) => !item.shown)).toBe(true); expect(lists.at(-1)!.map((chat) => chat.status)).toEqual(['running', 'running']);
+    // The next Discord turn waits while the bot still replies to the first (BotService tries again in 30 seconds).
+    expect(await chats.deliver(request(scout, '[Discord · kevin]\n\nAnd now?'), { level: 'ask', marker: '[Discord · kevin]', strict: true })).toBe('held');
+    replied(scout); expect(await chats.deliver(request(scout, '[Discord · kevin]\n\nAnd now?'), { level: 'ask', marker: '[Discord · kevin]', strict: true })).toBe('sent');
   });
 
   it('refuses a paused bot’s chat, a Gemini CLI bot and a bot whose chat is a channel in the workspace, saying why', async () => {
