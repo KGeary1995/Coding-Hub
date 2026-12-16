@@ -1201,6 +1201,11 @@ async function showBotChat(botId: string, name: string) {
   let module: ChatModule; let entry: RemoteBotChat | undefined;
   try { module = chatModule ?? await loadChat(); entry = await read(); } catch (error) { app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, (error as Error).message)); return; }
   if (!entry) { app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, `${name} has no chat on the computer now.`)); return; }
+  // Still a channel in the computer's workspace (docs/bots.md, section 22.6): opened as that channel, which the phone lists while it runs.
+  if (entry.workspace) {
+    if (channels.some((channel) => channel.sessionId === entry!.sessionId)) { showChannel(entry.sessionId); return; }
+    app.replaceChildren(header(() => showTab('more', 'bots', botId), h('h1', { className: 'title' }, `${name}’s chat`)), h('p', { className: 'dim', aria: { role: 'status' } }, `${name}’s chat is a channel on the computer, and it is not running. It opens here once it runs there.`)); return;
+  }
   const sessionId = entry.sessionId; current = sessionId; let drawn = '';
   const container = h('main', { className: 'chat-host' }); const bar = header(() => showTab('more', 'bots', botId), h('h1', { className: 'title' }, h('span', { className: 'title-line' }, h('span', { className: 'title-name' }, `${name}’s chat`))));
   bar.querySelector('button.icon')?.setAttribute('aria-label', 'Back to Bots');

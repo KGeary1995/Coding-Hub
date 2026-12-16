@@ -657,8 +657,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   runOwners.set(run.runId, owner);
   try { storage?.beginRun(run, config); }
   catch { reportStorageError('This run could not be recorded in local history. The CLI session is still available.'); }
-  // A side chat writes no session summary: the conversation it was copied from has its own.
-  if (isSideConfig(config)) autoMemory?.seated([run.runId]);
+  // A side chat writes no session summary: the conversation it was copied from has its own. Nor does a bot's chat the host
+  // runs (docs/bots.md, section 22.9): it stops whenever it is idle, so each few messages would leave a summary note, which
+  // can never be deleted and syncs; its conversation goes on, and what it learned is its lessons'.
+  if (isSideConfig(config) || owner === HOST_OWNER) autoMemory?.seated([run.runId]);
   // A custom agent has no usage files Trace reads (docs/custom-agents.md): its run is recorded, with the tokens and cost
   // an ACP chat reports (onAgentUsage), so Sessions lists it, saying when it reported none.
   if (config.engine === 'custom') { try { hub?.telemetry?.startCustom(run, config.model || 'Agent default', customAgents?.look(config.agentId)?.name ?? config.agentId, config.agentId); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }

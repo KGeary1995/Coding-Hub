@@ -36,7 +36,7 @@ or a CLI's configuration is written. At most 50 bots (20 until bot teams, stage 
 | `id` | UUID | |
 | `name`, `title` | "Ops", "Release manager" | GrokBot's `name` and `title` |
 | `avatar` | `{ kind: 'initial', color }` or `{ kind: 'image', data }` | The initial is the name's first letter. `color` is one of `BOT_COLORS` (`shared/bots.ts`), saved as an identifier and drawn by its token `--tr-avatar-<index>` under a dark initial (4.5:1 or more); a colour not in the list is drawn as the first. An image is a PNG, JPEG or WebP data URL of at most 96 KB, checked by its header bytes, drawn only as an `<img>` (the window's CSP allows `data:` images) |
-| `engine` | `{ engine: 'claude' \| 'codex' \| 'gemini', model }` or `{ engine: 'custom', agent, model }` | Claude Code chat, Codex chat, or a custom agent's ACP chat; Hermes is the custom agent `hermes` ([hermes.md](hermes.md)), its model one of the `provider:model` IDs it lists. The model is chosen by name (section 6.1) and saved as an ID a channel takes (`modelValue`, `shared/schemas.ts`: letters, digits and `. _ : / [ ] -`, at most 160 characters; the host refuses another on save, while a bot saved before still reads). Gemini CLI has no chat channel in Trace: a Gemini bot has no chat and runs only `task` routines (4.1), for the scheduled jobs that ran Gemini (section 10) |
+| `engine` | `{ engine: 'claude' \| 'codex' \| 'gemini', model }` or `{ engine: 'custom', agent, model }` | Claude Code chat, Codex chat, or a custom agent's ACP chat; Hermes is the custom agent `hermes` ([hermes.md](hermes.md)), its model one of the `provider:model` IDs it lists. The model is chosen by name (section 6.1) and saved as an ID a channel takes (`modelValue`, `shared/schemas.ts`: letters, digits and `. _ : / [ ] -`, at most 160 characters; the host refuses another on save, while a bot saved before still reads). Trace runs no chat for a Gemini CLI bot (the owner's decision; Trace does have Gemini chats elsewhere, as a Round Table's seats and a Gemini chat channel): a Gemini CLI bot runs only `task` routines (4.1), for the scheduled jobs that ran Gemini (section 10) |
 | `folder` | `{ kind: 'project', directory }` or `{ kind: 'own' }` | The bot's own folder is `<storage>/bots/<id>/home`, made on first use |
 | `instructions` | its role and lasting rules, up to 20,000 characters | given through the engine's system-prompt mechanism (section 3) |
 | `facts` | facts about the person, up to 50 lines | GrokBot's `user_facts`; part of the system prompt |
@@ -2302,7 +2302,14 @@ For a bot's chat the host runs, the conservative choices:
   a workspace channel, and a bot's chat has no tile to offer Undo from.
 - **Event hooks run** as for any chat: `needs-you`, `turn-ended` and `failed`, with `TRACE_CHANNEL=0` (as a hook's Test)
   and `TRACE_CHANNEL_NAME` the bot's name. Plugins' `channel.*` events are about channels and are not sent for it.
-- Usage, session history, the saved log and automatic memory summaries are as for any chat run.
+- **No automatic session summary** (automatic shared memory writes one note when a channel's run ends): a bot's chat
+  stops whenever it has been idle for 5 minutes, so it would leave a note after every few messages, and notes are never
+  deleted and sync between computers. Its conversation goes on instead, and what a routine learned is its lessons'
+  (section 12). A bot whose chat is still a channel keeps its summaries. Shared memory itself (its notes as context, the
+  memory tools) is as for any chat.
+- **No automatic "save a handoff" request near the context limit** (`askForHandoff`), which works by a workspace channel.
+- Usage, session history and the saved log are as for any chat run; each start after an idle stop is a run of its own
+  in Session history, on the same conversation.
 
 ### 22.10 Where this departs from the mock-up or the brief, and why
 

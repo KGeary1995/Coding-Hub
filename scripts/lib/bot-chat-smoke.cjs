@@ -36,8 +36,8 @@ async function botChatSmoke() {
   const until = async (check, what, timeout = 30000) => { const end = Date.now() + timeout; let last; while (Date.now() < end) { last = await check(); if (last) return last; await sleep(150); } throw new Error(`Timed out: ${what}`); };
   const ok = async (request) => { const result = await page.evaluate((value) => window.codingHub.workbench(value), request); assert.ok(result.ok, `${request.action}: ${result.ok ? '' : result.error.message}`); return result.value; };
   const thread = () => page.locator('.bot-talk .chat-thread').textContent();
-  const box = () => page.locator('.bot-talk').getByRole('textbox', { name: 'Message to Scout', exact: true });
-  const say = async (text) => { await until(() => box().isEnabled(), 'the message box takes a message'); await box().fill(text); await box().press('Enter'); };
+  const box = (name = 'Scout') => page.locator('.bot-talk').getByRole('textbox', { name: `Message to ${name}`, exact: true });
+  const say = async (text, name) => { await until(() => box(name).isEnabled(), 'the message box takes a message'); await box(name).fill(text); await box(name).press('Enter'); };
   const chatState = async (botId) => (await ok({ action: 'bot-chat-list' })).find((chat) => chat.botId === botId) ?? null;
   const openBot = async (bot) => { await openView(page, 'Bots'); await page.locator(`.bot-roster [data-member="${bot.id}"]`).click(); await page.locator('.bot-talk').waitFor();
     assert.equal(await page.locator('.bot-roster [aria-current="true"]').getAttribute('data-member'), bot.id, 'the roster marks the bot shown'); };
@@ -113,8 +113,15 @@ async function botChatSmoke() {
       return { pageMoved: top.top < 0 || [...document.querySelectorAll('.bots-panel, main, body, html')].some((node) => node.scrollTop > 0), inView: found.bottom > thread.top && found.top < thread.bottom }; }), { pageMoved: false, inView: true });
     await shoot('conversation');
 
-    // Idle: it stops by itself; the box still takes a message (which would start it again).
-    await until(async () => (await chatState(bot.id)).status === 'stopped', 'the idle stop', 60000);
+    // A Codex bot beside it: a chat of its own (Codex's app server), in a thread of its own, while Scout's is still there.
+    const vera = (await ok({ action: 'bot-save', bot: chatBot('Vera', 'codex') })).bots.find((item) => item.name === 'Vera');
+    await openBot(vera); assert.ok(!(await thread()).includes('hello there'), 'another bot’s conversation is shown');
+    await say('hello codex', 'Vera'); await until(async () => (await thread()).includes('Reply 1 to: hello codex'), 'the Codex bot’s reply');
+    assert.equal(await page.locator('.session-tile').count(), 0);
+    await openBot(bot); await until(async () => (await thread()).includes('Reply 1 to: hello there'), 'Scout’s conversation again');
+
+    // Idle: each stops by itself; the box still takes a message (which would start it again).
+    await until(async () => (await ok({ action: 'bot-chat-list' })).every((chat) => chat.status === 'stopped'), 'the idle stop', 60000);
     assert.equal(await box().isEnabled(), true);
 
     // Trace restarts: the saved conversation shows while the chat is stopped, and a message resumes that conversation.
@@ -124,9 +131,13 @@ async function botChatSmoke() {
     await say('welcome back');
     await until(async () => (await thread()).includes('to: welcome back'), 'the reply after resuming');
     const starts = (await botChatLog(log)).filter((entry) => entry.type === 'start' && entry.mode === 'chat'); assert.equal(starts.at(-1).resumed, true); assert.equal(starts.at(-1).session, first.session);
+    // The Codex bot's too: its saved conversation while stopped, and its thread resumed by a message.
+    await openBot(vera); await until(async () => (await thread()).includes('Reply 1 to: hello codex'), 'the Codex bot’s saved conversation after a restart');
+    await say('and again', 'Vera'); await until(async () => (await thread()).includes('to: and again'), 'the Codex bot’s reply after resuming');
+    const threads = (await botChatLog(log)).filter((entry) => entry.type === 'thread'); assert.equal(threads.at(-1).method, 'thread/resume'); assert.equal(threads.at(-1).thread, threads[0].thread);
     assert.deepEqual(errors, []);
     await quit();
-    console.log('PASS: a bot’s chat on the Bots page with no tile (started by a message shown at once, streamed reply, Stop as stopped by you, an approval in Needs you that comes back in a reloaded window and is answered in the conversation, a routine delivered by the host and counted unread, Work showing its message, the idle stop, and after a restart its saved conversation and a resumed reply).');
+    console.log('PASS: a bot’s chat on the Bots page with no tile (started by a message shown at once, streamed reply, Stop as stopped by you, an approval in Needs you that comes back in a reloaded window and is answered in the conversation, a routine delivered by the host and counted unread, Work showing its message, a Codex bot’s chat beside it, the idle stop, and after a restart each saved conversation and a resumed reply).');
   } catch (error) {
     try { if (page) console.error('Bot chat page at failure:\n' + await page.evaluate(() => [...document.querySelectorAll('.bot-talk, [role="alert"]')].map((node) => node.textContent.trim().slice(-2000)).join('\n'))); } catch { /* Gone. */ }
     try { console.error('Stand-in log:', JSON.stringify(await botChatLog(log)).slice(-3000)); } catch { /* None. */ }
