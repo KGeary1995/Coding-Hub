@@ -28,7 +28,7 @@ function setup(count = 1, options: { stopWaitMs?: number } = {}) {
   const release = (kind: 'start' | 'stop') => { gates[kind].shift()?.(); };
   const notices: { sessionId: string; text: string }[] = []; const interrupted: string[] = []; const levels: { sessionId: string; level: string }[] = [];
   const started: { sessionId: string; config: ChannelConfig }[] = []; const stopped: string[] = []; const sent: { sessionId: string; text: string; shown?: true }[] = []; const caps: string[] = []; const uncaps: string[] = []; const capped: { level: string; marker: string; strict: boolean }[] = []; const pictures: number[] = []; const lists: BotChatView[][] = [];
-  const state = { conversations: new Set<string>(), workspace: new Set<string>(), paused: new Map<string, string>(), kept: [] as string[], continueOn: true, failSend: false, tiles: [] as { sessionId: string; engine: string; conversation: string; profile: string | null }[], folder: root, failStart: null as HubError | null };
+  const state = { conversations: new Set<string>(), workspace: new Set<string>(), paused: new Map<string, string>(), kept: [] as string[], continueOn: true, failSend: false, tiles: [] as { sessionId: string; engine: string; conversation: string; profile: string | null }[], folder: '/work/app', failStart: null as HubError | null };
   let chats!: BotChats; let target!: BotChats;
   /** The BotChats the stand-in's runs tell their events to (another one built on the same host, as after a restart). */
   const use = (instance: BotChats) => { target = instance; };
@@ -77,7 +77,7 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     await chats.say(scout.id, 'hello'); const runId = view(scout)!.runId!;
     const conversation = '11111111-2222-4333-8444-555555555555';
     chats.chatEvent({ sessionId: scout.chatSessionId, runId, event: { type: 'ready', conversationId: conversation, model: 'fixture' } });
-    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats[scout.id]).toEqual({ conversation, engine: 'claude', cwd: root });
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats[scout.id]).toEqual({ conversation, engine: 'claude', cwd: '/work/app' });
     expect(view(scout)?.saved).toBe(true); expect(chats.transcript(scout.chatSessionId)).toEqual({ engine: 'claude', conversation, profile: null });
     await chats.close(scout.chatSessionId); expect(view(scout)?.status).toBe('stopped');
     // The CLI no longer has it: a new conversation. It has it: resumed.
@@ -163,7 +163,7 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     const { bots: [scout, vera, tess], chats, root, state, host, runs } = setup(3);
     await chats.say(scout.id, 'long job'); await chats.say(tess.id, 'other');
     chats.quitting([scout.chatSessionId, 'not-a-bot-chat']);
-    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).quit).toEqual({ interrupted: [scout.chatSessionId] });
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).quit).toEqual({ interrupted: [scout.chatSessionId], turns: [{ sessionId: scout.chatSessionId, by: 'person' }] });
     const started: string[] = []; const sent: string[] = [];
     const next = new BotChats(root, { ...host, start: async (sessionId, cwd, config) => { started.push(sessionId); return host.start(sessionId, cwd, config); }, send: (reference, text) => { sent.push(text); host.send(reference, text, []); } });
     // Trace quit: its runs ended with it. The next one's runs tell it their events.
@@ -259,7 +259,7 @@ describe('BotChats: starts and stops that take time, and what the review found (
     const { bots: [scout], chats, state, started, root, view } = setup();
     const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation);
     await chats.say(scout.id, 'hello'); chats.chatEvent({ sessionId: scout.chatSessionId, runId: view(scout)!.runId!, event: { type: 'ready', conversationId: conversation, model: 'fixture' } });
-    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats[scout.id]).toEqual({ conversation, engine: 'claude', cwd: root });
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats[scout.id]).toEqual({ conversation, engine: 'claude', cwd: '/work/app' });
     await chats.close(scout.chatSessionId); await chats.say(scout.id, 'again'); expect(started[1].config).toMatchObject({ resumeId: conversation }); await chats.close(scout.chatSessionId);
     // The bot's folder was changed in All settings: Claude Code would not find the conversation from there, so a new one.
     state.folder = path.join(root, 'elsewhere'); await chats.say(scout.id, 'from another folder'); expect(started[2].config).not.toHaveProperty('resumeId');
@@ -407,7 +407,135 @@ describe('BotChats: starts and stops that take time, and what the review found (
   it('forgets the chats to ask to go on when the quit is called off', async () => {
     const { bots: [scout], chats, root } = setup();
     await chats.say(scout.id, 'long job'); chats.quitting([scout.chatSessionId]);
-    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).quit).toEqual({ interrupted: [scout.chatSessionId] });
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).quit).toEqual({ interrupted: [scout.chatSessionId], turns: [{ sessionId: scout.chatSessionId, by: 'person' }] });
     chats.quitCalledOff(); expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).quit).toBeUndefined();
+  });
+});
+
+describe('BotChats: a quit that cuts off a turn that was not the person’s (audit 1.79.0, finding 4)', () => {
+  const discord = { level: 'ask' as const, marker: '[Discord · kevin]', strict: true, discord: true as const };
+  const quitNote = (root: string) => JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).quit;
+  /** Four chats cut off mid-reply: Scout in the person's turn, Vera in a routine's, Tess in Discord's, Quill in a routine's the person also wrote into. */
+  const cutOff = async () => {
+    const env = setup(4); const [scout, vera, tess, quill] = env.bots;
+    await env.chats.say(scout.id, 'long job'); expect(await env.chats.deliver(request(vera), turn)).toBe('sent');
+    expect(await env.chats.deliver(request(tess, '[Discord · kevin]\n\nFix it.'), discord)).toBe('sent');
+    expect(await env.chats.deliver(request(quill), turn)).toBe('sent'); await env.chats.say(quill.id, 'and this too');
+    env.chats.quitting(env.bots.map((bot) => bot.chatSessionId)); env.runs.clear();
+    return env;
+  };
+
+  it('notes whose turn each was, and with no runner asks only the person’s to go on; Discord’s goes on at its own cap, a routine’s is left to its run', async () => {
+    const { bots: [scout, vera, tess, quill], root, host, use, sent, capped, started } = await cutOff();
+    // `interrupted` keeps the person's alone (all an earlier Trace reads); `turns` says whose each was.
+    expect(quitNote(root)).toEqual({ interrupted: [scout.chatSessionId], turns: [{ sessionId: scout.chatSessionId, by: 'person' }, { sessionId: vera.chatSessionId, by: 'run' }, { sessionId: tess.chatSessionId, by: 'discord', level: 'ask', marker: '[Discord · kevin]' }, { sessionId: quill.chatSessionId, by: 'run' }] });
+    const next = new BotChats(root, host); use(next); const before = { sent: sent.length, capped: capped.length, started: started.length };
+    expect(await next.takeUp()).toEqual({ kept: 0, resumed: 2 });
+    // The person's turn goes on as theirs, uncapped; Discord's at its own level, strict, its first line the cap's marker. Neither routine's chat is started.
+    expect(sent.slice(before.sent)).toEqual([{ sessionId: scout.chatSessionId, text: CONTINUE_REQUEST }, { sessionId: tess.chatSessionId, text: `[Discord · kevin]\n\n${CONTINUE_REQUEST}` }]);
+    expect(capped.slice(before.capped)).toEqual([{ level: 'ask', marker: '[Discord · kevin]', strict: true }]);
+    expect(started.slice(before.started).map((item) => item.sessionId)).toEqual([scout.chatSessionId, tess.chatSessionId]);
+    expect(quitNote(root)).toBeUndefined();
+  });
+
+  it('with start channels again off, notes only the capped turns, and asks nothing to go on; a note an earlier Trace wrote (whose turn not said) asks nothing either', async () => {
+    const { bots: [scout, vera], chats, root, host, use, state, sent } = setup(2);
+    await chats.say(scout.id, 'long job'); expect(await chats.deliver(request(vera), turn)).toBe('sent');
+    state.continueOn = false; chats.quitting([scout.chatSessionId, vera.chatSessionId]);
+    expect(quitNote(root)).toEqual({ interrupted: [], turns: [{ sessionId: vera.chatSessionId, by: 'run' }] });
+    fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: {}, quit: { interrupted: [scout.chatSessionId, vera.chatSessionId] } }));
+    const next = new BotChats(root, host); use(next); state.continueOn = true; const count = sent.length;
+    expect(await next.takeUp()).toEqual({ kept: 0, resumed: 0 }); expect(sent).toHaveLength(count);
+    // A capped turn's note does not hold the chat once it is settled: a routine's message goes as usual.
+    await chats.close(vera.chatSessionId); expect(await next.deliver(request(vera), turn)).toBe('sent');
+  });
+
+  it('with the runner keeping chats: stops a routine’s or Discord’s reply still under way as it is taken up, and says so; a routine’s that ended is told to BotService; the person’s is left alone', async () => {
+    const { bots: [scout, vera, tess, quill], root, host, use, runs, state, interrupted, notices, sent } = await cutOff();
+    // Kept by the runner: Scout's, Vera's and Tess's replies are still under way as Trace takes them up; Quill's ended while Trace was closed.
+    state.kept = [scout, vera, tess, quill].map((bot) => bot.chatSessionId); const open = new Set([scout, vera, tess].map((bot) => bot.chatSessionId)); const ended: string[] = [];
+    const next = new BotChats(root, { ...host, keptEnded: (sessionId) => { ended.push(sessionId); }, start: async (sessionId, cwd, config) => { const started = await host.start(sessionId, cwd, config); runs.get(sessionId)!.turnOpen = open.has(sessionId); return started; } }); use(next);
+    // Until each is settled, a routine's message for it waits: it is never taken for the turn that was cut off.
+    expect(await next.deliver(request(vera), turn)).toBe('held');
+    const count = sent.length; expect(await next.takeUp()).toEqual({ kept: 4, resumed: 0 });
+    expect(interrupted).toEqual([vera.chatSessionId, tess.chatSessionId]); expect(ended).toEqual([quill.chatSessionId]); expect(sent).toHaveLength(count);
+    expect(notices).toEqual([
+      { sessionId: vera.chatSessionId, text: 'Trace closed while Vera worked on a routine, a job from another bot or a team room request here, so Trace stopped that reply. Its run on the Bots page says what happens next.' },
+      { sessionId: tess.chatSessionId, text: 'Trace closed while Tess answered a message from Discord here, so Trace stopped that reply: its limits cannot be kept after a restart. Send the message again from Discord if it still needs doing.' },
+    ]);
+  });
+
+  it('a kept chat not taken up at first, then started by the person’s message: the cut is kept while it starts (routines held), and settled before their message goes in', async () => {
+    const { bots: [, vera], chats, root, host, use, runs, state, hold, release } = setup(2);
+    expect(await chats.deliver(request(vera), turn)).toBe('sent'); chats.quitting([vera.chatSessionId]); runs.clear();
+    state.kept = [vera.chatSessionId]; const order: string[] = []; const ended: string[] = []; let adopting = true;
+    const next = new BotChats(root, { ...host, keptEnded: (sessionId) => { ended.push(sessionId); },
+      // The runner's chat is taken up with its routine's reply still under way.
+      start: async (sessionId, cwd, config) => { const started = await host.start(sessionId, cwd, config); if (adopting) runs.get(sessionId)!.turnOpen = true; adopting = false; return started; },
+      interrupt: (sessionId) => { order.push(`interrupt ${sessionId}`); runs.get(sessionId)!.turnOpen = false; }, send: (reference, text, images, shown) => { order.push(`send ${text}`); host.send(reference, text, images, shown); } });
+    use(next);
+    // Not taken up as Trace starts (a backup runs): it stays in the runner, its cut pending.
+    state.failStart = new HubError('BACKUP_BUSY', 'A backup or restore is running.'); expect(await next.takeUp()).toEqual({ kept: 0, resumed: 0 }); state.failStart = null;
+    // The person writes to it while its start is under way; a tick meanwhile keeps the cut, so a routine is still held.
+    hold.start = true; const said = next.say(vera.id, 'what happened?'); await flush(); next.tick(); await flush();
+    expect(await next.deliver(request(vera), turn)).toBe('held');
+    hold.start = false; release('start'); expect(await said).toEqual({});
+    // Settled first: the routine's reply is stopped, then the person's message goes in, and a later tick stops nothing more.
+    expect(order).toEqual([`interrupt ${vera.chatSessionId}`, 'send what happened?']); next.tick(); await flush(); expect(order).toHaveLength(2); expect(ended).toEqual([]);
+  });
+
+  it('goes on with a cut-off Discord turn at no more than Allow edits and the bot’s own level, whatever the note says', async () => {
+    const { bots: [scout, vera], root, host, use, capped } = setup(2); vera.permissions = 'ask';
+    fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: {}, quit: { interrupted: [], turns: [{ sessionId: scout.chatSessionId, by: 'discord', level: 'full', marker: '[Discord · kevin]' }, { sessionId: vera.chatSessionId, by: 'discord', level: 'edits', marker: '[Discord · kevin]' }] } }));
+    scout.permissions = 'full'; const next = new BotChats(root, host); use(next);
+    expect(await next.takeUp()).toEqual({ kept: 0, resumed: 2 });
+    expect(capped).toEqual([{ level: 'edits', marker: '[Discord · kevin]', strict: true }, { level: 'ask', marker: '[Discord · kevin]', strict: true }]);
+  });
+
+  it('with the runner keeping a chat whose Discord reply ended while Trace was closed: nothing is stopped, told or sent again', async () => {
+    const { bots: [scout], chats, root, host, use, runs, state, interrupted, notices, sent } = setup();
+    expect(await chats.deliver(request(scout, '[Discord · kevin]\n\nFix it.'), discord)).toBe('sent'); chats.quitting([scout.chatSessionId]); runs.clear();
+    state.kept = [scout.chatSessionId]; const ended: string[] = []; const next = new BotChats(root, { ...host, keptEnded: (sessionId) => { ended.push(sessionId); } }); use(next); const count = sent.length;
+    expect(await next.takeUp()).toEqual({ kept: 1, resumed: 0 });
+    expect(interrupted).toEqual([]); expect(notices).toEqual([]); expect(ended).toEqual([]); expect(sent).toHaveLength(count);
+  });
+});
+
+describe('BotChats: work bound to the folder it was for (audit 1.79.0, finding 5)', () => {
+  it('does not send the person’s waiting messages, pictures and all, after their bot moved to another folder, and says so', async () => {
+    const { bots, chats, state, sent, pictures, replied, view } = setup(5); const rhea = bots[4];
+    for (const bot of bots.slice(0, 4)) await chats.say(bot.id, 'busy');
+    const picture = { mediaType: 'image/png' as const, data: 'aGk=' };
+    expect(await chats.say(rhea.id, 'look at this', [picture])).toEqual({ queued: true }); expect(await chats.say(rhea.id, 'and this')).toEqual({ queued: true });
+    // Rhea is moved to another project while both wait; a chat then comes free.
+    state.folder = '/work/academy'; const count = sent.length;
+    replied(bots[1]); await flush(); await flush();
+    expect(sent).toHaveLength(count); expect(pictures.at(-1)).toBe(0);
+    expect(view(rhea)).toMatchObject({ queued: 0, error: 'Not sent: Rhea moved to another folder while 2 of your messages waited, so Trace did not send them there. Send them again if they still apply.' });
+    // Asked afresh, in the folder it has now: sent there.
+    expect(await chats.say(rhea.id, 'hello from the new project')).toEqual({}); expect(sent.at(-1)).toEqual({ sessionId: rhea.chatSessionId, text: 'hello from the new project' });
+  });
+
+  it('drops a waiting message when its bot moves while the chat starts for it, and refuses the person’s own message then', async () => {
+    const { bots, chats, state, sent, replied, hold, release, view } = setup(5); const rhea = bots[4];
+    for (const bot of bots.slice(0, 4)) await chats.say(bot.id, 'busy');
+    expect(await chats.say(rhea.id, 'look at this')).toEqual({ queued: true });
+    // A chat comes free and Rhea's starts in the folder she has; she is moved before it has started.
+    hold.start = true; const count = sent.length; replied(bots[1]); await flush(); await flush();
+    state.folder = '/work/academy'; hold.start = false; release('start'); await flush(); await flush();
+    expect(sent).toHaveLength(count); expect(view(rhea)?.error).toMatch(/^Not sent: Rhea moved to another folder while your message waited/);
+    // The person's own message, while her chat starts again after a move: refused with why, never sent to a run elsewhere.
+    await chats.close(rhea.chatSessionId); state.folder = '/work/app'; hold.start = true; const said = chats.say(rhea.id, 'hi'); await flush();
+    state.folder = '/work/academy'; hold.start = false; release('start');
+    await expect(said).rejects.toThrow('Rhea moved to another folder while its chat started, so your message was not sent. Send it again if it still applies.'); expect(sent).toHaveLength(count);
+  });
+
+  it('refuses a routine’s, a room request’s or Discord’s message asked of the folder its bot has left, also when the bot moves while its chat starts', async () => {
+    const { bots: [scout], chats, state, sent, hold, release, uncaps } = setup();
+    state.folder = '/work/academy';
+    await expect(chats.deliver(request(scout), turn)).rejects.toMatchObject({ code: 'BOT_MOVED', message: 'Scout moved to another folder after this was asked, so Trace did not send it there. Ask again if it still needs doing.' });
+    state.folder = '/work/app'; hold.start = true; const delivering = chats.deliver(request(scout), turn); await flush();
+    state.folder = '/work/academy'; hold.start = false; release('start');
+    await expect(delivering).rejects.toMatchObject({ code: 'BOT_MOVED' }); expect(sent).toEqual([]); expect(uncaps).toEqual([]);
   });
 });

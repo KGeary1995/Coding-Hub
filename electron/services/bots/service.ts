@@ -55,7 +55,7 @@ export interface BotHost {
    * `turn`: that message's turn runs at no more than `level` (the routine level), whatever the chat's own; `marker` is the
    * message's first line (docs/bots.md, section 7).
    */
-  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode (pty-manager strictAsk). */ strict?: boolean }): Promise<'sent' | 'held' | 'full'>;
+  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode (pty-manager strictAsk). */ strict?: boolean; /** A turn from Discord, which is no run of a routine's (a quit's recovery of it is BotChats'). */ discord?: true }): Promise<'sent' | 'held' | 'full'>;
   /** Whether a CLI's conversation is in an account's folder (null: the default login's), so a chat on it can resume it. */
   hasConversation?(engine: 'claude', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
@@ -211,7 +211,8 @@ interface HandoffContext { chain: string; step: number; from: string; fromName: 
  * `untrusted`: it carries outside input, as its routine and details were when it was queued (untrustedRun), or as the
  * sender's run was for a hand-off; `handoff`: a job another bot handed it, whose text is `details`.
  */
-interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number; extra?: string; untrusted?: boolean; handoff?: HandoffContext; room?: RoomContext }
+interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number; extra?: string; untrusted?: boolean; handoff?: HandoffContext; room?: RoomContext;
+  /** The bot's folder when it was queued: it runs there or nowhere (a bot moved to another project since does not take it along). */ folder?: string }
 /**
  * A Team room request a bot works on (docs/bots.md, section 23): its team's room, its work message there, the person's
  * message and words. `routing`: the lead's turn that decides who does it; `from`: the lead handed it on, with its note;
@@ -321,6 +322,8 @@ export class BotService {
   private syncHooks() { let on = false; try { on = this.store.bots().some((bot) => bot.routines.some((routine) => routine.trigger.kind === 'webhook')); } catch { /* Unreadable: as it was. */ return; } this.host.hooks?.want(on); }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
   private reconciled = false;
+  /** Runs an earlier Trace left going in a bot's chat, by that chat (reconcile), and the run queued again for each: settled by keptEnded. */
+  private cutChats = new Map<string, { botId: string; runId: string; again?: string }>();
   /**
    * Once, as this Trace's clock first starts: runs an earlier Trace left waiting or going (it quit, or stopped, before they
    * ended; their routine's checkedAt was already advanced, so the clock would not run them again) are recorded as
@@ -333,6 +336,8 @@ export class BotService {
       const owed: { run: BotRun; routine: Routine; handoff?: HandoffContext }[] = []; const rooms: { run: BotRun; room: RoomContext }[] = [];
       for (const run of this.store.runs(bot.id)) {
         if (run.result !== 'queued' && (run.result !== 'running' || run.where === 'runner')) continue;
+        // One under way in the bot's chat: its chat may have been kept by the runner, which BotChats says as it takes it up (keptEnded).
+        if (run.result === 'running' && run.where === 'chat') this.cutChats.set(bot.chatSessionId, { botId: bot.id, runId: run.id });
         // A Team room request (section 23): one that waited is taken up again, from its room; one under way is not sent twice
         // (the bot may have done it), and the room says to ask again.
         if (run.routineId === roomRoutineId(bot.id)) {
@@ -348,7 +353,10 @@ export class BotService {
         const item = { id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false };
         this.record(item, { result: going ? 'failed' : 'skipped', endedAt: this.now().toISOString(), note: `Interrupted: Trace quit ${going ? 'while it ran' : 'before it ran'}.${again ? ' It runs once more.' : ''}` });
       }
-      for (const { run, routine, handoff } of owed) { const item = this.enqueue(bot, routine, new Date(run.at), `${run.trigger}, again after Trace quit`, run.details ?? null, false, undefined, handoff); if (item && handoff) { try { this.handoffs.moved(run.id, item.id); } catch { /* Not followed again after a second quit. */ } } }
+      for (const { run, routine, handoff } of owed) {
+        const item = this.enqueue(bot, routine, new Date(run.at), `${run.trigger}, again after Trace quit`, run.details ?? null, false, undefined, handoff); if (item && handoff) { try { this.handoffs.moved(run.id, item.id); } catch { /* Not followed again after a second quit. */ } }
+        const cut = this.cutChats.get(bot.chatSessionId); if (item && cut?.runId === run.id) cut.again = item.id;
+      }
       for (const { run, room } of rooms) { const item = this.enqueue(bot, this.routineOf(bot, run.routineId)!, new Date(run.at), `${run.trigger}, again after Trace quit`, room.ask, false, undefined, undefined, room); if (item && room.from) { try { this.handoffs.moved(run.id, item.id); } catch { /* Not followed again after a second quit. */ } } }
     }
     // Started at once when the window is ready; otherwise at the first tick.
@@ -1232,7 +1240,8 @@ export class BotService {
   private enqueue(bot: Bot, routine: Routine, at: Date, fired: string, details: string | null, manual: boolean, extra?: string, handoff?: HandoffContext, room?: RoomContext): Queued | undefined {
     // Owed once: a routine already waiting is not queued twice (a schedule that passed again meanwhile counts once).
     if (!manual && this.queue.some((item) => item.routineId === routine.id && !item.details && !details)) return undefined;
-    const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual, untrusted: room ? Boolean(room.from) : handoff ? handoff.untrusted : untrustedRun(routine, details), ...(extra ? { extra } : {}), ...(handoff ? { handoff } : {}), ...(room ? { room } : {}) }; this.queue.push(item);
+    let folder: string | undefined; try { folder = this.store.folderOf(bot); } catch { /* Its own folder could not be made: its start says so. */ }
+    const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual, untrusted: room ? Boolean(room.from) : handoff ? handoff.untrusted : untrustedRun(routine, details), ...(extra ? { extra } : {}), ...(handoff ? { handoff } : {}), ...(room ? { room } : {}), ...(folder !== undefined ? { folder } : {}) }; this.queue.push(item);
     this.record(item, { result: 'queued', note: 'Waiting for its turn.', ...(details ? { details: details.slice(0, 8000) } : {}) }); this.host.changed(); return item;
   }
   private dropQueued(match: (item: Queued) => boolean, note: string) {
@@ -1303,6 +1312,8 @@ export class BotService {
     if (this.pausedBot(bot)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: 'Skipped: the bot was paused.' }, false); return; }
     // Its jobs from other bots turned off meanwhile: recorded, not left waiting.
     const routine = this.routineOf(bot, item.routineId); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); if (item.handoff) this.finish(item, { result: 'skipped', note: 'Skipped: it no longer takes jobs from other bots.' }); return; }
+    // Moved to another folder since it was queued (another project's team): it is not run there (docs/bots.md, section 4.3).
+    if (this.movedFrom(bot, item)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} moved to another folder after this was queued, so Trace did not run it there. ${item.room ? 'Ask again' : 'Run it again'} if it still needs doing.` }); return; }
     // The bot's runs for this computer's day (docs/bots.md, section 2). Team room requests are the person's, as their own chat
     // messages and Discord turns are: they neither count nor wait for it (the owner's decision); minutesPerRun holds them all.
     const today = this.store.runs(bot.id).filter((run) => run.id !== item.id && run.startedAt && sameDay(run.startedAt, this.now()) && run.routineId !== roomRoutineId(bot.id)).length;
@@ -1330,7 +1341,7 @@ export class BotService {
       // A room request the person sent this bot is theirs, as if typed in the chat: at the bot's own level, and never above it (the cap holds it there whatever the chat was set to).
       // One a lead handed on runs lower (roomLevel): a bot chose it and wrote its note.
       // Refused or timed out after its bot was paused or removed (the chat itself refuses a paused bot's message): the pause already recorded it, and it is no failure to tell.
-      try { answer = await this.host.deliver(this.chatRequest(bot, message), { level: item.room ? this.roomLevel(bot, item.room) : bot.routineLevel, marker: head }); }
+      try { answer = await this.host.deliver(this.chatRequest(bot, message, item.folder), { level: item.room ? this.roomLevel(bot, item.room) : bot.routineLevel, marker: head }); }
       catch (error) { if (!this.queue.includes(item)) return; throw error; }
       finally { this.delivering--; }
       // Dropped while its message was on its way (its bot was paused or removed meanwhile): it is no run of this bot's, and nothing else in the queue is touched.
@@ -1362,8 +1373,13 @@ export class BotService {
     void run.done.then(({ exitCode, output, stderr, timedOut }) => { if (mine()) this.fresh(bot, routine, item, readFresh(engine, output, stderr, exitCode), timedOut); }, () => { if (mine()) this.finish(item, { result: 'failed', note: 'The run could not be read.' }); });
   }
 
-  /** A message for the bot's chat: opened on its settings (folder, level, memory key, account) when it is not running. */
-  private chatRequest(bot: Bot, message: string): BotChatRequest { return { botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.store.folderOf(bot), permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: botMemoryKey(bot.id) } : {}), ...(this.profileOf(bot) ? { profile: this.profileOf(bot)! } : {}), message }; }
+  /** Whether the bot works in another folder now than the one a queued item was queued for. One that cannot be said is left to its start. */
+  private movedFrom(bot: Bot, item: Pick<Queued, 'folder'>): boolean { if (item.folder === undefined) return false; try { return !sameFolder(item.folder, this.store.folderOf(bot)); } catch { return false; } }
+  /**
+   * A message for the bot's chat: opened on its settings (folder, level, memory key, account) when it is not running.
+   * `folder`: the one it was asked in; the chat refuses it once the bot works elsewhere (BotChats.deliver).
+   */
+  private chatRequest(bot: Bot, message: string, folder = this.store.folderOf(bot)): BotChatRequest { return { botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: folder, permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: botMemoryKey(bot.id) } : {}), ...(this.profileOf(bot) ? { profile: this.profileOf(bot)! } : {}), message }; }
 
   // ---- Discord (docs/bots.md, section 19) ----
   /**
@@ -1392,7 +1408,7 @@ export class BotService {
     const now = this.store.bot(botId); if (now.paused) throw new HubError('BOT_PAUSED', `${now.name} is paused; send resume.`); if (this.teams.paused(now)) throw new HubError('TEAM_PAUSED', `${now.name}’s team is paused; resume the team in Trace.`);
     this.delivering++;
     // Every bot chat busy (docs/bots.md, section 22) is held as a busy chat is: tried again in 30 seconds.
-    try { const answer = await this.host.deliver({ ...this.chatRequest(bot, message), ...(images.length ? { images } : {}) }, { level: capped, marker, strict: true }); return answer === 'full' ? 'held' : answer; } finally { this.delivering--; }
+    try { const answer = await this.host.deliver({ ...this.chatRequest(bot, message), ...(images.length ? { images } : {}) }, { level: capped, marker, strict: true, discord: true }); return answer === 'full' ? 'held' : answer; } finally { this.delivering--; }
   }
   /** Whether a routine's run (or a job from another bot) is in this chat now: its approvals go to Discord too. */
   routineIn(sessionId: string): boolean { return [...this.active.values()].some((item) => item.where === 'chat' && item.sessionId === sessionId && !item.room); }
@@ -1579,6 +1595,21 @@ export class BotService {
       const run = this.store.runs(botId).find((entry) => entry.id === active.runId); if (!run) { this.active.delete(botId); continue; }
       this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, ...(active.room ? { room: active.room } : {}) }, { result: 'failed', note: (why ? `The bot’s chat stopped with an error before it replied: ${why}` : 'The bot’s chat was stopped before it replied.').slice(0, 500) }, { reply: null, denied: Boolean(active.denied), untrusted: Boolean(active.untrusted) });
     }
+  }
+  /**
+   * A bot's chat the runner kept through a quit, with a run of this bot's under way in it then (reconcile recorded it
+   * interrupted), and whose reply had ended by the time Trace took it up (BotChats.settleKept): that run is not made a
+   * second time. Its run again waiting in the queue is dropped, and its record says to read the chat. Never throws.
+   */
+  keptEnded(sessionId: string) {
+    const cut = this.cutChats.get(sessionId); if (!cut) return; this.cutChats.delete(sessionId);
+    try {
+      const run = this.store.runs(cut.botId).find((entry) => entry.id === cut.runId); const ended = this.now().toISOString();
+      if (run) this.record({ id: run.id, botId: cut.botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: run.result, endedAt: run.endedAt ?? ended, note: 'Trace quit while it worked on this, but its chat kept running in the background runner and the reply had ended when Trace opened again. Read it in the bot’s chat.' });
+      const again = this.queue.find((item) => item.id === cut.again);
+      if (again) { this.queue.splice(this.queue.indexOf(again), 1); this.record(again, { result: 'skipped', endedAt: ended, note: 'Not run again: the run Trace quit during went on in the bot’s chat, which the background runner kept running. Read the chat, then run it again if it still needs doing.' }); }
+    } catch { /* The records say it was interrupted, as after any quit. */ }
+    this.host.changed();
   }
   /**
    * A chat event of a bot's chat, or of a task routine's run channel: `assistant` (its text) keeps the reply so far; the

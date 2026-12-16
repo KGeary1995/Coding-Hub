@@ -44,8 +44,8 @@ export interface VerificationData { profiles: VerificationProfile[]; results: Ve
 export type WorkbenchRequest = import('./bots').BotRequest | import('./bot-chat').BotChatRequestOf | import('./bot-discord').DiscordRequest | import('./remote').RemoteRequest | import('./remote').LinkedComputerRequest | { action: 'plan-limits'; force?: boolean } | { action: 'usage-today' } | { action: 'usage-days' }
   /** A channel's whole conversation across restarts (ChannelTranscript). */
   | { action: 'channel-transcript'; sessionId: string }
-  /** Undo last turn (UndoStatus, UndoPreview, UndoResult): `redo` previews Redo instead of Undo. */
-  | { action: 'undo-status'; sessionId: string } | { action: 'undo-preview'; sessionId: string; redo?: boolean } | { action: 'undo-turn'; sessionId: string } | { action: 'redo-turn'; sessionId: string } | { action: 'undo-forget'; sessionId: string; directory: string | null }
+  /** Undo last turn (UndoStatus, UndoPreview, UndoResult): `redo` previews Redo instead of Undo; Undo and Redo send back the preview's `token`. */
+  | { action: 'undo-status'; sessionId: string } | { action: 'undo-preview'; sessionId: string; redo?: boolean } | { action: 'undo-turn'; sessionId: string; token: string } | { action: 'redo-turn'; sessionId: string; token: string } | { action: 'undo-forget'; sessionId: string; directory: string | null }
   /** One task's part of a channel's conversation, from the prompt carrying `mark` (its send mark) to the end, however long (ChannelTranscript). */
   | { action: 'channel-task-transcript'; sessionId: string; mark: string }
  | import('./productivity').WorkflowRequest

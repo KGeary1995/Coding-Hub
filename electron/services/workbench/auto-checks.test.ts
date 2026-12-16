@@ -153,6 +153,18 @@ describe('automatic checks after a turn', () => {
     files.state = 'edited twice'; checks.turnEnded('s1', folder); await settle(); expect(ran).toHaveLength(4);
     checks.turnEnded('s1', folder); await settle(); expect(ran).toHaveLength(4);
   });
+  it('files that change during the second pass too are not a pass: held for the person, never sent to the agent', async () => {
+    vi.useFakeTimers(); const { folder, checks, ran, sent, statuses } = setup([]); const deps = (checks as unknown as { deps: { run: (check: AutoCheck) => Promise<unknown> } }).deps;
+    // A check that writes something new every time it runs (v0, then v1, then v2…).
+    const original = deps.run; let version = 0; deps.run = async (check) => { const result = await original(check); files.state = `v${++version}`; return result; };
+    files.state = 'v0'; const result = await checks.settled(folder, 's1');
+    expect(result).toMatchObject({ passed: false, unsettled: true, tested: 'v2' }); expect(result!.summary).toMatch(/^The files kept changing while the checks ran \(npm run typecheck, npm test\), so Trace cannot tell whether they pass\./);
+    expect(ran).toHaveLength(4); expect(statuses.at(-1)).toMatchObject({ state: 'failed', command: null });
+    // Asked again with the files as they are now (v4): checked again, never reused as a pass.
+    expect(await checks.settled(folder, 's1')).toMatchObject({ passed: false, unsettled: true });
+    files.state = 'turn'; checks.turnEnded('s1', folder); await settle();
+    expect(sent).toEqual([]); expect(statuses.at(-1)).toMatchObject({ state: 'failed', command: null, summary: result!.summary });
+  });
   it('a turn’s run and a pull request’s never overlap', async () => {
     vi.useFakeTimers(); const { folder, checks, ran } = setup([true, true, true, true]); let at = 0; let most = 0;
     const deps = (checks as unknown as { deps: { run: (check: AutoCheck) => Promise<unknown> } }).deps; const original = deps.run;

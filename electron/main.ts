@@ -24,7 +24,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import { Diagnostics } from './services/workbench/diagnostics';
 import { NativeSessions } from './services/workbench/native-sessions';
-import { Backups, resolveStorageRoot } from './services/workbench/backups';
+import { Backups, activateRestore, resolveStorageRoot } from './services/workbench/backups';
 import { HUB_READS, workbenchWrite } from './services/workbench/backup-gate';
 import { Verification } from './services/workbench/verification';
 import { Tasks } from './services/workbench/tasks';
@@ -211,6 +211,8 @@ let restartAfterQuit: { hidden: boolean } | null = null;
 let quietStart = false;
 /** What another computer did to Trace before this start ("Restarted from Laptop."), for the window once shown; then null. */
 let controlNotice: string | null = null;
+/** Pairings a restore that became active could not carry over (yet) at this start, for the same notice. */
+let restoreNotice: string | null = null;
 /** A Mac's LaunchAgent for Let my other computers start Trace here (mac-start-agent.ts); null elsewhere and in source runs. */
 let macStart: MacStartAgent | null = null;
 let storageFailure = 'Local storage is unavailable. Check access to ~/.coding-hub.';
@@ -785,18 +787,20 @@ async function forgetUndo(payload: unknown) {
 }
 /** Undo last turn's requests from a tile: its state, what it would change, and Undo or Redo itself (refused while that agent works). */
 async function undoRequest(payload: unknown) {
-  const request = z.object({ action: z.enum(['undo-status', 'undo-preview', 'undo-turn', 'redo-turn']), sessionId: z.string().min(1).max(100), redo: z.boolean().optional() }).strict().parse(payload);
+  const request = z.object({ action: z.enum(['undo-status', 'undo-preview', 'undo-turn', 'redo-turn']), sessionId: z.string().min(1).max(100), redo: z.boolean().optional(), token: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict().parse(payload);
   const channel = workspaceChannels().find((item) => item.id === request.sessionId); const folder = channelFolder(request.sessionId);
   if (!channel || !folder) throw new HubError('UNDO_NO_FOLDER', 'This channel has no project folder yet. Choose one in its settings first.');
   if (request.action === 'undo-status') return turnSnapshots.status(channel, folder);
   if (request.action === 'undo-preview') {
     const preview = await turnSnapshots.preview(channel, folder, request.redo === true); const inside = (other: string) => { const relative = path.relative(preview.root, other); return !relative.startsWith('..') && !path.isAbsolute(relative); };
     // Other agents in the same project: their changes since the last turn go back too, so the question names them.
-    return { files: preview.files, between: preview.between, others: channelList().filter((item) => item.sessionId !== request.sessionId && item.running && item.engine !== 'shell' && item.folder && inside(item.folder)).map((item) => `CH${item.channel}`) };
+    return { files: preview.files, between: preview.between, token: preview.token, others: channelList().filter((item) => item.sessionId !== request.sessionId && item.running && item.engine !== 'shell' && item.folder && inside(item.folder)).map((item) => `CH${item.channel}`) };
   }
+  // Undo or Redo acts only on what its question showed (the preview's token): one without is refused, never planned afresh.
+  if (!request.token) throw new HubError('UNDO_STALE', 'Trace changes files only after showing what Undo or Redo would change. Choose it again to see the question.');
   if (turnSnapshots.busy(request.sessionId)) throw new HubError('UNDO_BUSY', `${channelLabel(request.sessionId).split(' · ')[0]} is still working. Wait until its turn ends, then try again.`);
   if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');
-  return turnSnapshots.restore(channel, folder, request.action === 'redo-turn');
+  return turnSnapshots.restore(channel, folder, request.action === 'redo-turn', request.token);
 }
 /** The memory project (projectMemoryKey) of each of this computer's channels' folders, in tile order, each once. */
 function channelProjects(): { project: string; directory: string }[] {
@@ -1529,6 +1533,11 @@ app.on('second-instance', (_event, argv) => {
 });
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(() => {
+  // Before anything reads them, and only in the instance holding the lock: the old folder may still be in use until then.
+  const activation = activateRestore(storageBase, profileRoot, storageRoot);
+  if (activation.left.length) restoreNotice = activation.retry
+    ? 'The restored data is active, but some of this computer’s pairings and settings were in use and could not be carried over from before the restore yet. Trace tries again when it next starts; until then some phones and linked computers may not connect.'
+    : `The restored data is active, but some of this computer’s pairings and settings could not be carried over from before the restore. Pair those phones and computers again.${activation.left.includes('machine.json') ? ' Sync and your linked computers see this computer as a new one.' : ''}`;
   void offerToRemoveOldApp().catch(() => {});
   // On the ports they had last time, so agents the background runner kept running still reach them.
   const ports = savedPorts();
@@ -1618,7 +1627,8 @@ else app.whenReady().then(() => {
   handle(IPC_CHANNELS.coaching, (_owner, payload) => { if (!coaching) throw new HubError('COACHING_STORAGE', 'Local coaching storage is unavailable.'); if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); return coaching.execute(payload); });
   const diagnostics = new Diagnostics(claudeProfiles);
   verification = new Verification(storageRoot, async (profile) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run verification', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run trusted project commands', message: `${profile.name} — ${profile.directory}`, detail: profile.steps.map((step) => `${step.label}: ${step.tool} ${JSON.stringify(step.args)}`).join('\n') + `\nCommands and package hooks run with your local permissions. Timeout: ${profile.timeoutSeconds}s per step.` })).response === 0 && !updateRestart);
-  const tasks = new Tasks(storageRoot, verification);
+  // A task is sent and delivered only where its channel works (bindingProblem): channelFolder, as Undo reads it.
+  const tasks = new Tasks(storageRoot, verification, channelFolder);
   /** The board changed outside the window (an agent's task tools, a plugin): it reads it again at once, not at its next 30 s look. */
   const tasksChanged = () => { sendToRenderer(IPC_CHANNELS.tasksChanged, null); };
   /** A task's status, however it is set (the window, an agent's task tools, the phone): one newly ready for review gets its pull request (task-pr.ts). */
@@ -1782,6 +1792,8 @@ else app.whenReady().then(() => {
     // A chat that ended with a routine's or a Team room request's turn under way: that run ends now, failed, with why. Not as Trace
     // quits: a run cut off by a quit is the next start's to record, and to run once more (BotService.reconcile).
     lost: (sessionId, why) => { if (quitAttempt) return; try { bots?.chatLost(sessionId, why); } catch { hostHealth?.record('bots-event-failed'); } },
+    // A kept chat whose routine's (or room request's) reply ended while Trace was closed: that run is not made again (BotService.keptEnded).
+    keptEnded: (sessionId) => { try { bots?.keptEnded(sessionId); } catch { hostHealth?.record('bots-event-failed'); } },
     changed: (list) => { sendToRenderer(IPC_CHANNELS.botChats, list); try { remote?.botChatsChanged(); } catch { hostHealth?.record('remote-event-failed'); } },
     kept: async () => await runner()?.kept().catch(() => []) ?? [],
     continueOn: () => preference((saved) => saved.resumeOnStart !== false, true),
@@ -1858,7 +1870,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   const workflowReady = () => { if (manager.hasSessions || projectChecks?.running || verification?.running || workflows?.running || updateRestart || scriptUpdate || backups?.busy) throw new HubError('WORKFLOW_BUSY', 'Stop running channels and verification before changing repositories or applying templates.'); };
   delivery = new Delivery(confirmWorkflow, workflowReady);
   // The person turned this on in Settings (on by default): it stands in for Ship's confirmations, for this flow only.
-  taskPullRequests = new TaskPullRequests({ tasks, delivery, changed: tasksChanged,
+  taskPullRequests = new TaskPullRequests({ tasks, delivery, changed: tasksChanged, channelFolder,
     enabled: () => { try { return hub?.preferences().taskPullRequests !== false; } catch { return false; } },
     checks: (folder, sessionId) => autoChecks.settled(folder, sessionId),
     // A reply is null when Trace cannot read the channel's conversation (transcriptSource), and the pull request says so.
@@ -2396,7 +2408,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.stopSession, async (owner, payload) => { await manager.stop(owner, payload); return null; });
   // Opened at sign-in: the window loads (channels need it) but stays hidden in the tray; with no tray, it shows.
   // What another computer did before this start (Restart, Update, Start), read before the window asks for it.
-  controlNotice = takeControlNote(storageRoot, app.getVersion());
+  controlNotice = [takeControlNote(storageRoot, app.getVersion()), restoreNotice].filter(Boolean).join(' ') || null;
   const hidden = startedHidden(); createWindow(hidden || TEST_HIDDEN);
   if (TEST_HIDDEN) { if (process.platform === 'darwin') { app.dock?.hide(); app.setActivationPolicy?.('accessory'); } } else if (hidden) { try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } const shown = hiddenStartWindow(Boolean(tray), quietStart); if (shown === 'show') window?.show(); else if (shown === 'minimized') window?.minimize(); }
   applyLoginItem();

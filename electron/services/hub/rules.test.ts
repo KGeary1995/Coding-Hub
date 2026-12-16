@@ -393,3 +393,49 @@ describe('starts that apply the rules, and the rest of Trace', () => {
     expect(fs.readFileSync(claude, 'utf8')).toBe('# Private\n');
   });
 });
+describe('Claude Code gets the shared rules once', () => {
+  const read = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  const blocks = (file: string) => read(file)?.match(/coding-hub-rules:start/g)?.length ?? 0;
+  it('a CLAUDE.md that imports AGENTS.md gets no block of its own, and channels start', () => {
+    const { project, rules } = setup(); const claude = path.join(project, 'CLAUDE.md'); fs.writeFileSync(claude, '@AGENTS.md\r\n\r\n# Mine\r\n');
+    const initial = rules.read([project]); const saved = rules.save('Shared instructions', initial.revision, initial.targets, true);
+    expect(saved.targets[0].applied).toBe(true); expect(read(claude)).toBe('@AGENTS.md\r\n\r\n# Mine\r\n'); expect(blocks(path.join(project, 'AGENTS.md'))).toBe(1);
+    expect(() => rules.verifyLaunch(project)).not.toThrow(); expect(rules.launchRules(project, true)).toBeNull();
+    // A mention in a sentence is not an import, and neither is one inside the rules themselves.
+    fs.writeFileSync(claude, 'See @AGENTS.md for more.\n'); expect(() => rules.verifyLaunch(project)).toThrow('Apply');
+    // Nor is one in a code block, which Claude Code does not import from.
+    fs.writeFileSync(claude, '```md\r\n@AGENTS.md\r\n```\r\n'); expect(() => rules.verifyLaunch(project)).toThrow('Apply');
+    const other = setup(); const again = other.rules.read([other.project]); other.rules.save('@AGENTS.md', again.revision, again.targets);
+    expect(blocks(path.join(other.project, 'CLAUDE.md'))).toBe(1);
+  });
+  it('a block already there still starts channels and is left alone, until Save and apply on the Shared rules page takes it out', () => {
+    const { project, rules } = setup(); const claude = path.join(project, 'CLAUDE.md'); fs.writeFileSync(claude, '@AGENTS.md\n');
+    const initial = rules.read([project]); rules.save('Shared instructions', initial.revision, initial.targets);
+    const block = read(path.join(project, 'AGENTS.md'))!; fs.writeFileSync(claude, '@AGENTS.md\n\n' + block);
+    expect(() => rules.verifyLaunch(project)).not.toThrow(); expect(rules.launchRules(project, true)).toBeNull();
+    const state = rules.read([project]); rules.save(state.content, state.revision, state.targets); expect(blocks(claude)).toBe(1);
+    const page = rules.read([project]); rules.save(page.content, page.revision, page.targets, true);
+    expect(read(claude)).toBe('@AGENTS.md\n'); expect(() => rules.verifyLaunch(project)).not.toThrow();
+  });
+  it('a project inside a folder whose CLAUDE.md gives the rules gets none in its CLAUDE.md, and gets them again once that folder loses them', () => {
+    const { project, rules } = setup(); const inner = path.join(project, 'inner'); fs.mkdirSync(inner); fs.writeFileSync(path.join(inner, 'CLAUDE.md'), '# Inner\n');
+    const initial = rules.read([inner, project]); const saved = rules.save('Shared instructions', initial.revision, initial.targets, true);
+    expect(saved.targets.every((t) => t.applied)).toBe(true); expect(blocks(path.join(project, 'CLAUDE.md'))).toBe(1);
+    expect(read(path.join(inner, 'CLAUDE.md'))).toBe('# Inner\n'); expect(blocks(path.join(inner, 'AGENTS.md'))).toBe(1);
+    expect(() => rules.verifyLaunch(inner)).not.toThrow();
+    // A new folder below needs no CLAUDE.md at all: none is created.
+    const nested = path.join(inner, 'nested'); fs.mkdirSync(nested); expect(rules.launchRules(nested, true)).toBe('applied');
+    expect(fs.existsSync(path.join(nested, 'CLAUDE.md'))).toBe(false); expect(blocks(path.join(nested, 'AGENTS.md'))).toBe(1);
+    // The folder above gives them through its import of AGENTS.md just as well.
+    fs.writeFileSync(path.join(project, 'CLAUDE.md'), '@AGENTS.md\n'); expect(() => rules.verifyLaunch(inner)).not.toThrow();
+    fs.writeFileSync(path.join(project, 'CLAUDE.md'), '# No rules here now\n'); expect(() => rules.verifyLaunch(inner)).toThrow('Apply');
+    expect(rules.launchRules(inner, true)).toBe('applied'); expect(blocks(path.join(inner, 'CLAUDE.md'))).toBe(1);
+  });
+  it('an old block in a covered CLAUDE.md is taken out rather than replaced', () => {
+    const { project, rules } = setup(); const claude = path.join(project, 'CLAUDE.md');
+    fs.writeFileSync(claude, '@AGENTS.md\n\n<!-- coding-hub-rules:start -->\n## Shared rules for Claude Code and Codex\n\nOlder\n<!-- coding-hub-rules:end -->\n');
+    rules.save('Shared instructions', rules.read([]).revision, []);
+    expect(() => rules.verifyLaunch(project)).toThrow('Apply'); expect(rules.launchRules(project, true)).toBe('applied');
+    expect(read(claude)).toBe('@AGENTS.md\n'); expect(blocks(path.join(project, 'AGENTS.md'))).toBe(1);
+  });
+});

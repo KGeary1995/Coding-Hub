@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Bot, BotData, BotInput, BotLevel, BotSaved } from '../../../shared/bots';
-import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
+import { BOT_CHAT_LIMIT, CONTINUE_REQUEST } from '../../../shared/bot-chat';
 import type { BotRoomView, RoomWork } from '../../../shared/bot-room';
 import type { StopBy } from '../../../shared/chat';
 import type { EngineInfo } from '../../../shared/ipc';
@@ -40,6 +40,8 @@ function setup() {
   const gate: { wait: Promise<void> | null } = { wait: null };
   /** Why a start is refused for now (main.ts refuses one during Git delivery, a backup, an update), whether the CLI still has a kept conversation, and what Trace said and set in a chat. */
   const refuse: { error: HubError | null } = { error: null }; const kept = { has: false }; const notices: string[] = []; const levels: BotLevel[] = [];
+  /** Chats the background runner kept through a quit, and whether each one's reply was still under way when Trace took it up. */
+  const keptRuns = new Map<string, boolean>();
   let service!: BotService; let chats!: BotChats;
   const host: BotHost = {
     ready: () => true, held: () => null,
@@ -56,7 +58,7 @@ function setup() {
   service = new BotService(storage, host, () => clock.now);
   const chatsHost: BotChatsHost = {
     bots: () => service.store.bots(), refusal: (bot) => service.chatRefusal(bot.chatSessionId), folderOf: (bot) => service.store.folderOf(bot), profileOf: () => null, inWorkspace: () => false, hasConversation: () => kept.has,
-    start: async (sessionId, _cwd, config) => { if (refuse.error) throw refuse.error; if (gate.wait) await gate.wait; started.push({ sessionId, config }); const runId = randomUUID(); runs.set(sessionId, { runId, turnOpen: false, awaiting: false }); chats.sessionEvent({ type: 'started', sessionId, runId, engine: 'claude', pid: 4242, cwd: root }); return { runId }; },
+    start: async (sessionId, _cwd, config) => { if (refuse.error) throw refuse.error; if (gate.wait) await gate.wait; started.push({ sessionId, config }); const runId = randomUUID(); const open = keptRuns.get(sessionId) === true; keptRuns.delete(sessionId); runs.set(sessionId, { runId, turnOpen: open, awaiting: false }); chats.sessionEvent({ type: 'started', sessionId, runId, engine: 'claude', pid: 4242, cwd: root }); return { runId }; },
     stop: async (sessionId, runId) => { stopped.push(sessionId); runs.delete(sessionId); chats.sessionEvent({ type: 'exit', sessionId, runId, exitCode: 0 }); },
     // PtyManager.chatRemote: the turn opens as the message goes in, and the chat says so (`user`), which main.ts passes to both.
     send: (reference, text) => { sent.push({ sessionId: reference.sessionId, text }); runs.get(reference.sessionId)!.turnOpen = true; chats.chatEvent({ sessionId: reference.sessionId, runId: reference.runId, event: { type: 'user', text, images: 0 } }); service.chatEvent(reference.sessionId, 'user', false, text); },
@@ -64,6 +66,8 @@ function setup() {
     cap: (sessionId, level, marker) => { caps.push({ sessionId, level, marker }); }, uncap: () => {}, changed: () => {},
     // As main.ts: a chat that ended with a turn under way ends the run sent there.
     lost: (sessionId, why) => { service.chatLost(sessionId, why); },
+    // As main.ts: what the runner kept, and a kept chat's run whose reply ended while Trace was closed.
+    kept: async () => [...keptRuns.keys()], keptEnded: (sessionId) => { service.keptEnded(sessionId); },
     notice: (_sessionId, said) => { notices.push(said); }, setLevel: (_reference, level) => { levels.push(level); },
     // PtyManager.interruptTurn as Trace's own: the reply ends as stopped.
     interrupt: (sessionId) => { const run = runs.get(sessionId); if (!run?.turnOpen) return; run.turnOpen = false; chats.chatEvent({ sessionId, runId: run.runId, event: { type: 'done', isError: true, error: 'STOPPED', stopped: 'trace' } }); service.chatEvent(sessionId, 'done', true); },
@@ -84,7 +88,18 @@ function setup() {
   /** The chat's reply ends, as its stream says it. */
   const reply = async (bot: Bot, text: string) => { const run = runs.get(bot.chatSessionId)!; run.turnOpen = false; service.chatEvent(bot.chatSessionId, 'assistant', false, text); chats.chatEvent({ sessionId: bot.chatSessionId, runId: run.runId, event: { type: 'done', isError: false, error: null } }); service.chatEvent(bot.chatSessionId, 'done', false); await flush(); };
   const to = (bot: Bot) => sent.filter((item) => item.sessionId === bot.chatSessionId);
-  return { root, app, clock, service, chats, runs, started, stopped, sent, caps, interrupted, tables, gate, refuse, kept, notices, levels, ask, send, read, works, notes, team, set, reply, to };
+  /**
+   * Trace quits and starts again, as main.ts does: the chats cut off mid-reply are noted (PtyManager.interrupted), every run
+   * ends with Trace or (`kept`: its session id, and whether its reply is still under way) is kept by the runner; then the next
+   * Trace's BotService starts (reconcile) and its BotChats takes up what was kept.
+   */
+  const restart = async (keep: Record<string, boolean> = {}) => {
+    chats.quitting([...runs].filter(([, run]) => run.turnOpen).map(([id]) => id)); service.stop(); runs.clear();
+    for (const [id, open] of Object.entries(keep)) keptRuns.set(id, open);
+    service = new BotService(storage, host, () => clock.now); chats = new BotChats(storage, chatsHost, { now: () => clock.now.getTime() });
+    service.start(); await chats.takeUp(); await flush(); await service.tick(); await flush(); service.stop();
+  };
+  return { root, app, clock, get service() { return service; }, get chats() { return chats; }, restart, runs, started, stopped, sent, caps, interrupted, tables, gate, refuse, kept, notices, levels, ask, send, read, works, notes, team, set, reply, to };
 }
 
 describe('a Team room turn in a chat the host runs', () => {
@@ -296,5 +311,73 @@ describe('a bot’s chat that dies during a room turn', () => {
     // At rest (its idle stop): nothing was under way, so nothing is ended.
     await env.send('@Vera quick'); await env.reply(Vera, 'Done.'); env.clock.now = new Date(env.clock.now.getTime() + 6 * 60_000); env.chats.tick(); await flush();
     expect((await env.works()).at(-1)).toMatchObject({ state: 'done', text: 'Done.' });
+  });
+});
+
+describe('a quit that cuts off a routine’s or a room request’s turn (audit 1.79.0, finding 4): one recovery, at its own limits', () => {
+  /** Tess's routine, run by hand into her chat at her routine level (Ask) while her own level is Full access. */
+  const routineRun = async (env: ReturnType<typeof setup>) => {
+    const { Tess } = await env.team(); await env.set(Tess.id, { permissions: 'full', routineLevel: 'ask' });
+    const saved = await env.ask({ action: 'bot-routine-save', botId: Tess.id, routine: { name: 'Check', instruction: 'Look around.', trigger: { kind: 'webhook' }, target: 'chat', paused: false } });
+    const routine = saved.bots.find((bot) => bot.id === Tess.id)!.routines[0]; await env.ask({ action: 'bot-run-now', botId: Tess.id, routineId: routine.id }); await flush();
+    expect(env.to(Tess)).toHaveLength(1); expect(env.caps.at(-1)).toMatchObject({ sessionId: Tess.chatSessionId, level: 'ask' });
+    return Tess;
+  };
+
+  it('with no runner: the routine runs once more, capped at its routine level, and its chat is not asked to go on as the person', async () => {
+    const env = setup(); const Tess = await routineRun(env);
+    await env.restart();
+    const after = env.to(Tess); expect(after).toHaveLength(2); expect(after[1].text).not.toBe(CONTINUE_REQUEST); expect(after[1].text).toMatch(/^\[Routine "Check" · run by hand, again after Trace quit\]/);
+    expect(env.caps.at(-1)).toMatchObject({ sessionId: Tess.chatSessionId, level: 'ask' });
+    expect(env.service.store.runs(Tess.id).map((run) => [run.result, run.note])).toEqual([['failed', 'Interrupted: Trace quit while it ran. It runs once more.'], ['running', 'Sent to the bot’s chat.']]);
+  });
+
+  it('with the runner keeping the chat mid-reply: that reply is stopped as Trace takes it up, and the routine runs once more, capped', async () => {
+    const env = setup(); const Tess = await routineRun(env);
+    await env.restart({ [Tess.chatSessionId]: true });
+    expect(env.notices).toContain('Trace closed while Tess worked on a routine, a job from another bot or a team room request here, so Trace stopped that reply. Its run on the Bots page says what happens next.');
+    const after = env.to(Tess); expect(after).toHaveLength(2); expect(after[1].text).toMatch(/^\[Routine "Check" · run by hand, again after Trace quit\]/); expect(env.caps.at(-1)).toMatchObject({ level: 'ask' });
+  });
+
+  it('with the runner keeping the chat and its reply ended while Trace was closed: not run a second time, and the records say to read the chat', async () => {
+    const env = setup(); const Tess = await routineRun(env);
+    await env.restart({ [Tess.chatSessionId]: false });
+    expect(env.to(Tess)).toHaveLength(1); expect(env.notices).toEqual([]);
+    expect(env.service.store.runs(Tess.id).map((run) => [run.result, run.note])).toEqual([
+      ['failed', 'Trace quit while it worked on this, but its chat kept running in the background runner and the reply had ended when Trace opened again. Read it in the bot’s chat.'],
+      ['skipped', 'Not run again: the run Trace quit during went on in the bot’s chat, which the background runner kept running. Read the chat, then run it again if it still needs doing.'],
+    ]);
+  });
+
+  it('a room request under way: the room says to ask again, and nothing is sent to its chat again, with or without the runner', async () => {
+    for (const keep of [false, true]) {
+      const env = setup(); const { Vera } = await env.team();
+      await env.send('@Vera long job'); expect(env.to(Vera)).toHaveLength(1);
+      await env.restart(keep ? { [Vera.chatSessionId]: true } : {});
+      expect(env.to(Vera)).toHaveLength(1); expect(env.runs.get(Vera.chatSessionId)?.turnOpen ?? false).toBe(false);
+      expect((await env.works())[0]).toMatchObject({ state: 'failed', text: 'Interrupted: Trace quit while it worked on this. Ask again if it still needs doing.' });
+    }
+  });
+});
+
+describe('queued work bound to the folder it was for (audit 1.79.0, finding 5)', () => {
+  const academy = (env: ReturnType<typeof setup>) => { const folder = path.join(env.root, 'projects', 'Academy'); fs.mkdirSync(folder, { recursive: true }); return folder; };
+
+  it('a room request that waited is not run after its bot moved to another project: the room says so, and nothing goes to its chat there', async () => {
+    const env = setup(); const { Vera } = await env.team(); const elsewhere = academy(env);
+    await env.send('@Vera first job'); await env.send('@Vera second job'); expect((await env.works()).map((work) => work.state)).toEqual(['working', 'waiting']);
+    await env.set(Vera.id, { folder: { kind: 'project', directory: elsewhere } }); env.chats.refresh();
+    await env.reply(Vera, 'First done.'); await env.service.tick(); await flush();
+    expect(env.to(Vera)).toHaveLength(1);
+    expect((await env.works())[1]).toMatchObject({ state: 'stopped', text: 'Skipped: Vera moved to another folder after this was queued, so Trace did not run it there. Ask again if it still needs doing.' });
+  });
+
+  it('a room request whose bot moves while its chat starts is not sent there: it fails with why', async () => {
+    const env = setup(); const { Vera } = await env.team(); const elsewhere = academy(env);
+    let release!: () => void; env.gate.wait = new Promise((resolve) => { release = resolve; });
+    await env.send('@Vera check it'); expect((await env.works())[0].state).toBe('waiting');
+    await env.set(Vera.id, { folder: { kind: 'project', directory: elsewhere } }); env.gate.wait = null; release(); await flush();
+    expect(env.to(Vera)).toEqual([]);
+    expect((await env.works())[0]).toMatchObject({ state: 'failed', text: 'Did not start: Vera moved to another folder after this was asked, so Trace did not send it there. Ask again if it still needs doing.' });
   });
 });

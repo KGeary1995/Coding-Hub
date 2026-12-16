@@ -41,13 +41,20 @@ export async function changedFiles(cwd: string, limit = 500): Promise<Map<string
  */
 export async function repositoryState(cwd: string): Promise<string | null> {
   const files = await changedFiles(cwd, STATE_FILES + 1); if (!files || files.size > STATE_FILES) return null;
-  const hash = createHash('sha256'); let bytes = 0;
-  for (const relative of [...files.keys()].sort()) {
-    hash.update(relative + '\0');
-    // Read as a stream and awaited file by file, so the main process keeps answering while a large tree is hashed.
-    try { const file = path.join(cwd, relative); const stat = await fs.promises.stat(file); if (!stat.isFile()) { hash.update('special\0'); continue; } bytes += stat.size; if (bytes > STATE_BYTES) return null; const digest = createHash('sha256'); for await (const chunk of fs.createReadStream(file)) digest.update(chunk as Buffer); hash.update(digest.digest('hex') + '\0'); } catch { hash.update('gone\0'); }
-  }
+  const hash = createHash('sha256'); if (!await hashFiles(hash, cwd, [...files.keys()])) return null;
   let head = 'none';
   try { const safe = await readOnlyGitOptions(cwd); head = (await promisify(execFile)('git', [...safe, '-C', cwd, 'rev-parse', '--verify', '-q', 'HEAD'], { timeout: 8000, windowsHide: true, env: { ...hostEnvironment(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 65536 })).stdout.trim() || 'none'; } catch { /* No commits yet. */ }
   return hash.update('head:' + head).digest('hex');
 }
+/** Adds these files' names and content (relative to `cwd`; a missing one as gone) to `hash`, sorted; false past STATE_BYTES. */
+async function hashFiles(hash: ReturnType<typeof createHash>, cwd: string, relatives: string[]) {
+  let bytes = 0;
+  for (const relative of [...relatives].sort()) {
+    hash.update(relative + '\0');
+    // Read as a stream and awaited file by file, so the main process keeps answering while a large tree is hashed.
+    try { const file = path.join(cwd, relative); const stat = await fs.promises.stat(file); if (!stat.isFile()) { hash.update('special\0'); continue; } bytes += stat.size; if (bytes > STATE_BYTES) return false; const digest = createHash('sha256'); for await (const chunk of fs.createReadStream(file)) digest.update(chunk as Buffer); hash.update(digest.digest('hex') + '\0'); } catch { hash.update('gone\0'); }
+  }
+  return true;
+}
+/** What these files (relative to `cwd`) hold right now, as one hash, whatever Git says of them; null past STATE_BYTES. A task's pull request reads it before and after it commits them (task-pr.ts). */
+export async function filesState(cwd: string, relatives: string[]): Promise<string | null> { const hash = createHash('sha256'); return await hashFiles(hash, cwd, relatives) ? hash.digest('hex') : null; }

@@ -60,6 +60,13 @@ export function replaceRules(text: string, content: string): string {
   if (start >= 0) return text.slice(0, start).replace(/(\r?\n)\r?\n$/, '$1') + text.slice(end + END.length).replace(/^\r?\n/, '');
   return block ? text + (text && !text.endsWith('\n') ? eol : '') + (text ? eol : '') + block + eol : text;
 }
+/**
+ * A line `@AGENTS.md` (or `@./AGENTS.md`) outside the managed block and outside code fences (Claude Code imports none
+ * from a code block): Claude Code then reads AGENTS.md's rules as well.
+ */
+const IMPORTS = /^[ \t]*@(?:\.\/)?AGENTS\.md[ \t\r]*$/m;
+const FENCES = /^[ \t]*(```|~~~)[^\n]*\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm;
+function imports(text: string) { const start = text.indexOf(START); const end = text.indexOf(END); return IMPORTS.test((start >= 0 && end > start ? text.slice(0, start) + text.slice(end + END.length) : text).replace(FENCES, '')); }
 function applied(text: string, content: string) {
   if (!content.trim()) return !text.includes(START) && !text.includes(END);
   // Git for Windows (core.autocrlf) checks instruction files out with CRLF; that is still the applied block.
@@ -90,6 +97,26 @@ export class RulesService {
     catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') { if (e instanceof HubError) throw e; throw new HubError('RULES_FILE', 'Cannot read an instruction file as UTF-8. Existing contents were preserved.'); } }
     return { file, text, fingerprint: hash(text), mode };
   }
+  /**
+   * Whether Claude Code gets the rules in `directory` without a block in its CLAUDE.md, which would give them twice: its
+   * CLAUDE.md imports AGENTS.md (which always holds them, as Codex reads only AGENTS.md), or a CLAUDE.md in a folder above
+   * gives them (Claude Code reads every one up the tree; the drive root is left out). `coming`: folders this save gives
+   * the rules to.
+   */
+  private covered(directory: string, claude: string, content: string, coming = new Set<string>()) {
+    if (imports(claude)) return true;
+    for (let cursor = path.dirname(directory); path.dirname(cursor) !== cursor; cursor = path.dirname(cursor)) if (coming.has(folderKey(cursor)) || this.gives(cursor, content)) return true;
+    return false;
+  }
+  /** The folder's CLAUDE.md gives Claude Code the current rules, in its own block or through AGENTS.md; unreadable: no. */
+  private gives(directory: string, content: string) {
+    try { const claude = this.readFile(path.join(directory, 'CLAUDE.md')).text; return claude !== null && (applied(claude, content) || (imports(claude) && applied(this.readFile(path.join(directory, 'AGENTS.md')).text ?? '', content))); } catch { return false; }
+  }
+  /** CLAUDE.md holds the current block, or holds none and Claude Code gets the rules anyway (covered). */
+  private claudeHas(directory: string, claude: string, content: string) {
+    if (applied(claude, content)) return true; if (!content.trim()) return false;
+    return !claude.includes(START) && !claude.includes(END) && this.covered(directory, claude, content);
+  }
   private state() {
     const source = this.readFile(this.file);
     try { const state = source.text === null ? { version: 1 as const, content: '', directories: [] } : stateSchema.parse(JSON.parse(source.text)); return { source, state }; }
@@ -108,7 +135,7 @@ export class RulesService {
       // Different spellings (symlinks, junctions, raw vs resolved roots) can name one project.
       if (seen.has(directory)) return null; seen.add(directory);
       const claude = this.readFile(path.join(directory, 'CLAUDE.md')); const codex = this.readFile(path.join(directory, 'AGENTS.md'));
-      return { directory, claudeHash: claude.fingerprint, codexHash: codex.fingerprint, applied: state.directories.some((item) => folderKey(item) === folderKey(directory)) && applied(claude.text ?? '', state.content) && applied(codex.text ?? '', state.content) };
+      return { directory, claudeHash: claude.fingerprint, codexHash: codex.fingerprint, applied: state.directories.some((item) => folderKey(item) === folderKey(directory)) && this.claudeHas(directory, claude.text ?? '', state.content) && applied(codex.text ?? '', state.content) };
       } catch (e) { return { directory: input, claudeHash: hash(null), codexHash: hash(null), applied: false, error: e instanceof HubError ? e.message : 'Project rules could not be inspected.' }; }
     }).filter((target) => target !== null);
     const pending = this.pending(state.content, state.directories);
@@ -150,7 +177,8 @@ export class RulesService {
       if (!target || target.error) throw refused;
       // Both files hold the current rules, and only the registry lacks the folder (a new worktree of a project whose
       // files were committed with them): save() registers it without writing either file, and there is nothing to tell.
-      const current = ['CLAUDE.md', 'AGENTS.md'].every((name) => applied(this.readFile(path.join(target.directory, name)).text ?? '', content));
+      const text = (name: string) => this.readFile(path.join(target.directory, name)).text ?? '';
+      const current = applied(text('AGENTS.md'), content) && this.claudeHas(target.directory, text('CLAUDE.md'), content);
       try { this.save(content, revision, [{ directory: target.directory, claudeHash: target.claudeHash, codexHash: target.codexHash }]); }
       catch (error) {
         // A save whose undo failed is told as it is; otherwise the start is refused as before, unless the rules are there
@@ -174,13 +202,17 @@ export class RulesService {
     if (new Set(selected.map((t) => t.directory)).size !== selected.length) throw new HubError('RULES_DIRECTORY', 'Select each project once.');
     // `after` null: the file is deleted (it held only the rules, which were removed).
     const writes: { before: FileState; after: string | null }[] = [];
+    const coming = new Set(content.trim() ? selected.map((t) => folderKey(t.directory)) : []);
     for (const target of selected) for (const [name, expected] of [['CLAUDE.md', target.claudeHash], ['AGENTS.md', target.codexHash]]) {
       const before = this.readFile(path.join(target.directory, name)); if (before.fingerprint !== expected) throw new HubError('RULES_CHANGED', 'Project instructions changed since inspection. Reload to preserve those changes. Your unsaved rules remain in the editor.');
-      const result = replaceRules(before.text ?? '', content); if (Buffer.byteLength(result) > 1024 * 1024) throw new HubError('RULES_FILE', 'Applying rules would exceed the 1 MiB instruction-file limit.');
+      // A CLAUDE.md whose folder gets the rules for Claude Code another way (covered) is given no block, so they come once.
+      const covered = name === 'CLAUDE.md' && !!content.trim() && this.covered(target.directory, before.text ?? '', content, coming);
+      const result = replaceRules(before.text ?? '', covered ? '' : content); if (Buffer.byteLength(result) > 1024 * 1024) throw new HubError('RULES_FILE', 'Applying rules would exceed the 1 MiB instruction-file limit.');
       const after = before.text !== null && before.text.includes(START) && !result.trim() ? null : result;
       // A file that holds the current block already (applied() reads CRLF and LF alike) is left as it is: a worktree's
       // checkout (core.autocrlf) would otherwise show a change of line endings only. The folder is still registered below.
-      if (before.text !== after && !(before.text === null && after === '') && !(before.text !== null && applied(before.text, content))) writes.push({ before, after });
+      // Only Save and apply on the Shared rules page (approve) takes a covered CLAUDE.md's block out, its doubled rules.
+      if (before.text !== after && !(before.text === null && after === '') && !(before.text !== null && applied(before.text, content) && !(covered && approve))) writes.push({ before, after });
     }
     // Drop deleted prepared coaching folders and worktrees so they cannot fill the registry. Never prune user projects:
     // a network share or removable drive can be briefly unreachable. A project saved again replaces its older spelling.
@@ -267,9 +299,12 @@ export class RulesService {
     const source = this.unrecorded === revisionOf(content) ? undefined : from?.name || (typeof approved === 'string' ? undefined : approved.from);
     return { ...(source ? { from: source } : {}), at: source && from ? from.at : '' };
   }
-  /** Both instruction files of a folder hold exactly `content`'s block; a folder that cannot be read does not. */
+  /**
+   * AGENTS.md holds exactly `content`'s block and CLAUDE.md gives it to Claude Code (claudeHas); a folder that cannot be
+   * read does not. A missing CLAUDE.md counts as empty (a covered folder needs none).
+   */
   private holds(directory: string, content: string) {
-    try { return ['CLAUDE.md', 'AGENTS.md'].every((name) => { const text = this.readFile(path.join(directory, name)).text; return text !== null && applied(text, content); }); } catch { return false; }
+    try { const [claude, codex] = ['CLAUDE.md', 'AGENTS.md'].map((name) => this.readFile(path.join(directory, name)).text); return codex !== null && applied(codex, content) && this.claudeHas(directory, claude ?? '', content); } catch { return false; }
   }
   /** This computer's saved text whose approval could not be recorded (save): told without naming another computer. */
   private unrecorded: string | null = null;

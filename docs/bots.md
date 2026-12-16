@@ -177,8 +177,17 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   run it again. The queue is kept in the run records (`queued`, with an event's `details`), and when the next Trace's
   clock first starts (`reconcile`), each run an earlier Trace left `queued` or `running` (not the runner's) is recorded
   as interrupted (`skipped` if it had not started, `failed` if it had) and queued once more: a schedule's once per
-  routine, an event's each with its details; not for a bot or routine paused since. A chat run whose chat the runner
-  kept may have finished its turn meanwhile; it is sent again all the same.
+  routine, an event's each with its details; not for a bot or routine paused since. That is the **one** recovery of a
+  run cut off in a bot's chat, at the run's own limits (its routine level's cap, its day's runs): the chat is never asked
+  to go on as the person's (section 22.4). When the runner kept that chat, a reply still under way as Trace takes it up
+  is stopped, and the run goes again; a reply that had already ended there is **not** run again (`keptEnded`: the
+  interrupted record says to read the chat, and the run queued again is `skipped`, "Not run again: …"). Up to 1.79.0
+  it was sent again all the same (audit 1.79.0, finding 4).
+- **Bound to its folder:** each queued run keeps the folder its bot had when it was queued. A bot moved to another
+  folder (another project's team) before the run's turn does not take it along: the run is `skipped` ("Skipped: <bot>
+  moved to another folder after this was queued, so Trace did not run it there."), a Team room request's work message
+  says so. A chat run is also checked once its chat has started (`BotChats.deliver`, section 22.3), so a move during
+  that start fails it with why (audit 1.79.0, finding 5).
 - **Rate limits:** a run whose output reports a rate limit (Claude's `rate_limit` / "usage limit" result, Codex's
   `429` / "rate limit" error, case-insensitive on the run's error text only) is recorded `limited`, and the routine is
   paused for an hour (`pausedUntil`), then tried again by its schedule. A routine run by hand is not paused.
@@ -2213,7 +2222,11 @@ are busy:
 
 - **the person's message** from the page or a phone waits for that bot (at most 5 for one bot, `BOT_CHAT_QUEUE`) and goes
   as soon as a chat is free; the page says "Your message waits: all 4 bots' chats are busy. It goes as soon as one is
-  free." A waiting message is kept in memory only: it is lost if Trace quits first.
+  free." A waiting message is kept in memory only: it is lost if Trace quits first. It is **bound to the folder the
+  bot had when it was written**: a bot moved to another folder meanwhile (before its chat starts for it, or while it
+  starts) does not get it there, pictures and all; the chat says "Not sent: <bot> moved to another folder while your
+  message waited, …". The person's own message to a chat that starts is refused the same way when the bot moves during
+  that start, or when its chat is still finishing a reply in the folder it had.
 - **a routine's, a hand-off's or Discord's** is not sent: the run stays queued with "Waiting: all 4 bots' chats are busy.
   It goes as soon as one is free.", tried again at each tick, and after 30 minutes is recorded `held` ("Not sent: for 30
   minutes all 4 bots' chats were busy."). A Discord turn is tried again in 30 seconds, as for a busy chat.
@@ -2229,6 +2242,10 @@ workspace; the window is not asked. It answers `sent`, `held` or `full`:
   channel held routines out (`chatOccupied`). The host forgets a report after a minute (`BOT_CHAT_WRITING_MS`), so a
   window that crashed cannot hold a chat for good. As before, a routine held for 30 minutes is recorded `held`.
 - **The cap is kept:** `capTurn` at the routine's level before the message goes, lifted at once when it does not.
+- **The folder is kept:** the request names the folder it was asked in (`directory`: a queued run's, section 4.3). When
+  the bot works in another folder now, before its chat is opened or once it has started, the message is refused
+  (`BOT_MOVED`, "<bot> moved to another folder after this was asked, so Trace did not send it there."), and a chat still
+  running in the folder it had is `held` until it stops for the new one.
 - **Pause is kept** (section 21.5): `BotChats.open` asks `BotService.chatRefusal` first, so a paused bot's or team's chat
   is not started and takes no message, and `PtyManager.refuseSend` still refuses one to a chat that runs. Pausing stops
   the reply under way as before (`interruptChat`). Pause all holds routines and leaves chats as they were (section 7).
@@ -2251,9 +2268,15 @@ workspace; the window is not asked. It answers `sent`, `held` or `full`:
 
 - **A quit** stops the host's chats with the rest (`PtyManager.dispose`). Those cut off **mid-reply**
   (`PtyManager.interrupted`, which leaves out one waiting for the person or stopped by them) are noted in
-  `bot-chats.json` (`quit.interrupted`); the next Trace starts each again on its conversation and sends it
-  `CONTINUE_REQUEST`, as it does for chat channels (`BotChats.takeUp`, called as Trace starts, before any window). A bot
-  paused meanwhile is not started. Bots' chats are left out of the channels' own list of what to start again
+  `bot-chats.json` with **whose turn each was** (`quit.turns`: `person`; `run`, a routine's, a hand-off's or a Team room
+  request's; or `discord`, with that turn's level and first line). Only the person's own is started again on its
+  conversation and sent `CONTINUE_REQUEST`, as for chat channels (`BotChats.takeUp`, called as Trace starts, before any
+  window). A `run`'s recovery is BotService's alone (`reconcile`, section 4.3: run once more at its own limits, or a room
+  request "Ask again"); a Discord turn goes on capped at its own level in a strict Ask, with its first line, while start
+  channels again is on (its reply is not posted to Discord). A turn is a capped one when any capped message went in since
+  the chat's last reply ended, even if the person also wrote in it. A bot paused meanwhile is not started. `quit.interrupted`
+  keeps only the person's turns, which is all an earlier Trace reads; a note with no `turns` (written by an earlier Trace)
+  does not say whose each was, so none of it is asked to go on (audit 1.79.0, finding 4). Bots' chats are left out of the channels' own list of what to start again
   (`saveResume`), so a notice about channels not started again does not count them; and a quit that is called off
   (Keep Trace open) clears the note, so a later crash does not ask chats that had finished to go on.
 - **An update** never cuts a bot's reply silently: with **start channels again** on (the default) a chat does not hold
@@ -2263,7 +2286,13 @@ workspace; the window is not asked. It answers `sent`, `held` or `full`:
   starts in the runner like any chat (background-runner.md, section 10) and is kept through a quit. The next Trace
   **takes it up as it starts** (`takeUp` asks the runner what it kept and starts each kept bot chat, which adopts it),
   so it never runs unseen until a message happens to be for it. A kept chat is not sent the "go on" message. One that
-  cannot be taken up then (an update's restart, a backup, a busy account) is tried again at each tick.
+  cannot be taken up then (an update's restart, a backup, a busy account) is tried again at each tick. A kept chat a quit
+  cut off in a `run`'s or Discord's turn is **settled as it is taken up** (`settleKept`): a reply still under way is
+  stopped and the thread says why (no cap outlives a restart, and Trace no longer follows that turn), so the run goes
+  again once, capped; a `run`'s reply that had already ended is told to BotService (`keptEnded`), which does not run it
+  again (section 4.3). Until it is settled, routines' messages for that chat are `held` (also while something else is
+  starting it), and the person's own message settles it first, so settling never stops their turn. A Discord turn that
+  goes on runs at no more than Allow edits and the bot's own level, whatever the note says.
 - **A window that loads again** asks for the list (`bot-chat-list`) and, for each chat that runs, its conversation
   (`bot-chat-resync` → `PtyManager.replayChat`): the CLI's transcript as `history` (with `working` while a reply is under
   way), its `ready`, and each approval still open. Also for a chat whose thread a push had already started empty. A
@@ -2405,7 +2434,9 @@ cannot be read, a silent turn, changed settings, a quit called off; start on dem
 `/clear`, the idle stop and what never stops, four at once with the idle-longest stopped, the person's message queued
 and a routine `full`, delivery with the hold and the cap, a hand-off and a Discord turn, pause, a Gemini CLI bot, a
 chat that is a channel, a channel's conversation kept for the page, a quit's note and the next start, the runner's kept
-chats, the requests' schema), `service.test.ts` (`bot-stop`, `full`), `pty-manager.test.ts` (the host's allowance beside
+chats, the requests' schema; whose turn a quit cut off, with and without the runner, and work bound to its folder across a
+move), `room-chats.test.ts` (a routine's and a room request's turn cut off by a quit, with and without the runner; a room
+request across a move, also during its chat's start), `service.test.ts` (`bot-stop`, `full`), `pty-manager.test.ts` (the host's allowance beside
 the channels', a window's reload, the window writing to and answering the host's chat, `replayChat`, `interrupted` and
 `blocksUpdate` for it), `bot-chats.test.ts` (the window's store, unread, Needs you, the draft told again),
 `BotTalk.test.tsx` and `BotTeams.test.tsx` (the conversation, the paused state, a chat still a channel, the roster and

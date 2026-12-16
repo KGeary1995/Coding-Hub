@@ -1000,7 +1000,7 @@ describe('Discord (section 18)', () => {
 
   it('a turn from Discord: never above Allow edits nor the bot’s own level, not a run, and busy while a routine runs', async () => {
     const env = withDiscord(); const bot = (await env.service.execute({ action: 'bot-save', bot: botInput({ permissions: 'full' }) }) as BotData).bots[0];
-    expect(await env.service.discordTurn(bot.id, '[Discord · Kim]\nhi', [], 'full', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'edits', marker: '[Discord · Kim]', strict: true });
+    expect(await env.service.discordTurn(bot.id, '[Discord · Kim]\nhi', [], 'full', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'edits', marker: '[Discord · Kim]', strict: true, discord: true });
     expect(env.delivered.at(-1)).toMatchObject({ sessionId: bot.chatSessionId, message: '[Discord · Kim]\nhi' }); expect(env.delivered.at(-1)!.images).toBeUndefined();
     const image = { mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' }; await env.service.discordTurn(bot.id, 'look', [image], 'ask', '[Discord · Kim]'); expect(env.delivered.at(-1)!.images).toEqual([image]);
     const asks = (await env.service.execute({ action: 'bot-save', bot: { ...botInput({ permissions: 'ask' }), id: bot.id } }) as BotData).bots[0];
@@ -1022,7 +1022,7 @@ describe('Discord (section 18)', () => {
     await env.service.discordRun(bot.id, 'Morning check'); expect(env.turns.at(-1)).toMatchObject({ level: 'edits' });
     const other = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Other' }) }) as BotData).bots.find((item) => item.name === 'Other')!;
     env.host.held = () => 'Trace is installing an update.'; expect(await env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('busy');
-    env.host.held = () => null; expect(await env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'ask', marker: '[Discord · Kim]', strict: true });
+    env.host.held = () => null; expect(await env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'ask', marker: '[Discord · Kim]', strict: true, discord: true });
   });
 
   it('a turn from Discord restarts a chat set up before Talk or isolation changed, and refuses a chat at a Round Table', async () => {

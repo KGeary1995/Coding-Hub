@@ -46,7 +46,8 @@ export function newTaskFor(sessionId: string) { useTaskStore.setState({ draftFor
 
 /**
  * Sends a task to its channel: Trace notes what was already changed in the project, then types the task into the agent
- * (as one message: the goal, its files, and to report what it changed). The channel must be running. `note`: one line
+ * (as one message: the goal, its files, and to report what it changed). The channel must be running, in the task's
+ * project (the host refuses task-send otherwise, before anything is typed: bindingProblem). `note`: one line
  * added after the task (a new worktree whose setup failed says so to its agent).
  */
 export async function sendTask(id: string, note = '') {

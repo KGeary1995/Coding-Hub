@@ -13,12 +13,14 @@ const MAX = 64 * 1024 * 1024;
 const FILE_MAX = 16 * 1024 * 1024;
 /**
  * This computer's own identity, phone pairings, links to other computers and screen settings. Backups never carry
- * them (a restore on another computer must not take this one's keys); a restore copies the current ones over instead.
- * device-sync.json is not one: it is the sync baseline of the current data, and beside the backup's older rules and
- * templates it would make every difference look like a change made here (deleting templates made since, replacing
- * newer rules). Without it the next sync starts a new baseline: shared templates come back and rule differences wait.
+ * them (a restore on another computer must not take this one's keys); the restored data takes the current ones as it
+ * becomes active (activateRestore). device-sync.json is not one: it is the sync baseline of the current data, and beside
+ * the backup's older rules and templates it would make every difference look like a change made here (deleting templates
+ * made since, replacing newer rules). Without it the next sync starts a new baseline: shared templates come back and rule
+ * differences wait. trace-start.json is one: turned off, letting other computers start Trace here must stay off.
  */
-const MACHINE_FILES = ['machine.json', 'remote.json', 'remote-devices.json', 'remote-push.json', 'remote-unlinked.json', 'linked-computers.json', 'linked-unlinking.json', 'linked-revocations.json', 'linked-computers-declined.json', 'remote-removed-phones.json', 'screen-sharing.json', 'screen-share.json', 'screen-service-local.json'];
+const MACHINE_FILES = ['machine.json', 'remote.json', 'remote-devices.json', 'remote-push.json', 'remote-unlinked.json', 'linked-computers.json', 'linked-unlinking.json', 'linked-revocations.json', 'linked-computers-declined.json', 'remote-removed-phones.json', 'screen-sharing.json', 'screen-share.json', 'screen-service-local.json', 'trace-start.json'];
+const POINTER = 'storage-location.json';
 const zipped = (data: Buffer) => new Promise<Buffer>((resolve, reject) => gzip(data, (error, result) => error ? reject(error) : resolve(result)));
 const unzipped = (data: Buffer) => new Promise<Buffer>((resolve, reject) => gunzip(data, { maxOutputLength: 96 * 1024 * 1024 }, (error, result) => error ? reject(error) : resolve(result)));
 const recordSchema = z.object({ id: z.uuid(), createdAt: z.iso.datetime(), appVersion: z.string().max(60), files: z.number().int().min(0).max(10000), bytes: z.number().int().min(0).max(MAX), includesLogs: z.boolean() }).strict();
@@ -27,9 +29,54 @@ const manifestSchema = z.object({ version: z.literal(1), sourceRoot: z.string().
 /** design-annotations.json and designs/ belong to the removed Design workspace. They stay in backups so existing copies are kept and restore as before; nothing reads them now. */
 const exact = ['storage.db', 'telemetry/usage.db', 'preferences.json', 'shared-rules.json', APPROVED_FILE, 'updates.json', 'worktrees.json', 'claude-profiles/profiles.json', 'tasks.json', 'experiments.json', 'verification.json', 'design-annotations.json', 'conversation-labels.json', 'project-templates.json'];
 export function allowed(name: string, logs: boolean) { return !name.includes('\\') && !name.startsWith('/') && !name.split('/').some((p) => !p || p === '.' || p === '..') && !name.includes(':') && (exact.includes(name) || ['memory/', 'designs/', 'coaching/', ...(logs ? ['logs/'] : [])].some((prefix) => name.startsWith(prefix))) && !name.endsWith('.credentials.json') && !name.endsWith('-wal') && !name.endsWith('-shm') && !name.endsWith('.tmp'); }
+/** A restored data folder: `restores/<uuid>` right under `base`, a real folder. */
+function restoreFolder(base: string, directory: unknown): directory is string {
+  try { return typeof directory === 'string' && directory.startsWith(path.join(base, 'restores') + path.sep) && directory === path.join(base, 'restores', path.basename(directory)) && z.uuid().safeParse(path.basename(directory)).success && !fs.lstatSync(directory).isSymbolicLink() && fs.statSync(directory).isDirectory(); } catch { return false; }
+}
+function readPointer(profile: string): { base?: unknown; directory?: unknown; machineFrom?: unknown; machineTries?: unknown } | null { try { const value = JSON.parse(fs.readFileSync(path.join(profile, POINTER), 'utf8')); return value && typeof value === 'object' ? value : null; } catch { return null; } }
 export function resolveStorageRoot(base: string, profile: string) {
-  try { const pointer = JSON.parse(fs.readFileSync(path.join(profile, 'storage-location.json'), 'utf8')); const prefix = path.join(base, 'restores') + path.sep; if (pointer.base === base && typeof pointer.directory === 'string' && pointer.directory.startsWith(prefix) && pointer.directory === path.join(base, 'restores', path.basename(pointer.directory)) && z.uuid().safeParse(path.basename(pointer.directory)).success && !fs.lstatSync(pointer.directory).isSymbolicLink() && fs.statSync(pointer.directory).isDirectory()) return pointer.directory; } catch {}
-  return base;
+  const pointer = readPointer(profile); return pointer?.base === base && restoreFolder(base, pointer.directory) ? pointer.directory : base;
+}
+/** Starts that try again to take files left behind (in use) before they are given up. */
+export const RESTORE_TRIES = 3;
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/**
+ * One file from the old folder: moved, tried a few times (antivirus or a screen service still on the old folder can hold
+ * it a moment). Failing that, copied (it is as the old Trace left it at quitting) through a temporary file, then removed
+ * there if it can be. False when it is still only in the old folder.
+ */
+function takeFile(source: string, target: string): boolean {
+  for (let attempt = 0; attempt < 4; attempt++) { if (attempt) pause(100); try { fs.renameSync(source, target); return true; } catch { /* Tried again. */ } }
+  const temporary = path.join(path.dirname(target), '.' + randomUUID() + '.tmp');
+  try { fs.copyFileSync(source, temporary, fs.constants.COPYFILE_EXCL); fs.renameSync(temporary, target); } catch { fs.rmSync(temporary, { force: true }); return false; }
+  try { fs.rmSync(source, { force: true }); } catch { /* Left in a folder no longer used; never taken again, as one is here now. */ }
+  return true;
+}
+/** `left`: this computer's files still in the old folder; `retry`: whether the next start tries them again (else given up). */
+export interface RestoreActivation { left: string[]; retry: boolean }
+/**
+ * The first start on a restored folder (after the single-instance lock, before anything reads them): this computer's own
+ * files move over from the folder Trace used until the restart, so a phone removed, a permission taken away or a computer
+ * unlinked while the restore waited stays so. Moved, not copied: the old folder keeps no pairing to come back from. One
+ * already in the restored folder is newer and is never replaced, so a later start can only add what is still missing.
+ * One that cannot be taken is tried again at the next RESTORE_TRIES starts, then given up (pairings it held are paired
+ * again); an older copy is never used.
+ */
+export function activateRestore(base: string, profile: string, active: string): RestoreActivation {
+  const pointer = readPointer(profile); if (!pointer || pointer.base !== base || pointer.directory !== active || pointer.machineFrom === undefined) return { left: [], retry: false };
+  const from = pointer.machineFrom; const left: string[] = [];
+  if (!(from === base || restoreFolder(base, from))) { try { save(profile, POINTER, { base, directory: active }); } catch { /* Read the same way again: nothing taken. */ } return { left: [...MACHINE_FILES], retry: false }; }
+  if (from !== active) for (const name of MACHINE_FILES) {
+    const source = path.join(from, name); const target = path.join(active, name);
+    try { if (!fs.lstatSync(source).isFile()) continue; } catch { continue; }
+    if (fs.existsSync(target)) continue;
+    if (!takeFile(source, target)) left.push(name);
+  }
+  const tries = (typeof pointer.machineTries === 'number' ? pointer.machineTries : 0) + 1;
+  const retry = left.length > 0 && tries <= RESTORE_TRIES;
+  // Done or given up: a later start never looks at the old folder again. A failed write only means the next start looks again (adding only what is missing).
+  try { save(profile, POINTER, retry ? { base, directory: active, machineFrom: from, machineTries: tries } : { base, directory: active }); } catch { /* As above. */ }
+  return { left, retry };
 }
 /**
  * A backup keeps Claude account profiles' names but not their conversations (they live in each profile's own folder,
@@ -159,10 +206,10 @@ export class Backups {
       // Rules from a backup made before the approval record (rules.ts): nothing says where they came from, so they wait for
       // one approval (fails closed) rather than counting as made here, as an update's own rules do.
       if (fs.existsSync(path.join(restored, 'shared-rules.json')) && !fs.existsSync(path.join(restored, APPROVED_FILE))) save(restored, APPROVED_FILE, UNAPPROVED_RECORD);
-      // This computer stays itself after the restore: same sync identity, paired phones and linked computers.
-      for (const name of MACHINE_FILES) { const source = path.join(this.active, name); try { if (!fs.lstatSync(source).isFile()) continue; } catch { continue; } fs.copyFileSync(source, path.join(restored, name), fs.constants.COPYFILE_EXCL); }
       if (!await this.callbacks.confirmRestore(manifest.record)) { fs.rmSync(restored, { recursive: true, force: true }); return null; }
-      save(this.profile, 'storage-location.json', { base: this.base, directory: restored }); this.restartRequired = true; return { record: manifest.record, restoredPath: restored, restartRequired: true };
+      // This computer stays itself after the restore: same sync identity, paired phones and linked computers. Not copied
+      // now: Trace keeps using this folder until it restarts, and activateRestore takes them as they are then.
+      save(this.profile, POINTER, { base: this.base, directory: restored, machineFrom: this.active }); this.restartRequired = true; return { record: manifest.record, restoredPath: restored, restartRequired: true };
     } catch (error) { fs.rmSync(restored, { recursive: true, force: true }); throw error; }
   }
 }

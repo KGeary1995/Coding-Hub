@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -11,6 +12,7 @@ import { load, save, directory } from './local-store';
 import { HubError } from '../cli/engine-adapter';
 import { changedFiles } from './repository-state';
 import { promptMark, SIGNAL_INSTRUCTION } from '../../../shared/task-signal';
+import { sameFolder } from '../../../shared/channel-name';
 const scope = z.string().trim().min(1).max(300).refine((s) => !s.includes('\\') && !s.startsWith('/') && !s.replace(/\/$/, '').split('/').some((part) => part === '..' || part === '.' || part === '') && !s.includes('\0') && !/^[a-z]:/i.test(s) && !/[?\[\]]/.test(s) && (!s.includes('*') || s === '*' || s === '**' || s.endsWith('/**') && !s.slice(0, -3).includes('*')), 'Use relative paths such as src/** or README.md.');
 /** A changed file as it was when a task was sent: its size and when it last changed, so later edits to it show. */
 const signature = z.string().max(60);
@@ -23,15 +25,36 @@ export function matchesScope(file: string, patterns: string[]) { return patterns
 export function scopesOverlap(a: string[], b: string[]) { return a.some((left) => b.some((right) => matchesScope(left.replace(/\/\*\*$/, '/scope-file'), [right]) || matchesScope(right.replace(/\/\*\*$/, '/scope-file'), [left]))); }
 /** A task limited to some files, not the whole project. */
 export const limited = (task: Pick<Task, 'scope'>) => !task.scope.some((pattern) => pattern === '**' || pattern === '*');
-/** What a task's agent is asked, on one line (a terminal sends on Enter). */
-export function taskPrompt(task: Pick<Task, 'title' | 'details' | 'scope' | 'sendId'>) {
+/**
+ * What a task's agent is asked, on one line (a terminal sends on Enter). `folder`: the task's folder, when its channel works
+ * elsewhere in the same repository (bindingProblem): the agent is told to work there, and its files are relative to it.
+ */
+export function taskPrompt(task: Pick<Task, 'title' | 'details' | 'scope' | 'sendId'>, folder?: string) {
   const details = task.details?.trim().replace(/\s*\n\s*/g, ' ');
-  return [promptMark(task), details, limited(task) ? `Change only these files or folders: ${task.scope.join(', ')}. If the task needs others, ask me first.` : null, SIGNAL_INSTRUCTION].filter(Boolean).join(' ');
+  return [promptMark(task), details, folder ? `Work in the folder ${folder}${limited(task) ? '; the files below are relative to it' : ''}.` : null, limited(task) ? `Change only these files or folders: ${task.scope.join(', ')}. If the task needs others, ask me first.` : null, SIGNAL_INSTRUCTION].filter(Boolean).join(' ');
+}
+/** A folder as compared: its real path when it has one. */
+const real = (folder: string) => { try { return fs.realpathSync.native(folder); } catch { return path.resolve(folder); } };
+/** Git's top folder for a folder; null outside Git, or when Git does not answer. */
+async function repositoryTop(cwd: string): Promise<string | null> {
+  try { const safe = await readOnlyGitOptions(cwd); return real((await promisify(execFile)('git', [...safe, '-C', cwd, 'rev-parse', '--show-toplevel'], { timeout: 8000, windowsHide: true, env: { ...hostEnvironment(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 65536 })).stdout.trim()) || null; } catch { return null; }
+}
+/**
+ * Why a task cannot go to, or be delivered from, a channel working in `folder` (null when Trace cannot tell: the channel
+ * is gone), or null when it can. Trace watches and delivers the task's own folder, so the channel must work there, or in
+ * the same Git repository (a subfolder or its top: the prompt names the task's folder, `sameFolder` false).
+ */
+export async function bindingProblem(task: Pick<Task, 'directory'>, folder: string | null): Promise<string | null> {
+  if (folder === null || sameFolder(real(folder), real(task.directory))) return null;
+  const [mine, theirs] = await Promise.all([repositoryTop(task.directory), repositoryTop(folder)]);
+  if (mine && theirs && sameFolder(mine, theirs)) return null;
+  return `this task is for ${task.directory}, but its channel works in ${folder}. Edit the task to choose the channel's folder or another channel, or open the channel in the task's folder.`;
 }
 
 
 export class Tasks {
-  constructor(private root: string, private verification: Verification) {}
+  /** `channelFolder`: the folder a channel works in (TaskPullRequestDeps.channelFolder); without it (tests), a send is not compared with it. */
+  constructor(private root: string, private verification: Verification, private channelFolder?: (sessionId: string) => string | null) {}
   list(): Task[] { return load(this.root, 'tasks.json', z.array(task).max(200), []); }
   private write(tasks: Task[]) { save(this.root, 'tasks.json', tasks); }
   /** A task's notes alone (the task tools append an agent's note); everything else, its check included, stays as it is. */
@@ -54,20 +77,26 @@ export class Tasks {
     if (request.action === 'task-remove') { this.write(tasks.filter((t) => t.id !== request.id)); return null; }
     if (request.action === 'task-status' || request.action === 'task-send') {
       const current = tasks.find((t) => t.id === request.id); if (!current) throw new HubError('TASK_MISSING', 'This task is no longer here.');
-      let value: Task;
+      let value: Task; let prompted: string | undefined;
       // Back in To do, a task is no longer sent: its send time and mark go, so nothing reads it as sent until it is sent again.
       if (request.action === 'task-status') { const { outcome: _old, outcomeNote: _note, ...kept } = current; const { sentAt: _sent, sendId: _send, ...unsent } = kept; value = { ...(request.status === 'queued' ? unsent : kept), status: request.status, ...(request.outcome ? { outcome: request.outcome, ...(request.outcomeNote ? { outcomeNote: request.outcomeNote } : {}) } : {}) }; }
       else {
         if (!current.sessionId) throw new HubError('TASK_CHANNEL', 'Choose the channel to give this task to first.');
+        // A channel working in another project than the task's (chosen apart in the form, or moved since) would do the work
+        // there while Trace watches, and delivers, this one: refused before anything is marked or typed.
+        const folder = this.channelFolder?.(current.sessionId) ?? null; const problem = await bindingProblem(current, folder);
+        if (problem) throw new HubError('TASK_FOLDER', `Not sent: ${problem}`);
         // What was already changed when the task was sent is not this task's work.
         const files = await changedFiles(current.directory);
         // Read again after waiting for Git: a task saved, moved or removed meanwhile must not be overwritten by this list.
         tasks = this.list(); const latest = tasks.find((t) => t.id === request.id); if (!latest) throw new HubError('TASK_MISSING', 'This task is no longer here.');
+        if (latest.directory !== current.directory || latest.sessionId !== current.sessionId) throw new HubError('TASK_CHANGED', 'This task was changed while it was being sent. Send it again.');
+        prompted = folder && !sameFolder(real(folder), real(current.directory)) ? current.directory : undefined;
         const { outcome: _old, outcomeNote: _note, ...rest } = latest; // A new id each send, in the prompt, so its replies are told apart from an earlier send's or another task's.
         value = { ...rest, status: 'active', sentAt: new Date().toISOString(), sendId: `t-${randomUUID().replace(/-/g, '').slice(0, 8)}`, baseline: Object.fromEntries(files ?? []) };
       }
       this.write([...tasks.filter((t) => t.id !== value.id), value]);
-      return request.action === 'task-send' ? { task: value, prompt: taskPrompt(value) } : value;
+      return request.action === 'task-send' ? { task: value, prompt: taskPrompt(value, prompted) } : value;
     }
     if (request.action === 'task-watch') return this.watch(tasks);
     // A pull request belongs to the one task the person chose when opening it (Changes → Delivery), never to a folder's tasks.

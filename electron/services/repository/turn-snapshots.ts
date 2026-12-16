@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -146,6 +147,15 @@ async function guardIgnored(repo: Repo, remove: string[], write: string[]) {
     }
     if (found) throw new HubError('UNDO_IGNORED_IN_WAY', `Putting the files back would delete ${path.relative(repo.root, found).replace(/\\/g, '/')}, which Git does not track, because a file and a folder changed places. Move it out of the way, then try again. No file was changed.`);
   }
+}
+
+/**
+ * What one Undo or Redo would do, as a fingerprint: the repository, the channel, the direction, every file now (the tree)
+ * and the snapshot put back (and the one let go). The same plan gives the same token, so a confirmation acts only on what
+ * its question counted.
+ */
+function planToken(root: string, sessionId: string, redo: boolean, plan: { now: string; target: { commit: string }; drop: Entry | null }) {
+  return crypto.createHash('sha256').update(JSON.stringify([root, sessionId, redo ? 'redo' : 'undo', plan.now, plan.target.commit, plan.drop?.ref ?? null, plan.drop?.commit ?? null])).digest('hex');
 }
 
 /** Paths in groups short enough for one Windows command line. */
@@ -376,16 +386,24 @@ export class TurnSnapshots {
     const before = list.at(-2); if (!before) throw new HubError('UNDO_NOTHING', 'There is nothing to undo yet. No turn of this channel has changed files.');
     return { now, target: before, drop: last!, between: before.kind === 'after' };
   }
-  /** How many files Undo (or Redo) would change, whether they changed after the last turn rather than in it, and the repository's top folder. */
-  async preview(channel: SnapshotChannel, folder: string, redo = false): Promise<{ root: string; files: number; between: boolean }> {
+  /**
+   * How many files Undo (or Redo) would change, whether they changed after the last turn rather than in it, the
+   * repository's top folder, and `token`: what was planned (planToken), which the confirmation hands back to `restore`.
+   */
+  async preview(channel: SnapshotChannel, folder: string, redo = false): Promise<{ root: string; files: number; between: boolean; token: string }> {
     const root = await this.rootOf(channel, folder);
-    return this.serial(root, async () => { const repo = await open(root); const plan = await this.plan(repo, channel.id, redo); const { remove, write, count } = await changes(repo, plan.now, plan.target.tree); await guardIgnored(repo, remove, write); return { root, files: count, between: plan.between }; });
+    return this.serial(root, async () => { const repo = await open(root); const plan = await this.plan(repo, channel.id, redo); const { remove, write, count } = await changes(repo, plan.now, plan.target.tree); await guardIgnored(repo, remove, write); return { root, files: count, between: plan.between, token: planToken(root, channel.id, redo, plan) }; });
   }
-  /** Undo: the files as they were before the channel's last turn, keeping the current ones for Redo. Redo: those back. */
-  async restore(channel: SnapshotChannel, folder: string, redo = false): Promise<UndoResult> {
+  /**
+   * Undo: the files as they were before the channel's last turn, keeping the current ones for Redo. Redo: those back.
+   * With `token` (from `preview`), only what that preview planned: anything else (files changed since, another snapshot,
+   * another repository) is refused with UNDO_STALE, so it never acts on a set of files the person was not shown.
+   */
+  async restore(channel: SnapshotChannel, folder: string, redo = false, token?: string): Promise<UndoResult> {
     const root = await this.rootOf(channel, folder);
     return this.serial(root, async () => {
       const repo = await open(root); const plan = await this.plan(repo, channel.id, redo);
+      if (token !== undefined && token !== planToken(root, channel.id, redo, plan)) throw new HubError('UNDO_STALE', `The files changed after Trace showed what ${redo ? 'Redo' : 'Undo'} would change, so it left every file as it is. Check the new question, then confirm again.`);
       // Refused (an ignored file in the way) before Redo is kept: a refused Undo leaves no Redo that would do nothing.
       const diff = await changes(repo, plan.now, plan.target.tree); await guardIgnored(repo, diff.remove, diff.write);
       // Read again just before writing: a file saved since `plan` read them (another channel's agent, the person) that this
