@@ -22,7 +22,7 @@ import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, approvesPlan, type BarSeat, ChainBar, CloseTable, currentStep, emptyThread, followOnResize, followsBottom, FullAccessConfirm, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, refocus, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, useHint, useMergedThread, useSeatAnswers, waitsForAnswer, workingText } from './ChatParts';
+import { AGENT, approvesPlan, type BarSeat, ChainBar, CloseTable, currentStep, emptyThread, followOnResize, followsBottom, FullAccessConfirm, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, refocus, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, type ThreadEntry, useHint, useMergedThread, useSeatAnswers, waitsForAnswer, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, withShades, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
@@ -50,6 +50,7 @@ export interface BotChatOptions {
   /** /clear: its chat stops and its next message starts a new conversation. Why not, or null. */ newConversation: () => Promise<string | null>;
   /** Whether the person is writing in it (the hold that keeps routines out). */ onWriting?: (writing: boolean) => void;
   /** Nothing may be sent now (the bot or its team is paused): why, and what resumes it. */ held?: { reason: string; action?: ReactNode };
+  /** Draws the thread in parts of its own (a Team room turn folded into one line: docs/bots.md, section 23); `draw` draws entries as the thread does. */ fold?: (entries: ThreadEntry[], draw: (entries: ThreadEntry[]) => ReactNode) => ReactNode;
 }
 /** The seats of a saved table that is not open, the lead first, named as the table names them. */
 function savedViews(sessions: Session[], leadId: string): SeatView[] {
@@ -341,7 +342,8 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
     <div className="chat-thread" ref={scroller} onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop); setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
       {bot?.lead?.((question) => void send({ text: question, images: [] }))}
       {!entries.length && !bot?.lead && <div className="chat-empty"><MessagesSquare aria-hidden="true" /><strong>{empty.title}</strong><p>{empty.line}</p></div>}
-      <ThreadItems entries={entries} table={table !== null || Boolean(shownSeat?.session && shownView)} answerFor={answerSeat} view={setViewing} tileAnnounces />
+      {bot?.fold ? bot.fold(entries, (part) => <ThreadItems entries={part} table={false} answerFor={answerSeat} view={setViewing} tileAnnounces />)
+        : <ThreadItems entries={entries} table={table !== null || Boolean(shownSeat?.session && shownView)} answerFor={answerSeat} view={setViewing} tileAnnounces />}
       {planReview && <div className="chain-plan-actions" role="group" aria-label="The plan waits for you"><button className="button primary small" title="Approve the plan, and the builder starts (Ctrl+Enter in the empty message box)" onClick={approvePlan}>Approve plan</button><span>or say what to change in the message box</span></div>}
       {retry && <div className="chat-retry"><button className="quiet-button small" title={`Send your last message again: ${retry.text.slice(0, 120)}${retry.images.length ? ` (${retry.images.length === 1 ? 'with its image' : `with its ${retry.images.length} images`})` : ''}`} onClick={() => void send(retry)}><RotateCcw size={13} aria-hidden="true" />Send again</button></div>}
       {busy && <p className={`chat-working${waitingAnswer ? ' waiting' : ''}`} aria-live="polite">{!waitingAnswer && <span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>}{workingText(waitingAnswer ? waitingSeats : workers, step, Boolean(table), waitingAnswer)}</p>}

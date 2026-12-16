@@ -19,11 +19,13 @@ export function uuidV5(name: string, namespace: string): string {
 }
 /** A receiver's jobs run as one routine that is never saved: its id, the same for good, so run records, the queue, budgets and learning work unchanged. */
 export const handoffRoutineId = (botId: string) => uuidV5('handoff', botId);
+/** A bot's Team room requests run as one routine that is never saved, likewise (docs/bots.md, section 23). */
+export const roomRoutineId = (botId: string) => uuidV5('room', botId);
 /** A chain's id: the first 8 hex of the run that started it. */
 export const chainOf = (runId: string) => runId.replace(/-/g, '').slice(0, 8).toLowerCase();
 export const jobHash = (job: string) => createHash('sha256').update(job.toLowerCase().replace(/\s+/g, ' ').trim()).digest('hex');
 
-export type HandoffRefusal = 'paused-all' | 'chain' | 'self' | 'unknown' | 'ambiguous' | 'not-accepted' | 'paused' | 'loop' | 'rate' | 'cooldown' | 'empty' | 'too-long' | 'outside' | 'log';
+export type HandoffRefusal = 'paused-all' | 'chain' | 'self' | 'unknown' | 'ambiguous' | 'not-accepted' | 'paused' | 'loop' | 'rate' | 'cooldown' | 'empty' | 'too-long' | 'outside' | 'log' | 'table';
 const entrySchema = z.object({ chain: z.string().regex(/^[0-9a-f]{8}$/), step: z.number().int().min(1).max(MAX_CHAIN_STEPS + 1), from: z.uuid(), to: z.uuid().nullable(), toName: z.string().max(200), job: z.string().regex(/^[0-9a-f]{64}$/),
   runIds: z.array(z.uuid()).min(1).max(2), at: z.iso.datetime(), result: z.enum(['sent', 'refused']), refusedWhy: z.string().max(300).optional(), code: z.string().max(40).optional(), untrusted: z.boolean() }).strict();
 export type HandoffEntry = z.infer<typeof entrySchema>;

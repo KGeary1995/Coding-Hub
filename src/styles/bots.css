@@ -98,6 +98,56 @@ button.bot-fact:hover, button.bot-item:hover { border-color: var(--tr-line); bac
 /* Replies not read yet: quieter than Needs you (a count in the done colour, a dot on another team's rail button). */
 .bot-member-new { margin-left: auto; }
 .bot-rail-new { position: absolute; top: 40px; right: 14px; width: 10px; height: 10px; border-radius: 50%; background: var(--tr-st-done); box-shadow: 0 0 0 2px var(--tr-panel); }
+/* The Team room (docs/bots.md, section 23): one conversation for a team, in the chat's own column (styles/chat.css: the
+   thread, the person's message, the message box), on the window. Its lines are the room's own: a day, a hand-off or a
+   note as one centred line; a bot's work as its picture, its name and a card that says how it is going. */
+.bot-room { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bot-room > .chat-view { flex: 1; background: var(--tr-bg); }
+.bot-room-row, .bot-turn-plain { display: contents; }
+.bot-room-day { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-faint); text-align: center; }
+.bot-room-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; min-width: 0; margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); text-align: center; overflow-wrap: anywhere; }
+.bot-room-line .bot-face, .bot-room-msg > .bot-face { --ring: var(--tr-bg); }
+.bot-room-you { gap: 4px; } .bot-room-time, .bot-room-by > span { font: var(--tr-t-small); color: var(--tr-fg-faint); }
+.bot-room-at { color: var(--tr-accent); font-weight: 600; }
+.bot-room-msg { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.bot-room-body { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.bot-room-by { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0; }
+.bot-room-by b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.bot-room-by > span { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-room-result { max-width: 72ch; }
+.bot-room-reason { margin: 0; color: var(--tr-fg-muted); overflow-wrap: anywhere; } .bot-room-reason.failed { color: var(--tr-danger); }
+.bot-room-work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: min(560px, 100%); padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-panel); background: var(--tr-surface); }
+.bot-room-work.working { width: 100%; }
+.bot-room-work-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
+.bot-room-work-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.bot-room-mark { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--tr-fg-dim); }
+.bot-room-mark svg { width: 14px; height: 14px; }
+.bot-room-mark.done { color: var(--tr-success); } .bot-room-mark.failed { color: var(--tr-danger); } .bot-room-mark.waiting { color: var(--tr-warning); }
+.bot-room-spin { width: 12px; height: 12px; border: 2px solid var(--tr-line-control); border-top-color: var(--tr-accent); border-radius: 50%; animation: bot-room-spin .9s linear infinite; }
+@keyframes bot-room-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .bot-room-spin { animation: none; } }
+.bot-room-from, .bot-room-wait { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
+.bot-room-from { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.bot-room-steps { display: flex; flex-direction: column; gap: 8px; min-width: 0; font: 400 14px/22px var(--tr-font-ui); }
+.bot-room-did > summary { min-height: 24px; } .bot-room-did > .bot-room-steps { margin-top: 8px; }
+.bot-room-trouble { display: grid; gap: 8px; } .bot-room-trouble p { margin: 0; }
+/* The message box: the bots to name (a picture and a name; the ones named take the accent's frame and tint, and say so), and, when a message found no lead, the bots to send it to. */
+/* A team of many bots: the chips keep to two rows and scroll in themselves, so the message box is never pushed out of the page. */
+.bot-room-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-height: 56px; overflow: hidden auto; }
+.bot-room-pick { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; min-height: 24px; padding: 0 8px 0 4px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-small); background: none; color: var(--tr-fg-muted); font: 500 12px/16px var(--tr-font-ui); white-space: nowrap; }
+.bot-room-pick:hover:not(:disabled) { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.bot-room-pick[aria-pressed="true"] { border-color: var(--tr-accent); background: var(--tr-accent-soft); color: var(--tr-fg-strong); }
+.bot-room-pick:disabled { opacity: .5; cursor: default; }
+.bot-room-pick .bot-face { --ring: var(--tr-surface); }
+.bot-room-nolead { display: grid; gap: 8px; min-width: 0; padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); }
+/* A Team room turn in the bot's own chat (RoomTurns.tsx): folded into one line, which opens to all of it. */
+.bot-room-turn { min-width: 0; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 13px/20px var(--tr-font-ui); }
+.bot-room-turn > summary { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 12px; cursor: pointer; color: var(--tr-fg); }
+.bot-room-turn > summary svg { flex: none; width: 14px; height: 14px; color: var(--tr-fg-dim); }
+.bot-room-turn > summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-room-turn > summary small { flex: none; margin-left: auto; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.bot-room-turn-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 12px; border-top: 1px solid var(--tr-line-faint); }
+@container bots (max-width: 760px) { .bot-room-turn > summary small { display: none; } }
 /* The details: beside a bot, About, Routines, Memory and Work; beside a team's overview, its three lists. */
 .bot-desk { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--tr-line-faint); background: var(--tr-bg); container: bot-desk / inline-size; }
 .bot-desk-top { flex: none; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 16px 20px 12px; }
@@ -177,6 +227,12 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
   .bot-roster-list { display: flex; align-items: flex-start; overflow: auto hidden; padding: 4px 8px; } .bot-member { flex: none; width: 64px; }
   .bot-main-head { min-height: 52px; padding-top: 8px; padding-bottom: 8px; }
   .bot-teams.panel-open .bot-desk { width: 100%; }
+  /* The room's message box has a row a bot's has not (Name a bot): where the teams and the roster are bars above it the page is short too, so its
+     padding closes, its box and Send are 32 px (as a short chat's are, styles/chat.css) and the chips keep one row that scrolls sideways. */
+  .bot-room .chat-thread { padding-top: 4px; padding-bottom: 4px; gap: 8px; }
+  .bot-room .chat-composer { gap: 4px; padding-top: 4px; padding-bottom: 4px; }
+  .bot-room .chat-composer .chat-input-row textarea { min-height: 32px; padding-top: 4px; padding-bottom: 4px; } .bot-room .chat-input-row .chat-icon { width: 32px; height: 32px; }
+  .bot-room-picks { flex-wrap: nowrap; max-height: none; overflow: auto hidden; } .bot-room-picks > * { flex: none; }
   /* The page's heading keeps one line: its sentence leaves, and its title takes only its own width, so the actions stay beside it. */
   .bot-page-top { padding: 8px 12px; } .bot-page-top .ui-page-head p { display: none; } .bot-page-top .ui-page-head > div:not(.ui-page-actions) { flex: 1 1 auto; }
 }
@@ -184,7 +240,7 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
 @container bots (min-width: 2200px) { :is(.bot-page-top, .bot-page-notes, .bot-teams) { zoom: 1.125; } }
 @container bots (min-width: 3000px) { :is(.bot-page-top, .bot-page-notes, .bot-teams) { zoom: 1.35; } }
 @container bots (min-width: 3700px) { :is(.bot-page-top, .bot-page-notes, .bot-teams) { zoom: 1.6; } }
-[data-contrast="high"] :is(.bot-item, .bot-fact, .bot-brief, .bot-form, .bot-page-top, .bot-page-notes, .bot-rail, .bot-roster, .bot-main-head, .bot-desk, .bot-tabs) { border-color: var(--tr-line-strong); }
+[data-contrast="high"] :is(.bot-room-work, .bot-room-turn, .bot-item, .bot-fact, .bot-brief, .bot-form, .bot-page-top, .bot-page-notes, .bot-rail, .bot-roster, .bot-main-head, .bot-desk, .bot-tabs) { border-color: var(--tr-line-strong); }
 .bot-avatar { flex: none; display: inline-grid; place-items: center; border-radius: 50%; object-fit: cover; color: var(--tr-avatar-ink); font: var(--tr-t-name); line-height: 1; }
 /* A bot's colour (botTone in shared/bots.ts), on its initial and on its swatch in the editor. */
 .bot-tone-0 { background: var(--tr-avatar-0); } .bot-tone-1 { background: var(--tr-avatar-1); } .bot-tone-2 { background: var(--tr-avatar-2); } .bot-tone-3 { background: var(--tr-avatar-3); }

@@ -1,5 +1,6 @@
 import type { BotTeamRecord, BotView } from './bots';
 import { folderKey, folderName } from './channel-name';
+import { ROOM_ROUTINE } from './bot-room';
 
 /**
  * Bot teams (docs/bots.md, sections 20 and 21): a team is every bot that works in one project folder. Who is in a team
@@ -88,7 +89,7 @@ export const DOING_WORD: Record<BotDoing, string> = { paused: 'Paused', working:
 export function botDoing(bot: Pick<BotView, 'state' | 'paused' | 'doing' | 'teamPaused'> & BotNeeds, pausedAll = false): string {
   const pending = bot.learning?.pending ?? 0; const offers = offersOf(bot); const problem = botProblem(bot);
   const keep = [pending ? `keep ${pending === 1 ? 'a lesson' : `${pending} lessons`}` : '', offers ? `save ${offers === 1 ? 'a skill' : `${offers} skills`}` : ''].filter(Boolean).join(' and ');
-  const state = bot.state === 'paused' ? pausedAll && !bot.paused ? 'Paused with every bot' : bot.teamPaused && !bot.paused ? 'Paused with the team' : 'Paused' : bot.state === 'running' ? bot.doing ? `Working on ${bot.doing.routine}` : 'Working'
+  const state = bot.state === 'paused' ? pausedAll && !bot.paused ? 'Paused with every bot' : bot.teamPaused && !bot.paused ? 'Paused with the team' : 'Paused' : bot.state === 'running' ? bot.doing ? bot.doing.routine === ROOM_ROUTINE ? 'Working on a team room request' : `Working on ${bot.doing.routine}` : 'Working'
     : bot.state === 'held' ? 'Waiting for its chat' : bot.state === 'queued' ? 'Waiting to start' : keep ? `Wants to ${keep}` : problem ? '' : 'Ready';
   return [state, problem].filter(Boolean).join('. ');
 }

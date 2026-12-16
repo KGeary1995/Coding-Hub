@@ -2,6 +2,8 @@ import { useEffect, useMemo, type ReactNode } from 'react';
 import { MessageSquare, Play } from 'lucide-react';
 import { botHasChat, routineHead, type BotRun, type BotView } from '../../../shared/bots';
 import { handoffHead } from '../../../shared/bot-handoff';
+import { roomHead } from '../../../shared/bot-room';
+import { foldRoomTurns } from './RoomTurns';
 import { botRole, DEFAULT_ROLE } from '../../../shared/bot-roles';
 import { BOT_CHAT_LIMIT, type BotChatView } from '../../../shared/bot-chat';
 import { ChatView, type BotChatOptions } from '../chat/ChatView';
@@ -32,7 +34,9 @@ export const agentWord = (bot: Pick<BotView, 'engine'>) => bot.engine.engine ===
 export const roleAsks = (bot: Pick<BotView, 'role'>) => botRole(bot.role ?? DEFAULT_ROLE).asks;
 
 /** The first line Trace sent a chat run's message with: its routine's head, or a hand-off's, rebuilt from the run's trigger. Null for a routine since deleted. */
-function runHead(bot: Pick<BotView, 'routines'>, run: Pick<BotRun, 'routineId' | 'trigger'>): string | null {
+function runHead(bot: Pick<BotView, 'routines' | 'roomRoutine'>, run: Pick<BotRun, 'id' | 'routineId' | 'trigger'>): string | null {
+  // A Team room request's turn is headed by its run (docs/bots.md, section 23); it shows folded in the conversation.
+  if (bot.roomRoutine && run.routineId === bot.roomRoutine) return roomHead(run.id);
   const handoff = /^handoff from (.+), chain ([0-9a-f]{8}) · step (\d+)\/\d+$/.exec(run.trigger);
   const routine = bot.routines.find((item) => item.id === run.routineId);
   return handoff ? handoffHead(handoff[1], handoff[2], Number(handoff[3])) : routine ? routineHead(routine.name, run.trigger) : null;
@@ -43,7 +47,7 @@ function runHead(bot: Pick<BotView, 'routines'>, run: Pick<BotRun, 'routineId' |
  * the runs are counted back from the newest: the run with `n` later runs of the same line that reached the chat (`runs`,
  * the bot's own) is the message with `n` later ones. Null when it is not there (a new conversation since, or before what is shown).
  */
-export function runMessage(bot: Pick<BotView, 'routines' | 'chatSessionId'>, run: Pick<BotRun, 'id' | 'routineId' | 'trigger' | 'at' | 'startedAt'>, runs: readonly BotRun[] = []): string | null {
+export function runMessage(bot: Pick<BotView, 'routines' | 'chatSessionId' | 'roomRoutine'>, run: Pick<BotRun, 'id' | 'routineId' | 'trigger' | 'at' | 'startedAt'>, runs: readonly BotRun[] = []): string | null {
   const head = runHead(bot, run); if (!head) return null;
   const said = (useChatStore.getState().threads[bot.chatSessionId]?.items ?? []).filter((item) => item.kind === 'user' && item.text.includes(head));
   const time = (item: Pick<BotRun, 'at' | 'startedAt'>) => Date.parse(item.startedAt ?? item.at);
@@ -68,6 +72,8 @@ export function BotTalk({ bot, chat, tile, unread, intro, held, covered = false 
     wake: async (text, images) => { const answer = await wakeBotChat(bot.id, text, images); return typeof answer === 'string' ? { error: answer } : { queued: Boolean(answer.queued) }; },
     newConversation: async () => { try { await workbench({ action: 'bot-chat-new', botId: bot.id }); forgetChat(bot.chatSessionId); return null; } catch (error) { return (error as Error).message; } },
     onWriting: (writing) => reportWriting(bot.chatSessionId, writing),
+    // A turn that came from the Team room is folded into one line here: its result is the room's.
+    fold: foldRoomTurns,
     ...(held ? { held } : {}),
   }), [bot.id, bot.name, bot.chatSessionId, chat?.busy, intro, held?.reason, held?.action]);
   if (!chats) return <div className="bot-main-scroll"><div className="bot-col">{intro()}
