@@ -1,0 +1,89 @@
+import { create } from 'zustand';
+import { botChatBase, botChatConfig, type BotChatView } from '../../shared/bot-chat';
+import type { BotView } from '../../shared/bots';
+import type { ChatImage } from '../../shared/chat';
+import type { SessionEvent } from '../../shared/ipc';
+import type { Session } from '../../shared/types';
+import { AGENT_NAME } from '../components/chat/seat-view';
+import { applyChatEvent, chatEnded, chatStarted, keptChats, useChatStore } from './chat-store';
+import { lookOf, useAgentStore } from './agent-store';
+import { createSession, useWorkspaceStore } from './workspace-store';
+import { workbench } from '../runtime/workbench';
+import type { ChannelTranscript } from '../../shared/remote';
+
+/**
+ * Bots' chats on the Bots page (docs/bots.md, section 22), as the window draws them. The host runs each one
+ * (electron/services/bots/chats.ts) and sends the whole list whenever one changes (`coding-hub:bot-chats`); this store
+ * keeps it, starts and ends each chat's thread in the chat store as its runs start and stop, so the chat components draw
+ * it as any chat, and counts the replies that arrived while the person looked elsewhere (unread, per bot, in memory).
+ */
+export interface BotChatsState { chats: Record<string, BotChatView>; /** Replies the person has not looked at, by bot id. */ unread: Record<string, number>; loaded: boolean }
+export const useBotChats = create<BotChatsState>(() => ({ chats: {}, unread: {}, loaded: false }));
+export const botChatOf = (sessionId: string): BotChatView | undefined => useBotChats.getState().chats[sessionId];
+/** The agent's name as the thread says it ("Claude continues this conversation"). */
+const agentOf = (chat: Pick<BotChatView, 'config'>) => { const config = chat.config; return !config ? 'The agent' : config.engine === 'custom' ? lookOf(useAgentStore.getState().agents, config.agentId).name : config.engine === 'shell' ? 'The agent' : AGENT_NAME[config.engine]; };
+
+/** The host's list: each chat's thread starts with its run (a restart keeps what the thread shows) and its approvals close with it. */
+export function applyBotChats(list: BotChatView[]) {
+  const before = useBotChats.getState().chats; const next: Record<string, BotChatView> = {};
+  for (const chat of list) {
+    next[chat.sessionId] = chat; keptChats.add(chat.sessionId);
+    const thread = useChatStore.getState().threads[chat.sessionId]; const was = before[chat.sessionId];
+    if (chat.status !== 'stopped' && chat.runId && thread?.runId !== chat.runId) chatStarted(chat.sessionId, chat.runId, chat.resumed || Boolean(thread?.items.length), agentOf(chat));
+    else if (chat.status === 'stopped' && was && was.status !== 'stopped') chatEnded(chat.sessionId);
+  }
+  useBotChats.setState({ chats: next, loaded: true });
+}
+/**
+ * The list as the window opens (or loads again): a chat that runs already has nothing in this window, so the host is asked
+ * for its conversation, a reply under way and its open approvals (PtyManager.replayChat). Only these: a chat started while
+ * the window is open is drawn from its own events.
+ */
+export async function loadBotChats() {
+  let list: BotChatView[]; try { list = await workbench<BotChatView[]>({ action: 'bot-chat-list' }); } catch { return; }
+  const fresh = list.filter((chat) => chat.status === 'running' && chat.runId && useChatStore.getState().threads[chat.sessionId]?.runId !== chat.runId);
+  applyBotChats(list);
+  for (const chat of fresh) void workbench({ action: 'bot-chat-resync', sessionId: chat.sessionId }).catch(() => {});
+}
+/** A session event of a bot's chat the host runs (it is no channel): its state comes with the host's list. True when it was one. */
+export const botChatEvent = (event: Pick<SessionEvent, 'sessionId'>) => Boolean(botChatOf(event.sessionId)) && !useWorkspaceStore.getState().sessions.some((session) => session.id === event.sessionId);
+
+/** The bot shown on the Bots page now (`bot-store` says it), for unread: set by the page. */
+let looking: (() => string | null) = () => null;
+export function lookingAt(read: () => string | null) { looking = read; }
+/** A reply ended in a bot's chat: unread, unless the person is looking at that bot on the Bots page with Trace in front. */
+export function botChatReplied(sessionId: string) {
+  const chat = botChatOf(sessionId); if (!chat) return;
+  if (typeof document !== 'undefined' && document.hasFocus() && looking() === chat.botId) return;
+  useBotChats.setState((state) => ({ unread: { ...state.unread, [chat.botId]: (state.unread[chat.botId] ?? 0) + 1 } }));
+}
+/** The person looked at the bot: its replies are read. */
+export function botChatSeen(botId: string) { if (useBotChats.getState().unread[botId]) useBotChats.setState((state) => { const { [botId]: _seen, ...rest } = state.unread; return { unread: rest }; }); }
+
+/** The bot's chat as the chat components take a channel: never in the workspace store. Stopped, it is shown as exited (its box wakes it: ChatView's `bot`). */
+export function botChatSession(bot: Pick<BotView, 'name' | 'chatSessionId' | 'engine' | 'permissions' | 'directory'>, chat: BotChatView | undefined): Session {
+  const config = chat?.config ?? botChatConfig({ engine: bot.engine, permissions: bot.permissions }, botChatBase(bot.engine));
+  const live = chat && chat.status !== 'stopped';
+  return { ...createSession(config.engine, { mode: 'independent', cwd: chat?.cwd ?? bot.directory }), id: bot.chatSessionId, title: bot.name, config,
+    status: !live ? 'exited' : chat!.status === 'starting' ? 'starting' : 'running', pid: null, runId: live ? chat!.runId : null, runningCwd: live ? chat!.cwd : null, error: chat?.error ?? null, attention: chat?.waiting ? { message: chat.waiting.message, at: chat.waiting.at } : null };
+}
+/** A stopped chat's conversation, read from its CLI's transcript, shown in its thread (a later run keeps it: chatStarted). Once a session. */
+const shown = new Set<string>();
+export async function showSavedConversation(sessionId: string, agent: string) {
+  if (shown.has(sessionId) || useChatStore.getState().threads[sessionId]?.items.length) return; shown.add(sessionId);
+  let history: ChannelTranscript = null; try { history = await workbench<ChannelTranscript>({ action: 'channel-transcript', sessionId }); } catch { shown.delete(sessionId); return; }
+  if (!history?.messages.length || useChatStore.getState().threads[sessionId]?.items.length) return;
+  keptChats.add(sessionId); const saved = `saved:${sessionId}`; chatStarted(sessionId, saved, true, agent); applyChatEvent({ sessionId, runId: saved, event: history });
+}
+/** The person's message for a bot's chat that is not running: the host starts it and sends it (the thread shows it from the chat's own event). Why not, or null. */
+export async function wakeBotChat(botId: string, text: string, images: ChatImage[]): Promise<{ queued?: true } | string> {
+  try { return await workbench<{ queued?: true }>({ action: 'bot-chat-say', botId, text, images }); } catch (error) { return (error as Error).message; }
+}
+/** Whether the person is writing in a bot's chat (the hold): told when it starts, at most every 20 seconds while it goes on, and when it stops. */
+const told = new Map<string, number>();
+export function reportWriting(sessionId: string, writing: boolean) {
+  const last = told.get(sessionId); const now = Date.now();
+  if (writing ? last !== undefined && now - last < 20_000 : last === undefined) return;
+  if (writing) told.set(sessionId, now); else told.delete(sessionId);
+  void workbench({ action: 'bot-chat-writing', sessionId, writing }).catch(() => { if (writing) told.delete(sessionId); });
+}

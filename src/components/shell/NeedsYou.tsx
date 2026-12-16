@@ -9,6 +9,8 @@ import { jumpToChannel } from './StatusBar';
 import { forgetTable } from '../../runtime/round-table';
 import { useLinkedStore } from '../../state/linked-store';
 import { useHandoffStore } from '../../state/handoff-store';
+import { useBotChats } from '../../state/bot-chats';
+import { openBotPage } from '../../state/bot-store';
 
 const ACTION: Record<NeedsYouItem['action'], string> = { answer: 'Answer', retry: 'Open channel', handoff: 'Write handoff', tasks: 'Open Tasks', 'save-findings': 'Save to memory', open: 'Open channel' };
 
@@ -22,12 +24,14 @@ export function NeedsYouCell() {
   // Each chat's table only: a reply streaming in changes its thread once a frame, and that need not draw the list again.
   const tables = useChatStore(useShallow((s) => Object.fromEntries(Object.entries(s.threads).map(([id, thread]) => [id, thread.table]))));
   const phases = useHandoffStore((s) => s.bySession); const automaticMemory = useHubStore((s) => s.preferences.automaticMemory);
-  const items = needsYou(sessions, records, tasks, tables, computers, { phases, automaticMemory });
+  const bots = useBotChats(useShallow((s) => Object.values(s.chats)));
+  const items = needsYou(sessions, records, tasks, tables, computers, { phases, automaticMemory }, bots);
   // Waiting times stay current while the list is open; Escape or a click elsewhere closes it.
   useEffect(() => { if (!open) return; const timer = setInterval(() => tick((n) => n + 1), 30000); const close = (e: MouseEvent | KeyboardEvent) => { if (e instanceof KeyboardEvent ? e.key === 'Escape' : !box.current?.contains(e.target as Node)) { setOpen(false); /* Escape from inside the list hands the focus back to the button that opened it, instead of losing it to the page (audit 1.72 A5). */ if (e instanceof KeyboardEvent && box.current?.contains(document.activeElement)) box.current.querySelector<HTMLElement>('.needs-you-cell')?.focus(); } }; window.addEventListener('mousedown', close); window.addEventListener('keydown', close); return () => { clearInterval(timer); window.removeEventListener('mousedown', close); window.removeEventListener('keydown', close); }; }, [open]);
   if (!items.length) return null;
   const go = (item: NeedsYouItem) => { setOpen(false); if (item.action === 'save-findings' && item.sessionId) { /* As closing a table does: the findings, then any tasks still waiting there back to To do, then the record. */ void forgetTable(item.sessionId); }
     else if (item.computerId) useWorkspaceStore.setState({ computerId: item.computerId, activeView: 'computer' });
+    else if (item.botId) openBotPage(item.botId);
     else if (item.action === 'tasks') useWorkspaceStore.getState().setView('tasks'); else if (item.action === 'handoff') useWorkspaceStore.getState().setView('memory'); else if (item.sessionId) jumpToChannel(item.sessionId); };
   return <div className="needs-you" ref={box}>
     {/* The separator is not drawn (the count is a pill), but it stays in the button's name: "Needs you · 2". */}

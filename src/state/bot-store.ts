@@ -3,6 +3,8 @@ import type { BotData, BotRun, BotSaved, BotView } from '../../shared/bots';
 import type { BotLearningRequest, BotLearningView } from '../../shared/bot-learning';
 import { botTeams, teamKey, type BotTeam } from '../../shared/bot-teams';
 import { workbench, workbenchAsk } from '../runtime/workbench';
+import { botChatSeen, lookingAt, useBotChats } from './bot-chats';
+import { useWorkspaceStore } from './workspace-store';
 
 /**
  * The Bots page's state (docs/bots.md, section 20): the bots as the host last gave them (`bot-list`, and each action's
@@ -104,6 +106,14 @@ export function selectTeam(key: string) { useBotStore.setState({ team: key, memb
 export function selectMember(member: string, tab?: BotTab) { useBotStore.setState(tab ? { member, tab } : { member }); }
 /** A bot wherever it is: its team, then the bot (a bot just made, or one named by a link from another team). */
 export function selectBot(bot: Pick<BotView, 'id' | 'folder'>, tab?: BotTab) { useBotStore.setState({ team: teamKey(bot.folder), member: bot.id, ...(tab ? { tab } : {}) }); }
+/** The Bots page at a bot (a desktop alert or Needs you about its chat): found in the list, or by the team its chat says, read before the page's list. */
+export function openBotPage(botId: string) {
+  const view = useBotStore.getState().data.bots.find((bot) => bot.id === botId); const chat = Object.values(useBotChats.getState().chats).find((item) => item.botId === botId);
+  if (view) selectBot(view); else if (chat?.team) useBotStore.setState({ team: chat.team, member: botId });
+  useWorkspaceStore.getState().setView('bots'); botChatSeen(botId);
+}
+/** The bot the person is looking at, for its chat's unread replies: the one shown while the Bots page is. */
+lookingAt(() => { const member = useBotStore.getState().member; return useWorkspaceStore.getState().activeView === 'bots' && member !== TEAM_OVERVIEW ? member : null; });
 
 /**
  * Reads what the page shows beyond the list: the chosen bot's lessons and runs; for a team's overview, the lessons of

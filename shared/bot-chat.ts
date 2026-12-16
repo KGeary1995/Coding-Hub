@@ -31,6 +31,17 @@ export interface BotChatView {
   /** A conversation is kept for it, so its history can be read while it is stopped. */ saved: boolean;
 }
 
+/** The window's requests about bots' chats (electron/services/bots/chats.ts checks each with its own schema). */
+export type BotChatRequestOf =
+  | { action: 'bot-chat-list' }
+  /** The person's message for a bot's chat that is not running (it starts, then takes it), or that waits for a free chat. */
+  | { action: 'bot-chat-say'; botId: string; text: string; images?: import('./chat').ChatImage[] }
+  /** Whether the person is writing in a bot's chat on the page (the hold). */
+  | { action: 'bot-chat-writing'; sessionId: string; writing: boolean }
+  /** A window that loaded again: a running chat's conversation, from its CLI's transcript, with its open approvals. */
+  | { action: 'bot-chat-resync'; sessionId: string }
+  /** /clear in a bot's chat: it stops, and its next message starts a new conversation. */
+  | { action: 'bot-chat-new'; botId: string };
 /** What the phone gets of every bot's chat (GET /api/bot-chats): the same for a chat that is a channel in the workspace (`workspace`). */
 export interface RemoteBotChat { botId: string; sessionId: string; running: boolean; runId: string | null; busy: boolean; waiting: string | null; workspace: boolean; queued: number; engine: 'claude' | 'codex' | 'custom'; agentName?: string }
 

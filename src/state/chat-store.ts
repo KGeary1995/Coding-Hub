@@ -128,8 +128,10 @@ function keepThreads(keep: (key: string) => boolean) {
   if (Object.keys(threads).every(keep)) return;
   useChatStore.setState({ threads: Object.fromEntries(Object.entries(threads).filter(([key]) => keep(key))) });
 }
-/** Frees the conversations (with their images) of channels no longer in the workspace. Linked computers' threads stay, and side chats' (forgetChat frees each as it closes). */
-export function forgetChatsExcept(sessionIds: Iterable<string>) { const kept = new Set(sessionIds); keepThreads((key) => isLinked(key) || isSideChat(key) || kept.has(key)); }
+/** Bots' chats the host runs on the Bots page (state/bot-chats.ts): no channel of the workspace, so their threads are not a removed channel's. */
+export const keptChats = new Set<string>();
+/** Frees the conversations (with their images) of channels no longer in the workspace. Linked computers' threads stay, and side chats' (forgetChat frees each as it closes), and bots' chats'. */
+export function forgetChatsExcept(sessionIds: Iterable<string>) { const kept = new Set(sessionIds); keepThreads((key) => isLinked(key) || isSideChat(key) || keptChats.has(key) || kept.has(key)); }
 /** Frees one thread: a side chat's, as it closes. */
 export function forgetChat(sessionId: string) { keepThreads((key) => key !== sessionId); }
 /** Frees the threads of linked computers no longer listed; this computer's own threads stay. */
@@ -248,7 +250,8 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
         const steps = [...(agent?.steps ?? []), event.step]; const over = Math.max(0, steps.length - SUBAGENT_STEPS);
         return { ...current, agents: { ...current.agents, [event.parentId]: { steps: over ? steps.slice(over) : steps, first: (agent?.first ?? event.index) + over, ended: false } } };
       }
-      case 'permission': return { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null, ...(event.toolUseId ? { toolUseId: event.toolUseId } : {}) }] };
+      // Once: a window that loaded again is told the approvals still open (PtyManager.replayChat), one of which it may have heard live.
+      case 'permission': return items.some((item) => item.kind === 'permission' && item.id === event.requestId) ? current : { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null, ...(event.toolUseId ? { toolUseId: event.toolUseId } : {}) }] };
       // Answers come only with a question answered (in any window): every window then shows it answered, with them.
       case 'permission-done': { const answers = answersOf(event.answers); return { ...current, items: items.map((item) => item.kind !== 'permission' || item.id !== event.requestId ? item : answers ? { ...item, answer: 'allowed', answers } : item.answer ? item : { ...item, answer: 'closed' }) }; }
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };

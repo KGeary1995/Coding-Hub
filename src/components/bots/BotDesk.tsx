@@ -17,6 +17,8 @@ import { Switch } from '../Switch';
 /** What the page's parts ask for: the host's actions, the sheets kept from the page before (a bot's settings, a routine, its runs, a skill offered), and where to go. */
 export interface BotActions {
   pause(bot: BotView): void; openChat(bot: BotView): void; runNow(bot: BotView, routine: Routine): void;
+  /** Stop (docs/bots.md, section 22): what it is doing now stops, its run recorded "Stopped by you."; and a chat run's message shown where it is in its conversation. */
+  stop(bot: BotView): void; showInChat(bot: BotView, run: BotRun): void;
   toggleRoutine(bot: BotView, routine: Routine): void; deleteRoutine(bot: BotView, routine: Routine): void; newSecret(bot: BotView, routine: Routine): void;
   editJob(bot: BotView): void; draftJob(bot: BotView, text: string): void; cancelJob(bot: BotView): void; saveJob(bot: BotView): void;
   approve(bot: BotView, item: LearnedItem): void; dismiss(bot: BotView, item: LearnedItem): void; undo(bot: BotView, item: LearnedItem): void;
@@ -217,7 +219,9 @@ function WorkPanel({ bot, runs, actions }: BotDeskProps) {
       : <ul className="bot-list">{runs.slice(0, WORK_ROWS).map((run) => { const said = (run.summary ?? '').split('\n').find((line) => line.trim()) ?? ''; return <li key={run.id} className="bot-item">
         <span className="bot-item-head"><strong>{runName(bot, run)}</strong><span className={`ui-badge ${RESULT_TONE[run.result]}`}>{RESULT[run.result]}</span></span>
         {(said || run.note) && <span className={`bot-item-sub bot-clamp${!said && (run.result === 'failed' || run.result === 'limited') ? ' error-message' : ''}`}>{said || run.note}</span>}
-        <span className="bot-item-sub">{when(run.startedAt ?? run.at)} · {firedWords(run.trigger)}</span></li>; })}</ul>}
+        <span className="bot-item-sub">{when(run.startedAt ?? run.at)} · {firedWords(run.trigger)}</span>
+        {/* A run sent to its chat: its message is in the conversation in the middle, scrolled to (docs/bots.md, section 22). */}
+        {run.where === 'chat' && <span className="bot-item-acts"><button type="button" className="quiet-button small" aria-label={`Show in its chat, ${runName(bot, run)}`} onClick={() => actions.showInChat(bot, run)}>Show in its chat</button></span>}</li>; })}</ul>}
     {runs && runs.length > WORK_ROWS && <p className="ui-hint">The newest {WORK_ROWS} of {runs.length}. All runs lists the rest.</p>}
   </Sec>;
 }

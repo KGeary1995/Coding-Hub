@@ -72,7 +72,7 @@ describe('the Bots page’s teams', () => {
     for (const where of [main, desk]) { expect(where).toContain('<h4>Needs you</h4>'); expect(where).toContain('<h4>Coming up</h4>'); expect(where).toContain('<h4>Latest work</h4>'); expect(where).toContain('Vera wants to keep these 2 lessons'); }
     expect(draw({ team: teams[2] })).toContain('This bot works in a folder of its own, with its own memory.');
   });
-  it('shows a bot in the middle with its job, three facts, Open chat and Run now, and nothing that says the chat is on this page', () => {
+  it('shows a bot in the middle as its conversation: its intro (job, three facts, questions for its role, Run now) leading its chat and the message box; no Open chat', () => {
     const html = draw({ bot: scout, learned: { a: { on: true, items: [lesson('l1', { status: 'saved' }), lesson('l2', { status: 'saved' }), lesson('l3', { status: 'undone' })] } } });
     const main = part(html, '<section class="bot-main"', '</section><button type="button" class="bot-scrim"');
     expect(main).toContain('<section class="bot-main" aria-label="Scout">'); expect(main).toContain('<h2 tabindex="-1" data-bot-fallback="true">Scout</h2><p>Team lead. Ready</p>');
@@ -80,10 +80,17 @@ describe('the Bots page’s teams', () => {
     expect(main).toContain('<h3>Scout, Team lead</h3></div></div>'); expect(main).not.toContain('You lead this team.');
     expect(draw({ team: teams[2], bot: solo })).toContain('<h3>Solo</h3><p>No job written yet. <button type="button" class="quiet-button small">Write its job under About</button></p>');
     expect(main.match(/<span class="bot-fact-label">[^<]*<\/span><span class="bot-fact-value">[^<]*/g)).toEqual(['<span class="bot-fact-label">Routines</span><span class="bot-fact-value">2 routines', '<span class="bot-fact-label">Work</span><span class="bot-fact-value">Morning check', '<span class="bot-fact-label">Memory</span><span class="bot-fact-value">2 lessons, 1 skill']);
-    expect(main).toContain('<button type="button" class="button primary"><svg'); expect(main).toContain('Open chat</button>'); expect(main).toContain('Its chat opens as a channel in the workspace.');
+    // The chat is on this page now (docs/bots.md, section 22): no Open chat; the intro leads the conversation, in the same scroll, above the message box.
+    expect(main).not.toContain('Open chat'); expect(main).not.toContain('opens as a channel');
+    expect(main.indexOf('class="chat-thread"')).toBeLessThan(main.indexOf('class="bot-col bot-lead"')); expect(main.indexOf('class="bot-col bot-lead"')).toBeLessThan(main.indexOf('class="chat-composer"'));
+    expect(main).toContain('<textarea rows="1" placeholder="Message Claude (Enter to send, Shift+Enter for a new line)" aria-label="Message to Claude"');
+    // Questions for its role (a bot with none is a Teammate), each a button; nothing a channel has that a bot's chat has not (Add agents, side question, permissions).
+    expect(main).toContain('<div class="bot-asks" role="group" aria-label="Ask Scout"><span class="bot-asks-lead">Ask Scout</span><button type="button" class="button secondary small">What can you do?</button><button type="button" class="button secondary small">What are you working on?</button></div>');
+    for (const channel of ['Add agents', 'Side question', 'aria-label="Permissions"']) expect(main, channel).not.toContain(channel);
     expect(main.match(/aria-label="Run now, [^"]*"/g)).toEqual(['aria-label="Run now, Morning check"', 'aria-label="Run now, Watch for failing checks"', 'aria-label="Run now, When asked"']);
+    // Stop only while it works; Pause and Details as before.
+    expect(main).not.toContain('>Stop</button>'); expect(part(draw({ bot: vera }), '<header class="bot-main-head"', '</header>')).toContain('<button type="button" class="button danger" title="Stop what it is doing now"><svg');
     expect(main).toMatch(/<button type="button" class="button secondary" title="[^"]*">.*Pause<\/button><button type="button" class="quiet-button bot-narrow" data-bot-details="true" aria-expanded="false">Details<\/button>/);
-    for (const chat of ['<textarea', '<input', 'Message', 'Send', 'Ask ']) expect(main, chat).not.toContain(chat);
     // Under details laid over the page, the rail, the roster and the middle are inert: Tab cannot reach what the scrim covers. Not for a team, whose details never lie over it.
     expect(under(true)).toEqual({ inert: '' }); expect(under(false)).toEqual({}); expect(html).not.toContain('inert');
     const covered = draw({ bot: scout, panelOpen: true }); expect(covered.match(/<(nav|section|aside)[^>]*inert=""/g)?.map((tag) => /class="([^"]*)"/.exec(tag)![1])).toEqual(['bot-rail', 'bot-roster', 'bot-main']); expect(draw({ panelOpen: true })).not.toContain('inert');
@@ -93,7 +100,7 @@ describe('the Bots page’s teams', () => {
   });
   it('says plainly that a Gemini CLI bot has no chat, and what Pause and the one switch hold', () => {
     const gemini = draw({ team: teams[0], bot: quill });
-    expect(gemini).not.toContain('Open chat'); expect(gemini).toContain('Quill has no chat: Gemini CLI has no chat channel in Trace. It works through its routines, each as a task in a new channel.');
+    expect(gemini).not.toContain('Open chat'); expect(gemini).toContain('Quill has no chat: Trace runs no chat for a Gemini CLI bot. It works through its routines, each as a task in a new channel.'); expect(gemini).not.toContain('<textarea');
     expect(gemini).toContain(PAUSED_NOTE); expect(gemini).toContain('Resume</button>'); expect(gemini).toContain('<p>Paused</p>');
     const all = draw({ bot: scout, data: { bots, pausedAll: true } });
     expect(all).toContain(PAUSED_ALL_RUN); expect(all).not.toContain(PAUSED_NOTE); expect(all).toMatch(/aria-label="Run now, Morning check" disabled="" title="Every bot is paused: resume them to run"/);

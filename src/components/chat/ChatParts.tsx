@@ -425,7 +425,7 @@ function MarkedText({ text }: { text: string }) {
 /** At a Round Table: `role` labels an agent's messages (driver or reviewer), and the person's messages say You. */
 export const Item = memo(function Item({ item, results, agents, agent, engine, author, answer, view, role, shade, decided, carded, quiet }: ItemProps) {
   // In a chat of its own nothing names who wrote a message (only its side of the thread says it): a screen reader is told (1.72 audit).
-  if (item.kind === 'user') return <div className={`chat-message user ${author ? 'table-you' : ''}`}>
+  if (item.kind === 'user') return <div className={`chat-message user ${author ? 'table-you' : ''}`} data-chat-item={item.id}>
     {author ? <p className="chat-author"><SeatAvatar seat="you" />You</p> : <span className="tr-sr-only">You said:</span>}
     {item.images.length > 0 && <div className="chat-images">{item.images.map((url, index) => <button key={index} className="chat-image" aria-label={`Enlarge image ${index + 1}`} onClick={() => view(url)}><img src={url} alt="" /></button>)}</div>}
     {item.text && <p className="chat-user-text">{item.text}</p>}

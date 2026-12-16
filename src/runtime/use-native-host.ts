@@ -9,6 +9,8 @@ import { refreshLinked, routeLinkedEvent } from './linked-terminals';
 import { linkedChatKey, receiveChat, receiveReplay } from '../components/chat/RemoteChat';
 import { archiveFindings, forgetTable, rememberTable, restoreTables } from './round-table';
 import { sideEvent, watchSideChats } from './side-chat';
+import { applyBotChats, botChatEvent, botChatReplied, loadBotChats } from '../state/bot-chats';
+import { openBotPage } from '../state/bot-store';
 import { applyChatEvent, chatEnded, chatStarted } from '../state/chat-store';
 import { arrangeTiles, channelsFullNote, channelsOf, createSession, hiddenSeats, resumeConfig, RESUMED_TITLE, leadOf, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
 import { focusTerminal, onWebGLContextLost, releaseRemovedTerminals, routeTerminalEvent, terminalDimensions } from './terminals';
@@ -170,7 +172,7 @@ export function useNativeHost() {
       if (envelope.event.type === 'ready') keepAcpSession(envelope.sessionId, envelope.runId, envelope.event.conversationId);
       // The step shown until now: a hierarchy table that comes to rest from a step under way marks its lead Replied (chainTurnDone).
       const stepBefore = envelope.event.type === 'table' ? useChatStore.getState().threads[envelope.sessionId]?.table?.chain?.step : undefined;
-      applyChatEvent(envelope); if (envelope.event.type === 'done') chatTurnDone(envelope.sessionId, envelope.event.isError); if (envelope.event.type === 'table' && envelope.event.table) { rememberTable(envelope.sessionId, envelope.event.table); chainTasks(envelope.sessionId, envelope.event.table); chainTurnDone(envelope.sessionId, stepBefore, envelope.event.table); }
+      applyChatEvent(envelope); if (envelope.event.type === 'done') { chatTurnDone(envelope.sessionId, envelope.event.isError); botChatReplied(envelope.sessionId); } if (envelope.event.type === 'table' && envelope.event.table) { rememberTable(envelope.sessionId, envelope.event.table); chainTasks(envelope.sessionId, envelope.event.table); chainTurnDone(envelope.sessionId, stepBefore, envelope.event.table); }
       // Tasks from Tasks the host removed from a hierarchy table without starting them (dropped, or the table closed): back to To do.
       if (envelope.event.type === 'table' && envelope.event.discarded?.length) void returnTasks(envelope.sessionId, envelope.event.discarded, envelope.event.table?.chain?.task);
       // Closed by the person, here or from a phone or linked computer: forgotten, and its hidden seats stopped and removed.
@@ -179,6 +181,8 @@ export function useNativeHost() {
     const unsubscribeTables = useWorkspaceStore.subscribe(restoreTables);
     // A side chat closes with its channel's run.
     const unsubscribeSides = watchSideChats();
+    // Bots' chats the host runs on the Bots page (docs/bots.md, section 22): the whole list on each change, and as the window opens.
+    const unsubscribeBotChats = host.onBotChats(applyBotChats); void loadBotChats();
     const stopRecent = rememberProjects();
     const stopTasks = startTaskAutomation();
     // A closed Round Table's findings that could not be written to shared memory stay with its channel (Needs you lists
@@ -187,6 +191,8 @@ export function useNativeHost() {
     const unsubscribe = host.onSessionEvent((event) => {
       // A side chat's run has no channel: its start and end go to its panel.
       if (sideEvent(event)) { routeTerminalEvent(event); return; }
+      // Nor has a bot's chat the host runs on the Bots page: its state comes with the host's list (state/bot-chats.ts).
+      if (botChatEvent(event)) return;
       // A terminal's turn end; a chat's comes as its 'done' (chatTurnDone), so its Stop hook is left alone (hookTurnDone).
       if (event.type === 'answered' && event.finished) hookTurnDone(event.sessionId);
       // A chat channel's thread starts (or continues, when resuming) with each run and closes its approvals at exit.
@@ -224,7 +230,8 @@ export function useNativeHost() {
     // An agent (task tools) or a plugin changed the Tasks board: shown at once.
     const unsubscribeTasks = host.onTasksChanged(() => { void loadTasks().then(() => refreshTaskWatch()); });
     // A clicked desktop notification opens what it is about.
-    const unsubscribeAlerts = host.onAlertClick((target) => { if ('sessionId' in target) jumpToChannel(target.sessionId); else if ('computerId' in target) useWorkspaceStore.setState({ computerId: target.computerId, activeView: 'computer' }); else if (target.section) openSettings(target.section); else useWorkspaceStore.getState().setView(target.view); });
+    // A bot's chat that needs the person opens the Bots page at that bot (it has no channel to jump to).
+    const unsubscribeAlerts = host.onAlertClick((target) => { if ('sessionId' in target) jumpToChannel(target.sessionId); else if ('computerId' in target) useWorkspaceStore.setState({ computerId: target.computerId, activeView: 'computer' }); else if (target.section) openSettings(target.section); else if (target.view === 'bots' && target.bot) openBotPage(target.bot); else useWorkspaceStore.getState().setView(target.view); });
     // A phone resumed a conversation from its History: a channel for it here, as Session history's Resume makes.
     const unsubscribeResume = host.onRemoteResume((request) => { const error = remoteResume(request); host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) }); });
     // A bot task routine's run is due (docs/bots.md; scheduled jobs' from 1.39.0): its channel opens here, and its task is sent once the agent is ready.
@@ -276,7 +283,7 @@ export function useNativeHost() {
     });
     void load(); reloadWorkspace = () => { void load(); };
     void refreshEngines();
-    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribeBots(); unsubscribePreview(); unsubscribeScreen(); };
+    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeBotChats(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribeBots(); unsubscribePreview(); unsubscribeScreen(); };
   }, []);
   useEffect(() => { releaseRemovedTerminals(sessionIds ? sessionIds.split('\n') : []); }, [sessionIds]);
 }
