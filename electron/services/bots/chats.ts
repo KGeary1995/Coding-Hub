@@ -468,6 +468,8 @@ export class BotChats {
    * the reply ends. A lowered level reaches a running chat at once either way: it is never ignored for the person's own messages.
    */
   refresh(given?: readonly Bot[]) {
+    // The bots are read only while a chat runs: this is asked whenever bots change, which is often.
+    if (![...this.chats.values()].some((chat) => chat.status === 'running')) return;
     let bots = given; if (!bots) try { bots = this.host.bots(); } catch { return; }
     for (const chat of this.chats.values()) {
       if (chat.status !== 'running' || !chat.runId || !chat.config || this.stops.has(chat.sessionId)) continue;
