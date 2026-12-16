@@ -533,6 +533,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (envelope.event.type === 'done' && !envelope.event.isError) checkEvent('turn-ended', envelope.sessionId);
   // A routine run sent to a bot's chat ends with that chat's reply (docs/bots.md, section 4).
   if (envelope.event.type === 'done') try { bots?.chatEvent(envelope.sessionId, 'done', envelope.event.isError); } catch { hostHealth?.record('bots-event-failed'); }
+  // A message went into a chat: a Team room turn stopped before its message was in is stopped now (docs/bots.md, section 23.8).
+  if (envelope.event.type === 'user') try { bots?.chatEvent(envelope.sessionId, 'user', false, envelope.event.text); } catch { hostHealth?.record('bots-event-failed'); }
   // Turns from Discord end with their reply there, and bots' approvals go to Discord and back (docs/bots.md, section 19).
   if (['user', 'assistant', 'done', 'permission', 'permission-done', 'notice'].includes(envelope.event.type)) try { discord?.chatEvent(envelope.sessionId, envelope.runId, envelope.event); } catch { hostHealth?.record('discord-event-failed'); }
   // Its text, for the routine run's summary and its lessons (docs/bots.md, section 12): only a bot's chat or a task routine's channel keeps it.
@@ -1677,7 +1679,8 @@ else app.whenReady().then(() => {
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
     // Discord's stop says so in the chat ("Stopped from Discord."); a pause or a removal says "Stopped." (`by` 'trace').
     // A paused or removed bot's chat that leads a Round Table: the table's turns stop too, so the bot does not work on through it.
-    interruptChat: (sessionId, by) => { if (by === 'trace') manager.stopTableOf(sessionId); manager.interruptTurn(sessionId, by ?? 'discord'); },
+    // Its answer: whether a reply was under way (a room turn's Stop waits for one that has not opened yet: section 23.8).
+    interruptChat: (sessionId, by) => { if (by === 'trace') manager.stopTableOf(sessionId); return manager.interruptTurn(sessionId, by ?? 'discord'); },
     // A team is added only for a folder on the host's own list of projects (docs/bots.md, section 21).
     knownProject: (directory) => knownProject(directory),
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
