@@ -2250,7 +2250,8 @@ did not see this. Nobody is working on it now: name the bot you want, or ask aga
 request is never dropped silently; it is not sent as an alert (the person is in the room). A room hand-off is not posted
 to the receiver's Discord channel. Other room runs (a named bot, a receiver) are not asked for a `Handoff:` line; one
 they write anyway is section 16's, with its opt-in and its alert when refused: the room's waiver of the opt-in ends
-with the lead's own hand-off, and does not pass on to the receiver's.
+with the lead's own hand-off, and does not pass on to the receiver's. A receiver's line also needs `acceptsOutside`
+of the bot it names (22.5: its run counts as outside input); a named bot's does not.
 
 ### 22.5 Levels
 
@@ -2267,7 +2268,15 @@ with the lead's own hand-off, and does not pass on to the receiver's.
 - **Nothing the lead writes raises a bot**: its job text is a bot's words and stays fenced, only the last `Handoff:` line
   counts and only one bot gets it, and a name outside the team or with pattern characters is matched as text within the team.
 - **Outside text keeps `routineLevel` and its fencing**, as before: routines, events, and section 16's hand-offs are
-  unchanged. A room run is trusted (the person's words), so its lessons are saved at once (section 12).
+  unchanged.
+- **Trusted, or outside input:** a room run of a request the person sent the bot themselves (a bot named with @, a team
+  of one, the lead's own turn) is trusted (the person's words), so its lessons are saved at once (section 12). **A run
+  of a request a lead handed on counts as outside input** (`enqueue`: `untrusted` when `room.from` is set; the owner's
+  decision of 2026-12-15): a bot's note shaped it, and that bot may have read outside text. So its lessons wait for the
+  person's approval, as those of any run that read outside text, and its own onward `Handoff:` line is section 16's for
+  an untrusted run: refused (code `outside`) unless the bot it names takes jobs from runs that read outside text
+  (`acceptsOutside`), and when it goes, the next run is marked as from such a run too. It holds after a restart (`from`
+  is read back from the work message).
 
 ### 22.6 Where a room turn runs, and its result
 
@@ -2358,7 +2367,9 @@ moved mid-turn; a room file in use (a send refused, no second work message, the 
 Stop leaving a waiting routine alone, a bot of another team (`BOT_MISSING`), Stop held until the turn opens and given up
 after 5 minutes; a team pause and Pause all during room work; minutes a run on a room turn and `running` after it; a
 restart of a handed-on request with the hand-off log gone, and with no place in its chain known; a name read within the
-sender's team first; the person's earlier messages outside the fence and a bot's text unable to forge their marking.
+sender's team first; the person's earlier messages outside the fence and a bot's text unable to forge their marking; a
+handed-on run's lessons held for approval (a named bot's, the lead's own and a team of one's saved at once), its onward
+hand-off refused without `acceptsOutside` and marked untrusted with it, and both after a restart.
 
 Not tried: any real Claude Code or Codex turn sent through the room (the spike ran the lead's message as a routine's
 `fresh` run, not in a chat, and with the teammates in the bot's instructions rather than its message), a real chat's

@@ -211,7 +211,8 @@ interface Queued { id: string; botId: string; routineId: string; at: Date; fired
  * A Team room request a bot works on (docs/bots.md, section 22): its team's room, its work message there, the person's
  * message and words. `routing`: the lead's turn that decides who does it; `from`: the lead handed it on, with its note;
  * `chain`: that hand-off's place in its chain. The words are always the person's, never outside text. Its level is
- * `roomLevel`'s: the bot's own for a request the person sent it, lower for one a lead handed on.
+ * `roomLevel`'s: the bot's own for a request the person sent it, lower for one a lead handed on, whose run also counts
+ * as outside input (`enqueue`): the lead's note is a bot's.
  */
 interface RoomContext { teamId: string; work: string; request: string; ask: string; routing?: true; from?: { botId: string; name: string; note: string }; chain?: Chain }
 /** The routine as one run asks it: a Run now's `extra` after its instruction. */
@@ -1203,11 +1204,15 @@ export class BotService {
     this.enqueue(bot, routine, this.now(), fired, details, false); void this.pump().catch(() => {}); return true;
   }
   /** `handoff`: a job another bot handed it (`details` its text); untrusted as the sender's run was, not as its details make it. */
-  /** `room`: a Team room request (section 22), `details` the person's words: never outside input. */
+  /**
+   * `room`: a Team room request (section 22), `details` the person's words. One the person sent the bot themselves is
+   * never outside input. One a lead handed on (`room.from`) is: a bot's note shaped it, and that bot may have read outside
+   * text, so its lessons wait for the person and its own hand-off needs the receiver's acceptsOutside (section 16).
+   */
   private enqueue(bot: Bot, routine: Routine, at: Date, fired: string, details: string | null, manual: boolean, extra?: string, handoff?: HandoffContext, room?: RoomContext): Queued | undefined {
     // Owed once: a routine already waiting is not queued twice (a schedule that passed again meanwhile counts once).
     if (!manual && this.queue.some((item) => item.routineId === routine.id && !item.details && !details)) return undefined;
-    const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual, untrusted: room ? false : handoff ? handoff.untrusted : untrustedRun(routine, details), ...(extra ? { extra } : {}), ...(handoff ? { handoff } : {}), ...(room ? { room } : {}) }; this.queue.push(item);
+    const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual, untrusted: room ? Boolean(room.from) : handoff ? handoff.untrusted : untrustedRun(routine, details), ...(extra ? { extra } : {}), ...(handoff ? { handoff } : {}), ...(room ? { room } : {}) }; this.queue.push(item);
     this.record(item, { result: 'queued', note: 'Waiting for its turn.', ...(details ? { details: details.slice(0, 8000) } : {}) }); this.host.changed(); return item;
   }
   private dropQueued(match: (item: Queued) => boolean, note: string) {
