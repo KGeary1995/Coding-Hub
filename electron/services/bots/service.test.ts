@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BotData, BotInput, RoutineInput } from '../../../shared/bots';
+import type { BotData, BotInput, BotRun, RoutineInput } from '../../../shared/bots';
 import type { EngineInfo } from '../../../shared/ipc';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { BotService, RUNNER_LOST_NOTE, type BotChatRequest, type BotHost } from './service';
@@ -55,6 +55,33 @@ function setup(start = '2026-12-07T12:00:00Z') {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('BotService', () => {
+  it('Stop on the Bots page stops the run under way (recorded as stopped by you) and the reply in its chat, and drops what waits; nothing is paused', async () => {
+    const { service, host, clock } = setup('2026-12-07T12:00:00Z');
+    const interrupted: { sessionId: string; by?: string }[] = []; host.interruptChat = (sessionId, by) => { interrupted.push({ sessionId, by }); };
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
+    const second = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Evening check', trigger: { kind: 'schedule', cron: '0 20 * * *', timezone: 'America/New_York' } }) }) as BotData).bots[0].routines[1];
+    clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick(); expect(service.data().bots[0].state).toBe('running');
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: second.id });
+    const data = await service.execute({ action: 'bot-stop', id: bot.id }) as BotData;
+    const runs = await service.execute({ action: 'bot-runs', botId: bot.id }) as BotRun[];
+    expect(runs.find((run) => run.routineId !== second.id)).toMatchObject({ result: 'failed', note: 'Stopped by you.' });
+    expect(runs.find((run) => run.routineId === second.id)).toMatchObject({ result: 'skipped', note: 'Skipped: you stopped it.' });
+    expect(interrupted).toContainEqual({ sessionId: bot.chatSessionId, by: 'you' });
+    expect(data.bots[0]).toMatchObject({ paused: false, state: 'idle' });
+    // Its chat's reply ending afterwards is not read as the stopped run's.
+    service.chatEvent(bot.chatSessionId, 'done', true); await flush();
+    expect((await service.execute({ action: 'bot-runs', botId: bot.id }) as BotRun[]).find((run) => run.routineId !== second.id)?.note).toBe('Stopped by you.');
+  });
+  it('holds a routine while every bot chat the host runs is busy, saying so, and sends it at the next try', async () => {
+    const { service, clock, held, delivered } = setup('2026-12-07T12:00:00Z');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
+    held('full' as never); clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
+    expect((await service.execute({ action: 'bot-runs', botId: bot.id }) as BotRun[])[0]).toMatchObject({ result: 'queued', note: 'Waiting: all 4 bots’ chats are busy. It goes as soon as one is free.' });
+    held('sent'); clock.now = new Date('2026-12-07T13:01:00Z'); await service.tick();
+    expect(delivered).toHaveLength(2); expect(service.data().bots[0].state).toBe('running');
+  });
   it('names the routine a bot is running now, for the Bots page’s roster, and nothing once the run ends or its routine is gone', async () => {
     const { service, clock } = setup('2026-12-07T12:00:00Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

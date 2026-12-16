@@ -94,6 +94,7 @@ import { guideTurnEnded } from '../state/guide-store';
 import { receiveUndo } from '../state/undo-store';
 import { scheduledRun } from './scheduled-run';
 import { botRun } from './bot-run';
+import { CONTINUE_REQUEST } from '../../shared/bot-chat';
 import { sendToChannel } from './send-to-channel';
 import { loadPreviews, receivePreview } from '../state/preview-store';
 import { lookOf, useAgentStore } from '../state/agent-store';
@@ -288,8 +289,8 @@ export function useNativeHost() {
  * `interrupted`: chats among `ids` cut off mid-reply when Trace quit (PtyManager.interrupted): each is sent CONTINUE_REQUEST once running.
  * Starting one takes its terminal up again, so it needs no saved conversation, and it is said apart.
  */
-/** What a chat cut off mid-reply by Trace closing is sent once it is running again. */
-export const CONTINUE_REQUEST = 'Trace closed while you were in the middle of your reply (an update or a restart), so that reply was cut off. Check what you had already done, then continue where you left off.';
+/** What a chat cut off mid-reply by Trace closing is sent once it is running again (a bot's chat on the Bots page is sent the same by the host). */
+export { CONTINUE_REQUEST };
 export async function resumeChannels(ids: string[], kept: string[] = [], interrupted: string[] = []) {
   await new Promise((resolve) => setTimeout(resolve, 300));
   const running = (id: string) => useWorkspaceStore.getState().sessions.find((item) => item.id === id)?.status === 'running';

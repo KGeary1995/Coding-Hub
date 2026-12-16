@@ -108,7 +108,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose,
       <BotAccountField engine={answers.engine} profile={profile} onChange={setProfile} />
       <label className="ui-field">Its chat may<select aria-label="Bot permission" value={answers.permissions} onChange={(e) => set({ permissions: e.target.value === 'edits' ? 'edits' : 'ask' })}>{(Object.keys(CHAT_MAY) as (keyof typeof CHAT_MAY)[]).map((key) => <option key={key} value={key}>{CHAT_MAY[key]}</option>)}</select>
         <small className="ui-hint">What it may do when you write to it. Its routines always start at Ask. You can change both in its settings.</small></label>
-      {!template?.routine && !botHasChat(answers.engine.engine) && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>Gemini CLI has no chat in Trace. Choose another agent to talk to this bot.</span></p>}</>}
+      {!template?.routine && !botHasChat(answers.engine.engine) && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>A Gemini CLI bot has no chat in Trace. Choose another agent to talk to this bot.</span></p>}</>}
     {step === 'review' && answers && id && <WizardReview id={id} answers={answers} agents={agents} />}
     {step === 'review' && answers && (answers.engine.engine === 'claude' || answers.engine.engine === 'codex') && <p className="ui-hint">It uses only the skills and apps it comes with, not your Claude.ai connectors or plugins. To let it use those too, turn on Use my Claude.ai connectors and plugins too in its settings.</p>}
     {step === 'review' && pausedAll && template?.routine && <p className="ui-hint">Every bot is paused, so it cannot try a run now. Create it, then resume bots.</p>}

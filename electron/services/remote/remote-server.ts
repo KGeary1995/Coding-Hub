@@ -10,7 +10,7 @@ import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
 import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
-import { chatRequestSchema, modelValue, permissionLevelSchema } from '../../../shared/schemas';
+import { chatImage, chatRequestSchema, modelValue, permissionLevelSchema } from '../../../shared/schemas';
 import { MAX_SEATS } from '../../../shared/table-seats';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
 import { exitNotice, isPersonInput } from '../../../shared/terminal-input';
@@ -109,6 +109,15 @@ export interface RemoteHost {
   botAction?(action: import('../../../shared/remote').RemoteBotAction): Promise<void>;
   /** A signed webhook for a bot routine (docs/bots.md, section 5.3), checked before any device key; its answer's status. */
   botHook?(routineId: string, timestamp: string | undefined, signature: string | undefined, body: Buffer): { status: 200; duplicate: boolean } | { status: 401 | 429 };
+  /**
+   * Bots' chats the host runs on the Bots page (docs/bots.md, section 22): their session ids (a phone may follow one, send to
+   * it and answer it as a channel's chat, though it is no channel), every bot's chat for a phone (GET /api/bot-chats), the
+   * person's message for one that may not be running (POST /api/bot-chat: it starts), and the bot a chat is, for its alerts.
+   */
+  botChats?(): string[];
+  botChatList?(): import('../../../shared/bot-chat').RemoteBotChat[];
+  botChatSay?(botId: string, text: string, images: import('../../../shared/chat').ChatImage[]): Promise<{ queued?: true }>;
+  botChatName?(sessionId: string): { botId: string; name: string } | null;
   taskStatus?(id: string, status: Task['status']): Promise<void>;
   /** Session history's CLI conversations, newest first, each with the name the person gave it there. */
   history?(): Promise<(NativeConversation & { label?: string })[]>;
@@ -232,6 +241,8 @@ const RUN_REFUSED = `This phone can’t start or stop agents. On the computer, t
 const HANDOFF_REFUSED = `This phone can’t leave handoffs for the agents. On the computer, turn on ${PHONE_ACCESS_PLACE} → Can start and stop agents for it.`;
 /** A bot routine's webhook body, at most (webhook.ts WEBHOOK_BODY). */
 const BOT_HOOK_BODY = 64 * 1024;
+/** A phone's message for a bot's chat (POST /api/bot-chat), as /api/chat takes a message's text and images. */
+const botChatSchema = z.object({ botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).default([]) }).strict();
 const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict()]);
 const taskStatusSchema = z.object({ id: z.uuid(), status: z.enum(['todo', 'working', 'review', 'done']) }).strict();
 const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
@@ -598,8 +609,9 @@ export class RemoteServer {
     if (event.type === 'attention') {
       const message = event.message.length > ATTENTION_LIMIT ? event.message.slice(0, ATTENTION_LIMIT - 1) + '…' : event.message;
       this.attention.set(event.sessionId, { runId: event.runId, message, id: `a${++this.attentionIds}`, ...(event.kind ? { kind: event.kind } : {}) }); this.broadcastChannels();
-      // A push message is one 4 KB record; the desktop's own alert shows as much.
-      if (this.server) void this.alert(event.sessionId, 'waiting', `${this.channelLabel(event.sessionId)} needs you`, message.slice(0, ALERT_BODY)).catch(() => {});
+      // A push message is one 4 KB record; the desktop's own alert shows as much. A bot's chat on the Bots page is named by its bot, and opens the phone's Bots at it.
+      const bot = this.host.botChatName?.(event.sessionId) ?? null;
+      if (this.server) void (bot ? this.alert(event.sessionId, 'waiting', `${bot.name} needs you`, message.slice(0, ALERT_BODY), undefined, { view: 'bots', botId: bot.botId }) : this.alert(event.sessionId, 'waiting', `${this.channelLabel(event.sessionId)} needs you`, message.slice(0, ALERT_BODY))).catch(() => {});
       return;
     }
     // The phone shows why a CLI stopped the way the desktop does.
@@ -663,7 +675,8 @@ export class RemoteServer {
    */
   channelsChanged() {
     // Channels that left the workspace keep no screen or prompt here, whether or not a phone is connected.
-    const current = new Set(this.host.sessions().map((session) => session.id));
+    // A bot's chat the host runs is no channel, but phones follow it as one: its replay and its approval stay (docs/bots.md, section 22).
+    const current = new Set([...this.host.sessions().map((session) => session.id), ...(this.host.botChats?.() ?? [])]);
     for (const id of [...this.replay.keys()]) if (!current.has(id)) this.forget(id);
     for (const id of this.chats.sessionIds()) if (!current.has(id)) this.chats.forget(id);
     for (const id of [...this.attention.keys()]) if (!current.has(id)) this.attention.delete(id);
@@ -796,7 +809,11 @@ export class RemoteServer {
     const payload = `event: resize\ndata: ${eventJSON({ sessionId, runId, cols, rows })}\n\n`;
     for (const stream of this.streams) if (stream.kind === 'phone' && stream.sessionId === sessionId) this.write(stream, payload);
   }
-  private local(sessionId: string) { return this.host.sessions().some((session) => session.id === sessionId); }
+  private local(sessionId: string) { return this.host.sessions().some((session) => session.id === sessionId) || Boolean(this.host.botChats?.().includes(sessionId)); }
+  /** Bots' chats the host runs changed (started, stopped): nothing is sent, but their replays are kept while they are known. */
+  botChatsChanged() { /* Their chat events reach phones following them through onChat; channelsChanged keeps their replays. */ }
+  /** What a channel of this computer (or a bot's chat) waits for now, as Needs you says it; null when nothing. */
+  attentionOf(sessionId: string): string | null { return this.attention.get(sessionId)?.message ?? null; }
   private write(stream: Stream, text: string) {
     if (stream.held) { stream.held.push(text); return; }
     // A phone on a slow link or busy channel: rather than a backlog of old output (which it would draw seconds late, or
@@ -1293,6 +1310,25 @@ export class RemoteServer {
       if (!this.host.botAction) return this.send(response, 409, { error: 'This computer cannot change its bots right now.' });
       try { await this.host.botAction(parsed.data); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be changed.' }); }
       return this.send(response, 200, { ok: true });
+    }
+    // Bots' chats (docs/bots.md, section 22): reading them is open to every paired device, as /api/bots is; writing to one is a chat
+    // request, refused to a watch-only phone as /api/chat refuses it. A running one is then followed, written to and answered
+    // through /api/stream, /api/chat and /api/transcript with its session id, as a channel's chat is.
+    if (request.method === 'GET' && url.pathname === '/api/bot-chats') {
+      if (!this.host.botChatList) return this.send(response, 409, { error: 'This computer cannot show its bots’ chats right now.' });
+      try { return this.send(response, 200, this.host.botChatList()); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bots’ chats could not be read.' }); }
+    }
+    if (request.method === 'POST' && url.pathname === '/api/bot-chat') {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: WATCH_ONLY }); }
+      // A message may carry images, so it takes one of the device's places for chat requests, as /api/chat does.
+      if ((this.chatting.get(device.id) ?? 0) >= CHAT_AT_ONCE) { request.resume(); return this.send(response, 429, { error: CHAT_BUSY }); }
+      return this.counted(this.chatting, device.id, async () => {
+        const parsed = botChatSchema.safeParse(await this.body(request, CHAT_BODY)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid message. Images must be PNG, JPEG, GIF or WebP, at most 10 per message.' });
+        const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
+        if (!this.me(now).canRun) return this.send(response, 403, { error: WATCH_ONLY });
+        if (!this.host.botChatSay) return this.send(response, 409, { error: 'This computer cannot take messages for its bots right now.' });
+        try { return this.send(response, 200, { ok: true, ...await this.host.botChatSay(parsed.data.botId, parsed.data.text, parsed.data.images) }); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The message could not be delivered.' }); }
+      });
     }
     if (request.method === 'GET' && url.pathname === '/api/history') {
       if (!this.host.history) return this.send(response, 409, { error: 'This computer cannot show its CLI history right now.' });

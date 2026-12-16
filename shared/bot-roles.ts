@@ -10,7 +10,7 @@ export type BotRoleId = typeof BOT_ROLE_IDS[number];
 export type RoleEngine = 'claude' | 'codex' | 'gemini';
 export interface BotRole {
   id: BotRoleId; /** As the page and the bot's `title` say it. */ name: string; /** What it does, in plain words, under its name in Add a bot. */ what: string;
-  /** The name a new bot of this role is offered, and the agent it is offered when that agent is used on this computer (Claude Code for Writer and Researcher, not the mock-up's Gemini CLI, which has no chat in Trace: the owner's decision). */ botName: string; engine: RoleEngine;
+  /** The name a new bot of this role is offered, and the agent it is offered when that agent is used on this computer (Claude Code for Writer and Researcher, not the mock-up's Gemini CLI: a Gemini CLI bot has no chat in Trace, the owner's decision). */ botName: string; engine: RoleEngine;
   /** Its job to begin with: the bot's instructions, for the person to rewrite under About. */ instructions: string;
   /** Things to ask it, for its chat on the page (a later stage). */ asks: readonly string[];
 }

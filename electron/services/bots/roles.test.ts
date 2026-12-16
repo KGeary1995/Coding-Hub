@@ -15,7 +15,7 @@ describe('bot roles', () => {
   it('has the seven roles of the approved design, Team lead first and Teammate, the blank one, last', () => {
     expect(BOT_ROLES.map((role) => role.name)).toEqual(['Team lead', 'Reviewer', 'Tester', 'Writer', 'Researcher', 'Builder', 'Teammate']); expect(BOT_ROLES.map((role) => role.id)).toEqual([...BOT_ROLE_IDS]);
     expect(BOT_ROLES.map((role) => [role.botName, role.engine])).toEqual([['Scout', 'claude'], ['Vera', 'codex'], ['Tess', 'claude'], ['Quill', 'claude'], ['Rhea', 'claude'], ['Bram', 'claude'], ['Nova', 'claude']]);
-    // No role starts on Gemini CLI, which has no chat in Trace (the owner's decision; the mock-up had Writer and Researcher on it).
+    // No role starts on Gemini CLI: a Gemini CLI bot has no chat in Trace (the owner's decision; the mock-up had Writer and Researcher on it).
     expect(BOT_ROLES.some((role) => role.engine === 'gemini')).toBe(false);
     expect(new Set(BOT_ROLES.map((role) => role.botName)).size).toBe(7); expect(DEFAULT_ROLE).toBe('teammate');
     // A role this Trace does not know (a later Trace's) reads as Teammate.

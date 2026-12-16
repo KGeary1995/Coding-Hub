@@ -30,7 +30,7 @@ export const basicLevel = (level: 'ask' | 'edits' | 'auto' | 'full') => level ==
 export const levelFor = (engine: string | undefined, level: 'ask' | 'edits' | 'auto' | 'full') => engine === 'claude' ? level : basicLevel(level);
 export const permissionLevel = (config: { engine?: string; permissions?: 'ask' | 'edits' | 'auto' | 'full' }) => levelFor(config.engine, config.permissions ?? DEFAULT_PERMISSIONS);
 const permissions = permissionLevelSchema.optional();
-const chatImage = z.object({ mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), data: z.string().min(1).max(14 * 1024 * 1024).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
+export const chatImage = z.object({ mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), data: z.string().min(1).max(14 * 1024 * 1024).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
 /**
  * A Round Table finding as saved with its table and passed back when the table opens again (shared/findings.ts). The
  * fields Trace 1.20's Gemini seat wrote (source, gemini, geminiNote, duplicateOf) are still read, never written.

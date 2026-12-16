@@ -5,8 +5,9 @@ import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
 import { SUBMIT_DELAY_MS, submitDelay, type ChannelConfig, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
+import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
 import { HERMES_STEER } from '../../../shared/hermes';
-import { exitTail, HIGH_WATER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, sideDeclined, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
+import { exitTail, HIGH_WATER, HOST_OWNER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, sideDeclined, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
 import type { IPtyForkOptions } from 'node-pty';
 import type { ChatProcess } from '../chat/chat-process';
 import { decodeJournal, Journal } from '../runner/journal';
@@ -278,6 +279,18 @@ describe('PTY lifecycle and IPC ownership', () => {
     release();
     await Promise.all(starts);
   });
+  it('gives bots’ chats the host runs (HOST_OWNER) an allowance of their own beside the channels, and a reload of a window never stops them', async () => {
+    const { manager } = fixture();
+    const bots = await Promise.all(Array.from({ length: BOT_CHAT_LIMIT }, (_, index) => manager.start(HOST_OWNER, request(`bot-${index}`))));
+    await expect(manager.start(HOST_OWNER, request('bot-more'))).rejects.toMatchObject({ code: 'BOT_CHAT_LIMIT' });
+    // The channels still have all of theirs.
+    await Promise.all(Array.from({ length: MAX_CHANNELS }, (_, index) => manager.start(7, request(`channel-${index}`))));
+    await expect(manager.start(7, request('channel-more'))).rejects.toMatchObject({ code: 'SESSION_LIMIT' });
+    // The window may stop the host's run (the Bots page draws it); its own reload stops only its own runs.
+    await manager.stopOwner(7); expect(manager.running().filter((run) => run.sessionId.startsWith('bot-'))).toHaveLength(BOT_CHAT_LIMIT);
+    await manager.stop(7, { sessionId: bots[0].sessionId, runId: bots[0].runId }); expect(manager.running().some((run) => run.sessionId === 'bot-0')).toBe(false);
+    await manager.start(HOST_OWNER, request('bot-more'));
+  });
   it('cancels a pending launch when its renderer closes, before spawning anything', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -506,6 +519,31 @@ describe('Chat channels', () => {
     paused = null;
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
     expect(events.at(-1)).toMatchObject({ type: 'exit' });
+  });
+  it('lets the window write to and answer a bot’s chat the host runs, says where its turn is, and gives a window that loaded again its conversation and open approval', async () => {
+    const chats: { owner: number; envelope: ChatEnvelope }[] = []; const asked: unknown[] = [];
+    const history = { type: 'history' as const, messages: [{ role: 'user' as const, text: 'earlier', images: 0 }], results: {} };
+    const manager = new PtyManager(() => {}, { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (owner, envelope) => chats.push({ owner, envelope }), chatHistory: (config) => { asked.push(config); return history; } });
+    managers.push(manager);
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    const session = await manager.start(HOST_OWNER, chatRequest('bot-chat'));
+    expect(manager.chatState('bot-chat')).toEqual({ runId: session.runId, turnOpen: false, awaiting: false });
+    // The window (owner 1) writes to it as to its own chat; its events say the host's owner.
+    manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'please write a file', images: [] });
+    expect(manager.chatState('bot-chat')?.turnOpen).toBe(true);
+    await until(() => chats.some((chat) => chat.envelope.event.type === 'permission'));
+    expect(chats.every((chat) => chat.owner === HOST_OWNER)).toBe(true); expect(manager.chatState('bot-chat')?.awaiting).toBe(true);
+    const permission = chats.find((chat) => chat.envelope.event.type === 'permission')!.envelope.event as { requestId: string };
+    // A window that loaded again: the conversation from the CLI's transcript, the reply under way, the model and the approval still open.
+    chats.length = 0; expect(await manager.replayChat('bot-chat')).toBe(true);
+    expect(asked).toEqual([expect.objectContaining({ resumeId: '11111111-2222-4333-8444-555555555555' })]);
+    expect(chats.map((chat) => chat.envelope.event.type)).toEqual(['history', 'ready', 'permission']);
+    expect(chats[0].envelope.event).toMatchObject({ type: 'history', working: true, messages: history.messages });
+    expect((chats[2].envelope.event as { requestId: string }).requestId).toBe(permission.requestId);
+    manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: permission.requestId, allow: true });
+    await until(() => manager.chatState('bot-chat')?.turnOpen === false);
+    chats.length = 0; await manager.replayChat('bot-chat'); expect(chats.map((chat) => chat.envelope.event.type)).toEqual(['history', 'ready']);
+    expect(await manager.replayChat('no-such-chat')).toBe(false);
   });
   it('declines an approval with what the person wrote instead, and records that as their message', async () => {
     const chats: { owner: number; envelope: ChatEnvelope }[] = [];
