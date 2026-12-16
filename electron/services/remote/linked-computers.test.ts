@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { RunReference, RunningSession } from '../../../shared/ipc';
 import type { ChannelControl, LinkedComputerEvent } from '../../../shared/remote';
 import type { AgentLook } from '../../../shared/agent-look';
+import type { RemoteBotChat } from '../../../shared/bot-chat';
 import { RemoteServer, type RemoteHost } from './remote-server';
 import { INPUT_TIMEOUT, LINK_LIMIT, LinkFailed, LinkedComputers, connectionError, isOldTrace, linkableAddress, siblingOrigin, tailnetOf } from './linked-computers';
 import { HubError } from '../cli/engine-adapter';
@@ -49,6 +50,28 @@ async function runningPhone(server: RemoteServer) { const token = await phoneTok
 const PC = '11111111-1111-4111-8111-111111111111'; const MAC = '22222222-2222-4222-8222-222222222222';
 
 describe('linked computers', () => {
+  it('reads another computer’s running bot chats for its tab with one small read: names and a team’s name only, a chat that is a channel left out (docs/bots.md, section 24)', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host;
+    const chat = (botId: string, name: string | undefined, more: Partial<RemoteBotChat>): RemoteBotChat => ({ botId, sessionId: `chat-${botId}`, running: true, runId: 'r', busy: false, waiting: null, workspace: false, queued: 0, engine: 'claude', ...(name ? { name } : {}), ...more });
+    // Its whole list of bots (their pictures, a read of each one's lessons) is never asked for.
+    let lists = 0; host.bots = () => { lists++; return { pausedAll: false, bots: [] }; };
+    host.botChatList = () => [chat('b1', 'Vera', { team: 'Coding-Hub', waiting: 'x'.repeat(500) }), chat('b2', 'Scout', { team: 'Coding-Hub', busy: true }), chat('b3', 'Solo', {}), chat('b4', 'Tile', { workspace: true }), chat('b5', 'Idle', { running: false, runId: null })];
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    const paths: string[] = []; const real = (mac as unknown as { fetcher: typeof fetch }).fetcher; (mac as unknown as { fetcher: typeof fetch }).fetcher = async (input, init) => { paths.push(new URL(String(input)).pathname); return real(input, init); };
+    // Running and hosted there only: one still a channel is among its channels already, and a stopped one is left out.
+    expect(await mac.botChats(PC)).toEqual({ bots: 5, running: [{ botId: 'b1', name: 'Vera', team: 'Coding-Hub', busy: false, waiting: 'x'.repeat(300) }, { botId: 'b2', name: 'Scout', team: 'Coding-Hub', busy: true, waiting: null }, { botId: 'b3', name: 'Solo', busy: false, waiting: null }] });
+    expect(paths).toEqual(['/api/bot-chats']); expect(lists).toBe(0);
+    // Nothing is added to its channels: the tab's tiles, and what this computer passes on to its phones, are as before.
+    expect(mac.channels().map((item) => item.sessionId)).toEqual(['pc-1']);
+    // An earlier Trace there names no chat's bot: nothing is said of them, rather than chats with no names. One that sends something else is refused in words.
+    host.botChatList = () => [chat('b1', undefined, {})]; expect(await mac.botChats(PC)).toEqual({ bots: 0, running: [] });
+    host.botChatList = () => [{ nope: true }] as never; await expect(mac.botChats(PC)).rejects.toMatchObject({ code: 'LINK_FAILED', message: 'Obsidian-Halo sent a list of bots’ chats Trace could not read.' });
+    // A computer that cannot show its bots' chats answers so; one before bots' chats says to update it.
+    delete host.botChatList; await expect(mac.botChats(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 }); await expect(mac.botChats(PC)).rejects.toMatchObject({ code: 'LINK_OLD' });
+  });
+
   it('offers the custom agents turned on there, and adds a channel for one (docs/custom-agents.md)', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1', undefined, undefined, () => [{ id: 'aider', name: 'Aider', color: '#7c9cff', initials: 'AI' }]);
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });

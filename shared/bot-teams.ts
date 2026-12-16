@@ -29,6 +29,18 @@ export interface BotTeam<B extends TeamBot = BotView> {
  */
 export const teamKey = (folder: BotView['folder']) => folder.kind === 'project' ? `project:${folderKey(folder.directory)}` : OWN_TEAM;
 
+/**
+ * A team's name as it may leave this computer (a phone, Discord, a linked computer): only the LAST part of its project
+ * folder, with nothing of a drive or a separator. '' when the folder has no such part to give: a drive's or the disk's
+ * root (D:, whose last part is the drive's letter) and a share's root (//server/share, whose last part is the
+ * share's name) say where the project is, not what it is called.
+ */
+export function teamLabel(directory: string): string {
+  if (/^[\\/]{2}[^\\/]+[\\/]+[^\\/]+[\\/]*$/.test(directory)) return '';
+  const part = (directory.split(/[\\/]/).filter(Boolean).at(-1) ?? '').replace(/[\\/:]/g, '').trim();
+  return /^[a-z]$/i.test(part) && /^[\\/]*[a-z]:?[\\/]*$/i.test(directory) ? '' : part;
+}
+
 /** What is wrong with a bot that only the person can put right, in a few words; none when nothing is. The whole note stays in its details. */
 export function botProblem(bot: BotNeeds): string {
   if (bot.secretLost?.length) return 'A routine needs a new secret';
@@ -103,7 +115,7 @@ export const memberLabel = (bot: Pick<BotView, 'name' | 'title'>, doing: string)
  * tell the twins apart (two folders that end alike, two of one team, or no project). '' for a name alone.
  */
 export function botLabels(bots: readonly (Pick<BotView, 'id' | 'name' | 'folder'>)[]): Map<string, string> {
-  const part = (bot: Pick<BotView, 'folder'>) => bot.folder.kind === 'project' ? folderName(bot.folder.directory).replace(/[\\/:]/g, '').trim() : ''; const labels = new Map<string, string>();
+  const part = (bot: Pick<BotView, 'folder'>) => bot.folder.kind === 'project' ? teamLabel(bot.folder.directory) : ''; const labels = new Map<string, string>();
   for (const bot of bots) {
     const twins = bots.filter((other) => other.id !== bot.id && other.name.trim().toLowerCase() === bot.name.trim().toLowerCase()); if (!twins.length) { labels.set(bot.id, ''); continue; }
     const mine = part(bot); const alike = !mine || twins.some((other) => part(other).toLowerCase() === mine.toLowerCase());

@@ -10,6 +10,7 @@ import type { Task } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
 import { HOLD_LIMIT_MS, ROOM_RETRY_MS, STOP_HOLD_MS, BotService, type BotChatRequest, type BotHost } from './service';
 import { roomRoutineId } from './handoff';
+import { remoteBots } from '../remote/phone-data';
 
 /** The Team room's host side (docs/bots.md, section 23): routing, levels, the queue, Stop, pauses and a restart. */
 const roots: string[] = [];
@@ -628,5 +629,12 @@ describe('removing and the phone', () => {
     const env = setup(); const { Vera } = await env.team(); await env.send('@Vera hi');
     expect(env.service.routineIn(Vera.chatSessionId)).toBe(false);
     const phone = env.service.data().bots.find((bot) => bot.id === Vera.id)!; expect(phone.state).toBe('running'); expect(phone.doing).toEqual({ routineId: roomRoutineId(Vera.id), routine: 'Team room requests' });
+  });
+
+  it('tells a phone that a bot answers a team room request in words only: no room, no request’s text and no folder reach it (section 24)', async () => {
+    const env = setup(); const { Vera } = await env.team(); await env.send('@Vera review the secret plan');
+    const sent = remoteBots(env.service.data(), (id) => id); const bot = sent.bots.find((item) => item.id === Vera.id)!;
+    expect(bot).toMatchObject({ state: 'running', doing: 'Working on a team room request' });
+    const wire = JSON.stringify(sent); expect(wire).not.toContain('secret plan'); expect(wire).not.toContain(path.dirname(env.app)); expect(wire).not.toMatch(/"room|roomRoutine|rooms\//);
   });
 });

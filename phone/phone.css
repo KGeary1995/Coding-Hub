@@ -475,6 +475,19 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
 .routine-paused { color: var(--tr-warning); }
 .bot-chat-off { font: var(--tr-t-small); }
 .row.bots-all { margin: 0 0 12px; }
+/* Bots by team (docs/bots.md, section 24): a heading for each team with its pause, its Needs you in one card, then its bots. */
+.bot-team { margin: 0 0 24px; }
+.bot-team-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 4px; }
+.bot-team-head h2 { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.bot-team > .meta { margin: 0 0 8px; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
+.bot-team > .dim { margin: 0; font: var(--tr-t-small); }
+.team-needs { margin: 0 0 8px; }
+.team-needs h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font: 600 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
+.team-needs .need-text { margin: 0; font: var(--tr-t-small); color: var(--tr-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-needs > .dim { margin: 8px 0 0; font: var(--tr-t-small); }
+.bot-counts .bot-needs { color: var(--tr-st-waiting); font-weight: 600; }
+.bot-counts .bot-unread { color: var(--tr-fg-strong); font-weight: 600; }
+.bots-note .small { margin-left: 8px; }
 .measure .resets { color: var(--tr-fg-dim); font: var(--tr-t-small); }
 .split-label { flex-basis: 100%; color: var(--tr-fg-dim); font: 500 calc(12 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); }
 .setting-row .row-error { color: var(--tr-danger); }

@@ -136,6 +136,51 @@ describe('Discord: channels and posting', () => {
     expect(service.channelOf(OPS)).toEqual({ channel: 'ops', note: null });
   });
 
+  it('names a new channel after its team once the server holds bots of more than one team, and renames none that exists for it (docs/bots.md, section 24)', async () => {
+    const HUB = { key: 'project:c:/work/coding-hub', name: 'Coding-Hub' }; const ACADEMY = { key: 'project:d:/sites/academy', name: 'Academy' };
+    bots = bots.map((bot) => ({ ...bot, team: HUB })); await paired();
+    // One team: the bot's name alone, as before.
+    expect(service.channelOf(OPS).channel).toBe('ops');
+    const renames = () => fake.requests.filter((request) => request.method === 'PATCH' && /^\/channels\/\d+$/.test(request.path)).length;
+    // A bot of another team starts posting: its new channel says its team; the channel that exists is not renamed.
+    bots = bots.map((bot) => bot.id === REVIEWER ? { ...bot, team: ACADEMY, discord: {} } : bot); service.botsChanged(); await service.settled();
+    expect(fake.channels.filter((channel) => channel.type === 0).map((channel) => channel.name).sort()).toEqual(['academy-reviewer', 'ops']); expect(renames()).toBe(0);
+    expect(fake.messages.some((message) => /\*\*Reviewer \(Academy\)\*\* posts here/.test(message.content))).toBe(true);
+    // Still one category: Trace does not make a category for each team.
+    expect(fake.channels.filter((channel) => channel.type === 4)).toHaveLength(1);
+    // The bot moves to another team: a name that said its old team follows it, with one rename; the other channel is left.
+    bots = bots.map((bot) => bot.id === REVIEWER ? { ...bot, team: { key: 'project:e:/shop', name: 'Shop' } } : bot); service.botsChanged(); await service.settled();
+    expect(fake.channels.filter((channel) => channel.type === 0).map((channel) => channel.name).sort()).toEqual(['ops', 'shop-reviewer']); expect(renames()).toBe(1);
+    // Nothing changed: nothing is renamed again.
+    service.botsChanged(); await service.settled(); expect(renames()).toBe(1);
+  });
+
+  it('takes a bot’s channel up again after its removal is undone, or Discord’s record is started again: no second channel, no second welcome (docs/bots.md, section 24.4)', async () => {
+    const HUB = { key: 'project:c:/work/coding-hub', name: 'Coding-Hub' }; const ACADEMY = { key: 'project:d:/sites/academy', name: 'Academy' };
+    bots = bots.map((bot) => ({ ...bot, team: HUB })); await paired();
+    bots = bots.map((bot) => bot.id === REVIEWER ? { ...bot, team: ACADEMY, discord: {} } : bot); service.botsChanged(); await service.settled();
+    const texts = () => fake.channels.filter((channel) => channel.type === 0).map((channel) => channel.name).sort(); const welcomes = () => fake.messages.filter((message) => /posts here/.test(message.content)).length;
+    const made = () => fake.requests.filter((request) => request.method === 'POST' && /^\/guilds\/\d+\/channels$/.test(request.path)).length; const renames = () => fake.requests.filter((request) => request.method === 'PATCH' && /^\/channels\/\d+$/.test(request.path)).length;
+    expect(texts()).toEqual(['academy-reviewer', 'ops']); const opsId = fake.channels.find((channel) => channel.name === 'ops')!.id; const before = { made: made(), welcomes: welcomes() };
+    // Ops is removed (its record is forgotten, its channel left in Discord), then brought back with Undo while two teams post: a new channel would be named "coding-hub-ops".
+    const all = bots; bots = bots.filter((bot) => bot.id !== OPS); service.botsChanged(); await service.settled(); expect(service.channelOf(OPS).channel).toBeNull(); expect(texts()).toEqual(['academy-reviewer', 'ops']);
+    bots = all; service.botsChanged(); await service.settled();
+    expect(texts()).toEqual(['academy-reviewer', 'ops']); expect(service.channelOf(OPS).channel).toBe('ops'); expect(fake.channels.find((channel) => channel.name === 'ops')!.id).toBe(opsId);
+    expect({ made: made(), welcomes: welcomes(), renames: renames() }).toEqual({ ...before, renames: 0 });
+    // Discord's record is started again (no channel on record for any bot): each bot's channel is found by a name that is true of it, the team-led one and the bare one.
+    service.close(); const file = path.join(root, STATE_FILE); const state = JSON.parse(fs.readFileSync(file, 'utf8')); fs.writeFileSync(file, JSON.stringify({ ...state, channels: {} }));
+    service = make(`http://127.0.0.1:${(fake.server.address() as { port: number }).port}/api/v10`); service.start(); await until(() => service.view().state === 'connected'); await until(() => Boolean(service.channelOf(OPS).channel) && Boolean(service.channelOf(REVIEWER).channel)); await service.settled();
+    expect(texts()).toEqual(['academy-reviewer', 'ops']); expect([service.channelOf(OPS).channel, service.channelOf(REVIEWER).channel]).toEqual(['ops', 'academy-reviewer']); expect({ made: made(), welcomes: welcomes(), renames: renames() }).toEqual({ ...before, renames: 0 });
+    // A twin's channel from before team names led ("reviewer-academy") is taken up too, and kept, when a bot it is true of starts to post.
+    const both = bots; bots = bots.filter((bot) => bot.id !== REVIEWER); service.botsChanged(); await service.settled(); expect(service.channelOf(REVIEWER).channel).toBeNull();
+    const kept = fake.channels.find((channel) => channel.name === 'academy-reviewer')!; kept.name = 'reviewer-academy';
+    bots = both; service.botsChanged(); await service.settled();
+    expect(texts()).toEqual(['ops', 'reviewer-academy']); expect(service.channelOf(REVIEWER).channel).toBe('reviewer-academy'); expect({ made: made(), welcomes: welcomes(), renames: renames() }).toEqual({ ...before, renames: 0 });
+    // A channel another bot has is never taken: a second bot named Ops, of a third team, gets its own.
+    const TWIN = '99999999-9999-4999-8999-999999999999'; const twin = { id: TWIN, name: 'Ops', team: { key: 'project:e:/shop', name: 'Shop' }, discord: {} }; bots = [...bots, twin]; service.botsChanged(); await service.settled();
+    expect(service.channelOf(TWIN).channel).toBe('shop-ops'); expect(made()).toBe(before.made + 1);
+  });
+
   it('renames a bot’s channel with the bot, takes up a channel of the same name, and turns off a bot whose channel was deleted', async () => {
     await paired(); bots = bots.map((bot) => bot.id === OPS ? { ...bot, name: 'Release Ops' } : bot); service.botsChanged(); await service.settled();
     expect(fake.channels.find((channel) => channel.type === 0)!.name).toBe('release-ops');
@@ -143,12 +188,16 @@ describe('Discord: channels and posting', () => {
     const category = fake.channels.find((channel) => channel.type === 4)!; fake.channels.push({ id: snowflake(), name: 'reviewer', type: 0, parent_id: category.id, guild_id: GUILD });
     bots = bots.map((bot) => bot.id === REVIEWER ? { ...bot, discord: { full: true } } : bot); service.botsChanged(); await service.settled();
     expect(fake.channels.filter((channel) => channel.name === 'reviewer')).toHaveLength(1); expect(service.channelOf(REVIEWER).channel).toBe('reviewer');
-    // Another bot takes the same name in another team (names are a team's own): each channel is named after its bot and its team, so they are told apart.
-    bots = bots.map((bot) => bot.id === OPS ? { ...bot, channel: 'Release Ops Coding-Hub' } : bot.id === REVIEWER ? { ...bot, name: 'Release Ops', channel: 'Release Ops Academy' } : bot); service.botsChanged(); await service.settled();
-    expect(fake.channels.filter((channel) => channel.type === 0).map((channel) => channel.name).sort()).toEqual(['release-ops-academy', 'release-ops-coding-hub']); expect(service.channelOf(OPS).channel).toBe('release-ops-coding-hub');
-    bots = bots.map((bot) => bot.id === OPS ? { ...bot, channel: undefined } : bot.id === REVIEWER ? { ...bot, name: 'Reviewer', channel: undefined } : bot); service.botsChanged(); await service.settled();
-    expect(fake.channels.filter((channel) => channel.type === 0).map((channel) => channel.name).sort()).toEqual(['release-ops', 'reviewer']);
-    const ops = fake.channels.find((channel) => channel.name === 'release-ops')!; fake.channels = fake.channels.filter((channel) => channel.id !== ops.id); fake.dispatch('CHANNEL_DELETE', { id: ops.id, guild_id: GUILD, type: 0 });
+    // Another bot takes the same name in another team (names are a team's own): each channel is named after its team and its bot, so they are told apart.
+    const HUB = { key: 'project:c:/work/coding-hub', name: 'Coding-Hub' }; const ACADEMY = { key: 'project:d:/sites/academy', name: 'Academy' };
+    bots = bots.map((bot) => bot.id === OPS ? { ...bot, team: HUB } : bot.id === REVIEWER ? { ...bot, name: 'Release Ops', team: ACADEMY } : bot); service.botsChanged(); await service.settled();
+    expect(fake.channels.filter((channel) => channel.type === 0).map((channel) => channel.name).sort()).toEqual(['academy-release-ops', 'coding-hub-release-ops']); expect(service.channelOf(OPS).channel).toBe('coding-hub-release-ops');
+    // The twin is renamed: its channel follows it; the one that stays keeps its name, which is still true of it (no rename is spent).
+    const before = fake.requests.filter((request) => request.method === 'PATCH' && /^\/channels\/\d+$/.test(request.path)).length;
+    bots = bots.map((bot) => bot.id === REVIEWER ? { ...bot, name: 'Reviewer' } : bot); service.botsChanged(); await service.settled();
+    expect(fake.channels.filter((channel) => channel.type === 0).map((channel) => channel.name).sort()).toEqual(['academy-reviewer', 'coding-hub-release-ops']);
+    expect(fake.requests.filter((request) => request.method === 'PATCH' && /^\/channels\/\d+$/.test(request.path)).length).toBe(before + 1);
+    const ops = fake.channels.find((channel) => channel.name === 'coding-hub-release-ops')!; fake.channels = fake.channels.filter((channel) => channel.id !== ops.id); fake.dispatch('CHANNEL_DELETE', { id: ops.id, guild_id: GUILD, type: 0 });
     await until(() => switchedOff.includes(OPS)); expect(service.channelOf(OPS).note).toMatch(/was deleted in Discord/); expect(notes.some((note) => /Ops stopped posting/.test(note.title))).toBe(true);
   });
 

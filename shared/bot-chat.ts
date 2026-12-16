@@ -51,7 +51,9 @@ export type BotChatRequestOf =
   /** Channels the window just closed: a bot's chat among them is the host's from now, before the workspace is saved without it. */
   | { action: 'bot-chat-untiled'; sessionIds: string[] };
 /** What the phone gets of every bot's chat (GET /api/bot-chats): the same for a chat that is a channel in the workspace (`workspace`). */
-export interface RemoteBotChat { botId: string; sessionId: string; running: boolean; runId: string | null; busy: boolean; waiting: string | null; workspace: boolean; queued: number; engine: 'claude' | 'codex' | 'custom'; agentName?: string }
+export interface RemoteBotChat { botId: string; sessionId: string; running: boolean; runId: string | null; busy: boolean; waiting: string | null; workspace: boolean; queued: number; engine: 'claude' | 'codex' | 'custom'; agentName?: string;
+  /** Its bot's name and its team's (a project folder's last part; none for a bot with its own folder), so a linked computer's tab can say which chats run without reading every bot (docs/bots.md, section 24.5). Absent from an earlier Trace. */ name?: string; team?: string;
+  /** Replies that ended in it since Trace started on the computer (`since`), for a phone's count of those it has not read; absent for none. */ replies?: { since: string; count: number } }
 
 /** A new channel's settings for a bot's agent, as a new tile of that agent starts with them (workspace-store createSession). */
 export function botChatBase(engine: BotEngine): ChannelConfig {

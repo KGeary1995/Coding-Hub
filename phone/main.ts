@@ -25,7 +25,7 @@ import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
-import { channelState, pruneAnswered, waitingAnswer, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
+import { BOT_CHATS_EVENT, channelState, pruneAnswered, repliesSeen, waitingAnswer, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
 import { dictationSupported, listenInto, withSpoken } from '../src/runtime/dictation';
 
 /** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
@@ -1098,7 +1098,7 @@ function onEvent(event: StreamEvent) {
   if (event.type === 'chat-replay') { chatModule?.receiveReplay(event.data); return; }
   // A bot's chat is no channel: drawn again as itself when what this phone may do changes (its message box comes or goes).
   if (event.type === 'me') { me = event.data; renderList(); tabAgain(); const bot = botShown(); if (bot) void showBotChat(bot.botId, bot.name); else if (current) showChannel(current); return; }
-  if (event.type === 'bot-chats') { botShown()?.again(); return; }
+  if (event.type === 'bot-chats') { botShown()?.again(); window.dispatchEvent(new Event(BOT_CHATS_EVENT)); return; }
   if (event.type === 'version') { computerVersion(event.data); return; }
   if (event.type === 'channels') {
     channels = event.data; pruneAnswered(answered, channels); renderList(); renderChannel();
@@ -1225,10 +1225,11 @@ async function showBotChat(botId: string, name: string) {
       if (answer.queued) alertText(`All ${BOT_CHAT_LIMIT} of the computer’s bots’ chats are busy: your message goes as soon as one is free.`);
       for (let tries = 0; tries < 60 && current === sessionId; tries++) { const next = await read().catch(() => undefined); if (next?.running) { if (`${next.runId}:${next.running}` !== drawn) mount(next); return; } await new Promise((resolve) => setTimeout(resolve, 1000)); }
     } }); };
-  mount(entry); listen(sessionId);
+  // Its replies so far are read on this phone, and each that ends while it is on the screen (docs/bots.md, section 24).
+  mount(entry); listen(sessionId); repliesSeen.mark(botId, entry.replies);
   // Its chat starts and stops by itself on the computer (a routine, its idle stop): drawn again for its new run, so a
   // message goes to the run there is now, or starts one. Its thread stays (showSaved).
-  shownBot = { botId, name, sessionId, again: () => { void read().then((next) => { if (next && current === sessionId && `${next.runId}:${next.running}` !== drawn) mount(next); }, () => {}); } };
+  shownBot = { botId, name, sessionId, again: () => { void read().then((next) => { if (!next || current !== sessionId) return; if (document.visibilityState === 'visible') repliesSeen.mark(botId, next.replies); if (`${next.runId}:${next.running}` !== drawn) mount(next); }, () => {}); } };
 }
 /** The bot's chat shown now (showBotChat), which is no channel: what leaves it is `current` changing. */
 let shownBot: { botId: string; name: string; sessionId: string; again: () => void } | null = null;
