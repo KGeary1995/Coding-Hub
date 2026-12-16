@@ -4,6 +4,7 @@ import { PLAN_NAME, readingTime, type PlanLimits } from '../shared/plan-limits';
 import { elsewhereTotal } from '../shared/hub';
 import { botTone } from '../shared/bots';
 import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteUsage } from '../shared/remote';
+import type { RemoteBotChat } from '../shared/bot-chat';
 import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
@@ -207,6 +208,8 @@ const RUN_WORDS: Record<string, string> = { queued: 'Waiting', running: 'Running
 const BOT_STATE: Record<RemoteBots['bots'][number]['state'], string> = { idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
 const LEARNED_STATUS: Record<NonNullable<RemoteBots['bots'][number]['learned']>[number]['status'], string> = { saved: 'in effect', pending: 'waiting for you on the computer', offered: 'offered as a skill', undone: 'undone' };
 type PhoneBot = RemoteBots['bots'][number];
+/** A bot's chat as the computer tells it (GET /api/bot-chats); none while that is not read yet, or from a computer before bot chats were on its page. */
+const chatOf = (chats: RemoteBotChat[] | null, botId: string) => chats?.find((chat) => chat.botId === botId);
 /** A bot's state in a word or two: paused with its team when that, not its own switch, holds it (docs/bots.md, section 21). */
 export const botStateWords = (bot: Pick<PhoneBot, 'state' | 'paused' | 'teamPaused'>, pausedAll: boolean) => bot.teamPaused && !bot.paused && !pausedAll ? 'Paused with its team' : BOT_STATE[bot.state];
 /** What Pause holds, said under a paused bot (it runs nothing, Run now included, and its chat takes no message); '' when it is not paused, or every bot is (the list's own button says that). */
@@ -222,8 +225,11 @@ export function BotLearned({ bot }: { bot: Pick<RemoteBots['bots'][number], 'nam
 /** Bots (docs/bots.md, section 8): see them, run a routine now, pause one or all, and open a bot's chat. */
 /** `focus`: the bot an alert was about (docs/bots.md, section 14), scrolled to and marked once the list is read. */
 /** `hasChannel`: whether a bot's chat is a channel the phone can open now (it is one only while it runs on the computer). */
-export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () => true }: { canRun: boolean; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean }) {
+/** `openBotChat`: a bot's chat the computer runs on its Bots page, which is no channel (docs/bots.md, section 22). */
+export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () => true, openBotChat }: { canRun: boolean; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean; openBotChat?: (botId: string, name: string) => void }) {
   const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState('');
+  // Each bot's chat: running, replying, waiting for an approval, or a channel in the computer's workspace (read apart: /api/bots keeps its shape).
+  const [chats] = useRoute<RemoteBotChat[]>('/api/bot-chats');
   useEffect(() => { if (data && focus) document.getElementById(`bot-${focus}`)?.scrollIntoView({ block: 'start' }); }, [Boolean(data), focus]);
   const act = async (action: RemoteBotAction, done: string) => { setNote(''); try { await post('/api/bot-action', action); setNote(done); reload(); } catch (e) { setNote((e as Error).message); } };
   if (error) return <LoadError message={error} onRetry={reload} />;
@@ -239,8 +245,11 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
         <strong>{bot.name}{bot.team && <span className="dim" title={botNameWords(bot)}> · {bot.team}</span>}</strong><span className="dim">{botStateWords(bot, data.pausedAll)}</span></div>
       {/* A failed or missed last run in the danger colour, not lost in the grey line. */}
       <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun && <> · Last run {when(bot.lastRun.at)}: <span className={bot.lastRun.result === 'failed' || bot.lastRun.result === 'missed' ? 'run-failed' : undefined}>{RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}</span></>}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
-      {/* Open chat only while the chat is a channel here: before, it did nothing, and the reason was a footnote. */}
-      <div className="row">{bot.chat !== false && (hasChannel(bot.chatSessionId) ? <button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button> : <span className="dim bot-chat-off">Its chat opens here once it runs on the computer.</span>)}
+      {/* A bot's chat waiting for an approval says so, as Needs you does on the computer. */}
+      {chatOf(chats, bot.id)?.waiting && <p className="meta bot-needs" role="status">Needs you: {chatOf(chats, bot.id)!.waiting}</p>}
+      {/* Its chat: on the computer's Bots page, opened here by its bot; or, while it is still a channel there, as that channel (when it runs). */}
+      <div className="row">{bot.chat !== false && (!chatOf(chats, bot.id)?.workspace && openBotChat ? <button type="button" className="primary small" onClick={() => openBotChat(bot.id, bot.name)}>Open chat</button>
+        : hasChannel(bot.chatSessionId) ? <button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button> : <span className="dim bot-chat-off">Its chat opens here once it runs on the computer.</span>)}
         {canRun && <button type="button" className="small" onClick={() => void act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused: what it was doing was stopped.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
       {/* A paused bot does nothing (docs/bots.md, section 21): Run now is off, and why is said, as its chat takes no message. */}
       {botPausedNote(bot, data.pausedAll) && <p className="meta bot-paused" role="status">{botPausedNote(bot, data.pausedAll)}</p>}
@@ -256,8 +265,8 @@ export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'bots' | 's
 /** Shows one of the phone's screens in `container`; returns the function that removes it. `openChannel`: a bot's chat. */
 /** `links`: whether a channel is there to open (a task's, a bot's chat), and the Channels page's Alerts card. */
 export interface ScreenLinks { hasChannel: (sessionId: string) => boolean; openAlerts: () => void }
-export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}, focusBot: string | null = null, links: ScreenLinks = { hasChannel: () => false, openAlerts: () => {} }) {
+export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}, focusBot: string | null = null, links: ScreenLinks = { hasChannel: () => false, openAlerts: () => {} }, openBotChat?: (botId: string, name: string) => void) {
   const root = createRoot(container);
-  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} openChannel={openChannel} hasChannel={links.hasChannel} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} openAlerts={links.openAlerts} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} focus={focusBot} hasChannel={links.hasChannel} /> : <MemoryScreen canRun={canRun} />);
+  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} openChannel={openChannel} hasChannel={links.hasChannel} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} openAlerts={links.openAlerts} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} focus={focusBot} hasChannel={links.hasChannel} {...(openBotChat ? { openBotChat } : {})} /> : <MemoryScreen canRun={canRun} />);
   return () => root.unmount();
 }

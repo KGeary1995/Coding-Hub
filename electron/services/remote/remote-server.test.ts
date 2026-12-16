@@ -320,6 +320,14 @@ describe('phone remote', () => {
     expect(response.status).toBe(200); expect(server.status().devices).toHaveLength(2);
   });
 
+  it('tells connected phones, not linked computers, that bots’ chats changed, so a phone showing one reads them again (docs/bots.md, section 22)', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const token = await paired(server); const linked = await computer(server);
+    const seen = await events(server, token, null, 2, () => server.botChatsChanged());
+    expect(seen.map((event) => event.type)).toContain('bot-chats'); expect(seen.find((event) => event.type === 'bot-chats')!.data).toEqual({});
+    // A linked computer's tab shows channels only: its stream gets the next channel list, never this event.
+    const other = await events(server, linked, null, 2, () => { server.botChatsChanged(); titles[0] = 'Renamed'; server.channelsChanged(); });
+    expect(other.map((event) => event.type)).not.toContain('bot-chats');
+  });
   it('tells connected phones when the saved channels change, and only when the list they see is different', async () => {
     const { server } = await remote(); await server.setEnabled(true); const token = await paired(server);
     const seen = await events(server, token, null, 2, () => { titles[0] = 'Renamed'; server.channelsChanged(); });

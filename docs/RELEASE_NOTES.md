@@ -1,5 +1,20 @@
 ## What's new
 
+1.78.0 puts each bot's chat on its own page.
+
+- **Chat with a bot on the Bots page.** Choose a bot and write to it there. You see its work, its approvals and its replies as in any chat, with one-click questions for its role. A bot's chat no longer needs a channel.
+- **Trace runs the chat for you.** It starts a bot's chat when a message is for it and stops it after a few minutes idle. The conversation carries on next time, and you can read it while the chat is stopped.
+- **Up to 4 bots' chats at once, on top of your 8 channels.** Bots never take a channel's place. If all four are busy, your message waits and the page says so.
+- **Stop.** Stop on a bot's page stops what it is doing now, without pausing it.
+- **Unread replies and approvals.** Replies you have not read are counted quietly beside the bot. An approval a bot asks for is in Needs you under its name, and its alert opens the Bots page at that bot.
+- **Routines, jobs from other bots and Discord messages** reach a bot's chat without anything being open.
+- **On the phone,** open a bot's chat from Bots, running or not, and answer its approvals. A watch-only phone can read it but not write.
+- **Bots whose chat was a channel** keep that channel until you close it, then continue on their page with the same conversation.
+- **Settings take effect at once.** Changing a bot's level, model, agent or folder applies in its chat straight away, or when its current reply ends. If an earlier conversation cannot be continued, Trace starts a new one and says so.
+- **A reply that shows no sign of work for 30 minutes is stopped,** and the chat says why. A routine's turn uses its bot's own time limit.
+
+A bot's chat on its page has no Undo last turn and no automatic project checks; a bot's chat that is still a channel keeps both. Gemini CLI bots still run routines only.
+
 1.77.0 lets you build a team of bots, and makes Pause really stop a bot.
 
 - **Add a team.** On the Bots page, **Add a team** starts a team for any project Trace knows: with a team lead, with nobody, or with the same roles as another team.

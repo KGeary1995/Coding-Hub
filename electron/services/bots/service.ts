@@ -1,10 +1,11 @@
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { ChatImage } from '../../../shared/chat';
+import type { ChatImage, StopBy } from '../../../shared/chat';
 import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_BOTS, MAX_RUN_EXTRA, REMOVE_UNDO_MS, routineHead, routineMessage, type Bot, type BotInput, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotTeamRecord, type BotView, type Routine } from '../../../shared/bots';
 import { BOT_ROLE_IDS, botRole, DEFAULT_ROLE, freeColor, LEAD_ROLE, nameKey, roleBot, type BotRoleId, type RoleEngine } from '../../../shared/bot-roles';
 import { botLabels } from '../../../shared/bot-teams';
+import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
 import { folderName, sameFolder } from '../../../shared/channel-name';
 import { validBotModel } from '../../../shared/bot-pickers';
 import { BotTeams, BotTrash, type Removal } from './teams';
@@ -48,16 +49,17 @@ export interface BotHost {
   held(): string | null;
   /**
    * The routine's message into the bot's chat: 'held' while the person writes there, the chat replies, or it waits on an
-   * approval. Throws HubError why not. `turn`: that message's turn runs at no more than `level` (the routine level),
-   * whatever the chat's own; `marker` is the message's first line (docs/bots.md, section 7).
+   * approval; 'full' while every bot chat the host runs is busy (docs/bots.md, section 22). Throws HubError why not.
+   * `turn`: that message's turn runs at no more than `level` (the routine level), whatever the chat's own; `marker` is the
+   * message's first line (docs/bots.md, section 7).
    */
-  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode (pty-manager strictAsk). */ strict?: boolean }): Promise<'sent' | 'held'>;
+  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode (pty-manager strictAsk). */ strict?: boolean }): Promise<'sent' | 'held' | 'full'>;
   /** Whether a CLI's conversation is in an account's folder (null: the default login's), so a chat on it can resume it. */
   hasConversation?(engine: 'claude', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
   stopChat?(sessionId: string): void;
-  /** Stops the reply under way in a bot's chat, if one is: Discord's stop (docs/bots.md, section 19), or (`by` 'trace') a pause or a removal (section 21). The chat's thread says who stopped it. */
-  interruptChat?(sessionId: string, by?: 'discord' | 'trace'): void;
+  /** Stops the reply under way in a bot's chat, if one is: Discord's stop (docs/bots.md, section 19), (`by` 'trace') a pause or a removal (section 21), or (`you`) Stop on the Bots page (section 22). The chat's thread says who stopped it. */
+  interruptChat?(sessionId: string, by?: StopBy): void;
   /** Whether a folder is a project Trace knows (main.ts `knownProject`): only such a folder gets a team (docs/bots.md, section 21). None: no team can be added. */
   knownProject?(directory: string): boolean;
   /** A running chat's launch stamp (null: none), or undefined when it does not run (PtyManager.stampOf). */
@@ -138,6 +140,8 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-save'), bot: botInputSchema, outside: z.boolean().optional(), profile: z.uuid().nullable().optional(), handoff: handoffSchema.nullable().optional(), webhook: webhookInputSchema.nullable().optional(), discord: discordSchema.nullable().optional() }).strict(),
   z.object({ action: z.literal('bot-delete'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-pause'), id: z.uuid(), paused: z.boolean() }).strict(),
+  // Stop on the Bots page (docs/bots.md, section 22): what the bot is doing now, and what waits for it, is stopped; nothing is paused.
+  z.object({ action: z.literal('bot-stop'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-pause-all'), paused: z.boolean() }).strict(),
   // `notify`: the routine's "Tell me" choice, kept in bots-extra.json, not in the routine (docs/bots.md, section 14).
   z.object({ action: z.literal('bot-routine-save'), botId: z.uuid(), routine: routineInputSchema, notify: notifyPolicySchema.optional(), webhook: webhookInputSchema.nullable().optional() }).strict(),
@@ -686,6 +690,7 @@ export class BotService {
       else if (bot.paused) this.say(bot, this.teams.paused(bot) ? `${bot.name} is resumed, but its team is still paused.` : `${bot.name} is on again.`);
       if (this.store.bots().some((item) => this.extra.handoff(item.id)?.acceptsFrom.length)) this.staleAll(); this.reseal(); return this.data();
     }
+    if (request.action === 'bot-stop') { const bot = this.store.bot(request.id); this.stopWork([bot], 'you stopped it.', undefined, 'you'); return this.data(); }
     if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
     if (request.action === 'bot-routine-save') {
       if (request.webhook) this.checkWebhook(request.webhook, request.routine.id ? { kind: 'routine', id: request.routine.id } : undefined);
@@ -760,7 +765,7 @@ export class BotService {
    * its reply, or the terminal itself for an agent with no chat); and the reply to the person's own message in its chat
    * stops. A run the runner made while Trace was away is the runner's, and finishes. `say`: a line in each bot's chat.
    */
-  private stopWork(bots: readonly Bot[], why: string, say?: string) {
+  private stopWork(bots: readonly Bot[], why: string, say?: string, by: StopBy = 'trace') {
     const ids = new Set(bots.map((bot) => bot.id)); const ended = this.now().toISOString();
     this.dropQueued((item) => ids.has(item.botId), `Skipped: ${why}`);
     for (const bot of bots) {
@@ -769,14 +774,14 @@ export class BotService {
         // No longer its run before it is stopped: what its process or its chat says as it ends is not read as a result (no lesson, hand-off or alert from half an answer).
         if (active.timer) clearTimeout(active.timer); this.active.delete(bot.id);
         const run = this.store.runs(bot.id).find((item) => item.id === active.runId);
-        if (run) this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: 'failed', endedAt: ended, note: `Stopped: ${why}` });
+        if (run) this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: 'failed', endedAt: ended, note: by === 'you' ? 'Stopped by you.' : `Stopped: ${why}` });
         try { active.stop?.(); } catch { /* It ends at its minutes. */ }
       }
-      try { this.host.interruptChat?.(bot.chatSessionId, 'trace'); } catch { /* Not running. */ }
+      try { this.host.interruptChat?.(bot.chatSessionId, by); } catch { /* Not running. */ }
       for (const routine of bot.routines) {
         if (!routine.active) continue; let busy = false; try { busy = this.taskBusy(routine); } catch { /* Left as it is. */ } if (!busy) continue;
-        try { if (bot.engine.engine === 'claude' || bot.engine.engine === 'codex') this.host.interruptChat?.(routine.active.sessionId, 'trace'); else this.host.stopChat?.(routine.active.sessionId); } catch { /* Not running. */ }
-        try { this.host.tasks.note(routine.active.taskId, `Stopped: ${why}`); } catch { /* Its task is gone. */ }
+        try { if (bot.engine.engine === 'claude' || bot.engine.engine === 'codex') this.host.interruptChat?.(routine.active.sessionId, by); else this.host.stopChat?.(routine.active.sessionId); } catch { /* Not running. */ }
+        try { this.host.tasks.note(routine.active.taskId, by === 'you' ? 'Stopped by you.' : `Stopped: ${why}`); } catch { /* Its task is gone. */ }
       }
       for (const [sessionId, task] of this.taskReplies) if (task.botId === bot.id) this.taskReplies.delete(sessionId);
       if (say) this.say(bot, say);
@@ -1030,7 +1035,7 @@ export class BotService {
     const untrusted = Boolean(item.untrusted);
     if (where === 'chat') {
       this.delivering++;
-      let answer: 'sent' | 'held';
+      let answer: 'sent' | 'held' | 'full';
       // The chat opens at its own level; the routine's turn runs at the routine level at most (an event must not drive a turn at Full access).
       // Refused or timed out after its bot was paused or removed (the chat itself refuses a paused bot's message): the pause already recorded it, and it is no failure to tell.
       try { answer = await this.host.deliver(this.chatRequest(bot, message), { level: bot.routineLevel, marker: head }); }
@@ -1038,10 +1043,10 @@ export class BotService {
       finally { this.delivering--; }
       // Dropped while its message was on its way (its bot was paused or removed meanwhile): it is no run of this bot's, and nothing else in the queue is touched.
       if (!this.queue.includes(item)) return;
-      if (answer === 'held') {
+      if (answer === 'held' || answer === 'full') {
         item.heldSince ??= this.now().getTime();
-        if (this.now().getTime() - item.heldSince > HOLD_LIMIT_MS) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'held', note: 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }); }
-        else { this.record(item, { result: 'queued', note: 'Waiting: you are writing in the bot’s chat, or it is busy.' }); this.host.changed(); }
+        if (this.now().getTime() - item.heldSince > HOLD_LIMIT_MS) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'held', note: answer === 'full' ? `Not sent: for 30 minutes all ${BOT_CHAT_LIMIT} bots’ chats were busy.` : 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }); }
+        else { this.record(item, { result: 'queued', note: answer === 'full' ? `Waiting: all ${BOT_CHAT_LIMIT} bots’ chats are busy. It goes as soon as one is free.` : 'Waiting: you are writing in the bot’s chat, or it is busy.' }); this.host.changed(); }
         return;
       }
       this.queue.splice(this.queue.indexOf(item), 1);
@@ -1093,7 +1098,8 @@ export class BotService {
     // The bot or its team paused meanwhile: a paused bot takes no message (docs/bots.md, section 21).
     const now = this.store.bot(botId); if (now.paused) throw new HubError('BOT_PAUSED', `${now.name} is paused; send resume.`); if (this.teams.paused(now)) throw new HubError('TEAM_PAUSED', `${now.name}’s team is paused; resume the team in Trace.`);
     this.delivering++;
-    try { return await this.host.deliver({ ...this.chatRequest(bot, message), ...(images.length ? { images } : {}) }, { level: capped, marker, strict: true }); } finally { this.delivering--; }
+    // Every bot chat busy (docs/bots.md, section 22) is held as a busy chat is: tried again in 30 seconds.
+    try { const answer = await this.host.deliver({ ...this.chatRequest(bot, message), ...(images.length ? { images } : {}) }, { level: capped, marker, strict: true }); return answer === 'full' ? 'held' : answer; } finally { this.delivering--; }
   }
   /** Whether a routine's run (or a job from another bot) is in this chat now: its approvals go to Discord too. */
   routineIn(sessionId: string): boolean { return [...this.active.values()].some((item) => item.where === 'chat' && item.sessionId === sessionId); }

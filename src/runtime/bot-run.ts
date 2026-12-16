@@ -1,6 +1,7 @@
 import type { BotRunRequest, BotView } from '../../shared/bots';
 import { jumpToChannel } from '../components/shell/StatusBar';
-import type { ChannelConfig, Session } from '../../shared/types';
+import type { Session } from '../../shared/types';
+import { botChatConfig } from '../../shared/bot-chat';
 import { arrangeTiles, channelsFullNote, createSession, useWorkspaceStore } from '../state/workspace-store';
 import { chatBusy, chatDrafts, useChatStore } from '../state/chat-store';
 import { startSession } from './use-native-host';
@@ -9,20 +10,8 @@ import { sendToChannel } from './send-to-channel';
 
 const sessionOf = (id: string) => useWorkspaceStore.getState().sessions.find((item) => item.id === id);
 
-/**
- * The bot's chat channel's settings: its engine, model and level, chat on, its memory key when its folder is its own, and
- * a Claude Code bot's account profile. Another profile cannot resume the conversation (each keeps its own), so a changed
- * profile starts the chat afresh, as a channel's account change does.
- */
-export function botChatConfig(request: Pick<BotRunRequest, 'engine' | 'permissions' | 'memoryKey' | 'profile'>, base: ChannelConfig): ChannelConfig {
-  const engine = request.engine;
-  const shared = { chat: true, permissions: request.permissions, model: engine.model };
-  if (engine.engine === 'custom') return { ...(base as Extract<ChannelConfig, { engine: 'custom' }>), agentId: engine.agent, ...shared };
-  const config = { ...(base as Extract<ChannelConfig, { engine: 'claude' | 'codex' }>), ...shared, ...(request.memoryKey ? { memoryKey: request.memoryKey } : {}) } as ChannelConfig;
-  if (config.engine !== 'claude') return config;
-  const { accountProfileId: was, resumeId, ...rest } = config;
-  return { ...rest, ...(request.profile ? { accountProfileId: request.profile } : {}), ...(resumeId && (was ?? null) === (request.profile ?? null) ? { resumeId } : {}) };
-}
+/** A bot chat's settings (shared with the host, which runs a bot's chat on the Bots page itself: shared/bot-chat.ts). */
+export { botChatConfig };
 
 /** Whether the person is writing in that chat, it is replying, or it waits on an approval: a routine waits then (the hold). */
 export function chatOccupied(sessionId: string) {

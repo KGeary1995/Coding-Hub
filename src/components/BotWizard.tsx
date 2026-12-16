@@ -5,7 +5,7 @@ import { BOT_TEMPLATES, botTemplate, commandList, defaultEngine, routineAllowanc
 import type { ProjectResponse } from '../../shared/projects';
 import { localZone, zoneLabel } from '../../shared/cron';
 import { workbench } from '../runtime/workbench';
-import { openBotChat } from '../runtime/bot-run';
+import { selectBot } from '../state/bot-store';
 import { useHubStore } from '../state/hub-store';
 import { useEngineUse } from '../state/engine-use';
 import { openSettings } from '../state/settings-section';
@@ -66,7 +66,8 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose,
       try { onData(await workbench<BotData>({ action: 'bot-run-now', botId: view.id, routineId, ...(template.firstRun ? { extra: template.firstRun } : {}) })); tried = true; }
       catch (e) { problem = `${view.name} was added, but its first run did not start: ${(e as Error).message}`; }
     }
-    let opened = false; if (tryIt && !template.routine && botHasChat(view.engine.engine)) { const why = await openBotChat(view); if (why) problem = `${view.name} was added, but its chat did not open: ${why}`; else opened = true; }
+    // A bot with no routine to try is one to talk to: its chat is on its page (docs/bots.md, section 22), which is shown behind this.
+    let opened = false; if (tryIt && !template.routine && botHasChat(view.engine.engine)) { selectBot(view); opened = true; }
     if (!alive.current && (problem ?? warning)) onLost?.((problem ?? warning)!);
     setResult({ view, routineId, tried, startedAt, opened, ...(problem ?? warning ? { problem: problem ?? warning } : {}) }); setBusy(false);
   };
@@ -108,7 +109,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose,
       <BotAccountField engine={answers.engine} profile={profile} onChange={setProfile} />
       <label className="ui-field">Its chat may<select aria-label="Bot permission" value={answers.permissions} onChange={(e) => set({ permissions: e.target.value === 'edits' ? 'edits' : 'ask' })}>{(Object.keys(CHAT_MAY) as (keyof typeof CHAT_MAY)[]).map((key) => <option key={key} value={key}>{CHAT_MAY[key]}</option>)}</select>
         <small className="ui-hint">What it may do when you write to it. Its routines always start at Ask. You can change both in its settings.</small></label>
-      {!template?.routine && !botHasChat(answers.engine.engine) && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>Gemini CLI has no chat in Trace. Choose another agent to talk to this bot.</span></p>}</>}
+      {!template?.routine && !botHasChat(answers.engine.engine) && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>A Gemini CLI bot has no chat in Trace. Choose another agent to talk to this bot.</span></p>}</>}
     {step === 'review' && answers && id && <WizardReview id={id} answers={answers} agents={agents} />}
     {step === 'review' && answers && (answers.engine.engine === 'claude' || answers.engine.engine === 'codex') && <p className="ui-hint">It uses only the skills and apps it comes with, not your Claude.ai connectors or plugins. To let it use those too, turn on Use my Claude.ai connectors and plugins too in its settings.</p>}
     {step === 'review' && pausedAll && template?.routine && <p className="ui-hint">Every bot is paused, so it cannot try a run now. Create it, then resume bots.</p>}
@@ -173,12 +174,13 @@ function BotWizardResult({ result, onClose }: { result: Result; onClose: () => v
     return () => { live = false; clearInterval(timer); unsubscribe?.(); };
   }, [view.id, routineId, tried]);
   const ended = run && run.result !== 'queued' && run.result !== 'running';
-  const open = () => { setError(''); void openBotChat(view).then((why) => { if (why) setError(why); }); };
+  // Its chat is the middle of its page: the bot is shown there, and this sheet closes over it.
+  const open = () => { setError(''); selectBot(view); onClose(); };
   return <section className="bot-editor bot-sheet-form bot-wizard" aria-label={`${view.name} is ready`}>
     <SheetHead title={`${view.name} is ready`} bot={view} onClose={onClose} />
     <div className="bot-sheet-body">
     {result.problem && <p className="ui-banner warning" role="alert"><TriangleAlert aria-hidden="true" /><span>{result.problem}</span></p>}
-    {!tried && !routine && !result.problem && <p className="ui-hint">{result.opened ? 'Its chat is open as a channel. Write to it there.' : 'Added. Open its chat to talk to it.'}</p>}
+    {!tried && !routine && !result.problem && <p className="ui-hint">{result.opened ? 'Added. Its chat is on its page: press Open chat and write to it there.' : 'Added. Open its chat to talk to it.'}</p>}
     {!tried && routine && <p className="ui-hint">Added. It runs on its own: {triggerWords(routine, localZone())}.</p>}
     {tried && <div className="bot-wizard-run" role="status" aria-live="polite">
       {(() => { const said = firstRunWords(run); return said.tone === 'hint' ? <p className="ui-hint">{said.text}</p> : <p className={`ui-banner ${said.tone}`}>{said.tone === 'success' ? <CircleCheck aria-hidden="true" /> : <TriangleAlert aria-hidden="true" />}<span>{said.text}</span></p>; })()}

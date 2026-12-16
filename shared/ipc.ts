@@ -1,6 +1,7 @@
 import type { SettingsSectionId } from './settings-index';
 import type { LinkedChatEvent, LinkedComputerEvent, RemoteControlRequest, RemoteResumeRequest, ScheduledRunRequest } from './remote';
 import type { BotRunRequest } from './bots';
+import type { BotChatView } from './bot-chat';
 import type { PlanLimits } from './plan-limits';
 import type { ChatEnvelope, ChatRequest } from './chat';
 import type { WorkbenchRequest, WorkbenchResponse } from './workbench';
@@ -205,6 +206,8 @@ export interface CodingHubHost {
   onBotRun(listener: (request: BotRunRequest) => void): () => void;
   /** Bots or their runs changed on the host: the Bots page reads them again. */
   onBotsChanged(listener: () => void): () => void;
+  /** Bots' chats the host runs on the Bots page (docs/bots.md, section 22) changed: the whole list each time. */
+  onBotChats(listener: (chats: BotChatView[]) => void): () => void;
   /** Plan limits read again by the host on its own (Hermes' readings once a Hermes chat's gateway is up): the status bar shows them. */
   onPlanLimitsChanged(listener: (limits: PlanLimits[]) => void): () => void;
   finishRemoteControl(result: { requestId: string; error?: string; held?: true }): Promise<HostResult<null>>;
@@ -226,8 +229,8 @@ export function clipboardPreviewType(type: string, bytes: number): 'image/png' |
   return (name === 'image/png' || name === 'image/jpeg') && bytes > 0 && bytes <= CLIPBOARD_PREVIEW_LIMIT ? name : null;
 }
 /** What a desktop notification opens: a channel here, another computer's tab, or Usage. */
-/** `section`: where in Settings an alert about a setting opens (Phone and computers for screen sharing and sync). */
-export type AlertTarget = { sessionId: string } | { computerId: string } | { view: 'usage' | 'settings' | 'skills' | 'tasks' | 'bots'; section?: SettingsSectionId };
+/** `section`: where in Settings an alert about a setting opens (Phone and computers for screen sharing and sync); `bot`: the bot the Bots page opens at (its chat needs you). */
+export type AlertTarget = { sessionId: string } | { computerId: string } | { view: 'usage' | 'settings' | 'skills' | 'tasks' | 'bots'; section?: SettingsSectionId; bot?: string };
 /** What the window reports about itself (windowHealthSchema): `ms` is how long a task or stall took, `detail` a short label. */
 export interface WindowHealthReport { kind: 'long-task' | 'stall' | 'context-lost' | 'context-restored'; ms?: number; detail?: string }
 export const IPC_CHANNELS = {
@@ -298,5 +301,6 @@ export const IPC_CHANNELS = {
   scheduledRun: 'coding-hub:scheduled-run',
   botRun: 'coding-hub:bot-run',
   botsChanged: 'coding-hub:bots-changed',
+  botChats: 'coding-hub:bot-chats',
   planLimitsChanged: 'coding-hub:plan-limits-changed',
 } as const;

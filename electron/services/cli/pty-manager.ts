@@ -38,6 +38,7 @@ import { HERMES_ID } from '../../../shared/hermes';
 import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
 import { JOURNAL_BYTES, type JournalEntry } from '../runner/journal';
+import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
 
 /** The runs of a table's seats other than its lead, which have no tile of their own. */
 const hiddenRuns = (table: RoundTableState) => (table.seats ?? []).slice(1).map((seat) => seat.runId);
@@ -231,7 +232,15 @@ interface ManagedRun {
   oneShot?: { engine: SuggestEngine; executable: Executable; env: Record<string, string> };
   /** The person's last message and the reply's text so far, for a suggestion once it ends; the suggestion being asked for. */
   lastAsk?: string; lastReply?: string; suggesting?: { cancel(): void };
+  /** A chat's settings as started, its `ready` and the approvals still open: what a window that loaded again is given (replayChat). */
+  config?: ChannelConfig; ready?: ChatEvent; open?: Map<string, ChatEvent>;
 }
+/**
+ * The owner of the runs the host starts itself rather than for a window: bots' chats on the Bots page (docs/bots.md,
+ * section 22). Window ids start at 1. Their events go to the window open now, a reload of the window does not stop them,
+ * and they count against BOT_CHAT_LIMIT, never against the channels' MAX_CHANNELS.
+ */
+export const HOST_OWNER = 0;
 
 /** What the window needs of a kept chat once its journal is replayed: its conversation and model, a refused change of permissions, its context window, and the approvals still open. */
 /** `live`: starts hearing the chat; called once the window has the run, as it hands over output held since the journal at once. */
@@ -339,6 +348,8 @@ export class PtyManager {
       /** How long Stop waits for a custom agent's cancelled turn to end (CANCEL_WAIT_MS; tests shorten it). */
       turnEndMilliseconds?: number;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
+      /** What a window that loaded again is given of a chat that ran on (replayChat): for that window only, never the other listeners of `onChat`. */
+      onReplay?: (owner: number, envelope: ChatEnvelope) => void;
       chatHistory?: (config: CLIEngineConfig) => Promise<Extract<ChatEvent, { type: 'history' }>> | Extract<ChatEvent, { type: 'history' }> | null;
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
       thumbnails?: (images: ChatImage[]) => Promise<string[]>;
@@ -548,7 +559,10 @@ export class PtyManager {
     const imposed = request.config !== parsed.data.config && (sentConfig.accountProfileId !== usedConfig.accountProfileId || sentConfig.resumeId !== usedConfig.resumeId) ? { ...(usedConfig.accountProfileId ? { accountProfileId: usedConfig.accountProfileId } : {}), ...(usedConfig.resumeId ? { resumeId: usedConfig.resumeId } : {}) } : undefined;
     if (this.closing) throw new HubError('HOST_CLOSING', 'The application is shutting down.');
     if (this.runs.has(request.sessionId) || this.pending.has(request.sessionId)) throw new HubError('ALREADY_RUNNING', 'This channel is already starting or running.');
-    if (this.runs.size + this.pending.size >= MAX_CHANNELS) throw new HubError('SESSION_LIMIT', `At most ${MAX_CHANNELS} CLI processes can run simultaneously.`);
+    // Bots' chats the host runs have their own allowance beside the channels' (docs/bots.md, section 22), so neither starves the other.
+    const hostRun = owner === HOST_OWNER; const counted = [...this.runs.values(), ...this.pending.values()].filter((run) => (run.owner === HOST_OWNER) === hostRun).length;
+    if (hostRun && counted >= BOT_CHAT_LIMIT) throw new HubError('BOT_CHAT_LIMIT', `At most ${BOT_CHAT_LIMIT} bots’ chats run at once. Trace stops one with nothing to do, or waits for one to finish.`);
+    if (!hostRun && counted >= MAX_CHANNELS) throw new HubError('SESSION_LIMIT', `At most ${MAX_CHANNELS} CLI processes can run simultaneously.`);
     const profileId = request.config.engine === 'claude' ? request.config.accountProfileId : undefined;
     const resumeId = isAgentConfig(request.config) ? request.config.resumeId : undefined;
     const nativeKey = resumeId ? `${request.config.engine}:${profileId ?? 'default'}:${resumeId}` : undefined;
@@ -654,7 +668,7 @@ export class PtyManager {
       if (request.config.engine === 'custom') { run.agentName = agentName; run.agentId = request.config.agentId; if (!chat) run.custom = this.customReader(run, customStatus, request.cols, request.rows); }
       // The first request went in as arguments: the agent's first turn is under way without an Enter, and is not typed again.
       if (prompted) { run.custom?.begin(); session.prompted = true; }
-      this.runs.set(request.sessionId, run); prepared = null;
+      this.runs.set(request.sessionId, run); prepared = null; if (chat) run.config = request.config;
       if (isSideConfig(request.config)) run.side = true;
       if (oneShot) run.oneShot = oneShot;
       if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, note: (bytes) => (held as unknown as NotedChat).note(bytes) } : undefined);
@@ -785,6 +799,11 @@ export class PtyManager {
       // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.
       if (event.type === 'permission') this.notifyAttention(runId, askMessage(event), askKind(event));
       if (event.type === 'permission-done' && !run.finished) this.send(run.owner, { type: 'answered', sessionId, runId, at: new Date().toISOString() });
+      // Kept for a window that loads again while the chat runs (replayChat): its conversation, and what still waits for an answer.
+      if (event.type === 'ready') run.ready = event;
+      else if (event.type === 'permission') (run.open ??= new Map()).set(event.requestId, event);
+      else if (event.type === 'permission-done') run.open?.delete(event.requestId);
+      else if (event.type === 'done' && run.open?.size) { const still = new Set(event.open ?? []); for (const id of [...run.open.keys()]) if (!still.has(id)) run.open.delete(id); }
       // A Hermes turn's end is its prompt's answer (hermesTurn): a `done` also ends each message only waiting behind it.
       if (event.type === 'done') { run.turnOpen = false; run.stopped = false; if (!run.hermesSession) { run.turnEnded?.(); run.turnEnded = undefined; } this.turnCapEnded(run); }
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); }
@@ -904,7 +923,7 @@ export class PtyManager {
     const { meta, pty, journal } = held; const config = meta.config; const kept = meta.chat;
     const session: RunningSession = { ...meta.session, pid: pty.pid };
     let resolveExit!: () => void; const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-    const run: ManagedRun = { owner, session, pty, ...(meta.nativeKey ? { nativeKey: meta.nativeKey } : {}), outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, held: true, ...(typeof meta.launchStamp === 'string' ? { stamp: meta.launchStamp } : {}) };
+    const run: ManagedRun = { owner, session, pty, ...(meta.nativeKey ? { nativeKey: meta.nativeKey } : {}), outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, held: true, ...(typeof meta.launchStamp === 'string' ? { stamp: meta.launchStamp } : {}), config };
     const usable = journal && !journal.overflowed && kept && SEED.test(kept.seed) && isChatRun(config) && (config.engine === 'claude' || (config.engine === 'codex' && kept.codex));
     const replayed = usable ? this.attachChat(run, pty as ChatProcess, config.engine === 'codex' ? { codex: kept.codex! } : {}, kept.level, { seed: kept.seed, note: (bytes) => (pty as unknown as NotedChat).note(bytes) }, journal.entries) : null;
     if (!replayed || typeof replayed === 'string') {
@@ -912,7 +931,7 @@ export class PtyManager {
       const why = !journal ? 'what it did meanwhile could not be read' : journal.overflowed ? `what it did meanwhile passed the ${JOURNAL_BYTES / 1024 / 1024} MB Trace keeps for a chat` : replayed === 'table' ? 'it was at a Round Table' : 'Trace could not follow what it did meanwhile';
       return `This chat kept running while Trace was closed, but Trace could not take it up (${why}), so it stopped it and started the conversation again. A reply it was writing then was cut off.`;
     }
-    this.runs.set(session.sessionId, run);
+    this.runs.set(session.sessionId, run); if (replayed.ready) run.ready = replayed.ready; if (replayed.open.size) run.open = new Map(replayed.open);
     // Its journal may end with a Discord turn's strict Ask on (strictAsk), but no cap outlives a restart: the person's mode comes back.
     if (run.strict && !this.caps.has(session.sessionId)) { run.strict = false; run.chat?.strictAsk?.(false); }
     if (config.engine === 'codex') void this.codexShot(run);
@@ -989,6 +1008,33 @@ export class PtyManager {
   seatedAtTable(sessionId: string): boolean { const run = this.runs.get(sessionId); return Boolean(run && this.leadsTableOrSeat(run.session.runId)); }
   /** Stops the reply under way in a chat, as its Stop does, when one is (Discord's stop, docs/bots.md section 19): whether there was one. */
   interruptTurn(sessionId: string, by: StopBy = 'discord'): boolean { const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.turnOpen) return false; run.stopped = true; run.chat.interrupt(by); return true; }
+  /** A running chat's run, whether a turn is under way, and whether it waits on the person (an approval or a question); null when no chat runs there. */
+  chatState(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean } | null {
+    const run = this.runs.get(sessionId); if (!run?.chat || run.finished || run.stopping) return null;
+    return { runId: run.session.runId, turnOpen: run.turnOpen === true, awaiting: run.chat.awaiting?.() === true || Boolean(run.open?.size) };
+  }
+  /**
+   * A window that loaded again while a bot's chat ran on (HOST_OWNER: a reload does not stop it) has nothing of its
+   * conversation: it is given it as a chat taken up from the runner is (adoptChat), from the CLI's own transcript, with a
+   * reply under way, the model and each approval still open. Whether there was such a chat.
+   */
+  async replayChat(sessionId: string): Promise<boolean> {
+    const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.config) return false;
+    const { runId } = run.session; const config = run.config;
+    // To the window alone (onReplay): nothing here is new, so it is not saved to the log again, passed to phones, or taken
+    // by Discord for an approval to post a second time.
+    const said = (event: ChatEvent) => { try { (this.dependencies.onReplay ?? this.dependencies.onChat)?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } };
+    const conversation = run.ready?.type === 'ready' ? run.ready.conversationId : '';
+    let history: Extract<ChatEvent, { type: 'history' }> | null = null;
+    if (conversation && isBuiltInAgent(config)) try { history = await this.dependencies.chatHistory?.({ ...config, resumeId: conversation }) ?? null; } catch { /* Shown without its earlier messages. */ }
+    if (run.finished) return false;
+    await this.inOrder(() => {
+      said({ ...(history ?? { type: 'history', messages: [], results: {} }), ...(run.turnOpen ? { working: true as const } : {}) });
+      if (run.ready) said(run.ready);
+      for (const asked of run.open?.values() ?? []) said(asked);
+    });
+    return true;
+  }
   /**
    * Stops the Round Table a chat leads, of either kind, as its Stop does (every seat's turn; the table stays open): a
    * paused bot does not go on working through the table its chat leads (docs/bots.md, section 21). Whether it led one.
@@ -1193,7 +1239,8 @@ export class PtyManager {
 
   private ownedRun(owner: number, reference: { sessionId: string; runId: string }): ManagedRun {
     const run = this.runs.get(reference.sessionId);
-    if (!run || run.owner !== owner || run.session.runId !== reference.runId) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.');
+    // A bot's chat the host runs (HOST_OWNER) is any window's to write to, stop and answer: the Bots page draws it (only the main window reaches here: handle()).
+    if (!run || (run.owner !== owner && run.owner !== HOST_OWNER) || run.session.runId !== reference.runId) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.');
     return run;
   }
 

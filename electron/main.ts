@@ -6,6 +6,7 @@ import { Delivery } from './services/workbench/delivery';
 import { TaskPullRequests } from './services/workbench/task-pr';
 import { gh, PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
 import { BotService, type SealedSpawn } from './services/bots/service';
+import { BotChats, exitReason } from './services/bots/chats';
 import { DiscordService } from './services/bots/discord/service';
 import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT } from '../shared/bots';
@@ -67,7 +68,7 @@ import { HubError } from './services/cli/engine-adapter';
 import { LaunchError, LaunchRules } from './services/hub/launch-rules';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
-import { isWithinDirectory, PtyManager } from './services/cli/pty-manager';
+import { HOST_OWNER, isWithinDirectory, PtyManager } from './services/cli/pty-manager';
 import { AttentionServer, CODEX_ATTENTION_CONFIG, claudeAttentionSettings, ownStatusLine, supportsHttpHooks, supportsSessionHook, systemCurl, withLoopbackNoProxy } from './services/cli/attention';
 import { geminiModels, ModelCatalog } from './services/cli/model-catalog';
 import { WorkspaceStorage } from './services/storage/workspace-storage';
@@ -381,7 +382,10 @@ function hookEvent(event: 'needs-you' | 'turn-ended' | 'failed' | 'started' | 's
   if (!eventHooks && !plugins) return;
   try {
     const channels = workspaceChannels(); const own = channels.find((session) => session.id === sessionId); const lead = own?.seatedAt ? channels.find((session) => session.id === own.seatedAt) : own;
-    const shown = channels.filter((session) => !session.seatedAt); const index = lead ? shown.indexOf(lead) : -1; if (index < 0) return;
+    const shown = channels.filter((session) => !session.seatedAt); const index = lead ? shown.indexOf(lead) : -1;
+    // A bot's chat on the Bots page (docs/bots.md, section 22) is no channel: the person's event hooks run for it as for any chat, named by
+    // its bot with channel number 0 (as a hook's Test); plugins' channel events are about channels, and are not sent for it.
+    if (index < 0) { const bot = botChats?.nameOf(sessionId); if (bot && (event === 'needs-you' || event === 'turn-ended' || event === 'failed')) eventHooks?.fire(event, sessionId, { channel: 0, name: bot.name, message, folder: manager.running().find((run) => run.sessionId === sessionId)?.cwd ?? null }); return; }
     // A seat's turn ending says nothing about the table's work: only its lead's (or an approval or failure) is passed on.
     if (event === 'turn-ended' && own?.seatedAt) return;
     const folder = manager.running().find((run) => run.sessionId === lead!.id)?.cwd ?? null;
@@ -484,15 +488,20 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     const ended = hub?.telemetry ? hub.telemetry.end(event.runId).catch(() => { hostHealth?.record('telemetry-finalization-failed'); reportStorageError('Usage recording could not finish for this run. The CLI exit is still reported.'); return transcript; }) : Promise.resolve(null);
     void autoMemory?.finish(event.runId, ended).catch(() => hostHealth?.record('auto-memory-summary-failed'));
   }
+  // A bot's chat the host runs (docs/bots.md, section 22) first: its list reaches the window before the event itself, so the
+  // window knows the run as a bot's chat (and starts its thread) before any of its chat events.
+  let botChat = false; try { botChat = Boolean(botChats?.sessionEvent(event)); } catch { hostHealth?.record('bot-chats-event-failed'); }
   // Phones and linked computers show channels: a side chat, which lives in its chat's panel here, is not one.
   try { if (!isSideChat(event.sessionId)) remote?.onSessionEvent(event); } catch { hostHealth?.record('remote-event-failed'); }
-  sendToRenderer(IPC_CHANNELS.sessionEvent, event, owner);
+  sendToRenderer(IPC_CHANNELS.sessionEvent, event, windowOf(owner));
   try { previewEvent(event); } catch { hostHealth?.record('app-preview-failed'); }
   // After the window has the event: naming the channel reads the saved workspace, which can fail, and a failed alert
   // must not leave a stopped channel showing as running.
   try {
-    if (event.type === 'attention' && !isSideChat(event.sessionId)) desktopAlert({ title: `${channelLabel(event.sessionId)} needs you`, body: event.message, target: { sessionId: event.sessionId } });
-    if (event.type === 'exit' && event.exitCode !== 0 && event.diagnostic && !isSideChat(event.sessionId)) desktopAlert({ title: `${channelLabel(event.sessionId)} stopped with an error`, body: event.diagnostic.split('\n')[0], target: { sessionId: event.sessionId } });
+    // A bot's chat on the Bots page is named by its bot, and its alert opens the Bots page at that bot (it has no channel to jump to).
+    const bot = botChat ? botChats?.nameOf(event.sessionId) ?? null : null; const label = bot ? bot.name : channelLabel(event.sessionId); const target = bot ? { view: 'bots' as const, bot: bot.botId } : { sessionId: event.sessionId };
+    if (event.type === 'attention' && !isSideChat(event.sessionId)) desktopAlert({ title: `${label} needs you`, body: event.message, target });
+    if (event.type === 'exit' && event.exitCode !== 0 && event.diagnostic && !isSideChat(event.sessionId)) desktopAlert({ title: bot ? `${bot.name}’s chat stopped with an error` : `${label} stopped with an error`, body: bot ? exitReason(event.diagnostic) : event.diagnostic.split('\n')[0], target });
   } catch { hostHealth?.record('desktop-alert-failed'); }
 }), {
   ...(process.platform === 'win32' ? { jobs: { add: (pid: number) => jobs().add(pid), kill: (pid: number) => jobs().kill(pid), drop: (pid: number) => jobs().drop(pid) } } : {}),
@@ -521,7 +530,9 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // side chat say, would otherwise leave it unknown). A side chat's copy (a new thread) stays out of the conversations to resume.
   if (envelope.event.type === 'ready') try { hub?.telemetry?.setCodexThread(envelope.runId, envelope.event.conversationId); } catch { hostHealth?.record('telemetry-read-failed'); }
   if (envelope.event.type === 'ready' && isSideChat(envelope.sessionId)) try { storage?.sideConversation(envelope.event.conversationId); } catch { reportStorageError('A side chat could not be recorded, so its copy may be listed among the conversations to resume.'); }
-  sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), owner);
+  // A bot's chat names its conversation (kept per bot, to resume it on the Bots page), and the host's own bot chats follow their turns.
+  try { botChats?.chatEvent(envelope); } catch { hostHealth?.record('bot-chats-event-failed'); }
+  sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner));
   try { channelTools.onChat(envelope); } catch { hostHealth?.record('channel-tools-event-failed'); }
   turnSnapshots.chatActivity(envelope.sessionId, envelope.event.type);
   if (envelope.event.type === 'done' && !envelope.event.isError) checkEvent('turn-ended', envelope.sessionId);
@@ -535,7 +546,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // Phones and linked computers following the channel get it too.
   // Not the command list: only this computer's message box lists commands, and it can be tens of kilobytes.
   if (envelope.event.type !== 'commands') try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
-}, geminiConversation: (cwd, since, known) => geminiConversationSince(cwd, since, known), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id) => claudeProfiles.environment(base, id),
+}, onReplay: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner)); }, geminiConversation: (cwd, since, known) => geminiConversationSince(cwd, since, known), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id) => claudeProfiles.environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
   suggestions: () => preference((saved) => ({ claude: saved.suggestReplies !== false, others: saved.suggestReplies !== false && saved.suggestRepliesOthers === true, engines: enginesInUse(saved) }), { claude: true, others: false, engines: ALL_ENGINES_ON }),
@@ -651,8 +662,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   runOwners.set(run.runId, owner);
   try { storage?.beginRun(run, config); }
   catch { reportStorageError('This run could not be recorded in local history. The CLI session is still available.'); }
-  // A side chat writes no session summary: the conversation it was copied from has its own.
-  if (isSideConfig(config)) autoMemory?.seated([run.runId]);
+  // A side chat writes no session summary: the conversation it was copied from has its own. Nor does a bot's chat the host
+  // runs (docs/bots.md, section 22.9): it stops whenever it is idle, so each few messages would leave a summary note, which
+  // can never be deleted and syncs; its conversation goes on, and what it learned is its lessons'.
+  if (isSideConfig(config) || owner === HOST_OWNER) autoMemory?.seated([run.runId]);
   // A custom agent has no usage files Trace reads (docs/custom-agents.md): its run is recorded, with the tokens and cost
   // an ACP chat reports (onAgentUsage), so Sessions lists it, saying when it reported none.
   if (config.engine === 'custom') { try { hub?.telemetry?.startCustom(run, config.model || 'Agent default', customAgents?.look(config.agentId)?.name ?? config.agentId, config.agentId); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
@@ -688,6 +701,12 @@ const botConversations = new Map<string, string>();
 let customAgents: CustomAgents | null = null;
 /** Bots (docs/bots.md): built once storage is known, below. */
 let bots: BotService | null = null;
+/** Bots' chats on the Bots page, which the host runs itself (docs/bots.md, section 22): built with the bots. */
+let botChats: BotChats | null = null;
+/** bot-chats.json could not be read, and no window has been told yet. */
+let botChatsUnread = false;
+/** Whether a session is a channel of the saved workspace (a bot's chat open as a tile is the window's, not the host's). */
+const inWorkspace = (sessionId: string) => { try { return Boolean(storage?.load()?.sessions.some((session) => session.id === sessionId)); } catch { return false; } };
 /** Keeps the agents' CLIs up to date (Settings → Agents; cli/agent-updates.ts): built with the bots, whose runs it waits for. */
 let agentUpdates: AgentUpdates | null = null;
 /** Bots' Discord (docs/bots.md, section 18): built with them. */
@@ -805,6 +824,8 @@ function channelLabel(sessionId: string) {
   const channels = all.filter((channel) => !channel.seatedAt); const index = channels.findIndex((channel) => channel.id === (seat?.seatedAt ?? sessionId));
   return index >= 0 ? `CH${index + 1} · ${channels[index].title}${seat ? ` (${seat.agent?.name ?? DEFAULT_TITLES[seat.engine]})` : ''}` : 'A channel';
 }
+/** The window a run's events go to: its owner's, or for a bot's chat the host runs itself (HOST_OWNER) the window open now. */
+function windowOf(owner: number): number | undefined { return owner === HOST_OWNER ? undefined : owner; }
 function sendToRenderer(channel: string, value: unknown, owner?: number): boolean {
   try {
     const id = owner ?? (window && !window.isDestroyed() ? window.webContents.id : undefined);
@@ -1072,7 +1093,9 @@ async function taskTranscript(sessionId: string, mark: string): Promise<ChannelT
 /** The CLI's own transcript file for a channel; null for terminals and channels never run. */
 function transcriptSource(sessionId: string) {
   const config = storage?.load()?.sessions.find((session) => session.id === sessionId)?.config;
-  if (!config || !isBuiltInAgent(config) || !config.resumeId) return null;
+  // A bot's chat that is no channel (docs/bots.md, section 22): read from the conversation the host keeps for its bot, so it reads while stopped too.
+  if (!config) { const kept = botChats?.transcript(sessionId); if (!kept) return null; const file = nativeSessions.source(kept.engine, kept.conversation, kept.engine === 'claude' ? kept.profile ?? undefined : undefined); return file ? { engine: kept.engine, file } : null; }
+  if (!isBuiltInAgent(config) || !config.resumeId) return null;
   const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined);
   return file ? { engine: config.engine, file } : null;
 }
@@ -1481,6 +1504,8 @@ function quitAborted() {
   if (updateRestart && process.platform !== 'win32') { updateRestart = false; updates?.installCalledOff(); }
   if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
+  // Nor are bots' chats asked to go on by a later start: none was cut off.
+  try { botChats?.quitCalledOff(); } catch { hostHealth?.record('resume-list-failed'); }
   void editorBridge.start().catch(() => hostHealth?.record('editor-bridge-unavailable'));
   // Stop all channels and quit stopped the bots' clock; kept open, it runs again (and sends the runner its table).
   bots?.start();
@@ -1646,6 +1671,8 @@ else app.whenReady().then(() => {
     // The routine's turn is capped at the routine level here, where the chat runs (docs/bots.md, section 7): the window
     // only sends the message. A message not sent (held, or the chat could not open) lifts the cap at once.
     deliver: async (request, turn) => {
+      // A bot's chat that is no channel is the host's own (docs/bots.md, section 22): delivered here, with no window needed.
+      if (botChats && !botChats.tiled(request.sessionId)) return botChats.deliver(request, turn);
       manager.capTurn(request.sessionId, turn.level, turn.marker, undefined, turn.strict);
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
@@ -1694,7 +1721,8 @@ else app.whenReady().then(() => {
     // Phones that turned alerts on (docs/bots.md, section 14); quiet hours, dedupe and caps are the bots' (bots/notify.ts).
     botAlert: (botId, title, body) => remote?.botAlert(botId, title, body) ?? false,
     notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
-    changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); updateTray(); },
+    // A bot's level, agent, model or folder changed in its settings: its running chat takes them (BotChats.refresh).
+    changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); updateTray(); try { botChats?.refresh(); } catch { hostHealth?.record('bot-chats-event-failed'); } },
     discord,
     hooks: { want: (on) => { void localHooks.want(on).then(() => sendToRenderer(IPC_CHANNELS.botsChanged, null), () => hostHealth?.record('bot-hooks-unavailable')); }, address: () => ({ url: localHooks.url, error: localHooks.error }) },
     // Task routines (scheduled jobs until they became routines): the clock is here, so runs happen while the window is
@@ -1710,6 +1738,46 @@ else app.whenReady().then(() => {
       changed: tasksChanged,
     },
   });
+  /**
+   * Bots' chats on the Bots page (docs/bots.md, section 22): the host runs each (HOST_OWNER) with no tile, starts it when a
+   * message is for it, stops it when idle, and keeps its conversation per bot on this computer (bot-chats.json). A test's
+   * Trace (source runs only) may shorten the idle stop: CODING_HUB_TEST_BOT_CHAT_IDLE_MS.
+   */
+  const testIdle = !app.isPackaged && Number(process.env.CODING_HUB_TEST_BOT_CHAT_IDLE_MS) > 0 ? { idleMs: Number(process.env.CODING_HUB_TEST_BOT_CHAT_IDLE_MS) } : {};
+  botChats = new BotChats(storageRoot, {
+    bots: () => bots?.store.bots() ?? [],
+    // Only a pause of the bot or its team holds its chat; Pause all leaves chats as they were (docs/bots.md, section 7).
+    refusal: (bot) => bots?.chatRefusal(bot.chatSessionId) ?? null,
+    removed: (botId) => Boolean(bots?.trash.holds(botId)),
+    folderOf: (bot) => bots!.store.folderOf(bot), profileOf: (bot) => bots!.profileOf(bot), inWorkspace,
+    // A bot's chat that is still a channel: the conversation it is saved with, kept for the bot so its page goes on with it once the channel is closed.
+    tiles: () => (storage?.load()?.sessions ?? []).flatMap((session) => { const config = session.config as { chat?: boolean; resumeId?: string; accountProfileId?: string }; return config.chat && config.resumeId ? [{ sessionId: session.id, engine: session.config.engine, conversation: config.resumeId, profile: config.accountProfileId ?? null, cwd: session.binding && 'cwd' in session.binding ? session.binding.cwd : null }] : []; }),
+    hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
+    // The same refusals as a channel's start (handle(startSession)), each saying when the chat can start.
+    start: async (sessionId, cwd, config) => {
+      if (updateRestart) throw new HubError('HOST_CLOSING', 'Trace is preparing to install an update, so the bot’s chat did not start. It starts once Trace has restarted.'); refuseDuringScriptUpdate();
+      if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running, so the bot’s chat did not start. Try again once it is done.');
+      // As a channel's start is refused (handle()): no agent starts in the project while Git delivery or a reviewed workflow works in it, nor in a worktree being removed.
+      if (delivery?.running || workflows?.running) throw new HubError('DELIVERY_BUSY', 'Git delivery is running, so the bot’s chat did not start. Send the message again once it has finished.');
+      if (worktrees?.removingFolder(cwd)) throw new HubError('WORKTREE_BUSY', 'The bot’s folder is a worktree that is being removed, so its chat did not start. Choose another folder in its settings.');
+      if (config.engine === 'claude' && config.accountProfileId && accounts.activeProfileId === config.accountProfileId) throw new HubError('PROFILE_BUSY', 'Finish or cancel this Claude account’s login, then send the message again.');
+      const run = await launchRules.start(sessionId, () => manager.start(HOST_OWNER, { sessionId, cwd, config, cols: 100, rows: 30 })); return { runId: run.runId };
+    },
+    stop: (sessionId, runId) => manager.stop(HOST_OWNER, { sessionId, runId }),
+    // The person's own message from the page is the window's (it shows it at once); every other is marked for the window to add.
+    send: (reference, text, images, shown) => { if (shown) manager.chat(HOST_OWNER, { action: 'send', ...reference, text, images }); else manager.chatRemote({ action: 'send', ...reference, text, images }); },
+    state: (sessionId) => manager.chatState(sessionId),
+    cap: (sessionId, level, marker, strict) => manager.capTurn(sessionId, level, marker, undefined, strict), uncap: (sessionId) => manager.uncapTurn(sessionId),
+    replay: (sessionId) => manager.replayChat(sessionId),
+    notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
+    interrupt: (sessionId) => { manager.interruptTurn(sessionId, 'trace'); },
+    setLevel: (reference, level) => manager.chat(HOST_OWNER, { action: 'permissions', ...reference, level }),
+    // Said once a window is there to say it to (the bot-chat-list it asks for as it opens), and kept in the health record.
+    unreadable: () => { hostHealth?.record('bot-chats-unreadable'); botChatsUnread = true; },
+    changed: (list) => { sendToRenderer(IPC_CHANNELS.botChats, list); try { remote?.botChatsChanged(); } catch { hostHealth?.record('remote-event-failed'); } },
+    kept: async () => await runner()?.kept().catch(() => []) ?? [],
+    continueOn: () => preference((saved) => saved.resumeOnStart !== false, true),
+  }, testIdle);
   // Scheduled jobs become bot routines, once (docs/bots.md, section 10): before the clock starts, so none is run twice.
   try {
     const moved = migrateScheduledJobs(storageRoot, bots.store);
@@ -1717,6 +1785,8 @@ else app.whenReady().then(() => {
     else if (moved) hostHealth?.record('jobs-migrated', `${moved.moved} jobs into ${moved.bots} bots`);
   } catch { hostHealth?.record('jobs-migration-failed'); }
   bots.start(); discord.start();
+  // Bots' chats the background runner kept through a quit are taken up, and those a quit cut off mid-reply are asked to go on.
+  botChats.start(); void botChats.takeUp().catch(() => hostHealth?.record('bot-chats-take-up-failed'));
   // A check a few minutes after start, then every 6 hours, each engine only while nothing of it runs. A test's Trace
   // (CODING_HUB_TEST_NO_CLI_UPDATES, set by every smoke) never checks or updates the person's CLIs.
   agentUpdates = new AgentUpdates(storageRoot, {
@@ -1766,7 +1836,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
   const longJobs = () => autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running) || Boolean(agentUpdates?.running);
-  const readyForBackup = async () => { if (manager.hasSessions || longJobs()) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };
+  // A bot's chat on the Bots page is a running agent too (docs/bots.md, section 22): said by name, as it has no tile to stop.
+  const readyForBackup = async () => { const chatting = botChats?.list().filter((chat) => chat.status !== 'stopped') ?? []; if (chatting.length && manager.hasSessions && manager.running().every((run) => chatting.some((chat) => chat.sessionId === run.sessionId)) && !longJobs()) throw new HubError('BACKUP_BUSY', `${chatting.length === 1 ? `${chatting[0].name || 'A bot'}’s chat is` : `${chatting.length} bots’ chats are`} running on the Bots page. Each stops by itself a few minutes after its reply ends and nothing waits for your answer; back up then.`);
+    if (manager.hasSessions || longJobs()) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };
   backups = new Backups(storageBase, storageRoot, profileRoot, app.getVersion(), { ready: readyForBackup,
     exportFile: async () => (await dialog.showSaveDialog(window!, { title: 'Export local backup', defaultPath: `Trace-${app.getVersion()}.hub-backup.gz`, filters: [{ name: 'Trace backup', extensions: ['gz'] }] })).filePath ?? null,
     importFile: async () => { const selected = await dialog.showOpenDialog(window!, { title: 'Import local backup', properties: ['openFile'], filters: [{ name: 'Trace backup', extensions: ['gz'] }] }); return selected.canceled ? null : selected.filePaths[0] ?? null; },
@@ -1843,6 +1915,13 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
       await bots.execute(request.action === 'run' ? { action: 'bot-run-now', botId: request.botId, routineId: request.routineId } : request.action === 'pause' || request.action === 'resume' ? { action: 'bot-pause', id: request.botId, paused: request.action === 'pause' } : { action: 'bot-pause-all', paused: request.action === 'pause-all' }); },
     botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },
+    // Bots' chats (docs/bots.md, section 22): every bot's that can chat, whether the host runs it or it is a channel in the workspace.
+    botChats: () => botChats?.sessions() ?? [],
+    botChatList: () => { if (!bots || !botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); const hosted = botChats.list(); const saved = { has: (sessionId: string) => botChats!.tiled(sessionId) };
+      return bots.store.bots().filter((bot) => bot.engine.engine !== 'gemini').map((bot) => { const chat = hosted.find((item) => item.botId === bot.id); const state = manager.chatState(bot.chatSessionId); const attention = remote?.attentionOf(bot.chatSessionId) ?? null;
+        return { botId: bot.id, sessionId: bot.chatSessionId, running: Boolean(state), runId: state?.runId ?? null, busy: Boolean(state?.turnOpen), waiting: chat?.waiting?.message ?? attention, workspace: saved.has(bot.chatSessionId), queued: chat?.queued ?? 0, engine: bot.engine.engine as 'claude' | 'codex' | 'custom', ...(bot.engine.engine === 'custom' ? { agentName: customAgents?.look(bot.engine.agent)?.name ?? bot.engine.agent } : {}) }; }); },
+    botChatSay: async (botId, text, images) => { if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images); },
+    botChatName: (sessionId) => botChats?.nameOf(sessionId) ?? null,
     taskStatus: async (id, status) => { await setTaskStatus({ action: 'task-status', id, status }); },
     history: async () => { const labels = workflows?.labels() ?? []; return (await nativeSessions.list()).map((item) => { const label = labels.find((entry) => entry.key === item.key)?.name; return label ? { ...item, label } : item; }); },
     resume: (key) => resumeConversation(key),
@@ -2041,7 +2120,19 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action.startsWith('plugin-')) return plugins!.execute(payload);
     if (action === 'task-status') return setTaskStatus(payload);
     if (action.startsWith('task-')) return tasks.execute(payload);
-    if (action.startsWith('bot-')) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable: Trace’s storage could not be opened.'); return bots.execute(payload); }
+    // A bot's chat on the Bots page (docs/bots.md, section 22): the host runs it, the window only draws it.
+    if (action.startsWith('bot-chat-')) {
+      if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable: Trace’s storage could not be opened.');
+      if (botChatsUnread && action === 'bot-chat-list') { botChatsUnread = false; setTimeout(() => reportStorageError(`Trace could not read ${path.join(storageRoot, 'bot-chats.json')}, which keeps each bot’s conversation. Bots’ chats still work, but each starts a new conversation after Trace restarts until that file is repaired or removed.`), 0); }
+      return botChats.execute(payload);
+    }
+    if (action.startsWith('bot-')) {
+      if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable: Trace’s storage could not be opened.');
+      const answer = await bots.execute(payload);
+      // A bot's settings saved: its running chat takes a changed level, agent, model or folder now, not at the next tick (BotChats.refresh).
+      if (action === 'bot-save') try { botChats?.refresh(); } catch { hostHealth?.record('bot-chats-event-failed'); }
+      return answer;
+    }
     // Discord for bots (docs/bots.md, section 18): its token goes in here once and never comes back out.
     if (action.startsWith('discord-')) { if (!discord) throw new HubError('BOTS_STORAGE', 'Discord is unavailable: Trace’s storage could not be opened.'); return discord.execute(payload); }
     if (action.startsWith('experiment-') || action.startsWith('trial-')) return experiments.execute(payload);
@@ -2342,7 +2433,9 @@ app.on('before-quit', (event) => {
   const first = !quitAttempt; const attempt = quitAttempt ??= { kept: false };
   // The channels running now start again on their conversations when Trace next opens, unless that is turned off.
   // Chats cut off mid-reply are asked to go on (PtyManager.interrupted), unless restarting is off.
-  if (first) try { const again = preference((saved) => saved.resumeOnStart !== false, true); saveResume(storageRoot, again ? manager.running().map((run) => run.sessionId) : [], again ? manager.interrupted() : []); } catch { hostHealth?.record('resume-list-failed'); }
+  if (first) try { const again = preference((saved) => saved.resumeOnStart !== false, true); const channel = (sessionId: string) => !botChats?.owns(sessionId); saveResume(storageRoot, again ? manager.running().map((run) => run.sessionId).filter(channel) : [], again ? manager.interrupted().filter(channel) : []); } catch { hostHealth?.record('resume-list-failed'); }
+  // Bots' chats on the Bots page cut off mid-reply are noted too: the next Trace starts them again and asks them to go on (docs/bots.md, section 22).
+  if (first) try { botChats?.quitting(manager.interrupted()); } catch { hostHealth?.record('resume-list-failed'); }
   // Where today's usage was read to, so the next start reads only what the logs gain (never rejects).
   const savingUsage = dayUsage.save();
   // Channels the background runner keeps running after this quit (read as they close to new starts): an update installs
@@ -2375,7 +2468,7 @@ app.on('before-quit', (event) => {
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
-    try { mainStalls.stop(); bots?.close(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
+    try { mainStalls.stop(); bots?.close(); botChats?.stop(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
       // From here every quit passes before-quit: this one's own, Windows' updater's (updates.quitting) and Squirrel's on a Mac.
       quitReady = true;

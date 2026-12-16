@@ -252,6 +252,18 @@ A reply under way at that point is cut off, as it is today without the runner.
   They start in Trace as before.
 - **Custom agents' ACP chats: left out.** Their `AcpAgent`, built by `customLaunch` from the definition, puts per-launch MCP servers with per-run secrets in `session/new`, so a stream built again writes different bytes. Keeping the agent in `meta` would keep those secrets in the runner, and its `allows` function cannot be kept at all. They start in Trace as before.
 
+### Bots' chats
+
+A bot's chat on the Bots page ([bots.md](bots.md), section 22) is a chat run the host starts for itself
+(`HOST_OWNER`), not for a window. With the preference on, a Claude Code or Codex bot chat starts in the runner like any
+chat and is kept through a quit. No window's saved workspace names it, so nothing would start it again by itself:
+`BotChats.takeUp`, called as Trace starts, asks the runner what it kept (`kept()`) and starts each kept bot chat, which
+takes it up through the same `take()` and `adoptChat` as a channel's. A kept bot chat is not sent the "go on" message;
+one that was not kept and was cut off mid-reply is (`bot-chats.json`, `quit.interrupted`). Its journal's cap, and what
+happens when it cannot be taken up, are a chat's. A window that opens afterwards is given its conversation by
+`PtyManager.replayChat`, as a reloaded window is. Unit-tested with a stand-in (`chats.test.ts`); **not tried with the
+real runner**.
+
 ### Round Tables and side chats
 
 - **Side chats** (`forkOf`) never start in the runner: they have no channel of their own.

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BotData } from '../../../shared/bots';
 import type { RemoteBotAction, RemoteBots } from '../../../shared/remote';
+import type { RemoteBotChat } from '../../../shared/bot-chat';
+import type { ChatRequest } from '../../../shared/chat';
 import { RemoteServer } from '../remote/remote-server';
 import { remoteBots } from '../remote/phone-data';
 
@@ -68,5 +70,41 @@ describe('bots on the phone', () => {
     expect((await fetch(`${base}/api/bot-action`, { method: 'POST', headers, body: JSON.stringify({ action: 'delete', botId: data.bots[0].id }) })).status).toBe(400);
     expect(actions).toEqual([run, { action: 'pause-all' }]);
     expect((await fetch(`${base}/api/bots`)).status).toBe(401);
+  });
+
+  it('lets every paired phone read bots’ chats, and only one that may start agents write to one; a bot’s chat the host runs is followed and answered as a channel’s chat (docs/bots.md, section 22)', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-phone-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    const said: { botId: string; text: string; images: number }[] = []; const chats: ChatRequest[] = []; const pushes: { title: string; botId?: string | null }[] = [];
+    const chatSession = data.bots[0].chatSessionId; const list: RemoteBotChat[] = [{ botId: data.bots[0].id, sessionId: chatSession, running: true, runId: '12121212-1212-4121-8121-121212121212', busy: false, waiting: 'Approve Write: notes.txt', workspace: false, queued: 0, engine: 'custom', agentName: 'Hermes Agent' }];
+    const server = new RemoteServer(root, { sessions: () => [], running: () => [], write: () => {}, chat: (request) => { chats.push(request); },
+      botChats: () => [chatSession], botChatList: () => list, botChatSay: async (botId, text, images) => { said.push({ botId, text, images: images.length }); return {}; }, botChatName: (sessionId) => sessionId === chatSession ? { botId: data.bots[0].id, name: 'ops' } : null,
+    }, 0, '', async (_push, payload) => { pushes.push(payload as { title: string; botId?: string | null }); return 'sent'; });
+    cleanup.push(() => server.stop()); await server.setEnabled(true);
+    const base = `http://127.0.0.1:${server.address}`; const code = server.pair().pairing!.code;
+    const { token } = await (await fetch(`${base}/api/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Phone' }) })).json() as { token: string };
+    const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    // Reading: every paired phone.
+    expect(await (await fetch(`${base}/api/bot-chats`, { headers })).json()).toEqual(list);
+    // Writing, from a watch-only phone: refused by the computer, before anything reaches the bot.
+    const message = { botId: data.bots[0].id, text: 'What needs me?' };
+    const refused = await fetch(`${base}/api/bot-chat`, { method: 'POST', headers, body: JSON.stringify(message) }); expect(refused.status).toBe(403);
+    const answer = { action: 'answer', sessionId: chatSession, runId: '12121212-1212-4121-8121-121212121212', requestId: 'perm-1', allow: true };
+    expect((await fetch(`${base}/api/chat`, { method: 'POST', headers, body: JSON.stringify(answer) })).status).toBe(403);
+    expect(said).toEqual([]); expect(chats).toEqual([]);
+    server.setCanRun(server.status().devices[0].id, true);
+    expect(await (await fetch(`${base}/api/bot-chat`, { method: 'POST', headers, body: JSON.stringify(message) })).json()).toEqual({ ok: true });
+    expect(said).toEqual([{ botId: data.bots[0].id, text: 'What needs me?', images: 0 }]);
+    // A running one: answered through /api/chat with its session id, though it is no channel.
+    expect((await fetch(`${base}/api/chat`, { method: 'POST', headers, body: JSON.stringify(answer) })).status).toBe(200); expect(chats).toEqual([answer]);
+    expect((await fetch(`${base}/api/bot-chat`, { method: 'POST', headers, body: JSON.stringify({ botId: 'nope', text: 'x' }) })).status).toBe(400);
+    // Its approval's alert names the bot and opens the phone's Bots at it.
+    await fetch(`${base}/api/alerts`, { method: 'POST', headers, body: JSON.stringify({ endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: { p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM', auth: 'tBHItJI5svbpez7KI4CCXg' } }) });
+    server.onSessionEvent({ type: 'attention', sessionId: chatSession, runId: '12121212-1212-4121-8121-121212121212', message: 'Approve Write: notes.txt', at: '2026-12-15T10:00:00Z' });
+    for (let i = 0; i < 50 && !pushes.length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(pushes[0]).toMatchObject({ title: 'ops needs you', view: 'bots', botId: data.bots[0].id });
+    // Its failure too: named by its bot, opening the phone's Bots at it (the phone has no channel for it).
+    server.onSessionEvent({ type: 'exit', sessionId: chatSession, runId: '12121212-1212-4121-8121-121212121212', exitCode: 1, diagnostic: 'CLI exited with code 1.\nNot signed in' });
+    for (let i = 0; i < 50 && pushes.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(pushes[1]).toMatchObject({ title: 'ops’s chat stopped with an error', body: 'Not signed in (CLI exited with code 1.)', view: 'bots', botId: data.bots[0].id });
   });
 });

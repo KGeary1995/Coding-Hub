@@ -148,6 +148,8 @@ export type StreamEvent =
   | { type: 'chat-replay'; data: ChatReplay }
   /** This phone's own permissions changed on the computer. */
   | { type: 'me'; data: RemoteMe }
+  /** A bot's chat on the computer's Bots page started, stopped or changed what it is doing: read `/api/bot-chats` again (docs/bots.md, section 22). */
+  | { type: 'bot-chats'; data: Record<string, never> }
   /** The Trace version of the computer the stream is from, sent as it opens (from 1.27). */
   | { type: 'version'; data: string };
 

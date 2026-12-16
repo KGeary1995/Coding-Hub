@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bot as BotIcon, MessagesSquare, Pause, Play, Plus, Users } from 'lucide-react';
+import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
 import { BOT_HOOK_PORT, routineTargets, type BotData, type BotEngine, type BotSaved, type BotSkill, type BotView, type Routine } from '../../../shared/bots';
 import type { BotLearningRequest, LearnedItem } from '../../../shared/bot-learning';
 import type { DiscordView } from '../../../shared/bot-discord';
 import { workbench } from '../../runtime/workbench';
-import { openBotChat } from '../../runtime/bot-run';
+import { useWorkspaceStore } from '../../state/workspace-store';
+import { jumpToChannel } from '../shell/StatusBar';
 import { useAgentStore } from '../../state/agent-store';
 import { botTeams, OWN_TEAM, teamKey, type BotTeam } from '../../../shared/bot-teams';
 import { sameFolder } from '../../../shared/channel-name';
@@ -119,7 +121,8 @@ export function BotsPage() {
   // The sheets the teams open, the same functions on every draw: the teams are drawn again only when what they show changes, not with each key typed in a sheet's form.
   const sheets = useMemo<BotSheets>(() => ({
     addTeam: () => { setError(''); setDialog({ kind: 'team' }); }, addBot: (team) => { setError(''); setDialog({ kind: 'bot', team: team.key }); }, removeTeam: (team) => { setError(''); setDialog({ kind: 'remove', team: team.key }); }, copyToTeam: (view) => { setError(''); setDialog({ kind: 'copy', bot: view.id }); }, newBot: () => { setError(''); setDialog(null); setWizard(true); },
-    openChat: (view) => { setError(''); void openBotChat(view).then((why) => { if (why) setError(why); }); },
+    // A bot's chat is on this page (docs/bots.md, section 22), unless it is still a channel in the workspace, which opens.
+    openChat: (view) => { setError(''); if (useWorkspaceStore.getState().sessions.some((session) => session.id === view.chatSessionId)) { jumpToChannel(view.chatSessionId); return; } setRunsOf(null); selectBot(view); focusSoon(() => document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); },
     history: (view) => { setError(''); void loadBotRuns(view.id).then((list) => { if (list) setRunsOf(view.id); }); },
     settings: (view) => { setError(''); setRemoving(false); setBot(botForm(view)); void loadBotLearned(view.id); },
     editRoutine: (view: BotView, item: Routine) => { setError(''); setRoutine({ botId: view.id, form: routineForm(item, view.notify?.[item.id], view.webhooks?.[item.id]), engine: view.engine.engine }); },
@@ -133,7 +136,7 @@ export function BotsPage() {
     const state = useBotStore.getState(); const shown = shownBots(botTeams(state.data.bots, state.data.teams), state).team; if (shown && shown.key !== OWN_TEAM) setDialog({ kind: 'bot', team: shown.key }); else setWizard(true); }; window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
   const how = useMemo(() => <HowThisWorks><ul className="bot-how">
     <li>A team is every bot that works in one project folder. Bots with a folder of their own are under Not in a project.</li>
-    <li>Each bot has one chat that stays: it opens as a channel, and its routines write into it, or run on their own and report there.</li>
+    <li>Each bot has one chat that stays, here on its page. Trace starts it when a message is for it, from you, a routine or Discord, and stops it after a few minutes with nothing to do; its conversation stays, and goes on next time. Up to {BOT_CHAT_LIMIT} bots’ chats run at once, beside your channels.</li>
     <li>Routines never write into the chat while you are typing in it, and run with no more permission than the bot’s routine level, Ask unless you change it.</li>
     <li>Pause stops what a bot is doing and holds everything from it, its chat too, until you resume it. Pausing a team pauses every bot in it. Pause all holds every routine, and lets what is running finish.</li>
     <li>{data.runnerRoutines ? 'While Trace is closed, the background runner keeps scheduled routines of Claude Code and Codex bots going on their own.' : 'Turn on Keep channels running after Trace quits (Settings) to keep scheduled routines going while Trace is closed.'} A scheduled time missed while Trace was closed runs once when Trace opens, however late; several missed times run once. Times that pass while a routine or bot is paused are not made up.</li>

@@ -29,7 +29,10 @@ export const BOT_COLOR_NAMES: readonly string[] = ['Blue', 'Violet', 'Green', 'A
 export const botColorName = (color: string) => BOT_COLOR_NAMES[Math.max(0, BOT_COLORS.indexOf(color.toLowerCase()))];
 /** The class that draws a saved colour (`bot-tone-0` to `-6`, in src/styles/bots.css and phone/phone.css). */
 export const botTone = (color: string) => `bot-tone-${Math.max(0, BOT_COLORS.indexOf(color.toLowerCase()))}`;
-/** Gemini CLI runs only `task` routines: Trace has no Gemini chat channel (its channel is a terminal). */
+/**
+ * A Gemini CLI bot runs only `task` routines: Trace runs no chat for it (the owner's decision). Trace does have Gemini chats
+ * (a Round Table's seats, a Gemini chat channel), but a bot's permanent chat is never one.
+ */
 export type BotEngine = { engine: 'claude' | 'codex' | 'gemini'; model: string } | { engine: 'custom'; agent: string; model: string };
 export type BotFolder = { kind: 'project'; directory: string } | { kind: 'own' };
 export interface BotSkill { name: string; description: string; instructions: string }
@@ -47,7 +50,7 @@ export type RoutineTrigger =
  * conversation; task: a new channel and a task on the Tasks board for each run, as scheduled jobs (1.39.0) ran.
  */
 export type RoutineTarget = 'chat' | 'fresh' | 'task';
-/** The targets an engine's routines may have: a custom agent has no one-shot mode Trace knows, Gemini CLI no chat. */
+/** The targets an engine's routines may have: a custom agent has no one-shot mode Trace knows, a Gemini CLI bot no chat. */
 export function routineTargets(engine: BotEngine['engine']): RoutineTarget[] { return engine === 'gemini' ? ['task'] : engine === 'custom' ? ['chat', 'task'] : ['chat', 'fresh', 'task']; }
 /** Whether the bot has a chat to open (every engine but Gemini CLI). */
 export const botHasChat = (engine: BotEngine['engine']) => engine !== 'gemini';
@@ -132,6 +135,8 @@ export type BotRequest =
     /** Post to Discord and its choices (bots-extra.json), null for off; left as it was when absent. */ discord?: import('./bot-discord').DiscordBotSettings | null }
   | { action: 'bot-delete'; id: string }
   | { action: 'bot-pause'; id: string; paused: boolean }
+  /** Stop on the Bots page (docs/bots.md, section 22): its run under way and the reply in its chat stop ("Stopped by you."), and what waits for it is dropped; it is not paused. */
+  | { action: 'bot-stop'; id: string }
   | { action: 'bot-pause-all'; paused: boolean }
   | { action: 'bot-routine-save'; botId: string; routine: RoutineInput; /** Its "Tell me" choice (bots-extra.json); left as it was when absent. */ notify?: import('./bot-notify').NotifyPolicy;
     /** Its own web address (bots-extra.json), null for none; left as it was when absent. */ webhook?: import('./bot-webhook').WebhookInput | null }
@@ -158,7 +163,10 @@ export type BotRequest =
 export type BotInput = Omit<Bot, 'id' | 'routines' | 'createdAt' | 'chatSessionId' | 'paused'> & { id?: string };
 export type RoutineInput = Omit<Routine, 'id' | 'checkedAt' | 'pausedUntil' | 'active'> & { id?: string };
 
-/** A routine's message for the bot's chat: the host asks the window (`bot-run`), which opens the chat if it must. */
+/**
+ * A routine's message for the bot's chat. The host sends it itself (BotChats, docs/bots.md section 22), or, while the
+ * bot's chat is a channel in the workspace, asks the window (`bot-run`), which opens the chat if it must.
+ */
 export interface BotChatRequest { botId: string; sessionId: string; title: string; engine: BotEngine; directory: string; permissions: BotLevel; memoryKey?: string;
   /** A Claude Code bot's account profile: its chat channel's `accountProfileId`. */ profile?: string; message: string;
   /** Pictures sent with the message (an owner's from Discord: docs/bots.md, section 19). */ images?: import('./chat').ChatImage[] }

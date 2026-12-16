@@ -86,6 +86,18 @@ button.bot-fact:hover, button.bot-item:hover { border-color: var(--tr-line); bac
 .bot-asks-lead { font: var(--tr-t-control); color: var(--tr-fg-dim); }
 .bot-asks > .button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .bot-none { margin: 0; font: var(--tr-t-control); line-height: 20px; color: var(--tr-fg-dim); }
+/* A bot's conversation (docs/bots.md, section 22): its chat fills the middle, the intro at the top of the same scroll, as the mock-up has it. */
+.bot-talk { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bot-talk > .chat-view { flex: 1; background: var(--tr-bg); }
+.bot-talk > :is(.ui-banner, .error-message) { flex: none; margin: 8px max(16px, (100% - var(--tr-chat-max)) / 2) 0; }
+.bot-lead { width: 100%; padding-bottom: 8px; }
+.bot-chat-tile { display: grid; gap: 8px; } .bot-chat-tile p { margin: 0; }
+.chat-notice.bot-held { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* A run's message shown from Work: outlined for a moment, where it is. */
+.bot-found { outline: 2px solid var(--tr-accent); outline-offset: 4px; border-radius: var(--tr-r-panel); }
+/* Replies not read yet: quieter than Needs you (a count in the done colour, a dot on another team's rail button). */
+.bot-member-new { margin-left: auto; }
+.bot-rail-new { position: absolute; top: 40px; right: 14px; width: 10px; height: 10px; border-radius: 50%; background: var(--tr-st-done); box-shadow: 0 0 0 2px var(--tr-panel); }
 /* The details: beside a bot, About, Routines, Memory and Work; beside a team's overview, its three lists. */
 .bot-desk { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-left: 1px solid var(--tr-line-faint); background: var(--tr-bg); container: bot-desk / inline-size; }
 .bot-desk-top { flex: none; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 16px 20px 12px; }

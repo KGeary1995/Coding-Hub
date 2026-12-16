@@ -254,6 +254,8 @@ export class DiscordTalk {
    * A question with one choice of up to 5 options gets one button each; any other says to answer in Trace.
    */
   private async ask(sessionId: string, runId: string, event: Extract<ChatEvent, { type: 'permission' }>, discordTurn: boolean) {
+    // Posted already (the same request told again): one message, one timer.
+    if (this.byRequest.has(`${sessionId}:${event.requestId}`)) return;
     const bot = this.port.bots().find((item) => item.chatSessionId === sessionId); if (!bot || !talksFromDiscord(bot.discord)) return;
     if (!discordTurn && !this.host.routineIn(sessionId)) return;
     const channelId = this.port.channel(bot.id); if (!channelId || !this.port.owners().length) return;

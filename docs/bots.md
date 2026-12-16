@@ -36,7 +36,7 @@ or a CLI's configuration is written. At most 50 bots (20 until bot teams, stage 
 | `id` | UUID | |
 | `name`, `title` | "Ops", "Release manager" | GrokBot's `name` and `title` |
 | `avatar` | `{ kind: 'initial', color }` or `{ kind: 'image', data }` | The initial is the name's first letter. `color` is one of `BOT_COLORS` (`shared/bots.ts`), saved as an identifier and drawn by its token `--tr-avatar-<index>` under a dark initial (4.5:1 or more); a colour not in the list is drawn as the first. An image is a PNG, JPEG or WebP data URL of at most 96 KB, checked by its header bytes, drawn only as an `<img>` (the window's CSP allows `data:` images) |
-| `engine` | `{ engine: 'claude' \| 'codex' \| 'gemini', model }` or `{ engine: 'custom', agent, model }` | Claude Code chat, Codex chat, or a custom agent's ACP chat; Hermes is the custom agent `hermes` ([hermes.md](hermes.md)), its model one of the `provider:model` IDs it lists. The model is chosen by name (section 6.1) and saved as an ID a channel takes (`modelValue`, `shared/schemas.ts`: letters, digits and `. _ : / [ ] -`, at most 160 characters; the host refuses another on save, while a bot saved before still reads). Gemini CLI has no chat channel in Trace: a Gemini bot has no chat and runs only `task` routines (4.1), for the scheduled jobs that ran Gemini (section 10) |
+| `engine` | `{ engine: 'claude' \| 'codex' \| 'gemini', model }` or `{ engine: 'custom', agent, model }` | Claude Code chat, Codex chat, or a custom agent's ACP chat; Hermes is the custom agent `hermes` ([hermes.md](hermes.md)), its model one of the `provider:model` IDs it lists. The model is chosen by name (section 6.1) and saved as an ID a channel takes (`modelValue`, `shared/schemas.ts`: letters, digits and `. _ : / [ ] -`, at most 160 characters; the host refuses another on save, while a bot saved before still reads). Trace runs no chat for a Gemini CLI bot (the owner's decision; Trace does have Gemini chats elsewhere, as a Round Table's seats and a Gemini chat channel): a Gemini CLI bot runs only `task` routines (4.1), for the scheduled jobs that ran Gemini (section 10) |
 | `folder` | `{ kind: 'project', directory }` or `{ kind: 'own' }` | The bot's own folder is `<storage>/bots/<id>/home`, made on first use |
 | `instructions` | its role and lasting rules, up to 20,000 characters | given through the engine's system-prompt mechanism (section 3) |
 | `facts` | facts about the person, up to 50 lines | GrokBot's `user_facts`; part of the system prompt |
@@ -64,6 +64,12 @@ What a bot learned (its switch, ledger, waiting lessons and run outcomes) is in 
 section 12.
 
 ## 3. The bot's permanent chat
+
+**From bot teams' stage 3 (section 22) the host runs a bot's chat itself, on the Bots page, with no channel tile:** it
+does not count toward the 8 channels, is started when a message is for it and stopped when idle. What this section says
+of the launch (the folder, the system prompt, apps, account and level) is unchanged, since the run's session id is still
+the bot's `chatSessionId`. What it says of the tile (opening as a channel, counting toward the 8, the window creating
+it) is how a bot's chat was until then, and still is for a bot whose chat is a channel in the workspace (22.6).
 
 A bot's chat is an ordinary chat channel (Claude Code chat, Codex chat, or the custom agent's chat) whose session id is
 the bot's `chatSessionId`. It opens as a channel tile like any other, counts toward the 8 channels, shows on phones and
@@ -150,7 +156,9 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
 
 - **One run per bot at a time.** Due runs queue per bot, oldest first; a routine already queued is not queued twice (a
   schedule that passes again while queued counts once).
-- **The hold:** a `chat` run never goes in while the person is writing in that chat. The window answers the host's
+- **The hold:** a `chat` run never goes in while the person is writing in that chat. (From bot teams' stage 3 the host
+  decides this itself for a chat it runs, told by the window that a message is being written: section 22.3. What follows
+  is the path for a bot whose chat is a channel in the workspace.) The window answers the host's
   request (`bot-run`, like a scheduled job's `scheduled-run`, answered with `finishRemoteControl` and `held`) with
   `held` when the chat's message box has text or a picture (`chatDrafts`), the chat is mid-reply (`chatBusy`), or it
   waits for an approval; the run stays queued and is asked again at the next tick (30 s). After 30 minutes held it is
@@ -250,7 +258,7 @@ tick catches up (4.3).
 ### 4.5 Long jobs (rule 9)
 
 A routine run that is starting or running in Trace (a `fresh` run as a child of Trace, a `chat` run being delivered, or
-a `task` run's channel being opened) counts in `longJobs` (so `busyJobs` and `readyForBackup`). A bot chat is a channel and already counts as one. A `fresh`
+a `task` run's channel being opened) counts in `longJobs` (so `busyJobs` and `readyForBackup`). A bot chat is a run of `PtyManager`'s and counts as one, whether it is a channel or the host's own (section 22.4). A `fresh`
 run in the runner does not hold an update on Windows (the runner keeps it), as channels in the runner do not.
 
 ## 5. Triggers in this release
@@ -390,7 +398,8 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
   was missed.
 - **What it learned** (section 12): under a bot's settings, with **Learn from runs**; the bot's **Memory** on the page
   holds the same lessons and skill offers (section 20), and the roster and the rail say when lessons wait.
-- The bot's chat opens as a channel tile (a Gemini CLI bot has none, so no **Open chat**).
+- The bot's chat opened as a channel tile until bot teams' stage 3; it is now the middle of the bot's page (section 22).
+  A Gemini CLI bot has none.
 - **Tasks** says, where the Scheduled jobs card was, that a bot's routine can run as a task, with **Open Bots**.
 
 ### 6.1 Choosing a model, skills and apps
@@ -476,8 +485,10 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
 trigger in words, paused), and the bot chat's session id. `POST /api/bot-action` (needs **Can start and stop agents**,
 as starting a channel does): `run` (a routine now), `pause` / `resume` (a bot), `pause-all` / `resume-all` (a team is
 paused and resumed on the computer; the phone says when a bot is paused with its team: section 21.8). The phone's
-Bots screen lists them with those buttons; **Open chat** opens the bot's chat as the phone opens any channel (when it
-runs), and is not shown for a bot whose `chat` is `false` (Gemini CLI). Webhook secrets and settings are not on the phone.
+Bots screen lists them with those buttons; **Open chat** opens the bot's chat (from bot teams' stage 3 by its bot,
+whether it runs or not: section 22.8; before, and still for a bot whose chat is a channel in the computer's workspace, as
+the phone opens any channel, when it runs), and is not shown for a bot whose `chat` is `false` (a Gemini CLI bot).
+Webhook secrets and settings are not on the phone.
 A bot's `learned` list (section 12) is shown to read under **What <bot> learned**: each item's kind, routine, time and
 status, and a lesson's text (a waiting one too). A skill's text is instructions, so the phone gets none.
 Scheduled jobs were never on the phone, a linked computer or in device sync (checked: `remote-server.ts`,
@@ -1717,6 +1728,9 @@ turn's approvals. The owner's first live run is the first real check.
 
 ## 20. Bot teams, stage 1: the teams page
 
+Stage 3 (section 22) put each bot's conversation in the middle of this page: where this section says **Open chat**, "no
+message box" or that the chat is a channel, section 22 is how it is now.
+
 The owner approved a new Bots page from an interactive mock-up (`trace-bot-team.html`, kept outside the
 repository): a team of bots for each project, talked to on the page itself. It is built in four stages. **Stage 1, this
 section, is the page**: every team, its roster and a details panel, over today's bots unchanged. Not in this stage, and
@@ -2108,3 +2122,283 @@ stopped, the notice line in a real chat's thread), a message typed into a paused
 the refusal, a phone or Discord against a real paused team, the removed bots' chat tiles closing in a real workspace, a
 removal finished by a real restart, fifty real bots on the page, a screen reader's reading of the dialogs and the
 notice, Cmd+Z on a Mac, and an older Trace opening a `bots.json` with more than 20 bots.
+
+## 22. Bot teams, stage 3: the chat on the page
+
+Stage 3 of the approved design (`trace-bot-team.html`, kept outside the repository): each bot's conversation is the
+middle of its page, and **Trace itself runs the chat**, with no channel tile. Not in this stage: the Team room (stage 4;
+the roster's first row is still **Team overview**).
+
+The owner's decisions (2026-12-15), which this stage keeps: bots' chats have **an allowance of 4 running at once of
+their own, on top of the 8 channels**, so neither starves the other; a Gemini CLI bot still has no chat (it works through
+its `task` routines).
+
+### 22.1 The host owns each bot's chat
+
+`electron/services/bots/chats.ts` (`BotChats`, built in `main.ts` beside `BotService`):
+
+- **The run** is a chat run of `PtyManager` like any other, started with the bot's `chatSessionId` as its session id.
+  So everything section 3 says of a bot chat's launch still holds without a change: `botOfChat`, the system prompt, its
+  own skills and apps, its account, the routine level's cap, Discord's strict Ask, usage and history. Its owner is
+  `HOST_OWNER` (0; window ids start at 1): its events go to the window open now, a window that reloads or closes does
+  not stop it, and the window may write to it, answer it and stop it (`ownedRun`).
+- **Started on demand:** when a message is for it (the person's from the page or a phone, a routine's, a hand-off's, a
+  turn from Discord), with the settings a bot's chat channel had (`botChatConfig`, `botChatBase`, both in
+  `shared/bot-chat.ts`, which the window's tile path uses too).
+- **Stopped when idle:** after `BOT_CHAT_IDLE_MS` (5 minutes) with nothing to do, checked every 15 seconds. Never while
+  it replies, waits for an approval or an answer, has a message of the person's waiting for it, or the person typed in
+  it within the last minute. Its conversation stays, and its next message starts it again.
+- **One start and one stop at a time.** Every start goes through `starts` (a message, a kept chat taken up, the new
+  conversation above), so whatever needs the chat meanwhile gets that start, never a second. Every stop the host makes
+  goes through `stops`, and `open` waits for it: a message that arrives while the idle stop or an eviction is under way
+  starts the chat again once the old run has gone (a routine is `held` meanwhile). A run stopped from elsewhere (the
+  bot's account changed, the bot removed) is waited for up to 15 seconds; then the person is told to send again and a
+  routine is held. A chat is marked running only while the host still has that run, so one that ended while it started
+  is never left "running".
+- **A turn that never ends** would keep one of the four places and hold backups for good. A reply with no sign of work at
+  all (no text, tool call or result, no approval asked) for 30 minutes (`BOT_CHAT_SILENT_MS`; a routine's turn: its bot's
+  minutes a run) is stopped by Trace as Stop stops it, and the thread says "Trace stopped this reply: there was no sign of
+  work for 30 minutes. Send a message to go on."; if it has not ended a minute later the chat itself is stopped. A chat
+  waiting for the person's answer is never stopped for this. A single command that prints nothing for that long is
+  stopped too: the limit is on silence, since Trace cannot tell it from a hang.
+- **Changed settings** (`BotChats.refresh`, as a bot is saved, when bots change, and at each tick): when the bot's level,
+  agent, model or folder is no longer what its running chat started with, the chat is stopped if it is at rest, so the
+  next message starts it on the new ones; mid-reply it stops when the reply ends, and routines are held until then. **A
+  lowered level is set on the running chat at once** (`setLevel`), so it is never ignored for the person's own messages.
+- **The conversation to resume** is kept per bot in `bot-chats.json` in Trace's storage folder
+  (`{ chats: { <bot id>: { conversation, engine, profile?, cwd? } } }`): per computer, never synced, not in backups (as
+  `bots.json` is not). It is taken from the chat's own `ready` event, whichever way the chat runs (a tile's too), with
+  **the folder it was made in** (`cwd`). A chat resumes it only while the bot still uses that agent, that Claude account
+  and **that folder** (Claude Code finds a conversation only from the folder it was made in), and the CLI still has the
+  conversation (`nativeSessions.source`); otherwise it starts a new one. A bot removed for good loses its entry at the
+  next check.
+- **A conversation that cannot be continued after all** (a run that resumed one ends with an error before it names it:
+  a damaged transcript, an entry from before the folder was kept): the kept id is let go of and a new conversation is
+  started **once** (`afresh`), the thread says "Scout's earlier conversation could not be continued, so this is a new
+  one." with the CLI's own last line, and what had been sent to the run that failed (the person's message, a routine's
+  with its cap) is sent again. A second failure is said as it is. A failed run's reason is the CLI's last line followed
+  by the exit code (`exitReason`), on the page and in its alerts.
+- **The file:** unknown fields are dropped on read, not refused, so a field a later Trace adds does not make an older one
+  lose the conversations. A file that cannot be read is left as it is and never written over: chats still run and resume
+  while Trace stays open, and after a restart each starts a new conversation until the file is put right or removed.
+  That is kept in the health record (`bot-chats-unreadable`) and said once, when a window opens.
+- **Read while stopped:** `channel-transcript` (and a phone's `/api/transcript`) falls back, for a session that is no
+  channel of the workspace, to the conversation kept for its bot (`BotChats.transcript`, `transcriptSource` in
+  `main.ts`), so the page shows a stopped chat's conversation from the CLI's own transcript. Claude Code and Codex only:
+  Trace reads no transcript of a custom agent's, so a custom agent bot's stopped chat shows only what this window saw.
+- **`/clear`** in a bot's chat is the host's (`bot-chat-new`): refused while it replies; otherwise the chat is stopped,
+  the kept conversation is let go of, and the next message starts a new one. A start under way is waited for first, so
+  it is that run that is stopped and the old conversation is not written back.
+
+### 22.2 Four at once, beside the channels
+
+`PtyManager.start` counts the host's runs apart from the windows': 4 (`BOT_CHAT_LIMIT`) and 8 (`MAX_CHANNELS`), each
+refused only by its own count. When a fifth bot's chat is needed, `BotChats.room` stops the one **idle longest** (the same
+"may be stopped" rule as the idle stop: never one mid-reply, waiting for an approval, or being typed in). When all four
+are busy:
+
+- **the person's message** from the page or a phone waits for that bot (at most 5 for one bot, `BOT_CHAT_QUEUE`) and goes
+  as soon as a chat is free; the page says "Your message waits: all 4 bots' chats are busy. It goes as soon as one is
+  free." A waiting message is kept in memory only: it is lost if Trace quits first.
+- **a routine's, a hand-off's or Discord's** is not sent: the run stays queued with "Waiting: all 4 bots' chats are busy.
+  It goes as soon as one is free.", tried again at each tick, and after 30 minutes is recorded `held` ("Not sent: for 30
+  minutes all 4 bots' chats were busy."). A Discord turn is tried again in 30 seconds, as for a busy chat.
+
+### 22.3 Routines, hand-offs and Discord, with no window
+
+`BotHost.deliver` (`main.ts`) sends to `BotChats.deliver` whenever the bot's chat is not a channel of the saved
+workspace; the window is not asked. It answers `sent`, `held` or `full`:
+
+- **The hold is kept.** `held` while the chat replies, waits for an approval or an answer, is starting, or **a message is
+  being written in it**. The window says so (`bot-chat-writing`): when the box gains or loses text, and again every 15
+  seconds for as long as an unsent message is in the box, whichever page is shown (`watchBotDrafts`), as a draft in a chat
+  channel held routines out (`chatOccupied`). The host forgets a report after a minute (`BOT_CHAT_WRITING_MS`), so a
+  window that crashed cannot hold a chat for good. As before, a routine held for 30 minutes is recorded `held`.
+- **The cap is kept:** `capTurn` at the routine's level before the message goes, lifted at once when it does not.
+- **Pause is kept** (section 21.5): `BotChats.open` asks `BotService.chatRefusal` first, so a paused bot's or team's chat
+  is not started and takes no message, and `PtyManager.refuseSend` still refuses one to a chat that runs. Pausing stops
+  the reply under way as before (`interruptChat`). Pause all holds routines and leaves chats as they were (section 7).
+- **Refusals that pass** hold a routine instead of failing it: a start refused because an update is installing, a backup
+  or restore runs, **Git delivery or a reviewed workflow is running** or **the folder is a worktree being removed** (both
+  refused for a bot's chat as for a channel's start), a Claude account is signing in, or the chat is still stopping. The
+  person's own message is answered with that reason.
+- **`BotService.ready()` is unchanged:** the clock still queues routines only once the workspace has loaded and Trace
+  has a window (hidden in the tray counts). So on a Mac with every window closed, routines wait as they did. Delivery
+  itself needs no window; this was left as it was because it also gates `task` routines, which do.
+
+### 22.4 Quit, update, the runner, a reloaded window, backups
+
+- **A quit** stops the host's chats with the rest (`PtyManager.dispose`). Those cut off **mid-reply**
+  (`PtyManager.interrupted`, which leaves out one waiting for the person or stopped by them) are noted in
+  `bot-chats.json` (`quit.interrupted`); the next Trace starts each again on its conversation and sends it
+  `CONTINUE_REQUEST`, as it does for chat channels (`BotChats.takeUp`, called as Trace starts, before any window). A bot
+  paused meanwhile is not started. Bots' chats are left out of the channels' own list of what to start again
+  (`saveResume`), so a notice about channels not started again does not count them; and a quit that is called off
+  (Keep Trace open) clears the note, so a later crash does not ask chats that had finished to go on.
+- **An update** never cuts a bot's reply silently: with **start channels again** on (the default) a chat does not hold
+  an update back (`blocksUpdate`), because it is resumed and asked to go on as above; with it off nothing would resume
+  it, so nothing is noted and a running bot chat **holds the update back**, like any chat.
+- **The background runner:** with **Keep chats running after Trace quits too** on, a Claude Code or Codex bot chat
+  starts in the runner like any chat (background-runner.md, section 10) and is kept through a quit. The next Trace
+  **takes it up as it starts** (`takeUp` asks the runner what it kept and starts each kept bot chat, which adopts it),
+  so it never runs unseen until a message happens to be for it. A kept chat is not sent the "go on" message. One that
+  cannot be taken up then (an update's restart, a backup, a busy account) is tried again at each tick.
+- **A window that loads again** asks for the list (`bot-chat-list`) and, for each chat that runs, its conversation
+  (`bot-chat-resync` → `PtyManager.replayChat`): the CLI's transcript as `history` (with `working` while a reply is under
+  way), its `ready`, and each approval still open. Also for a chat whose thread a push had already started empty. A
+  replay goes **to that window only** (`onReplay`): not to the saved log, phones or Discord, which would have posted the
+  open approval a second time (and `ask` in `discord/talk.ts` posts a request once whatever it is told).
+- **Backups and restores** are refused while a bot chat runs (`readyForBackup`: "Scout's chat is running on the Bots
+  page. Each stops by itself a few minutes after its reply ends and nothing waits for your answer; back up then."; a
+  reply that shows no sign of work is ended as 22.1 says, so only an approval left unanswered holds a backup for long), and a bot chat does not start while
+  a backup, a restore or an update's install is under way (AGENTS.md rule 9).
+
+### 22.5 The conversation on the page
+
+`src/components/bots/BotTalk.tsx` draws it with the chat components every chat uses (`ChatView` with its `bot` options,
+`ChatParts`), so tool cards, approvals, questions, Markdown, images, quoting, Stop and suggested replies behave as in a
+chat channel. `src/state/bot-chats.ts` keeps the host's list (`coding-hub:bot-chats`, the whole list on each change),
+starts each chat's thread in the chat store with its run, and counts unread replies.
+
+- **The intro** leads the thread, in the same scroll: the bot's name and title, what its role does, its three facts
+  (Routines, Work, Memory, each opening that part of its details), **Ask <bot>** with the questions for its role
+  (`shared/bot-roles.ts`; a bot with no role gets a Teammate's), each sent as it is pressed, and **Run now** for each
+  routine (kept from stage 1).
+- **The message box:** Enter sends, Shift+Enter is a new line, nothing is sent during IME composition. A message to a
+  chat that is not running is shown at once and starts it (`bot-chat-say`); the box keeps the keyboard while it starts.
+  The chat is named by its bot ("Message Scout", "Scout is working").
+- **Stop:** in the bot's header while it works (a routine's run or a reply in its chat): `bot-stop`, which stops the
+  run under way (a fresh run's process through `Active.stop`, a chat turn through the chat's own interrupt), drops what
+  waits for the bot, and records the run `failed` with "Stopped by you."; the bot is not paused. The message box's own
+  Stop stops the reply under way, and the thread says "Stopped by you." too.
+- **New messages** on the "back to the newest" button when something arrived while the person had scrolled up.
+- **Paused** (the bot or its team): the box, Send, attaching and the questions are off, the box says why ("Scout is
+  paused. Resume it to talk to it."), and **Resume** (or **Resume the team**) is beside it.
+- **Not offered**, because each needs a channel of the workspace: **Add agents** (a Round Table), a side question (and
+  `/btw`), the permissions control (its level is the bot's, in All settings), and the model list of an `@name`. An
+  `@Codex` at the start of a message is plain text to the bot.
+- **Unread:** a reply that ends while the person cannot see that conversation is counted for it, in memory: a quiet
+  count on its roster row and in its name ("…, 2 new"), a dot on another team's rail button, and its words. Seen means
+  Trace is in front, the Bots page is the page shown, that bot's conversation is drawn, and the details are not laid
+  over it at a narrow size (`botChatShown`); then, and only then, its replies are read.
+- **Needs you with several requests open:** each open request keeps what Needs you says of it, so answering one leaves
+  the bot in Needs you for the other.
+- **Needs you:** an approval or a question asked in a bot's chat is listed in the status bar's **Needs you** as "<bot>
+  needs you" and opens the Bots page at that bot (`openBotPage`); the desktop alert is titled the same way and opens the
+  same place (`AlertTarget.bot`); the roster says "Needs you: …" and the rail counts it.
+- **Work:** a run that went to the chat has **Show in its chat**, which scrolls the conversation to that run's message
+  (found by its first line, counted back from the newest when the routine ran several times) and outlines it for two
+  seconds; when it is not in what the conversation shows, a notice says so.
+
+### 22.6 A bot whose chat is a channel today
+
+Nothing is moved, and **the tile stays until the person closes it**:
+
+- While the bot's `chatSessionId` is a session of the saved workspace, the host runs no chat for it (`inWorkspace`):
+  routines, hand-offs and Discord go through the window as before (`bot-run`), and the window's tile is the chat.
+- The bot's page then shows its intro and, in place of the conversation, "<bot>'s chat is open as a channel in the
+  workspace. Write to it there. Once you close that channel, its chat is here, on the same conversation." with **Go to
+  its channel**. The phone opens it as a channel, as before.
+- The conversation the channel is saved with (`resumeId`, and a Claude chat's account) is copied into `bot-chats.json`
+  as an id only, at start and every 15 seconds (`adoptTiles`), and whenever the chat names its conversation. Once the
+  channel is closed, the page's chat resumes that same conversation. The session id and the resume id are unchanged; no
+  transcript is copied or rewritten.
+- **Closing the tile** is told to the host at once (`bot-chat-untiled`, from the window's `watchBotTiles`): the chat is
+  the host's from then (`BotChats.tiled`), though the workspace is saved without the channel only a moment later. Before,
+  a routine in that moment went to the window, which made the tile again, and the page's own message was refused.
+- Nothing makes a new tile any more: **Open chat** (the runs sheet, the wizard) shows the bot on its page.
+
+### 22.7 Requests
+
+Through the workbench's `bot-` routing, with their own checked schema (`botChatRequestSchema`): `bot-chat-list`,
+`bot-chat-say { botId, text, images }`, `bot-chat-writing { sessionId, writing, typed? }`, `bot-chat-resync
+{ sessionId }`, `bot-chat-new { botId }`, `bot-chat-untiled { sessionIds }`; and `bot-stop { id }` in `botRequestSchema`. One host → window event,
+`coding-hub:bot-chats` (`onBotChats`, written out in `preload.ts`). A running chat is written to, answered and stopped
+through the existing `coding-hub:chat` and `stopSession` requests.
+
+### 22.8 Phones and linked computers
+
+`/api/bots` and `/api/bot-action` are unchanged. Two routes are added:
+
+- **`GET /api/bot-chats`** (every paired device): for each bot that can chat, `{ botId, sessionId, running, runId,
+  busy, waiting, workspace, queued, engine, agentName? }`.
+- **`POST /api/bot-chat { botId, text, images }`**: the person's message for a bot's chat, which starts it if it must.
+  It needs **Can start and stop agents**: a watch-only phone gets **403** from the computer, before anything starts.
+
+A bot's chat is no channel, but the computer counts every bot's chat session as one of its own (`RemoteHost.botChats`),
+so a phone follows a running one (`/api/stream`), writes to it and answers it (`/api/chat`, with the same watch-only
+403) and reads its conversation (`/api/transcript`) with its session id. The phone's **Open chat** opens it by its bot;
+a stopped one shows its saved conversation and a message starts it. The computer tells phones when bots' chats change
+(a `bot-chats` stream event with nothing in it), and a phone showing one reads `/api/bot-chats` again, so its message
+goes to the run there is now. A waiting approval says "Needs you: …" under the bot, and its alert is "<bot> needs you",
+opening the phone's Bots at that bot; a chat that stopped with an error is told as "<bot>'s chat stopped with an error"
+with the CLI's last line, opening the same place.
+
+**Linked computers:** the routes answer a linked computer as they answer a phone (it may always start agents), but the
+linked computer's tab in Trace has never had a Bots screen, and none was added. A bot's chat that the host runs is no
+longer among that computer's channels, so **a linked computer cannot see or write to it** until such a screen exists.
+A bot whose chat is still a channel is shown there as before.
+
+### 22.9 Undo snapshots, event hooks, checks
+
+For a bot's chat the host runs, the conservative choices:
+
+- **No Undo snapshots** (`turnGate`, `turnSnapshots`) and **no automatic project checks** after its turns: both work by
+  a workspace channel, and a bot's chat has no tile to offer Undo from.
+- **Event hooks run** as for any chat: `needs-you`, `turn-ended` and `failed`, with `TRACE_CHANNEL=0` (as a hook's Test)
+  and `TRACE_CHANNEL_NAME` the bot's name. Plugins' `channel.*` events are about channels and are not sent for it.
+- **No automatic session summary** (automatic shared memory writes one note when a channel's run ends): a bot's chat
+  stops whenever it has been idle for 5 minutes, so it would leave a note after every few messages, and notes are never
+  deleted and sync between computers. Its conversation goes on instead, and what a routine learned is its lessons'
+  (section 12). A bot whose chat is still a channel keeps its summaries. Shared memory itself (its notes as context, the
+  memory tools) is as for any chat.
+- **No automatic "save a handoff" request near the context limit** (`askForHandoff`), which works by a workspace channel.
+- Usage, session history and the saved log are as for any chat run; each start after an idle stop is a run of its own
+  in Session history, on the same conversation.
+
+### 22.10 Where this departs from the mock-up or the brief, and why
+
+- **The intro keeps Run now** and the stage 1 facts as buttons; the mock-up's intro has neither Run now nor a way to
+  the details.
+- **The page heading stays** above the conversation (Trace's page heading), so the conversation is shorter than the
+  mock-up's.
+- **A routine's message shows as the person's**, with its whole text (the lesson and Notify instructions too), as it did
+  in a chat channel; the mock-up shows a work card.
+- **A fresh run's "ran on its own" line** reaches the conversation only while the chat is running at that moment
+  (`BotHost.notice` writes to a running chat, as before). A bot's chat is now stopped most of the time, so this line is
+  usually not seen there; the run is under **Work** and in the bot's memory as before.
+- **An approval open when Trace quits is lost** with the chat (as for a chat channel): a chat waiting for the person is
+  not counted as cut off mid-reply, so it is not started again by itself.
+- **Routines still wait for a window** (22.3, `ready()`).
+- **Linked computers have no screen for it** (22.8).
+- **No toast per reply**: unread is a count, never a notice.
+
+### 22.11 Tests, and not tried
+
+Unit (the stand-in host of `chats.test.ts` can hold a start or a stop until the test lets it go, so what happens during
+one is tested): `chats.test.ts` (a run that ends while it starts, a message during a stop, a stop from elsewhere, the
+folder kept with the conversation, the new conversation tried once, refusals that pass, a kept chat taken up once and
+tried again, `/clear` during a start, two approvals open, a tile reported closed, a file with unknown fields and one that
+cannot be read, a silent turn, changed settings, a quit called off; start on demand, the bot's settings, the conversation kept and resumed, read while stopped,
+`/clear`, the idle stop and what never stops, four at once with the idle-longest stopped, the person's message queued
+and a routine `full`, delivery with the hold and the cap, a hand-off and a Discord turn, pause, a Gemini CLI bot, a
+chat that is a channel, a channel's conversation kept for the page, a quit's note and the next start, the runner's kept
+chats, the requests' schema), `service.test.ts` (`bot-stop`, `full`), `pty-manager.test.ts` (the host's allowance beside
+the channels', a window's reload, the window writing to and answering the host's chat, `replayChat`, `interrupted` and
+`blocksUpdate` for it), `bot-chats.test.ts` (the window's store, unread, Needs you, the draft told again),
+`BotTalk.test.tsx` and `BotTeams.test.tsx` (the conversation, the paused state, a chat still a channel, the roster and
+rail, a run's message), `phone.test.ts` and `remote-server.test.ts` (the routes, the watch-only 403, the alert, the
+`bot-chats` event), `RemoteChat.bot.test.tsx`, `RemoteChat.saved.test.ts`. In the running app, with a stand-in CLI that
+keeps a transcript (`scripts/fixtures/bot-chat-cli.cjs`): `scripts/desktop-smoke.cjs` (its bot-chat part,
+`scripts/lib/bot-chat-smoke.cjs`: a message starts the chat with no tile, the streamed reply, Stop, an approval in Needs
+you that comes back in a reloaded window and is answered, a routine delivered by the host and counted unread, Work
+showing its message, the idle stop, and after a restart the saved conversation and a resumed reply) and
+`scripts/remote-smoke.cjs` (a watch-only phone reads a bot's chat and is refused its message; allowed, it starts the
+chat, writes to it and answers its approval).
+
+Not tried: a real Claude Code, Codex or custom agent bot chat on the page (every check used a stand-in CLI); five bots'
+chats at once in the running app (the allowance and the queue are unit-tested); a bot chat kept by the real runner
+through a quit and taken up at start; a real update with a bot's reply under way; a chat that was a real channel closed
+and then continued on the page; a Codex or custom agent bot's saved conversation while stopped; a turn from Discord and a
+hand-off in the running app (their delivery is unit-tested); the person's event hooks firing for a bot's chat; the page
+at its narrow sizes with a long conversation; a screen reader's reading of it; a Mac.

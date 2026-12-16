@@ -6,6 +6,7 @@ const { _electron } = require('playwright-core');
 const { openView, openSettings, startTable, tileControl } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { chatBot } = require('./lib/bot-chat-fixture.cjs');
 /** Not Trace's own port (47821), so the test also runs while an installed Trace is open. */
 const PORT = 47831;
 // Phone remote end to end: turn it on, pair a "phone" (a second window on the remote's page), watch a channel, answer
@@ -468,6 +469,47 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('.phone-chat .chain-bar').filter({ hasText: 'Round Table · hierarchy' }).filter({ hasText: 'Approve plan' }).waitFor({ timeout: 30000 });
     await phone.locator('.phone-chat .chat-author').filter({ hasText: 'Planner' }).first().waitFor({ timeout: 30000 });
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
+    // A bot's chat (docs/bots.md, section 22): the computer runs it with no channel, so the phone opens it from Bots, by its bot.
+    // A watch-only phone reads it and the computer refuses its message (403); allowed, its message starts the chat on the
+    // computer, the reply comes back, and an approval asked there is answered from the phone.
+    const botId = await page.evaluate(async (bot) => { const saved = await window.codingHub.workbench({ action: 'bot-save', bot }); if (!saved.ok) throw new Error(saved.error.message); return saved.value.bots.find((item) => item.name === 'Scout').id; }, chatBot('Scout'));
+    const hostChats = () => page.evaluate(async () => (await window.codingHub.workbench({ action: 'bot-chat-list' })).value);
+    const asPhone = (route, body) => phone.evaluate(async ([route, body]) => { const response = await fetch(route, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: response.status, body: await response.json().catch(() => null) }; }, [route, body]);
+    const mayRun = card.getByRole('switch', { name: 'Can start and stop agents' });
+    const setMayRun = async (on) => { await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded(); if ((await mayRun.isChecked()) !== on) await mayRun.click(); for (let i = 0; i < 100 && (await mayRun.isChecked()) !== on; i++) await new Promise((resolve) => setTimeout(resolve, 100)); assert.equal(await mayRun.isChecked(), on); };
+    await setMayRun(false);
+    await phone.locator('.tabbar').getByRole('button', { name: 'More' }).click(); await phone.getByRole('button', { name: 'Bots', exact: true }).click();
+    await phone.locator(`#bot-${botId}`).getByRole('button', { name: 'Open chat', exact: true }).click();
+    await phone.getByRole('heading', { name: 'Scout’s chat', exact: true }).waitFor(); await phone.locator('.chat-host .remote-chat').waitFor();
+    // Watch-only: it reads the bot's chat, has no message box, and the computer refuses its message before anything starts.
+    assert.equal(await phone.locator('.chat-host textarea').count(), 0, 'no message box on a watch-only phone');
+    const listed = await asPhone('/api/bot-chats'); assert.equal(listed.status, 200); const scoutChat = listed.body.find((item) => item.botId === botId);
+    assert.deepEqual({ running: scoutChat.running, workspace: scoutChat.workspace, engine: scoutChat.engine }, { running: false, workspace: false, engine: 'claude' });
+    assert.equal((await asPhone(`/api/transcript?sessionId=${encodeURIComponent(scoutChat.sessionId)}`)).status, 200, 'a stopped bot chat’s conversation is read on the computer');
+    assert.equal((await asPhone('/api/bot-chat', { botId, text: 'not from a watch-only phone' })).status, 403, 'the computer refuses a watch-only phone’s message to a bot');
+    assert.deepEqual(await hostChats(), [], 'a refused message starts nothing');
+    // Allowed: the message box comes (the chat is drawn again as itself, not as a channel), and a message starts the chat.
+    await setMayRun(true);
+    const botBox = phone.locator('.chat-host').getByRole('textbox', { name: 'Message to Claude', exact: true }); await botBox.waitFor();
+    await botBox.fill('hello bot from the phone'); await phone.locator('.chat-host').getByRole('button', { name: 'Send', exact: true }).click();
+    await phone.locator('.chat-host .chat-message.assistant').filter({ hasText: 'You said: hello bot from the phone' }).waitFor({ timeout: 30000 });
+    await phone.locator('.chat-host .chat-user-text').filter({ hasText: 'hello bot from the phone' }).waitFor();
+    const running = (await hostChats()).find((item) => item.botId === botId); assert.equal(running.status, 'running');
+    const savedIds = await page.evaluate(async () => (await window.codingHub.loadWorkspace()).value.workspace.sessions.map((session) => session.id)); assert.ok(!savedIds.includes(running.sessionId), 'the bot’s chat is no channel of the workspace');
+    assert.ok(!(await asPhone('/api/channels')).body?.some?.((channel) => channel.sessionId === running.sessionId), 'nor a channel on the phone');
+    // An approval asked in the bot's chat: Needs you under the bot on the computer's list, answered from the phone.
+    await botBox.fill('please write a file'); await botBox.press('Enter');
+    const botAllow = phone.locator('.chat-host').getByRole('button', { name: 'Allow', exact: true }); await botAllow.waitFor({ timeout: 30000 });
+    assert.equal((await asPhone('/api/bot-chats')).body.find((item) => item.botId === botId).waiting, 'Approve Write: notes.txt');
+    await botAllow.click();
+    await phone.locator('.chat-host .chat-message.assistant').filter({ hasText: 'Wrote notes.txt.' }).waitFor({ timeout: 30000 });
+    for (let i = 0; i < 100 && (await hostChats()).find((item) => item.botId === botId).waiting; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal((await hostChats()).find((item) => item.botId === botId).waiting, null, 'the phone’s answer clears what waited on the computer');
+    // The computer's Bots page shows the same conversation, the phone's messages as the person's.
+    await openView(page, 'Bots'); await page.locator(`.bot-roster [data-member="${botId}"]`).click();
+    await page.locator('.bot-talk .chat-user-text').filter({ hasText: 'hello bot from the phone' }).waitFor(); await page.locator('.bot-talk .chat-thread').filter({ hasText: 'Wrote notes.txt.' }).waitFor();
+    await phone.getByRole('button', { name: 'Back to Bots' }).click(); await phone.locator(`#bot-${botId}`).waitFor();
+    await phone.locator('.tabbar').getByRole('button', { name: 'Channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
     // The removal below is found from inside a channel, as before.
     await phone.locator('#channel-list button').filter({ hasText: 'CH1' }).first().click(); await phone.getByRole('button', { name: 'Back to channels' }).waitFor();
 
@@ -481,7 +523,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).uncheck();
     await card.locator('.storage-status').filter({ hasText: 'Off' }).waitFor();
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
-    console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
+    console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, a bot’s chat read by a watch-only phone and refused its message (403), then started, written to and its approval answered from the phone, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
   } finally {
     clearTimeout(watchdog);
     await app?.close().catch(() => {});

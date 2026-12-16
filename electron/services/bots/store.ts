@@ -107,7 +107,7 @@ export class BotStore {
     if (!previous && data.bots.length >= MAX_BOTS) throw new HubError('BOT_LIMIT', `Up to ${MAX_BOTS} bots are kept. Delete one to add another.`);
     // Unattended runs never get more than the bot itself (docs/bots.md, section 2).
     if (LEVEL_ORDER[given.routineLevel as BotLevel] > LEVEL_ORDER[given.permissions as BotLevel]) throw new HubError('BOT_LEVEL', 'Routines cannot run with more permission than the bot has. Lower the routines’ level, or raise the bot’s.');
-    // A new agent may not take every routine where it runs now (Gemini CLI has no chat, a custom agent no one-shot mode).
+    // A new agent may not take every routine where it runs now (a Gemini CLI bot has no chat, a custom agent no one-shot mode).
     if (previous?.routines.some((item) => !routineTargets(given.engine.engine).includes(item.target))) throw new HubError('ROUTINE_TARGET', 'This agent cannot run some of the bot’s routines where they run now. Change where they run first.');
     const { id: _id, ...fields } = given;
     const value: Bot = { ...(previous as Bot | undefined ?? { routines: [], paused: false, chatSessionId: randomUUID(), createdAt: this.now().toISOString() }), ...fields, folder: fields.folder.kind === 'project' ? { kind: 'project', directory: directory(fields.folder.directory) } : fields.folder, id: previous?.id ?? randomUUID() } as Bot;
@@ -152,7 +152,7 @@ export class BotStore {
     const given = routineInputSchema.parse(input); const owner = this.bot(botId); const previous = given.id ? owner.routines.find((item) => item.id === given.id) : undefined;
     if (given.id && !previous) throw new HubError('ROUTINE_MISSING', 'This routine is no longer here.');
     if (!previous && owner.routines.length >= MAX_ROUTINES) throw new HubError('ROUTINE_LIMIT', `Up to ${MAX_ROUTINES} routines are kept per bot.`);
-    if (!routineTargets(owner.engine.engine).includes(given.target)) throw new HubError('ROUTINE_TARGET', owner.engine.engine === 'gemini' ? 'A Gemini CLI bot’s routines each open a new channel with a task: Trace has no Gemini chat.' : 'A custom agent’s routines run in its chat or as a task: Trace has no one-shot mode for it.');
+    if (!routineTargets(owner.engine.engine).includes(given.target)) throw new HubError('ROUTINE_TARGET', owner.engine.engine === 'gemini' ? 'A Gemini CLI bot’s routines each open a new channel with a task: Trace runs no chat for a Gemini CLI bot.' : 'A custom agent’s routines run in its chat or as a task: Trace has no one-shot mode for it.');
     const { id: _id, ...fields } = given;
     // Checked from now: a time already passed waits for its next turn, as a scheduled job's did; so does one resumed
     // (what fell due while it was paused is not owed).

@@ -108,10 +108,13 @@ export function flushChatDeltas(sessionId?: string) {
  * A chat run started. A fresh conversation starts an empty thread; a resumed one keeps what this window showed, with a
  * line saying the agent continues from there (earlier messages from before Trace opened are in its own history).
  * `agent`: its name in those lines (it said Claude for every agent before 1.43.0).
+ * `quiet`: a bot's chat on the Bots page (docs/bots.md, section 22), which starts and stops by itself: its thread goes on
+ * with no line about it, and a message of the person's shown while it started keeps its working state.
  */
-export function chatStarted(sessionId: string, runId: string, resumed: boolean, agent = 'The agent') {
+export function chatStarted(sessionId: string, runId: string, resumed: boolean, agent = 'The agent', quiet = false) {
   // A new conversation has no last reply: an Undo or Redo its agent was never told of is not said to it (/clear, a fresh restart).
   if (!resumed) undoNoteSent(sessionId);
+  if (quiet) { update(sessionId, (current) => resumed ? { ...current, runId, suggestion: null } : { ...EMPTY, runId }); return; }
   update(sessionId, (current) => resumed && current.items.length
     ? { ...current, runId, busy: false, suggestion: null, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text: `Restarted. ${agent} continues this conversation.`, error: false }] }
     : { ...EMPTY, runId, items: resumed ? [{ kind: 'notice', order: ++counter, id: nextId(), text: `Resumed a saved conversation. Earlier messages are in ${agent}’s history; new ones appear here.`, error: false }] : [] });
@@ -128,8 +131,10 @@ function keepThreads(keep: (key: string) => boolean) {
   if (Object.keys(threads).every(keep)) return;
   useChatStore.setState({ threads: Object.fromEntries(Object.entries(threads).filter(([key]) => keep(key))) });
 }
-/** Frees the conversations (with their images) of channels no longer in the workspace. Linked computers' threads stay, and side chats' (forgetChat frees each as it closes). */
-export function forgetChatsExcept(sessionIds: Iterable<string>) { const kept = new Set(sessionIds); keepThreads((key) => isLinked(key) || isSideChat(key) || kept.has(key)); }
+/** Bots' chats the host runs on the Bots page (state/bot-chats.ts): no channel of the workspace, so their threads are not a removed channel's. */
+export const keptChats = new Set<string>();
+/** Frees the conversations (with their images) of channels no longer in the workspace. Linked computers' threads stay, and side chats' (forgetChat frees each as it closes), and bots' chats'. */
+export function forgetChatsExcept(sessionIds: Iterable<string>) { const kept = new Set(sessionIds); keepThreads((key) => isLinked(key) || isSideChat(key) || keptChats.has(key) || kept.has(key)); }
 /** Frees one thread: a side chat's, as it closes. */
 export function forgetChat(sessionId: string) { keepThreads((key) => key !== sessionId); }
 /** Frees the threads of linked computers no longer listed; this computer's own threads stay. */
@@ -151,6 +156,8 @@ export function chatSent(sessionId: string, text: string, images: ChatImage[], b
   update(sessionId, (current) => ({ ...current, busy: busy || current.busy, suggestion: null, items: [...current.items, { kind: 'user', order: ++counter, id, text, images: images.map((image) => `data:${image.mediaType};base64,${image.data}`), at: new Date().toISOString(), whole: true }] }));
   return id;
 }
+/** A message shown as sent is not being answered yet (it waits for a free bot chat): the working state it began ends. */
+export function chatRested(sessionId: string) { if (thread(sessionId).busy) update(sessionId, (current) => ({ ...current, busy: false })); }
 /** The suggested reply was used or set aside (the person wrote): it goes. */
 export function chatSuggestionUsed(sessionId: string) { if (thread(sessionId).suggestion) update(sessionId, (current) => ({ ...current, suggestion: null })); }
 /** A message Trace sent for the person that the agent did not take and that is tried again later (a /compact refused as busy): it leaves the thread. */
@@ -248,7 +255,8 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
         const steps = [...(agent?.steps ?? []), event.step]; const over = Math.max(0, steps.length - SUBAGENT_STEPS);
         return { ...current, agents: { ...current.agents, [event.parentId]: { steps: over ? steps.slice(over) : steps, first: (agent?.first ?? event.index) + over, ended: false } } };
       }
-      case 'permission': return { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null, ...(event.toolUseId ? { toolUseId: event.toolUseId } : {}) }] };
+      // Once: a window that loaded again is told the approvals still open (PtyManager.replayChat), one of which it may have heard live.
+      case 'permission': return items.some((item) => item.kind === 'permission' && item.id === event.requestId) ? current : { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null, ...(event.toolUseId ? { toolUseId: event.toolUseId } : {}) }] };
       // Answers come only with a question answered (in any window): every window then shows it answered, with them.
       case 'permission-done': { const answers = answersOf(event.answers); return { ...current, items: items.map((item) => item.kind !== 'permission' || item.id !== event.requestId ? item : answers ? { ...item, answer: 'allowed', answers } : item.answer ? item : { ...item, answer: 'closed' }) }; }
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };
