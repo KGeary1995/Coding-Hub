@@ -1196,23 +1196,27 @@ function showSwitcher() {
  */
 async function showBotChat(botId: string, name: string) {
   enterInner(); leaveScreen(); closeScreen(); leaveChannel(); closeSheets(); disposeTerminal(); closeChat(); shownChat = null; current = null; shownBot = null;
-  app.replaceChildren(h('p', { className: 'dim', aria: { role: 'status' } }, 'Opening…'));
+  // Another screen opened while this one was being read (a tab, a channel): it stays, and this chat is not drawn over it.
+  const opening = h('p', { className: 'dim', aria: { role: 'status' } }, 'Opening…'); app.replaceChildren(opening);
   const read = async () => (await (await api('/api/bot-chats')).json() as RemoteBotChat[]).find((chat) => chat.botId === botId);
   let module: ChatModule; let entry: RemoteBotChat | undefined;
-  try { module = chatModule ?? await loadChat(); entry = await read(); } catch (error) { app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, (error as Error).message)); return; }
+  try { module = chatModule ?? await loadChat(); entry = await read(); } catch (error) { if (opening.isConnected) app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, (error as Error).message)); return; }
+  if (!opening.isConnected) return;
   if (!entry) { app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, `${name} has no chat on the computer now.`)); return; }
   // Still a channel in the computer's workspace (docs/bots.md, section 22.6): opened as that channel, which the phone lists while it runs.
   if (entry.workspace) {
     if (channels.some((channel) => channel.sessionId === entry!.sessionId)) { showChannel(entry.sessionId); return; }
     app.replaceChildren(header(() => showTab('more', 'bots', botId), h('h1', { className: 'title' }, `${name}’s chat`)), h('p', { className: 'dim', aria: { role: 'status' } }, `${name}’s chat is a channel on the computer, and it is not running. It opens here once it runs there.`)); return;
   }
-  const sessionId = entry.sessionId; current = sessionId; let drawn = '';
+  const sessionId = entry.sessionId; let drawn = '';
+  // Stopped: its saved conversation, read on the computer. Either way its next run goes on in this thread.
+  let saved: ChannelTranscript = null; if (!entry.running) try { saved = (await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript }).transcript; } catch { /* Shown without it. */ }
+  if (!opening.isConnected) return;
+  current = sessionId;
   const container = h('main', { className: 'chat-host' }); const bar = header(() => showTab('more', 'bots', botId), h('h1', { className: 'title' }, h('span', { className: 'title-line' }, h('span', { className: 'title-name' }, `${name}’s chat`))));
   bar.querySelector('button.icon')?.setAttribute('aria-label', 'Back to Bots');
   app.replaceChildren(bar, offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
   const agent = entry.agentName ?? (entry.engine === 'codex' ? 'Codex' : entry.engine === 'claude' ? 'Claude' : 'Agent');
-  // Stopped: its saved conversation, read on the computer. Either way its next run goes on in this thread.
-  let saved: ChannelTranscript = null; if (!entry.running) try { saved = (await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript }).transcript; } catch { /* Shown without it. */ }
   module.showSaved(sessionId, saved, agent);
   const mount = (now: RemoteBotChat) => { if (current !== sessionId) return; drawn = `${now.runId}:${now.running}`; closeChat(); unmountChat = module.mountChat(container, { sessionId, runId: now.runId, engine: now.engine, running: now.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(now.agentName ? { agentName: now.agentName } : {}),
     // A message to it while it is stopped: the computer starts it and sends it; drawn again once it runs.
