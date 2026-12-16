@@ -55,6 +55,12 @@ export interface BotChatsHost {
   interrupt?(sessionId: string): void;
   /** A running chat's level, set as its permissions control would (a bot's level lowered in its settings applies at once). */
   setLevel?(reference: { sessionId: string; runId: string }, level: BotLevel): void;
+  /**
+   * A chat's run ended (it crashed, or was stopped whole) and is not being started again on a new conversation: a routine's
+   * or a Team room request's turn that was under way there will get no reply's end, so its run is ended now (BotService.chatLost).
+   * `why`: the CLI's last line and exit code, or null when it was stopped.
+   */
+  lost?(sessionId: string, why: string | null): void;
   /** bot-chats.json could not be read (said once, and kept in the health record): conversations are not kept across restarts until it is put right. */
   unreadable?(): void;
   /** The chats changed: the window and the phone are told. */
@@ -161,10 +167,14 @@ export class BotChats {
     else if (event.type === 'exit') {
       // A run that resumed a conversation and failed before it named it (a transcript that is damaged, or made in another folder): a new conversation, once.
       const again = event.exitCode !== 0 && Boolean(event.diagnostic) && chat.resumed && !chat.readied && !chat.retried;
+      // A routine's (or a room request's) turn was under way: one whose reply ended a moment ago has said so already (`done`).
+      const open = chat.turn === 'routine';
       Object.assign(chat, { status: 'stopped', runId: null, waiting: null, turn: null, silencedAt: null, stale: false, error: event.diagnostic ? exitReason(event.diagnostic) : null }); chat.asked.clear();
       for (const told of this.exits.get(chat.sessionId) ?? []) told(); this.exits.delete(chat.sessionId);
       // While its start is still under way (begin), that start makes the new one once the host's start has settled; else it is made now.
-      if (!again) chat.first = []; else if (this.starts.has(chat.sessionId)) chat.renew = true; else { chat.again = this.afresh(chat); void chat.again.catch(() => {}); }
+      const lost = () => { try { this.host.lost?.(chat.sessionId, chat.error); } catch { /* Its run ends at its minutes a run. */ } };
+      // No reply's end will come from a run that is gone: what was sent there is ended now, unless a new conversation takes it up (afresh sends it again).
+      if (!again) { chat.first = []; if (open) lost(); } else if (this.starts.has(chat.sessionId)) chat.renew = true; else { chat.again = this.afresh(chat); void chat.again.catch(lost); }
     }
     else if (event.type === 'attention') chat.waiting = { message: event.message, at: event.at, ...(event.kind ? { kind: event.kind } : {}) };
     // One answered while another is still open: the chat still waits for the person (settled by its `permission-done`, in chatEvent).

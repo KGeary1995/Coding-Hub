@@ -59,9 +59,59 @@ export function inviteUrl(appId: string): string {
   return url.href;
 }
 /** A bot's channel name: its name in lower case, letters and digits with dashes between (as Discord shows a text channel's). */
-export function channelSlug(name: string): string {
-  const slug = name.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 90).replace(/-+$/, '');
-  return slug || 'bot';
+const slugged = (name: string, max: number) => name.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, max).replace(/-+$/, '');
+export function channelSlug(name: string): string { return slugged(name, 90) || 'bot'; }
+
+/** A bot as its channel is named: its team's key and its project folder's last part ('' for a bot with a folder of its own), and the name Trace last gave its channel, when it has one. */
+export interface ChannelBot { id: string; name: string; teamKey: string; team: string; current?: string }
+/** A team's part of a channel's name, and a bot's after it: with a dash and the start of an id, under Discord's 100 characters. */
+const TEAM_PART = 40; const BOT_PART = 50;
+/**
+ * The channel name of each bot that posts to Discord (docs/bots.md, section 24), in Discord's own form (lower case,
+ * letters and digits with dashes, at most 100 characters), no two alike.
+ *
+ * A NEW channel: the bot's name alone ("vera") while every posting bot is in one team; its team and its name
+ * ("coding-hub-vera") once the server holds bots of more than one team, or when another posting bot has its name; with
+ * the start of its id after that ("app-quill-8888") when its team's name and its own are another bot's too. A bot with a
+ * folder of its own has no team to say.
+ *
+ * A channel that EXISTS keeps the name Trace gave it for as long as that name is still true of the bot and tells it
+ * apart: a rename costs a Discord request and Discord allows few, so none is spent on a name that only could be better.
+ * It is renamed only when (1) the bot was renamed, (2) its name says a team the bot is no longer in, (3) it is the bot's
+ * name alone and another posting bot now has that name, (4) it says the team and another bot of that team's name has the
+ * bot's name too, or (5) another bot's channel has the very same name. So a server that gains a second team keeps "vera"
+ * as it is and names the next channel "academy-tess"; and a twin that leaves does not rename the one that stays.
+ */
+/**
+ * The names that are true of a bot: its name alone (`bare`), its team then its name (`full`), and its name then its team
+ * (`old`: what a twin's channel was named before team names led, "quill-academy"). With no team, all three are `bare`.
+ */
+export function channelForms(bot: Pick<ChannelBot, 'name' | 'team'>): { bare: string; team: string; full: string; old: string } {
+  const bare = channelSlug(bot.name); const team = slugged(bot.team, TEAM_PART); const short = slugged(bot.name, BOT_PART) || 'bot';
+  return { bare, team, full: team ? `${team}-${short}` : bare, old: team ? channelSlug(`${bot.name} ${bot.team}`) : bare };
+}
+export function channelNames(bots: readonly ChannelBot[]): Map<string, string> {
+  const many = new Set(bots.map((bot) => bot.teamKey)).size > 1;
+  const forms = bots.map((bot) => ({ bot, ...channelForms(bot), tail: `-${bot.id.slice(0, 4)}` }));
+  type Form = typeof forms[number];
+  const twin = (form: Form, pick: (item: Form) => string) => forms.some((other) => other !== form && pick(other) === pick(form));
+  const names = new Map<string, string>(); const taken = new Set<string>(); const give = (form: Form, name: string) => { names.set(form.bot.id, name); taken.add(name); };
+  // Kept: a name that is still the bot's own and no other bot's.
+  for (const form of forms) {
+    const now = form.bot.current; if (!now || taken.has(now) || forms.some((other) => other !== form && other.bot.current === now)) continue;
+    const byId = [form.bare, form.full, form.old].some((name) => now === `${name}${form.tail}`);
+    const alone = now === form.bare && !twin(form, (item) => item.bare); const teamed = form.team !== '' && (now === form.full || now === form.old) && !twin(form, (item) => item.full);
+    if (byId || alone || teamed) give(form, now);
+  }
+  for (const form of forms) {
+    if (names.has(form.bot.id)) continue;
+    const alike = twin(form, (item) => item.full); let name = alike ? `${form.full}${form.tail}` : (many && form.team) || twin(form, (item) => item.bare) ? form.full : form.bare;
+    // What is left: a name that happens to be another channel's (a bot named "Hub Vera" beside Vera of Hub).
+    if (taken.has(name)) name = `${alike ? form.full : name}-${form.bot.id.slice(0, 8)}`;
+    for (let n = 2; taken.has(name); n++) name = `${form.full}-${form.bot.id.slice(0, 8)}-${n}`;
+    give(form, name);
+  }
+  return names;
 }
 
 const FENCE = /^\s*(`{3,}|~{3,})/;

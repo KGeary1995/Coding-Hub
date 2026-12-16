@@ -1,5 +1,6 @@
 import type { BotTeamRecord, BotView } from './bots';
 import { folderKey, folderName } from './channel-name';
+import { ROOM_ROUTINE } from './bot-room';
 
 /**
  * Bot teams (docs/bots.md, sections 20 and 21): a team is every bot that works in one project folder. Who is in a team
@@ -27,6 +28,18 @@ export interface BotTeam<B extends TeamBot = BotView> {
  * so each is a team of its own. The host saves a bot's folder as its real path, so this is rare.
  */
 export const teamKey = (folder: BotView['folder']) => folder.kind === 'project' ? `project:${folderKey(folder.directory)}` : OWN_TEAM;
+
+/**
+ * A team's name as it may leave this computer (a phone, Discord, a linked computer): only the LAST part of its project
+ * folder, with nothing of a drive or a separator. '' when the folder has no such part to give: a drive's or the disk's
+ * root (D:, whose last part is the drive's letter) and a share's root (//server/share, whose last part is the
+ * share's name) say where the project is, not what it is called.
+ */
+export function teamLabel(directory: string): string {
+  if (/^[\\/]{2}[^\\/]+[\\/]+[^\\/]+[\\/]*$/.test(directory)) return '';
+  const part = (directory.split(/[\\/]/).filter(Boolean).at(-1) ?? '').replace(/[\\/:]/g, '').trim();
+  return /^[a-z]$/i.test(part) && /^[\\/]*[a-z]:?[\\/]*$/i.test(directory) ? '' : part;
+}
 
 /** What is wrong with a bot that only the person can put right, in a few words; none when nothing is. The whole note stays in its details. */
 export function botProblem(bot: BotNeeds): string {
@@ -88,7 +101,7 @@ export const DOING_WORD: Record<BotDoing, string> = { paused: 'Paused', working:
 export function botDoing(bot: Pick<BotView, 'state' | 'paused' | 'doing' | 'teamPaused'> & BotNeeds, pausedAll = false): string {
   const pending = bot.learning?.pending ?? 0; const offers = offersOf(bot); const problem = botProblem(bot);
   const keep = [pending ? `keep ${pending === 1 ? 'a lesson' : `${pending} lessons`}` : '', offers ? `save ${offers === 1 ? 'a skill' : `${offers} skills`}` : ''].filter(Boolean).join(' and ');
-  const state = bot.state === 'paused' ? pausedAll && !bot.paused ? 'Paused with every bot' : bot.teamPaused && !bot.paused ? 'Paused with the team' : 'Paused' : bot.state === 'running' ? bot.doing ? `Working on ${bot.doing.routine}` : 'Working'
+  const state = bot.state === 'paused' ? pausedAll && !bot.paused ? 'Paused with every bot' : bot.teamPaused && !bot.paused ? 'Paused with the team' : 'Paused' : bot.state === 'running' ? bot.doing ? bot.doing.routine === ROOM_ROUTINE ? 'Working on a team room request' : `Working on ${bot.doing.routine}` : 'Working'
     : bot.state === 'held' ? 'Waiting for its chat' : bot.state === 'queued' ? 'Waiting to start' : keep ? `Wants to ${keep}` : problem ? '' : 'Ready';
   return [state, problem].filter(Boolean).join('. ');
 }
@@ -102,7 +115,7 @@ export const memberLabel = (bot: Pick<BotView, 'name' | 'title'>, doing: string)
  * tell the twins apart (two folders that end alike, two of one team, or no project). '' for a name alone.
  */
 export function botLabels(bots: readonly (Pick<BotView, 'id' | 'name' | 'folder'>)[]): Map<string, string> {
-  const part = (bot: Pick<BotView, 'folder'>) => bot.folder.kind === 'project' ? folderName(bot.folder.directory).replace(/[\\/:]/g, '').trim() : ''; const labels = new Map<string, string>();
+  const part = (bot: Pick<BotView, 'folder'>) => bot.folder.kind === 'project' ? teamLabel(bot.folder.directory) : ''; const labels = new Map<string, string>();
   for (const bot of bots) {
     const twins = bots.filter((other) => other.id !== bot.id && other.name.trim().toLowerCase() === bot.name.trim().toLowerCase()); if (!twins.length) { labels.set(bot.id, ''); continue; }
     const mine = part(bot); const alike = !mine || twins.some((other) => part(other).toLowerCase() === mine.toLowerCase());

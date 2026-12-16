@@ -113,6 +113,7 @@ describe('telling two bots of one name apart, for the phone and Discord', () => 
     const whole = [member(A, project('C:\\one\\app'), 'Quill'), member(B, project('D:\\one\\app'), 'Quill'), member(C, project('C:\\'), 'Quill'), member('44444444-4444-4444-8444-444444444444', project('/'), 'Quill')];
     expect(botTeams(whole).some((team) => /[\\/:]/.test(team.name))).toBe(true);
     for (const label of [...botLabels(alike).values(), ...botLabels(whole).values()]) { expect(label).not.toMatch(/[\\/:]/); expect(label).not.toMatch(/Clients|dev|prod|one/); expect(label).toBeTruthy(); }
-    expect(botLabels(whole).get(C)).toBe('C'); expect(botLabels(whole).get('44444444-4444-4444-8444-444444444444')).toBe('4444');
+    // A drive's root has no folder name to give: the start of the id, never the drive's letter (docs/bots.md, section 24.1).
+    expect(botLabels(whole).get(C)).toBe('3333'); expect(botLabels(whole).get('44444444-4444-4444-8444-444444444444')).toBe('4444');
   });
 });

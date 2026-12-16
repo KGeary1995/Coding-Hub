@@ -11,7 +11,9 @@ import { HubError } from '../cli/engine-adapter';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import type { Task } from '../../../shared/workbench';
 import { backupFolder } from '../hub/file-backups';
-import { remoteBots } from '../remote/phone-data';
+import { remoteBots, runBotAction } from '../remote/phone-data';
+import { RemoteServer } from '../remote/remote-server';
+import type { RemoteBots } from '../../../shared/remote';
 import { channelSlug } from '../../../shared/bot-discord';
 import { BotService, HELD_PURGE_MS, type BotChatRequest, type BotHost } from './service';
 
@@ -308,7 +310,7 @@ describe('pausing a team', () => {
     expect(runner.table!.map((row) => [row.botId, row.paused])).toEqual([[tess.id, true], [solo.id, false]]); expect(service.githubRoutines()).toEqual([]); expect(service.fire(tess.id, watch.id, 'github', 'x')).toBe(false);
     expect(await refused(ask({ action: 'bot-run-now', botId: tess.id, routineId: tess.routines[0].id }))).toMatchObject({ code: 'TEAM_PAUSED', message: 'Tess’s team is paused, so nothing runs. Resume the team, then run this.' });
     expect(service.chatRefusal(tess.chatSessionId)).toBe('Tess’s team is paused, so this was not sent. Resume the team on the Bots page, then send it again.'); expect(service.chatRefusal(solo.chatSessionId)).toBeNull();
-    expect(service.discordPaused(tess.id)).toBe('team'); expect(service.discordPaused(solo.id)).toBeNull(); expect(service.discordStatus(tess.id)).toContain('paused, as its team is (resume the team in Trace)');
+    expect(service.discordPaused(tess.id)).toBe('team'); expect(service.discordPaused(solo.id)).toBeNull(); expect(service.discordStatus(tess.id)).toMatch(/^\*\*Tess\*\* \([^\\/:]+\) is paused with its team \(resume the team in Trace, or on the phone\)\./); expect(service.discordStatus(solo.id)).toMatch(/^\*\*[^*]+\*\* is /);
     expect(await refused(service.discordTurn(tess.id, 'hi', [], 'ask', '[Discord]'))).toMatchObject({ code: 'TEAM_PAUSED' });
     clock.now = new Date('2026-12-15T08:00:20Z'); await service.tick(); await flush(); expect(service.store.runs(tess.id)).toEqual([]); expect(service.store.runs(solo.id)).toHaveLength(1); void delivered;
     // Every bot of the team paused by the team alone leaves nothing armed in it.
@@ -598,5 +600,84 @@ describe('record files that cannot be read, and starting them again', () => {
     expect(service.data().bots).toHaveLength(1); expect(() => service.purgeRemoved()).not.toThrow(); expect(service.chatRefusal(ops.chatSessionId)).toBeNull();
     const fixed = await ask({ action: 'bot-records-reset', file: 'removed' }); expect(fixed.removedUnread).toBeUndefined(); expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ removals: [] });
     expect(fs.readdirSync(backupFolder(file)).filter((name) => name.endsWith('.json'))).toHaveLength(1); expect((await ask({ action: 'bot-remove', id: ops.id })).removal).toMatchObject({ bots: 1 });
+  });
+});
+
+describe('a phone’s and a linked computer’s bot actions, through to the bots (docs/bots.md, section 24)', () => {
+  /** The computer as main.ts wires it: /api/bots from the service's own data and lessons, /api/bot-action through runBotAction to BotService.execute. */
+  async function served() {
+    const made = setup(); const { service, storage } = made;
+    const server = new RemoteServer(path.join(storage, 'remote'), { sessions: () => [], running: () => [], write: () => {},
+      bots: () => remoteBots(service.data(), (id) => id, (botId) => { try { return service.learning.view(service.store.bot(botId)).items; } catch { return []; } }), botAction: (action) => runBotAction(service, action) }, 0, '', async () => 'sent');
+    const base = async () => `http://127.0.0.1:${server.address}`;
+    await server.setEnabled(true);
+    const device = async (kind: 'phone' | 'computer') => {
+      const code = server.pair(kind).pairing!.code;
+      const { token } = await (await fetch(`${await base()}/api/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: kind, ...(kind === 'computer' ? { machineId: randomUUID() } : {}) }) })).json() as { token: string };
+      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      return { act: async (body: unknown, raw = false) => { const response = await fetch(`${await base()}/api/bot-action`, { method: 'POST', headers, body: raw ? String(body) : JSON.stringify(body) }); return { status: response.status, error: (await response.json().catch(() => ({})) as { error?: string }).error }; },
+        bots: async () => await (await fetch(`${await base()}/api/bots`, { headers })).json() as RemoteBots };
+    };
+    return { ...made, server, device };
+  }
+  /** A run of the bot's routine that read outside text and ended with these lessons: they wait for the person. */
+  const waitingLesson = (service: BotService, botId: string, lessons: string[]) => { const bot = service.store.bot(botId); service.learning.setOn(bot, true); service.learning.fromRun(bot, bot.routines[0], { id: randomUUID(), at: '2026-12-15T11:00:00.000Z' }, `Done.\n${lessons.map((lesson) => `Lesson: ${lesson}`).join('\n')}`, true); };
+
+  it('a watch-only phone changes nothing, whatever it sends; allowed, its team pause stops the team’s work and its Approve writes the lesson’s note', async () => {
+    const { service, server, device, bot, ask, app, academy, fresh, interrupted, notes, runs } = await served();
+    try {
+      const tess = await bot(app, { name: 'Tess' }, { target: 'fresh' }); const vera = await bot(app, { name: 'Vera' }, {}); const rhea = await bot(academy, { name: 'Rhea' }, {});
+      await ask({ action: 'bot-run-now', botId: tess.id, routineId: tess.routines[0].id }); await flush(); await ask({ action: 'bot-run-now', botId: vera.id, routineId: vera.routines[0].id }); await ask({ action: 'bot-run-now', botId: rhea.id, routineId: rhea.routines[0].id });
+      waitingLesson(service, vera.id, ['Use the branch name, not the tag.', 'Run the build before the tests.']);
+      const phone = await device('phone'); const seen = await phone.bots(); const team = seen.teams!.find((item) => item.name === 'App')!; const lesson = seen.bots.find((item) => item.id === vera.id)!.waiting![0];
+      expect(lesson).toMatchObject({ kind: 'lesson', text: 'Use the branch name, not the tag.\nRun the build before the tests.' }); expect(JSON.stringify(seen)).not.toContain(path.dirname(app)); expect(JSON.stringify(seen)).not.toContain('projects');
+      // Watch-only: refused before the request is read, so a malformed body, a body that is no JSON and a well-formed one are all 403, and nothing happened.
+      for (const body of [{ action: 'team-pause', team: team.key }, { action: 'lesson-approve', botId: vera.id, id: lesson.id }, { action: 'lesson-dismiss', botId: vera.id, id: lesson.id }, { action: 'pause', botId: tess.id }, { action: 'team-pause', team: app }, { nonsense: true }]) expect([JSON.stringify(body), (await phone.act(body)).status]).toEqual([JSON.stringify(body), 403]);
+      expect((await phone.act('{ not json', true)).status).toBe(403);
+      expect(service.data().bots.map((item) => [item.name, item.state, Boolean(item.teamPaused)])).toEqual([['Tess', 'running', false], ['Vera', 'running', false], ['Rhea', 'running', false]]);
+      expect(fresh.stops).toBe(0); expect(interrupted).toEqual([]); expect(notes).toEqual([]); expect(service.learning.summary(service.store.bot(vera.id)).pending).toBe(1); expect(service.data().teams ?? []).toEqual([]);
+      // Allowed: the team's pause is the page's own pause (a fresh run stopped, a chat turn interrupted, the other team left alone).
+      server.setCanRun(server.status().devices[0].id, true);
+      expect(await phone.act({ action: 'team-pause', team: team.key })).toEqual({ status: 200, error: undefined });
+      expect(service.data().bots.map((item) => [item.name, item.state, Boolean(item.teamPaused)])).toEqual([['Tess', 'paused', true], ['Vera', 'paused', true], ['Rhea', 'running', false]]);
+      expect(fresh.stops).toBe(1); expect(interrupted.sort()).toEqual([tess.chatSessionId, vera.chatSessionId].sort()); expect(runs(tess.id).map((run) => run.note)).toEqual(['Stopped: its team was paused.']);
+      expect((await phone.bots()).teams!.find((item) => item.key === team.key)).toMatchObject({ name: 'App', paused: true });
+      // A folder is never taken for a team, from a phone that may act either.
+      expect((await phone.act({ action: 'team-resume', team: app })).status).toBe(400); expect(service.data().teams![0].paused).toBe(true);
+      expect((await phone.act({ action: 'team-resume', team: team.key })).status).toBe(200); expect(service.data().teams![0].paused).toBe(false);
+      // Approve: the lesson's memory note is written under the bot's own key, and it no longer waits; approving it again says so.
+      expect((await phone.act({ action: 'lesson-approve', botId: vera.id, id: lesson.id })).status).toBe(200);
+      expect(notes.map((note) => [note.key.includes(vera.id.slice(0, 8)) || note.key.includes(vera.id), note.title.startsWith('Lesson: Morning check'), note.content.includes('- Use the branch name, not the tag.\n- Run the build before the tests.')])).toEqual([[true, true, true]]);
+      expect(service.learning.summary(service.store.bot(vera.id)).pending).toBe(0); expect((await phone.bots()).bots.find((item) => item.id === vera.id)!.waiting).toBeUndefined();
+      expect(await phone.act({ action: 'lesson-approve', botId: vera.id, id: lesson.id })).toEqual({ status: 409, error: 'This lesson is no longer waiting. Refresh the list.' });
+      // Dismiss and its Undo.
+      waitingLesson(service, vera.id, ['Ask before force pushing.']); const again = (await phone.bots()).bots.find((item) => item.id === vera.id)!.waiting![0];
+      expect((await phone.act({ action: 'lesson-dismiss', botId: vera.id, id: again.id })).status).toBe(200); expect(service.learning.summary(service.store.bot(vera.id)).pending).toBe(0);
+      expect((await phone.act({ action: 'lesson-undismiss', botId: vera.id, id: again.id })).status).toBe(200); expect(service.learning.summary(service.store.bot(vera.id)).pending).toBe(1); expect(notes).toHaveLength(1);
+    } finally { await server.stop(); }
+  });
+
+  it('a lesson that held a key is shown masked and approves as shown; no device saves a skill, a linked computer neither', async () => {
+    const { service, server, device, bot, app, notes } = await served();
+    try {
+      const vera = await bot(app, { name: 'Vera' }, {});
+      // The key is masked when the lesson is taken from the run; what waits, what the phone shows and what Approve saves are that masked text. Approving does not refuse it.
+      waitingLesson(service, vera.id, ['Deploys need GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 in the environment.']);
+      const phone = await device('phone'); server.setCanRun(server.status().devices[0].id, true);
+      const lesson = (await phone.bots()).bots.find((item) => item.id === vera.id)!.waiting![0]; expect(lesson.text).toContain('[redacted]'); expect(lesson.text).not.toContain('ghp_');
+      expect((await phone.act({ action: 'lesson-approve', botId: vera.id, id: lesson.id })).status).toBe(200);
+      expect(notes).toHaveLength(1); expect(notes[0].content).toContain('[redacted]'); expect(notes[0].content).not.toContain('ghp_');
+      // A skill offered after three clean runs: the phone is told of it without its text, may dismiss it, and cannot save it. Neither can a linked computer, which may always start agents.
+      const stored = service.store.bot(vera.id); for (let run = 0; run < 3; run++) service.learning.outcome(vera.id, stored.routines[0], randomUUID(), true);
+      expect(service.learning.summary(stored).offers).toHaveLength(1);
+      const offered = (await phone.bots()).bots.find((item) => item.id === vera.id)!.waiting!; expect(offered).toEqual([{ kind: 'skill', id: stored.routines[0].id, routine: 'Morning check', at: expect.any(String) }]);
+      const computer = await device('computer'); const save = { action: 'skill-approve', botId: vera.id, routineId: stored.routines[0].id };
+      for (const from of [phone, computer]) expect(await from.act(save)).toEqual({ status: 403, error: 'Read and save this skill on the computer.' });
+      expect(service.store.bot(vera.id).skills).toEqual([]); expect(service.learning.summary(service.store.bot(vera.id)).offers).toHaveLength(1);
+      // What a linked computer may do through these actions is what a phone that may start agents may: here, pause the team and set the skill aside.
+      const team = (await phone.bots()).teams!.find((item) => item.name === 'App')!;
+      expect((await computer.act({ action: 'team-pause', team: team.key })).status).toBe(200); expect(service.data().teams![0].paused).toBe(true);
+      expect((await computer.act({ action: 'skill-dismiss', botId: vera.id, routineId: stored.routines[0].id })).status).toBe(200); expect(service.learning.summary(service.store.bot(vera.id)).offers).toEqual([]); expect(service.store.bot(vera.id).skills).toEqual([]);
+    } finally { await server.stop(); }
   });
 });

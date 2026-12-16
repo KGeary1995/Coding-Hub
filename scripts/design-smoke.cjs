@@ -279,11 +279,37 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       await page.waitForFunction(([wide, zoom]) => Math.abs(innerWidth - wide) <= 1 && Math.abs(document.querySelector('.bots-panel').clientWidth - wide / zoom) <= 2, [inner, scale / 100]);
     };
     await railTeam.click(); await page.waitForFunction((key) => document.querySelector('.bot-rail-team[aria-current="true"]')?.dataset.team === key, thisKey);
-    assert.deepEqual(await page.locator('.bot-member').evaluateAll((list) => list.map((item) => item.getAttribute('aria-label'))), ['Team overview, 2 bots', 'Scout, Team lead, Ready', 'Vera, Reviewer with a long title that must shorten in the roster, Ready']);
+    assert.deepEqual(await page.locator('.bot-member').evaluateAll((list) => list.map((item) => item.getAttribute('aria-label'))), ['Team room, 2 bots', 'Scout, Team lead, Ready', 'Vera, Reviewer with a long title that must shorten in the roster, Ready']);
+    // The Team room (bot teams, stage 4) with every kind of message in it, written as the host keeps it (bots/rooms/<team id>.json):
+    // the person's message, a hand-off line, a long note, finished work with a long result, failed work, and work under way and
+    // waiting (each with Stop). No agent runs: the room only draws what the file says.
+    const roomTeam = (await page.evaluate(async (directory) => { const result = await window.codingHub.workbench({ action: 'bot-team-pause', directory, paused: false }); if (!result.ok) throw new Error(result.error.message); return result.value.teams; }, process.cwd())).find((team) => path.resolve(team.directory).toLowerCase() === process.cwd().toLowerCase());
+    assert.ok(roomTeam, 'this project’s team has a record for its room');
+    {
+      const { randomUUID: uuid } = require('node:crypto'); /* Every message on one local day whenever this runs (minutes after today's noon, not minutes before now, which is two days just after midnight). */ const noon = new Date(); noon.setHours(12, 0, 0, 0); const at = (minute) => new Date(noon.getTime() + minute * 60_000).toISOString(); const veraChat = (await page.evaluate(async () => (await window.codingHub.workbench({ action: 'bot-list' })).value.bots.map((item) => [item.id, item.chatSessionId]))); const chatOf = Object.fromEntries(veraChat);
+      const ask = uuid(); const second = uuid(); const work = (botId, name, request, state, more = {}) => ({ id: uuid(), at: at(5), kind: 'work', botId, name, request, runId: uuid(), sessionId: chatOf[botId], marker: '[Team room · request 0a1b2c3d]', state, ...more });
+      const long = 'The release notes read well. One thing to fix before it ships: the link https://example.com/a/very/long/address/that/does/not/break/anywhere/at/all/because/it/has/no/spaces/in/it/whatsoever/and/keeps/going is wrong.\n\n```\nnpm run typecheck && npm test && npm run test:release && node scripts/desktop-smoke.cjs && node scripts/design-smoke.cjs\n```\n\n- A first point that is long enough to wrap in a narrow page, so the list is seen at its narrowest too.\n- A second point.';
+      await require('node:fs/promises').mkdir(path.join(root, 'storage', 'bots', 'rooms'), { recursive: true });
+      await require('node:fs/promises').writeFile(path.join(root, 'storage', 'bots', 'rooms', `${roomTeam.id}.json`), JSON.stringify({ messages: [
+        { id: ask, at: at(1), kind: 'person', text: 'Review the release notes before they ship, and say what is wrong with them', ask: 'Review the release notes before they ship, and say what is wrong with them', to: [] },
+        work(scoutId, 'Scout', ask, 'done', { routing: true, text: 'Vera reviews changes, so this is hers.', endedAt: at(2) }),
+        { id: uuid(), at: at(2), kind: 'handoff', from: scoutId, fromName: 'Scout', to: veraId, toName: 'Vera', note: 'Review the release notes and say what is wrong with them.' },
+        work(veraId, 'Vera', ask, 'done', { from: { botId: scoutId, name: 'Scout', note: 'Review the release notes and say what is wrong with them, one finding to a line, the most serious first.' }, text: long, endedAt: at(4) }),
+        { id: second, at: at(6), kind: 'person', text: '@Scout @Vera run every check and tell me which ones fail', ask: 'run every check and tell me which ones fail', to: [scoutId, veraId] },
+        { id: uuid(), at: at(6), kind: 'note', botId: veraId, text: 'Vera is in the middle of “Review the release notes before they ship, and say what is wr…”. It will do this as soon as that is done.' },
+        work(scoutId, 'Scout', second, 'failed', { text: 'The bot’s reply ended with an error.', endedAt: at(7) }),
+        work(veraId, 'Vera', second, 'stopped', { text: 'Stopped by you.', endedAt: at(7) }),
+        work(scoutId, 'Scout', second, 'working'), work(veraId, 'Vera', second, 'waiting', { text: 'Waiting: all 4 bots’ chats are busy. It goes as soon as one is free.' }),
+      ] }));
+      // The room was read (empty) as the page opened, and nothing tells the window a file was written by hand: shown again, it is read again.
+      await show(scoutId, 'Scout');
+    }
     for (const [width, height, scale] of [[1440, 960, 100], [1100, 800, 100], [900, 700, 100], [1100, 800, 125], [1280, 720, 125], [900, 700, 150], [1440, 960, 60]]) {
       await sized(width, height, scale);
-      for (const [id, member] of [['team', 'Team overview'], [scoutId, 'Scout']]) {
+      for (const [id, member] of [['team', 'Team room'], [scoutId, 'Scout']]) {
         await show(id, member);
+        // The room is read as it is shown: its messages are waited for, or what it says instead is the failure's words.
+        if (member === 'Team room') await page.locator('.bot-room [data-room-item]').first().waitFor().catch(async () => { throw new Error('the Team room drew no message: ' + await page.locator('.bot-room .chat-thread').textContent()); });
         const at = `${member} at ${width}px / ${scale}%`;
         const drawn = await page.evaluate(() => {
           const box = (node) => { const { left, right, top, bottom, width, height } = node.getBoundingClientRect(); return { left, right, top, bottom, width, height }; };
@@ -293,24 +319,28 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
           // Nothing that can be pressed reaches past the page's edge or its own column's; a bar that scrolls sideways (the teams and the roster, stacked) is left to scroll.
           const scrolls = (node) => [...document.querySelectorAll('.bot-rail, .bot-roster-list')].some((bar) => bar.contains(node) && getComputedStyle(bar).overflowX === 'auto' && bar.scrollWidth > bar.clientWidth);
           const past = [...teams.querySelectorAll('button, [role="tab"], h2, h3, h4, dd, p')].filter((node) => visible(node) && !scrolls(node)).filter((node) => { const b = box(node); return b.right > edge.right + 1 || b.left < edge.left - 1; }).map((node) => `${node.tagName} ${node.className} ${(node.getAttribute('aria-label') ?? node.textContent).slice(0, 40)}`);
-          const sideways = ['.bot-main-scroll', '.bot-panels', '.bot-page-top', '.bot-talk .chat-thread', '.bot-talk .chat-composer'].filter((selector) => { const node = document.querySelector(selector); return node && node.checkVisibility() && node.scrollWidth > node.clientWidth + 1; });
-          return { css: document.querySelector('.bots-panel').clientWidth, bodyOverflow: document.body.scrollWidth > document.body.clientWidth + 1 /* both in the page's own pixels: innerWidth is not, under a zoom below 100% */, widths: { scroll: document.body.scrollWidth, client: document.body.clientWidth }, edge, parts, past, sideways, talk: document.querySelector('.bot-talk textarea') ? box(document.querySelector('.bot-talk textarea')) : null, statusTop: document.querySelector('.app-statusbar').getBoundingClientRect().top,
+          const sideways = ['.bot-main-scroll', '.bot-panels', '.bot-page-top', '.bot-talk .chat-thread', '.bot-talk .chat-composer', '.bot-room .chat-thread', '.bot-room .chat-composer', '.bot-room .bot-room-work', '.bot-room .bot-room-result'].filter((selector) => { const node = document.querySelector(selector); return node && node.checkVisibility() && node.scrollWidth > node.clientWidth + 1; });
+          return { css: document.querySelector('.bots-panel').clientWidth, bodyOverflow: document.body.scrollWidth > document.body.clientWidth + 1 /* both in the page's own pixels: innerWidth is not, under a zoom below 100% */, widths: { scroll: document.body.scrollWidth, client: document.body.clientWidth }, edge, parts, past, sideways, talk: document.querySelector(':is(.bot-talk, .bot-room) textarea') ? box(document.querySelector(':is(.bot-talk, .bot-room) textarea')) : null,
+            room: document.querySelector('.bot-room') ? { kinds: [...document.querySelectorAll('.bot-room [data-room-item], .bot-room [data-room-work]')].length, days: document.querySelectorAll('.bot-room .bot-room-day').length, stops: [...document.querySelectorAll('.bot-room [data-room-stop]')].filter(visible).map((node) => node.getAttribute('aria-label')), handed: document.querySelector('.bot-room .bot-room-line > span:not(.bot-face)')?.textContent, chips: [...document.querySelectorAll('.bot-room [data-room-name]')].filter(visible).map((node) => node.getAttribute('aria-label')),
+              narrow: [...document.querySelectorAll('.bot-room .bot-room-msg, .bot-room .chat-message.user, .bot-room .bot-room-work')].filter((node) => { const b = box(node); const column = box(document.querySelector('.bot-main')); return b.right > column.right + 1 || b.left < column.left - 1; }).length } : null, statusTop: document.querySelector('.app-statusbar').getBoundingClientRect().top,
             desk: { display: style('.bot-desk').display, position: style('.bot-desk').position }, details: Boolean(document.querySelector('[data-bot-details]')?.checkVisibility()), who: style('.bot-member-who').display, short: style('.bot-member-short').display,
             tabs: document.querySelector('.bot-tabs') ? style('.bot-tabs').display : null, tabRows: new Set([...document.querySelectorAll('.bot-tabs [role="tab"]')].filter(visible).map((tab) => Math.round(tab.getBoundingClientRect().top))).size,
             current: [...document.querySelectorAll('.bot-member[aria-current="true"]')].map((item) => item.querySelector('.bot-member-short').textContent), stateWords: [...document.querySelectorAll('.bot-member-state')].filter(visible).map((item) => item.textContent), inline: Boolean(document.querySelector('.bot-team-inline')?.checkVisibility()), zoom: style('.bot-teams').zoom, stacked: style('.bot-teams').gridTemplateColumns.split(' ').length === 1 };
         });
-        assert.deepEqual(drawn.current, [member === 'Scout' ? 'Scout' : 'Team'], `one row of the roster is marked as the one shown: ${at}`);
+        assert.deepEqual(drawn.current, [member === 'Scout' ? 'Scout' : 'Room'], `one row of the roster is marked as the one shown: ${at}`);
         assert.equal(drawn.bodyOverflow, false, `the Bots page overflows the window: ${at}: ${JSON.stringify(drawn.widths)}`);
         assert.deepEqual(drawn.past, [], `parts of the Bots page past its edge: ${at}`);
         assert.deepEqual(drawn.sideways, [], `parts of the Bots page that scroll sideways: ${at}`);
-        // A bot's conversation (bot teams, stage 3): its message box is in the page at every size, above the status bar; a team's overview has none.
-        if (member === 'Scout') assert.ok(drawn.talk && drawn.talk.width > 120 && drawn.talk.bottom <= drawn.statusTop + 1 && drawn.talk.left >= drawn.edge.left - 1 && drawn.talk.right <= drawn.edge.right + 1, `the bot’s message box is in the page: ${at}: ${JSON.stringify(drawn.talk)}`); else assert.equal(drawn.talk, null, `a team’s overview has no message box: ${at}`);
+        // A bot's conversation (bot teams, stage 3) and a team's room (stage 4): the message box is in the page at every size, above the status bar.
+        assert.ok(drawn.talk && drawn.talk.width > 120 && drawn.talk.bottom <= drawn.statusTop + 1 && drawn.talk.left >= drawn.edge.left - 1 && drawn.talk.right <= drawn.edge.right + 1, `the message box is in the page: ${at}: ${JSON.stringify(drawn.talk)} in ${JSON.stringify(drawn.edge)}, the status bar at ${drawn.statusTop}`);
+        // The room at this size: every message of its file drawn (two requests, on one day), nothing of it past its column, Stop named for each bot at work, the hand-off as a sentence, and a chip for each bot.
+        if (member === 'Team room') assert.deepEqual(drawn.room, { kinds: 10, days: 1, stops: ['Stop Scout', 'Stop Vera'], handed: 'Scout handed this to Vera', chips: ['Name Scout', 'Name Vera'], narrow: 0 }, `the Team room: ${at}`); else assert.equal(drawn.room, null, `a bot’s page shows its own conversation, not the room: ${at}`);
         assert.ok(drawn.edge.bottom <= drawn.statusTop + 1 && drawn.edge.height > 200, `the teams keep above the status bar: ${at}: ${JSON.stringify(drawn.edge)}`);
         for (const [name, part] of Object.entries(drawn.parts)) if (part.width > 1) assert.ok(part.left >= drawn.edge.left - 1 && part.right <= drawn.edge.right + 1 && part.bottom <= drawn.edge.bottom + 1, `${name} is outside the teams' box: ${at}: ${JSON.stringify(part)}`);
         const wide = drawn.css > 1180;
         assert.equal(drawn.desk.display !== 'none', wide, `the details are beside the page only where there is room (${drawn.css} px): ${at}`);
-        assert.equal(drawn.details, !wide && member !== 'Team overview', `Details shows only for a bot on a narrow page (${drawn.css} px): ${at}`);
-        if (member === 'Team overview') assert.equal(drawn.inline, !wide, `a team's lists are in the page where the details are not beside it: ${at}`);
+        assert.equal(drawn.details, !wide && member !== 'Team room', `Details shows only for a bot on a narrow page (${drawn.css} px): ${at}`);
+        if (member === 'Team room') assert.equal(drawn.inline, !wide, `a team's lists are in the page where the details are not beside it: ${at}`);
         assert.equal(drawn.who === 'none' && drawn.short !== 'none', drawn.css <= 760, `the roster keeps only pictures and names from 760 px (${drawn.css} px): ${at}`);
         // With the sentence gone, each bot keeps one word of what it is doing under its name: the dot's colour is never the only sign.
         assert.deepEqual(drawn.stateWords, drawn.css <= 760 ? ['Ready', 'Ready'] : [], `a narrow roster says each bot's state in a word (${drawn.css} px): ${at}`);
@@ -383,7 +413,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor(); await page.keyboard.press('g'); await page.keyboard.press('b'); await page.locator('.bot-teams').waitFor();
     await page.waitForFunction((key) => [...document.querySelectorAll('.bot-rail-team')].find((team) => team.dataset.team === key)?.getAttribute('aria-label')?.endsWith('2 bots, 1 lesson waiting for approval'), thisKey);
     assert.equal(await railTeam.locator('.ui-count').textContent(), '1');
-    await show('team', 'Team overview');
+    await show('team', 'Team room');
     assert.equal(await row(veraId).getAttribute('aria-label'), 'Vera, Reviewer with a long title that must shorten in the roster, Wants to keep a lesson');
     const card = page.locator('.bot-desk .bot-ask'); await card.waitFor();
     assert.deepEqual([await card.locator('strong').textContent(), ...await card.locator('li').allTextContents()], ['Vera wants to keep these 2 lessons', 'Name the pull request that started a failed check.', 'A skipped nightly run is not a failure.']);
@@ -404,7 +434,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'All settings', exact: true }).click(); const settings = page.getByRole('dialog', { name: 'Settings · Scout', exact: true });
     await settings.getByLabel('Bot project folder', { exact: true }).fill(otherFolder); await settings.getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForFunction((id) => document.querySelector('.bot-rail-team[aria-current="true"] .bot-rail-name')?.textContent === 'Other-Project' && document.querySelector('.bot-member[aria-current="true"]')?.dataset.member === id && document.activeElement?.matches('.bot-main [data-bot-fallback]'), scoutId);
-    assert.deepEqual(await page.locator('.bot-member .bot-member-short').allTextContents(), ['Team', 'Scout', 'Quill']); // in their saved order
+    assert.deepEqual(await page.locator('.bot-member .bot-member-short').allTextContents(), ['Room', 'Scout', 'Quill']); // in their saved order
 
     // ---- Bot teams, stage 2 (docs/bots.md, section 21): building a team. No agent runs. ----
     const labelsNow = () => page.locator('.bot-member').evaluateAll((list) => list.map((item) => item.getAttribute('aria-label')));
@@ -422,7 +452,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await nameField.getAttribute('aria-describedby'), await addBot.getByRole('alert').first().getAttribute('id')); await shoot('add-bot-name-error');
     await nameField.fill('Tess'); assert.equal(await nameField.getAttribute('aria-invalid'), null); await page.keyboard.press('Enter'); await addBot.waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Tess, Tester, Ready'); await said('Tess joined the Other-Project team.');
-    assert.deepEqual(await labelsNow(), ['Team overview, 3 bots', 'Scout, Team lead, Ready', 'Quill, Writer, Ready', 'Tess, Tester, Ready']);
+    assert.deepEqual(await labelsNow(), ['Team room, 3 bots', 'Scout, Team lead, Ready', 'Quill, Writer, Ready', 'Tess, Tester, Ready']);
     // Its job is the role's, to rewrite under About; and the wizard of ready-made routines is one press from the dialog.
     await page.getByRole('tab', { name: 'About', exact: true }).click(); assert.match(await page.locator('.bot-desk .bot-brief').textContent(), /^Run the build, the unit tests and the smoke tests/);
     await page.locator('[data-bot-add]').click(); await addBot.waitFor(); await addBot.getByRole('button', { name: 'Start from a ready-made routine', exact: true }).click();
@@ -436,7 +466,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const teamMenu = page.getByRole('button', { name: 'Team actions', exact: true }); await teamMenu.focus(); await page.keyboard.press('Enter');
     assert.deepEqual(await page.getByRole('menu', { name: 'Team actions', exact: true }).getByRole('menuitem').allTextContents(), ['Pause the team', 'Remove this team']); await shoot('team-menu'); await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.bot-team-head p')?.textContent === 'The team is paused, 3 bots'); await said('The Other-Project team is paused. Nothing runs until you resume it.');
-    assert.deepEqual(await labelsNow(), ['Team overview, 3 bots, paused', 'Scout, Team lead, Paused with the team', 'Quill, Writer, Paused with the team', 'Tess, Tester, Paused with the team']);
+    assert.deepEqual(await labelsNow(), ['Team room, 3 bots, paused', 'Scout, Team lead, Paused with the team', 'Quill, Writer, Paused with the team', 'Tess, Tester, Paused with the team']);
     await show(scoutId, 'Scout'); assert.ok(await page.locator('.bot-main').getByRole('button', { name: 'Run now, Morning briefing', exact: true }).isDisabled()); await shoot('team-paused');
     await page.locator('.bot-main-head').getByRole('button', { name: 'Resume the team', exact: true }).click(); await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Scout, Team lead, Ready');
     assert.ok(await page.locator('.bot-main').getByRole('button', { name: 'Run now, Morning briefing', exact: true }).isEnabled());
@@ -455,7 +485,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.keyboard.press('Enter'); await question.getByRole('button', { name: 'Remove Tess', exact: true }).click();
     await said('Tess was removed.'); await page.waitForFunction(() => !document.querySelector('.bot-member[aria-label^="Tess"]') && document.querySelector('.bot-member[aria-current="true"]')?.dataset.member === 'team');
     await page.locator('.tr-notice', { hasText: 'Tess was removed.' }).getByRole('button', { name: /^Undo/ }).click();
-    await page.waitForFunction((id) => document.querySelector('.bot-member[aria-current="true"]')?.dataset.member === id, tessId); assert.deepEqual(await labelsNow(), ['Team overview, 3 bots', 'Scout, Team lead, Ready', 'Quill, Writer, Ready', 'Tess, Tester, Ready']);
+    await page.waitForFunction((id) => document.querySelector('.bot-member[aria-current="true"]')?.dataset.member === id, tessId); assert.deepEqual(await labelsNow(), ['Team room, 3 bots', 'Scout, Team lead, Ready', 'Quill, Writer, Ready', 'Tess, Tester, Ready']);
     // Add a team: only a project Trace knows that has none. Here every one has a team, and the dialog says so.
     await page.locator('[data-team-add]').click(); const addTeam = page.getByRole('dialog', { name: 'Add a team', exact: true }); await addTeam.waitFor();
     assert.match(await addTeam.locator('.bot-none').textContent(), /^Every project Trace knows already has a team\./); await addTeam.getByRole('button', { name: 'Close', exact: true }).click(); await addTeam.waitFor({ state: 'detached' });
@@ -471,7 +501,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.ok((await addTeam.getByLabel('Bots to begin with', { exact: true }).locator('option').allTextContents()).some((text) => text === 'The same roles as Other-Project: teammate, teammate, tester'));
     await addTeam.getByLabel('Bots to begin with', { exact: true }).selectOption('empty'); await addTeam.getByRole('button', { name: 'Add a team', exact: true }).click(); await addTeam.waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.querySelector('.bot-rail-team[aria-current="true"]')?.getAttribute('aria-label') === 'Third-Project, no bots'); await said('Third-Project has a team.');
-    assert.equal(await page.locator('.bot-main h3').first().textContent(), 'No bots in Third-Project yet'); assert.deepEqual(await labelsNow(), ['Team overview, no bots']); await shoot('team-empty');
+    assert.equal(await page.locator('.bot-main h3').first().textContent(), 'No bots in Third-Project yet'); assert.deepEqual(await labelsNow(), ['Team room, no bots']); await shoot('team-empty');
     // Remove this team asks first, in a dialog with Keep focused; removed, Undo brings it back and shows it.
     await teamMenu.click(); await page.getByRole('menuitem', { name: 'Remove this team', exact: true }).click(); const removeTeam = page.getByRole('dialog', { name: 'Remove the Third-Project team?', exact: true }); await removeTeam.waitFor();
     await page.waitForFunction(() => document.activeElement?.textContent === 'Keep'); await removeTeam.getByRole('button', { name: 'Remove the team', exact: true }).click(); await removeTeam.waitFor({ state: 'detached' });
@@ -482,7 +512,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await addBot.getByLabel('Start from', { exact: true }).selectOption({ label: 'A copy of Tess, the tester in Other-Project' }); assert.equal(await addBot.locator('.bot-roles').count(), 0); assert.equal(await nameField.inputValue(), 'Tess');
     assert.match(await addBot.locator('.ui-hint').first().textContent(), /^A copy is a new bot\. It brings its job, its skills, its permissions and the lessons it keeps\./);
     await addBot.getByRole('button', { name: 'Add a bot', exact: true }).click(); await addBot.waitFor({ state: 'detached' });
-    await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Tess, Tester, Ready'); assert.deepEqual(await labelsNow(), ['Team overview, 1 bot', 'Tess, Tester, Ready']);
+    await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Tess, Tester, Ready'); assert.deepEqual(await labelsNow(), ['Team room, 1 bot', 'Tess, Tester, Ready']);
     // Remove this team says how many bots go with it, and removes them all.
     await teamMenu.click(); await page.getByRole('menuitem', { name: 'Remove this team', exact: true }).click(); const removeBoth = page.getByRole('dialog', { name: 'Remove the Third-Project team and its 1 bot?', exact: true }); await removeBoth.waitFor(); await shoot('remove-team');
     await removeBoth.getByRole('button', { name: 'Remove the team and its 1 bot', exact: true }).click(); await said('The Third-Project team was removed, with its 1 bot.');
@@ -497,7 +527,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForFunction(() => document.querySelector('.bot-rail-team[aria-current="true"] .bot-rail-name')?.textContent === 'Other-Project' && document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Solo, Ready');
     assert.equal(await page.locator('.bot-rail-team[data-team="own"]').getAttribute('aria-label'), 'Not in a project, 1 bot'); // Solo itself stays where it was
     await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor();
-    console.log('PASS: four-channel workbench, responsive canvas, 125% zoom, visible status bar, explorer toggle, G-letter view shortcuts, AI coaching and Verification in the Activity menu, eight channels in the narrowest windows, the teams of the Bots page at seven sizes with Add a bot and Add a team at each, and building a team: a bot by role, the lead, a team’s pause, removal with Undo, a new team, a copy.');
+    console.log('PASS: four-channel workbench, responsive canvas, 125% zoom, visible status bar, explorer toggle, G-letter view shortcuts, AI coaching and Verification in the Activity menu, eight channels in the narrowest windows, the teams of the Bots page at seven sizes with the Team room (every kind of message, Stop, the chips and its message box) and Add a bot and Add a team at each, and building a team: a bot by role, the lead, a team’s pause, removal with Undo, a new team, a copy.');
   } finally {
     await app?.close().catch(() => {});
     await removeFolder(root);

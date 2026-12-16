@@ -20,6 +20,7 @@ const until = async (check: () => boolean, ms = 5000) => { const end = Date.now(
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
 let root = ''; let fake: FakeDiscord; let api = ''; let service: DiscordService; let now = new Date('2026-12-09T10:00:00');
+const HUB = { key: 'project:c:/work/coding-hub', name: 'Coding-Hub' };
 let bots: TalkBot[]; let turns: { botId: string; text: string; images: ChatImage[]; level: DiscordLevel; marker: string }[]; let answer: 'sent' | 'held' | 'busy';
 let answers: { requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string> }[]; let did: string[]; let notes: { title: string; body: string }[]; let routineIn: boolean; let downloads: string[]; let pausedState: 'bot' | 'team' | 'all' | null; let hold: Promise<void> | null;
 /** What the chat says while a message is being sent to it (a running chat takes it before the send is answered). */
@@ -40,8 +41,9 @@ function talkHost(): TalkHost {
 }
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-talk-')); fake = new FakeDiscord(TOKEN); api = (await fake.listen()).api; fake.heartbeatInterval = 60_000;
-  bots = [{ id: OPS, name: 'Ops', discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
-    { id: CODEX, name: 'Coder', discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
+  // Both in one team, so each channel is named after its bot alone (docs/bots.md, section 24).
+  bots = [{ id: OPS, name: 'Ops', team: HUB, discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
+    { id: CODEX, name: 'Coder', team: HUB, discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
   turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
   fake.members.set(PERSON.id, { username: PERSON.username, global_name: PERSON.global_name });
   service = make();
@@ -155,8 +157,8 @@ describe('Discord: commands', () => {
     fake.say(PERSON, '/pause', ops, GUILD); await until(() => did.includes(`pause ${OPS}`)); await until(() => last(ops)?.content === 'Ops is paused: what it was doing was stopped, and it runs nothing and takes no messages until you send resume.');
     fake.say(PERSON, 'resume', ops, GUILD); await until(() => did.includes(`resume ${OPS}`)); await until(() => last(ops)?.content === 'Ops is on again.');
     // Its team paused: a message is not sent to it, with where to resume the team; its own resume says the team still holds it.
-    pausedState = 'team'; fake.say(PERSON, 'are you there?', ops, GUILD); await until(() => last(ops)?.content === 'Ops’s team is paused, so this was not sent to it. Resume the team on the Bots page in Trace.');
-    fake.say(PERSON, 'resume', ops, GUILD); await until(() => last(ops)?.content === 'Ops is resumed, but its team is still paused. Resume the team on the Bots page in Trace.'); pausedState = null;
+    pausedState = 'team'; fake.say(PERSON, 'are you there?', ops, GUILD); await until(() => last(ops)?.content === 'Ops (Coding-Hub) is paused with its team, so this was not sent to it. Resume the team on the Bots page in Trace, or on the phone.');
+    fake.say(PERSON, 'resume', ops, GUILD); await until(() => last(ops)?.content === 'Ops is resumed, but its team, Coding-Hub, is still paused. Resume the team on the Bots page in Trace, or on the phone.'); pausedState = null;
     fake.say(PERSON, 'run morning check', ops, GUILD); await until(() => did.includes('run Morning check')); await until(() => /Running Morning check now/.test(last(ops)?.content ?? ''));
     fake.say(PERSON, 'run Broken', ops, GUILD); await until(() => /Not done: This routine’s last run is still going/.test(last(ops)?.content ?? ''));
     fake.say(PERSON, 'run Leaky', ops, GUILD); await until(() => /Not done: something went wrong in Trace\./.test(last(ops)?.content ?? '')); expect(posts(ops).some((message) => message.content.includes('secret.txt'))).toBe(false);

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { ChatImage, StopBy } from '../../../shared/chat';
 import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_BOTS, MAX_RUN_EXTRA, REMOVE_UNDO_MS, routineHead, routineMessage, type Bot, type BotInput, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotTeamRecord, type BotView, type Routine } from '../../../shared/bots';
 import { BOT_ROLE_IDS, botRole, DEFAULT_ROLE, freeColor, LEAD_ROLE, nameKey, roleBot, type BotRoleId, type RoleEngine } from '../../../shared/bot-roles';
-import { botLabels } from '../../../shared/bot-teams';
+import { botLabels, teamKey, teamLabel } from '../../../shared/bot-teams';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
 import { folderName, sameFolder } from '../../../shared/channel-name';
 import { validBotModel } from '../../../shared/bot-pickers';
@@ -37,8 +37,10 @@ import type { SecretCipher } from '../remote/screen-sharing';
 import { maskedUrl, type WebhookDestination, type WebhookInput, type WebhookPayload, type WebhookView } from '../../../shared/bot-webhook';
 import { BotNotifier, fullBody, OUTSIDE_LABEL } from './notify';
 import { redactSecrets } from './threats';
-import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, MAX_CHAIN_STEPS, MAX_JOB_CHARS, parseHandoff, type HandoffSettings } from '../../../shared/bot-handoff';
-import { chainOf, handoffRoutineId, HandoffLog, jobHash, type HandoffEntry, type HandoffRefusal } from './handoff';
+import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, leadHandoffInstruction, MAX_CHAIN_STEPS, MAX_JOB_CHARS, parseHandoff, type HandoffSettings } from '../../../shared/bot-handoff';
+import { chainOf, handoffRoutineId, HandoffLog, jobHash, roomRoutineId, type HandoffEntry, type HandoffRefusal } from './handoff';
+import { busyNote, MAX_ROOM_TEXT, ROOM_CONTEXT_LINES, ROOM_ROUTINE, roomDirectMessage, roomHandedMessage, roomHead, roomLeadMessage, roomMentions, type BotRoomView, type RoomMate, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
+import { BotRooms, clip, type NewRoomMessage } from './room';
 
 export interface SealedSpawn { file: string; args: string[]; cwd: string; env: Record<string, string>; stdin: string }
 /** What the bots need of Trace (main.ts); tests give their own. */
@@ -58,8 +60,11 @@ export interface BotHost {
   hasConversation?(engine: 'claude', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
   stopChat?(sessionId: string): void;
-  /** Stops the reply under way in a bot's chat, if one is: Discord's stop (docs/bots.md, section 19), (`by` 'trace') a pause or a removal (section 21), or (`you`) Stop on the Bots page (section 22). The chat's thread says who stopped it. */
-  interruptChat?(sessionId: string, by?: StopBy): void;
+  /**
+   * Stops the reply under way in a bot's chat, if one is: Discord's stop (docs/bots.md, section 19), (`by` 'trace') a pause or a removal (section 21), or (`you`) Stop on the Bots page (section 22) or in the Team room (section 23). The chat's thread says who stopped it.
+   * False: no reply was under way there (a message sent to a chat that is still starting has not opened its turn yet: section 23.8); a host that does not say is taken to have stopped it.
+   */
+  interruptChat?(sessionId: string, by?: StopBy): boolean | void;
   /** Whether a folder is a project Trace knows (main.ts `knownProject`): only such a folder gets a team (docs/bots.md, section 21). None: no team can be added. */
   knownProject?(directory: string): boolean;
   /** A running chat's launch stamp (null: none), or undefined when it does not run (PtyManager.stampOf). */
@@ -125,6 +130,10 @@ export interface TaskHost {
   changed(): void;
 }
 export const HOLD_LIMIT_MS = 30 * 60_000;
+/** How long a Stop waits for a room turn whose message has not reached its chat yet (a chat that is a channel in the workspace and was starting: the window sends it when the agent is ready, within 2 minutes; a turn's cap waits 5). A chat the host runs opens its turn as the message goes in (BotChats.deliver), so its Stop is never held. */
+export const STOP_HOLD_MS = 5 * 60_000;
+/** A room's work message that could not be written (its file in use just now) is mirrored again, this many times, this far apart. */
+export const ROOM_RETRIES = 3; export const ROOM_RETRY_MS = 250;
 /** How soon a removal is made for good again when Trace held every run as its Undo passed (a backup, an update). */
 export const HELD_PURGE_MS = 5_000;
 /** How often the runner's sealed table is prepared again (the CLI found again, the memory titles read again). */
@@ -164,6 +173,11 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-routine-remove'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-undo'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-records-reset'), file: z.enum(['teams', 'removed']) }).strict(),
+  // The Team room (docs/bots.md, section 23): a team named as above; a bot by id, checked to be in that team.
+  z.object({ action: z.literal('bot-room'), directory: folderText }).strict(),
+  z.object({ action: z.literal('bot-room-send'), directory: folderText, text: z.string().trim().min(1, 'Write a message.').max(MAX_ROOM_TEXT) }).strict(),
+  // `work`: the one work message to stop (its card's Stop); none: all of that bot's room work.
+  z.object({ action: z.literal('bot-room-stop'), directory: folderText, botId: z.uuid(), work: z.uuid().optional() }).strict(),
   // What a bot learned (docs/bots.md, section 12).
   z.object({ action: z.literal('bot-learning'), botId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-learning-switch'), botId: z.uuid(), on: z.boolean() }).strict(),
@@ -197,14 +211,30 @@ interface HandoffContext { chain: string; step: number; from: string; fromName: 
  * `untrusted`: it carries outside input, as its routine and details were when it was queued (untrustedRun), or as the
  * sender's run was for a hand-off; `handoff`: a job another bot handed it, whose text is `details`.
  */
-interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number; extra?: string; untrusted?: boolean; handoff?: HandoffContext }
+interface Queued { id: string; botId: string; routineId: string; at: Date; fired: string; details: string | null; manual: boolean; heldSince?: number; extra?: string; untrusted?: boolean; handoff?: HandoffContext; room?: RoomContext }
+/**
+ * A Team room request a bot works on (docs/bots.md, section 23): its team's room, its work message there, the person's
+ * message and words. `routing`: the lead's turn that decides who does it; `from`: the lead handed it on, with its note;
+ * `chain`: that hand-off's place in its chain. The words are always the person's, never outside text. Its level is
+ * `roomLevel`'s: the bot's own for a request the person sent it, lower for one a lead handed on, whose run also counts
+ * as outside input (`enqueue`): the lead's note is a bot's.
+ */
+interface RoomContext { teamId: string; work: string; request: string; ask: string; routing?: true; from?: { botId: string; name: string; note: string }; chain?: Chain }
 /** The routine as one run asks it: a Run now's `extra` after its instruction. */
 const asked = (routine: Routine, extra?: string): Routine => extra ? { ...routine, instruction: `${routine.instruction.trim()}\n\n${extra}` } : routine;
 /** `untrusted`: the run carried outside input (its lessons wait for the person); `reply` and `denied`: a chat run's last answer and whether an approval was declined in it. */
-interface Active { runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void; untrusted?: boolean; reply?: string; denied?: boolean; /** Its chain, for a Handoff line in its reply. */ chain?: Chain }
+interface Active { runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void; untrusted?: boolean; reply?: string; denied?: boolean; /** Its chain, for a Handoff line in its reply. */ chain?: Chain; /** A Team room request. */ room?: RoomContext }
 /** A run's place in a hand-off chain: the chain's id and the run's step in it (0 for a routine's own run). */
 interface Chain { chain: string; step: number }
-const chainOfItem = (item: Pick<Queued, 'id' | 'handoff'>): Chain => item.handoff ? { chain: item.handoff.chain, step: item.handoff.step } : { chain: chainOf(item.id), step: 0 };
+const chainOfItem = (item: Pick<Queued, 'id' | 'handoff' | 'room'>): Chain => item.room?.chain ?? (item.handoff ? { chain: item.handoff.chain, step: item.handoff.step } : { chain: chainOf(item.id), step: 0 });
+/** A room work message's state from its run's record: a run skipped or stopped (a pause, Stop) is stopped; one that failed or was not sent failed. */
+const roomState = (run: Pick<BotRun, 'result' | 'note'>): RoomWorkState => run.result === 'queued' ? 'waiting' : run.result === 'running' ? 'working' : run.result === 'done' ? 'done' : run.result === 'skipped' || run.note.startsWith('Stopped') ? 'stopped' : 'failed';
+/** Why the lead's hand-off from the Team room was refused, where the room's wording differs from section 16's. */
+const ROOM_REFUSED: Partial<Record<HandoffRefusal, (sender: string, to: string) => string>> = {
+  unknown: () => 'no bot in this team has that name.', 'not-accepted': (_sender, to) => `${to} is a Gemini CLI bot, which cannot take requests here.`, paused: (_sender, to) => `${to} is paused and did not see this.`,
+};
+/** A bot whose chat leads or sits at a Round Table takes no room request: sent there, it would go on to every seat (as a turn from Discord is refused: section 19). */
+const tableNote = (name: string) => `${name} is at a Round Table, so this was not sent to it. Ask again when its table is closed.`;
 /** Why a hand-off was refused, as the sender's run note and the alert say it. */
 const REFUSED: Record<HandoffRefusal, (sender: string, to: string) => string> = {
   'paused-all': () => 'every bot is paused.', empty: () => 'the job was empty.', 'too-long': () => `the job was over ${MAX_JOB_CHARS.toLocaleString('en')} characters.`,
@@ -214,6 +244,7 @@ const REFUSED: Record<HandoffRefusal, (sender: string, to: string) => string> = 
   outside: (_sender, to) => `the run read outside text (GitHub or a webhook), and ${to} does not take jobs from such runs (Take jobs from runs that read outside text, in ${to}’s settings).`,
   chain: () => `the chain already had ${MAX_CHAIN_STEPS} steps.`, loop: () => 'the same job went to that bot earlier in this chain (a loop).',
   rate: (sender) => `${sender} handed off 20 jobs in 5 minutes, so it waits 10 minutes before it hands off more.`, cooldown: (sender) => `${sender} is waiting 10 minutes after handing off 20 jobs in 5 minutes.`,
+  table: (_sender, to) => `${to} is at a Round Table, where requests from the team room are not sent.`,
 };
 /** A task routine's run in a chat channel, until its first reply ends (its lessons and outcome are read from it). */
 interface TaskReply { botId: string; routineId: string; runId: string; at: string; reply?: string; denied?: boolean; untrusted?: boolean }
@@ -249,6 +280,8 @@ export class BotService {
   private taskReplies = new Map<string, TaskReply>();
   /** Bot-to-bot hand-offs, sent and refused (bots/handoffs.json; docs/bots.md, section 16). */
   readonly handoffs: HandoffLog;
+  /** Each team's Team room log (bots/rooms/<team id>.json; docs/bots.md, section 23). */
+  readonly rooms: BotRooms;
   /** Outgoing webhooks' signing secrets, encrypted by the system (send.ts). */
   readonly secrets: WebhookSecrets;
   /** Each routine's "Tell me" choice and the quiet hours (bots-extra.json), and what tells the person (docs/bots.md, section 14). */
@@ -264,11 +297,14 @@ export class BotService {
     this.notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => this.host.botAlert?.(note.botId, note.title, note.body) ?? false }, { quiet: 'drop', send: (note) => this.host.notify(note.title, note.body) },
       { quiet: 'silent', send: (note, silent) => note.botId && note.routine ? this.host.discord?.alert(note.botId, note.routine, note.long ?? note.body, Boolean(silent), Boolean(note.summary)) ?? false : false }], () => this.extra.quiet(), now);
     this.learning = new BotLearning(root, this.store, { write: (key, title, content, supersedes) => this.host.writeMemory(key, title, content, supersedes) }, now);
-    this.handoffs = new HandoffLog(root, now); this.secrets = new WebhookSecrets(root, host.cipher); this.moveAddresses();
+    this.handoffs = new HandoffLog(root, now); this.rooms = new BotRooms(root, now); this.secrets = new WebhookSecrets(root, host.cipher); this.moveAddresses();
     this.gate = new WebhookGate(() => this.now().getTime(), { load: () => load(root, SEEN_FILE, seenSchema, {}), save: (seen) => save(root, SEEN_FILE, seen) });
   }
-  /** A run is being delivered or a fresh run goes on in Trace: updates and backups wait (AGENTS.md rule 9). */
-  get running() { return [...this.active.values()].some((item) => item.where === 'fresh') || this.delivering > 0 || this.opening.size > 0; }
+  /**
+   * A run is being delivered, a fresh run goes on in Trace, or a Team room request is being worked on in a bot's chat
+   * (docs/bots.md, section 23): updates and backups wait (AGENTS.md rule 9). A routine's turn in a chat is the chat's, as before.
+   */
+  get running() { return [...this.active.values()].some((item) => item.where === 'fresh' || Boolean(item.room)) || this.delivering > 0 || this.opening.size > 0; }
   private delivering = 0; private starting = new Set<string>();
   /** The CLIs routines run outside a channel now: a fresh run here, or one the runner still runs. Agent updates wait for them (cli/agent-updates.ts). */
   freshEngines(): Set<string> {
@@ -294,9 +330,16 @@ export class BotService {
   private reconcile() {
     if (this.reconciled) return; this.reconciled = true; let data; try { data = this.store.data(); } catch { return; } const teams = this.teams.read();
     for (const bot of data.bots as Bot[]) {
-      const owed: { run: BotRun; routine: Routine; handoff?: HandoffContext }[] = [];
+      const owed: { run: BotRun; routine: Routine; handoff?: HandoffContext }[] = []; const rooms: { run: BotRun; room: RoomContext }[] = [];
       for (const run of this.store.runs(bot.id)) {
         if (run.result !== 'queued' && (run.result !== 'running' || run.where === 'runner')) continue;
+        // A Team room request (section 23): one that waited is taken up again, from its room; one under way is not sent twice
+        // (the bot may have done it), and the room says to ask again.
+        if (run.routineId === roomRoutineId(bot.id)) {
+          const going = run.result === 'running'; const room = !going && !data.pausedAll && !this.pausedBot(bot, teams) && bot.engine.engine !== 'gemini' ? this.roomOfRun(bot, run.id) : undefined;
+          this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: going ? 'failed' : 'skipped', endedAt: this.now().toISOString(), note: going ? 'Interrupted: Trace quit while it worked on this. Ask again if it still needs doing.' : `Interrupted: Trace quit before it ran.${room ? ' It runs once more.' : ''}` });
+          if (room) rooms.push({ run, room }); continue;
+        }
         const routine = this.routineOf(bot, run.routineId); const going = run.result === 'running';
         // A job another bot handed it runs again only while it still takes jobs from that bot (its hand-off in the log).
         const sent = routine?.id === handoffRoutineId(bot.id) ? this.handoffs.byRun(run.id) : undefined; const handoff = sent && this.handoffContext(bot, sent);
@@ -306,6 +349,7 @@ export class BotService {
         this.record(item, { result: going ? 'failed' : 'skipped', endedAt: this.now().toISOString(), note: `Interrupted: Trace quit ${going ? 'while it ran' : 'before it ran'}.${again ? ' It runs once more.' : ''}` });
       }
       for (const { run, routine, handoff } of owed) { const item = this.enqueue(bot, routine, new Date(run.at), `${run.trigger}, again after Trace quit`, run.details ?? null, false, undefined, handoff); if (item && handoff) { try { this.handoffs.moved(run.id, item.id); } catch { /* Not followed again after a second quit. */ } } }
+      for (const { run, room } of rooms) { const item = this.enqueue(bot, this.routineOf(bot, run.routineId)!, new Date(run.at), `${run.trigger}, again after Trace quit`, room.ask, false, undefined, undefined, room); if (item && room.from) { try { this.handoffs.moved(run.id, item.id); } catch { /* Not followed again after a second quit. */ } } }
     }
     // Started at once when the window is ready; otherwise at the first tick.
     if (this.queue.length) void this.pump().catch(() => {});
@@ -367,6 +411,8 @@ export class BotService {
       role: lead ? LEAD_ROLE : this.teams.role(bot.id, teams), ...(lead ? { lead: true as const } : {}), ...(this.teams.paused(bot, teams) ? { teamPaused: true as const } : {}),
       notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true, ...(bot.routines.some((routine) => this.runnerProblems.has(routine.id)) ? { runnerProblem: Object.fromEntries(bot.routines.filter((routine) => this.runnerProblems.has(routine.id)).map((routine) => [routine.id, this.runnerProblems.get(routine.id)!])) } : {}), ...(extra.bots[bot.id]?.profile ? { profile: extra.bots[bot.id]!.profile } : {}),
       ...(extra.bots[bot.id]?.handoff ? { handoff: { ...extra.bots[bot.id]!.handoff!, routineId: handoffRoutineId(bot.id) } } : {}),
+      // The id its Team room requests run under, so the window names those runs as what they are (section 23).
+      roomRoutine: roomRoutineId(bot.id),
       // Web addresses as the window sets them: never a secret, nor whether one is kept.
       ...(extra.webhooks.bots[bot.id] ? { webhook: shownHook(extra.webhooks.bots[bot.id]!) } : {}),
       // A webhook routine whose secret cannot be read here (its keychain is gone): its row says to make a new one.
@@ -377,7 +423,7 @@ export class BotService {
   /** The routine a bot is running now, by name (a job another bot handed it under that job's name), for the roster's "Working on …". */
   private doingOf(bot: Bot, runs: BotRun[]): Pick<BotView, 'doing'> {
     const active = this.active.get(bot.id); const run = active && runs.find((item) => item.id === active.runId); if (!run) return {};
-    const routine = bot.routines.find((item) => item.id === run.routineId)?.name ?? (run.routineId === handoffRoutineId(bot.id) ? HANDOFF_ROUTINE : '');
+    const routine = bot.routines.find((item) => item.id === run.routineId)?.name ?? (run.routineId === handoffRoutineId(bot.id) ? HANDOFF_ROUTINE : run.routineId === roomRoutineId(bot.id) ? ROOM_ROUTINE : '');
     return routine ? { doing: { routineId: run.routineId, routine } } : {};
   }
   /** A bot's Post to Discord as its card and settings show it: on with its channel, or off with why Trace turned it off. */
@@ -441,6 +487,8 @@ export class BotService {
    */
   routineOf(bot: Bot, routineId: string): Routine | null {
     const own = bot.routines.find((item) => item.id === routineId); if (own) return own;
+    // Its Team room requests (section 23): every bot has them; they always run in its chat (a Gemini CLI bot takes none).
+    if (routineId === roomRoutineId(bot.id)) return { id: routineId, name: ROOM_ROUTINE, instruction: '', trigger: { kind: 'webhook' }, target: 'chat', paused: false, checkedAt: bot.createdAt };
     if (routineId !== handoffRoutineId(bot.id)) return null; const settings = this.extra.handoff(bot.id); if (!settings) return null;
     return { id: routineId, name: HANDOFF_ROUTINE, instruction: settings.instruction, trigger: { kind: 'webhook' }, target: bot.engine.engine === 'custom' ? 'chat' : settings.target, paused: settings.paused, checkedAt: bot.createdAt };
   }
@@ -542,11 +590,17 @@ export class BotService {
    * when every guard allows it; else refused. Either way the sender's run note says so and bots/handoffs.json keeps it, and
    * a refusal is told to the person once per chain. Never throws: a hand-off must not fail the run that asked for it.
    */
-  private handOff(botId: string, routineId: string, runId: string, reply: string | null, at: Chain, untrusted: boolean) {
+  private handOff(botId: string, routineId: string, runId: string, reply: string | null, at: Chain, untrusted: boolean, room?: RoomContext) {
+    // The lead's Team room turn hands on within its team, its own way (section 23); any other run's line is section 16's.
+    if (room?.routing) { this.roomHandOff(botId, runId, reply, at, room); return; }
     try {
       const data = this.store.data(); const bots = data.bots as Bot[]; const sender = bots.find((item) => item.id === botId); if (!sender || !reply) return;
       const asked = parseHandoff(reply, bots.map((item) => item.name)); if (!asked) return;
-      const named = bots.filter((item) => item.name.trim().toLowerCase() === asked.to.trim().toLowerCase()); const to = named.length === 1 ? named[0] : null;
+      // The name is read within the sender's own team first (names repeat across teams: section 21); only when its team has
+      // no bot of that name is it read among every bot, so hand-offs across teams between bots of one name each still go.
+      const same = (item: Bot) => item.name.trim().toLowerCase() === asked.to.trim().toLowerCase(); const folder = sender.folder;
+      const mates = folder.kind === 'project' ? bots.filter((item) => item.folder.kind === 'project' && sameFolder(item.folder.directory, folder.directory) && same(item)) : [];
+      const named = mates.length ? mates : bots.filter(same); const to = named.length === 1 ? named[0] : null;
       const settings = to ? this.extra.handoff(to.id) : null; const step = at.step + 1; const job = asked.job; const hash = jobHash(job);
       const code: HandoffRefusal | null = data.pausedAll ? 'paused-all' : !job ? 'empty' : job.length > MAX_JOB_CHARS ? 'too-long' : named.length > 1 ? 'ambiguous' : !to ? 'unknown' : to.id === sender.id ? 'self'
         : !settings?.acceptsFrom.includes(sender.id) || to.engine.engine === 'gemini' ? 'not-accepted' : settings.paused || this.pausedBot(to) ? 'paused' : untrusted && !settings.acceptsOutside ? 'outside' : this.handoffs.guard(at.chain, step, sender.id, to.id, hash);
@@ -574,9 +628,15 @@ export class BotService {
   }
   promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return botPrompt(bot, { key, titles }); }
 
-  async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotLearningView> {
+  async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotLearningView | BotRoomView> {
+    // Said as a sentence the room can show, not as the schema's "text: Too big".
+    const sent = input as { action?: unknown; text?: unknown } | null;
+    if (sent?.action === 'bot-room-send' && typeof sent.text === 'string' && sent.text.trim().length > MAX_ROOM_TEXT) throw new HubError('ROOM_TOO_LONG', `This message is ${(sent.text.trim().length - MAX_ROOM_TEXT).toLocaleString('en')} characters over the ${MAX_ROOM_TEXT.toLocaleString('en')} a team room message can hold (a bot’s name before it counts too). Shorten it and send it again.`);
     const request = botRequestSchema.parse(input);
     if (request.action === 'bot-list') return this.data();
+    if (request.action === 'bot-room') return this.roomView(this.teamAt(request.directory));
+    if (request.action === 'bot-room-send') return this.roomSend(request.directory, request.text);
+    if (request.action === 'bot-room-stop') return this.roomStop(request.directory, request.botId, request.work);
     if (learningRequest(request)) return this.learn(request);
     if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
     if (request.action === 'bot-save') {
@@ -603,7 +663,7 @@ export class BotService {
     }
     if (request.action === 'bot-delete') {
       // The settings sheet's Delete: for good at once, as a removal is once its Undo has passed (its work stopped, its lessons retired).
-      const bot = this.store.bot(request.id); this.stopWork([bot], 'its bot was deleted.');
+      const bot = this.store.bot(request.id); this.stopWork([bot], 'its bot was deleted.'); this.roomNote(bot, `${bot.name} left the team.`);
       this.store.takeBots([bot.id]); this.forget(bot); this.staleAll(); this.reseal(); return this.data();
     }
     if (request.action === 'bot-records-reset') {
@@ -639,7 +699,7 @@ export class BotService {
         if (request.lead) { next = bots.find((item) => item.id === request.lead && item.id !== bot.id && item.folder.kind === 'project' && sameFolder(item.folder.directory, led.directory)) ?? null; if (!next) throw new HubError('TEAM_LEAD', 'That bot is not in this team, so it cannot lead it. Choose another.'); }
         removal.team = led; removal.directory = led.directory; if (next) { removal.members = { [next.id]: this.teams.member(next.id) ?? null }; removal.titles = { [next.id]: next.title }; }
       }
-      this.keep(removal); this.stopWork([bot], 'its bot was removed.'); this.store.takeBots([bot.id]);
+      this.keep(removal); this.stopWork([bot], 'its bot was removed.'); this.roomNote(bot, `${bot.name} left the team.`); this.store.takeBots([bot.id]);
       if (led) { try { this.setLead(this.teamAt(led.directory), next?.id ?? null); } catch { /* The record's lead is gone, which reads as none. */ } }
       this.staleAll(); this.reseal(undefined, false); return this.removed(removal, 1);
     }
@@ -678,6 +738,7 @@ export class BotService {
           if (leads === handed) this.setLead(team, removal.bots[0].bot.id); else this.demote(this.store.bot(removal.bots[0].bot.id));
         }
       } catch { /* The bots are back; their team shows without what could not be written. */ }
+      if (removal.kind === 'bot' && removal.bots[0]) this.roomNote(removal.bots[0].bot, `${removal.bots[0].bot.name} is back in the team.`);
       this.trash.take(removal.id);
       this.staleAll(); this.reseal(); return this.data();
     }
@@ -774,7 +835,7 @@ export class BotService {
         // No longer its run before it is stopped: what its process or its chat says as it ends is not read as a result (no lesson, hand-off or alert from half an answer).
         if (active.timer) clearTimeout(active.timer); this.active.delete(bot.id);
         const run = this.store.runs(bot.id).find((item) => item.id === active.runId);
-        if (run) this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: 'failed', endedAt: ended, note: by === 'you' ? 'Stopped by you.' : `Stopped: ${why}` });
+        if (run) this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, ...(active.room ? { room: active.room } : {}) }, { result: 'failed', endedAt: ended, note: by === 'you' ? 'Stopped by you.' : `Stopped: ${why}` });
         try { active.stop?.(); } catch { /* It ends at its minutes. */ }
       }
       try { this.host.interruptChat?.(bot.chatSessionId, by); } catch { /* Not running. */ }
@@ -791,7 +852,7 @@ export class BotService {
   /**
    * Who leads a team (null: nobody): the record points at one of its bots, whose title says Team lead. The bot that led
    * before has its own title back (the one it had, kept in its entry, else its role's name), unless the person wrote
-   * another since. The lead has no behaviour of its own yet.
+   * another since. The lead takes its team's Team room messages that name no bot (section 23).
    */
   private setLead(team: { directory: string; bots: Bot[] }, botId: string | null) {
     const title = botRole(LEAD_ROLE).name; const next = botId ? team.bots.find((bot) => bot.id === botId) : null;
@@ -908,10 +969,226 @@ export class BotService {
         }
         // A removed team's record that could not be taken out then goes now, while it is still that record and the team has no bots.
         if (removal.kind === 'team' && removal.team && this.teams.record(removal.team.directory)?.id === removal.team.id && !here.some((item) => item.folder.kind === 'project' && sameFolder(item.folder.directory, removal.team!.directory))) { try { this.teams.remove(removal.team.directory); } catch { /* Left as a team with no bots. */ } }
+        // A removed team's room goes with it, once its record has (section 23).
+        if (removal.kind === 'team' && removal.team && !this.teams.unreadable() && !this.teams.records().some((team) => team.id === removal.team!.id)) this.rooms.remove(removal.team.id);
         this.trash.take(removal.id); purged = true;
       } catch { /* Tried again when Trace next starts. */ }
     }
     if (purged) { this.staleAll(); this.reseal(); }
+  }
+
+  // ---- The Team room (docs/bots.md, section 23) ----
+  /** A team's room as the window reads it: its messages, and the room work going now (from the queue and the runs, not the file). */
+  private roomView(team: { directory: string; bots: Bot[]; record: BotTeamRecord | undefined }): BotRoomView {
+    const record = team.record; const lead = record?.lead && team.bots.some((bot) => bot.id === record.lead) ? record.lead : null;
+    // The teams' records cannot be read: which room is this team's is not known, and the answer says so (never an empty room
+    // with no word why). Its bots' room work is still listed, by bot, so Stop can be offered.
+    const teamsUnread = this.teams.unreadable(); const ids = new Set(team.bots.map((bot) => bot.id));
+    const read = record ? this.rooms.read(record.id) : { messages: [] as RoomMessage[] }; const mine = (room: RoomContext | undefined, botId: string) => Boolean(room && (record ? room.teamId === record.id : teamsUnread && ids.has(botId)));
+    const working = [...[...this.active].flatMap(([botId, active]) => mine(active.room, botId) ? [{ botId, runId: active.runId, work: active.room!.work, state: 'working' as const }] : []),
+      ...this.queue.flatMap((item) => mine(item.room, item.botId) ? [{ botId: item.botId, runId: item.id, work: item.room!.work, state: 'waiting' as const }] : [])];
+    return { team: { id: record?.id ?? null, directory: team.directory, lead }, messages: read.messages, working, ...('unreadable' in read && read.unreadable ? { unreadable: true as const } : {}), ...(teamsUnread ? { teamsUnread: true as const } : {}) };
+  }
+  /** Whether a bot can take a room request: in its chat, which a Gemini CLI bot does not have in Trace. */
+  private roomTakes(bot: Pick<Bot, 'engine'>) { return bot.engine.engine !== 'gemini'; }
+  /**
+   * The person's message to a team. @names at its start send it to those bots; a team of one bot gives it to that bot;
+   * otherwise its lead decides (never "the first bot": with no lead, or a lead that is paused, it is refused with what to do).
+   * Refused before anything is written while every bot or the team is paused, a name is not the team's, or the message is
+   * only names. A named bot that is paused, or cannot take requests here, is told nothing, and the room says so.
+   */
+  private roomSend(directory: string, text: string): BotRoomView {
+    if (this.store.data().pausedAll) throw new HubError('BOTS_PAUSED', 'Every bot is paused, so nobody would see this. Turn bots back on first.');
+    const team = this.teamAt(directory);
+    if (this.teams.unreadable()) throw new HubError('ROOM_RECORDS', 'The teams’ records cannot be read, so the team room cannot be used until they are started again on the Bots page.');
+    if (team.record?.paused) throw new HubError('TEAM_PAUSED', `The ${folderName(team.directory)} team is paused, so nobody would see this. Resume the team first.`);
+    if (!team.bots.length) throw new HubError('ROOM_NO_BOTS', 'This team has no bots yet. Add a bot first.');
+    const named = roomMentions(text, team.bots);
+    if (named && 'unknown' in named) throw new HubError('ROOM_UNKNOWN_NAME', `No bot in this team is called ${named.unknown}. Check the name after @.`);
+    if (named && 'ambiguous' in named) throw new HubError('ROOM_AMBIGUOUS_NAME', `More than one bot in this team answers to @${named.ambiguous}. Write the bot’s whole name.`);
+    const ask = named ? named.rest : text.trim(); if (!ask) throw new HubError('ROOM_EMPTY', 'Write what you want after the name.');
+    let targets: Bot[] = named ? named.bots : team.bots; const routing = !named && team.bots.length > 1;
+    if (routing) {
+      const lead = team.bots.find((bot) => bot.id === team.record?.lead);
+      if (!lead) throw new HubError('ROOM_NO_LEAD', 'This team has no lead. Name the bot you want, or choose a team lead.');
+      if (this.pausedBot(lead)) throw new HubError('ROOM_NO_LEAD', `${lead.name}, the team lead, is paused. Name the bot you want, or resume ${lead.name}.`);
+      if (!this.roomTakes(lead)) throw new HubError('ROOM_NO_LEAD', `${lead.name}, the team lead, is a Gemini CLI bot, which cannot take requests here. Name the bot you want, or choose another lead.`);
+      if (this.atTable(lead)) throw new HubError('ROOM_NO_LEAD', `${lead.name}, the team lead, is at a Round Table. Name the bot you want, or ask again when ${lead.name}’s table is closed.`);
+      targets = [lead];
+    }
+    const record = this.teams.ensure(team.directory);
+    const [request] = this.rooms.post(record.id, { kind: 'person', text, ask, to: named ? targets.map((bot) => bot.id) : [] });
+    for (const bot of targets) this.roomAsk(record.id, bot, request, ask, routing ? { routing: true } : {});
+    this.host.changed(); void this.pump().catch(() => {});
+    return this.roomView(this.teamAt(team.directory));
+  }
+  /** One bot's part of a request: queued as its room run (its work message comes with its record), or a note why it is not. */
+  private roomAsk(teamId: string, bot: Bot, request: string, ask: string, extra: Pick<RoomContext, 'routing' | 'from' | 'chain'>): Queued | undefined {
+    if (this.pausedBot(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: `${bot.name} is paused and did not see this.` }); return undefined; }
+    if (!this.roomTakes(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: `${bot.name} is a Gemini CLI bot, which has no chat in Trace, so it cannot take requests here.` }); return undefined; }
+    if (this.atTable(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: tableNote(bot.name) }); return undefined; }
+    const busy = this.busyWith(bot); if (busy !== undefined) this.roomPost(teamId, { kind: 'note', botId: bot.id, text: busyNote(bot.name, busy) });
+    const fired = extra.routing ? 'team room, to decide who does it' : extra.from ? `team room, handed on by ${extra.from.name}` : 'team room';
+    return this.enqueue(bot, this.routineOf(bot, roomRoutineId(bot.id))!, this.now(), fired, ask, false, undefined, undefined, { teamId, work: randomUUID(), request, ask, ...extra });
+  }
+  /** What a bot is busy with, quoted (its run's routine, or a room request's first words); null: other work waits first; undefined: it is free. */
+  private busyWith(bot: Bot): string | null | undefined {
+    const active = this.active.get(bot.id); const quote = (text: string) => `“${text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text}”`;
+    if (active) { if (active.room) return quote(active.room.ask.replace(/\s+/g, ' ')); const run = this.store.runs(bot.id).find((item) => item.id === active.runId); const routine = run && this.routineOf(bot, run.routineId); return routine ? quote(routine.name) : null; }
+    return this.starting.has(bot.id) || this.queue.some((item) => item.botId === bot.id) || this.runnerGoing(bot.id) ? null : undefined;
+  }
+  /** Whether a bot's chat leads or sits at a Round Table now (false when the host cannot say, or the chat does not run). */
+  private atTable(bot: Pick<Bot, 'chatSessionId'>): boolean { try { return this.host.atTable?.(bot.chatSessionId) === true; } catch { return false; } }
+  /** The bots of the team a room is of, by the team's record (not by where a bot's folder puts it now: a bot moved while it worked is still on that room's request). */
+  private roomTeam(teamId: string, bots: Bot[] = this.store.bots(), teams = this.teams.read()): Bot[] {
+    const record = teams.teams.find((team) => team.id === teamId); return record ? bots.filter((bot) => bot.folder.kind === 'project' && sameFolder(bot.folder.directory, record.directory)) : [];
+  }
+  /** The lead's teammates that can take a request now: in the room's team, not paused, with a chat that is at no Round Table. */
+  private roomMates(lead: Bot, teamId: string): Bot[] {
+    const teams = this.teams.read();
+    return this.roomTeam(teamId, undefined, teams).filter((bot) => bot.id !== lead.id && !this.pausedBot(bot, teams) && this.roomTakes(bot) && !this.atTable(bot));
+  }
+  /**
+   * The level a room turn runs at (docs/bots.md, section 23.5). A request the person sent this bot themselves (an @name,
+   * a team of one, the lead's own turn): its own `permissions`, as if typed in its chat. One a lead HANDED ON: the lowest
+   * of its `permissions`, its `routineLevel` and the lead's `permissions`. The person's words are trusted, but the
+   * hand-off was chosen and annotated by a bot that may have read outside text (a PR comment, a web page) on its turn,
+   * which is exactly why section 16 runs a bot-sent job at routineLevel; and a lead never lends a level it does not have.
+   * A lead that is gone counts as Ask.
+   */
+  private roomLevel(bot: Bot, room: RoomContext): BotLevel {
+    if (!room.from) return bot.permissions;
+    let lead: BotLevel = 'ask'; try { lead = this.store.bot(room.from.botId).permissions; } catch { /* Gone: the lowest. */ }
+    return [bot.permissions, bot.routineLevel, lead].reduce((low, level) => LEVEL_ORDER[level] < LEVEL_ORDER[low] ? level : low);
+  }
+  /** A room run's message: the lead's (its teammates, the room so far, the firmer hand-off line), a request handed on, or one sent straight to the bot. */
+  private roomMessage(bot: Bot, room: RoomContext, head: string, preamble: string | undefined, chain: Chain): string {
+    const lesson = this.learning.closing(bot.id);
+    if (!room.routing) return room.from ? roomHandedMessage(head, room.ask, room.from.name, room.from.note, preamble, lesson) : roomDirectMessage(head, room.ask, preamble, lesson);
+    const mates = chain.step < MAX_CHAIN_STEPS ? this.roomMates(bot, room.teamId) : []; const teams = this.teams.read();
+    const listed: RoomMate[] = mates.map((mate) => ({ name: mate.name, title: mate.title, role: this.teams.role(mate.id, teams), instructions: mate.instructions }));
+    const closing = [lesson, mates.length ? leadHandoffInstruction(mates.map((mate) => mate.name)) : undefined].filter(Boolean).join('\n\n') || undefined;
+    return roomLeadMessage(head, room.ask, listed, this.roomContext(room), preamble, closing);
+  }
+  /** The room lines before the request, the last few: context for the lead. */
+  private roomContext(room: RoomContext): RoomMessage[] {
+    const messages = this.rooms.read(room.teamId).messages; const at = messages.findIndex((message) => message.id === room.request);
+    return (at >= 0 ? messages.slice(0, at) : messages.filter((message) => message.kind !== 'work' || message.request !== room.request)).slice(-ROOM_CONTEXT_LINES);
+  }
+  /**
+   * A room run's record, mirrored in its work message (made with its first record): waiting, working, then its result (the
+   * reply without its closing lines) or why it failed or stopped. Never throws: the run record keeps it. Its room's file
+   * in use just now (ROOM_FILE, or a write that failed): nothing is written, and it is mirrored again shortly, a few
+   * times, from the run's record as it is then, so a work message is not left "working" by one brief failure.
+   */
+  private roomRecord(item: Queued, run: BotRun, tries = 0) {
+    try {
+      const teamId = item.room?.teamId ?? (() => { try { return this.teams.recordOf(this.store.bot(item.botId))?.id; } catch { return undefined; } })(); if (!teamId) return;
+      const state = roomState(run); const ended = state !== 'waiting' && state !== 'working';
+      // While it waits for more than its turn (the person writes in its chat, or every bot chat is busy: section 22.2), its work message says which.
+      const text = state === 'done' ? clip(replyBody(run.summary) || run.note) : ended ? clip(run.note) : state === 'waiting' && run.note.startsWith('Waiting:') ? clip(run.note) : undefined;
+      const edit = (message: RoomMessage): RoomMessage => { if (message.kind !== 'work') return message; const { text: _text, endedAt: _ended, ...rest } = message; return { ...rest, runId: run.id, marker: roomHead(run.id), state, ...(text ? { text } : {}), ...(ended ? { endedAt: run.endedAt ?? this.now().toISOString() } : {}) }; };
+      // Changed where it is, or added when the room does not have it yet: decided from one read of the file (BotRooms.put), so
+      // a read that fails never adds a second work message of the same id.
+      const room = item.room;
+      this.rooms.put(teamId, (message) => message.kind === 'work' && (room ? message.id === room.work : message.runId === run.id), edit, () => {
+        if (!room) return undefined; const bot = this.store.bot(item.botId);
+        return { id: room.work, kind: 'work', botId: bot.id, name: bot.name, request: room.request, runId: run.id, sessionId: bot.chatSessionId, marker: roomHead(run.id), state, ...(text ? { text } : {}), ...(ended ? { endedAt: run.endedAt ?? this.now().toISOString() } : {}), ...(room.routing ? { routing: true as const } : {}), ...(room.from ? { from: room.from } : {}), ...(room.chain ? { chain: room.chain } : {}) };
+      });
+    } catch {
+      // The run record keeps how it went; the room follows when its file can be read and written again.
+      if (tries >= ROOM_RETRIES) return;
+      const timer = setTimeout(() => { let now: BotRun | undefined; try { now = this.store.runs(item.botId).find((entry) => entry.id === run.id); } catch { /* Not read: left. */ } if (now) { this.roomRecord(item, now, tries + 1); this.host.changed(); } }, ROOM_RETRY_MS * (tries + 1)); timer.unref?.();
+    }
+  }
+  /** A room run left waiting when Trace quit, as it is taken up again: its context, read back from its room. */
+  private roomOfRun(bot: Bot, runId: string): RoomContext | undefined {
+    try {
+      const teamId = this.teams.recordOf(bot)?.id; if (!teamId) return undefined; const messages = this.rooms.read(teamId).messages;
+      const work = messages.find((message): message is RoomWork => message.kind === 'work' && message.runId === runId); if (!work) return undefined;
+      const request = messages.find((message): message is RoomPerson => message.kind === 'person' && message.id === work.request); if (!request) return undefined;
+      // A request a lead handed on keeps its place in its chain: from its work message, else from the hand-off log. With
+      // neither it is not taken up again: its own hand-offs would begin a new count, past the 4 steps of a chain.
+      const sent = work.from ? this.handoffs.byRun(runId) : undefined; const chain = work.chain ?? (sent ? { chain: sent.chain, step: sent.step } : undefined);
+      if (work.from && !chain) return undefined;
+      return { teamId, work: work.id, request: request.id, ask: request.ask, ...(work.routing ? { routing: true as const } : {}), ...(work.from ? { from: work.from } : {}), ...(chain ? { chain } : {}) };
+    } catch { return undefined; }
+  }
+  /** A line in a room; never throws (the run records and notes keep what happened). */
+  private roomPost(teamId: string, message: NewRoomMessage) { try { this.rooms.post(teamId, message); } catch { /* Not kept. */ } }
+  /** A line in the room of the bot's team, when that room has a log ("Vera left the team."). */
+  private roomNote(bot: Pick<Bot, 'id' | 'folder'>, text: string) { try { const teamId = this.teams.recordOf(bot)?.id; if (teamId && this.rooms.exists(teamId)) this.rooms.post(teamId, { kind: 'note', botId: bot.id, text }); } catch { /* Not kept. */ } }
+  /**
+   * The lead's `Handoff:` line from its Team room turn: section 16's line, guards and log, with three changes. The name is
+   * read within the room's team only (names repeat across teams), the team of the room's record, not of the folder the
+   * lead is in now (a lead moved to another team while it answered hands on to nobody there); team membership is the
+   * opt-in, so the receiver's "Jobs from other bots" is not asked; and the receiver works on it as the person's request
+   * (its message has the person's words, and the lead's note fenced as a bot's), at `roomLevel`'s level: never above its
+   * own routine level, nor the lead's level. The 4 steps, the loop and the rate limit hold as for any hand-off, and a
+   * refusal is said in the room, so the request is never dropped silently. Never throws.
+   */
+  private roomHandOff(botId: string, runId: string, reply: string | null, at: Chain, room: RoomContext) {
+    try {
+      const data = this.store.data(); const bots = data.bots as Bot[]; const sender = bots.find((item) => item.id === botId); if (!sender || !reply) return;
+      const team = this.roomTeam(room.teamId, bots);
+      const asked = parseHandoff(reply, team.map((item) => item.name)); if (!asked) return;
+      const named = team.filter((item) => nameKey(item.name) === nameKey(asked.to)); const to = named.length === 1 ? named[0] : null;
+      const step = at.step + 1; const job = asked.job; const hash = jobHash(job);
+      const code: HandoffRefusal | null = data.pausedAll ? 'paused-all' : !job ? 'empty' : job.length > MAX_JOB_CHARS ? 'too-long' : named.length > 1 ? 'ambiguous' : !to ? 'unknown' : to.id === sender.id ? 'self'
+        : !this.roomTakes(to) ? 'not-accepted' : this.pausedBot(to) ? 'paused' : this.atTable(to) ? 'table' : this.handoffs.guard(at.chain, step, sender.id, to.id, hash);
+      // Trace's own sentences name a bot only as it is saved; a name the agent wrote that matches none is not repeated.
+      const name = to?.name ?? named[0]?.name ?? 'a bot name it gave';
+      const entry = { chain: at.chain, step: Math.min(step, MAX_CHAIN_STEPS + 1), from: sender.id, to: to?.id ?? null, toName: (to?.name ?? asked.to).slice(0, 200) || 'a bot', job: hash, at: this.now().toISOString(), untrusted: false };
+      const refuse = (why: string, logged: boolean, refusal: HandoffRefusal) => {
+        if (!logged) { try { this.handoffs.add({ ...entry, runIds: [runId], result: 'refused', refusedWhy: why.slice(0, 300), code: refusal }); } catch { /* The run note still says it. */ } }
+        this.appendNote(botId, runId, `Hand-off to ${name} refused: ${why}`);
+        this.roomPost(room.teamId, { kind: 'note', ...(to ? { botId: to.id } : {}), text: clip(`${sender.name} could not hand this to ${name}: ${why} Nobody is working on it now: name the bot you want, or ask again.`, 2000) });
+        this.host.changed();
+      };
+      if (code) { refuse((ROOM_REFUSED[code] ?? REFUSED[code])(sender.name, name), false, code); return; }
+      // Logged before it is queued, as any hand-off: one the log cannot keep is refused, so the guards never miss one.
+      try { this.handoffs.add({ ...entry, runIds: [runId], result: 'sent' }); } catch { refuse(REFUSED.log(sender.name, name), true, 'log'); return; }
+      this.appendNote(botId, runId, `Handed to ${to!.name}: ${job.length > 200 ? `${job.slice(0, 199)}…` : job}`);
+      this.roomPost(room.teamId, { kind: 'handoff', from: sender.id, fromName: sender.name, to: to!.id, toName: to!.name, note: job });
+      const item = this.roomAsk(room.teamId, to!, room.request, room.ask, { from: { botId: sender.id, name: sender.name, note: job }, chain: { chain: at.chain, step } });
+      if (item) { try { this.handoffs.queued(runId, item.id); } catch { /* Kept in memory; a quit then does not catch this one up. */ } }
+      this.host.changed(); void this.pump().catch(() => {});
+    } catch { /* Not handed on: the lead's run itself is recorded. */ }
+  }
+  /**
+   * Stop (the room's, for one bot): its routines are left alone. With `work` (a card's Stop), only that work message's
+   * request: the turn under way when it is that one, or that one request taken off the bot's list; whatever else of the
+   * room waits for the bot stays. Without it, all of the bot's room work: the turn under way and every room request
+   * waiting. Each ends "Stopped by you.". `stopped` in the answer says what was (nothing, when it had ended already).
+   */
+  private roomStop(directory: string, botId: string, work?: string): BotRoomView {
+    const team = this.teamAt(directory); const bot = team.bots.find((item) => item.id === botId); if (!bot) throw new HubError('BOT_MISSING', 'This bot is not in this team any more.');
+    const active = this.active.get(bot.id); const note = 'Stopped by you.'; const running = Boolean(active?.room && (!work || active.room.work === work));
+    const waiting = this.queue.filter((item) => item.botId === bot.id && Boolean(item.room) && (!work || item.room!.work === work)).length;
+    if (active?.room && running) {
+      // No longer its run before its chat is stopped: what the chat says as it ends is not read as a result (no lesson, no hand-off).
+      if (active.timer) clearTimeout(active.timer); this.active.delete(bot.id);
+      const run = this.store.runs(bot.id).find((item) => item.id === active.runId);
+      if (run) this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, room: active.room }, { result: 'failed', endedAt: this.now().toISOString(), note });
+      this.stopRoomTurn(bot, active.runId);
+    }
+    this.dropQueued((item) => item.botId === bot.id && Boolean(item.room) && (!work || item.room!.work === work), note);
+    setTimeout(() => void this.pump().catch(() => {}), 0);
+    return { ...this.roomView(this.teamAt(directory)), stopped: { running, waiting } };
+  }
+
+  /** Room turns stopped before their message reached the chat, by the turn's marker: the chat, and when the Stop is given up. */
+  private stops = new Map<string, { sessionId: string; until: number }>();
+  /**
+   * Stops a room turn in the bot's chat, as the person's Stop (the chat's thread says "Stopped by you."). For a chat that is
+   * still a channel in the workspace, the window reports a message as sent to a chat it had to start first before the
+   * message is in (it goes when the agent is ready), so there may be no turn to stop yet; the Stop is then held until the
+   * chat says that message went in (`chatEvent` 'user', by the turn's marker) and the turn is stopped then. A chat the host
+   * runs itself (BotChats, section 22) opens its turn as the message is sent, so there the Stop takes at once. Never throws.
+   */
+  private stopRoomTurn(bot: Pick<Bot, 'chatSessionId'>, runId: string) {
+    let stopped: boolean | void = undefined; try { stopped = this.host.interruptChat?.(bot.chatSessionId, 'you'); } catch { /* Not running. */ }
+    if (stopped === false) this.stops.set(roomHead(runId), { sessionId: bot.chatSessionId, until: this.now().getTime() + STOP_HOLD_MS });
   }
 
   // ---- Firing ----
@@ -947,10 +1224,15 @@ export class BotService {
     this.enqueue(bot, routine, this.now(), fired, details, false); void this.pump().catch(() => {}); return true;
   }
   /** `handoff`: a job another bot handed it (`details` its text); untrusted as the sender's run was, not as its details make it. */
-  private enqueue(bot: Bot, routine: Routine, at: Date, fired: string, details: string | null, manual: boolean, extra?: string, handoff?: HandoffContext): Queued | undefined {
+  /**
+   * `room`: a Team room request (section 23), `details` the person's words. One the person sent the bot themselves is
+   * never outside input. One a lead handed on (`room.from`) is: a bot's note shaped it, and that bot may have read outside
+   * text, so its lessons wait for the person and its own hand-off needs the receiver's acceptsOutside (section 16).
+   */
+  private enqueue(bot: Bot, routine: Routine, at: Date, fired: string, details: string | null, manual: boolean, extra?: string, handoff?: HandoffContext, room?: RoomContext): Queued | undefined {
     // Owed once: a routine already waiting is not queued twice (a schedule that passed again meanwhile counts once).
     if (!manual && this.queue.some((item) => item.routineId === routine.id && !item.details && !details)) return undefined;
-    const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual, untrusted: handoff ? handoff.untrusted : untrustedRun(routine, details), ...(extra ? { extra } : {}), ...(handoff ? { handoff } : {}) }; this.queue.push(item);
+    const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual, untrusted: room ? Boolean(room.from) : handoff ? handoff.untrusted : untrustedRun(routine, details), ...(extra ? { extra } : {}), ...(handoff ? { handoff } : {}), ...(room ? { room } : {}) }; this.queue.push(item);
     this.record(item, { result: 'queued', note: 'Waiting for its turn.', ...(details ? { details: details.slice(0, 8000) } : {}) }); this.host.changed(); return item;
   }
   private dropQueued(match: (item: Queued) => boolean, note: string) {
@@ -963,6 +1245,7 @@ export class BotService {
     // An event's details are kept only while the run waits (for a catch-up after a quit), not in its history.
     if (next.result !== 'queued') delete next.details;
     try { this.store.putRun(next); } catch { /* Storage unwritable: nothing more can be kept. */ }
+    if (item.routineId === roomRoutineId(item.botId)) this.roomRecord(item, next);
   }
 
   /**
@@ -1020,29 +1303,39 @@ export class BotService {
     if (this.pausedBot(bot)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: 'Skipped: the bot was paused.' }, false); return; }
     // Its jobs from other bots turned off meanwhile: recorded, not left waiting.
     const routine = this.routineOf(bot, item.routineId); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); if (item.handoff) this.finish(item, { result: 'skipped', note: 'Skipped: it no longer takes jobs from other bots.' }); return; }
-    // The bot's runs for this computer's day (docs/bots.md, section 2).
-    const today = this.store.runs(bot.id).filter((run) => run.id !== item.id && run.startedAt && sameDay(run.startedAt, this.now())).length;
-    if (today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
+    // The bot's runs for this computer's day (docs/bots.md, section 2). Team room requests are the person's, as their own chat
+    // messages and Discord turns are: they neither count nor wait for it (the owner's decision); minutesPerRun holds them all.
+    const today = this.store.runs(bot.id).filter((run) => run.id !== item.id && run.startedAt && sameDay(run.startedAt, this.now()) && run.routineId !== roomRoutineId(bot.id)).length;
+    if (!item.room && today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
     const where = this.whereOf(bot, routine);
+    // A room request never becomes a task: a bot switched to Gemini CLI since it was queued has no chat to take it in.
+    if (where !== 'chat' && item.room) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} is a Gemini CLI bot now, which has no chat in Trace, so it cannot take requests from the team room.` }); return; }
     // A job from another bot never becomes a task (its details hold neither the job nor its fence): a bot switched to Gemini CLI since it was queued refuses it, saying so.
     if (where === 'task' && item.handoff) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} is a Gemini CLI bot now, which runs only tasks, so it takes no jobs from other bots. The job from ${item.handoff.fromName} was not run.` }); return; }
     if (where === 'task') { this.queue.splice(this.queue.indexOf(item), 1); await this.taskRun(bot, routine, item); return; }
+    // A room request is not sent to a chat that leads or sits at a Round Table (it would go on to every seat): it ends here, and the room says why.
+    if (item.room && this.atTable(bot)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'failed', note: `Not sent: ${tableNote(bot.name)}` }); return; }
     const preamble = bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined; const chain = chainOfItem(item);
     // A job another bot handed it: its own head, the receiver's instruction for jobs, then the job (docs/bots.md, section 16).
-    const head = item.handoff ? handoffHead(item.handoff.fromName, item.handoff.chain, item.handoff.step) : routineHead(routine.name, item.fired);
-    const message = item.handoff ? handoffMessage(head, routine.instruction, item.details ?? '', item.handoff.fromName, Boolean(item.untrusted), preamble, this.closing(bot, routine, chain.step))
+    // A Team room request (section 23): its own head, with no user text in it.
+    const head = item.room ? roomHead(item.id) : item.handoff ? handoffHead(item.handoff.fromName, item.handoff.chain, item.handoff.step) : routineHead(routine.name, item.fired);
+    const message = item.room ? this.roomMessage(bot, item.room, head, preamble, chain)
+      : item.handoff ? handoffMessage(head, routine.instruction, item.details ?? '', item.handoff.fromName, Boolean(item.untrusted), preamble, this.closing(bot, routine, chain.step))
       : routineMessage(asked(routine, item.extra), item.fired, item.details, preamble, this.closing(bot, routine));
     const untrusted = Boolean(item.untrusted);
     if (where === 'chat') {
       this.delivering++;
       let answer: 'sent' | 'held' | 'full';
       // The chat opens at its own level; the routine's turn runs at the routine level at most (an event must not drive a turn at Full access).
+      // A room request the person sent this bot is theirs, as if typed in the chat: at the bot's own level, and never above it (the cap holds it there whatever the chat was set to).
+      // One a lead handed on runs lower (roomLevel): a bot chose it and wrote its note.
       // Refused or timed out after its bot was paused or removed (the chat itself refuses a paused bot's message): the pause already recorded it, and it is no failure to tell.
-      try { answer = await this.host.deliver(this.chatRequest(bot, message), { level: bot.routineLevel, marker: head }); }
+      try { answer = await this.host.deliver(this.chatRequest(bot, message), { level: item.room ? this.roomLevel(bot, item.room) : bot.routineLevel, marker: head }); }
       catch (error) { if (!this.queue.includes(item)) return; throw error; }
       finally { this.delivering--; }
       // Dropped while its message was on its way (its bot was paused or removed meanwhile): it is no run of this bot's, and nothing else in the queue is touched.
-      if (!this.queue.includes(item)) return;
+      // A room request stopped by the person meanwhile went in all the same: its turn is stopped too.
+      if (!this.queue.includes(item)) { if (item.room && answer === 'sent') this.stopRoomTurn(bot, item.id); return; }
       if (answer === 'held' || answer === 'full') {
         item.heldSince ??= this.now().getTime();
         if (this.now().getTime() - item.heldSince > HOLD_LIMIT_MS) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'held', note: answer === 'full' ? `Not sent: for 30 minutes all ${BOT_CHAT_LIMIT} bots’ chats were busy.` : 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }); }
@@ -1051,7 +1344,7 @@ export class BotService {
       }
       this.queue.splice(this.queue.indexOf(item), 1);
       const timer = setTimeout(() => { if (this.active.get(bot.id)?.runId === item.id) this.finish(item, { result: 'failed', note: `No reply within ${bot.budgets.minutesPerRun} minutes. The chat was left as it is.` }); }, bot.budgets.minutesPerRun * 60_000); timer.unref?.();
-      this.active.set(bot.id, { runId: item.id, where, sessionId: bot.chatSessionId, timer, untrusted, chain });
+      this.active.set(bot.id, { runId: item.id, where, sessionId: bot.chatSessionId, timer, untrusted, chain, ...(item.room ? { room: item.room } : {}) });
       this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Sent to the bot’s chat.' }); this.host.changed(); return;
     }
     this.queue.splice(this.queue.indexOf(item), 1);
@@ -1102,14 +1395,17 @@ export class BotService {
     try { const answer = await this.host.deliver({ ...this.chatRequest(bot, message), ...(images.length ? { images } : {}) }, { level: capped, marker, strict: true }); return answer === 'full' ? 'held' : answer; } finally { this.delivering--; }
   }
   /** Whether a routine's run (or a job from another bot) is in this chat now: its approvals go to Discord too. */
-  routineIn(sessionId: string): boolean { return [...this.active.values()].some((item) => item.where === 'chat' && item.sessionId === sessionId); }
+  routineIn(sessionId: string): boolean { return [...this.active.values()].some((item) => item.where === 'chat' && item.sessionId === sessionId && !item.room); }
+  /** A bot's team as Discord may be told it (docs/bots.md, section 24): a key, and only the LAST part of its project folder, with nothing of a drive or a separator; none for a bot with a folder of its own, or whose project is a drive's or a share's root (`teamLabel`). */
+  discordTeam(bot: Pick<Bot, 'folder'>): { key: string; name: string } | null { if (bot.folder.kind !== 'project') return null; const name = teamLabel(bot.folder.directory); return name ? { key: teamKey(bot.folder), name } : null; }
   /** The bot in a few plain lines, for Discord's status: its state, last and next run, and whether it or every bot is paused. */
   discordStatus(botId: string): string {
     const data = this.data(); const view = data.bots.find((item) => item.id === botId); if (!view) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
     const words: Record<BotView['state'], string> = { idle: 'idle', running: 'running a routine', queued: 'waiting to run a routine', held: 'waiting: its chat is busy', paused: 'paused' };
     const at = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
     const last = view.lastRun ? `Last run: ${this.routineOf(view, view.lastRun.routineId)?.name ?? 'a routine'}, ${view.lastRun.result} (${at(view.lastRun.endedAt ?? view.lastRun.at)}).` : 'No runs yet.';
-    return [`**${view.name.replace(/[\\*_~`|>]/g, '\\$&')}** is ${data.pausedAll ? 'paused, as every bot is (send resume all)' : view.teamPaused && !view.paused ? 'paused, as its team is (resume the team in Trace)' : words[view.state]}.`, last, view.nextAt ? `Next run: ${at(view.nextAt)}.` : 'No run scheduled.'].join('\n');
+    const plain = (text: string) => text.replace(/[\\*_~`|>]/g, '\\$&'); const team = this.discordTeam(view);
+    return [`**${plain(view.name)}**${team ? ` (${plain(team.name)})` : ''} is ${data.pausedAll ? 'paused, as every bot is (send resume all)' : view.teamPaused && !view.paused ? 'paused with its team (resume the team in Trace, or on the phone)' : words[view.state]}.`, last, view.nextAt ? `Next run: ${at(view.nextAt)}.` : 'No run scheduled.'].join('\n');
   }
   /**
    * Discord's stop: Pause all (queued runs dropped, the runner's table sent paused), then what runs is stopped too, which
@@ -1263,7 +1559,8 @@ export class BotService {
   private finish(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>, end: Omit<RunEnd, 'result' | 'note'> & { closedAt?: string; untrusted?: boolean } | false = {}) {
     const active = this.active.get(item.botId); if (active?.runId === item.id) { if (active.timer) clearTimeout(active.timer); this.active.delete(item.botId); }
     this.record(item, { ...change, endedAt: this.now().toISOString() });
-    if (end) this.report(item.botId, item.routineId, item.id, { untrusted: Boolean(item.untrusted), ...end, result: change.result, note: change.note });
+    // A Team room request's end is told in the room only (section 23): no alert, Discord post or web address.
+    if (end && item.routineId !== roomRoutineId(item.botId)) this.report(item.botId, item.routineId, item.id, { untrusted: Boolean(item.untrusted), ...end, result: change.result, note: change.note });
     this.host.changed();
     // A run that failed, was rate limited or was not sent breaks the routine's run of clean runs (the skill offer).
     if (change.result === 'failed' || change.result === 'limited' || change.result === 'held') this.outcome(item.botId, item.routineId, item.id, false);
@@ -1272,8 +1569,21 @@ export class BotService {
   }
 
   /**
+   * A bot's chat that the host runs ended with a turn under way (it crashed, or was stopped whole): no reply's end will
+   * come, so the run sent there (a routine's, a job's, a Team room request's) ends now, failed, with why, instead of
+   * holding the bot (and what waits behind it) until its minutes a run have passed. Nothing is read from the half answer.
+   */
+  chatLost(sessionId: string, why: string | null) {
+    for (const [botId, active] of this.active) {
+      if (active.where !== 'chat' || active.sessionId !== sessionId) continue;
+      const run = this.store.runs(botId).find((entry) => entry.id === active.runId); if (!run) { this.active.delete(botId); continue; }
+      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, ...(active.room ? { room: active.room } : {}) }, { result: 'failed', note: (why ? `The bot’s chat stopped with an error before it replied: ${why}` : 'The bot’s chat was stopped before it replied.').slice(0, 500) }, { reply: null, denied: Boolean(active.denied), untrusted: Boolean(active.untrusted) });
+    }
+  }
+  /**
    * A chat event of a bot's chat, or of a task routine's run channel: `assistant` (its text) keeps the reply so far; the
-   * reply's end (`done`) closes the routine run sent there, and its lessons are read from that reply.
+   * reply's end (`done`) closes the routine run sent there, and its lessons are read from that reply; `user` (its text):
+   * a message went in, which a held Stop of a room turn waits for.
    */
   chatEvent(sessionId: string, type: string, isError?: boolean, text?: string) {
     if (type === 'assistant') {
@@ -1282,13 +1592,23 @@ export class BotService {
       const task = this.taskReplies.get(sessionId); if (task) task.reply = text.slice(-16_000);
       return;
     }
+    // A message went into the chat: a room turn stopped before it was in (stopRoomTurn) is stopped now, as its turn opens.
+    if (type === 'user') {
+      for (const [marker, held] of [...this.stops]) {
+        if (this.now().getTime() > held.until) { this.stops.delete(marker); continue; }
+        if (held.sessionId !== sessionId || !text?.includes(marker)) continue;
+        this.stops.delete(marker); try { this.host.interruptChat?.(sessionId, 'you'); } catch { /* Not running. */ }
+      }
+      return;
+    }
     if (type !== 'done') return;
     for (const [botId, active] of this.active) {
       if (active.where !== 'chat' || active.sessionId !== sessionId) continue;
       const run = this.store.runs(botId).find((entry) => entry.id === active.runId); if (!run) { this.active.delete(botId); continue; }
       const reply = text ?? active.reply;
-      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: isError ? 'failed' : 'done', note: isError ? 'The bot’s reply ended with an error.' : 'Replied in the bot’s chat.', ...(reply ? { summary: reply.slice(0, 4000) } : {}) }, { reply: reply ?? null, denied: Boolean(active.denied), untrusted: Boolean(active.untrusted) });
-      if (!isError) { this.learnedFor(botId, run.routineId, { id: run.id, at: run.at }, reply ?? null, !active.denied, Boolean(active.untrusted)); this.handOff(botId, run.routineId, run.id, reply ?? null, active.chain ?? { chain: chainOf(run.id), step: 0 }, Boolean(active.untrusted)); }
+      // `room`: its work message is in the room the request came from, wherever the bot's folder puts it now.
+      this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, ...(active.room ? { room: active.room } : {}) }, { result: isError ? 'failed' : 'done', note: isError ? 'The bot’s reply ended with an error.' : 'Replied in the bot’s chat.', ...(reply ? { summary: reply.slice(0, 4000) } : {}) }, { reply: reply ?? null, denied: Boolean(active.denied), untrusted: Boolean(active.untrusted) });
+      if (!isError) { this.learnedFor(botId, run.routineId, { id: run.id, at: run.at }, reply ?? null, !active.denied, Boolean(active.untrusted)); this.handOff(botId, run.routineId, run.id, reply ?? null, active.chain ?? { chain: chainOf(run.id), step: 0 }, Boolean(active.untrusted), active.room); }
     }
     // A task run's first reply: clean when it ended with TASK COMPLETE, no error and no declined approval.
     const task = this.taskReplies.get(sessionId); if (!task) return; this.taskReplies.delete(sessionId);
@@ -1383,7 +1703,7 @@ export class BotService {
     if (!this.spawns) return null; let data; try { data = this.store.data(); } catch { return null; }
     const table: RunnerRoutine[] = []; const today = this.now(); const teams = this.teams.read(); const unknown = this.teams.unreadable();
     for (const bot of data.bots as Bot[]) {
-      const used = this.store.runs(bot.id).filter((run) => sameDay(run.startedAt, today)).length;
+      const used = this.store.runs(bot.id).filter((run) => sameDay(run.startedAt, today) && run.routineId !== roomRoutineId(bot.id)).length;
       for (const routine of bot.routines) {
         const spawn = this.spawns.get(routine.id); if (!spawn || routine.trigger.kind !== 'schedule' || this.staleBots.has(bot.id)) continue;
         table.push({ id: routine.id, botId: bot.id, cron: routine.trigger.cron, timezone: routine.trigger.timezone, checkedAt: routine.checkedAt, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}), paused: routine.paused || this.pausedBot(bot, teams) || data.pausedAll || unknown && bot.folder.kind === 'project', runsLeft: Math.max(0, bot.budgets.runsPerDay - used), runsPerDay: bot.budgets.runsPerDay, day: today.toDateString(), minutesPerRun: bot.budgets.minutesPerRun, spawn });

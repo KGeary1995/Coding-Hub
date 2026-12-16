@@ -45,8 +45,8 @@ describe('the Bots page’s teams', () => {
     const roster = part(draw(), '<nav class="bot-roster"', '</nav>');
     expect(roster).toContain('aria-label="The App team"'); expect(roster).toContain('<h2 title="C:\\Work\\App">App</h2><p>2 bots, 1 working, 2 lessons waiting for approval</p>');
     // Team actions in its heading, and Add a bot at its foot (section 21).
-    expect(roster.match(/<button[^>]*aria-label="([^"]*)"/g)?.map((button) => /aria-label="([^"]*)"/.exec(button)![1])).toEqual(['Team actions', 'Team overview, 2 bots, 1 working, 2 lessons waiting for approval', 'Scout, Team lead, Ready', 'Vera, Reviewer, Working on Review new pull requests', 'Add a bot']);
-    expect(roster).toContain('data-member="team" aria-current="true"'); expect(roster).toContain('<b>Team overview</b>'); expect(roster).not.toContain('Team room');
+    expect(roster.match(/<button[^>]*aria-label="([^"]*)"/g)?.map((button) => /aria-label="([^"]*)"/.exec(button)![1])).toEqual(['Team actions', 'Team room, 2 bots, 1 working, 2 lessons waiting for approval', 'Scout, Team lead, Ready', 'Vera, Reviewer, Working on Review new pull requests', 'Add a bot']);
+    expect(roster).toContain('data-member="team" aria-current="true"'); expect(roster).toContain('<b>Team room</b><span class="bot-member-doing">Everyone, in one conversation</span>'); expect(roster).toContain('<span class="bot-member-short">Room</span>');
     // Its own colour, its title beside its name, the words of its state, and the short name a narrow roster keeps.
     expect(roster).toContain('<span class="bot-avatar bot-tone-0" style="width:40px;height:40px" aria-hidden="true">V</span><i class="bot-dot working"></i>');
     expect(roster).toContain('<span class="bot-member-name"><b>Vera</b><span>Reviewer</span></span><span class="bot-member-doing working">Working on Review new pull requests</span></span><span class="bot-member-short">Vera</span>');
@@ -59,11 +59,11 @@ describe('the Bots page’s teams', () => {
     const all = bots.map((item) => ({ ...item, state: 'paused' }) as BotView); const paused = part(draw({ teams: botTeams(all), team: botTeams(all)[1], data: { bots: all, pausedAll: true } }), '<nav class="bot-roster"', '</nav>');
     expect(paused).toContain('<p>Every bot is paused</p>'); expect(paused).toContain('aria-label="Scout, Team lead, Paused with every bot"');
   });
-  it('shows a team’s overview in the middle, with its three lists in the page for when the details are not beside it', () => {
+  it('shows a team’s room in the middle, with its three lists in the page for when the details are not beside it', () => {
     const html = draw({ learned: { b: { on: true, items: [lesson('l1', { routine: 'Review new pull requests', text: 'Name the pull request.\nA skipped run is not a failure.' })] } }, how: <p>How this works</p> });
     const main = part(html, '<section class="bot-main"', '</section><button type="button" class="bot-scrim"');
-    expect(main).toContain('<h2 tabindex="-1" data-bot-fallback="true">Team overview</h2>'); expect(main).toContain('<h3>App</h3>'); expect(main).toContain('These 2 bots work in C:\\Work\\App.');
-    expect(main).toContain('<dt class="bot-fact-label">Needs you</dt><dd class="bot-fact-value">2 things</dd>'); expect(main).toContain('<dd class="bot-fact-detail">2 lessons to approve.</dd>'); expect(main).toContain('<dd class="bot-fact-detail">1 working now.</dd>');
+    // Stage 4 (section 23): the middle is the Team room; the overview's lists stay beside it, and in the room's own scroll where they are not.
+    expect(main).toContain('<h2 tabindex="-1" data-bot-fallback="true">Team room</h2>'); expect(main).toContain('<span class="bot-asks-lead">Ask the team</span>');
     expect(main).toContain('<div class="bot-narrow bot-team-inline"><div class="bot-team-secs">'); expect(main).toContain('<p>How this works</p>');
     // No Details button for a team, and the panel never lies over the page for it.
     expect(main).not.toContain('data-bot-details'); expect(draw({ panelOpen: true })).toContain('<div class="bot-teams">');
@@ -169,7 +169,7 @@ describe('the details beside a bot', () => {
     expect(about).toContain('<dt>Name</dt><dd>Scout<small>Team lead</small></dd><dt>Agent</dt><dd>Claude Code</dd><dt>Model</dt><dd>The agent’s default</dd><dt>Works in</dt><dd>C:\\Work\\App</dd><dt>Permissions</dt><dd>Its chat: Ask<small>Its routines: Ask</small></dd><dt>Limits</dt><dd>24 runs a day, 30 minutes each<small>');
     expect(about).toContain('<h4>Skills</h4></div><ul class="bot-list"><li class="bot-item"><span class="bot-item-head"><strong>Read check results</strong></span><span class="bot-item-sub">Find the first step that failed</span></li></ul>');
     // Its place in the team and Remove (section 21): Remove asks only once pressed, so no field is drawn before.
-    expect(about).toContain('<h4>In the team</h4>'); expect(about).toContain('<dt>Role</dt><dd>Teammate<small>The App team has no lead yet. For now a lead is shown by name only.</small></dd>'); expect(about).toContain('>Make it the team lead</button>');
+    expect(about).toContain('<h4>In the team</h4>'); expect(about).toContain('<dt>Role</dt><dd>Teammate<small>The App team has no lead yet. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about).toContain('>Make it the team lead</button>');
     expect(about).toContain('<button type="button" id="bot-remove" class="quiet-button small">Remove Scout from the team</button>');
     for (const later of ['Write a skill', '<input', '<select', 'Copy to a team']) expect(about, later).not.toContain(later);
     // Being rewritten: a labelled field, Cancel and Save, and no Edit.
@@ -257,7 +257,7 @@ describe('what needs the person, before any bot’s tab is opened', () => {
     expect(html).toContain('aria-label="App, 3 bots, 1 skill to review, 2 bots need you"'); expect(html).toContain('<span class="bot-rail-count" aria-hidden="true"><span class="ui-count waiting">3</span></span>');
     expect(html).toContain('aria-label="Scout, Team lead, Wants to save a skill"'); expect(html).toContain('aria-label="Vera, Reviewer, Post to Discord was turned off"'); expect(html).toContain('aria-label="Hook, Paused. A routine needs a new secret"');
     expect(html).toContain('<span class="bot-member-short">Hook</span><span class="bot-member-state needs">Needs you</span>'); expect(html).toContain('<i class="bot-dot needs"></i>');
-    expect(html).toContain('<dd class="bot-fact-value">3 things</dd>'); expect(html).toContain('<dd class="bot-fact-detail">1 skill to review, 2 bots with something wrong.</dd>');
+    expect(html).toContain('<span class="ui-count waiting" aria-hidden="true">3</span>');
   });
   it('lists each under the team’s Needs you: the offer with Review skill, a problem as a way to the bot', () => {
     const reviewed: unknown[] = []; const went: unknown[] = [];
@@ -315,7 +315,7 @@ describe('teams with a record: a pause, a lead, and no bots yet (section 21)', (
     expect(main).toMatch(/aria-label="Run now, Review new pull requests" disabled="" title="It is paused: resume it to run"/);
     // The team's overview says it too, with the same way back.
     const overview = part(draw({ teams: list, team: app, data: { bots: paused, pausedAll: false } }), '<section class="bot-main"', '</section>');
-    expect(overview).toContain('<p>The team is paused</p>'); expect(overview).toContain('Resume the team</button>'); expect(overview).toContain('<p class="ui-banner warning" role="status">The App team is paused. What its bots were doing was stopped, and they do nothing, their chats included, until you resume the team.</p>');
+    expect(overview).toContain('<p>The team is paused.</p>'); expect(overview).toContain('Resume the team</button>'); expect(overview).toContain('<p class="ui-banner warning" role="status">The App team is paused. What its bots were doing was stopped, and they do nothing, their chats included, until you resume the team.</p>');
   });
   it('says what a bot’s own Pause does now, and turns its Run now off', () => {
     const own = { ...scout, paused: true, state: 'paused' } as BotView; const html = draw({ bot: own, data: { bots: [own, vera, quill, solo], pausedAll: false } }); const main = part(html, '<section class="bot-main"', '</section>');
@@ -332,7 +332,7 @@ describe('teams with a record: a pause, a lead, and no bots yet (section 21)', (
     expect(part(html, '<nav class="bot-rail"', '</nav>')).toContain('aria-label="Viewer, no bots"');
     const roster = part(html, '<nav class="bot-roster"', '</nav>'); expect(roster).toContain('<p>no bots</p>'); expect(roster).not.toContain('<h3>Bots</h3>'); expect(roster.match(/data-member=/g)).toHaveLength(1);
     expect(roster).toMatch(/<div class="bot-roster-foot"><button type="button" class="button secondary" data-bot-add="true" aria-keyshortcuts="N" aria-label="Add a bot" title="Add a bot to this team \(N\)">/);
-    const main = part(html, '<section class="bot-main"', '</section>'); expect(main).toContain('<h3>No bots in Viewer yet</h3>'); expect(main).toContain('Its bots will work in E:\\New\\Viewer. Start with the bot whose job you need first, or with a team lead.');
+    const main = part(html, '<section class="bot-main"', '</section>'); expect(main).toContain('<h3>No bots in Viewer yet</h3>'); expect(main).toContain('Its bots will work in E:\\New\\Viewer. Start with a team lead: it answers what you ask here and hands work to the others as you add them.');
     expect(main).toMatch(/<button type="button" class="button primary"><svg[^>]*>.*?<\/svg>Add a bot<\/button>/);
   });
   it('keeps the wizard for bots that are not in a project, which have no team to manage', () => {
@@ -341,16 +341,48 @@ describe('teams with a record: a pause, a lead, and no bots yet (section 21)', (
     // A project's team has Team actions: a menu button that names itself, closed until pressed.
     expect(part(draw(), '<nav class="bot-roster"', '</nav>')).toMatch(/<button class="tr-menu-button icon-button\s*" aria-label="Team actions" title="Team actions" aria-haspopup="menu" aria-expanded="false">/);
   });
-  it('shows who leads under About, with the way to change it, and says a lead is a name only for now', () => {
+  it('shows who leads under About, with the way to change it, and says what a lead does', () => {
     const lead = { ...scout, role: 'lead', lead: true } as BotView; const reviewer = { ...vera, role: 'reviewer' } as BotView; const list = botTeams([lead, reviewer], [record('C:\\Work\\App', { lead: 'a' })]);
     const about = (bot: BotView) => renderToStaticMarkup(<BotDesk bot={bot} team={list[0]} data={{ bots: [lead, reviewer], pausedAll: false }} learned={{ on: true, items: [] }} runs={[]} tab="about" busy={false} started={null} local="UTC" agentName={() => 'Claude Code'} actions={actions} />);
-    expect(about(lead)).toContain('<dt>Role</dt><dd>Team lead<small>Scout leads the App team. For now a lead is shown by name only.</small></dd>'); expect(about(lead)).toContain('>Stop leading the team</button>');
-    expect(about(reviewer)).toContain('<dt>Role</dt><dd>Reviewer<small>Scout leads the App team. For now a lead is shown by name only.</small></dd>'); expect(about(reviewer)).toContain('>Lead the team instead of Scout</button>');
+    expect(about(lead)).toContain('<dt>Role</dt><dd>Team lead<small>Scout leads the App team. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about(lead)).toContain('>Stop leading the team</button>');
+    expect(about(reviewer)).toContain('<dt>Role</dt><dd>Reviewer<small>Scout leads the App team. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about(reviewer)).toContain('>Lead the team instead of Scout</button>');
   });
   it('keeps Team actions and Add a bot in reach at every width, each with its whole name', () => {
     const css = readFileSync(resolve(__dirname, '../../styles/bots.css'), 'utf8');
     // Narrow: the team's title leaves, its menu stays; the foot keeps its plus.
     expect(css).toMatch(/@container bots \(max-width: 760px\) \{[^@]*\.bot-team-title[^{]*\{ display: none; \}/); expect(css).not.toMatch(/\.bot-team-head[^{]*\{ display: none/);
     expect(css).toContain('.bot-roster-foot .button > span { display: none; }'); expect(css).toContain('.bot-rail-team.add .bot-rail-mark { border-style: dashed;');
+  });
+});
+
+describe('the Team room in the roster and the rail (section 23)', () => {
+  it('counts the room’s replies not read yet on its row and in the rail’s words, quieter than Needs you, with a dot on a team not shown', () => {
+    const app = teams[1].key; const html = draw({ roomUnread: { [app]: 2 } });
+    const roster = part(html, '<nav class="bot-roster"', '</nav>');
+    expect(roster).toContain('data-member="team" aria-current="true" aria-label="Team room, 2 bots, 1 working, 2 lessons waiting for approval, 2 new"');
+    expect(roster).toContain('<span class="ui-count waiting" aria-hidden="true">2</span><span class="ui-count done bot-member-new" aria-hidden="true">2</span></button><h3>Bots</h3>');
+    const rail = part(html, '<nav class="bot-rail"', '</nav>'); expect(rail).toContain('aria-label="App, 2 bots, 1 working, 2 lessons waiting for approval, 2 new"');
+    // The dot is for a team the person is not looking at; the team shown says it on its row.
+    expect(rail).not.toContain('bot-rail-new'); expect(part(draw({ team: teams[0], roomUnread: { [app]: 1 } }), '<nav class="bot-rail"', '</nav>')).toContain('<span class="bot-rail-new" aria-hidden="true"></span>');
+    expect(part(draw(), '<nav class="bot-roster"', '</nav>')).not.toContain('bot-member-new');
+  });
+  it('keeps an overview, not a room, for the bots that are in no project', () => {
+    const html = draw({ team: teams[2] }); const roster = part(html, '<nav class="bot-roster"', '</nav>');
+    expect(roster).toContain('aria-label="Team overview, 1 bot"'); expect(roster).toContain('<b>Team overview</b><span class="bot-member-doing">Everyone, at a glance</span>'); expect(roster).not.toContain('Team room');
+    const main = part(html, '<section class="bot-main"', '</section>'); expect(main).toContain('<h2 tabindex="-1" data-bot-fallback="true">Team overview</h2>'); expect(main).not.toContain('role="log"');
+  });
+  it('names a run of a room request as that, in Work and Latest work, never as a deleted routine', () => {
+    const ROOM = '99999999-9999-4999-8999-999999999999'; const asked = run('x9', ROOM, { trigger: 'team room', where: 'chat', startedAt: '2026-12-14T12:00:00.000Z', endedAt: '2026-12-14T12:01:00.000Z' });
+    const bot = { ...scout, roomRoutine: ROOM, lastRun: asked } as BotView;
+    const work = renderToStaticMarkup(<BotDesk bot={bot} team={teams[1]} data={{ bots, pausedAll: false }} learned={{ on: true, items: [] }} runs={[asked, run('x1', 'r1')]} tab="work" busy={false} started={null} local="UTC" agentName={() => 'Claude Code'} actions={actions} />);
+    expect(work).toContain('<strong>Team room request</strong><span class="ui-badge success">Done</span>'); expect(work).toContain('aria-label="Show in its chat, Team room request"'); expect(work).not.toContain('A deleted routine');
+    const latest = renderToStaticMarkup(<TeamSections team={botTeams([bot, vera])[0]} pausedAll={false} learned={{}} busy={false} local="UTC" actions={actions} />);
+    expect(latest).toContain('<strong>Team room request</strong>');
+    // A bot from a Trace before the room (no id for its room runs) keeps the older wording for a routine it no longer has.
+    expect(renderToStaticMarkup(<TeamSections team={botTeams([{ ...scout, lastRun: asked } as BotView])[0]} pausedAll={false} learned={{}} busy={false} local="UTC" actions={actions} />)).toContain('<strong>A deleted routine</strong>');
+  });
+  it('says a bot at work on a room request is working on one, in the roster', () => {
+    const busy = { ...scout, state: 'running', doing: { routineId: 'x', routine: 'Team room requests' } } as BotView;
+    expect(part(draw({ teams: botTeams([busy, vera]), team: botTeams([busy, vera])[0], data: { bots: [busy, vera], pausedAll: false } }), '<nav class="bot-roster"', '</nav>')).toContain('aria-label="Scout, Team lead, Working on a team room request"');
   });
 });

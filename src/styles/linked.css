@@ -11,6 +11,11 @@
 .linked-computer-status { min-width: 0; color: var(--tr-fg-dim); font: var(--tr-t-small); }
 .linked-computer-status.off { color: var(--tr-warning); }
 [data-contrast="high"] .linked-computer-status:not(.off) { color: var(--tr-fg); }
+/* That computer's bots' chats, which are no channels (docs/bots.md, section 24): one quiet line above its tiles, wrapping. */
+.linked-bot-chats { flex: none; display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--tr-fg-dim); font: var(--tr-t-small); overflow-wrap: anywhere; }
+.linked-bot-chats svg { flex: none; margin-top: 2px; }
+.linked-bot-chats strong { color: var(--tr-fg); font-weight: 600; }
+[data-contrast="high"] .linked-bot-chats { color: var(--tr-fg); }
 .linked-computer > .ui-banner > span, .linked-screen > .ui-banner > span { flex: 1; }
 /* Nothing to show (no channels, not reachable, no longer linked): the empty state fills the tab, in its middle. Not
    reachable is a failure, so it is the shared empty state's danger form. */

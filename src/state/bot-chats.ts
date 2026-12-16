@@ -9,6 +9,8 @@ import { applyChatEvent, chatDrafts, chatEnded, chatStarted, keptChats, useChatS
 import { lookOf, useAgentStore } from './agent-store';
 import { createSession, useWorkspaceStore } from './workspace-store';
 import { workbench } from '../runtime/workbench';
+import { roomTurnHead } from '../../shared/bot-room';
+import { roomReplied, shownOnBots } from './bot-rooms';
 import type { ChannelTranscript } from '../../shared/remote';
 
 /**
@@ -57,13 +59,14 @@ export const botChatEvent = (event: Pick<SessionEvent, 'sessionId'>) => Boolean(
  * narrow size make what is under them `inert`). Only then are its replies read.
  */
 export function botChatShown(sessionId: string, page: Pick<Document, 'hasFocus' | 'querySelector'> | undefined = typeof document === 'undefined' ? undefined : document): boolean {
-  if (!page?.hasFocus() || useWorkspaceStore.getState().activeView !== 'bots') return false;
-  const node = page.querySelector(`.bot-talk[data-bot-chat="${sessionId}"]`); if (!node || node.closest('[inert]')) return false;
-  return typeof node.checkVisibility === 'function' ? node.checkVisibility() : true;
+  return shownOnBots(page, (drawn) => drawn.querySelector(`.bot-talk[data-bot-chat="${sessionId}"]`));
 }
 /** A reply ended in a bot's chat: unread, unless the person can see that conversation. */
 export function botChatReplied(sessionId: string) {
   const chat = botChatOf(sessionId); if (!chat) return;
+  // A Team room turn's reply is the room's, where its result shows (docs/bots.md, section 23): counted for the room, not as a reply in the bot's own chat, where that turn is folded away.
+  const asked = [...(useChatStore.getState().threads[sessionId]?.items ?? [])].reverse().find((item) => item.kind === 'user');
+  if (asked?.kind === 'user' && roomTurnHead(asked.text)) { roomReplied(chat.team); return; }
   if (botChatShown(sessionId)) return;
   useBotChats.setState((state) => ({ unread: { ...state.unread, [chat.botId]: (state.unread[chat.botId] ?? 0) + 1 } }));
 }

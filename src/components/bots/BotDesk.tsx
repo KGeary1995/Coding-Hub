@@ -31,6 +31,7 @@ export interface BotActions {
   addTeam(): void; addBot(team: BotTeam<BotView>): void; newBot(): void; pauseTeam(team: BotTeam<BotView>, paused: boolean): void; /** Asks first (a dialog that says how many bots go with it). */ removeTeam(team: BotTeam<BotView>): void;
   /** A bot leads its team, or no longer does; is removed (`next`: who leads the team after it, when it led); or, not in a project, is copied to a team. */
   setLead(bot: BotView, leads: boolean): void; removeBot(bot: BotView, next?: string | null): void; copyToTeam(bot: BotView): void;
+  /** The Team room's "Choose a team lead" (docs/bots.md, section 23): whether the bot leads now. */ makeLead(bot: BotView): Promise<boolean>;
 }
 /** A control that is busy stays focusable (a disabled one drops the keyboard's place): it says so, and the store ignores a second press. */
 export const whileBusy = (busy: boolean) => busy ? { 'aria-disabled': true as const } : {};
@@ -154,10 +155,10 @@ function AboutPanel({ bot, team, data, busy, jobDraft, agentName, actions }: Bot
     </Sec>
     <Sec title="Skills">{!bot.skills.length ? <p className="bot-none">No skills yet. A skill is a how-to the bot follows every time. Add one in All settings.</p>
       : <ul className="bot-list">{bot.skills.map((skill, index) => <li key={`${index}-${skill.name}`} className="bot-item"><span className="bot-item-head"><strong>{skill.name}</strong></span>{skill.description && <span className="bot-item-sub">{skill.description}</span>}</li>)}</ul>}</Sec>
-    {/* Its place in its team: its role, and who leads. The lead is a name only for now (the team's own conversation is a later stage), and the words say so. */}
+    {/* Its place in its team: its role, and who leads. What a lead does is said: a Team room message that names no bot goes to it (docs/bots.md, section 23). */}
     {own ? <Sec title="Not in a project"><p className="bot-none">{bot.name} works in a folder of its own, so it is in no team. A copy of it can join a project’s team; {bot.name} itself stays here.</p>
         <div className="bot-item-acts"><button type="button" className="button secondary small" onClick={() => actions.copyToTeam(bot)}><Copy aria-hidden="true" />Copy to a team</button></div></Sec>
-      : <Sec title="In the team"><dl className="bot-kv"><dt>Role</dt><dd>{botRole(bot.lead ? 'lead' : bot.role).name}<small>{bot.lead ? `${bot.name} leads the ${team.name} team.` : lead ? `${lead.name} leads the ${team.name} team.` : `The ${team.name} team has no lead yet.`} For now a lead is shown by name only.</small></dd></dl>
+      : <Sec title="In the team"><dl className="bot-kv"><dt>Role</dt><dd>{botRole(bot.lead ? 'lead' : bot.role).name}<small>{bot.lead ? `${bot.name} leads the ${team.name} team.` : lead ? `${lead.name} leads the ${team.name} team.` : `The ${team.name} team has no lead yet.`} The lead answers what you ask in the team room, or hands it to the right bot.</small></dd></dl>
         <div className="bot-item-acts">{bot.lead ? <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => actions.setLead(bot, false)}>Stop leading the team</button>
           : <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => actions.setLead(bot, true)}>{lead ? `Lead the team instead of ${lead.name}` : 'Make it the team lead'}</button>}</div></Sec>}
     {removing ? <RemoveBotQuestion bot={bot} others={others} next={next} busy={busy} onNext={setNext} onKeep={keep} onRemove={() => { setAsking(null); actions.removeBot(bot, bot.lead ? next || null : undefined); }} />

@@ -161,10 +161,32 @@ export interface RemoteBot {
   learned?: { kind: 'lesson' | 'skill'; status: 'saved' | 'pending' | 'offered' | 'undone'; routine: string; at: string; text?: string }[];
   /** Posts to Discord (docs/bots.md, section 18): whether its channel is made, and the channel's name. Nothing else of Discord reaches a phone. */
   discord?: { linked: boolean; channel: string | null };
+  /** Its team's key in `RemoteBots.teams` (docs/bots.md, section 24): never a folder. Absent from a computer before teams reached the phone. */
+  teamKey?: string;
+  /** What it is doing, in the computer's own words (shared/bot-teams.ts `botDoing`): "Ready", "Working on Morning check", "Paused with the team". */
+  doing?: string;
+  /** How many things of it wait for the person, each of which the phone is also sent: the lessons and skills in `waiting`, and one for `problem`. Absent for none. */
+  needs?: number;
+  /** The lessons that wait for the person, to approve or dismiss, and the skills offered, to dismiss (POST /api/bot-action). A skill's text is instructions, so only its routine is told, and it is saved on the computer. */
+  waiting?: RemoteBotWaiting[];
+  /** What is wrong with it that only the person can put right, in a few words (shared/bot-teams.ts `botProblem`); put right on the computer. Counted in `needs`. */
+  problem?: string;
 }
-export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean }
-/** POST /api/bot-action: needs Can start and stop agents. */
-export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' };
+/** A lesson (`id`: the lesson's) or an offered skill (`id`: its routine's) that waits for the person. `text`: a lesson's lines, whole. */
+export interface RemoteBotWaiting { kind: 'lesson' | 'skill'; id: string; routine: string; at: string; text?: string }
+/**
+ * A team of bots as a phone sees it (docs/bots.md, section 24). `key` is a short hash, never the project folder; `name` is
+ * only the folder's last part ("Not in a project" for the group of bots with their own folder, whose `own` is set and which
+ * has no pause). `lead`: the id of the bot that leads it.
+ */
+export interface RemoteBotTeam { key: string; name: string; paused: boolean; lead: string | null; own?: true }
+export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean; /** Every team, in the computer's order; absent from a computer before teams reached the phone. */ teams?: RemoteBotTeam[] }
+/** POST /api/bot-action: needs Can start and stop agents. `team`: a `RemoteBotTeam.key`. A lesson or a skill by its `RemoteBotWaiting.id`. */
+export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' }
+  | { action: 'team-pause' | 'team-resume'; team: string }
+  | { action: 'lesson-approve' | 'lesson-dismiss' | 'lesson-undismiss'; botId: string; id: string }
+  /** An offered skill is only set aside from a phone: its text is instructions and is not sent, so it is read and saved on the computer. */
+  | { action: 'skill-dismiss'; botId: string; routineId: string };
 /**
  * A Claude Code or Codex conversation on this computer (GET /api/history), newest first. `folder` is only the last part
  * of its project folder's path ('' when the CLI did not record one); `key` is what POST /api/history-resume takes.
@@ -221,6 +243,13 @@ export type LinkedRefusal = 'manual' | 'closing' | 'running' | 'kept' | 'saving'
 export type LinkedUpdateAnswer =
   | { state: 'checking' | 'current' | 'downloading' | 'installing'; version: string | null; message: string }
   | { state: 'refused'; reason: LinkedRefusal; version: string | null; message: string };
+/**
+ * What a linked computer's tab says of that computer's bots (docs/bots.md, section 24): how many can chat, and each bot's
+ * chat that runs there now (the host runs it on its Bots page, so it is no channel and has no tile here). To read only:
+ * `team` is its team's name (a project folder's last part), `waiting` what it asks the person.
+ */
+export interface LinkedBotChat { botId: string; name: string; team?: string; busy: boolean; waiting: string | null }
+export interface LinkedBots { bots: number; running: LinkedBotChat[] }
 export type LinkedComputerRequest =
   | { action: 'linked-status' }
   | { action: 'linked-link'; id: string; code: string }
@@ -251,6 +280,8 @@ export type LinkedComputerRequest =
   | { action: 'linked-history'; id: string }
   /** Resumes one of them there, as a new channel in its own workspace (`key` from linked-history). */
   | { action: 'linked-history-resume'; id: string; key: string }
+  /** Its bots' chats that run now (LinkedBots), to say on its tab: they are no channels there (docs/bots.md, section 24). */
+  | { action: 'linked-bot-chats'; id: string }
   /** Starts Trace there when it is closed, through its start service (Let my other computers start Trace here). */
   | { action: 'linked-open-trace'; id: string }
   /** Its version, update and channels (LinkedTraceStatus), or null from a Trace there that cannot say (1.63.1 or earlier). */

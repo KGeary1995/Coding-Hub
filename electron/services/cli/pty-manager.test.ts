@@ -6,6 +6,7 @@ import { SUBMIT_DELAY_MS, submitDelay, type ChannelConfig, type CLIEngine } from
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
+import { roomDirectMessage, roomHandedMessage, roomHead } from '../../../shared/bot-room';
 import { HERMES_STEER } from '../../../shared/hermes';
 import { exitTail, HIGH_WATER, HOST_OWNER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, sideDeclined, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
 import type { IPtyForkOptions } from 'node-pty';
@@ -595,6 +596,26 @@ describe('Chat channels', () => {
     manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'more', images: [] });
     expect(modes().slice(before).filter((mode) => mode !== 'message')).toEqual(['default', 'bypassPermissions']);
     await until(() => chats.some((chat) => chat.event.type === 'done'));
+    await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
+  });
+  it('holds a Team room turn at its level by its room head and puts the chat back at its own level when that turn ends: a request a lead handed on lower, one the person sent the bot at the chat’s own', async () => {
+    const chats: ChatEnvelope[] = []; const written: string[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: (file, args, options) => { const child = spawnChatProcess(file, args, options); const write = child.write.bind(child); child.write = (data: string) => { written.push(data); write(data); }; return child; } });
+    managers.push(manager);
+    const base = chatRequest('chat-room'); const session = await manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } });
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    const modes = () => written.flatMap((line) => line.split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { type: string; request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : line.type === 'user' ? ['message'] : []);
+    const turn = async (level: 'ask' | 'edits' | 'full', message: (head: string) => string, run: string) => { const before = modes().length; chats.length = 0; const head = roomHead(run); manager.capTurn(session.sessionId, level, head); manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: message(head), images: [] }); await until(() => chats.some((chat) => chat.event.type === 'done')); return modes().slice(before); };
+    // Handed on by a lead at Ask to a bot whose chat is at Full access (BotService.roomLevel): Ask for that turn, then Full access again.
+    expect(await turn('ask', (head) => roomHandedMessage(head, 'review the change', 'Scout', 'look at the footer'), 'aaaaaaaa-0000-4000-8000-000000000000')).toEqual(['default', 'message', 'bypassPermissions']);
+    // Sent to the bot by the person (an @name): at the bot's own level, which is the chat's, so nothing is lowered and nothing needs putting back.
+    expect(await turn('full', (head) => roomDirectMessage(head, 'check the docs'), 'bbbbbbbb-0000-4000-8000-000000000000')).toEqual(['message']);
+    // A named bot whose level was lowered to Allow edits since its chat started at Full access: held there for the turn, and back after it.
+    expect(await turn('edits', (head) => roomDirectMessage(head, 'check the docs again'), 'cccccccc-0000-4000-8000-000000000000')).toEqual(['acceptEdits', 'message', 'bypassPermissions']);
+    // The person's own next message is at the chat's level, untouched.
+    const before = modes().length; chats.length = 0; manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'thanks', images: [] }); await until(() => chats.some((chat) => chat.event.type === 'done'));
+    expect(modes().slice(before)).toEqual(['message']);
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
   it('a turn from Discord (a strict cap) makes Ask Claude’s default mode until that turn ends, and caps the chat at its level', async () => {

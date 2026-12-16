@@ -89,8 +89,8 @@ describe('BotService', () => {
     expect(service.data().bots[0].doing).toBeUndefined(); expect('doing' in service.data().bots[0]).toBe(false);
     clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
     expect(service.data().bots[0]).toMatchObject({ state: 'running', doing: { routineId: routine.id, routine: 'Morning check' } });
-    // The phone's list is built from named fields, so it carries none of this.
-    expect(JSON.stringify(remoteBots(service.data(), () => 'Agent'))).not.toContain('doing');
+    // The phone's list is built from named fields: from bot teams' stage 5 it says what the bot is doing in words (docs/bots.md, section 24), never the routine's id.
+    const phone = remoteBots(service.data(), () => 'Agent').bots[0]; expect(phone.doing).toBe(`Working on ${service.data().bots[0].doing!.routine}`); expect(JSON.stringify(phone.doing)).not.toContain(service.data().bots[0].doing!.routineId);
     // Its routine deleted while it runs: there is no name to show.
     await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id });
     expect(service.data().bots[0]).toMatchObject({ state: 'running' }); expect(service.data().bots[0].doing).toBeUndefined();

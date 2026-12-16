@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approvalMinutes, channelSlug, codesIn, discordCommand, discordLevel, discordMarker, imageHostAllowed, imageType, laterId, talksFromDiscord, DISCORD_INTENTS, DISCORD_MAX, DISCORD_PERMISSIONS, discordMessages, gatewayAllowed, inviteUrl, MEMBER_ALLOW, MESSAGE_FLAGS, PERMISSIONS, splitMessage, TOKEN_SHAPE } from './bot-discord';
+import { approvalMinutes, channelNames, channelSlug, type ChannelBot, codesIn, discordCommand, discordLevel, discordMarker, imageHostAllowed, imageType, laterId, talksFromDiscord, DISCORD_INTENTS, DISCORD_MAX, DISCORD_PERMISSIONS, discordMessages, gatewayAllowed, inviteUrl, MEMBER_ALLOW, MESSAGE_FLAGS, PERMISSIONS, splitMessage, TOKEN_SHAPE } from './bot-discord';
 
 describe('Discord numbers', () => {
   it('asks for the four intents and the eight permissions, as Discord numbers them', () => {
@@ -18,6 +18,53 @@ describe('Discord numbers', () => {
     const url = new URL(inviteUrl('1098765432109876543'));
     expect(url.origin + url.pathname).toBe('https://discord.com/oauth2/authorize');
     expect(Object.fromEntries(url.searchParams)).toEqual({ client_id: '1098765432109876543', scope: 'bot', permissions: '805432336' });
+  });
+
+  it('names each bot’s channel: its team said once there is more than one, in Discord’s form, no two alike (docs/bots.md, section 24)', () => {
+    const HUB = { teamKey: 'project:c:/work/coding-hub', team: 'Coding-Hub' }; const ACADEMY = { teamKey: 'project:d:/sites/academy', team: 'Academy' }; const OWN = { teamKey: 'own', team: '' };
+    const names = (bots: ChannelBot[]) => Object.fromEntries(channelNames(bots));
+    // One team: the bot's name alone, as before. More than one: the team leads, and a bot with a folder of its own has none to say.
+    expect(names([{ id: 'aaaa1111', name: 'Vera', ...HUB }, { id: 'bbbb2222', name: 'Scout', ...HUB }])).toEqual({ aaaa1111: 'vera', bbbb2222: 'scout' });
+    expect(names([{ id: 'aaaa1111', name: 'Vera', ...HUB }, { id: 'bbbb2222', name: 'Tess', ...ACADEMY }, { id: 'cccc3333', name: 'Solo', ...OWN }])).toEqual({ aaaa1111: 'coding-hub-vera', bbbb2222: 'academy-tess', cccc3333: 'solo' });
+    // Two bots of one name in one team's server: told apart by their teams even then.
+    expect(names([{ id: 'aaaa1111', name: 'Quill', ...HUB }, { id: 'bbbb2222', name: 'quill ', ...HUB, teamKey: 'project:e:/coding-hub', team: 'Shop' }])).toEqual({ aaaa1111: 'coding-hub-quill', bbbb2222: 'shop-quill' });
+    // Two teams whose folders end alike, with a bot of one name each (or two of one team): the start of each id tells them apart.
+    expect(names([{ id: 'aaaa1111', name: 'Quill', teamKey: 'project:c:/dev/app', team: 'app' }, { id: 'bbbb2222', name: 'Quill', teamKey: 'project:d:/prod/app', team: 'app' }])).toEqual({ aaaa1111: 'app-quill-aaaa', bbbb2222: 'app-quill-bbbb' });
+    expect(names([{ id: 'aaaa1111', name: 'Quill', ...OWN }, { id: 'bbbb2222', name: 'Quill', ...OWN }])).toEqual({ aaaa1111: 'quill-aaaa', bbbb2222: 'quill-bbbb' });
+    // A bot whose own name reads as another's team and name: still two names.
+    const clash = names([{ id: 'aaaa1111', name: 'Coding Hub Vera', ...OWN, current: 'coding-hub-vera' }, { id: 'bbbb2222', name: 'Vera', ...HUB }]); expect(clash).toEqual({ aaaa1111: 'coding-hub-vera', bbbb2222: 'coding-hub-vera-bbbb' });
+    // Discord's rules: lower case, letters, digits and dashes, 1 to 100 characters, whatever the names hold; never a path.
+    const odd = channelNames([{ id: 'aaaa1111', name: 'Écoute & Réponds! '.repeat(20), teamKey: 'k1', team: 'Mon Projet (Été) '.repeat(20) }, { id: 'bbbb2222', name: '🤖', teamKey: 'k2', team: '日本' }, { id: 'cccc3333', name: 'x'.repeat(200), teamKey: 'k1', team: 'Mon Projet (Été) '.repeat(20) }, { id: 'dddd4444', name: 'Écoute & Réponds! '.repeat(20), teamKey: 'k1', team: 'Mon Projet (Été) '.repeat(20) }]);
+    for (const name of odd.values()) expect(name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/); for (const name of odd.values()) expect(name.length).toBeLessThanOrEqual(100);
+    expect(new Set(odd.values()).size).toBe(4); expect(odd.get('bbbb2222')).toBe('bot'); expect(odd.get('aaaa1111')).toMatch(/^mon-projet-ete-.*-ecoute-reponds.*-aaaa$/);
+  });
+
+  it('renames a channel that exists only when its name is no longer true of its bot, or no longer tells it apart', () => {
+    const HUB = { teamKey: 'project:c:/work/coding-hub', team: 'Coding-Hub' }; const ACADEMY = { teamKey: 'project:d:/sites/academy', team: 'Academy' };
+    const names = (bots: ChannelBot[]) => Object.fromEntries(channelNames(bots));
+    // A second team comes: the channel that exists keeps its name; only the new one says its team.
+    expect(names([{ id: 'aaaa1111', name: 'Vera', ...HUB, current: 'vera' }, { id: 'bbbb2222', name: 'Tess', ...ACADEMY }])).toEqual({ aaaa1111: 'vera', bbbb2222: 'academy-tess' });
+    // The second team goes again: a name that says the team stays, as it is still true.
+    expect(names([{ id: 'aaaa1111', name: 'Vera', ...HUB, current: 'coding-hub-vera' }])).toEqual({ aaaa1111: 'coding-hub-vera' });
+    // (1) The bot is renamed.
+    expect(names([{ id: 'aaaa1111', name: 'Vera Two', ...HUB, current: 'vera' }])).toEqual({ aaaa1111: 'vera-two' });
+    expect(names([{ id: 'aaaa1111', name: 'Vera Two', ...HUB, current: 'coding-hub-vera' }, { id: 'bbbb2222', name: 'Tess', ...ACADEMY, current: 'academy-tess' }])).toEqual({ aaaa1111: 'coding-hub-vera-two', bbbb2222: 'academy-tess' });
+    // (2) Its team changes: a name that said the old team follows it; a name that never said a team stays.
+    expect(names([{ id: 'aaaa1111', name: 'Vera', ...ACADEMY, current: 'coding-hub-vera' }, { id: 'bbbb2222', name: 'Tess', ...ACADEMY, current: 'academy-tess' }, { id: 'cccc3333', name: 'Scout', ...HUB, current: 'scout' }])).toEqual({ aaaa1111: 'academy-vera', bbbb2222: 'academy-tess', cccc3333: 'scout' });
+    expect(names([{ id: 'aaaa1111', name: 'Vera', ...ACADEMY, current: 'vera' }, { id: 'cccc3333', name: 'Scout', ...HUB, current: 'scout' }])).toEqual({ aaaa1111: 'vera', cccc3333: 'scout' });
+    // (3) Another posting bot takes its name: the name alone no longer tells it apart, so both say their team.
+    expect(names([{ id: 'aaaa1111', name: 'Vera', ...HUB, current: 'vera' }, { id: 'bbbb2222', name: 'Vera', ...ACADEMY }])).toEqual({ aaaa1111: 'coding-hub-vera', bbbb2222: 'academy-vera' });
+    // The twin leaves: the one that stays is not renamed back. A twin's channel from before team names led ("vera-academy") is kept too.
+    expect(names([{ id: 'aaaa1111', name: 'Vera', ...HUB, current: 'coding-hub-vera' }])).toEqual({ aaaa1111: 'coding-hub-vera' });
+    expect(names([{ id: 'aaaa1111', name: 'Vera', ...HUB, current: 'vera-coding-hub' }, { id: 'bbbb2222', name: 'Vera', ...ACADEMY, current: 'vera-academy' }])).toEqual({ aaaa1111: 'vera-coding-hub', bbbb2222: 'vera-academy' });
+    expect(names([{ id: 'aaaa1111', name: 'Quill', teamKey: 'own', team: '', current: 'quill-aaaa' }, { id: 'bbbb2222', name: 'Quill', teamKey: 'own', team: '', current: 'quill-bbbb' }])).toEqual({ aaaa1111: 'quill-aaaa', bbbb2222: 'quill-bbbb' });
+    // (4) Its team's name and its own are another bot's too: the start of each id is added.
+    expect(names([{ id: 'aaaa1111', name: 'Quill', teamKey: 'project:c:/dev/app', team: 'app', current: 'app-quill' }, { id: 'bbbb2222', name: 'Quill', teamKey: 'project:d:/prod/app', team: 'app' }])).toEqual({ aaaa1111: 'app-quill-aaaa', bbbb2222: 'app-quill-bbbb' });
+    // (5) Two channels by one name: both are named again.
+    expect(names([{ id: 'aaaa1111', name: 'Vera', ...HUB, current: 'vera' }, { id: 'bbbb2222', name: 'Tess', ...HUB, current: 'vera' }])).toEqual({ aaaa1111: 'vera', bbbb2222: 'tess' });
+    // What it answers is what it keeps: asked again with its own answer, nothing changes.
+    const first = [{ id: 'aaaa1111', name: 'Vera', ...HUB, current: 'vera' }, { id: 'bbbb2222', name: 'Vera', ...ACADEMY }, { id: 'cccc3333', name: 'Coding Hub Vera', teamKey: 'own', team: '' }, { id: 'dddd4444', name: 'Vera', ...ACADEMY, teamKey: 'project:e:/academy' }];
+    const once = channelNames(first); const twice = channelNames(first.map((bot) => ({ ...bot, current: once.get(bot.id)! }))); expect(Object.fromEntries(twice)).toEqual(Object.fromEntries(once)); expect(new Set(once.values()).size).toBe(4);
   });
 
   it('names channels as Discord shows them, and checks a token’s shape only', () => {

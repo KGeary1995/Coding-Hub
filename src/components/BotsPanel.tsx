@@ -184,8 +184,10 @@ export const tokenWords = (count: number) => `${count.toLocaleString('en')} toke
  * 2026-12-07 13:00 UTC"; the record stays as written): here it is said in this computer's own time, as every other time is.
  */
 export const firedWords = (trigger: string) => trigger.replace(/(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC/g, (whole, day: string, time: string) => { const at = `${day}T${time}:00.000Z`; return Number.isNaN(Date.parse(at)) ? whole : when(at); });
-/** What a run was of: its routine's name, a job another bot handed over, or a routine since deleted. */
-export const runName = (bot: Pick<BotView, 'routines' | 'handoff'>, run: Pick<BotRun, 'routineId'>) => bot.routines.find((item) => item.id === run.routineId)?.name ?? (run.routineId === bot.handoff?.routineId ? HANDOFF_ROUTINE : 'A deleted routine');
+/** What a run of a Team room request is called wherever runs are listed (Work, Latest work, the runs sheet): it is no routine of the bot's (docs/bots.md, section 23). */
+export const ROOM_RUN = 'Team room request';
+/** What a run was of: its routine's name, a job another bot handed over, a Team room request, or a routine since deleted. */
+export const runName = (bot: Pick<BotView, 'routines' | 'handoff' | 'roomRoutine'>, run: Pick<BotRun, 'routineId'>) => bot.routines.find((item) => item.id === run.routineId)?.name ?? (run.routineId === bot.handoff?.routineId ? HANDOFF_ROUTINE : bot.roomRoutine && run.routineId === bot.roomRoutine ? ROOM_RUN : 'A deleted routine');
 /**
  * A bot's runs, newest first, in its sheet: each with its result as a badge, when and why it ran, Trace's note, its answer,
  * and, for one that failed, was rate limited or was missed, Run again and Open chat. Several routines: a filter by routine.

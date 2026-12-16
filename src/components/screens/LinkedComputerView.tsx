@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import GridLayout, { type Layout } from 'react-grid-layout';
 import { arrangeLinked, loadPlaces, ROW_HEIGHT, savePlaces } from '../../state/linked-layout';
-import { CircleAlert, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, Settings2, Square, X } from 'lucide-react';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedComputer, RemoteChannel } from '../../../shared/remote';
+import { Bot, CircleAlert, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, Settings2, Square, X } from 'lucide-react';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBots, LinkedComputer, RemoteChannel } from '../../../shared/remote';
 import type { ChatRequest } from '../../../shared/chat';
 import { TranscriptView } from '../chat/TranscriptView';
 import { linkedChatKey, RemoteChat, receiveReplay } from '../chat/RemoteChat';
@@ -129,6 +129,33 @@ export function LinkedTile({ computer, channel }: { computer: LinkedComputer; ch
   </article>;
 }
 
+/**
+ * That computer's bots' chats (docs/bots.md, section 24). Trace there runs each bot's chat on its Bots page, so it is no
+ * channel and this tab has no tile for it: the tab says which run now and where to read and answer them, and draws none.
+ * Nothing is said of a computer with no bots, or one whose Trace cannot say.
+ */
+export function LinkedBotChatsLine({ name, bots }: { name: string; bots: LinkedBots | null }) {
+  if (!bots?.bots) return null;
+  const said = (chat: LinkedBots['running'][number]) => chat.waiting ? <> needs you (“{chat.waiting}”)</> : chat.busy ? ' is replying' : ' is ready';
+  return <p className="linked-bot-chats" role="status"><Bot size={14} aria-hidden="true" /><span>
+    {bots.running.length > 0 && <>{bots.running.length === 1 ? 'A bot’s chat is' : `${bots.running.length} bots’ chats are`} running on {name}: {bots.running.map((chat, index) => <span key={chat.botId}>{index > 0 ? '; ' : ''}<strong>{chat.name}{chat.team ? ` (${chat.team})` : ''}</strong>{said(chat)}</span>)}. </>}
+    Bots’ chats are not channels, so this tab does not show them: read and answer them on {name}’s Bots page, or from a phone paired with {name}.</span></p>;
+}
+/**
+ * Reads that computer's bots' chats as the tab opens or connects and every 30 seconds after (they start and stop by
+ * themselves there, with no event for this tab), but never while Trace's window is hidden: then once, as it is shown
+ * again. A read that fails keeps what was last said, so one timeout does not take the line away. Returns how to stop.
+ */
+export function watchLinkedBots(read: () => Promise<LinkedBots>, say: (bots: LinkedBots) => void, page: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'> = document, every = 30_000) {
+  let active = true; const once = () => { if (page.hidden) return; void read().then((value) => { if (active) say(value); }, () => {}); };
+  once(); const timer = setInterval(once, every); page.addEventListener('visibilitychange', once);
+  return () => { active = false; clearInterval(timer); page.removeEventListener('visibilitychange', once); };
+}
+function LinkedBotChats({ computer }: { computer: LinkedComputer }) {
+  const [bots, setBots] = useState<LinkedBots | null>(null);
+  useEffect(() => { setBots(null); if (!computer.connected) return; return watchLinkedBots(() => workbench<LinkedBots>({ action: 'linked-bot-chats', id: computer.id }), setBots); }, [computer.id, computer.connected]);
+  return <LinkedBotChatsLine name={computer.name} bots={bots} />;
+}
 /** The channels running on one linked computer, live. */
 export function LinkedComputerView() {
   const computerId = useWorkspaceStore((state) => state.computerId);
@@ -157,6 +184,7 @@ export function LinkedComputerView() {
     {trace.line}
     {addError && <div className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{addError}</span><button className="icon-button small" aria-label="Dismiss this notice" onClick={() => useLinkedStore.setState({ addError: '' })}><X  aria-hidden="true" /></button></div>}
     {showScreen ? <LinkedScreen key={computer.id} computer={computer} onClose={() => setScreenOf(null)} /> : showHistory ? <LinkedHistory key={computer.id} computer={computer} onChannels={() => setHistoryOf(null)} /> : <>
+      <LinkedBotChats key={computer.id} computer={computer} />
       {computer.connected && !computer.channels.length && <div className="ui-empty linked-empty"><Monitor aria-hidden="true" /><h2>No channels on {computer.name}</h2><p>Add one with + Channel.</p></div>}
       {/* Not connected and no reason yet: still connecting, which is not a failure. */}
       {!computer.connected && !computer.error && computer.linked && <div className="ui-empty linked-empty" role="status"><LoaderCircle className="spin" aria-hidden="true" /><h2>Connecting to {computer.name}…</h2></div>}
