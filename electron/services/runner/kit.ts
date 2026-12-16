@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import { builtinModules } from 'node:module';
 import path from 'node:path';
 import { RUNNER_PROTOCOL } from './protocol';
 
@@ -72,16 +73,81 @@ export interface Kit { folder: string; program: string; script: string }
 export function ensureKit(place: RunnerPlace, appPath: string, execPath: string, platform: NodeJS.Platform = process.platform): Kit {
   const files = kitFiles(appPath, execPath, platform);
   const missing = files.find((file) => !fs.existsSync(file.from)); if (missing) throw new Error(`The background runner's file ${missing.from} is missing.`);
-  const hash = createHash('sha256').update(`${process.versions.electron ?? process.version}|${RUNNER_PROTOCOL}`);
-  for (const file of files) { const stat = fs.statSync(file.from); hash.update(`${file.to}|${stat.size}|${stat.mtimeMs}`); }
-  const folder = path.join(place.kits, `kit-${hash.digest('hex').slice(0, 16)}`);
+  const folder = path.join(place.kits, `kit-${stamp(`${process.versions.electron ?? process.version}|${RUNNER_PROTOCOL}`, files)}`);
   const kit = { folder, program: platform === 'win32' ? path.join(folder, RUNNER_EXECUTABLE) : execPath, script: path.join(folder, 'app', 'dist-electron', 'electron', 'services', 'runner', 'runner-main.js') };
   if (fs.existsSync(kit.script)) return kit;
+  copyInto(folder, files, kit.script);
+  return kit;
+}
+
+/** A name for these files as they are now: the size and time of each, after `first`. */
+function stamp(first: string, files: KitFile[]): string {
+  const hash = createHash('sha256').update(first);
+  for (const file of files) { const stat = fs.statSync(file.from); hash.update(`${file.to}|${stat.size}|${stat.mtimeMs}`); }
+  return hash.digest('hex').slice(0, 16);
+}
+/** Copies `files` into `folder`, finished by renaming it into place; `proof` is a file of it, there when another copy got there first. */
+function copyInto(folder: string, files: KitFile[], proof: string) {
   const staging = `${folder}.${process.pid}.partial`;
   fs.rmSync(staging, { recursive: true, force: true });
   for (const file of files) { const to = path.join(staging, file.to); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(file.from, to); }
-  try { fs.renameSync(staging, folder); } catch (error) { fs.rmSync(staging, { recursive: true, force: true }); if (!fs.existsSync(kit.script)) throw error; }
-  return kit;
+  try { fs.renameSync(staging, folder); } catch (error) { fs.rmSync(staging, { recursive: true, force: true }); if (!fs.existsSync(proof)) throw error; }
+}
+
+/** Trace's MCP servers for agents: shared memory (`coding-hub-memory`) and the channel tools (`trace-channels`). */
+export const SERVER_SCRIPTS = { memory: 'memory-server.js', channels: 'channel-server.js' } as const;
+/** Where a kit's copy of each is. */
+export type KitServers = Record<keyof typeof SERVER_SCRIPTS, string>;
+const HUB = path.join('dist-electron', 'electron', 'services', 'hub');
+
+/**
+ * Everything the two servers load, from the app's folder: each script, every file it requires (followed through the
+ * built scripts' `require` calls), and the packages those name, whole, with the packages they depend on. Read from the
+ * scripts, not listed here, so a new import never leaves a copy that cannot start. Throws when a file is not there.
+ */
+export function serverFiles(appPath: string): KitFile[] {
+  const found = new Set<string>(); const packages = new Set<string>();
+  const isFile = (target: string) => { try { return fs.statSync(target).isFile(); } catch { return false; } };
+  const follow = (script: string) => {
+    if (found.has(script)) return; found.add(script); if (!script.endsWith('.js')) return;
+    for (const [, , name] of fs.readFileSync(script, 'utf8').matchAll(/\brequire\(\s*(["'])([^"']+)\1\s*\)/g)) {
+      // Electron's own module is part of the program, not a package in the app's folder.
+      if (name.startsWith('node:') || builtinModules.includes(name) || name === 'electron') continue;
+      if (!name.startsWith('.')) { packages.add(name.split('/').slice(0, name.startsWith('@') ? 2 : 1).join('/')); continue; }
+      const base = path.resolve(path.dirname(script), name); const file = [base, `${base}.js`, `${base}.json`, path.join(base, 'index.js')].find(isFile);
+      if (!file) throw new Error(`${name}, which ${script} loads, is missing.`);
+      follow(file);
+    }
+  };
+  for (const name of Object.values(SERVER_SCRIPTS)) follow(path.join(appPath, HUB, name));
+  // A package a script names must be there; one another package depends on may be inside that package instead.
+  const taken = new Set<string>();
+  const take = (name: string, named: boolean) => {
+    if (taken.has(name)) return; const root = path.join(appPath, 'node_modules', name);
+    let needs: Record<string, string>;
+    try { needs = (JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> }).dependencies ?? {}; }
+    catch { if (named) throw new Error(`The package ${name}, which Trace's MCP servers load, is missing.`); return; }
+    taken.add(name); for (const file of walk(root)) found.add(file);
+    for (const dependency of Object.keys(needs)) take(dependency, false);
+  };
+  for (const name of packages) take(name, true);
+  return [...found].sort().map((from) => ({ from, to: path.join('app', path.relative(appPath, from)) }));
+}
+
+/**
+ * A copy of Trace's MCP servers inside a kit (`kitFolder`: the kit of the program that runs them, BackgroundRunner
+ * `serverProgram`), made when it is not there yet. A launch names these, never the scripts in the install folder: Windows'
+ * installer removes that folder and writes it again while it updates, and a CLI that starts its servers just then finds
+ * no script, shows both as failed and does not try again (2026-12-15: a channel started 21 s before the new files were
+ * there). In `servers/<name>`, named by the size and time of each file, so it is this Trace's own version of them, also
+ * in the kit of a runner an earlier Trace started. It goes with its kit, which stays while its runner or a server runs.
+ */
+export function ensureServers(kitFolder: string, appPath: string): KitServers {
+  const files = serverFiles(appPath);
+  const folder = path.join(kitFolder, 'servers', stamp('servers', files));
+  const servers = { memory: path.join(folder, 'app', HUB, SERVER_SCRIPTS.memory), channels: path.join(folder, 'app', HUB, SERVER_SCRIPTS.channels) };
+  if (!fs.existsSync(servers.memory)) copyInto(folder, files, servers.memory);
+  return servers;
 }
 
 /**

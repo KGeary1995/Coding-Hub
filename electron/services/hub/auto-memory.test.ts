@@ -122,6 +122,26 @@ describe('launch context', () => {
     expect(codex.args).toContain(`mcp_servers.coding-hub-memory.command=${JSON.stringify('/kit/Trace Runner.exe')}`);
     expect(auto.customMemory(project)?.server.command).toBe('/kit/Trace Runner.exe');
   });
+  it('names the script given for launches (a copy in that kit, which an update does not replace), also for a project entry Trace wrote', () => {
+    const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory'));
+    fs.writeFileSync(path.join(root, 'memory-server.js'), ''); fs.writeFileSync(path.join(root, 'electron'), '');
+    const server = path.join(root, 'memory-server.js'); const executable = path.join(root, 'electron'); const script = path.join(root, 'kit', 'servers', 'abc', 'memory-server.js');
+    const auto = track(new AutoMemory({ memory, enabled: () => true, server, executable, program: () => '/kit/Trace Runner.exe', script: () => script, scratch: path.join(root, 'scratch') }));
+    const key = projectMemoryKey(project);
+    const claude = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), claude);
+    expect(JSON.parse(fs.readFileSync(claude.args.at(-1)!, 'utf8')).mcpServers['coding-hub-memory'].args).toEqual([script, memory.root, key, 'claude', project]);
+    const codex = { args: [] as string[] }; auto.prepare(run('codex', project), '', info('codex'), codex);
+    expect(codex.args).toContain(`mcp_servers.coding-hub-memory.args=${JSON.stringify([script, memory.root, key, 'codex', project])}`);
+    expect(auto.customMemory(project)?.server.args).toEqual([script]);
+    const bot = auto.botServer(path.join(root, 'bot', 'memory.mcp.json'), key, project, true)!;
+    expect(JSON.parse(fs.readFileSync(bot, 'utf8')).mcpServers['coding-hub-memory'].args[0]).toBe(script);
+    // The project's own entry (Trace wrote it, with the install's paths) is passed to Codex whole: its key, the launch's script.
+    fs.mkdirSync(path.join(project, '.codex')); fs.writeFileSync(path.join(project, '.codex', 'config.toml'), `[mcp_servers.coding-hub-memory]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify([server, memory.root, 'project-key'])}\n`);
+    const own = { args: [] as string[] }; auto.prepare(run('codex', project), '', info('codex'), own);
+    expect(own.args).toContain(`mcp_servers.coding-hub-memory.args=${JSON.stringify([script, memory.root, 'project-key'])}`);
+    // The project's file is not touched: sessions started outside Trace keep the install's paths.
+    expect(fs.readFileSync(path.join(project, '.codex', 'config.toml'), 'utf8')).toContain(JSON.stringify(server));
+  });
   it('always gives a bot kept to its own its memory file, which --strict-mcp-config would otherwise drop with the project’s .mcp.json', () => {
     const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory'));
     fs.writeFileSync(path.join(root, 'memory-server.js'), ''); fs.writeFileSync(path.join(root, 'electron'), '');
