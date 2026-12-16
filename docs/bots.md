@@ -29,7 +29,7 @@ Section 11 says what is built, what is not, and what has not been tried in the r
 Stored in `bots.json` in Trace's storage folder (`electron/services/bots/store.ts`), through the same atomic
 `load`/`save` as scheduled jobs had (`workbench/local-store.ts`: temp file and rename, links refused, 4 MB cap). This is
 Trace's own data, not a person's configuration file, so `updateConfig` (rule 3) does not apply; nothing in a project
-or a CLI's configuration is written. At most 20 bots, 20 routines each.
+or a CLI's configuration is written. At most 50 bots (20 until bot teams, stage 2: section 21.9), 20 routines each.
 
 | Field | What | Notes |
 |---|---|---|
@@ -367,9 +367,10 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
   with why Save is off when it is ("Give the bot a name.", "Name at least one repository."). The dialog is named by its
   heading. **N** on the page opens New bot (not while typing in a field or with a sheet open). After the 1.72 audit:
   routine buttons are named with their routine ("Run now, Morning check"), and a paused bot says, in the middle of the
-  page and under Routines, "Paused: its routines do not run on their own. Run now still runs one." (`service.ts`: Run now is a
-  person's choice, so a paused bot or routine runs too; only **Pause all** holds it, and then the reason is said beside
-  the buttons it turns off, not only in a tooltip).
+  page and under Routines, what Pause holds. Until bot teams, stage 2, that was "its routines do not run on their own. Run
+  now still runs one."; since then Pause stops what the bot was doing and holds everything, Run now and its chat too
+  (section 21.5), and the page says so. Run now is still a person's choice for a routine that is only switched off.
+  **Pause all** holds everything as before, and the reason is said beside the buttons it turns off, not only in a tooltip.
 - **Bot settings:** in parts: **Who it is** (name, title, avatar: initial and colour, or an image), **Agent and folder**
   (engine and model, a Claude Code bot's account, section 15.5, folder), **What it may do** (permission level and routine
   level, budgets), **Instructions** (instructions, facts) and **Skills and apps** (folded on a saved bot, saying how many:
@@ -462,7 +463,8 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
   prompt injection; it does not prevent it, which is why routines default to Ask.
 - **Every run is logged** in the run records, including skipped, held, missed and limited ones.
 - **One switch pauses everything:** `pausedAll` (Bots page, phone). Queued runs are dropped and recorded `skipped`;
-  running ones finish. The runner's table is resent with every routine paused.
+  running ones finish. The runner's table is resent with every routine paused. A bot's own Pause, and a team's, do more
+  since bot teams, stage 2: they stop the work under way and hold the bot's chat too (section 21.5).
 - **Budgets** (section 2).
 - **Bot to bot** (section 16): a bot may hand another a job only through Trace, only to a bot that takes jobs from it,
   with Hermes' guards: at most 4 steps per chain, 20 hand-offs per 300 s per bot, then a 600 s cooldown. The job runs at
@@ -472,7 +474,8 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
 
 `GET /api/bots` (every paired device): bots with avatar, name, engine, status, last and next run, routines (name,
 trigger in words, paused), and the bot chat's session id. `POST /api/bot-action` (needs **Can start and stop agents**,
-as starting a channel does): `run` (a routine now), `pause` / `resume` (a bot), `pause-all` / `resume-all`. The phone's
+as starting a channel does): `run` (a routine now), `pause` / `resume` (a bot), `pause-all` / `resume-all` (a team is
+paused and resumed on the computer; the phone says when a bot is paused with its team: section 21.8). The phone's
 Bots screen lists them with those buttons; **Open chat** opens the bot's chat as the phone opens any channel (when it
 runs), and is not shown for a bot whose `chat` is `false` (Gemini CLI). Webhook secrets and settings are not on the phone.
 A bot's `learned` list (section 12) is shown to read under **What <bot> learned**: each item's kind, routine, time and
@@ -530,8 +533,8 @@ clock starts):
    so a move cut short and made again adds to the same bot.
 4. The file's text is kept with `keepBackup` (`config-backups/`, as `updateConfig` keeps every file it replaces); no
    other write is made without that copy.
-5. The run records are written, then `bots.json` in one write (`importBots`, the same schema and limits: 20 bots, 20
-   routines each; past them nothing is written and a notification says so), then the jobs file is removed.
+5. The run records are written, then `bots.json` in one write (`importBots`, the same schema and limits: 50 bots (20
+   when the move was built), 20 routines each; past them nothing is written and a notification says so), then the jobs file is removed.
 
 **Older Traces, phones and linked computers.** Jobs were never synced, sent to a phone or offered to a linked computer
 (section 8), so nothing else reads them. An older Trace started on this computer after the move finds no jobs file and
@@ -881,7 +884,7 @@ handoff?: { acceptsFrom, instruction, target, paused } } }`, sections 15 and 16)
 (`webhooks: { routines, bots }`, section 17;
 only what differs from the default is kept, and a deleted bot's entry goes with it), with its own schema (`electron/services/bots/extra.ts`), strict for the keys it knows; a top-level key it
 does not know (a later Trace's) is dropped on read, not a reason to refuse the file. Written as bots.json is
-(`local-store.ts`), within 400 choices (20 bots of 20 routines; the oldest go first), a value that does not fit refused
+(`local-store.ts`), within 1,000 choices (50 bots of 20 routines; the oldest go first), a value that does not fit refused
 with why.
 Not in bots.json, whose schema is strict, so a Trace before this one still reads its bots. The window sends the choice
 with `bot-routine-save` (`notify`, outside the routine) and the quiet hours with `bot-quiet-hours`; both are checked
@@ -1392,7 +1395,7 @@ nothing and Settings says to pair one.
 
 Once an owner is paired, each bot whose **Post to Discord** is on (a bot's settings, kept in `bots-extra.json` as
 `bots.<id>.discord: { full?, handoffs? }`; the entry means on) gets a text channel named after it (`channelSlug`: lower
-case, letters and digits with dashes) under a **Trace** category Trace makes (or finds by name), with a topic and a welcome
+case, letters and digits with dashes; a bot whose name another bot has is named with its team too, "quill-academy": section 21.8) under a **Trace** category Trace makes (or finds by name), with a topic and a welcome
 post. **The category and the channels are private:** made with overwrites that deny @everyone View Channel (the @everyone
 role's id is the server's) and allow the bot and each owner View Channel, Send Messages and Read Message History. As owners
 are added or removed, each channel's overwrites follow (`discord.json` `access` says which owners each channel lets in); a
@@ -1589,7 +1592,8 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
 ### 19.2 Commands
 
 Read by Trace, no agent call, when the whole message is one (a leading `/` or `!` allowed, any case): `help`, `status`
-(state, last and next run, and the day's messages), `pause` / `resume` (this bot, `bot-pause`), `resume all`, `stop`,
+(state, last and next run, and the day's messages), `pause` / `resume` (this bot, `bot-pause`: since bot teams, stage 2,
+Pause also stops what the bot is doing and its chat takes no message, and the reply says so: section 21.5), `resume all`, `stop`,
 `run` (lists the routines) and `run <routine>` with a routine's exact name (the Run now path, at the routine's own level;
 a bot whose routines run with Full access is refused: "That routine runs with Full access; run it from Trace",
 `BotService.discordRun`). "run the tests please" is a message to the bot unless a routine has that name. A command's
@@ -1720,6 +1724,9 @@ not drawn: adding a team, adding a bot by role, copying a bot, pausing or removi
 chat on the page (stage 3) and the Team room (stage 4). Nothing existing is taken away: the wizard, the bot and routine
 editors, the runs sheet, Discord, the phone's Bots screen and every request are as they were.
 
+Stage 2 (section 21) built on this page: where the two sections differ (New bot in the heading, no team pause, Dismiss
+and Delete with no Undo, Pause that let a run finish), section 21 is how it is now.
+
 ### 20.1 Teams are worked out, never saved
 
 - **A team** is every bot whose `folder` is `{ kind: 'project', directory }` with the same folder. Folders are compared
@@ -1844,3 +1851,225 @@ Not tried: a bot actually running a routine on the page (Working on …, its las
 **Run now** against a real agent, Approve writing a real memory note, the page with twenty bots or twenty routines, a
 picture avatar in the roster, a screen reader's reading of it, Higher contrast and Windows contrast themes by eye, and
 a real screen 2200 px or wider (the smoke test reaches that step by zooming the page out).
+
+## 21. Bot teams, stage 2: building a team
+
+Stage 2 of the approved design (`trace-bot-team.html`, kept outside the repository): a team is added for a project, bots
+are added to it by role or as a copy, a team has a lead, a bot or a whole team is paused or removed, and what is removed
+or dismissed can be brought back for a few seconds. Not in this stage: chat on the page (stage 3) and the Team room
+(stage 4). The lead is a name only: nothing reads who leads a team yet.
+
+The owner's decisions (2026-12-15), which this stage keeps: the rail of projects stays, and a team is named after its
+project; a bot belongs to one project's team (copies between teams, never shared or moved bots); the limit is 50 bots;
+**pausing a bot or a team stops its work and blocks its chat**; lessons keep the rule of section 12 (only those from runs
+that read outside text wait for approval); removing a bot removes its chat and routines and **retires** its lessons;
+removing a team removes every bot in it, after a question that says how many; bots with a folder of their own stay under
+Not in a project, with Copy to a team.
+
+### 21.1 `bot-teams.json`: what the folders cannot say
+
+Who is in a team is still each bot's `folder` in `bots.json` (section 20.1): the folder is the only source of membership,
+and a bot whose folder is changed in All settings changes team. `bot-teams.json`, in Trace's storage folder
+(`electron/services/bots/teams.ts`, `BotTeams`), adds only what cannot be worked out:
+
+```json
+{ "teams": [{ "id": "<uuid>", "directory": "C:\\Work\\App", "paused": false, "lead": "<bot id or null>", "createdAt": "<ISO time>" }],
+  "bots": { "<bot id>": { "role": "reviewer", "was": "Release manager" } } }
+```
+
+- **A team's record** makes a team with no bots yet, and holds its pause and its lead. A team worked out from its bots
+  has none until something must be kept of it (`ensure`). Folders are compared as teams are (`sameFolder`: case, slashes
+  and a trailing slash aside), so one folder in two spellings is one record. At most 100 records.
+- **`lead`** points at one of the team's bots. A lead that is no longer in the folder reads as none (`botTeams`), and
+  `bot-save` takes the pointer off when a lead's folder is changed.
+- **`bots.<id>.role`** is the bot's role (21.2), never `lead`: who leads is the record's pointer. **`was`** is the title
+  the bot had before it led, given back when it no longer leads.
+- Not in `bots.json`, whose schema is strict (a Trace before this one still reads its bots), and not in
+  `bots-extra.json`. Trace's own data, written as `bots.json` is (`local-store.ts`: a temp file renamed, links refused);
+  keys a later Trace adds are dropped on read.
+- **Missing or unreadable:** a missing file is no records. A file that cannot be read is no records too (`read`): teams
+  are still worked out from the bots, with no pauses, leads or roles, the Bots page says so in a banner
+  (`BotData.teamsUnread`), a team with no bots is not shown, and whatever would write the file (a team's pause, its lead,
+  Add a team) is refused with why; the file is left as it is. Adding a bot still works (the answer says its role was not
+  kept), and so do Run now, a bot's own Pause and removing. **A team that was paused runs again while its file cannot be
+  read**: pauses are in that file, and the bots' own switches and Pause all are not.
+
+`BotData.teams` carries the records to the window, and each `BotView` its `role`, `lead` (when it leads) and
+`teamPaused`. `botTeams(bots, records)` (`shared/bot-teams.ts`) adds the empty teams, each team's `paused` and its `lead`.
+
+### 21.2 Roles
+
+`shared/bot-roles.ts`: **Team lead, Reviewer, Tester, Writer, Researcher, Builder, Teammate**, each with what it does in
+plain words, a name for a new bot (Scout, Vera, Tess, Quill, Rhea, Bram, Nova), the agent it is offered, its job to
+begin with (the bot's instructions) and things to ask it (for its chat on the page, a later stage): the approved
+mock-up's words. A role is a label and a starting job, nothing more, except Team lead, which the team's record points at.
+The role's name is written into the bot's existing `title`, so the phone, Discord and All settings show it with no change
+of their own. Bots made before this stage are Teammates, and a team has no lead until the person picks one.
+
+### 21.3 Add a team, Add a bot, a copy
+
+Each is a request through the same `bot-` routing and schema as the rest (`botRequestSchema`):
+
+- **`bot-team-add { directory, start, engine? }`** (the rail's **Add a team**). The window lists the projects it knows
+  that have no team (the Projects page's own list, `useProjectCards`); **the host checks the folder again** before it
+  makes anything: it must be there, and a project Trace knows (`BotHost.knownProject`, main.ts's `knownProject`: a recent
+  project, the workspace's or a channel's folder, a managed worktree or its repository, a task's folder, or one recorded
+  runs worked in). The window's word for a path is never enough, and a host with no such list adds no team. `start`: a
+  team lead (`lead`), nobody (`empty`), or the same roles as another team (`{ like: <its folder> }`): a copy of each of
+  that team's bots, with its job, skills, levels, agent and model, and none of its lessons, routines or chats.
+- **`bot-add { directory, name, role?, engine?, copyOf? }`** (**Add a bot**, at the foot of a team's roster; it replaced
+  New bot in the page's heading). `directory` must be a team's folder (a record, or a bot in it). A new bot of a role
+  (`roleBot`): in the team's folder, at Ask for its chat and its routines, with the agent's default model. **Its name is
+  its own within the team**, case and spaces aside: the host refuses another (`BOT_NAME_TAKEN`, "There is already a Vera
+  in this team. Pick another name."), and the dialog says it under the name (`aria-invalid`, the error tied to the field).
+  Team lead is refused while the team has one. All settings (`bot-save`) does not check names, so two bots made before
+  this, or renamed there, can still share one in a team.
+- **A copy (`copyOf`)** is a NEW bot in this team's folder: its own id, chat session id and memory key. It brings the
+  source's instructions, skills, both permission levels, agent and model (another agent chosen in the dialog takes that
+  agent's default model), and **its lessons in effect, written as new memory notes under the copy's own key**
+  (`BotLearning.copyTo`; notes are immutable and belong to one bot). It leaves behind the source's routines, chat, runs,
+  lessons that wait or were undone, facts about the person, apps, limits, account, hand-offs, web address and Discord. A
+  lead copied into a team that has one joins as a Teammate; into a team with none, it leads.
+- **Copy to a team** (a bot under Not in a project, under About) is the same request, with the team chosen in its dialog.
+  The bot itself stays where it is.
+- **The wizard** (section 13) is kept: its templates are ready-made routines, which roles are not. It opens from **Start
+  from a ready-made routine** in Add a bot, from **New bot** at the foot of Not in a project's roster, and from the empty
+  page. **N** opens Add a bot for a project's team, and the wizard otherwise.
+
+### 21.4 The lead
+
+`bot-team-lead { directory, botId | null }`, from a bot's About ("Make it the team lead", "Lead the team instead of
+Scout", "Stop leading the team"), and when the lead is removed ("Who leads the team next?", with Nobody for now). The
+bot must be in the team. Its title becomes "Team lead" and the title it had is kept (`was`); the bot that led before has
+its own title back, unless the person wrote another since. Nothing else follows from leading yet, and About says so
+("For now a lead is shown by name only").
+
+### 21.5 Pause: a bot's, and a team's
+
+`bot-pause` (as before) and `bot-team-pause { directory, paused }` (Team actions: **Pause the team** / **Resume the
+team**; a paused team's bots offer **Resume the team** where their own Pause was). Since this stage a paused bot does
+nothing at all (`BotService.pausedBot`: its own switch, or its team's):
+
+- **What it is doing is stopped** (`stopWork`): a fresh run's process (`Active.stop`, the process tree stopped as
+  `stop-process.ts` stops any), the reply in its chat (`interruptChat`, as Stop there; a routine's turn or the person's
+  own), and a task routine's channel still at work (its reply for Claude Code and Codex, the channel itself for an agent
+  with no chat). The run is recorded `failed` with "Stopped: the bot was paused." (or "its team was paused."), nothing is
+  told, and nothing is read from the half answer: no lesson, no hand-off. A run the background runner made while Trace
+  was away is the runner's, and finishes.
+- **What waits is dropped**, a Run now too, recorded `skipped`.
+- **Refused, each with what to do:** Run now (`BOT_PAUSED` "Ops is paused, so nothing runs. Resume it, then run this.",
+  `TEAM_PAUSED`), a routine's time (not queued), a GitHub event or webhook (the webhook answers 401 as for any paused
+  routine), a hand-off to it (the sender's note says the receiver is paused), a turn from Discord, and **a message to its
+  chat**: `PtyManager` asks `refuseSend` before any `send`, `table-send` or `compact` (the window's, a phone's, a linked
+  computer's, another agent's), and `BotService.chatRefusal` answers for a paused bot's chat ("Ops is paused, so this was
+  not sent. Resume it on the Bots page, then send it again."). Approvals and Stop still reach the chat. A line in the
+  chat's thread says it was paused, and that it is on again.
+- **The background runner:** `BotService.table` sends each routine `paused` when its bot or its team is, so the runner
+  runs none of them while Trace is away.
+- **Resuming** continues schedules from now (`checkedAt`, as `BotStore.resumed`): what fell due meanwhile is not owed.
+  A team resumed leaves a bot paused by its own switch paused.
+- **`pausedAll` is as it was** (section 7): the one switch, which lets a run under way finish and leaves chats open.
+
+Not covered: a side chat copied from a paused bot's chat still takes messages (it is its own channel), and so does a
+seat at a Round Table that is not the table's lead.
+
+### 21.6 Removing, with Undo
+
+`bot-remove { id, lead? }`, `bot-team-remove { directory }` and `bot-routine-remove { botId, routineId }` answer with
+`removal: { id, until, bots }`; `bot-undo { id }` brings it back until then (`REMOVE_UNDO_MS`, 8 seconds).
+
+- **At once:** what the bot was doing is stopped as a pause stops it, and the bot (each of a team's bots, with the team's
+  record; or the routine) is taken **out of `bots.json`** (`BotStore.takeBots` / `takeRoutine`), so no routine of it can
+  fire and nothing lists it: the page, the phone, Discord's commands, hand-offs. It is kept whole, with its place, in
+  `bot-removed.json` (`BotTrash`), written first: a removal that cannot be kept is refused with everything as it was. Its
+  chat takes no message meanwhile ("Vera was removed, so this was not sent…").
+- **Undo** puts it back where it was, its schedules continuing from now, with the team's record, the lead and the titles
+  a hand-on changed. Everything else of it (runs, lessons, secrets, choices, its Discord channel) was never touched.
+- **For good**, when the 8 seconds pass, or when Trace next starts if it quit meanwhile (`purgeRemoved`): its runs and
+  webhook secrets, its web addresses and their secrets, its choices in `bots-extra.json`, its role, and its chat is
+  stopped. **Its lessons are retired, never deleted** (rule 6): each lesson in effect gets a "Retired lesson" note that
+  supersedes it (`BotLearning.retire`), then its list goes. A bot found in `bots.json` after all (Trace quit just as an
+  Undo put it back) is kept, with all that is kept of it.
+- **Delete bot** in All settings (`bot-delete`) is the same for good at once, with no Undo: its work is stopped and its
+  lessons retired (before this stage its lessons' notes were left in effect).
+- **The page:** Remove asks first, in place under About (Keep has the focus; Escape keeps), and for a lead with others
+  left, who leads next. **Remove this team** (Team actions) asks in a dialog that says how many bots go. Deleting a
+  routine acts at once, as the mock-up does. Each then says so in a notice with **Undo** (21.7) for a second less than
+  the host holds it. When a removal is for good, the window closes the removed bots' chat tiles, if it is open then; a
+  tile left (the window was closed) is a stopped channel.
+- **A lesson dismissed** has Undo too: `bot-learning-undismiss { botId, id }` puts the waiting lesson back as it was and
+  forgets its hash, so the same lessons may be offered again. A skill offer set aside has none.
+
+### 21.7 The notice with Undo
+
+A shared part (`src/state/page-notice.ts`, `src/components/shell/PageNotices.tsx`; Midnight's README, Notices): one line
+of what was done and, while it can be taken back, **Undo**, in the window's corner with the channels' notices (the same
+polite live region, renamed "Notifications"), so it is still there on another page. It leaves by itself (4 seconds; with
+Undo, as long as the host holds the removal less a second). **Ctrl+Z** (Cmd+Z on a Mac) outside a field, a terminal or a
+dialog takes back the newest: the button need not be found in its few seconds. An Undo is never dropped because another
+action is under way. The page uses it for removals, a routine deleted, a lesson dismissed, a team paused or resumed, a
+bot that joined and a team added; errors stay on the page, as before.
+
+### 21.8 The phone and Discord
+
+`/api/bots` and `/api/bot-action` are as they were, with two optional fields on a bot: **`team`**, only for a bot whose
+name another bot has (names are a team's own now): its team's name, shown beside its name (two of one team, or of no
+project, get the start of their id too: `botLabels`); no other bot's folder reaches a phone. **`teamPaused`**: its team
+is paused. The phone says "Paused with its team", says under a paused bot that it runs nothing and takes no messages,
+and turns Run now off for it. A routine that is only switched off says "Off: runs only with Run now".
+
+Discord: a bot whose name another has gets a channel named after its name and its team (`TalkBot.channel`,
+"quill-academy"); the channel is renamed as such a twin comes or goes. `pause` answers "…is paused: what it was doing was
+stopped, and it runs nothing and takes no messages until you send resume."; a message to a bot of a paused team is not
+sent, with where to resume the team; `resume` inside a paused team says the team still holds it; `status` says "paused,
+as its team is". A team is paused and resumed in Trace only.
+
+### 21.9 Fifty bots
+
+`MAX_BOTS` is 50 (`shared/bots.ts`), and with it the store's schema, `bots-extra.json`'s caps (1,000 routine choices)
+and Discord's (`discord.json`: channels, notes, access, seen and the day's turns). **A Trace from before this stage
+refuses a `bots.json` that holds more than 20 bots** ("bots.json could not be read", its bots not shown, the file left
+as it is): the owner accepted that. With up to 20 bots, an older Trace reads the bots as before; it knows nothing of
+`bot-teams.json`, so it shows no empty team and holds no team's pause. `bots.json` is still one file of at most 4 MB:
+fifty bots that each carry a 96 KB picture and long instructions would pass it, and the save that would is refused.
+
+### 21.10 Where this departs from the mock-up or the brief, and why
+
+- **Remove this team asks in a dialog**, not at once with Undo alone: the owner's decision (a question that says how
+  many bots), and a question in the narrow roster had no room.
+- **A removal is taken out of `bots.json` at once and held in `bot-removed.json`**, rather than marked removed inside
+  `bots.json` (whose schema is strict, and which every reader would have had to filter).
+- **Pausing also stops a task routine's channel** still at work, which the brief did not name: a Gemini CLI bot runs
+  nothing else, so "stops work in progress" would not have been true of it.
+- **No Stop button, no message box, no Team room, no Approve all**: later stages, or not in this stage's scope.
+- **No short form for name, agent and limits under About**: All settings stays the one place (section 20.5).
+- **A role's agent is offered only while that agent is used on this computer** (Settings → Agents), and a Gemini CLI
+  bot is said to have no chat, where the mock-up offered Gemini CLI for Writer and Researcher with nothing said.
+- **Lessons:** the mock-up's "It asks you before keeping anything new" is not Trace's rule; the page keeps section 12's
+  words (only lessons from GitHub or another program wait).
+- **The phone gets a team's name only for name twins**, not for every bot: the phone's list never carried folders.
+- **Approve has no Undo notice** (a lesson in effect already has Undo under Memory).
+
+### 21.11 Tests, and not tried
+
+Unit: `teams.test.ts` (records with the bots' teams, an empty team, a file that cannot be read, a folder in two
+spellings, roles and the lead, the removed list, name twins), `roles.test.ts` (each role makes a bot the host accepts),
+`team-service.test.ts` (Add a team and the known-project check, Add a bot, a name taken, the lead's rules, 50 bots, a
+copy and what it brings, a bot's and a team's pause: a fresh run and a chat turn stopped, the queue dropped, Run now and
+chat refused, the runner's table, the GitHub watch, Discord; resume from now; removal with Undo, for good, the lead handed
+on, a team, a routine, a removal an earlier Trace left; an unreadable teams file), `learning.test.ts` (un-dismiss, copied
+notes are new notes, retiring), `routines.test.ts` (the runner runs nothing of a paused team), `pty-manager.test.ts` (a
+paused bot's chat refuses a message from the window and from a phone, and Stop still reaches it), `phone.test.ts` and
+`phone/screens.test.tsx`, `discord/talk.test.ts` and `discord/service.test.ts` (wording, twin channels),
+`BotDialogs.test.tsx`, `BotTeams.test.tsx`, `page-notice.test.ts`, `PageNotices.test.tsx`, `bot-remove.test.ts`,
+`bot-store.test.ts`. In the running app, `scripts/design-smoke.cjs`: Add a bot and Add a team at each of its seven
+sizes (inside the window, nothing past the dialog's edge, the roles in two columns or one, focus in and back), then a bot
+by role with a name refused under its field, the lead set and given up, a team paused and resumed, a routine deleted and
+undone, a bot removed and undone, a lesson dismissed and undone by the button and by Ctrl+Z, a team added for a project
+the host knows (and refused for one it does not), a copy, a team removed with its bot, and Copy to a team.
+
+Not tried: pausing a bot while a real agent runs (the process tree actually stopping, a real chat's reply ending as
+stopped, the notice line in a real chat's thread), a message typed into a paused bot's real chat and how its box shows
+the refusal, a phone or Discord against a real paused team, the removed bots' chat tiles closing in a real workspace, a
+removal finished by a real restart, fifty real bots on the page, a screen reader's reading of the dialogs and the
+notice, Cmd+Z on a Mac, and an older Trace opening a `bots.json` with more than 20 bots.
