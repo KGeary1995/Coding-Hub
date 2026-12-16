@@ -268,7 +268,8 @@ function TeamNeeds({ bots, chats, canRun, act, open }: { bots: PhoneBot[]; chats
 }
 /** The bots, a team at a time as the computer's Bots page has them (docs/bots.md, section 23): drawn from what was read, so it is checked as markup. */
 export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = null, hasChannel = () => true, openBotChat }: BotsListProps) {
-  const unread = (bot: PhoneBot) => unreadReplies(chatOf(chats, bot.id)?.replies, seen[bot.id]);
+  // A chat that is still a channel on the computer is read as that channel (its own Replied), so it has no count here.
+  const unread = (bot: PhoneBot) => { const chat = chatOf(chats, bot.id); return chat?.workspace ? 0 : unreadReplies(chat?.replies, seen[bot.id]); };
   // Its chat: on the computer's Bots page, opened here by its bot; or, while it is still a channel there, as that channel (when it runs).
   const open = (bot: PhoneBot) => bot.chat === false ? null : !chatOf(chats, bot.id)?.workspace && openBotChat ? () => openBotChat(bot.id, bot.name) : hasChannel(bot.chatSessionId) ? () => openChannel(bot.chatSessionId) : null;
   const row = (bot: PhoneBot) => { const go = open(bot); const needs = botNeeds(bot, chats); const fresh = unread(bot); return <article key={bot.id} id={`bot-${bot.id}`} className={`task bot${bot.id === focus ? ' focused' : ''}`} aria-current={bot.id === focus ? 'true' : undefined}><div>
@@ -312,8 +313,8 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
   const [chats, , reloadChats] = useRoute<RemoteBotChat[]>('/api/bot-chats');
   // What this phone has read of each chat, as it was when the screen opened (opening a chat reads it: phone/main.ts).
   const [seen] = useState(() => repliesSeen.all());
-  // The computer says when bots' chats change (a reply ended, an approval waits): both lists are read again (BOT_CHATS_EVENT, phone/main.ts).
-  useEffect(() => { const again = () => { reload(); reloadChats(); }; window.addEventListener(BOT_CHATS_EVENT, again); return () => window.removeEventListener(BOT_CHATS_EVENT, again); }, []);
+  // The computer says when bots' chats change (a reply ended, an approval waits): the chats are read again (BOT_CHATS_EVENT, phone/main.ts). The bots, which carry their pictures, are read as the screen opens and after each action.
+  useEffect(() => { window.addEventListener(BOT_CHATS_EVENT, reloadChats); return () => window.removeEventListener(BOT_CHATS_EVENT, reloadChats); }, []);
   useEffect(() => { if (data && focus) document.getElementById(`bot-${focus}`)?.scrollIntoView({ block: 'start' }); }, [Boolean(data), focus]);
   const act: Act = (action, done, undo) => { setNote(null); void post('/api/bot-action', action).then(() => { setNote({ text: done, ...(undo ? { undo } : {}) }); reload(); }, (e: Error) => setNote({ text: e.message })); };
   if (error) return <LoadError message={error} onRetry={reload} />;

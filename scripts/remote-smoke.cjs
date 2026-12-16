@@ -477,8 +477,24 @@ else if (args.startsWith('serve --bg --https=443')) {
     const asPhone = (route, body) => phone.evaluate(async ([route, body]) => { const response = await fetch(route, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: response.status, body: await response.json().catch(() => null) }; }, [route, body]);
     const mayRun = card.getByRole('switch', { name: 'Can start and stop agents' });
     const setMayRun = async (on) => { await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded(); if ((await mayRun.isChecked()) !== on) await mayRun.click(); for (let i = 0; i < 100 && (await mayRun.isChecked()) !== on; i++) await new Promise((resolve) => setTimeout(resolve, 100)); assert.equal(await mayRun.isChecked(), on); };
+    // A bot in the project's team beside Scout, who has a folder of its own (docs/bots.md, section 23): the phone's Bots screen is by team.
+    const veraId = await page.evaluate(async (bot) => { const saved = await window.codingHub.workbench({ action: 'bot-save', bot }); if (!saved.ok) throw new Error(saved.error.message); return saved.value.bots.find((item) => item.name === 'Vera').id; }, { ...chatBot('Vera'), title: 'Reviewer', folder: { kind: 'project', directory: project } });
+    const hostVera = () => page.evaluate(async (id) => (await window.codingHub.workbench({ action: 'bot-list' })).value.bots.find((item) => item.id === id), veraId);
     await setMayRun(false);
     await phone.locator('.tabbar').getByRole('button', { name: 'More' }).click(); await phone.getByRole('button', { name: 'Bots', exact: true }).click();
+    // Grouped as the computer's Bots page: a heading for the project's team (its folder's last part) and one for Not in a project, each bot under its own, with its role and what it is doing in words.
+    const teamName = path.basename(project); const team = phone.locator('section.bot-team').filter({ has: phone.getByRole('heading', { name: teamName, exact: true }) }); const loose = phone.locator('section.bot-team').filter({ has: phone.getByRole('heading', { name: 'Not in a project', exact: true }) });
+    await team.locator(`#bot-${veraId}`).waitFor(); await loose.locator(`#bot-${botId}`).waitFor();
+    assert.equal(await team.locator(`#bot-${botId}`).count(), 0, 'a bot with its own folder is not under the project’s team'); assert.match(await team.locator(`#bot-${veraId}`).innerText(), /Vera\s*Ready[\s\S]*Reviewer · Claude Code/);
+    assert.match(await team.locator('.bot-team-line').innerText(), /^1 bot$/);
+    // What the computer sends: the teams, by a key that is no folder; nothing of the project's path but its last part.
+    const sent = await asPhone('/api/bots'); assert.equal(sent.status, 200); const sentTeam = sent.body.teams.find((item) => item.name === teamName); assert.match(sentTeam.key, /^t[0-9a-f]{20}$/);
+    assert.deepEqual(sent.body.teams.map((item) => [item.name, item.paused, item.own === true]), [[teamName, false, false], ['Not in a project', false, true]]); assert.equal(sent.body.bots.find((item) => item.id === veraId).teamKey, sentTeam.key);
+    assert.ok(!JSON.stringify(sent.body).includes(path.basename(root)) && !/[\\/]project/.test(JSON.stringify(sent.body).replace(/\\\\/g, '\\')), 'no project folder path reaches the phone');
+    // Watch-only: no Pause the team, and the computer refuses the team's pause itself (403), whatever the screen shows.
+    assert.equal(await phone.getByRole('button', { name: /the team/ }).count(), 0, 'a watch-only phone is offered no team pause');
+    const refusedPause = await asPhone('/api/bot-action', { action: 'team-pause', team: sentTeam.key }); assert.equal(refusedPause.status, 403, 'the computer refuses a watch-only phone’s team pause'); assert.match(refusedPause.body.error, /Can start and stop agents/);
+    assert.ok(!(await hostVera()).teamPaused, 'a refused team pause pauses nothing');
     await phone.locator(`#bot-${botId}`).getByRole('button', { name: 'Open chat', exact: true }).click();
     await phone.getByRole('heading', { name: 'Scout’s chat', exact: true }).waitFor(); await phone.locator('.chat-host .remote-chat').waitFor();
     // Watch-only: it reads the bot's chat, has no message box, and the computer refuses its message before anything starts.
@@ -506,9 +522,17 @@ else if (args.startsWith('serve --bg --https=443')) {
     for (let i = 0; i < 100 && (await hostChats()).find((item) => item.botId === botId).waiting; i++) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal((await hostChats()).find((item) => item.botId === botId).waiting, null, 'the phone’s answer clears what waited on the computer');
     // The computer's Bots page shows the same conversation, the phone's messages as the person's.
-    await openView(page, 'Bots'); await page.locator(`.bot-roster [data-member="${botId}"]`).click();
+    // Scout has a folder of its own: its roster is the last team's, Not in a project (the page opens on the project's team, where Vera is).
+    await openView(page, 'Bots'); await page.locator('.bot-rail-team[data-team="own"]').click(); await page.locator(`.bot-roster [data-member="${botId}"]`).click();
     await page.locator('.bot-talk .chat-user-text').filter({ hasText: 'hello bot from the phone' }).waitFor(); await page.locator('.bot-talk .chat-thread').filter({ hasText: 'Wrote notes.txt.' }).waitFor();
     await phone.getByRole('button', { name: 'Back to Bots' }).click(); await phone.locator(`#bot-${botId}`).waitFor();
+    // Allowed now: Pause the team on the phone pauses it on the computer, the phone says so in the computer's words, and Resume the team turns it on again.
+    await team.getByRole('button', { name: `Pause the team ${teamName}`, exact: true }).click();
+    await team.getByRole('button', { name: `Resume the team ${teamName}`, exact: true }).waitFor(); await team.locator(`#bot-${veraId}`).filter({ hasText: 'Paused with the team' }).waitFor();
+    await team.locator('.bot-paused').filter({ hasText: 'This team is paused' }).waitFor(); assert.equal((await hostVera()).teamPaused, true, 'the phone’s team pause holds the team on the computer');
+    assert.ok(!(await page.evaluate(async (id) => (await window.codingHub.workbench({ action: 'bot-list' })).value.bots.find((item) => item.id === id), botId)).teamPaused, 'a bot with its own folder is not paused with a team');
+    await team.getByRole('button', { name: `Resume the team ${teamName}`, exact: true }).click();
+    await team.getByRole('button', { name: `Pause the team ${teamName}`, exact: true }).waitFor(); assert.ok(!(await hostVera()).teamPaused, 'the phone’s Resume the team turns it on again');
     await phone.locator('.tabbar').getByRole('button', { name: 'Channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
     // The removal below is found from inside a channel, as before.
     await phone.locator('#channel-list button').filter({ hasText: 'CH1' }).first().click(); await phone.getByRole('button', { name: 'Back to channels' }).waitFor();
@@ -523,7 +547,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).uncheck();
     await card.locator('.storage-status').filter({ hasText: 'Off' }).waitFor();
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
-    console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, a bot’s chat read by a watch-only phone and refused its message (403), then started, written to and its approval answered from the phone, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
+    console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, a bot’s chat read by a watch-only phone and refused its message (403), then started, written to and its approval answered from the phone, the phone’s Bots screen by team (no folder path sent), a team’s pause refused to a watch-only phone (403) and done from one that may start agents, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
   } finally {
     clearTimeout(watchdog);
     await app?.close().catch(() => {});

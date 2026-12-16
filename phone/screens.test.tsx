@@ -148,6 +148,8 @@ describe('the phone’s Bots screen, by team (docs/bots.md, section 23)', () => 
     // The computer started again: it counts from nothing, and all it counted since is unread. A count behind what was read is none.
     expect(unreadReplies({ since: 'B', count: 1 }, { since: 'A', count: 5 })).toBe(1); expect(unreadReplies({ since: 'A', count: 1 }, { since: 'A', count: 5 })).toBe(0);
     expect(teamLine({ paused: false }, [], 0, 0)).toBe('no bots'); expect(waitWords(1)).toBe('1 thing waits for you'); expect(replyWords(2)).toBe('2 new replies');
+    // A chat that is still a channel on the computer has no count here: it is read as that channel.
+    expect(renderToStaticMarkup(<BotsList data={data} chats={chats.map((chat) => ({ ...chat, workspace: true }))} seen={{}} canRun act={() => {}} openChannel={() => {}} />)).not.toContain('bot-unread');
     // Read everything: no count is shown.
     expect(draw(true, data, { scout: { since: 'A', count: 3 }, vera: { since: 'A', count: 1 } })).not.toContain('bot-unread');
   });

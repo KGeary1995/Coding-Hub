@@ -123,3 +123,19 @@ describe('a watch-only phone', () => {
     expect(tabOutdated(true, { canRun: true })).toBe(false); expect(tabOutdated(false, { canRun: false })).toBe(false);
   });
 });
+
+describe('what this phone has read of a bot’s chat (docs/bots.md, section 23)', () => {
+  it('keeps a count for each bot on the phone, and reads a broken or missing record as nothing read', async () => {
+    const { vi } = await import('vitest'); const { repliesSeen, unreadReplies } = await import('./state');
+    const kept = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } });
+    try {
+      expect(repliesSeen.all()).toEqual({});
+      repliesSeen.mark('b1', { since: 'A', count: 2 }); repliesSeen.mark('b2', { since: 'A', count: 1 }); repliesSeen.mark('b1', undefined);
+      expect(repliesSeen.all()).toEqual({ b1: { since: 'A', count: 2 }, b2: { since: 'A', count: 1 } });
+      expect(unreadReplies({ since: 'A', count: 5 }, repliesSeen.all().b1)).toBe(3);
+      // Nothing of the chat is kept: a count and when the count began.
+      expect([...kept.keys()]).toEqual(['trace-bot-replies-seen']); expect(kept.get('trace-bot-replies-seen')).toBe('{"b1":{"since":"A","count":2},"b2":{"since":"A","count":1}}');
+      kept.set('trace-bot-replies-seen', 'not json'); expect(repliesSeen.all()).toEqual({}); kept.set('trace-bot-replies-seen', '[1]'); expect(repliesSeen.all()).toEqual({});
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
