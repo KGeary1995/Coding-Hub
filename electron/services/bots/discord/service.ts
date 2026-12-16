@@ -1,12 +1,13 @@
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { APP_FLAGS, laterId, takenType, CATEGORY_NAME, channelSlug, CHANNEL_TYPES, codesIn, DEVELOPER_PORTAL, DISCORD_INTENTS, discordMessages, gatewayAllowed, inviteUrl, MAX_OWNERS, MEMBER_ALLOW, MESSAGE_FLAGS, PAIRING_MS, PAIRING_TRIES, PERMISSIONS, SNOWFLAKE, TOKEN_SHAPE, type DiscordView } from '../../../../shared/bot-discord';
+import { APP_FLAGS, laterId, takenType, CATEGORY_NAME, channelNames, CHANNEL_TYPES, codesIn, DEVELOPER_PORTAL, DISCORD_INTENTS, discordMessages, gatewayAllowed, inviteUrl, MAX_OWNERS, MEMBER_ALLOW, MESSAGE_FLAGS, PAIRING_MS, PAIRING_TRIES, PERMISSIONS, SNOWFLAKE, TOKEN_SHAPE, type DiscordView } from '../../../../shared/bot-discord';
 import { HubError } from '../../cli/engine-adapter';
 import type { SecretCipher } from '../../remote/screen-sharing';
 import { DiscordGateway, type GatewayOptions } from './gateway';
 import { DiscordError, DiscordRest } from './rest';
 import { DiscordStore, EMPTY_STATE, type DiscordState } from './store';
-import { DiscordTalk, type Attachment, type TalkBot, type TalkHost } from './talk';
+import { DiscordTalk, teamed, type Attachment, type TalkBot, type TalkHost } from './talk';
+import { OWN_TEAM } from '../../../../shared/bot-teams';
 import type { ChatEvent } from '../../../../shared/chat';
 
 /**
@@ -350,18 +351,20 @@ export class DiscordService {
     for (const [botId, entry] of Object.entries(state.channels)) if (!list.some((channel) => channel.id === entry.id) && wanted.some((bot) => bot.id === botId)) { deleted.add(botId); this.channelGone(botId, entry.name); }
     const owners = state.owners.map((owner) => owner.id);
     let category = state.category && list.some((channel) => channel.id === state.category) ? state.category : list.find((channel) => channel.type === CHANNEL_TYPES.GUILD_CATEGORY && channel.name.toLowerCase() === CATEGORY_NAME.toLowerCase())?.id ?? null;
+    // Each channel's name (shared/bot-discord.ts channelNames): its team said once the server holds more than one, and one that exists kept while it is still true and tells its bot apart, so no rename is spent that is not needed.
+    const names = channelNames(wanted.map((bot) => ({ id: bot.id, name: bot.name, teamKey: bot.team?.key ?? OWN_TEAM, team: bot.team?.name ?? '', ...(state.channels[bot.id] && !deleted.has(bot.id) ? { current: state.channels[bot.id].slug } : {}) })));
     for (const bot of wanted) {
       if (deleted.has(bot.id)) continue;
-      const entry = this.state().channels[bot.id]; const slug = channelSlug(bot.channel ?? bot.name);
+      const entry = this.state().channels[bot.id]; const slug = names.get(bot.id)!; const who = teamed(bot);
       try {
         if (entry) { if (entry.slug !== slug) { const renamed = await this.rest.request<Channel>('PATCH', `/channels/${entry.id}`, { name: slug }); this.set((now) => ({ ...now, channels: { ...now.channels, [bot.id]: { id: entry.id, name: renamed.name.slice(0, 100), slug } } })); } continue; }
         if (!category) { const made = await this.rest.request<Channel>('POST', `/guilds/${guild.id}/channels`, { name: CATEGORY_NAME, type: CHANNEL_TYPES.GUILD_CATEGORY, permission_overwrites: this.overwrites(guild.id, owners) }); category = made.id; list.push(made); const id = made.id; this.set((now) => ({ ...now, access: { ...now.access, [id]: owners } })); }
         if (category !== this.state().category) { const id = category; this.set((now) => ({ ...now, category: id })); }
         const taken = Object.values(this.state().channels).map((item) => item.id); const kept = list.find((channel) => channel.type === CHANNEL_TYPES.GUILD_TEXT && channel.parent_id === category && channel.name === slug && !taken.includes(channel.id));
-        const channel = kept ?? await this.rest.request<Channel>('POST', `/guilds/${guild.id}/channels`, { name: slug, type: CHANNEL_TYPES.GUILD_TEXT, parent_id: category, topic: `${bot.name}: its alerts and results from Trace. Only the owners see this channel. Write here to talk to it; send help for commands.`, permission_overwrites: this.overwrites(guild.id, owners) });
+        const channel = kept ?? await this.rest.request<Channel>('POST', `/guilds/${guild.id}/channels`, { name: slug, type: CHANNEL_TYPES.GUILD_TEXT, parent_id: category, topic: `${bot.team ? `${bot.name} (${bot.team.name})` : bot.name}: its alerts and results from Trace. Only the owners see this channel. Write here to talk to it; send help for commands.`, permission_overwrites: this.overwrites(guild.id, owners) });
         if (!kept) list.push(channel);
         this.set((now) => ({ ...now, channels: { ...now.channels, [bot.id]: { id: channel.id, name: channel.name.slice(0, 100), slug } }, ...(kept ? {} : { access: { ...now.access, [channel.id]: owners } }) }));
-        if (!kept) await this.send(channel.id, `**${plain(bot.name)}** posts here: its alerts, and its results if you choose so in its settings in Trace. Only the owners see this channel. Write here to talk to it, or send help for its commands.`, false).catch(() => {});
+        if (!kept) await this.send(channel.id, `**${who}** posts here: its alerts, and its results if you choose so in its settings in Trace. Only the owners see this channel. Write here to talk to it, or send help for its commands.`, false).catch(() => {});
       } catch (error) { this.refused(error); if (this.cannot(error, guild.name)) break; }
     }
     await this.syncAccess(guild);

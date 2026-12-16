@@ -1631,7 +1631,7 @@ else app.whenReady().then(() => {
    */
   discord = new DiscordService(storageRoot, { version: app.getVersion(), cipher: systemCipher, ...(testDiscord() ?? {}),
     // Two bots of one name (names are a team's own) get channels named after their team too: `channel`.
-    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } const labels = bots.labels(); return saved.map((bot) => ({ id: bot.id, name: bot.name, ...(labels.get(bot.id) ? { channel: `${bot.name} ${labels.get(bot.id)}` } : {}), discord: bots!.extra.discord(bot.id), engine: bot.engine.engine, permissions: bot.permissions, chatSessionId: bot.chatSessionId, routines: bot.routines.map((routine) => routine.name), minutesPerRun: bot.budgets.minutesPerRun })); },
+    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } return saved.map((bot) => ({ id: bot.id, name: bot.name, ...(bots!.discordTeam(bot) ? { team: bots!.discordTeam(bot)! } : {}), discord: bots!.extra.discord(bot.id), engine: bot.engine.engine, permissions: bot.permissions, chatSessionId: bot.chatSessionId, routines: bot.routines.map((routine) => routine.name), minutesPerRun: bot.budgets.minutesPerRun })); },
     // Owners talk to bots from Discord (docs/bots.md, section 19): their messages are capped turns in the bot's chat, a few
     // words are commands, and approvals are answered here as from a phone (chatRemote), never raising a chat's level.
     talk: {

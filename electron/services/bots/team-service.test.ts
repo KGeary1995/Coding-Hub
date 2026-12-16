@@ -308,7 +308,7 @@ describe('pausing a team', () => {
     expect(runner.table!.map((row) => [row.botId, row.paused])).toEqual([[tess.id, true], [solo.id, false]]); expect(service.githubRoutines()).toEqual([]); expect(service.fire(tess.id, watch.id, 'github', 'x')).toBe(false);
     expect(await refused(ask({ action: 'bot-run-now', botId: tess.id, routineId: tess.routines[0].id }))).toMatchObject({ code: 'TEAM_PAUSED', message: 'Tess’s team is paused, so nothing runs. Resume the team, then run this.' });
     expect(service.chatRefusal(tess.chatSessionId)).toBe('Tess’s team is paused, so this was not sent. Resume the team on the Bots page, then send it again.'); expect(service.chatRefusal(solo.chatSessionId)).toBeNull();
-    expect(service.discordPaused(tess.id)).toBe('team'); expect(service.discordPaused(solo.id)).toBeNull(); expect(service.discordStatus(tess.id)).toContain('paused, as its team is (resume the team in Trace)');
+    expect(service.discordPaused(tess.id)).toBe('team'); expect(service.discordPaused(solo.id)).toBeNull(); expect(service.discordStatus(tess.id)).toMatch(/^\*\*Tess\*\* \([^\\/:]+\) is paused with its team \(resume the team in Trace, or on the phone\)\./); expect(service.discordStatus(solo.id)).toMatch(/^\*\*[^*]+\*\* is /);
     expect(await refused(service.discordTurn(tess.id, 'hi', [], 'ask', '[Discord]'))).toMatchObject({ code: 'TEAM_PAUSED' });
     clock.now = new Date('2026-12-15T08:00:20Z'); await service.tick(); await flush(); expect(service.store.runs(tess.id)).toEqual([]); expect(service.store.runs(solo.id)).toHaveLength(1); void delivered;
     // Every bot of the team paused by the team alone leaves nothing armed in it.

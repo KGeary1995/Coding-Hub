@@ -13,7 +13,9 @@ import type { DiscordRest } from './rest';
  * resume, stop, status, help); and the approvals that turn, or a routine in that chat, asks for are posted with Yes and No
  * buttons that answer them. An approval nobody answers counts as No after the bot's wait (15 minutes unless set).
  */
-export interface TalkBot { id: string; name: string; /** What its channel is named after when another bot has its name: its name and its team's (docs/bots.md, section 21). */ channel?: string; discord: DiscordBotSettings | null; engine?: 'claude' | 'codex' | 'gemini' | 'custom'; permissions?: 'ask' | 'edits' | 'full'; chatSessionId?: string; routines?: string[]; minutesPerRun?: number }
+/** A bot by its name and, in brackets, its team's: "Vera (Coding-Hub)". Its name alone when it has a folder of its own. */
+export const teamed = (bot: Pick<TalkBot, 'name' | 'team'>) => bot.team?.name ? `${plain(bot.name)} (${plain(bot.team.name)})` : plain(bot.name);
+export interface TalkBot { id: string; name: string; /** Its team (docs/bots.md, section 23): a key, and only the LAST part of its project folder, which its channel's name and what Trace says of it may carry. None for a bot with a folder of its own. */ team?: { key: string; name: string }; discord: DiscordBotSettings | null; engine?: 'claude' | 'codex' | 'gemini' | 'custom'; permissions?: 'ask' | 'edits' | 'full'; chatSessionId?: string; routines?: string[]; minutesPerRun?: number }
 /** What talking needs of the bots (BotService) and the chats (PtyManager); main.ts gives it. */
 export interface TalkHost {
   /**
@@ -135,7 +137,7 @@ export class DiscordTalk {
     if (!talksFromDiscord(bot.discord)) { await this.port.reply(botId, `Talking to ${plain(bot.name)} from Discord is off, so this was not sent to it. Turn on Talk to this bot from Discord in its settings in Trace. Commands still work: send help.`); return; }
     const refused = this.refusal(bot); if (refused) { await this.port.reply(botId, refused); return; }
     const paused = this.host.paused(botId);
-    if (paused) { await this.port.reply(botId, paused === 'all' ? 'Bots are paused; send resume all.' : paused === 'team' ? `${plain(bot.name)}’s team is paused, so this was not sent to it. Resume the team on the Bots page in Trace.` : `${plain(bot.name)} is paused; send resume.`); return; }
+    if (paused) { await this.port.reply(botId, paused === 'all' ? 'Bots are paused; send resume all.' : paused === 'team' ? `${teamed(bot)} is paused with its team, so this was not sent to it. Resume the team on the Bots page in Trace, or on the phone.` : `${plain(bot.name)} is paused; send resume.`); return; }
     // The queue and the day's limit before any picture is downloaded: a message that cannot go costs nothing.
     const list = this.waiting.get(botId) ?? [];
     if (list.length >= MAX_WAITING || this.port.turnsToday(botId) + list.length >= DISCORD_TURNS_PER_DAY) { await this.reject(bot, list.length >= MAX_WAITING); return; }
@@ -338,7 +340,7 @@ export class DiscordTalk {
       if (command.kind === 'help') return this.help(bot);
       if (command.kind === 'status') return `${before}${this.host.status(bot.id)}\nMessages from Discord today: ${this.port.turnsToday(bot.id)} of ${DISCORD_TURNS_PER_DAY}.`;
       if (command.kind === 'pause') { await this.host.pause(bot.id, true); return `${before}${name} is paused: what it was doing was stopped, and it runs nothing and takes no messages until you send resume.`; }
-      if (command.kind === 'resume') { await this.host.pause(bot.id, false); return this.host.paused(bot.id) === 'team' ? `${before}${name} is resumed, but its team is still paused. Resume the team on the Bots page in Trace.` : `${before}${name} is on again.`; }
+      if (command.kind === 'resume') { await this.host.pause(bot.id, false); return this.host.paused(bot.id) === 'team' ? `${before}${name} is resumed, but ${bot.team ? `its team, ${plain(bot.team.name)},` : 'its team'} is still paused. Resume the team on the Bots page in Trace, or on the phone.` : `${before}${name} is on again.`; }
       if (command.kind === 'resume-all') { await this.host.resumeAll(); return `${before}Every bot is on again.`; }
       if (command.kind === 'stop') return `${before}${this.stop(by)}`;
       if (command.kind !== 'run') return '';
