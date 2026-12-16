@@ -98,3 +98,13 @@ describe('a team and a bot in words', () => {
     expect(memberLabel({ name: 'Ops', title: 'Release manager' }, 'Ready')).toBe('Ops, Release manager, Ready'); expect(memberLabel({ name: 'Ops', title: ' ' }, 'Paused')).toBe('Ops, Paused');
   });
 });
+
+describe('a team’s name outside this computer (docs/bots.md, section 24)', () => {
+  it('is the last part of its folder, and nothing for a drive’s, a share’s or the disk’s root', async () => {
+    const { teamLabel } = await import('./bot-teams');
+    expect(teamLabel('C:\\Users\\k\\Projects\\Coding-Hub')).toBe('Coding-Hub'); expect(teamLabel('/home/k/projects/app/')).toBe('app'); expect(teamLabel('C:\\work\\d')).toBe('d'); expect(teamLabel('\\\\server\\share\\site')).toBe('site');
+    // A drive's letter and a share's name say where a project is, not what it is called.
+    for (const root of ['D:\\', 'D:', 'd:/', 'D', '/', '', '\\\\server\\share', '\\\\server\\share\\', '//nas/media']) expect([root, teamLabel(root)]).toEqual([root, '']);
+    for (const directory of ['C:\\a:b', '/x/y:z/']) expect(teamLabel(directory)).not.toMatch(/[\\/:]/);
+  });
+});

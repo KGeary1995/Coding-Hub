@@ -13,7 +13,7 @@ import { BOT_HOOK_PORT } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
 import type { MemoryNote, DayUsage as DayUsageTotals } from '../shared/hub';
-import { botActionRequest, remoteBots } from './services/remote/phone-data';
+import { remoteBots, runBotAction } from './services/remote/phone-data';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
 import { spawnChatProcess } from './services/chat/chat-process';
@@ -1897,14 +1897,14 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     tasks: () => tasks.list(),
     bots: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBots(bots.data(), (id) => customAgents?.look(id)?.name ?? id, (botId) => { try { return bots!.learning.view(bots!.store.bot(botId)).items; } catch { return []; } }); },
     botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
-      // A team by the key the phone was given, a skill as this computer drafted it (docs/bots.md, section 24): phone-data.ts.
-      await bots.execute(botActionRequest(request, bots.data(), (botId, routineId) => { try { return bots!.learning.summary(bots!.store.bot(botId)).offers.find((offer) => offer.routineId === routineId)?.skill ?? null; } catch { return null; } })); },
+      // A team by the key the device was given; no skill is saved from a phone or a linked computer (docs/bots.md, section 24): phone-data.ts.
+      await runBotAction(bots, request); },
     botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },
     // Bots' chats (docs/bots.md, section 22): every bot's that can chat, whether the host runs it or it is a channel in the workspace.
     botChats: () => botChats?.sessions() ?? [],
     botChatList: () => { if (!bots || !botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); const hosted = botChats.list(); const saved = new Set((storage?.load()?.sessions ?? []).map((session) => session.id));
       return bots.store.bots().filter((bot) => bot.engine.engine !== 'gemini').map((bot) => { const chat = hosted.find((item) => item.botId === bot.id); const state = manager.chatState(bot.chatSessionId); const attention = remote?.attentionOf(bot.chatSessionId) ?? null;
-        return { botId: bot.id, sessionId: bot.chatSessionId, running: Boolean(state), runId: state?.runId ?? null, busy: Boolean(state?.turnOpen), waiting: chat?.waiting?.message ?? attention, workspace: saved.has(bot.chatSessionId), queued: chat?.queued ?? 0, engine: bot.engine.engine as 'claude' | 'codex' | 'custom', ...(bot.engine.engine === 'custom' ? { agentName: customAgents?.look(bot.engine.agent)?.name ?? bot.engine.agent } : {}) }; }); },
+        return { botId: bot.id, sessionId: bot.chatSessionId, running: Boolean(state), runId: state?.runId ?? null, busy: Boolean(state?.turnOpen), waiting: chat?.waiting?.message ?? attention, workspace: saved.has(bot.chatSessionId), queued: chat?.queued ?? 0, name: bot.name, ...(bots!.discordTeam(bot) ? { team: bots!.discordTeam(bot)!.name } : {}), engine: bot.engine.engine as 'claude' | 'codex' | 'custom', ...(bot.engine.engine === 'custom' ? { agentName: customAgents?.look(bot.engine.agent)?.name ?? bot.engine.agent } : {}) }; }); },
     botChatSay: async (botId, text, images) => { if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images); },
     botChatName: (sessionId) => botChats?.nameOf(sessionId) ?? null,
     taskStatus: async (id, status) => { await setTaskStatus({ action: 'task-status', id, status }); },

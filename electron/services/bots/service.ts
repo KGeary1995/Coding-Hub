@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { ChatImage, StopBy } from '../../../shared/chat';
 import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_BOTS, MAX_RUN_EXTRA, REMOVE_UNDO_MS, routineHead, routineMessage, type Bot, type BotInput, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotTeamRecord, type BotView, type Routine } from '../../../shared/bots';
 import { BOT_ROLE_IDS, botRole, DEFAULT_ROLE, freeColor, LEAD_ROLE, nameKey, roleBot, type BotRoleId, type RoleEngine } from '../../../shared/bot-roles';
-import { botLabels, teamKey } from '../../../shared/bot-teams';
+import { botLabels, teamKey, teamLabel } from '../../../shared/bot-teams';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
 import { folderName, sameFolder } from '../../../shared/channel-name';
 import { validBotModel } from '../../../shared/bot-pickers';
@@ -1103,8 +1103,8 @@ export class BotService {
   }
   /** Whether a routine's run (or a job from another bot) is in this chat now: its approvals go to Discord too. */
   routineIn(sessionId: string): boolean { return [...this.active.values()].some((item) => item.where === 'chat' && item.sessionId === sessionId); }
-  /** A bot's team as Discord may be told it (docs/bots.md, section 24): a key, and only the LAST part of its project folder, with nothing of a drive or a separator; none for a bot with a folder of its own. */
-  discordTeam(bot: Pick<Bot, 'folder'>): { key: string; name: string } | null { if (bot.folder.kind !== 'project') return null; const name = folderName(bot.folder.directory).replace(/[\\/:]/g, '').trim(); return name ? { key: teamKey(bot.folder), name } : null; }
+  /** A bot's team as Discord may be told it (docs/bots.md, section 24): a key, and only the LAST part of its project folder, with nothing of a drive or a separator; none for a bot with a folder of its own, or whose project is a drive's or a share's root (`teamLabel`). */
+  discordTeam(bot: Pick<Bot, 'folder'>): { key: string; name: string } | null { if (bot.folder.kind !== 'project') return null; const name = teamLabel(bot.folder.directory); return name ? { key: teamKey(bot.folder), name } : null; }
   /** The bot in a few plain lines, for Discord's status: its state, last and next run, and whether it or every bot is paused. */
   discordStatus(botId: string): string {
     const data = this.data(); const view = data.bots.find((item) => item.id === botId); if (!view) throw new HubError('BOT_MISSING', 'This bot is no longer here.');

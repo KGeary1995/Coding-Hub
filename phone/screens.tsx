@@ -232,7 +232,7 @@ export function botGroups(data: RemoteBots): { team: PhoneTeam | null; bots: Pho
   const loose = data.bots.filter((bot) => !teams.some((team) => team.key === bot.teamKey));
   return [...teams.map((team) => ({ team, bots: data.bots.filter((bot) => bot.teamKey === team.key) })), ...(loose.length ? [{ team: null, bots: loose }] : [])];
 }
-/** "1 thing waits for you", "3 things wait for you": lessons, skills, an approval in a chat, and what is wrong with a bot. */
+/** "1 thing waits for you", "3 things wait for you": lessons, skills, an approval in a chat, and what is wrong with a bot, each of them a line of its team's Needs you. */
 export const waitWords = (count: number) => `${count} ${count === 1 ? 'thing waits' : 'things wait'} for you`;
 export const replyWords = (count: number) => `${count} new ${count === 1 ? 'reply' : 'replies'}`;
 /** What of a bot waits for the person: what the computer counts (lessons, skills, something wrong) and an approval or a question in its chat. */
@@ -243,25 +243,37 @@ export function teamLine(team: Pick<PhoneTeam, 'paused'>, bots: PhoneBot[], need
   return [`${bots.length || 'no'} ${bots.length === 1 ? 'bot' : 'bots'}`, team.paused ? 'paused' : working ? `${working} working` : '', needs ? waitWords(needs) : '', unread ? replyWords(unread) : ''].filter(Boolean).join(', ');
 }
 type Act = (action: RemoteBotAction, done: string, undo?: { action: RemoteBotAction; done: string }) => void;
+type ActNote = { text: string; undo?: { action: RemoteBotAction; done: string } };
+/**
+ * A bot action sent, then said: what was done (with its Undo), or what the computer answered. The list is read again
+ * either way: a refusal ("This lesson is no longer waiting. Refresh the list.", a team that is gone, a phone made
+ * watch-only meanwhile) means the list shown is stale, and the screen has no other refresh.
+ */
+export async function botAct(send: () => Promise<unknown>, done: string, undo: ActNote['undo'], say: (note: ActNote) => void, reload: () => void) {
+  try { await send(); say({ text: done, ...(undo ? { undo } : {}) }); } catch (error) { say({ text: (error as Error).message }); }
+  reload();
+}
 interface BotsListProps { data: RemoteBots; chats: RemoteBotChat[] | null; seen: Record<string, BotReplies>; canRun: boolean; act: Act; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean; openBotChat?: (botId: string, name: string) => void }
 /**
- * A team's Needs you, in one place (docs/bots.md, section 24): each approval or question in a bot's chat (answered in that
- * chat), each lesson that waits (Approve, Dismiss) and each skill offered (Approve saves it as the computer drafted it,
- * from the routine's instructions and its lessons; its text is instructions, so it is read and changed on the computer).
- * A watch-only phone reads them; the computer refuses its Approve and Dismiss whatever this screen shows.
+ * A team's Needs you, in one place (docs/bots.md, section 24), every thing its heading counts: each approval or question
+ * in a bot's chat (answered in that chat), each lesson that waits, shown whole (Approve, Dismiss), each skill offered
+ * (Dismiss only: its text is instructions and is not on the phone, so it is read and saved on the computer), and what is
+ * wrong with a bot that only the person can put right (said, and put right on the computer). A watch-only phone reads
+ * them; the computer refuses its Approve and Dismiss whatever this screen shows.
  */
 function TeamNeeds({ bots, chats, canRun, act, open }: { bots: PhoneBot[]; chats: RemoteBotChat[] | null; canRun: boolean; act: Act; open: (bot: PhoneBot) => (() => void) | null }) {
   const asks = bots.flatMap((bot) => { const waiting = chatOf(chats, bot.id)?.waiting; return waiting ? [{ bot, waiting }] : []; });
-  const items = bots.flatMap((bot) => (bot.waiting ?? []).map((item) => ({ bot, item }))); const count = asks.length + items.length;
+  const items = bots.flatMap((bot) => (bot.waiting ?? []).map((item) => ({ bot, item }))); const wrong = bots.filter((bot) => bot.problem); const count = asks.length + items.length + wrong.length;
   if (!count) return null;
   return <div className="phone-card team-needs"><h3>Needs you<span className="count waiting">{count}</span></h3><ul className="rows">
     {asks.map(({ bot, waiting }) => { const go = open(bot); return <li key={`ask-${bot.id}`} className="task"><div><strong>{botNameWords(bot)} asks in its chat</strong><p className="meta">{waiting}</p>{go && <div className="row"><button type="button" className="primary small" aria-label={`Open ${bot.name}’s chat to answer`} onClick={go}>Open chat</button></div>}</div></li>; })}
+    {wrong.map((bot) => <li key={`wrong-${bot.id}`} className="task"><div><strong>{botNameWords(bot)}: {bot.problem}</strong><p className="meta">Put this right on the computer: open Bots there and choose {bot.name}.</p></div></li>)}
     {items.map(({ bot, item }) => <li key={`${item.kind}-${bot.id}-${item.id}`} className="task"><div>
-      <strong>{item.kind === 'lesson' ? `${botNameWords(bot)} wants to keep a lesson` : `${botNameWords(bot)} offers a skill`}</strong>
-      <p className="meta">{item.routine} · {when(item.at)}</p>
-      {item.kind === 'lesson' ? <p className="need-text">{item.text}</p> : <p className="meta">How it does “{item.routine}”, written by Trace from that routine’s instructions and what its runs taught. Approve saves it as written; to read or change it first, open Bots on the computer.</p>}
+      <strong>{item.kind === 'lesson' ? `${botNameWords(bot)} wants to keep a lesson` : `${botNameWords(bot)} offers a skill for ${item.routine}`}</strong>
+      <p className="meta">{item.kind === 'lesson' ? `${item.routine} · ` : ''}{when(item.at)}</p>
+      {item.kind === 'lesson' ? <p className="need-text">{item.text}</p> : <p className="meta">Read and save it on the computer.</p>}
       {canRun && <div className="row">
-        <button type="button" className="primary small" aria-label={`Approve ${bot.name}’s ${item.kind} from ${item.routine}`} onClick={() => act(item.kind === 'lesson' ? { action: 'lesson-approve', botId: bot.id, id: item.id } : { action: 'skill-approve', botId: bot.id, routineId: item.id }, item.kind === 'lesson' ? `Approved: ${bot.name} keeps the lesson.` : `Approved: ${bot.name} has the skill.`)}>Approve</button>
+        {item.kind === 'lesson' && <button type="button" className="primary small" aria-label={`Approve ${bot.name}’s lesson from ${item.routine}`} onClick={() => act({ action: 'lesson-approve', botId: bot.id, id: item.id }, `Approved: ${bot.name} keeps the lesson.`)}>Approve</button>}
         <button type="button" className="small" aria-label={`Dismiss ${bot.name}’s ${item.kind} from ${item.routine}`} onClick={() => item.kind === 'lesson' ? act({ action: 'lesson-dismiss', botId: bot.id, id: item.id }, 'Lesson dismissed.', { action: { action: 'lesson-undismiss', botId: bot.id, id: item.id }, done: 'The lesson waits for you again.' }) : act({ action: 'skill-dismiss', botId: bot.id, routineId: item.id }, 'Skill dismissed: it is not offered again until the routine changes.')}>Dismiss</button></div>}
     </div></li>)}</ul>
     {!canRun && items.length > 0 && <p className="dim setting-locked">{needsRun('Approving and dismissing')}</p>}</div>;
@@ -308,7 +320,7 @@ export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = 
 /** `hasChannel`: whether a bot's chat is a channel the phone can open now (it is one only while it runs on the computer). */
 /** `openBotChat`: a bot's chat the computer runs on its Bots page, which is no channel (docs/bots.md, section 22). */
 export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () => true, openBotChat }: { canRun: boolean; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean; openBotChat?: (botId: string, name: string) => void }) {
-  const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState<{ text: string; undo?: { action: RemoteBotAction; done: string } } | null>(null);
+  const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState<ActNote | null>(null);
   // Each bot's chat: running, replying, waiting for an approval, or a channel in the computer's workspace (read apart: /api/bots keeps its shape).
   const [chats, , reloadChats] = useRoute<RemoteBotChat[]>('/api/bot-chats');
   // What this phone has read of each chat, as it was when the screen opened (opening a chat reads it: phone/main.ts).
@@ -316,7 +328,7 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
   // The computer says when bots' chats change (a reply ended, an approval waits): the chats are read again (BOT_CHATS_EVENT, phone/main.ts). The bots, which carry their pictures, are read as the screen opens and after each action.
   useEffect(() => { window.addEventListener(BOT_CHATS_EVENT, reloadChats); return () => window.removeEventListener(BOT_CHATS_EVENT, reloadChats); }, []);
   useEffect(() => { if (data && focus) document.getElementById(`bot-${focus}`)?.scrollIntoView({ block: 'start' }); }, [Boolean(data), focus]);
-  const act: Act = (action, done, undo) => { setNote(null); void post('/api/bot-action', action).then(() => { setNote({ text: done, ...(undo ? { undo } : {}) }); reload(); }, (e: Error) => setNote({ text: e.message })); };
+  const act: Act = (action, done, undo) => { setNote(null); void botAct(() => post('/api/bot-action', action), done, undo, setNote, reload); };
   if (error) return <LoadError message={error} onRetry={reload} />;
   if (!data) return <p className="dim">Loading…</p>;
   return <>

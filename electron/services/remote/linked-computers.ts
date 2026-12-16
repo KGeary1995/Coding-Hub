@@ -52,11 +52,9 @@ const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.numb
 /** Another computer's conversation list (its RemoteHistoryItem[], at most HISTORY_LIMIT there): the key as /api/history-resume takes it, long titles cut. */
 const HISTORY_SCHEMA = z.array(z.object({ key: z.string().min(1).max(200), engine: z.enum(['claude', 'codex', 'gemini']), title: z.string().max(10000).transform((title) => title.slice(0, 300)),
   folder: z.string().max(500), modified: z.string().max(40) })).max(100);
-/** Another computer's bots and their chats (its RemoteBots and RemoteBotChat[]): only what its tab says of them, long texts cut, anything else dropped. */
+/** Another computer's bots' chats (its RemoteBotChat[]): only what its tab says of them, long texts cut, anything else dropped. */
 const cut = (max: number) => z.string().max(10000).transform((text) => text.slice(0, max));
-const BOTS_SCHEMA = z.object({ bots: z.array(z.object({ id: z.string().min(1).max(100), name: cut(120), teamKey: z.string().max(100).optional() })).max(200),
-  teams: z.array(z.object({ key: z.string().max(100), name: cut(120), own: z.literal(true).optional() })).max(300).optional() });
-const BOT_CHATS_SCHEMA = z.array(z.object({ botId: z.string().min(1).max(100), running: z.boolean(), busy: z.boolean().catch(false), waiting: cut(300).nullable().catch(null), workspace: z.boolean().catch(false) })).max(200);
+const BOT_CHATS_SCHEMA = z.array(z.object({ botId: z.string().min(1).max(100), name: cut(120).optional().catch(undefined), team: cut(120).optional().catch(undefined), running: z.boolean(), busy: z.boolean().catch(false), waiting: cut(300).nullable().catch(null), workspace: z.boolean().catch(false) })).max(200);
 /** Another computer's channel settings (its GET /api/channel-settings, from 1.27): fields it adds later are dropped, long lists cut. */
 const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean(), running: z.boolean(),
   permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(),
@@ -428,19 +426,20 @@ export class LinkedComputers implements RemoteRelay {
     return listed.data;
   }
   /**
-   * That computer's bots, and each bot's chat that runs there now (its GET /api/bots and /api/bot-chats, which answer a
-   * linked computer as a phone), checked here and cut to what the tab says: names, a team's name, whether it replies or
-   * waits. A chat that is still a channel there is left out: it is among its channels already. To read only.
+   * Each bot's chat that runs on that computer now (its GET /api/bot-chats, which answers a linked computer as a phone
+   * and names each chat's bot and team): one small read, never its whole list of bots with their pictures. Checked here
+   * and cut to what the tab says. A chat that is still a channel there is left out: it is among its channels already.
+   * `bots`: how many of its bots can chat. To read only.
    */
   async botChats(id: string): Promise<LinkedBots> {
-    const link = this.linked(id); let bots: unknown; let chats: unknown;
-    try { [bots, chats] = await Promise.all(['api/bots', 'api/bot-chats'].map(async (path) => (await this.request(link, path, { signal: AbortSignal.timeout(20000) })).json() as Promise<unknown>)); }
+    const link = this.linked(id); let chats: unknown;
+    try { chats = await (await this.request(link, 'api/bot-chats', { signal: AbortSignal.timeout(20000) })).json(); }
     catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to see its bots’ chats from here.`); throw error; }
-    const listed = BOTS_SCHEMA.safeParse(bots); const running = BOT_CHATS_SCHEMA.safeParse(chats);
-    if (!listed.success || !running.success) throw new HubError('LINK_FAILED', `${link.name} sent a list of bots Trace could not read.`);
-    const team = (key: string | undefined) => listed.data.teams?.find((item) => item.key === key && !item.own)?.name;
-    return { bots: listed.data.bots.length, running: running.data.flatMap((chat): LinkedBotChat[] => { const bot = listed.data.bots.find((item) => item.id === chat.botId); if (!bot || !chat.running || chat.workspace) return [];
-      return [{ botId: bot.id, name: bot.name, ...(team(bot.teamKey) ? { team: team(bot.teamKey)! } : {}), busy: chat.busy, waiting: chat.waiting }]; }) };
+    const listed = BOT_CHATS_SCHEMA.safeParse(chats);
+    if (!listed.success) throw new HubError('LINK_FAILED', `${link.name} sent a list of bots’ chats Trace could not read.`);
+    // A Trace there that does not name each chat's bot (before this) cannot be said: nothing is, rather than chats with no names.
+    const named = listed.data.filter((chat) => chat.name);
+    return { bots: named.length, running: named.flatMap((chat): LinkedBotChat[] => !chat.running || chat.workspace ? [] : [{ botId: chat.botId, name: chat.name!, ...(chat.team ? { team: chat.team } : {}), busy: chat.busy, waiting: chat.waiting }]) };
   }
   /** Resumes one of its conversations there, as a new channel in its own workspace (its window adds it, as its phones' Resume does). */
   async resumeHistory(id: string, key: string) {

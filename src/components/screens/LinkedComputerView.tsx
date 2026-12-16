@@ -141,14 +141,19 @@ export function LinkedBotChatsLine({ name, bots }: { name: string; bots: LinkedB
     {bots.running.length > 0 && <>{bots.running.length === 1 ? 'A bot’s chat is' : `${bots.running.length} bots’ chats are`} running on {name}: {bots.running.map((chat, index) => <span key={chat.botId}>{index > 0 ? '; ' : ''}<strong>{chat.name}{chat.team ? ` (${chat.team})` : ''}</strong>{said(chat)}</span>)}. </>}
     Bots’ chats are not channels, so this tab does not show them: read and answer them on {name}’s Bots page, or from a phone paired with {name}.</span></p>;
 }
-/** Read as the tab opens or connects, and every 30 seconds while it is shown (bots' chats start and stop by themselves there, with no event for this tab). */
+/**
+ * Reads that computer's bots' chats as the tab opens or connects and every 30 seconds after (they start and stop by
+ * themselves there, with no event for this tab), but never while Trace's window is hidden: then once, as it is shown
+ * again. A read that fails keeps what was last said, so one timeout does not take the line away. Returns how to stop.
+ */
+export function watchLinkedBots(read: () => Promise<LinkedBots>, say: (bots: LinkedBots) => void, page: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'> = document, every = 30_000) {
+  let active = true; const once = () => { if (page.hidden) return; void read().then((value) => { if (active) say(value); }, () => {}); };
+  once(); const timer = setInterval(once, every); page.addEventListener('visibilitychange', once);
+  return () => { active = false; clearInterval(timer); page.removeEventListener('visibilitychange', once); };
+}
 function LinkedBotChats({ computer }: { computer: LinkedComputer }) {
   const [bots, setBots] = useState<LinkedBots | null>(null);
-  useEffect(() => {
-    if (!computer.connected) { setBots(null); return; }
-    let active = true; const read = () => { void workbench<LinkedBots>({ action: 'linked-bot-chats', id: computer.id }).then((value) => { if (active) setBots(value); }, () => { if (active) setBots(null); }); };
-    read(); const timer = setInterval(read, 30_000); return () => { active = false; clearInterval(timer); };
-  }, [computer.id, computer.connected]);
+  useEffect(() => { setBots(null); if (!computer.connected) return; return watchLinkedBots(() => workbench<LinkedBots>({ action: 'linked-bot-chats', id: computer.id }), setBots); }, [computer.id, computer.connected]);
   return <LinkedBotChatsLine name={computer.name} bots={bots} />;
 }
 /** The channels running on one linked computer, live. */

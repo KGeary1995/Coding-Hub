@@ -5,7 +5,7 @@ import type { LinkedComputer, RemoteChannel } from '../../../shared/remote';
 // The real modules draw terminals and need a DOM; a chat tile uses neither.
 vi.mock('../../runtime/linked-terminals', () => ({ linkedTerminal: () => { throw new Error('A chat tile has no terminal.'); } }));
 vi.mock('../../runtime/terminals', () => ({ focusTerminal: () => {}, routeTerminalEvent: () => {}, terminalDimensions: () => ({ cols: 100, rows: 24 }), releaseRemovedTerminals: () => {} }));
-const { LinkedBotChatsLine, LinkedTile } = await import('./LinkedComputerView');
+const { LinkedBotChatsLine, LinkedTile, watchLinkedBots } = await import('./LinkedComputerView');
 
 const channel = (fields: Partial<RemoteChannel>): RemoteChannel => ({ sessionId: 's1', channel: 1, title: 'Notes', engine: 'claude', runId: 'r1', running: true, attention: null, cols: null, rows: null, ...fields });
 const computer = (channels: RemoteChannel[]): LinkedComputer => ({ id: 'c1', name: 'MacBook', url: null, linked: true, connected: true, error: null, channels });
@@ -38,5 +38,25 @@ describe('another computer’s bots’ chats, on its tab (docs/bots.md, section 
     const idle = line({ bots: 2, running: [] }); expect(idle).toContain('Bots’ chats are not channels'); expect(idle).not.toContain('running on');
     expect(line({ bots: 1, running: [{ botId: 'b1', name: 'Vera', busy: false, waiting: null }] })).toContain('A bot’s chat is running on MacBook: <span><strong>Vera</strong> is ready</span>.');
     expect(line({ bots: 0, running: [] })).toBe(''); expect(line(null)).toBe('');
+  });
+});
+
+describe('reading another computer’s bots’ chats for its tab (docs/bots.md, section 24.5)', () => {
+  it('reads at once and every 30 seconds, never while the window is hidden, and keeps what was last said when a read fails', async () => {
+    vi.useFakeTimers();
+    try {
+      const listeners: (() => void)[] = []; const page = { hidden: false, addEventListener: (_type: string, listener: () => void) => { listeners.push(listener); }, removeEventListener: (_type: string, listener: () => void) => { listeners.splice(listeners.indexOf(listener), 1); } };
+      let reads = 0; let fail = false; const said: number[] = [];
+      const stop = watchLinkedBots(async () => { reads++; if (fail) throw new Error('timed out'); return { bots: reads, running: [] }; }, (bots) => said.push(bots.bots), page as never);
+      await vi.advanceTimersByTimeAsync(0); expect([reads, said]).toEqual([1, [1]]);
+      await vi.advanceTimersByTimeAsync(30_000); expect([reads, said]).toEqual([2, [1, 2]]);
+      // A read that fails says nothing: the line keeps its last value.
+      fail = true; await vi.advanceTimersByTimeAsync(30_000); expect([reads, said]).toEqual([3, [1, 2]]); fail = false;
+      // Hidden: no read at all, however long; shown again: one read at once.
+      page.hidden = true; await vi.advanceTimersByTimeAsync(300_000); expect(reads).toBe(3);
+      page.hidden = false; listeners[0](); await vi.advanceTimersByTimeAsync(0); expect([reads, said]).toEqual([4, [1, 2, 4]]);
+      // Stopped (the tab left): no more reads, the listener gone, and an answer still on its way is not said.
+      stop(); expect(listeners).toEqual([]); await vi.advanceTimersByTimeAsync(120_000); expect(reads).toBe(4);
+    } finally { vi.useRealTimers(); }
   });
 });

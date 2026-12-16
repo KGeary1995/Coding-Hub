@@ -82,11 +82,17 @@ const TEAM_PART = 40; const BOT_PART = 50;
  * bot's name too, or (5) another bot's channel has the very same name. So a server that gains a second team keeps "vera"
  * as it is and names the next channel "academy-tess"; and a twin that leaves does not rename the one that stays.
  */
+/**
+ * The names that are true of a bot: its name alone (`bare`), its team then its name (`full`), and its name then its team
+ * (`old`: what a twin's channel was named before team names led, "quill-academy"). With no team, all three are `bare`.
+ */
+export function channelForms(bot: Pick<ChannelBot, 'name' | 'team'>): { bare: string; team: string; full: string; old: string } {
+  const bare = channelSlug(bot.name); const team = slugged(bot.team, TEAM_PART); const short = slugged(bot.name, BOT_PART) || 'bot';
+  return { bare, team, full: team ? `${team}-${short}` : bare, old: team ? channelSlug(`${bot.name} ${bot.team}`) : bare };
+}
 export function channelNames(bots: readonly ChannelBot[]): Map<string, string> {
   const many = new Set(bots.map((bot) => bot.teamKey)).size > 1;
-  const forms = bots.map((bot) => { const bare = channelSlug(bot.name); const team = slugged(bot.team, TEAM_PART); const short = slugged(bot.name, BOT_PART) || 'bot';
-    // `old`: the name a twin's channel had before team names led ("quill-academy"), kept while it is still true.
-    return { bot, bare, team, full: team ? `${team}-${short}` : bare, old: team ? channelSlug(`${bot.name} ${bot.team}`) : bare, tail: `-${bot.id.slice(0, 4)}` }; });
+  const forms = bots.map((bot) => ({ bot, ...channelForms(bot), tail: `-${bot.id.slice(0, 4)}` }));
   type Form = typeof forms[number];
   const twin = (form: Form, pick: (item: Form) => string) => forms.some((other) => other !== form && pick(other) === pick(form));
   const names = new Map<string, string>(); const taken = new Set<string>(); const give = (form: Form, name: string) => { names.set(form.bot.id, name); taken.add(name); };

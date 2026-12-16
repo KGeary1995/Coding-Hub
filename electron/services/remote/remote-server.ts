@@ -27,7 +27,7 @@ import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import { ANSWERED, type AttentionKind } from '../../../shared/terminal-approval';
 import type { NativeConversation, Task } from '../../../shared/workbench';
-import { FROM_PHONE, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
+import { SKILL_ON_COMPUTER, FROM_PHONE, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
 import { type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
 import { OTHER_COMPUTERS_PLACE, PHONE_ACCESS_PLACE, WATCH_ONLY } from '../../../shared/settings-index';
 
@@ -245,7 +245,7 @@ const BOT_HOOK_BODY = 64 * 1024;
 const botChatSchema = z.object({ botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).default([]) }).strict();
 const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict(),
   // A team by the key /api/bots gave it (a hash, or the own-folder group's), never by a folder; a waiting lesson by its id, an offered skill by its routine (docs/bots.md, section 24).
-  z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.enum(['skill-approve', 'skill-dismiss']), botId: z.uuid(), routineId: z.uuid() }).strict()]);
+  z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.literal('skill-dismiss'), botId: z.uuid(), routineId: z.uuid() }).strict()]);
 const taskStatusSchema = z.object({ id: z.uuid(), status: z.enum(['todo', 'working', 'review', 'done']) }).strict();
 const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
 /** The same limits as the desktop's Memory (memory-write); a project must be one of this computer's channels'. */
@@ -1314,7 +1314,10 @@ export class RemoteServer {
     }
     if (request.method === 'POST' && url.pathname === '/api/bot-action') {
       if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
-      const parsed = botActionSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
+      const asked = await this.body(request);
+      // No device saves a skill, a linked computer neither (it may always start agents): its text is instructions and is never sent, so it is read and saved on the computer.
+      if ((asked as { action?: unknown } | null)?.action === 'skill-approve') return this.send(response, 403, { error: SKILL_ON_COMPUTER });
+      const parsed = botActionSchema.safeParse(asked); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
       if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       if (!this.host.botAction) return this.send(response, 409, { error: 'This computer cannot change its bots right now.' });

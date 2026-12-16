@@ -1,6 +1,6 @@
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { APP_FLAGS, laterId, takenType, CATEGORY_NAME, channelNames, CHANNEL_TYPES, codesIn, DEVELOPER_PORTAL, DISCORD_INTENTS, discordMessages, gatewayAllowed, inviteUrl, MAX_OWNERS, MEMBER_ALLOW, MESSAGE_FLAGS, PAIRING_MS, PAIRING_TRIES, PERMISSIONS, SNOWFLAKE, TOKEN_SHAPE, type DiscordView } from '../../../../shared/bot-discord';
+import { APP_FLAGS, laterId, takenType, CATEGORY_NAME, channelForms, channelNames, CHANNEL_TYPES, codesIn, DEVELOPER_PORTAL, DISCORD_INTENTS, discordMessages, gatewayAllowed, inviteUrl, MAX_OWNERS, MEMBER_ALLOW, MESSAGE_FLAGS, PAIRING_MS, PAIRING_TRIES, PERMISSIONS, SNOWFLAKE, TOKEN_SHAPE, type DiscordView } from '../../../../shared/bot-discord';
 import { HubError } from '../../cli/engine-adapter';
 import type { SecretCipher } from '../../remote/screen-sharing';
 import { DiscordGateway, type GatewayOptions } from './gateway';
@@ -351,8 +351,17 @@ export class DiscordService {
     for (const [botId, entry] of Object.entries(state.channels)) if (!list.some((channel) => channel.id === entry.id) && wanted.some((bot) => bot.id === botId)) { deleted.add(botId); this.channelGone(botId, entry.name); }
     const owners = state.owners.map((owner) => owner.id);
     let category = state.category && list.some((channel) => channel.id === state.category) ? state.category : list.find((channel) => channel.type === CHANNEL_TYPES.GUILD_CATEGORY && channel.name.toLowerCase() === CATEGORY_NAME.toLowerCase())?.id ?? null;
+    // A bot with no channel on record whose channel is there all the same (it was removed and brought back with Undo, which
+    // forgets the record; or discord.json was started again): a channel under Trace that no bot has, named one of the names
+    // true of this bot, is taken up before any name is chosen, so it is neither left behind nor doubled, and gets no second welcome.
+    if (category) for (const bot of wanted) {
+      if (deleted.has(bot.id) || this.state().channels[bot.id]) continue;
+      const taken = Object.values(this.state().channels).map((item) => item.id); const forms = channelForms({ name: bot.name, team: bot.team?.name ?? '' });
+      const found = [forms.full, forms.bare, forms.old].map((name) => list.find((channel) => channel.type === CHANNEL_TYPES.GUILD_TEXT && channel.parent_id === category && channel.name === name && !taken.includes(channel.id))).find(Boolean);
+      if (found) { if (category !== this.state().category) { const id = category; this.set((now) => ({ ...now, category: id })); } this.set((now) => ({ ...now, channels: { ...now.channels, [bot.id]: { id: found.id, name: found.name.slice(0, 100), slug: found.name.slice(0, 100) } } })); }
+    }
     // Each channel's name (shared/bot-discord.ts channelNames): its team said once the server holds more than one, and one that exists kept while it is still true and tells its bot apart, so no rename is spent that is not needed.
-    const names = channelNames(wanted.map((bot) => ({ id: bot.id, name: bot.name, teamKey: bot.team?.key ?? OWN_TEAM, team: bot.team?.name ?? '', ...(state.channels[bot.id] && !deleted.has(bot.id) ? { current: state.channels[bot.id].slug } : {}) })));
+    const names = channelNames(wanted.map((bot) => ({ id: bot.id, name: bot.name, teamKey: bot.team?.key ?? OWN_TEAM, team: bot.team?.name ?? '', ...(this.state().channels[bot.id] && !deleted.has(bot.id) ? { current: this.state().channels[bot.id].slug } : {}) })));
     for (const bot of wanted) {
       if (deleted.has(bot.id)) continue;
       const entry = this.state().channels[bot.id]; const slug = names.get(bot.id)!; const who = teamed(bot);

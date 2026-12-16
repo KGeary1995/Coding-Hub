@@ -165,10 +165,12 @@ export interface RemoteBot {
   teamKey?: string;
   /** What it is doing, in the computer's own words (shared/bot-teams.ts `botDoing`): "Ready", "Working on Morning check", "Paused with the team". */
   doing?: string;
-  /** How many things of it wait for the person: lessons to approve, skills offered, and one when something is wrong with it. Absent for none. */
+  /** How many things of it wait for the person, each of which the phone is also sent: the lessons and skills in `waiting`, and one for `problem`. Absent for none. */
   needs?: number;
-  /** The lessons and skills that wait for the person, to approve or dismiss (POST /api/bot-action). A skill's text is instructions, so only its routine is told. */
+  /** The lessons that wait for the person, to approve or dismiss, and the skills offered, to dismiss (POST /api/bot-action). A skill's text is instructions, so only its routine is told, and it is saved on the computer. */
   waiting?: RemoteBotWaiting[];
+  /** What is wrong with it that only the person can put right, in a few words (shared/bot-teams.ts `botProblem`); put right on the computer. Counted in `needs`. */
+  problem?: string;
 }
 /** A lesson (`id`: the lesson's) or an offered skill (`id`: its routine's) that waits for the person. `text`: a lesson's lines, whole. */
 export interface RemoteBotWaiting { kind: 'lesson' | 'skill'; id: string; routine: string; at: string; text?: string }
@@ -183,7 +185,8 @@ export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean; /** Every t
 export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' }
   | { action: 'team-pause' | 'team-resume'; team: string }
   | { action: 'lesson-approve' | 'lesson-dismiss' | 'lesson-undismiss'; botId: string; id: string }
-  | { action: 'skill-approve' | 'skill-dismiss'; botId: string; routineId: string };
+  /** An offered skill is only set aside from a phone: its text is instructions and is not sent, so it is read and saved on the computer. */
+  | { action: 'skill-dismiss'; botId: string; routineId: string };
 /**
  * A Claude Code or Codex conversation on this computer (GET /api/history), newest first. `folder` is only the last part
  * of its project folder's path ('' when the CLI did not record one); `key` is what POST /api/history-resume takes.
@@ -241,7 +244,7 @@ export type LinkedUpdateAnswer =
   | { state: 'checking' | 'current' | 'downloading' | 'installing'; version: string | null; message: string }
   | { state: 'refused'; reason: LinkedRefusal; version: string | null; message: string };
 /**
- * What a linked computer's tab says of that computer's bots (docs/bots.md, section 24): how many it has, and each bot's
+ * What a linked computer's tab says of that computer's bots (docs/bots.md, section 24): how many can chat, and each bot's
  * chat that runs there now (the host runs it on its Bots page, so it is no channel and has no tile here). To read only:
  * `team` is its team's name (a project folder's last part), `waiting` what it asks the person.
  */

@@ -490,7 +490,13 @@ else if (args.startsWith('serve --bg --https=443')) {
     // What the computer sends: the teams, by a key that is no folder; nothing of the project's path but its last part.
     const sent = await asPhone('/api/bots'); assert.equal(sent.status, 200); const sentTeam = sent.body.teams.find((item) => item.name === teamName); assert.match(sentTeam.key, /^t[0-9a-f]{20}$/);
     assert.deepEqual(sent.body.teams.map((item) => [item.name, item.paused, item.own === true]), [[teamName, false, false], ['Not in a project', false, true]]); assert.equal(sent.body.bots.find((item) => item.id === veraId).teamKey, sentTeam.key);
-    assert.ok(!JSON.stringify(sent.body).includes(path.basename(root)) && !/[\\/]project/.test(JSON.stringify(sent.body).replace(/\\\\/g, '\\')), 'no project folder path reaches the phone');
+    // Nothing of where the project is, in the bots or in their chats: not the folder as it is, as JSON writes it or with the other slash, not the folder above it, no drive and no separator before the team's name. The key is no plain hash of the folder.
+    const sentChats = await asPhone('/api/bot-chats'); const everything = JSON.stringify(sent.body) + JSON.stringify(sentChats.body); const plain = everything.replace(/\\\\/g, '\\');
+    for (const part of [project, project.replace(/\\/g, '/'), path.dirname(project), path.dirname(project).replace(/\\/g, '/'), path.basename(root), path.basename(path.dirname(root)) + path.sep + path.basename(root)]) assert.ok(!plain.includes(part) && !plain.toLowerCase().includes(part.toLowerCase()), `no part of the project folder’s path reaches the phone (${part})`);
+    assert.ok(!new RegExp(`[\\\\/:]\\s*${teamName}`).test(plain) && !/"[A-Za-z]:[\\/]/.test(plain), 'no drive or separator comes with the team’s name');
+    const { createHash } = require('node:crypto'); for (const guess of [project, project.toLowerCase(), project.replace(/\\/g, '/').toLowerCase(), 'project:' + project.replace(/\\/g, '/').toLowerCase()]) assert.ok(!createHash('sha256').update(guess).digest('hex').includes(sentTeam.key.slice(1)), 'the team’s key is not a hash of its folder');
+    // An offered skill cannot be saved from a phone, and this one may not act at all.
+    assert.equal((await asPhone('/api/bot-action', { action: 'skill-approve', botId: veraId, routineId: veraId })).status, 403);
     // Watch-only: no Pause the team, and the computer refuses the team's pause itself (403), whatever the screen shows.
     assert.equal(await phone.getByRole('button', { name: /the team/ }).count(), 0, 'a watch-only phone is offered no team pause');
     const refusedPause = await asPhone('/api/bot-action', { action: 'team-pause', team: sentTeam.key }); assert.equal(refusedPause.status, 403, 'the computer refuses a watch-only phone’s team pause'); assert.match(refusedPause.body.error, /Can start and stop agents/);
@@ -527,6 +533,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await page.locator('.bot-talk .chat-user-text').filter({ hasText: 'hello bot from the phone' }).waitFor(); await page.locator('.bot-talk .chat-thread').filter({ hasText: 'Wrote notes.txt.' }).waitFor();
     await phone.getByRole('button', { name: 'Back to Bots' }).click(); await phone.locator(`#bot-${botId}`).waitFor();
     // Allowed now: Pause the team on the phone pauses it on the computer, the phone says so in the computer's words, and Resume the team turns it on again.
+    const noSkill = await asPhone('/api/bot-action', { action: 'skill-approve', botId: veraId, routineId: veraId }); assert.equal(noSkill.status, 403); assert.equal(noSkill.body.error, 'Read and save this skill on the computer.', 'no phone saves a skill, one that may start agents neither');
     await team.getByRole('button', { name: `Pause the team ${teamName}`, exact: true }).click();
     await team.getByRole('button', { name: `Resume the team ${teamName}`, exact: true }).waitFor(); await team.locator(`#bot-${veraId}`).filter({ hasText: 'Paused with the team' }).waitFor();
     await team.locator('.bot-paused').filter({ hasText: 'This team is paused' }).waitFor(); assert.equal((await hostVera()).teamPaused, true, 'the phone’s team pause holds the team on the computer');
