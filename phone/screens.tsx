@@ -224,7 +224,7 @@ export function BotLearned({ bot }: { bot: Pick<RemoteBots['bots'][number], 'nam
     {bot.learned.map((item, index) => <div key={index} className="note-body"><p className="meta">{item.kind === 'skill' ? 'Skill' : 'Lesson'} · {item.routine} · {when(item.at)} · {LEARNED_STATUS[item.status]}</p>{item.text}</div>)}</details>;
 }
 /**
- * The groups the list is drawn in (docs/bots.md, section 23): the computer's teams in its order, each with its bots; a
+ * The groups the list is drawn in (docs/bots.md, section 24): the computer's teams in its order, each with its bots; a
  * computer that sends no teams (an earlier Trace) gets one group with no heading, the flat list it always was.
  */
 export function botGroups(data: RemoteBots): { team: PhoneTeam | null; bots: PhoneBot[] }[] {
@@ -245,7 +245,7 @@ export function teamLine(team: Pick<PhoneTeam, 'paused'>, bots: PhoneBot[], need
 type Act = (action: RemoteBotAction, done: string, undo?: { action: RemoteBotAction; done: string }) => void;
 interface BotsListProps { data: RemoteBots; chats: RemoteBotChat[] | null; seen: Record<string, BotReplies>; canRun: boolean; act: Act; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean; openBotChat?: (botId: string, name: string) => void }
 /**
- * A team's Needs you, in one place (docs/bots.md, section 23): each approval or question in a bot's chat (answered in that
+ * A team's Needs you, in one place (docs/bots.md, section 24): each approval or question in a bot's chat (answered in that
  * chat), each lesson that waits (Approve, Dismiss) and each skill offered (Approve saves it as the computer drafted it,
  * from the routine's instructions and its lessons; its text is instructions, so it is read and changed on the computer).
  * A watch-only phone reads them; the computer refuses its Approve and Dismiss whatever this screen shows.
@@ -266,7 +266,7 @@ function TeamNeeds({ bots, chats, canRun, act, open }: { bots: PhoneBot[]; chats
     </div></li>)}</ul>
     {!canRun && items.length > 0 && <p className="dim setting-locked">{needsRun('Approving and dismissing')}</p>}</div>;
 }
-/** The bots, a team at a time as the computer's Bots page has them (docs/bots.md, section 23): drawn from what was read, so it is checked as markup. */
+/** The bots, a team at a time as the computer's Bots page has them (docs/bots.md, section 24): drawn from what was read, so it is checked as markup. */
 export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = null, hasChannel = () => true, openBotChat }: BotsListProps) {
   // A chat that is still a channel on the computer is read as that channel (its own Replied), so it has no count here.
   const unread = (bot: PhoneBot) => { const chat = chatOf(chats, bot.id); return chat?.workspace ? 0 : unreadReplies(chat?.replies, seen[bot.id]); };
@@ -303,7 +303,7 @@ export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = 
       {bots.length ? <div className="rows">{bots.map(row)}</div> : <p className="dim">No bots in this team yet. Add one on the computer (Bots).</p>}
     </section>; })}</>;
 }
-/** Bots (docs/bots.md, sections 8 and 23): each team and its bots; run a routine now, pause a bot, a team or all, approve what waits, and open a bot's chat. */
+/** Bots (docs/bots.md, sections 8 and 24): each team and its bots; run a routine now, pause a bot, a team or all, approve what waits, and open a bot's chat. */
 /** `focus`: the bot an alert was about (docs/bots.md, section 14), scrolled to and marked once the list is read. */
 /** `hasChannel`: whether a bot's chat is a channel the phone can open now (it is one only while it runs on the computer). */
 /** `openBotChat`: a bot's chat the computer runs on its Bots page, which is no channel (docs/bots.md, section 22). */

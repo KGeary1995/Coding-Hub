@@ -491,6 +491,9 @@ the phone opens any channel, when it runs), and is not shown for a bot whose `ch
 Webhook secrets and settings are not on the phone.
 A bot's `learned` list (section 12) is shown to read under **What <bot> learned**: each item's kind, routine, time and
 status, and a lesson's text (a waiting one too). A skill's text is instructions, so the phone gets none.
+From bot teams' stage 5 (section 24) the screen is grouped by team, a team is paused and resumed from the phone, and a
+waiting lesson or an offered skill is approved or dismissed there: where this section says a flat list, or that a team
+is paused only on the computer, section 24 is how it is now.
 Scheduled jobs were never on the phone, a linked computer or in device sync (checked: `remote-server.ts`,
 `device-sync.ts`, `phone/`), so no older phone or computer reads them; an older phone app is not served, as this
 Trace serves its own.
@@ -1406,7 +1409,7 @@ nothing and Settings says to pair one.
 
 Once an owner is paired, each bot whose **Post to Discord** is on (a bot's settings, kept in `bots-extra.json` as
 `bots.<id>.discord: { full?, handoffs? }`; the entry means on) gets a text channel named after it (`channelSlug`: lower
-case, letters and digits with dashes; a bot whose name another bot has is named with its team too, "quill-academy": section 21.8) under a **Trace** category Trace makes (or finds by name), with a topic and a welcome
+case, letters and digits with dashes; a bot whose name another bot has is named with its team too, "quill-academy": section 21.8; from bot teams' stage 5 the team leads the name, "coding-hub-vera", and section 24.4 says when a name carries it and when a channel is renamed) under a **Trace** category Trace makes (or finds by name), with a topic and a welcome
 post. **The category and the channels are private:** made with overwrites that deny @everyone View Channel (the @everyone
 role's id is the server's) and allow the bot and each owner View Channel, Send Messages and Read Message History. As owners
 are added or removed, each channel's overwrites follow (`discord.json` `access` says which owners each channel lets in); a
@@ -2051,6 +2054,10 @@ bot that joined and a team added; errors stay on the page, as before.
 
 ### 21.8 The phone and Discord
 
+Stage 5 (section 24) changed three things said here: the phone is sent every team's name and groups its list by team,
+a phone that may start and stop agents pauses and resumes a team, and Discord's channel names put the team first and
+are not renamed back when a twin leaves.
+
 `/api/bots` and `/api/bot-action` are as they were, with two optional fields on a bot: **`team`**, only for a bot whose
 name another bot has (names are a team's own now): its team's name, shown beside its name (two of one team, or of no
 project, get the start of their id too: `botLabels`); no other bot's folder reaches a phone. **`teamPaused`**: its team
@@ -2289,7 +2296,7 @@ a stopped one shows its saved conversation and a message starts it. The computer
 goes to the run there is now. A waiting approval says "Needs you: …" under the bot, and its alert is "<bot> needs you",
 opening the phone's Bots at that bot.
 
-**Linked computers:** the routes answer a linked computer as they answer a phone (it may always start agents), but the
+**Linked computers** (from stage 5 the tab says which bots' chats run there and where to read them: section 24.5)**:** the routes answer a linked computer as they answer a phone (it may always start agents), but the
 linked computer's tab in Trace has never had a Bots screen, and none was added. A bot's chat that the host runs is no
 longer among that computer's channels, so **a linked computer cannot see or write to it** until such a screen exists.
 A bot whose chat is still a channel is shown there as before.
@@ -2353,3 +2360,182 @@ through a quit and taken up at start; a real update with a bot's reply under way
 and then continued on the page; a Codex or custom agent bot's saved conversation while stopped; a turn from Discord and a
 hand-off in the running app (their delivery is unit-tested); the person's event hooks firing for a bot's chat; the page
 at its narrow sizes with a long conversation; a screen reader's reading of it; a Mac.
+
+## 24. Bot teams, stage 5: the phone and Discord follow the teams
+
+The phone's Bots screen and Discord's channel names now know the teams of sections 20 to 22, and a linked computer's
+tab says where bots' chats are. Not in this stage: the Team room, on the phone or in Discord. This section is numbered
+24 so that stage 4 (built on another branch) can take 23.
+
+The owner's rules, which this stage keeps: a phone without **Can start and stop agents** is watch-only, and **the
+computer** refuses what it may not do (403), not the phone's screen alone; no time is shown in UTC; **no project folder
+path reaches a phone or Discord**, only a folder's last part, which is the team's name.
+
+### 24.1 What the computer sends a phone
+
+`GET /api/bots` keeps every field it had, and adds optional ones (`remoteBots`, `phoneTeams`,
+`electron/services/remote/phone-data.ts`):
+
+- **`teams`**: every team in the computer's order (by name, **Not in a project** last), each
+  `{ key, name, paused, lead, own? }`. A team with no bots yet (a record in `bot-teams.json`) is listed too.
+  - **`key`** is `t` and the first 20 hex digits of the SHA-256 of the team's own key. A team's own key is
+    `project:<folder>`, which must not leave the computer; the phone's key says nothing of the folder. The group of bots
+    with their own folder is `own` (and has `own: true`).
+  - **`name`** is only the LAST part of the project folder, with nothing of a drive or a separator. The computer's rail
+    tells two folders that end alike apart by more of their path ("one/app"); a phone gets a number instead ("app",
+    "app (2)").
+  - **`lead`** is the id of the bot that leads it, or null.
+- **On each bot:** `teamKey` (its team's `key`), `doing` (what it is doing in the computer's own words, `botDoing` in
+  `shared/bot-teams.ts`: "Ready", "Working on Morning check", "Paused with the team", "A routine needs a new secret"),
+  `needs` (lessons that wait, skills offered, and one more when something is wrong with it; absent for none) and
+  `waiting` (each lesson that waits, whole, with its id; each skill offered, by its routine's id and name, **without its
+  text**: a skill's text is instructions, drafted from the routine's own, and instructions never go to a phone).
+- `team` (only for a bot whose name another bot has) and `teamPaused` are as section 21.8 left them.
+
+`GET /api/bot-chats` adds, on a chat with any, **`replies: { since, count }`**: the replies that ended in that bot's chat
+(not ones that failed) since Trace started on the computer (`RemoteServer.onChat`). It is kept in memory only.
+
+**The test that asserted "no folder"** (`phone.test.ts`) asserted that not even a folder's last part reached the phone
+for a bot with no name twin. By the owner's rule the last part is the team's name and may be sent, so the test now
+asserts that the last part appears exactly once (the team's name) and that no drive, parent folder or separator does.
+
+### 24.2 What a phone may ask
+
+`POST /api/bot-action` (needs **Can start and stop agents**; a watch-only phone gets **403** from the computer before
+the request is even read as an action) takes, beside `run`, `pause`, `resume`, `pause-all` and `resume-all`:
+
+| Action | What it does on the computer |
+|---|---|
+| `team-pause`, `team-resume` `{ team }` | `team` is a key from `/api/bots`, checked as `own` or `t` and 20 hex digits: a folder is never taken from a phone. The computer finds the team with that key and asks `bot-team-pause` for its folder (section 21.5). A key it does not have: "This team is no longer on the computer. Refresh the list." (409). `own`: "Bots that are not in a project are paused one at a time, or with Pause all." |
+| `lesson-approve`, `lesson-dismiss`, `lesson-undismiss` `{ botId, id }` | The learning requests of section 12 (`bot-learning-approve`, `-dismiss`, `-undismiss`), with the lesson's id |
+| `skill-approve`, `skill-dismiss` `{ botId, routineId }` | `skill-approve` saves the skill **as this computer drafted it** (`bot-skill-save` with the offer's own draft: the routine's instructions and its lessons in effect, screened as section 12.4 says). The phone sends no skill text, and one sent is refused (400). `skill-dismiss` is `bot-skill-dismiss` |
+
+`botActionRequest` (`phone-data.ts`) turns each into the bots' own request; `main.ts` runs it through
+`BotService.execute`, so every rule of the page holds (a backup under way refuses it, a lesson no longer waiting says
+so). Before this stage a phone could read a bot's lessons (a waiting one too) and act on none.
+
+### 24.3 The phone's Bots screen
+
+`phone/screens.tsx` (`BotsScreen` reads, `BotsList` draws):
+
+- **A heading for each team**, in the computer's order, with its bots under it; **Not in a project** for bots with their
+  own folder. Under the name, one line: "3 bots, 1 working, 2 things wait for you, 1 new reply · Led by Scout" (or
+  "paused" in place of who is working). A team with no bots says so and that bots are added on the computer.
+- **Each bot** keeps all it had (its picture, **Open chat**, **Pause** / **Resume**, each routine with **Run now**, its
+  last and next run in the phone's own time, **What it learned**), and shows its role (its `title`), what it is doing in
+  the computer's words, and a line of counts when there is something: "2 things wait for you · 1 new reply".
+- **The team's pause** is said under its name. A phone that may start and stop agents has **Pause the team** /
+  **Resume the team** beside the name; Not in a project has neither (it is no team: Pause all, or each bot's own).
+- **Needs you**, once for each team with anything waiting: each approval or question in a bot's chat (**Open chat**
+  answers it there), each lesson that waits, shown whole, and each skill offered, with **Approve** and **Dismiss**. A
+  dismissed lesson has **Undo** in the line that says so. An offered skill says what it is made from and that Approve
+  saves it as written; to read or change it first, the person opens Bots on the computer.
+- **A watch-only phone** reads all of it (the pause, the counts, the lessons) and is shown no Pause, Run now, Approve or
+  Dismiss, with the line that says where to change that. The computer refuses each anyway.
+- **Unread replies** are this phone's own: the computer's count (`replies`) less what this phone had read when it last
+  had that bot's chat on the screen (kept on the phone under `trace-bot-replies-seen`: a count and when the count
+  began, nothing of the chat). A computer that started again counts from nothing, so all it has counted since is unread;
+  a phone that never opened the chat has read none. A chat that is still a channel on the computer has no count here:
+  it is read as that channel. The computer's own unread count (section 22.5) is its window's and is not this one.
+- **Kept current:** the chats are read again when the computer says bots' chats changed (the stream's `bot-chats`); the
+  bots, which carry their pictures, as the screen opens and after each action.
+- **A computer that sends no teams** (an earlier Trace) gets the flat list the screen always drew.
+
+### 24.4 Discord: channel names say the team
+
+`channelNames` (`shared/bot-discord.ts`), used by `DiscordService.syncChannels` for the bots whose Post to Discord is
+on. Each bot's team reaches Discord as its project folder's last part only (`BotService.discordTeam`).
+
+**A new channel** is named:
+
+1. the bot's name alone ("vera"), while every posting bot is in one team;
+2. its team and its name ("coding-hub-vera"), once the server holds bots of more than one team (bots with their own
+   folder count as one more), or when another posting bot has its name;
+3. with the start of its id after that ("app-quill-8888"), when its team's name and its own are another bot's too (two
+   projects whose folders end alike).
+
+A bot with its own folder has no team to say. Names are in Discord's form: lower case, letters and digits with dashes,
+at most 100 characters (a team's part at most 40, a bot's at most 50), and no two alike.
+
+**A channel that exists is renamed only when its name is no longer true of its bot, or no longer tells it apart.** A
+rename is one Discord request and Discord allows few for a channel, so none is spent on a name that only could be
+better. It is renamed when:
+
+1. the bot was renamed;
+2. its name says a team the bot is no longer in (its folder changed);
+3. it is the bot's name alone, and another posting bot now has that name;
+4. it says the team, and another bot of a team by that name has the bot's name too;
+5. another bot's channel has the very same name.
+
+So a server that gains a second team **keeps "vera" as it is** and names the next channel "academy-tess"; a team that
+leaves again does not rename "coding-hub-vera" back; and a twin that leaves does not rename the one that stays. A
+twin's channel from before this stage ("quill-academy", its name before its team) is kept while it is still true. A
+channel the person renamed in Discord keeps their name, as before (Trace compares the name it gave, not the name now).
+
+**Categories are left alone.** Trace makes one **Trace** category and keeps one id for it (`discord.json` `category`),
+with its own owners' access. A category for each team would need a category per team in that file, access kept for
+each, and a move of every existing channel (a request each, under the same limits); that is not cheap or safe to add
+here, so every bot's channel stays under **Trace**.
+
+**Wording:** `status` names the team ("**Vera** (Coding-Hub) is idle.", "…is paused with its team (resume the team in
+Trace, or on the phone)."); a message to a bot of a paused team answers "Vera (Coding-Hub) is paused with its team, so
+this was not sent to it. Resume the team on the Bots page in Trace, or on the phone."; `resume` inside a paused team
+says "…but its team, Coding-Hub, is still paused."; a new channel's topic and welcome name the team. A team is still
+paused and resumed in Trace or from a phone, not from Discord.
+
+### 24.5 Linked computers
+
+Stage 3 left a gap (section 22.8): a bot's chat that the host runs is no channel, so a linked computer's tab has no
+tile for it. **The smallest honest thing was done: the tab says so, and says which run.** Above that computer's tiles,
+one line (`LinkedBotChatsLine`, `LinkedComputerView.tsx`): "2 bots' chats are running on MacBook: **Vera
+(Coding-Hub)** needs you ("Approve Write: notes.txt"); **Scout** is replying. Bots' chats are not channels, so this
+tab does not show them: read and answer them on MacBook's Bots page, or from a phone paired with MacBook." With bots but
+none running, only the last sentence; with no bots, or a Trace there that cannot say, nothing.
+
+It is read with the routes that computer already answers a linked computer (`/api/bots` and `/api/bot-chats`), through
+one new request, `linked-bot-chats` (`LinkedComputers.botChats`), which checks the answer and keeps only names, a
+team's name, and whether each replies or waits. It is read as the tab opens or connects and every 30 seconds while it is
+shown. A chat that is still a channel there is left out: it is among its channels.
+
+**Why not tiles:** putting bots' chats among that computer's channels would also put them in what this computer
+passes on to its own phones, in Needs you and the channel counts here, and under every channel control (Start, Restart,
+Close, Settings, + Channel "like this one"), each of which would have to refuse a session that is no channel; and an
+earlier Trace on the other side would draw one as an ordinary chat tile with all of those. That is more than this stage
+can do safely. So a linked computer still **cannot read or write** a bot's chat that the host runs; it now says where
+that is done.
+
+### 24.6 Where this departs from the brief, and why
+
+- **Existing channels keep their names when a second team arrives** (24.4). The brief asked both for names that say the
+  team and for no needless rename; the rule above follows the second for channels that exist.
+- **No category per team** (24.4).
+- **A skill is approved on the phone without being read there** (24.2): its text never goes to a phone. It is the
+  computer's own draft from what is already in effect. This needs the owner's word (see the report).
+- **Unread replies are counted on the phone**, since Trace started on the computer (24.3): the computer's own count is
+  its window's, kept in memory there.
+- **The folder test's assertion changed** (24.1), and so did stage 1's test that the phone's list carries no `doing`: it now carries what the bot is doing as words, never the routine's id.
+- **A linked computer gets a line, not the chats** (24.5).
+- **Discord's `status` names the team for every bot in a project**, not only where two teams post.
+
+### 24.7 Tests, and not tried
+
+Unit: `phone.test.ts` (the teams and each bot's new fields, one folder in two spellings, folders that end alike, an
+empty team, no path in anything sent; what waits; each phone action as the bots' own request, a team found by its key;
+**403 for a watch-only phone on all twelve writes** and 200 for one that may act; what the route refuses as malformed,
+a folder in place of a key among it; replies counted), `phone/screens.test.tsx` (the headings and their order, role and
+state words, the counts, the team's pause and its buttons, Needs you, a watch-only phone, the flat list, unread),
+`phone/state.test.ts` (what the phone has read), `shared/bot-discord.test.ts` (the naming rules, Discord's form and
+length, no two alike, each case of a rename and each case of none, and that naming again changes nothing),
+`discord/service.test.ts` (a second team's channel named with its team and no rename of the first, a team change as
+one rename, one category), `discord/talk.test.ts` and `team-service.test.ts` (the wording), `linked-computers.test.ts`
+(the list read from another computer, cut and checked; its channels unchanged) and `LinkedComputerView.test.tsx` (the
+line). In the running app, `scripts/remote-smoke.cjs`: the phone's Bots screen by team for a bot in the project and one
+with its own folder, no path in what is sent, a watch-only phone offered no team pause and refused it by the computer
+(403) with nothing paused, then **Pause the team** and **Resume the team** from a phone that may act.
+
+Not tried: Approve and Dismiss of a real waiting lesson or offered skill from a phone in the running app (the routes
+and the mapping are unit-tested; the smoke has no bot with one waiting); unread replies on a real phone across a
+restart of Trace; a real Discord server (every Discord check used the stand-in), so a real rename, Discord's own limit
+on renames and how a long team name reads there; a linked computer's line against a second real computer; a real
+phone's screen sizes for the new headings (only what `scripts/phone-screen-smoke.cjs` already checks); a screen reader's
+reading of the grouped list.

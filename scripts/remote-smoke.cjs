@@ -477,7 +477,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     const asPhone = (route, body) => phone.evaluate(async ([route, body]) => { const response = await fetch(route, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: response.status, body: await response.json().catch(() => null) }; }, [route, body]);
     const mayRun = card.getByRole('switch', { name: 'Can start and stop agents' });
     const setMayRun = async (on) => { await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded(); if ((await mayRun.isChecked()) !== on) await mayRun.click(); for (let i = 0; i < 100 && (await mayRun.isChecked()) !== on; i++) await new Promise((resolve) => setTimeout(resolve, 100)); assert.equal(await mayRun.isChecked(), on); };
-    // A bot in the project's team beside Scout, who has a folder of its own (docs/bots.md, section 23): the phone's Bots screen is by team.
+    // A bot in the project's team beside Scout, who has a folder of its own (docs/bots.md, section 24): the phone's Bots screen is by team.
     const veraId = await page.evaluate(async (bot) => { const saved = await window.codingHub.workbench({ action: 'bot-save', bot }); if (!saved.ok) throw new Error(saved.error.message); return saved.value.bots.find((item) => item.name === 'Vera').id; }, { ...chatBot('Vera'), title: 'Reviewer', folder: { kind: 'project', directory: project } });
     const hostVera = () => page.evaluate(async (id) => (await window.codingHub.workbench({ action: 'bot-list' })).value.bots.find((item) => item.id === id), veraId);
     await setMayRun(false);

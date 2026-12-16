@@ -20,7 +20,7 @@ describe('Discord numbers', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ client_id: '1098765432109876543', scope: 'bot', permissions: '805432336' });
   });
 
-  it('names each bot’s channel: its team said once there is more than one, in Discord’s form, no two alike (docs/bots.md, section 23)', () => {
+  it('names each bot’s channel: its team said once there is more than one, in Discord’s form, no two alike (docs/bots.md, section 24)', () => {
     const HUB = { teamKey: 'project:c:/work/coding-hub', team: 'Coding-Hub' }; const ACADEMY = { teamKey: 'project:d:/sites/academy', team: 'Academy' }; const OWN = { teamKey: 'own', team: '' };
     const names = (bots: ChannelBot[]) => Object.fromEntries(channelNames(bots));
     // One team: the bot's name alone, as before. More than one: the team leads, and a bot with a folder of its own has none to say.

@@ -1103,7 +1103,7 @@ export class BotService {
   }
   /** Whether a routine's run (or a job from another bot) is in this chat now: its approvals go to Discord too. */
   routineIn(sessionId: string): boolean { return [...this.active.values()].some((item) => item.where === 'chat' && item.sessionId === sessionId); }
-  /** A bot's team as Discord may be told it (docs/bots.md, section 23): a key, and only the LAST part of its project folder, with nothing of a drive or a separator; none for a bot with a folder of its own. */
+  /** A bot's team as Discord may be told it (docs/bots.md, section 24): a key, and only the LAST part of its project folder, with nothing of a drive or a separator; none for a bot with a folder of its own. */
   discordTeam(bot: Pick<Bot, 'folder'>): { key: string; name: string } | null { if (bot.folder.kind !== 'project') return null; const name = folderName(bot.folder.directory).replace(/[\\/:]/g, '').trim(); return name ? { key: teamKey(bot.folder), name } : null; }
   /** The bot in a few plain lines, for Discord's status: its state, last and next run, and whether it or every bot is paused. */
   discordStatus(botId: string): string {

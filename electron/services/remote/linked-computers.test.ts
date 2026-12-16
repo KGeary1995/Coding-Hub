@@ -50,7 +50,7 @@ async function runningPhone(server: RemoteServer) { const token = await phoneTok
 const PC = '11111111-1111-4111-8111-111111111111'; const MAC = '22222222-2222-4222-8222-222222222222';
 
 describe('linked computers', () => {
-  it('reads another computer’s running bot chats for its tab: names and a team’s name only, a chat that is a channel left out (docs/bots.md, section 23)', async () => {
+  it('reads another computer’s running bot chats for its tab: names and a team’s name only, a chat that is a channel left out (docs/bots.md, section 24)', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host;
     const bot = (id: string, name: string, teamKey: string) => ({ id, name, title: 'Reviewer', avatar: { initial: name[0], color: '#4f8cff' }, agent: 'Claude Code', state: 'idle' as const, paused: false, lastRun: null, nextAt: null, chatSessionId: `chat-${id}`, routines: [], teamKey, doing: 'Ready' });
     const chat = (botId: string, more: Partial<RemoteBotChat>): RemoteBotChat => ({ botId, sessionId: `chat-${botId}`, running: true, runId: 'r', busy: false, waiting: null, workspace: false, queued: 0, engine: 'claude', ...more });

@@ -124,7 +124,7 @@ describe('a watch-only phone', () => {
   });
 });
 
-describe('what this phone has read of a bot’s chat (docs/bots.md, section 23)', () => {
+describe('what this phone has read of a bot’s chat (docs/bots.md, section 24)', () => {
   it('keeps a count for each bot on the phone, and reads a broken or missing record as nothing read', async () => {
     const { vi } = await import('vitest'); const { repliesSeen, unreadReplies } = await import('./state');
     const kept = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } });

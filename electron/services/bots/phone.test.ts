@@ -23,7 +23,7 @@ const data: BotData = { pausedAll: false, runnerRoutines: true, bots: [{
 describe('bots on the phone', () => {
   it('shows what the Bots page shows, without settings, instructions, folders or apps', () => {
     const bots = remoteBots(data, (id) => id === 'hermes' ? 'Hermes Agent' : id);
-    // Its team (docs/bots.md, section 23): a key that is a hash, and a name that is only the project folder's last part.
+    // Its team (docs/bots.md, section 24): a key that is a hash, and a name that is only the project folder's last part.
     const key = phoneTeamKey(teamKey(data.bots[0].folder)); expect(key).toMatch(/^t[0-9a-f]{20}$/);
     expect(bots).toEqual({ pausedAll: false, teams: [{ key, name: 'secret-project', paused: false, lead: null }], bots: [{ id: data.bots[0].id, name: 'ops', title: 'Release manager', avatar: { initial: 'O', color: '#4f8cff' }, agent: 'Hermes Agent', state: 'idle', paused: false, lastRun: { at: '2026-12-07T08:01:00.000Z', result: 'done', note: 'Replied in the bot’s chat.' }, nextAt: '2026-12-08T08:00:00.000Z', chatSessionId: data.bots[0].chatSessionId, routines: [{ id: data.bots[0].routines[0].id, name: 'Morning check', trigger: 'Weekdays at 08:00 (Europe/London)', paused: false }], teamKey: key, doing: 'Ready' }] });
     // Nothing of the folder but its last part: no drive, no parent folder, no separator.
@@ -47,7 +47,7 @@ describe('bots on the phone', () => {
     for (const bot of alike) { expect(bot.team).not.toMatch(/[\\/:]/); expect(JSON.stringify(bot)).not.toMatch(/Clients|acme/); }
   });
 
-  it('groups the bots by team for a phone: each team’s name, pause and lead, never its folder (docs/bots.md, section 23)', () => {
+  it('groups the bots by team for a phone: each team’s name, pause and lead, never its folder (docs/bots.md, section 24)', () => {
     const bot = (id: string, name: string, directory: string | null, more: Partial<BotData['bots'][number]> = {}) => ({ ...data.bots[0], id, name, title: 'Reviewer', folder: directory ? { kind: 'project' as const, directory } : { kind: 'own' as const }, ...more });
     const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'; const C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'; const D = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'; const E = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
     const hub = 'C:\\Users\\k\\Claude\\Projects\\Coding-Hub';
@@ -130,7 +130,7 @@ describe('bots on the phone', () => {
     expect((await fetch(`${base}/api/bots`)).status).toBe(401);
   });
 
-  it('refuses a watch-only phone every write to bots on the computer (403), the team’s pause and the lessons and skills too; a phone that may start agents does each (docs/bots.md, section 23)', async () => {
+  it('refuses a watch-only phone every write to bots on the computer (403), the team’s pause and the lessons and skills too; a phone that may start agents does each (docs/bots.md, section 24)', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-phone-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
     const actions: RemoteBotAction[] = []; const key = phoneTeamKey(teamKey(data.bots[0].folder)); const botId = data.bots[0].id; const routineId = data.bots[0].routines[0].id; const id = '10101010-1010-4101-8101-101010101010';
     const server = new RemoteServer(root, { sessions: () => [], running: () => [], write: () => {}, bots: () => remoteBots(data, (name) => name), botAction: async (action) => { actions.push(action); if (action.action === 'team-pause' && action.team !== key) throw new (await import('../cli/engine-adapter')).HubError('TEAM_MISSING', 'This team is no longer on the computer. Refresh the list.'); } }, 0, '', async () => 'sent');
@@ -180,7 +180,7 @@ describe('bots on the phone', () => {
     // A running one: answered through /api/chat with its session id, though it is no channel.
     expect((await fetch(`${base}/api/chat`, { method: 'POST', headers, body: JSON.stringify(answer) })).status).toBe(200); expect(chats).toEqual([answer]);
     expect((await fetch(`${base}/api/bot-chat`, { method: 'POST', headers, body: JSON.stringify({ botId: 'nope', text: 'x' }) })).status).toBe(400);
-    // Replies that end in a bot's chat are counted for phones (a failed one, and a channel's, are not): what a phone has not read (docs/bots.md, section 23).
+    // Replies that end in a bot's chat are counted for phones (a failed one, and a channel's, are not): what a phone has not read (docs/bots.md, section 24).
     const run = '12121212-1212-4121-8121-121212121212'; const done = (sessionId: string, isError = false) => server.onChat({ sessionId, runId: run, event: { type: 'done', isError, error: isError ? 'Failed.' : null } });
     done(chatSession); done(chatSession); done(chatSession, true); done('33333333-3333-4333-8333-333333333333');
     const counted = await (await fetch(`${base}/api/bot-chats`, { headers })).json() as RemoteBotChat[]; expect(counted[0].replies).toMatchObject({ count: 2 }); expect(Number.isNaN(Date.parse(counted[0].replies!.since))).toBe(false);

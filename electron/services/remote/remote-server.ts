@@ -244,7 +244,7 @@ const BOT_HOOK_BODY = 64 * 1024;
 /** A phone's message for a bot's chat (POST /api/bot-chat), as /api/chat takes a message's text and images. */
 const botChatSchema = z.object({ botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).default([]) }).strict();
 const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict(),
-  // A team by the key /api/bots gave it (a hash, or the own-folder group's), never by a folder; a waiting lesson by its id, an offered skill by its routine (docs/bots.md, section 23).
+  // A team by the key /api/bots gave it (a hash, or the own-folder group's), never by a folder; a waiting lesson by its id, an offered skill by its routine (docs/bots.md, section 24).
   z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.enum(['skill-approve', 'skill-dismiss']), botId: z.uuid(), routineId: z.uuid() }).strict()]);
 const taskStatusSchema = z.object({ id: z.uuid(), status: z.enum(['todo', 'working', 'review', 'done']) }).strict();
 const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();

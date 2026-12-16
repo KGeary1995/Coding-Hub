@@ -161,7 +161,7 @@ export interface RemoteBot {
   learned?: { kind: 'lesson' | 'skill'; status: 'saved' | 'pending' | 'offered' | 'undone'; routine: string; at: string; text?: string }[];
   /** Posts to Discord (docs/bots.md, section 18): whether its channel is made, and the channel's name. Nothing else of Discord reaches a phone. */
   discord?: { linked: boolean; channel: string | null };
-  /** Its team's key in `RemoteBots.teams` (docs/bots.md, section 23): never a folder. Absent from a computer before teams reached the phone. */
+  /** Its team's key in `RemoteBots.teams` (docs/bots.md, section 24): never a folder. Absent from a computer before teams reached the phone. */
   teamKey?: string;
   /** What it is doing, in the computer's own words (shared/bot-teams.ts `botDoing`): "Ready", "Working on Morning check", "Paused with the team". */
   doing?: string;
@@ -173,7 +173,7 @@ export interface RemoteBot {
 /** A lesson (`id`: the lesson's) or an offered skill (`id`: its routine's) that waits for the person. `text`: a lesson's lines, whole. */
 export interface RemoteBotWaiting { kind: 'lesson' | 'skill'; id: string; routine: string; at: string; text?: string }
 /**
- * A team of bots as a phone sees it (docs/bots.md, section 23). `key` is a short hash, never the project folder; `name` is
+ * A team of bots as a phone sees it (docs/bots.md, section 24). `key` is a short hash, never the project folder; `name` is
  * only the folder's last part ("Not in a project" for the group of bots with their own folder, whose `own` is set and which
  * has no pause). `lead`: the id of the bot that leads it.
  */
@@ -241,7 +241,7 @@ export type LinkedUpdateAnswer =
   | { state: 'checking' | 'current' | 'downloading' | 'installing'; version: string | null; message: string }
   | { state: 'refused'; reason: LinkedRefusal; version: string | null; message: string };
 /**
- * What a linked computer's tab says of that computer's bots (docs/bots.md, section 23): how many it has, and each bot's
+ * What a linked computer's tab says of that computer's bots (docs/bots.md, section 24): how many it has, and each bot's
  * chat that runs there now (the host runs it on its Bots page, so it is no channel and has no tile here). To read only:
  * `team` is its team's name (a project folder's last part), `waiting` what it asks the person.
  */
@@ -277,7 +277,7 @@ export type LinkedComputerRequest =
   | { action: 'linked-history'; id: string }
   /** Resumes one of them there, as a new channel in its own workspace (`key` from linked-history). */
   | { action: 'linked-history-resume'; id: string; key: string }
-  /** Its bots' chats that run now (LinkedBots), to say on its tab: they are no channels there (docs/bots.md, section 23). */
+  /** Its bots' chats that run now (LinkedBots), to say on its tab: they are no channels there (docs/bots.md, section 24). */
   | { action: 'linked-bot-chats'; id: string }
   /** Starts Trace there when it is closed, through its start service (Let my other computers start Trace here). */
   | { action: 'linked-open-trace'; id: string }

@@ -41,7 +41,7 @@ function talkHost(): TalkHost {
 }
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-talk-')); fake = new FakeDiscord(TOKEN); api = (await fake.listen()).api; fake.heartbeatInterval = 60_000;
-  // Both in one team, so each channel is named after its bot alone (docs/bots.md, section 23).
+  // Both in one team, so each channel is named after its bot alone (docs/bots.md, section 24).
   bots = [{ id: OPS, name: 'Ops', team: HUB, discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
     { id: CODEX, name: 'Coder', team: HUB, discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
   turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');

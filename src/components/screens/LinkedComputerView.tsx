@@ -130,7 +130,7 @@ export function LinkedTile({ computer, channel }: { computer: LinkedComputer; ch
 }
 
 /**
- * That computer's bots' chats (docs/bots.md, section 23). Trace there runs each bot's chat on its Bots page, so it is no
+ * That computer's bots' chats (docs/bots.md, section 24). Trace there runs each bot's chat on its Bots page, so it is no
  * channel and this tab has no tile for it: the tab says which run now and where to read and answer them, and draws none.
  * Nothing is said of a computer with no bots, or one whose Trace cannot say.
  */

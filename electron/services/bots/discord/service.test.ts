@@ -136,7 +136,7 @@ describe('Discord: channels and posting', () => {
     expect(service.channelOf(OPS)).toEqual({ channel: 'ops', note: null });
   });
 
-  it('names a new channel after its team once the server holds bots of more than one team, and renames none that exists for it (docs/bots.md, section 23)', async () => {
+  it('names a new channel after its team once the server holds bots of more than one team, and renames none that exists for it (docs/bots.md, section 24)', async () => {
     const HUB = { key: 'project:c:/work/coding-hub', name: 'Coding-Hub' }; const ACADEMY = { key: 'project:d:/sites/academy', name: 'Academy' };
     bots = bots.map((bot) => ({ ...bot, team: HUB })); await paired();
     // One team: the bot's name alone, as before.

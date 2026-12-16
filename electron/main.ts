@@ -1897,7 +1897,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     tasks: () => tasks.list(),
     bots: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBots(bots.data(), (id) => customAgents?.look(id)?.name ?? id, (botId) => { try { return bots!.learning.view(bots!.store.bot(botId)).items; } catch { return []; } }); },
     botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
-      // A team by the key the phone was given, a skill as this computer drafted it (docs/bots.md, section 23): phone-data.ts.
+      // A team by the key the phone was given, a skill as this computer drafted it (docs/bots.md, section 24): phone-data.ts.
       await bots.execute(botActionRequest(request, bots.data(), (botId, routineId) => { try { return bots!.learning.summary(bots!.store.bot(botId)).offers.find((offer) => offer.routineId === routineId)?.skill ?? null; } catch { return null; } })); },
     botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },
     // Bots' chats (docs/bots.md, section 22): every bot's that can chat, whether the host runs it or it is a channel in the workspace.

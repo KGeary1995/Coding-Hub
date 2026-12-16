@@ -11,7 +11,7 @@
 .linked-computer-status { min-width: 0; color: var(--tr-fg-dim); font: var(--tr-t-small); }
 .linked-computer-status.off { color: var(--tr-warning); }
 [data-contrast="high"] .linked-computer-status:not(.off) { color: var(--tr-fg); }
-/* That computer's bots' chats, which are no channels (docs/bots.md, section 23): one quiet line above its tiles, wrapping. */
+/* That computer's bots' chats, which are no channels (docs/bots.md, section 24): one quiet line above its tiles, wrapping. */
 .linked-bot-chats { flex: none; display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--tr-fg-dim); font: var(--tr-t-small); overflow-wrap: anywhere; }
 .linked-bot-chats svg { flex: none; margin-top: 2px; }
 .linked-bot-chats strong { color: var(--tr-fg); font-weight: 600; }

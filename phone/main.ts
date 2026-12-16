@@ -1225,7 +1225,7 @@ async function showBotChat(botId: string, name: string) {
       if (answer.queued) alertText(`All ${BOT_CHAT_LIMIT} of the computer’s bots’ chats are busy: your message goes as soon as one is free.`);
       for (let tries = 0; tries < 60 && current === sessionId; tries++) { const next = await read().catch(() => undefined); if (next?.running) { if (`${next.runId}:${next.running}` !== drawn) mount(next); return; } await new Promise((resolve) => setTimeout(resolve, 1000)); }
     } }); };
-  // Its replies so far are read on this phone, and each that ends while it is on the screen (docs/bots.md, section 23).
+  // Its replies so far are read on this phone, and each that ends while it is on the screen (docs/bots.md, section 24).
   mount(entry); listen(sessionId); repliesSeen.mark(botId, entry.replies);
   // Its chat starts and stops by itself on the computer (a routine, its idle stop): drawn again for its new run, so a
   // message goes to the run there is now, or starts one. Its thread stays (showSaved).

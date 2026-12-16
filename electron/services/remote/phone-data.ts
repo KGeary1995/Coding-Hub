@@ -40,7 +40,7 @@ const WAITING_TEXT = 1000;
  */
 export const phoneTeamKey = (key: string) => key === OWN_TEAM ? OWN_TEAM : `t${createHash('sha256').update(key).digest('hex').slice(0, 20)}`;
 /**
- * The teams as a phone names them (docs/bots.md, section 23), in the computer's order: only the LAST part of a project
+ * The teams as a phone names them (docs/bots.md, section 24), in the computer's order: only the LAST part of a project
  * folder, with nothing of a drive or a separator. The computer's rail tells two folders that end alike apart by more of
  * their path ("one/app"); a phone gets a number instead ("app", "app (2)").
  */
@@ -53,7 +53,7 @@ export function phoneTeams(data: Pick<BotData, 'bots' | 'teams'>): { team: BotTe
   });
 }
 /**
- * The Bots page for a phone (docs/bots.md, sections 8 and 23): no settings, instructions or secrets. `learned`: a bot's
+ * The Bots page for a phone (docs/bots.md, sections 8 and 24): no settings, instructions or secrets. `learned`: a bot's
  * "What it learned" list (section 12); a skill's text is instructions (drafted from its routine's), so a phone gets only
  * its kind, status and routine. `teams`, and each bot's `teamKey`, `doing`, `needs` and `waiting`, are what the phone
  * groups its list by: a team is named by its folder's last part and keyed by a hash, so no folder reaches a phone.

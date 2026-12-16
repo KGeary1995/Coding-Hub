@@ -67,7 +67,7 @@ export const watchesOnly = (phone: { canRun?: boolean } | null) => phone !== nul
 export const tabOutdated = (mounted: boolean, phone: { canRun?: boolean } | null) => mounted !== (phone?.canRun ?? false);
 /**
  * A bot's chat's replies as the computer counts them (GET /api/bot-chats `replies`: since Trace started there) and as this
- * phone last read them (docs/bots.md, section 23): what came since is unread here. A computer that started again counts
+ * phone last read them (docs/bots.md, section 24): what came since is unread here. A computer that started again counts
  * from nothing, so all it has counted since is unread; a phone that never opened the chat has read none.
  */
 export interface BotReplies { since: string; count: number }

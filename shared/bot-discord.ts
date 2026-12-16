@@ -67,7 +67,7 @@ export interface ChannelBot { id: string; name: string; teamKey: string; team: s
 /** A team's part of a channel's name, and a bot's after it: with a dash and the start of an id, under Discord's 100 characters. */
 const TEAM_PART = 40; const BOT_PART = 50;
 /**
- * The channel name of each bot that posts to Discord (docs/bots.md, section 23), in Discord's own form (lower case,
+ * The channel name of each bot that posts to Discord (docs/bots.md, section 24), in Discord's own form (lower case,
  * letters and digits with dashes, at most 100 characters), no two alike.
  *
  * A NEW channel: the bot's name alone ("vera") while every posting bot is in one team; its team and its name

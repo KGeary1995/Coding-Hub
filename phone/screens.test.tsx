@@ -93,7 +93,7 @@ describe('a paused bot, and two bots of one name, on the phone (docs/bots.md, se
   });
 });
 
-describe('the phone’s Bots screen, by team (docs/bots.md, section 23)', () => {
+describe('the phone’s Bots screen, by team (docs/bots.md, section 24)', () => {
   const bot = (id: string, name: string, teamKey: string, more: Partial<RemoteBots['bots'][number]> = {}): RemoteBots['bots'][number] => ({ id, name, title: 'Reviewer', avatar: { initial: name[0], color: '#4f8cff' }, agent: 'Claude Code', state: 'idle', paused: false, lastRun: null, nextAt: null, chatSessionId: `chat-${id}`, routines: [{ id: `routine-${id}`, name: 'Morning check', trigger: 'Weekdays at 08:00', paused: false }], teamKey, doing: 'Ready', ...more });
   const lesson = { kind: 'lesson' as const, id: 'lesson-1', routine: 'Deploy hook', at: '2026-12-07T08:00:00.000Z', text: '<i>Use the branch name.</i>\nTag after the build.' }; const skill = { kind: 'skill' as const, id: 'routine-vera', routine: 'Morning check', at: '2026-12-07T09:00:00.000Z' };
   const data: RemoteBots = { pausedAll: false, teams: [{ key: 'tacademy', name: 'Academy', paused: true, lead: null }, { key: 'thub', name: 'Coding-Hub', paused: false, lead: 'scout' }, { key: 'tempty', name: 'Empty-Site', paused: false, lead: null }, { key: 'own', name: 'Not in a project', paused: false, lead: null, own: true }],
