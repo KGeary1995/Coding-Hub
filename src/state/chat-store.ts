@@ -108,10 +108,13 @@ export function flushChatDeltas(sessionId?: string) {
  * A chat run started. A fresh conversation starts an empty thread; a resumed one keeps what this window showed, with a
  * line saying the agent continues from there (earlier messages from before Trace opened are in its own history).
  * `agent`: its name in those lines (it said Claude for every agent before 1.43.0).
+ * `quiet`: a bot's chat on the Bots page (docs/bots.md, section 22), which starts and stops by itself: its thread goes on
+ * with no line about it, and a message of the person's shown while it started keeps its working state.
  */
-export function chatStarted(sessionId: string, runId: string, resumed: boolean, agent = 'The agent') {
+export function chatStarted(sessionId: string, runId: string, resumed: boolean, agent = 'The agent', quiet = false) {
   // A new conversation has no last reply: an Undo or Redo its agent was never told of is not said to it (/clear, a fresh restart).
   if (!resumed) undoNoteSent(sessionId);
+  if (quiet) { update(sessionId, (current) => resumed ? { ...current, runId, suggestion: null } : { ...EMPTY, runId }); return; }
   update(sessionId, (current) => resumed && current.items.length
     ? { ...current, runId, busy: false, suggestion: null, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text: `Restarted. ${agent} continues this conversation.`, error: false }] }
     : { ...EMPTY, runId, items: resumed ? [{ kind: 'notice', order: ++counter, id: nextId(), text: `Resumed a saved conversation. Earlier messages are in ${agent}’s history; new ones appear here.`, error: false }] : [] });
@@ -153,6 +156,8 @@ export function chatSent(sessionId: string, text: string, images: ChatImage[], b
   update(sessionId, (current) => ({ ...current, busy: busy || current.busy, suggestion: null, items: [...current.items, { kind: 'user', order: ++counter, id, text, images: images.map((image) => `data:${image.mediaType};base64,${image.data}`), at: new Date().toISOString(), whole: true }] }));
   return id;
 }
+/** A message shown as sent is not being answered yet (it waits for a free bot chat): the working state it began ends. */
+export function chatRested(sessionId: string) { if (thread(sessionId).busy) update(sessionId, (current) => ({ ...current, busy: false })); }
 /** The suggested reply was used or set aside (the person wrote): it goes. */
 export function chatSuggestionUsed(sessionId: string) { if (thread(sessionId).suggestion) update(sessionId, (current) => ({ ...current, suggestion: null })); }
 /** A message Trace sent for the person that the agent did not take and that is tried again later (a /compact refused as busy): it leaves the thread. */

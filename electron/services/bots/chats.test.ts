@@ -18,15 +18,16 @@ function setup(count = 1) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-chats-')); roots.push(root);
   const clock = { now: 1_000_000 }; const bots = Array.from({ length: count }, (_, index) => makeBot(['Scout', 'Vera', 'Tess', 'Quill', 'Rhea', 'Bram'][index] ?? `Bot ${index}`));
   const runs = new Map<string, { runId: string; turnOpen: boolean; awaiting: boolean }>();
-  const started: { sessionId: string; config: ChannelConfig }[] = []; const stopped: string[] = []; const sent: { sessionId: string; text: string }[] = []; const caps: string[] = []; const uncaps: string[] = []; const lists: BotChatView[][] = [];
-  const state = { conversations: new Set<string>(), workspace: new Set<string>(), paused: new Map<string, string>(), kept: [] as string[], continueOn: true, failSend: false };
+  const started: { sessionId: string; config: ChannelConfig }[] = []; const stopped: string[] = []; const sent: { sessionId: string; text: string; shown?: true }[] = []; const caps: string[] = []; const uncaps: string[] = []; const lists: BotChatView[][] = [];
+  const state = { conversations: new Set<string>(), workspace: new Set<string>(), paused: new Map<string, string>(), kept: [] as string[], continueOn: true, failSend: false, tiles: [] as { sessionId: string; engine: string; conversation: string; profile: string | null }[] };
   let chats!: BotChats;
   const host: BotChatsHost = {
     bots: () => bots, refusal: (bot) => state.paused.get(bot.id) ?? null, folderOf: () => root, profileOf: () => null, inWorkspace: (id) => state.workspace.has(id),
     hasConversation: (_engine, id) => state.conversations.has(id),
     start: async (sessionId, _cwd, config) => { started.push({ sessionId, config }); const runId = randomUUID(); runs.set(sessionId, { runId, turnOpen: false, awaiting: false }); chats.sessionEvent({ type: 'started', sessionId, runId, engine: 'claude', pid: 4242, cwd: root }); return { runId }; },
     stop: async (sessionId, runId) => { stopped.push(sessionId); runs.delete(sessionId); chats.sessionEvent({ type: 'exit', sessionId, runId, exitCode: 0 }); },
-    send: (reference, text) => { if (state.failSend) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'); sent.push({ sessionId: reference.sessionId, text }); runs.get(reference.sessionId)!.turnOpen = true; },
+    send: (reference, text, _images, shown) => { if (state.failSend) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'); sent.push({ sessionId: reference.sessionId, text, ...(shown ? { shown: true } : {}) }); runs.get(reference.sessionId)!.turnOpen = true; },
+    tiles: () => state.tiles,
     state: (id) => runs.get(id) ?? null,
     cap: (id) => { caps.push(id); }, uncap: (id) => { uncaps.push(id); },
     changed: (list) => { lists.push(list); }, kept: async () => state.kept, continueOn: () => state.continueOn,
@@ -77,8 +78,9 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     clock.now += 10 * 60_000; chats.tick(); expect(stopped).toEqual([]); // replying
     replied(scout); clock.now += 4 * 60_000; chats.tick(); expect(stopped).toEqual([]); // not idle long enough (the reply's end counts)
     runs.get(scout.chatSessionId)!.awaiting = true; clock.now += 2 * 60_000; chats.tick(); expect(stopped).toEqual([]); // waits for an approval
-    runs.get(scout.chatSessionId)!.awaiting = false; chats.setWriting(scout.chatSessionId, true); chats.tick(); expect(stopped).toEqual([]); // being written in
-    clock.now += 61_000; chats.tick(); await flush(); expect(stopped).toEqual([scout.chatSessionId]); // the writing report lapsed
+    runs.get(scout.chatSessionId)!.awaiting = false; chats.setWriting(scout.chatSessionId, true, true); chats.tick(); expect(stopped).toEqual([]); // being typed in
+    // A draft only left in its box (told again by the window, not typed) does not keep it running.
+    clock.now += 61_000; chats.setWriting(scout.chatSessionId, true); chats.tick(); await flush(); expect(stopped).toEqual([scout.chatSessionId]);
     expect(view(scout)?.status).toBe('stopped');
   });
 
@@ -101,12 +103,14 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
   });
 
   it('delivers a routine’s message with no window: held while written in, replying or waiting, capped at the routine’s level, the cap lifted when it does not go', async () => {
-    const { bots: [scout], chats, sent, caps, uncaps, runs, replied, state } = setup();
+    const { bots: [scout], chats, sent, caps, uncaps, runs, replied, state, clock } = setup();
     expect(await chats.deliver(request(scout), turn)).toBe('sent'); expect(caps).toEqual([scout.chatSessionId]); expect(sent.at(-1)?.text).toContain('[Routine "Check"');
     expect(await chats.deliver(request(scout), turn)).toBe('held'); // replying
     replied(scout); runs.get(scout.chatSessionId)!.awaiting = true; expect(await chats.deliver(request(scout), turn)).toBe('held');
     runs.get(scout.chatSessionId)!.awaiting = false; chats.setWriting(scout.chatSessionId, true); expect(await chats.deliver(request(scout), turn)).toBe('held');
-    chats.setWriting(scout.chatSessionId, false); state.failSend = true;
+    // A report the window does not repeat lapses after a minute: a window that crashed cannot hold a chat for good.
+    const sentBefore = sent.length; clock.now += 61_000; expect(await chats.deliver(request(scout), turn)).toBe('sent'); expect(sent).toHaveLength(sentBefore + 1); replied(scout);
+    chats.setWriting(scout.chatSessionId, true); chats.setWriting(scout.chatSessionId, false); state.failSend = true;
     await expect(chats.deliver(request(scout), turn)).rejects.toThrow(/stale/); expect(uncaps).toEqual([scout.chatSessionId]);
   });
 
@@ -136,10 +140,41 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     state.continueOn = false; chats.quitting([scout.chatSessionId]); expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).quit).toBeUndefined();
   });
 
+  it('goes on with the conversation of a chat that was a channel in the workspace, once that channel is closed: the same id, nothing moved', async () => {
+    const { bots: [scout, vera], chats, state, started, root } = setup(2);
+    const conversation = '22222222-3333-4444-8555-666666666666'; state.conversations.add(conversation);
+    // Its chat is a channel (opened before bots' chats were on their page), saved with its conversation: the host runs none for it.
+    state.workspace.add(scout.chatSessionId); state.tiles = [{ sessionId: scout.chatSessionId, engine: 'claude', conversation, profile: null }, { sessionId: vera.chatSessionId, engine: 'codex', conversation, profile: null }, { sessionId: 'a-channel', engine: 'claude', conversation: '33333333-3333-4444-8555-666666666666', profile: null }];
+    await expect(chats.say(scout.id, 'hello')).rejects.toThrow(/open as a channel in the workspace/);
+    chats.tick();
+    // Kept for the bot whose chat it is, on the same agent: not another agent's conversation, and not a channel that is no bot's.
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats).toEqual({ [scout.id]: { conversation, engine: 'claude' } });
+    // The channel is closed: the page's chat resumes that conversation, and reads it while stopped.
+    state.workspace.clear(); state.tiles = [];
+    expect(chats.transcript(scout.chatSessionId)).toEqual({ engine: 'claude', conversation, profile: null });
+    await chats.say(scout.id, 'hello again'); expect(started[0]).toMatchObject({ sessionId: scout.chatSessionId, config: { resumeId: conversation } });
+  });
+
+  it('lists every bot’s chat a phone may read (not a Gemini CLI bot’s), clears what waited when its reply ends, and holds the person’s queued message as theirs', async () => {
+    const { bots, chats, runs, view, replied, sent } = setup(5); bots.push(makeBot('Quill', { engine: { engine: 'gemini', model: '' } }));
+    expect(chats.sessions()).toEqual(bots.slice(0, 5).map((bot) => bot.chatSessionId));
+    await chats.say(bots[0].id, 'write it'); const run = runs.get(bots[0].chatSessionId)!;
+    chats.sessionEvent({ type: 'attention', sessionId: bots[0].chatSessionId, runId: run.runId, message: 'Approve Write: notes.txt', at: '2026-12-15T10:00:00Z' });
+    expect(view(bots[0])?.waiting?.message).toBe('Approve Write: notes.txt');
+    // Stopped with its approval still open: nothing is left to answer, so it no longer needs the person.
+    replied(bots[0]); expect(view(bots[0])?.waiting).toBeNull();
+    // All four busy: the person's message from the page waits, and goes as theirs (the window shows it already).
+    for (const bot of bots.slice(0, 4)) await chats.say(bot.id, 'busy');
+    expect(await chats.execute({ action: 'bot-chat-say', botId: bots[4].id, text: 'hi Rhea' })).toEqual({ queued: true });
+    replied(bots[1]); await flush(); await flush();
+    expect(sent.at(-1)).toEqual({ sessionId: bots[4].chatSessionId, text: 'hi Rhea', shown: true });
+  });
+
   it('answers the window’s requests through its own checked schema', async () => {
     const { bots: [scout], chats, sent } = setup();
+    // The window's own message: sent as the window's, which shows it already.
     expect(await chats.execute({ action: 'bot-chat-say', botId: scout.id, text: 'hi' })).toEqual({});
-    expect(sent).toHaveLength(1);
+    expect(sent).toEqual([{ sessionId: scout.chatSessionId, text: 'hi', shown: true }]);
     expect(await chats.execute({ action: 'bot-chat-list' })).toHaveLength(1);
     expect(await chats.execute({ action: 'bot-chat-writing', sessionId: scout.chatSessionId, writing: true })).toBeNull();
     expect(await chats.execute({ action: 'bot-chat-resync', sessionId: randomUUID() })).toBe(false);

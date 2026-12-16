@@ -5,7 +5,7 @@ import { sideQuestion, type ChatImage } from '../../../shared/chat';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
 import { hiddenSeatIds } from '../../../shared/table-seats';
-import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatSent, chatSuggestionUsed, chatWorking, retryMessage, seatOwner, useChatStore } from '../../state/chat-store';
+import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatRested, chatSent, chatSuggestionUsed, chatWorking, retryMessage, seatOwner, useChatStore } from '../../state/chat-store';
 import { seatsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { seatLabels } from '../../state/hierarchy-state';
 import { useHubStore } from '../../state/hub-store';
@@ -39,8 +39,14 @@ const live = (session: Session | null | undefined) => session?.status === 'runni
  * host's, a message wakes it while it is stopped, and the page's intro leads its thread.
  */
 export interface BotChatOptions {
+  /** The bot's name: its chat is its own ("Message Scout", "Scout is working"), whichever agent runs it. */ name?: string;
   /** Above the messages, in the same scroll: the bot's intro, with questions that send as they are pressed. */ lead?: (ask: (text: string) => void) => ReactNode;
-  /** The chat is not running: a message starts it (the host resumes its conversation) and goes to it. Why not, or null. */ wake?: (text: string, images: ChatImage[]) => Promise<string | null>;
+  /**
+   * The chat is not running: a message starts it (the host resumes its conversation) and goes to it. `error`: why not;
+   * `queued`: it waits for a free chat (every bot chat is busy), and goes by itself.
+   */
+  wake?: (text: string, images: ChatImage[]) => Promise<{ error?: string; queued?: boolean }>;
+  /** A reply is under way, as the host knows it (a routine's turn, a message from a phone or Discord): Stop and the working line show for it too. */ busy?: boolean;
   /** /clear: its chat stops and its next message starts a new conversation. Why not, or null. */ newConversation: () => Promise<string | null>;
   /** Whether the person is writing in it (the hold that keeps routines out). */ onWriting?: (writing: boolean) => void;
   /** Nothing may be sent now (the bot or its team is paused): why, and what resumes it. */ held?: { reason: string; action?: ReactNode };
@@ -85,11 +91,15 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   const permissions: PermissionLevel = isAgentConfig(session.config) ? permissionLevel(session.config) : 'ask';
   // A custom agent by its own name (custom agents, phase 2).
   const look = useAgentLook(session.config.engine === 'custom' ? session.config.agentId : ''); const agents = useAgentStore((state) => state.agents);
-  const agent = engine === 'custom' ? look.name : AGENT[engine];
+  const agent = bot?.name ?? (engine === 'custom' ? look.name : AGENT[engine]);
   const running = session.status === 'running' && session.runId !== null && chat.runId === session.runId;
-  /** A bot's chat that is not running takes a message all the same: the host starts it (`bot.wake`); a paused bot's takes none. */
-  const wakes = !running && session.status !== 'starting' && Boolean(bot?.wake) && !bot?.held; const writable = (running || wakes) && !bot?.held;
-  const busy = chatWorking(chat, threads);
+  /**
+   * A bot's chat that is not running takes a message all the same: the host starts it (`bot.wake`); a paused bot's takes
+   * none. While it starts too, so the box keeps the keyboard: a message written then goes once it runs.
+   */
+  const wakes = !running && Boolean(bot?.wake) && !bot?.held; const writable = (running || wakes) && !bot?.held;
+  const starting = Boolean(bot) && session.status === 'starting';
+  const busy = chatWorking(chat, threads) || Boolean(bot?.busy && running);
   // The message being written is kept by channel (chatDrafts), so maximising the tile or opening another page loses none of it.
   const [text, setText] = useState(() => chatDrafts.get(session.id)?.text ?? ''); const [images, setImages] = useState<ChatImage[]>(() => chatDrafts.get(session.id)?.images ?? []); const [error, setError] = useState('');
   useEffect(() => { if (text || images.length) chatDrafts.set(session.id, { text, images }); else chatDrafts.delete(session.id); bot?.onWriting?.(Boolean(text.trim() || images.length)); }, [session.id, text, images]);
@@ -158,8 +168,11 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
     if (wakes && bot?.wake) {
       const message = (again?.text ?? text).trim(); const attached = again === undefined ? images : again.images; if (!message && !attached.length) return;
       if (/^\s*\/(?:clear|new|reset)\s*$/i.test(message) && !attached.length) { setText(''); const why = await bot.newConversation(); setError(why ?? ''); if (why) setText((current) => current || message); return; }
-      setError(''); if (again === undefined) { setText(''); setImages([]); } pinned.current = true;
-      const why = await bot.wake(message, attached); if (why) { setError(why); if (again === undefined) { setText((current) => current || message); setImages((current) => current.length ? current : attached); } }
+      // Shown at once, as a message to a running chat is; one the host did not take leaves the thread and goes back in the box.
+      setError(''); if (again === undefined) { setText(''); setImages([]); } pinned.current = true; const sent = chatSent(session.id, message, attached);
+      const answer = await bot.wake(message, attached);
+      if (answer.error) { chatFailed(session.id, answer.error, true, sent); if (again === undefined) { const kept = chatDrafts.get(session.id); chatDrafts.set(session.id, { text: kept?.text || message, images: kept?.images.length ? kept.images : attached }); setText((current) => current || message); setImages((current) => current.length ? current : attached); } }
+      else if (answer.queued) chatRested(session.id);
       return;
     }
     // At a table a message may be written while the agents work: it goes to all of them once they finish their turn.
@@ -242,7 +255,8 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   /** Puts the suggestion in the box, the cursor at its end, to edit or send. */
   const takeSuggestion = () => { if (!suggestion) return; setText(suggestion.text); chatSuggestionUsed(session.id); requestAnimationFrame(() => { const area = input.current; if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); } }); };
   /** After `@Hermes-` at a message's start: that agent's models to choose from (docs/hermes.md). */
-  const mention = useModelMention(text, setText, input);
+  // Not in a bot's chat: an @name seats an agent at a Round Table, which a bot's chat has none of.
+  const mention = useModelMention(bot ? '' : text, setText, input);
   const command = useCommandMenu(text, setText, input, commands, setCommandNote);
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (mention.onKey(event) || command.onKey(event)) return;
     // Accelerators in the empty box (1.72): Ctrl+Enter approves a plan that waits; Escape stops the work, as in the CLIs' own terminals.
@@ -293,7 +307,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
    * The message box's hint, then shorter forms for a narrow tile (useHint). The last of each fits the box of the
    * smallest four-tile grid: about 110 px beside the Round Table button, 158 px at a table.
    */
-  const hints = bot?.held ? [bot.held.reason] : wakes ? [`Message ${agent} (Enter to send, Shift+Enter for a new line)`, `Message ${agent} (Enter to send)`, `Message ${agent}`, 'Message'] : !running ? ['Start the channel to chat', 'Start to chat'] : seatedAt ? ['This chat is at a Round Table: write in the Round Table channel', 'Write in the Round Table channel', 'At a Round Table'] : table && hierarchy ? (table.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan (Ctrl+Enter)', 'Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : (table.chain?.step === 'stopped' || table.chain?.step === 'needs-you') && table.chain.task ? ['Reply to go on with this task (a new task starts once it is done)', 'Reply to go on with this task', 'Reply to go on'] : ['Give the Round Table a task (Enter to send)', 'Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one (Enter to send)`, `Message ${everyone} (Enter to send)`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? [`${agent} is waiting for your answer above. Or write here to decline it and say why.`, 'Write here to decline and say why', 'Or decline and say why'] : chat.busy ? (joinsReply(engine, agentId) ? [`${agent} is working. Send to add to its reply.`, 'Send to add to its reply', 'Add to its reply'] : [`${agent} is working. You can write your next message.`, 'Write your next message', 'Next message']) : [`Message ${agent} (Enter to send, Shift+Enter for a new line)`, `Message ${agent} (Enter to send)`, `Message ${agent}`, 'Message'];
+  const hints = bot?.held ? [bot.held.reason] : starting ? [`Starting ${agent}’s chat. You can go on writing.`, `Starting ${agent}’s chat`, 'Starting'] : wakes ? [`Message ${agent} (Enter to send, Shift+Enter for a new line)`, `Message ${agent} (Enter to send)`, `Message ${agent}`, 'Message'] : !running ? ['Start the channel to chat', 'Start to chat'] : seatedAt ? ['This chat is at a Round Table: write in the Round Table channel', 'Write in the Round Table channel', 'At a Round Table'] : table && hierarchy ? (table.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan (Ctrl+Enter)', 'Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : (table.chain?.step === 'stopped' || table.chain?.step === 'needs-you') && table.chain.task ? ['Reply to go on with this task (a new task starts once it is done)', 'Reply to go on with this task', 'Reply to go on'] : ['Give the Round Table a task (Enter to send)', 'Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one (Enter to send)`, `Message ${everyone} (Enter to send)`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? [`${agent} is waiting for your answer above. Or write here to decline it and say why.`, 'Write here to decline and say why', 'Or decline and say why'] : chat.busy ? (joinsReply(engine, agentId) ? [`${agent} is working. Send to add to its reply.`, 'Send to add to its reply', 'Add to its reply'] : [`${agent} is working. You can write your next message.`, 'Write your next message', 'Next message']) : [`Message ${agent} (Enter to send, Shift+Enter for a new line)`, `Message ${agent} (Enter to send)`, `Message ${agent}`, 'Message'];
   const placeholder = useHint(input, hints);
   /** A saved table's stub, drawn by the hierarchy bar with no host behind it: its seats as saved (a table before 1.26 as its partner and planner). */
   const savedTable = !table && hierarchy && record ? { kind: 'hierarchy' as const, partner: { sessionId: record.partner, runId: '', engine: 'codex' as const }, driver: 'claude' as const, rounds: record.rounds, round: 0, phase: 'idle' as const, agreed: false,
@@ -361,7 +375,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {/* At a table the bar's Stop is the one (it stays in the folded bar too): two read as two different stops (1.72). */}
-        {busy && !table && <button className="chat-icon stop" aria-label={`Stop ${agent}'s reply`} title={`Stop the reply (${agent} keeps what it has done; Esc in the empty box)`} onClick={interrupt}><Square size={14} /></button>}
+        {busy && !table && !(bot && !running) && <button className="chat-icon stop" aria-label={`Stop ${agent}'s reply`} title={`Stop the reply (${agent} keeps what it has done; Esc in the empty box)`} onClick={interrupt}><Square size={14} /></button>}
         {(!busy || table || text.trim() || images.length > 0) && <button className="chat-icon send" aria-label="Send" disabled={!writable || Boolean(seatedAt) || (!text.trim() && !images.length) || (chat.busy && !table && !joinsReply(engine, agentId))} onClick={() => void send()}><Send size={16} /></button>}
       </div>
     </div>

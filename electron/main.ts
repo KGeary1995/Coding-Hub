@@ -382,7 +382,10 @@ function hookEvent(event: 'needs-you' | 'turn-ended' | 'failed' | 'started' | 's
   if (!eventHooks && !plugins) return;
   try {
     const channels = workspaceChannels(); const own = channels.find((session) => session.id === sessionId); const lead = own?.seatedAt ? channels.find((session) => session.id === own.seatedAt) : own;
-    const shown = channels.filter((session) => !session.seatedAt); const index = lead ? shown.indexOf(lead) : -1; if (index < 0) return;
+    const shown = channels.filter((session) => !session.seatedAt); const index = lead ? shown.indexOf(lead) : -1;
+    // A bot's chat on the Bots page (docs/bots.md, section 22) is no channel: the person's event hooks run for it as for any chat, named by
+    // its bot with channel number 0 (as a hook's Test); plugins' channel events are about channels, and are not sent for it.
+    if (index < 0) { const bot = botChats?.nameOf(sessionId); if (bot && (event === 'needs-you' || event === 'turn-ended' || event === 'failed')) eventHooks?.fire(event, sessionId, { channel: 0, name: bot.name, message, folder: manager.running().find((run) => run.sessionId === sessionId)?.cwd ?? null }); return; }
     // A seat's turn ending says nothing about the table's work: only its lead's (or an approval or failure) is passed on.
     if (event === 'turn-ended' && own?.seatedAt) return;
     const folder = manager.running().find((run) => run.sessionId === lead!.id)?.cwd ?? null;
@@ -1735,6 +1738,8 @@ else app.whenReady().then(() => {
     refusal: (bot) => bots?.chatRefusal(bot.chatSessionId) ?? null,
     removed: (botId) => Boolean(bots?.trash.holds(botId)),
     folderOf: (bot) => bots!.store.folderOf(bot), profileOf: (bot) => bots!.profileOf(bot), inWorkspace,
+    // A bot's chat that is still a channel: the conversation it is saved with, kept for the bot so its page goes on with it once the channel is closed.
+    tiles: () => (storage?.load()?.sessions ?? []).flatMap((session) => { const config = session.config as { chat?: boolean; resumeId?: string; accountProfileId?: string }; return config.chat && config.resumeId ? [{ sessionId: session.id, engine: session.config.engine, conversation: config.resumeId, profile: config.accountProfileId ?? null }] : []; }),
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     // The same refusals as a channel's start (handle(startSession)), each saying when the chat can start.
     start: async (sessionId, cwd, config) => {
@@ -1744,7 +1749,8 @@ else app.whenReady().then(() => {
       const run = await launchRules.start(sessionId, () => manager.start(HOST_OWNER, { sessionId, cwd, config, cols: 100, rows: 30 })); return { runId: run.runId };
     },
     stop: (sessionId, runId) => manager.stop(HOST_OWNER, { sessionId, runId }),
-    send: (reference, text, images) => manager.chatRemote({ action: 'send', ...reference, text, images }),
+    // The person's own message from the page is the window's (it shows it at once); every other is marked for the window to add.
+    send: (reference, text, images, shown) => { if (shown) manager.chat(HOST_OWNER, { action: 'send', ...reference, text, images }); else manager.chatRemote({ action: 'send', ...reference, text, images }); },
     state: (sessionId) => manager.chatState(sessionId),
     cap: (sessionId, level, marker, strict) => manager.capTurn(sessionId, level, marker, undefined, strict), uncap: (sessionId) => manager.uncapTurn(sessionId),
     replay: (sessionId) => manager.replayChat(sessionId),
@@ -1890,7 +1896,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       await bots.execute(request.action === 'run' ? { action: 'bot-run-now', botId: request.botId, routineId: request.routineId } : request.action === 'pause' || request.action === 'resume' ? { action: 'bot-pause', id: request.botId, paused: request.action === 'pause' } : { action: 'bot-pause-all', paused: request.action === 'pause-all' }); },
     botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },
     // Bots' chats (docs/bots.md, section 22): every bot's that can chat, whether the host runs it or it is a channel in the workspace.
-    botChats: () => botChats?.list().map((chat) => chat.sessionId) ?? [],
+    botChats: () => botChats?.sessions() ?? [],
     botChatList: () => { if (!bots || !botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); const hosted = botChats.list(); const saved = new Set((storage?.load()?.sessions ?? []).map((session) => session.id));
       return bots.store.bots().filter((bot) => bot.engine.engine !== 'gemini').map((bot) => { const chat = hosted.find((item) => item.botId === bot.id); const state = manager.chatState(bot.chatSessionId); const attention = remote?.attentionOf(bot.chatSessionId) ?? null;
         return { botId: bot.id, sessionId: bot.chatSessionId, running: Boolean(state), runId: state?.runId ?? null, busy: Boolean(state?.turnOpen), waiting: chat?.waiting?.message ?? attention, workspace: saved.has(bot.chatSessionId), queued: chat?.queued ?? 0, engine: bot.engine.engine as 'claude' | 'codex' | 'custom', ...(bot.engine.engine === 'custom' ? { agentName: customAgents?.look(bot.engine.agent)?.name ?? bot.engine.agent } : {}) }; }); },

@@ -9,6 +9,7 @@ const { waitForPage } = require('./lib/wait.cjs');
 const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced, arrange, toggleExplorer } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { botChatSmoke } = require('./lib/bot-chat-smoke.cjs');
 
 (async () => {
   // Canonical long form: Windows temp paths can use 8.3 short names (RUNNER~1) that the app resolves.
@@ -711,6 +712,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await app.close();
     assert.equal(await readFile(blockedStorage, 'utf8'), 'Preserve this existing file.');
     assert.deepEqual(errors, []);
+    // Bots' chats on the Bots page (docs/bots.md, section 22), in a Trace of their own with the stand-in chat CLI.
+    await botChatSmoke();
     console.log('PASS: desktop/preload, real PTYs, input/resize/retention/cleanup, SQLite restoration/history, unavailable storage, native file tree/preview/refresh, path rejection, staged/unstaged/untracked/binary Git review, independent repositories, an unchanged Git index, live structured usage/cost, MCP toggles, skill inspection, local handoffs, Drive folder sync, restored integration state, searchable AI help, shared rules for both engines, launch blocking for unapplied rules, update bridge/source edition status, isolated worktrees, recovery settings, project checks, memory revisions/search, usage provenance, accessibility controls, account login without a workspace, private login output excluded from history, typed folder selection, and new local project setup.');
   } catch (error) {
     // Print what the visible terminals and alerts said, so a CI failure shows the CLI's own error.

@@ -83,7 +83,7 @@ describe('the Bots page’s teams', () => {
     // The chat is on this page now (docs/bots.md, section 22): no Open chat; the intro leads the conversation, in the same scroll, above the message box.
     expect(main).not.toContain('Open chat'); expect(main).not.toContain('opens as a channel');
     expect(main.indexOf('class="chat-thread"')).toBeLessThan(main.indexOf('class="bot-col bot-lead"')); expect(main.indexOf('class="bot-col bot-lead"')).toBeLessThan(main.indexOf('class="chat-composer"'));
-    expect(main).toContain('<textarea rows="1" placeholder="Message Claude (Enter to send, Shift+Enter for a new line)" aria-label="Message to Claude"');
+    expect(main).toContain('<textarea rows="1" placeholder="Message Scout (Enter to send, Shift+Enter for a new line)" aria-label="Message to Scout"');
     // Questions for its role (a bot with none is a Teammate), each a button; nothing a channel has that a bot's chat has not (Add agents, side question, permissions).
     expect(main).toContain('<div class="bot-asks" role="group" aria-label="Ask Scout"><span class="bot-asks-lead">Ask Scout</span><button type="button" class="button secondary small">What can you do?</button><button type="button" class="button secondary small">What are you working on?</button></div>');
     for (const channel of ['Add agents', 'Side question', 'aria-label="Permissions"']) expect(main, channel).not.toContain(channel);

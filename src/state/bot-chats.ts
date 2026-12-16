@@ -5,7 +5,7 @@ import type { ChatImage } from '../../shared/chat';
 import type { SessionEvent } from '../../shared/ipc';
 import type { Session } from '../../shared/types';
 import { AGENT_NAME } from '../components/chat/seat-view';
-import { applyChatEvent, chatEnded, chatStarted, keptChats, useChatStore } from './chat-store';
+import { applyChatEvent, chatDrafts, chatEnded, chatStarted, keptChats, useChatStore } from './chat-store';
 import { lookOf, useAgentStore } from './agent-store';
 import { createSession, useWorkspaceStore } from './workspace-store';
 import { workbench } from '../runtime/workbench';
@@ -29,7 +29,8 @@ export function applyBotChats(list: BotChatView[]) {
   for (const chat of list) {
     next[chat.sessionId] = chat; keptChats.add(chat.sessionId);
     const thread = useChatStore.getState().threads[chat.sessionId]; const was = before[chat.sessionId];
-    if (chat.status !== 'stopped' && chat.runId && thread?.runId !== chat.runId) chatStarted(chat.sessionId, chat.runId, chat.resumed || Boolean(thread?.items.length), agentOf(chat));
+    // Its runs start and stop by themselves: the thread goes on through them with no line about it (chatStarted's `quiet`).
+    if (chat.status !== 'stopped' && chat.runId && thread?.runId !== chat.runId) chatStarted(chat.sessionId, chat.runId, chat.resumed || Boolean(thread?.items.length), agentOf(chat), true);
     else if (chat.status === 'stopped' && was && was.status !== 'stopped') chatEnded(chat.sessionId);
   }
   useBotChats.setState({ chats: next, loaded: true });
@@ -79,11 +80,24 @@ export async function showSavedConversation(sessionId: string, agent: string) {
 export async function wakeBotChat(botId: string, text: string, images: ChatImage[]): Promise<{ queued?: true } | string> {
   try { return await workbench<{ queued?: true }>({ action: 'bot-chat-say', botId, text, images }); } catch (error) { return (error as Error).message; }
 }
-/** Whether the person is writing in a bot's chat (the hold): told when it starts, at most every 20 seconds while it goes on, and when it stops. */
+/**
+ * Whether a message is being written in a bot's chat (the hold that keeps routines out of it): told when it starts, at
+ * most every 20 seconds while it goes on, and when it stops. `typed`: the person typed just now, which also keeps its
+ * chat from stopping under them; a draft only left in the box is told again by watchBotDrafts, and holds routines alone.
+ */
 const told = new Map<string, number>();
-export function reportWriting(sessionId: string, writing: boolean) {
+export function reportWriting(sessionId: string, writing: boolean, typed = true) {
   const last = told.get(sessionId); const now = Date.now();
   if (writing ? last !== undefined && now - last < 20_000 : last === undefined) return;
   if (writing) told.set(sessionId, now); else told.delete(sessionId);
-  void workbench({ action: 'bot-chat-writing', sessionId, writing }).catch(() => { if (writing) told.delete(sessionId); });
+  void workbench({ action: 'bot-chat-writing', sessionId, writing, ...(writing && typed ? { typed: true } : {}) }).catch(() => { if (writing) told.delete(sessionId); });
+}
+/**
+ * A message left unsent in a bot's chat holds routines out of it for as long as it is there, whichever page is shown, as
+ * a draft in a chat channel does (chatOccupied): the host forgets a report after a minute (a window that crashed cannot
+ * hold a chat for good), so each draft is told again here. Returns the function that stops it.
+ */
+export function watchBotDrafts(): () => void {
+  const timer = setInterval(() => { for (const sessionId of keptChats) { const draft = chatDrafts.get(sessionId); if (draft && (draft.text.trim() || draft.images.length)) reportWriting(sessionId, true, false); } }, 15_000);
+  return () => clearInterval(timer);
 }

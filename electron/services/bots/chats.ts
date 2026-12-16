@@ -28,12 +28,21 @@ export interface BotChatsHost {
   profileOf(bot: Bot): string | null;
   /** Whether a session is a channel of the saved workspace (a bot chat open as a tile is the window's). */
   inWorkspace(sessionId: string): boolean;
+  /**
+   * The conversations of the chat channels saved in the workspace (their `resumeId`, and a Claude chat's account), so a bot
+   * whose chat is still a channel there goes on with the same conversation on the Bots page once that channel is closed.
+   */
+  tiles?(): { sessionId: string; engine: string; conversation: string; profile: string | null }[];
   /** Whether a CLI still has that conversation (in that Claude account's folder), so a chat can resume it. */
   hasConversation(engine: 'claude' | 'codex', conversation: string, profile: string | null): boolean;
   start(sessionId: string, cwd: string, config: ChannelConfig): Promise<{ runId: string }>;
   stop(sessionId: string, runId: string): Promise<void>;
-  /** A message into a running chat, as a phone's is sent (PtyManager.chatRemote): the window shows it from the chat's own `user` event. */
-  send(reference: { sessionId: string; runId: string }, text: string, images: ChatImage[]): void;
+  /**
+   * A message into a running chat, as a phone's is sent (PtyManager.chatRemote): the window shows it from the chat's own
+   * `user` event. `shown`: the window that sent it shows it already (the person's own message from the page), so it is sent
+   * as the window's own (PtyManager.chat) and not drawn twice.
+   */
+  send(reference: { sessionId: string; runId: string }, text: string, images: ChatImage[], shown?: boolean): void;
   state(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean } | null;
   /** A routine's turn at no more than its level (PtyManager.capTurn), and the cap lifted when its message did not go. */
   cap(sessionId: string, level: BotLevel, marker: string, strict?: boolean): void; uncap(sessionId: string): void;
@@ -46,7 +55,7 @@ export interface BotChatsHost {
   /** Preferences → start channels again (on unless off): a chat cut off mid-reply by a quit is started again and asked to go on. */
   continueOn?(): boolean;
 }
-interface Queued { text: string; images: ChatImage[] }
+interface Queued { text: string; images: ChatImage[]; /** The window that sent it shows it already. */ shown: boolean }
 interface Chat {
   botId: string; sessionId: string; status: BotChatView['status']; runId: string | null; config: ChannelConfig | null; cwd: string; resumed: boolean;
   /** When it last did anything (started, a message, a reply's end, an answer): the idle stop counts from here. */ activeAt: number;
@@ -62,8 +71,9 @@ export const botChatRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-chat-list') }).strict(),
   // The person's message for a bot's chat that is not running (or from a phone): it starts, then gets it.
   z.object({ action: z.literal('bot-chat-say'), botId: z.uuid(), text, images: z.array(chatImage).max(10).default([]) }).strict(),
-  // Whether the person is writing in a bot's chat on the page (the hold): counted for BOT_CHAT_WRITING_MS after each report.
-  z.object({ action: z.literal('bot-chat-writing'), sessionId: z.uuid(), writing: z.boolean() }).strict(),
+  // Whether a message is being written in a bot's chat on the page (the hold): counted for BOT_CHAT_WRITING_MS after each
+  // report. `typed`: the person typed just now (a draft left in the box holds routines out, but not the chat's idle stop).
+  z.object({ action: z.literal('bot-chat-writing'), sessionId: z.uuid(), writing: z.boolean(), typed: z.boolean().optional() }).strict(),
   // A window that loaded again asks for a running chat's conversation.
   z.object({ action: z.literal('bot-chat-resync'), sessionId: z.uuid() }).strict(),
   // /clear in a bot's chat: its chat stops and its next message starts a new conversation.
@@ -73,7 +83,7 @@ const isUuid = (value: string) => z.uuid().safeParse(value).success;
 const word = (error: unknown, fallback: string) => error instanceof HubError ? error.message : fallback;
 
 export class BotChats {
-  private chats = new Map<string, Chat>(); private starts = new Map<string, Promise<Chat>>(); private writingAt = new Map<string, number>();
+  private chats = new Map<string, Chat>(); private starts = new Map<string, Promise<Chat>>(); private writingAt = new Map<string, number>(); private typedAt = new Map<string, number>();
   private saved: Saved; private unreadable = false; private timer: ReturnType<typeof setInterval> | null = null; private draining = false;
   readonly limit: number; readonly idleMs: number;
   constructor(private root: string, private host: BotChatsHost, options: { limit?: number; idleMs?: number; now?: () => number } = {}) {
@@ -93,8 +103,10 @@ export class BotChats {
       return { botId: chat.botId, name: bot?.name ?? '', sessionId: chat.sessionId, team: bot ? teamKey(bot.folder) : '', status: chat.status, runId: chat.runId, config: chat.status === 'stopped' ? null : chat.config, cwd: chat.cwd, resumed: chat.resumed,
         busy: Boolean(state?.turnOpen), waiting: chat.waiting, queued: chat.queue.length, error: chat.error, saved: Boolean(this.saved.chats[chat.botId]) }; });
   }
-  /** Whether this session is a bot's chat the host runs (or ran): its events are routed here, and phones may follow it. */
+  /** Whether this session is a bot's chat the host runs (or ran): its events are routed here. */
   owns(sessionId: string) { return this.chats.has(sessionId); }
+  /** Every bot's chat there can be (not a Gemini CLI bot's), running or not: a phone may read, follow and answer each as a channel's chat. */
+  sessions(): string[] { try { return this.host.bots().filter((bot) => bot.engine.engine !== 'gemini').map((bot) => bot.chatSessionId); } catch { return []; } }
   /** The bot whose chat the host runs on this session, by name, for alerts. */
   nameOf(sessionId: string): { botId: string; name: string } | null { const chat = this.chats.get(sessionId); if (!chat) return null; let name = 'A bot'; try { name = this.host.bots().find((bot) => bot.id === chat.botId)?.name ?? name; } catch { /* Said without its name. */ } return { botId: chat.botId, name }; }
   private push() { try { this.host.changed(this.list()); } catch { /* The window reads the list when it opens. */ } }
@@ -124,22 +136,47 @@ export class BotChats {
     const chat = this.chats.get(envelope.sessionId); if (!chat || chat.runId !== envelope.runId) return;
     const type = envelope.event.type; if (type !== 'user' && type !== 'done' && type !== 'settled' && type !== 'permission' && type !== 'permission-done' && type !== 'assistant') return;
     chat.activeAt = this.now(); if (type === 'assistant') return;
+    // A reply that ended (stopped, say) with its approval still open leaves nothing to answer, unless the agent says it still waits.
+    if ((type === 'done' || type === 'settled') && chat.waiting && !this.host.state(chat.sessionId)?.awaiting) chat.waiting = null;
     this.push(); if (type === 'done' || type === 'settled') void this.drain();
   }
   /** A bot's chat named its conversation (`ready`): kept for the bot, a tile's too, so its next start resumes it wherever it runs. */
   private remember(sessionId: string, conversation: string) {
     let bot: Bot | undefined; try { bot = this.host.bots().find((item) => item.chatSessionId === sessionId); } catch { return; } if (!bot || bot.engine.engine === 'gemini') return;
     if (bot.engine.engine === 'custom' ? !validResumeId(conversation) : !isUuid(conversation)) return;
-    const profile = this.host.profileOf(bot); const was = this.saved.chats[bot.id];
-    if (was?.conversation === conversation && was.engine === bot.engine.engine && (was.profile ?? null) === profile) return;
-    this.saved.chats[bot.id] = { conversation, engine: bot.engine.engine, ...(profile ? { profile } : {}) }; this.keep(); this.push();
+    if (this.keepConversation(bot, conversation, this.host.profileOf(bot))) { this.keep(); this.push(); }
+  }
+  /** Whether what is kept for the bot changed. */
+  private keepConversation(bot: Bot, conversation: string, profile: string | null): boolean {
+    const engine = bot.engine.engine; if (engine === 'gemini') return false; const was = this.saved.chats[bot.id];
+    if (was?.conversation === conversation && was.engine === engine && (was.profile ?? null) === profile) return false;
+    this.saved.chats[bot.id] = { conversation, engine, ...(profile ? { profile } : {}) }; return true;
+  }
+  /**
+   * A bot whose chat is a channel in the workspace (opened before bots' chats were on their page): the conversation that
+   * channel is saved with is kept for the bot, so the page goes on with it once the channel is closed. Nothing is moved or
+   * copied: it is the same conversation of the same CLI, found by the same id.
+   */
+  private adoptTiles(bots: readonly Bot[]) {
+    let tiles: ReturnType<NonNullable<BotChatsHost['tiles']>>; try { tiles = this.host.tiles?.() ?? []; } catch { return; } if (!tiles.length) return;
+    let changed = false;
+    for (const tile of tiles) {
+      const bot = bots.find((item) => item.chatSessionId === tile.sessionId); if (!bot || bot.engine.engine !== tile.engine) continue;
+      if (bot.engine.engine === 'custom' ? !validResumeId(tile.conversation) : !isUuid(tile.conversation)) continue;
+      // A Claude chat's conversation belongs to the account it ran on: kept only while that is still the bot's.
+      const profile = this.host.profileOf(bot); if (bot.engine.engine === 'claude' && (tile.profile ?? null) !== profile) continue;
+      if (this.keepConversation(bot, tile.conversation, profile)) changed = true;
+    }
+    if (changed) { this.keep(); this.push(); }
   }
 
   // ---- Starting and stopping ----
   private running() { return [...this.chats.values()].filter((chat) => chat.status !== 'stopped').length; }
   private writing(sessionId: string) { return this.now() - (this.writingAt.get(sessionId) ?? -Infinity) < BOT_CHAT_WRITING_MS; }
-  /** The chat may be stopped to make room: it runs, has no reply under way, waits for nobody, nobody writes in it, and no message of the person's waits for it. */
-  private spare(chat: Chat) { if (chat.status !== 'running' || this.starts.has(chat.sessionId) || chat.queue.length || this.writing(chat.sessionId)) return false; const state = this.host.state(chat.sessionId); return Boolean(state && !state.turnOpen && !state.awaiting && !chat.waiting); }
+  /** The person typed in it within the last minute (a draft only left in its box does not keep its chat running). */
+  private typing(sessionId: string) { return this.now() - (this.typedAt.get(sessionId) ?? -Infinity) < BOT_CHAT_WRITING_MS; }
+  /** The chat may be stopped to make room: it runs, has no reply under way, waits for nobody, nobody is typing in it, and no message of the person's waits for it. */
+  private spare(chat: Chat) { if (chat.status !== 'running' || this.starts.has(chat.sessionId) || chat.queue.length || this.typing(chat.sessionId)) return false; const state = this.host.state(chat.sessionId); return Boolean(state && !state.turnOpen && !state.awaiting && !chat.waiting); }
   /** Room for one more, made by stopping the chat idle longest when all BOT_CHAT_LIMIT run; false when every one is busy. */
   private async room(): Promise<boolean> {
     if (this.running() < this.limit) return true;
@@ -206,7 +243,7 @@ export class BotChats {
    * chat is started (resuming its conversation) and the message sent; or, every chat busy, it waits (`queued`) and goes
    * once one is free.
    */
-  async say(botId: string, message: string, images: ChatImage[] = []): Promise<{ queued?: true }> {
+  async say(botId: string, message: string, images: ChatImage[] = [], shown = false): Promise<{ queued?: true }> {
     const bot = this.host.bots().find((item) => item.id === botId); if (!bot) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
     if (!message.trim() && !images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
     const why = this.host.refusal(bot); if (why) throw new HubError('BOT_PAUSED', why);
@@ -214,10 +251,10 @@ export class BotChats {
     if (chat === 'full') {
       const entry = this.chats.get(bot.chatSessionId) ?? { botId: bot.id, sessionId: bot.chatSessionId, status: 'stopped' as const, runId: null, config: null, cwd: this.host.folderOf(bot), resumed: false, activeAt: this.now(), waiting: null, error: null, queue: [] };
       if (entry.queue.length >= BOT_CHAT_QUEUE) throw new HubError('BOT_CHAT_QUEUE', `${bot.name} already has ${BOT_CHAT_QUEUE} messages waiting for a free chat. Wait for one of the other bots to finish.`);
-      entry.queue.push({ text: message, images }); this.chats.set(entry.sessionId, entry); this.push(); return { queued: true };
+      entry.queue.push({ text: message, images, shown }); this.chats.set(entry.sessionId, entry); this.push(); return { queued: true };
     }
     const state = this.host.state(chat.sessionId); if (!state) throw new HubError('BOT_CHAT_STOPPED', `${bot.name}’s chat stopped before it got the message. Send it again.`);
-    this.host.send({ sessionId: chat.sessionId, runId: state.runId }, message, images); chat.activeAt = this.now(); return {};
+    this.host.send({ sessionId: chat.sessionId, runId: state.runId }, message, images, shown); chat.activeAt = this.now(); return {};
   }
   /** The person's messages that waited for a free chat, oldest first, once there is room; one each time, as a reply ends or a chat stops. */
   private async drain() {
@@ -230,13 +267,16 @@ export class BotChats {
         let opened: Chat | 'full'; try { opened = await this.open(bot); } catch (error) { chat.queue = []; chat.error = `Not sent: ${word(error, 'its chat could not start.')}`; this.push(); continue; }
         if (opened === 'full') break;
         const state = this.host.state(opened.sessionId); if (!state || (state.turnOpen && bot.engine.engine === 'custom')) continue;
-        const next = opened.queue.shift()!; try { this.host.send({ sessionId: opened.sessionId, runId: state.runId }, next.text, next.images); opened.activeAt = this.now(); } catch (error) { opened.error = `Not sent: ${word(error, 'the message could not be delivered.')}`; }
+        const next = opened.queue.shift()!; try { this.host.send({ sessionId: opened.sessionId, runId: state.runId }, next.text, next.images, next.shown); opened.activeAt = this.now(); } catch (error) { opened.error = `Not sent: ${word(error, 'the message could not be delivered.')}`; }
         this.push();
       }
     } finally { this.draining = false; }
   }
   /** The window says whether the person is writing in a bot's chat (the hold). */
-  setWriting(sessionId: string, writing: boolean) { if (writing) this.writingAt.set(sessionId, this.now()); else this.writingAt.delete(sessionId); }
+  setWriting(sessionId: string, writing: boolean, typed = false) {
+    if (!writing) { this.writingAt.delete(sessionId); this.typedAt.delete(sessionId); return; }
+    this.writingAt.set(sessionId, this.now()); if (typed) this.typedAt.set(sessionId, this.now());
+  }
   /** /clear: its chat stops, and its next message starts a new conversation. Refused while it replies. */
   async newConversation(botId: string) {
     const bot = this.host.bots().find((item) => item.id === botId); if (!bot) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
@@ -253,6 +293,7 @@ export class BotChats {
     for (const chat of this.chats.values()) if (chat.runId && this.spare(chat) && now - chat.activeAt >= this.idleMs) void this.host.stop(chat.sessionId, chat.runId).catch(() => {});
     let bots: Bot[] | null = null; try { bots = this.host.bots(); } catch { /* Kept as they are. */ }
     if (bots) {
+      this.adoptTiles(bots);
       const gone = Object.keys(this.saved.chats).filter((id) => !bots!.some((bot) => bot.id === id) && !this.host.removed?.(id));
       if (gone.length) { for (const id of gone) delete this.saved.chats[id]; this.keep(); }
       for (const [sessionId, chat] of this.chats) if (chat.status === 'stopped' && !bots.some((bot) => bot.id === chat.botId) && !this.host.removed?.(chat.botId)) this.chats.delete(sessionId);
@@ -276,7 +317,7 @@ export class BotChats {
   async takeUp(): Promise<{ kept: number; resumed: number }> {
     const quit = this.saved.quit?.interrupted ?? []; if (this.saved.quit) { delete this.saved.quit; this.keep(); }
     const kept = await this.host.kept?.().catch(() => [] as string[]) ?? []; let bots: Bot[]; try { bots = this.host.bots(); } catch { return { kept: 0, resumed: 0 }; }
-    let taken = 0; let resumed = 0;
+    let taken = 0; let resumed = 0; this.adoptTiles(bots);
     for (const bot of bots) {
       if (bot.engine.engine === 'gemini' || this.host.inWorkspace(bot.chatSessionId)) continue;
       if (kept.includes(bot.chatSessionId)) {
@@ -293,8 +334,9 @@ export class BotChats {
   async execute(input: unknown): Promise<BotChatView[] | { queued?: true } | boolean | null> {
     const request = botChatRequestSchema.parse(input);
     if (request.action === 'bot-chat-list') return this.list();
-    if (request.action === 'bot-chat-say') return this.say(request.botId, request.text, request.images as ChatImage[]);
-    if (request.action === 'bot-chat-writing') { this.setWriting(request.sessionId, request.writing); return null; }
+    // The window's own message: it shows it at once, so it is not told it again.
+    if (request.action === 'bot-chat-say') return this.say(request.botId, request.text, request.images as ChatImage[], true);
+    if (request.action === 'bot-chat-writing') { this.setWriting(request.sessionId, request.writing, request.typed === true); return null; }
     if (request.action === 'bot-chat-resync') return this.chats.has(request.sessionId) ? Boolean(await this.host.replay?.(request.sessionId)) : false;
     await this.newConversation(request.botId); return null;
   }

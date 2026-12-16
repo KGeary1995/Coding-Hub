@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotChatView } from '../../shared/bot-chat';
 import type { BotView } from '../../shared/bots';
-import { applyChatEvent, forgetChatsExcept, useChatStore } from './chat-store';
-import { applyBotChats, botChatEvent, botChatReplied, botChatSeen, botChatSession, lookingAt, useBotChats } from './bot-chats';
+import { applyChatEvent, chatDrafts, chatRested, chatSent, forgetChatsExcept, keptChats, useChatStore } from './chat-store';
+import { applyBotChats, botChatEvent, botChatReplied, botChatSeen, botChatSession, lookingAt, reportWriting, useBotChats, watchBotDrafts } from './bot-chats';
 import { createSession, useWorkspaceStore } from './workspace-store';
 import { needsYou } from './needs-you';
 
@@ -21,9 +21,35 @@ describe('bots’ chats in the window (docs/bots.md, section 22)', () => {
     applyBotChats([view({ status: 'stopped', runId: null, config: null })]);
     expect(useChatStore.getState().threads['chat-1'].items.find((item) => item.kind === 'permission')).toMatchObject({ answer: 'closed' });
     forgetChatsExcept([]); expect(useChatStore.getState().threads['chat-1']).toBeDefined();
-    // Started again after its idle stop: what it showed stays, with a line that it goes on.
+    // Started again after its idle stop: what it showed stays, and nothing is said of it (its runs start and stop by themselves).
     applyBotChats([view({ runId: 'run-2', resumed: true })]);
-    const items = useChatStore.getState().threads['chat-1'].items; expect(items[0]).toMatchObject({ kind: 'user', text: 'hi' }); expect(items.at(-1)).toMatchObject({ kind: 'notice', text: 'Restarted. Claude continues this conversation.' });
+    const items = useChatStore.getState().threads['chat-1']; expect(items.runId).toBe('run-2'); expect(items.items[0]).toMatchObject({ kind: 'user', text: 'hi' }); expect(items.items.some((item) => item.kind === 'notice')).toBe(false);
+  });
+  it('keeps the person’s message shown, and working, while its chat starts for it; a new conversation starts an empty thread', () => {
+    // Written while the chat was stopped: shown at once (ChatView), then the host starts its run.
+    chatSent('chat-1', 'What needs me today?', []);
+    applyBotChats([view({ status: 'starting', runId: null })]); applyBotChats([view({ runId: 'run-1' })]);
+    expect(useChatStore.getState().threads['chat-1']).toMatchObject({ runId: 'run-1', busy: true, items: [{ kind: 'user', text: 'What needs me today?' }] });
+    // The host sends it as the window's own, so its `user` event adds nothing; another device's is added.
+    applyChatEvent({ sessionId: 'chat-1', runId: 'run-1', event: { type: 'user', text: 'What needs me today?', images: 0 } });
+    expect(useChatStore.getState().threads['chat-1'].items).toHaveLength(1);
+    // One that waits for a free chat is not being answered yet.
+    chatRested('chat-1'); expect(useChatStore.getState().threads['chat-1'].busy).toBe(false);
+    useChatStore.setState({ threads: {} }); applyBotChats([view({ status: 'stopped', runId: null })]); applyBotChats([view({ runId: 'run-9' })]);
+    expect(useChatStore.getState().threads['chat-1']).toMatchObject({ runId: 'run-9', items: [] });
+  });
+  it('tells the host again of a message left unsent in a bot’s chat, so a routine stays out of it while the draft is there', async () => {
+    vi.useFakeTimers(); const asked: unknown[] = []; vi.stubGlobal('window', { codingHub: { workbench: async (request: unknown) => { asked.push(request); return { ok: true, value: null }; } } });
+    try {
+      keptChats.add('chat-1'); keptChats.add('chat-2'); chatDrafts.set('chat-1', { text: 'half a thought', images: [] }); chatDrafts.set('chat-2', { text: '   ', images: [] });
+      const stop = watchBotDrafts(); await vi.advanceTimersByTimeAsync(15_000);
+      // Not typed just now: it holds routines out, and does not keep the chat from its idle stop.
+      expect(asked).toEqual([{ action: 'bot-chat-writing', sessionId: 'chat-1', writing: true }]);
+      // Typing says so; within 20 seconds it is not told again.
+      reportWriting('chat-2', true); reportWriting('chat-2', true); expect(asked.at(-1)).toEqual({ action: 'bot-chat-writing', sessionId: 'chat-2', writing: true, typed: true }); expect(asked).toHaveLength(2);
+      reportWriting('chat-2', false); expect(asked.at(-1)).toEqual({ action: 'bot-chat-writing', sessionId: 'chat-2', writing: false });
+      stop(); await vi.advanceTimersByTimeAsync(60_000); expect(asked).toHaveLength(3);
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); keptChats.clear(); chatDrafts.clear(); reportWriting('chat-1', false); }
   });
   it('routes a bot chat’s session events away from the workspace, unless its chat is a channel there', () => {
     applyBotChats([view()]);

@@ -6,7 +6,7 @@ import { botRole, DEFAULT_ROLE } from '../../../shared/bot-roles';
 import { BOT_CHAT_LIMIT, type BotChatView } from '../../../shared/bot-chat';
 import { ChatView, type BotChatOptions } from '../chat/ChatView';
 import { botChatSeen, botChatSession, reportWriting, showSavedConversation, wakeBotChat } from '../../state/bot-chats';
-import { forgetChat, useChatStore } from '../../state/chat-store';
+import { forgetChat, keptChats, useChatStore } from '../../state/chat-store';
 import { workbench } from '../../runtime/workbench';
 import { jumpToChannel } from '../shell/StatusBar';
 import { lookOf, useAgentStore } from '../../state/agent-store';
@@ -45,15 +45,18 @@ export function BotTalk({ bot, chat, tile, unread, intro, held }: BotTalkProps) 
   // Looking at it reads its replies.
   useEffect(() => { if (unread && document.hasFocus()) botChatSeen(bot.id); }, [bot.id, unread]);
   useEffect(() => { const seen = () => botChatSeen(bot.id); window.addEventListener('focus', seen); return () => window.removeEventListener('focus', seen); }, [bot.id]);
+  // Its thread and the message being written in it are no workspace channel's: kept when the workspace forgets its closed channels' (forgetChatsExcept).
+  useEffect(() => { if (chats && !tile) keptChats.add(bot.chatSessionId); }, [bot.chatSessionId, chats, tile]);
   // Stopped: its conversation as its CLI saved it, read while it is not running.
   useEffect(() => { if (chats && !tile && !running) void showSavedConversation(bot.chatSessionId, agentWord(bot)); }, [bot.chatSessionId, chats, tile, running]);
   const options = useMemo<BotChatOptions>(() => ({
+    name: bot.name, busy: Boolean(chat?.busy),
     lead: (ask) => <div className="bot-col bot-lead">{intro(ask)}</div>,
-    wake: async (text, images) => { const answer = await wakeBotChat(bot.id, text, images); return typeof answer === 'string' ? answer : null; },
+    wake: async (text, images) => { const answer = await wakeBotChat(bot.id, text, images); return typeof answer === 'string' ? { error: answer } : { queued: Boolean(answer.queued) }; },
     newConversation: async () => { try { await workbench({ action: 'bot-chat-new', botId: bot.id }); forgetChat(bot.chatSessionId); return null; } catch (error) { return (error as Error).message; } },
     onWriting: (writing) => reportWriting(bot.chatSessionId, writing),
     ...(held ? { held } : {}),
-  }), [bot.id, bot.chatSessionId, intro, held?.reason, held?.action]);
+  }), [bot.id, bot.name, bot.chatSessionId, chat?.busy, intro, held?.reason, held?.action]);
   if (!chats) return <div className="bot-main-scroll"><div className="bot-col">{intro()}
     <p className="bot-none">{bot.name} has no chat: Trace runs no chat for a Gemini CLI bot. It works through its routines, each as a task in a new channel.</p></div></div>;
   // Its chat is still a channel (opened before this page had chats): it stays there until that channel is closed, then lives here, on the same conversation.
