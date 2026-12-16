@@ -259,7 +259,9 @@ A bot's chat on the Bots page ([bots.md](bots.md), section 22) is a chat run the
 chat and is kept through a quit. No window's saved workspace names it, so nothing would start it again by itself:
 `BotChats.takeUp`, called as Trace starts, asks the runner what it kept (`kept()`) and starts each kept bot chat, which
 takes it up through the same `take()` and `adoptChat` as a channel's. A kept bot chat is not sent the "go on" message;
-one that was not kept and was cut off mid-reply is (`bot-chats.json`, `quit.interrupted`). Its journal's cap, and what
+one that was not kept and was cut off mid-reply in the person's own turn is (`bot-chats.json`, `quit.turns`). A kept
+chat cut off in a routine's, a Team room request's or Discord's turn has that reply stopped as it is taken up, or, when
+it had ended, its run is not made again (bots.md, sections 4.3 and 22.4). Its journal's cap, and what
 happens when it cannot be taken up, are a chat's. A window that opens afterwards is given its conversation by
 `PtyManager.replayChat`, as a reloaded window is. Unit-tested with a stand-in (`chats.test.ts`); **not tried with the
 real runner**.
@@ -309,4 +311,6 @@ sealed spawn Trace prepared) and `fired` (22, the runs made while Trace was away
 `routines: true` in the welcome; `RUNNER_SCRIPTS` gains `routines.js` and the kit copies `shared/routine-clock.js` and
 `shared/cron.js`. The runner still builds no launch: it ticks every 30 s only while no Trace is connected, runs a due
 routine's spawn as a pipe run with its message on stdin, and keeps the output (256 KB) for Trace. It does not leave idle
-while routines are armed; a drain drops the table. `npm run test:runner` checks it with the real runner.
+while routines are armed; a drain drops the table. `npm run test:runner` checks it with the real runner. Since audit
+finding 8 (1.79.0), `cancel` (23, announced as `cancel: true`) stops only the named bots' runs going when Trace pauses a
+bot or a team, and answers `{ id, runs }` with the request's id once they ended (docs/bots.md, section 21.5).

@@ -129,3 +129,19 @@ describe('BotStore', () => {
     expect(() => bots.saveRoutine(made.id, scheduled({ target: 'fresh' }))).toThrow(/Gemini/);
   });
 });
+
+describe('the bots’ runs a day, kept apart from their records (audit 1.79.0, finding 9)', () => {
+  it('never writes over a starts file it cannot read (in use just now, or damaged): the other bots’ starts today are kept for when it reads again', () => {
+    const kept = store(); const root = (kept as unknown as { root: string }).root; const file = path.join(root, 'bot-starts.json');
+    const [a, b, runA, runB, runC] = ['a', 'b', 'c', 'd', 'e'].map((char) => `${char.repeat(8)}-1111-4111-8111-111111111111`);
+    kept.countStart(a, runA, '2026-12-07T09:00:00Z'); const good = fs.readFileSync(file, 'utf8');
+    // A read that fails for a moment (a half-written or locked file reads as this): nothing is written, and nothing is counted from it.
+    fs.writeFileSync(file, '{ "day": "2026-12-'); kept.countStart(b, runB, '2026-12-07T09:30:00Z');
+    expect(fs.readFileSync(file, 'utf8')).toBe('{ "day": "2026-12-'); expect(kept.startsToday(a).size).toBe(0);
+    // Readable again: Ops's start is still there, and the next start is counted beside it.
+    fs.writeFileSync(file, good); kept.countStart(b, runC, '2026-12-07T09:45:00Z');
+    expect([...kept.startsToday(a)]).toEqual([runA]); expect([...kept.startsToday(b)]).toEqual([runC]);
+    // Damaged for good: left as it is, never emptied.
+    fs.writeFileSync(file, 'not json'); kept.countStart(a, runB, '2026-12-07T10:00:00Z'); expect(fs.readFileSync(file, 'utf8')).toBe('not json');
+  });
+});

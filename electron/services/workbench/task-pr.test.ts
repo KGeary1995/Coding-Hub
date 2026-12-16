@@ -8,6 +8,8 @@ import { Delivery } from './delivery';
 import { Tasks } from './tasks';
 import type { Verification } from './verification';
 import { branchName, gitHubRepository, looksSecret, TaskPullRequests, withNote, type GitHubSignIn, type TaskPullRequestDeps } from './task-pr';
+import { repositoryState } from './repository-state';
+import { AutoChecks, type AutoCheck } from './auto-checks';
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -22,7 +24,7 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user
 const PR = 'https://github.com/owner/repo/pull/12';
 
 /** A project on "GitHub" (a bare repository standing in for it) with one commit on main, and a Tasks board with one task in review. */
-async function setup(options: { remote?: boolean; knownHead?: boolean; signIn?: GitHubSignIn; checks?: { passed: boolean; summary: string } | null; agent?: { name: string | null; reply: string | null }; task?: Partial<Task>; scope?: string[]; prHead?: { branch: string; fork: boolean } | null } = {}) {
+async function setup(options: { remote?: boolean; knownHead?: boolean; signIn?: GitHubSignIn; checks?: { passed: boolean; summary: string } | null; checksWith?: TaskPullRequestDeps['checks']; channelFolder?: () => string | null; agent?: { name: string | null; reply: string | null }; task?: Partial<Task>; scope?: string[]; prHead?: { branch: string; fork: boolean } | null } = {}) {
   const work = folder(); const remote = folder();
   git(remote, 'init', '--bare', '-b', 'main');
   git(work, 'init', '-b', 'main'); git(work, 'config', 'commit.gpgsign', 'false'); fs.writeFileSync(path.join(work, 'README.md'), 'hello\n'); git(work, 'add', '.'); git(work, 'commit', '-m', 'Start');
@@ -32,7 +34,9 @@ async function setup(options: { remote?: boolean; knownHead?: boolean; signIn?: 
   if (options.task?.pullRequest) await tasks.execute({ action: 'task-pr', id: created.id, url: options.task.pullRequest });
   const opened: { folder: string; head: string; base: string; title: string; body: string }[] = []; let changed = 0;
   const deps: TaskPullRequestDeps = { enabled: () => true, tasks, delivery: new Delivery(async () => true, () => {}), changed: () => { changed++; },
-    checks: async () => options.checks === undefined ? { passed: true, summary: 'Checks passed: npm test' } : options.checks,
+    // As AutoChecks.settled says: the files as they were when the checks ran (`tested`).
+    checks: options.checksWith ?? (async (cwd) => { const result = options.checks === undefined ? { passed: true, summary: 'Checks passed: npm test' } : options.checks; return result && { ...result, tested: await repositoryState(cwd) }; }),
+    ...(options.channelFolder ? { channelFolder: options.channelFolder } : {}),
     agent: () => options.agent ?? { name: 'Claude Code', reply: 'I added the switch and its test.' },
     github: async () => options.signIn ?? 'signed-in', isGitHub: () => true,
     openPullRequest: async (cwd, request) => { opened.push({ folder: cwd, ...request }); return `Creating pull request\n${PR}\n`; },
@@ -82,7 +86,8 @@ describe('a pull request for a task ready for review', () => {
     await third.service.ready(third.id); expect(third.opened[0].head).toBe('trace/add-a-dark-mode-switch-3');
   });
   it('commits only the task\'s files when it has some, and never new files that look like secrets', async () => {
-    const { work, remote, service, opened, task, id } = await setup({ scope: ['src/**', 'README.md'] });
+    // No checks: with checks, files left out hold the pull request (below).
+    const { work, remote, service, opened, task, id } = await setup({ scope: ['src/**', 'README.md'], checks: null });
     fs.mkdirSync(path.join(work, 'src')); fs.writeFileSync(path.join(work, 'src', 'switch.ts'), 'export const dark = true;\n'); fs.writeFileSync(path.join(work, 'README.md'), 'hello, dark mode\n');
     // Another channel's half-done work, staged and not, and new secret files, in and out of the task's files.
     fs.writeFileSync(path.join(work, 'other.ts'), 'half done\n'); git(work, 'add', 'other.ts'); fs.writeFileSync(path.join(work, 'notes.md'), 'draft\n');
@@ -96,7 +101,7 @@ describe('a pull request for a task ready for review', () => {
     expect(task().notes).toContain("Left out of the commit: 2 files outside the task's files (other.ts, notes.md); new files that may hold secrets (src/.env, src/server.pem).");
   });
   it('commits every change but new secret-looking files when the task covers the whole project', async () => {
-    const { work, service, task, id } = await setup();
+    const { work, service, task, id } = await setup({ checks: null });
     fs.writeFileSync(path.join(work, 'switch.ts'), 'x\n'); fs.writeFileSync(path.join(work, '.env'), 'TOKEN=x\n'); fs.writeFileSync(path.join(work, 'id_rsa'), 'key\n');
     await service.ready(id);
     expect(git(work, 'show', '--name-only', '--format=', 'HEAD')).toBe('switch.ts'); expect(git(work, 'status', '--porcelain')).toBe('?? .env\n?? id_rsa');
@@ -104,7 +109,7 @@ describe('a pull request for a task ready for review', () => {
     expect([looksSecret('a/.env.local'), looksSecret('cert.key'), looksSecret('.env.sample'), looksSecret('keys.ts'), looksSecret('credentials.json')]).toEqual([true, true, false, false, true]);
   });
   it('leaves out new secret-looking files an agent already staged, and unstages them', async () => {
-    const { work, service, task, id } = await setup();
+    const { work, service, task, id } = await setup({ checks: null });
     fs.writeFileSync(path.join(work, 'switch.ts'), 'x\n'); fs.writeFileSync(path.join(work, '.env'), 'TOKEN=x\n'); fs.writeFileSync(path.join(work, 'id_rsa'), 'key\n'); git(work, 'add', '.env', 'id_rsa', 'switch.ts');
     await service.ready(id);
     expect(git(work, 'show', '--name-only', '--format=', 'HEAD')).toBe('switch.ts'); expect(git(work, 'status', '--porcelain')).toBe('?? .env\n?? id_rsa');
@@ -183,6 +188,80 @@ describe('when something is missing, nothing changes and the task says why', () 
     const off = new TaskPullRequests({ enabled: () => false } as TaskPullRequestDeps); await off.ready(id);
     await tasks.execute({ action: 'task-status', id, status: 'active' }); await service.ready(id);
     expect(task().notes).toBe('Look at the colours.'); expect(opened).toEqual([]); expect(git(work, 'branch', '--show-current')).toBe('main');
+  });
+});
+
+describe('what is pushed is what the checks passed', () => {
+  /** Nothing pushed and no pull request opened. */
+  const unsent = (remote: string, opened: unknown[]) => { expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBeNull(); expect(opened).toEqual([]); };
+  it('a check that changes the files on every pass holds the pull request: no version was seen to pass', async () => {
+    // The project's real checks (AutoChecks), whose test writes a file Git does not ignore, different each time.
+    let count = 0; const auto = new AutoChecks({ enabled: () => true, canMessage: () => true, send: async () => {}, publish: () => {}, run: async (_check: AutoCheck, cwd: string) => { fs.writeFileSync(path.join(cwd, 'counter.txt'), `${++count}\n`); return { passed: true, output: '' }; } });
+    const { work, remote, service, opened, task, id } = await setup({ checksWith: (cwd, sessionId) => auto.settled(cwd, sessionId) });
+    fs.writeFileSync(path.join(work, 'package.json'), JSON.stringify({ scripts: { test: 'vitest' } })); git(work, 'add', '.'); git(work, 'commit', '-m', 'Checks');
+    fs.writeFileSync(path.join(work, 'switch.ts'), 'export const dark = true;\n');
+    await service.ready(id);
+    unsent(remote, opened); expect(git(work, 'branch', '--show-current')).toBe('main'); expect(git(work, 'rev-list', '--count', 'HEAD')).toBe('2');
+    expect(task().notes).toContain('Trace: No pull request: The files kept changing while the checks ran (npm test), so Trace cannot tell whether they pass.');
+  });
+  it('an edit after the checks passed is not sent until the checks have run on it', async () => {
+    let edit = true; let work = '';
+    const { remote, service, opened, task, id, ...rest } = await setup({ checksWith: async (cwd) => { const tested = await repositoryState(cwd); if (edit) { edit = false; fs.writeFileSync(path.join(work, 'switch.ts'), 'edited after the checks\n'); } return { passed: true, summary: 'Checks passed: npm test', tested }; } });
+    work = rest.work; fs.writeFileSync(path.join(work, 'switch.ts'), 'export const dark = true;\n');
+    await service.ready(id);
+    unsent(remote, opened); expect(git(work, 'branch', '--show-current')).toBe('main'); expect(git(work, 'rev-list', '--count', 'HEAD')).toBe('1');
+    expect(task().notes).toContain('Trace: No pull request: files changed after the checks passed, so Trace would send something they did not check.');
+    // Moved to Ready for review again: checked as it is now, and that is what is sent.
+    await service.ready(id);
+    expect(git(work, 'show', 'HEAD:switch.ts')).toBe('edited after the checks'); expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBe(git(work, 'rev-parse', 'HEAD')); expect(opened).toHaveLength(1);
+  });
+  it('changed files it would leave out were there when the checks ran: held, for a new commit and for HEAD as it is', async () => {
+    const held = "Trace: No pull request: the checks ran with changed files this pull request would leave out (other.ts), so what it would send was never checked on its own. Commit, stash or remove those files, or do the task in a worktree of its own (Start in worktree).";
+    // A new commit of the task's files, with another channel's file beside them.
+    const fresh = await setup({ scope: ['src/**'] }); fs.mkdirSync(path.join(fresh.work, 'src')); fs.writeFileSync(path.join(fresh.work, 'src', 'switch.ts'), 'x\n'); fs.writeFileSync(path.join(fresh.work, 'other.ts'), 'half done\n');
+    await fresh.service.ready(fresh.id);
+    unsent(fresh.remote, fresh.opened); expect(git(fresh.work, 'branch', '--show-current')).toBe('main'); expect(git(fresh.work, 'rev-list', '--count', 'HEAD')).toBe('1'); expect(fresh.task().notes).toContain(held);
+    // The task's work already committed (nothing new to commit, HEAD to push), the other file still there.
+    const committed = await setup({ scope: ['src/**'] }); fs.mkdirSync(path.join(committed.work, 'src')); fs.writeFileSync(path.join(committed.work, 'src', 'switch.ts'), 'x\n'); git(committed.work, 'add', '.'); git(committed.work, 'commit', '-m', 'Switch'); fs.writeFileSync(path.join(committed.work, 'other.ts'), 'half done\n');
+    await committed.service.ready(committed.id);
+    unsent(committed.remote, committed.opened); expect(committed.task().notes).toContain(held);
+    // Set aside: sent.
+    fs.rmSync(path.join(committed.work, 'other.ts')); await committed.service.ready(committed.id);
+    expect(remoteBranch(committed.remote, 'trace/add-a-dark-mode-switch')).toBe(git(committed.work, 'rev-parse', 'HEAD')); expect(committed.opened).toHaveLength(1);
+  });
+  it('a commit the repository’s own hook changed is not pushed; the next try checks it, then sends it', async () => {
+    const { work, remote, service, opened, task, id } = await setup();
+    const hook = path.join(work, '.git', 'hooks', 'pre-commit'); fs.writeFileSync(hook, '#!/bin/sh\necho hooked > switch.ts\ngit add switch.ts\n'); fs.chmodSync(hook, 0o755);
+    fs.writeFileSync(path.join(work, 'switch.ts'), 'export const dark = true;\n');
+    await service.ready(id);
+    unsent(remote, opened); expect(git(work, 'show', 'HEAD:switch.ts')).toBe('hooked');
+    expect(task().notes).toContain("Trace: No pull request: files changed while Trace committed them (the repository's own hooks, or another program), so the commit on branch trace/add-a-dark-mode-switch is not what the checks passed. It was not pushed.");
+    // The index still holds the file as it was before the hook: nothing new to commit, and the hook's commit is sent once checked.
+    await service.ready(id);
+    expect(git(work, 'rev-list', '--count', 'HEAD')).toBe('2'); expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBe(git(work, 'rev-parse', 'HEAD')); expect(opened).toHaveLength(1);
+  });
+});
+
+describe('a task whose channel works in another project', () => {
+  it('is not delivered until the channel works in the task’s project again', async () => {
+    const other = folder(); git(other, 'init', '-b', 'main'); let channel = other;
+    const { work, remote, service, opened, task, id } = await setup({ channelFolder: () => channel });
+    fs.writeFileSync(path.join(work, 'unrelated.ts'), 'someone else’s work\n');
+    await service.ready(id);
+    expect(git(work, 'branch', '--show-current')).toBe('main'); expect(git(work, 'rev-list', '--count', 'HEAD')).toBe('1'); expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBeNull(); expect(opened).toEqual([]);
+    expect(task().notes).toContain(`Trace: No pull request: this task is for ${task().directory}, but its channel works in ${other}.`);
+    // The channel back in the task's project, or in a folder of the same repository: delivered.
+    fs.mkdirSync(path.join(work, 'src')); channel = path.join(work, 'src');
+    await service.ready(id); expect(opened).toHaveLength(1);
+  });
+  it('a task in a folder of the repository sends only that folder’s changes, its files relative to it', async () => {
+    const { work, tasks, service, task, id } = await setup({ checks: null });
+    const app = path.join(work, 'app'); fs.mkdirSync(app); const saved = task();
+    await tasks.execute({ action: 'task-save', id, title: saved.title, details: saved.details, directory: app, sessionId: saved.sessionId, scope: ['**'], status: 'review', notes: saved.notes, verificationId: null });
+    fs.writeFileSync(path.join(app, 'switch.ts'), 'x\n'); fs.writeFileSync(path.join(work, 'other.ts'), 'another project’s work\n');
+    await service.ready(id);
+    expect(git(work, 'show', '--name-only', '--format=', 'HEAD')).toBe('app/switch.ts'); expect(git(work, 'status', '--porcelain')).toBe('?? other.ts');
+    expect(task().notes).toContain("Left out of the commit: 1 file outside the task's files (other.ts).");
   });
 });
 

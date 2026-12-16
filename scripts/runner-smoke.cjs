@@ -40,6 +40,34 @@ async function retry(make, timeout = 15000) { const until = Date.now() + timeout
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const text = (frame) => frame.payload.toString('utf8');
 
+/**
+ * A pause (audit finding 8, docs/bots.md section 21.5): two teams' bots each start a run while no Trace is connected; a
+ * Trace that connects pauses one team, and only that bot's process stops, answered (`cancel`) once it ended.
+ */
+async function pauseOneTeam(hello) {
+  if (!hello.cancel) throw new Error('The runner does not say cancel in its welcome.');
+  const pidFile = (bot) => path.join(root, `${bot}.pid`);
+  const row = (bot) => ({ id: `routine-${bot}`, botId: bot, cron: '* * * * *', timezone: 'UTC', checkedAt: new Date(Date.now() - 120000).toISOString(), runsLeft: 5, minutesPerRun: 5,
+    spawn: { id: `routine-${bot}`, file: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(pidFile(bot))}, String(process.pid)); setInterval(() => {}, 1000)`], cwd: root, env: { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' }, cols: 80, rows: 24, pipe: true, stdin: '' } });
+  const owner = await connect(); await owner.next(Kind.welcome); owner.send(Kind.routines, 0, { routines: [row('team-a-bot'), row('team-b-bot')] }); owner.send(Kind.fired, 0); await owner.next(Kind.fired); owner.socket.destroy();
+  const pidOf = (bot) => { try { return Number(fs.readFileSync(pidFile(bot), 'utf8')); } catch { return 0; } };
+  for (const end = Date.now() + 45000; Date.now() < end && !(pidOf('team-a-bot') && pidOf('team-b-bot'));) await new Promise((wake) => setTimeout(wake, 1000));
+  const a = pidOf('team-a-bot'); const b = pidOf('team-b-bot'); if (!a || !b || !alive(a) || !alive(b)) throw new Error('The two teams’ routine runs did not start while Trace was away.');
+  // Trace connects again and pauses team A: its table has A paused, then it asks for A's run to stop.
+  const trace = await connect(); await trace.next(Kind.welcome); trace.send(Kind.routines, 0, { routines: [{ ...row('team-a-bot'), paused: true }, row('team-b-bot')] });
+  trace.send(Kind.cancel, 0, { id: 1, stops: [{ botId: 'team-a-bot', note: 'Stopped: its team was paused.' }] });
+  const answered = JSON.parse(text(await trace.next(Kind.cancel))); const stopped = answered.id === 1 && Array.isArray(answered.runs) ? answered.runs : [];
+  if (stopped.length !== 1 || stopped[0].botId !== 'team-a-bot' || !stopped[0].endedAt || stopped[0].stopped !== 'Stopped: its team was paused.') throw new Error(`The pause was not answered with team A's stopped run: ${JSON.stringify(stopped)}`);
+  if (alive(a)) throw new Error('Team A’s run was still running after the runner said it stopped.');
+  if (!alive(b)) throw new Error('Pausing team A stopped team B’s run too.');
+  // Done: Stop all channels and quit's stop ends B's run; every record is forgotten so the runner can leave when idle.
+  trace.send(Kind.routines, 0, { routines: [], stop: true });
+  const until = Date.now() + 15000; while (alive(b) && Date.now() < until) await new Promise((wake) => setTimeout(wake, 200));
+  trace.send(Kind.fired, 0); const left = JSON.parse(text(await trace.next(Kind.fired))); trace.send(Kind.fired, 0, { forget: left.map((run) => run.id) }); trace.socket.destroy();
+  if (alive(b)) throw new Error('Team B’s run did not stop on stop.');
+  console.log('a team’s pause stopped only its run the runner started while Trace was away, and the runner said so once it ended');
+}
+
 async function keptChat() {
   const { PtyManager } = require('../dist-electron/electron/services/cli/pty-manager.js');
   const { BackgroundRunner } = require('../dist-electron/electron/services/runner/background.js');
@@ -159,6 +187,7 @@ async function keptChat() {
   if (JSON.parse(text(await last.next(Kind.fired))).length) throw new Error('A collected routine run was not forgotten.');
   last.socket.destroy();
   console.log('a bot routine ran in the runner while no Trace was connected, its message on stdin, and the next Trace collected it');
+  await pauseOneTeam(hello);
   const until = Date.now() + 75000; while (alive(runner.pid) && Date.now() < until) await new Promise((wake) => setTimeout(wake, 500));
   if (alive(runner.pid)) throw new Error('The runner did not leave when idle.');
   console.log('the runner left by itself when idle');

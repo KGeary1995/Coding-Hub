@@ -55,8 +55,11 @@ interface Deps {
 }
 /** How long a task's pull request waits for a run that is due or running (settled). */
 const SETTLED_WAIT_MS = 30 * 60_000;
-/** The last run's result here, and the files it ran on (repositoryState), so a task's pull request knows whether it still holds. */
-export interface CheckResult { passed: boolean; summary: string; tested: string | null }
+/**
+ * The last run's result here, and the files it ran on (repositoryState), so a task's pull request knows whether it still
+ * holds. `unsettled`: the files changed during both passes (runAll), so no version was seen to pass: not passed.
+ */
+export interface CheckResult { passed: boolean; summary: string; tested: string | null; unsettled?: true }
 /** `ended`: the channels whose turns ended here since the last run began (`since`), the last one last. */
 interface FolderState { baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null; ended: string[]; since: number }
 
@@ -98,6 +101,8 @@ export class AutoChecks {
         if (to && !handOver) { state.fixes++; await this.deps.send(to, `[Trace checks] \`${failed.check.label}\` failed after your changes. Fix the cause, then end your turn (Trace checks again).\n\n${failureText(failed.output)}`).catch(() => {}); }
         return;
       }
+      // Not a failure to send the agent (none of its checks failed), nor a pass: the person looks at what keeps writing.
+      if (state.last!.unsettled) { this.deps.publish({ folder, sessionId: shown, state: 'failed', command: null, summary: state.last!.summary, at: new Date().toISOString() }); return; }
       state.fixes = 0;
       this.deps.publish({ folder, sessionId: shown, state: 'passed', command: null, summary: state.last!.summary, at: new Date().toISOString() });
     } finally {
@@ -121,7 +126,8 @@ export class AutoChecks {
    * Runs the checks in order, each shown on the channel as it starts, and records the result (last); the first that failed, or null.
    * `tested` is what the files were before the checks started: the result holds for those files only. Files that changed
    * while they ran (an agent's edit, or what the checks write themselves) are checked once more as they are then; checks
-   * that write the same each time settle on that second pass.
+   * that write the same each time settle on that second pass. Files that changed during that pass too were never seen to
+   * pass as they are: the result is unsettled, not passed, so no pull request sends a version the checks replaced.
    */
   private async runAll(state: FolderState, checks: AutoCheck[], folder: string, sessionId: string, tested: string | null) {
     let failed: { check: AutoCheck; output: string } | null = null; let after = tested;
@@ -136,8 +142,8 @@ export class AutoChecks {
       if (after === null || after === tested || pass === 1) break;
       tested = after;
     }
-    state.baseline = tested;
-    state.last = { passed: !failed, summary: failed ? `${failed.check.label} failed.` : `Checks passed: ${checks.map((check) => check.label).join(', ')}`, tested };
+    state.baseline = tested; const unsettled = !failed && after !== null && after !== tested;
+    state.last = { passed: !failed && !unsettled, summary: failed ? `${failed.check.label} failed.` : unsettled ? `The files kept changing while the checks ran (${checks.map((check) => check.label).join(', ')}), so Trace cannot tell whether they pass. A check or another program may be writing files Git does not ignore: stop it, or add those files to .gitignore.` : `Checks passed: ${checks.map((check) => check.label).join(', ')}`, tested, ...(unsettled ? { unsettled: true as const } : {}) };
     return failed;
   }
   /**
@@ -145,17 +151,17 @@ export class AutoChecks {
    * checks pass on its files as they are now. Checks that have not run on these files run now; a failure is shown on the
    * channel but not sent to the agent. Null when the project defines no checks or automatic checks are off.
    */
-  async settled(folder: string, sessionId: string): Promise<{ passed: boolean; summary: string } | null> {
+  async settled(folder: string, sessionId: string): Promise<CheckResult | null> {
     const checks = detectChecks(folder); if (!this.deps.enabled() || !checks.length) return null;
     const state = this.state(folder);
     for (const started = Date.now(); (state.timer || state.running) && Date.now() - started < SETTLED_WAIT_MS;) await new Promise((resolve) => setTimeout(resolve, 1000));
-    if (state.timer || state.running) return { passed: false, summary: `The checks were still running after ${SETTLED_WAIT_MS / 60_000} minutes.` };
+    if (state.timer || state.running) return { passed: false, summary: `The checks were still running after ${SETTLED_WAIT_MS / 60_000} minutes.`, tested: null };
     state.running = true;
     try {
       const now = await repositoryState(folder).catch(() => null);
       if (state.last && now !== null && state.last.tested === now) return state.last;
       const failed = await this.runAll(state, checks, folder, sessionId, now);
-      this.deps.publish({ folder, sessionId, state: failed ? 'failed' : 'passed', command: failed?.check.label ?? null, summary: failed ? `${failed.check.label} failed: over to you.` : state.last!.summary, ...(failed ? { output: failureText(failed.output) } : {}), at: new Date().toISOString() });
+      this.deps.publish({ folder, sessionId, state: state.last!.passed ? 'passed' : 'failed', command: failed?.check.label ?? null, summary: failed ? `${failed.check.label} failed: over to you.` : state.last!.summary, ...(failed ? { output: failureText(failed.output) } : {}), at: new Date().toISOString() });
       return state.last!;
     } finally {
       state.running = false;

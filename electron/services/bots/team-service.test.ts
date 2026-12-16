@@ -5,13 +5,16 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { liveTitles } from '../../../shared/bot-learning';
 import { MAX_BOTS, REMOVE_UNDO_MS, type BotData, type BotInput, type BotSaved, type RoutineInput } from '../../../shared/bots';
-import { botTeams } from '../../../shared/bot-teams';
+import { botDoing, botTeams, teamPausedWords } from '../../../shared/bot-teams';
 import type { EngineInfo } from '../../../shared/ipc';
 import { HubError } from '../cli/engine-adapter';
-import type { FiredRun, RunnerRoutine } from '../runner/routines';
+import net from 'node:net';
+import { RunnerClient } from '../runner/client';
+import { Runner, type RunnerPty } from '../runner/runner';
+import type { FiredRun, RoutineStop, RunnerRoutine } from '../runner/routines';
 import type { Task } from '../../../shared/workbench';
 import { backupFolder } from '../hub/file-backups';
-import { remoteBots, runBotAction } from '../remote/phone-data';
+import { phoneTeams, remoteBots, runBotAction } from '../remote/phone-data';
 import { RemoteServer } from '../remote/remote-server';
 import type { RemoteBots } from '../../../shared/remote';
 import { channelSlug } from '../../../shared/bot-discord';
@@ -330,6 +333,91 @@ describe('pausing a team', () => {
     // Every bot's switch is still the master: with it on, a resumed team runs nothing.
     await ask({ action: 'bot-pause-all', paused: true }); expect(service.data().bots[0].state).toBe('paused'); expect(await refused(ask({ action: 'bot-run-now', botId: tess.id, routineId: tess.routines[0].id }))).toMatchObject({ code: 'BOTS_PAUSED' });
     expect(await refused(ask({ action: 'bot-team-pause', directory: path.join(app, 'nowhere'), paused: true }))).toMatchObject({ code: 'TEAM_MISSING' });
+  });
+});
+
+describe('pausing a team while the background runner has its runs (audit finding 8)', () => {
+  /** A run in the runner that goes on until it is stopped. */
+  class LivePty implements RunnerPty {
+    pid = 7; killed = false; private exits: ((event: { exitCode: number }) => void)[] = [];
+    onData() {} onExit(listener: (event: { exitCode: number }) => void) { this.exits.push(listener); } write() {} resize() {}
+    kill() { this.killed = true; for (const listener of this.exits) listener({ exitCode: 143 }); }
+  }
+  const servers: net.Server[] = []; const clients: RunnerClient[] = [];
+  afterEach(() => { for (const client of clients.splice(0)) client.close(); for (const server of servers.splice(0)) server.close(); });
+  const until = async (done: () => boolean, step = () => {}) => { for (let i = 0; i < 100 && !done(); i++) { step(); await new Promise((resolve) => setTimeout(resolve, 20)); } expect(done()).toBe(true); };
+
+  it('stops only that team’s run the runner started while Trace was closed, and says so only once the runner answered', async () => {
+    // The real runner and its client over a pipe: two teams' bots each start a run while no Trace is connected.
+    const { ask, bot, service, host, app, academy, runs, view } = setup('2025-06-01T07:00:00Z');
+    const ptys = new Map<string, LivePty>(); const runner = new Runner('s3cret', { spawn: (request) => { const pty = new LivePty(); ptys.set(request.id, pty); return pty; }, exit: () => {}, idleMs: 60_000 });
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-pause-test-${randomUUID()}` : path.join(os.tmpdir(), `trace-pause-${randomUUID()}.sock`);
+    const server = net.createServer((socket) => runner.connect(socket)); servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
+    let client = new RunnerClient(address, 's3cret'); clients.push(client); await client.connect();
+    host.runner = () => ({ setRoutines: async (table: RunnerRoutine[], _start: boolean, stop?: boolean) => client.setRoutines(table, stop), firedRoutines: async () => { const asked = client; return { runs: await asked.fired() ?? [], forget: (ids: string[]) => asked.forgetFired(ids) }; }, cancelRoutines: (stops: RoutineStop[]) => client.cancelRoutines(stops) });
+    const tess = await bot(app, { name: 'Tess' }, { target: 'fresh' }); const ada = await bot(academy, { name: 'Ada' }, { target: 'fresh' });
+    await service.tick(); await until(() => runner.routines.armed());
+    // Trace closes; the runner's clock finds both routines due (long ago, so once) and starts both.
+    client.close(); await until(() => ptys.size === 2, () => runner.routines.tick());
+    // Trace opens again and collects them as running.
+    client = new RunnerClient(address, 's3cret'); clients.push(client); await client.connect(); await service.tick();
+    expect([runs(tess.id).at(-1)?.result, runs(ada.id).at(-1)?.result]).toEqual(['running', 'running']); expect(view(tess.id)?.stopping).toBeUndefined();
+    const tessRun = runs(tess.id).at(-1)!.id; const adaRun = runs(ada.id).at(-1)!.id;
+    // The App team is paused: only Tess's run stops, and the answer comes once the runner said so.
+    const paused = await ask({ action: 'bot-team-pause', directory: app, paused: true });
+    expect(ptys.get(tessRun)!.killed).toBe(true); expect(ptys.get(adaRun)!.killed).toBe(false);
+    expect(runs(tess.id).at(-1)).toMatchObject({ id: tessRun, result: 'failed', where: 'runner', note: 'Stopped: its team was paused.' }); expect(runs(ada.id).at(-1)).toMatchObject({ id: adaRun, result: 'running' });
+    const pausedTess = paused.bots.find((item) => item.id === tess.id)!; expect(pausedTess.stopping).toBeUndefined(); expect(botDoing(pausedTess)).toBe('Paused with the team');
+    const team = botTeams(paused.bots, paused.teams).find((item) => item.directory === app)!;
+    expect(teamPausedWords(team, true)).toBe('The App team is paused. Nothing runs until you resume it.'); expect(teamPausedWords(team)).toMatch(/What its bots were doing was stopped/);
+    // The runner keeps Ada's run going, not marked; Tess's record is saved once, and forgotten at the next collection.
+    expect(runner.routines.fired().find((record) => record.id === adaRun)).toMatchObject({ botId: ada.id }); expect(runner.routines.fired().find((record) => record.id === adaRun)!.stopped).toBeUndefined();
+    await service.tick(); await until(() => !runner.routines.fired().some((record) => record.id === tessRun));
+    expect(runs(tess.id).filter((run) => run.id === tessRun)).toHaveLength(1); expect(runs(tess.id).at(-1)).toMatchObject({ result: 'failed', note: 'Stopped: its team was paused.' });
+  });
+
+  it('shows Stopping, not stopped, while the runner has not said it stopped the run, and asks again at each tick', async () => {
+    const { ask, bot, service, host, app, fired, runnerOn, runs, view } = setup(); runnerOn(); const tess = await bot(app, { name: 'Tess' }, { target: 'fresh' });
+    const going: FiredRun = { id: randomUUID(), botId: tess.id, routineId: tess.routines[0].id, at: '2026-12-15T11:50:00.000Z', checkedAt: '2026-12-15T11:50:20.000Z', startedAt: '2026-12-15T11:50:20.000Z' };
+    fired.push(going); await service.tick(); expect(runs(tess.id).at(-1)).toMatchObject({ result: 'running', where: 'runner' });
+    // An earlier runner, or one that did not answer: no acknowledgement.
+    const runner = host.runner()!; const asked: RoutineStop[][] = []; let answer: FiredRun[] | null = null;
+    host.runner = () => ({ ...runner, cancelRoutines: async (stops: RoutineStop[]) => { asked.push(stops); return answer; } });
+    const paused = await ask({ action: 'bot-team-pause', directory: app, paused: true });
+    const shown = paused.bots.find((item) => item.id === tess.id)!; expect(shown.stopping).toBe(true); expect(botDoing(shown)).toBe('Paused with the team, stopping its background run');
+    const team = botTeams(paused.bots, paused.teams).find((item) => item.directory === app)!;
+    expect(teamPausedWords(team, true)).toBe('The App team is paused. Stopping what its bots started while Trace was closed.'); expect(teamPausedWords(team)).not.toMatch(/was stopped/);
+    expect(asked).toEqual([[{ botId: tess.id, note: 'Stopped: its team was paused.' }]]);
+    // The next tick asks again; the runner answers with the run ended and marked: saved as stopped, nothing read from it.
+    fired.length = 0; answer = [{ ...going, endedAt: '2026-12-15T12:00:05.000Z', exitCode: 143, output: '{"type":"result","result":"Half an answer.\\nLesson: from a stopped run","is_error":false}', stopped: 'Stopped: its team was paused.' }];
+    await service.tick(); expect(asked).toHaveLength(2);
+    expect(runs(tess.id).at(-1)).toMatchObject({ id: going.id, result: 'failed', where: 'runner', note: 'Stopped: its team was paused.' }); expect(view(tess.id)?.stopping).toBeUndefined();
+    expect(service.learning.summary(service.store.bot(tess.id)).pending).toBe(0);
+    // Nothing left going: nothing more is asked.
+    await service.tick(); expect(asked).toHaveLength(2);
+  });
+
+  it('words a phone’s pause of one bot as it is: stopping while the runner has not answered, stopped when nothing of it runs there', async () => {
+    const { bot, service, host, app, fired, runnerOn } = setup(); runnerOn(); const tess = await bot(app, { name: 'Tess' }, { target: 'fresh' }); const vera = await bot(app, { name: 'Vera' }, { target: 'fresh' });
+    fired.push({ id: randomUUID(), botId: tess.id, routineId: tess.routines[0].id, at: '2026-12-15T11:50:00.000Z', checkedAt: '2026-12-15T11:50:20.000Z', startedAt: '2026-12-15T11:50:20.000Z' }); await service.tick();
+    const runner = host.runner()!; host.runner = () => ({ ...runner, cancelRoutines: async () => null });
+    expect(await runBotAction(service, { action: 'pause', botId: tess.id })).toBe('Tess paused: the run it started while Trace was closed is still being stopped.');
+    expect(await runBotAction(service, { action: 'pause', botId: vera.id })).toBe('Vera paused: what it was doing was stopped.');
+    expect(await runBotAction(service, { action: 'resume', botId: vera.id })).toBeUndefined();
+  });
+
+  it('says the run finishes, not that it is stopping, when the runner is an earlier one that cannot stop one bot’s run', async () => {
+    const { ask, bot, service, host, app, fired, runnerOn, view } = setup(); runnerOn(); const tess = await bot(app, { name: 'Tess' }, { target: 'fresh' });
+    fired.push({ id: randomUUID(), botId: tess.id, routineId: tess.routines[0].id, at: '2026-12-15T11:50:00.000Z', checkedAt: '2026-12-15T11:50:20.000Z', startedAt: '2026-12-15T11:50:20.000Z' }); await service.tick();
+    const runner = host.runner()!; let answer: FiredRun[] | null | false = false; host.runner = () => ({ ...runner, cancelRoutines: async () => answer });
+    // Paused from a phone: the computer words its confirmation from the same state.
+    expect(await runBotAction(service, { action: 'team-pause', team: phoneTeams(service.data()).find((item) => item.team.directory === app)!.key })).toBe('The App team is paused. A run its bots started while Trace was closed finishes first: this background runner cannot stop it.');
+    const paused = service.data(); const shown = paused.bots.find((item) => item.id === tess.id)!;
+    expect(shown.stopping).toBeUndefined(); expect(shown.finishing).toBe(true); expect(botDoing(shown)).toBe('Paused with the team, its background run finishes first');
+    const team = botTeams(paused.bots, paused.teams).find((item) => item.directory === app)!;
+    expect(teamPausedWords(team, true)).toBe('The App team is paused. A run its bots started while Trace was closed finishes first: this background runner cannot stop it.'); expect(teamPausedWords(team)).not.toMatch(/stopping|was stopped/);
+    // A newer runner answers at a later tick (no run of Tess's left in it): Stopping again until the run is known to have ended.
+    answer = []; fired.length = 0; await service.tick(); expect(view(tess.id)).toMatchObject({ stopping: true }); expect(view(tess.id)?.finishing).toBeUndefined();
   });
 });
 

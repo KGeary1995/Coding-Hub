@@ -107,7 +107,8 @@ export interface RemoteHost {
   tasks?(): Task[];
   /** Bots for a phone (GET /api/bots), and what it may do to them (POST /api/bot-action), docs/bots.md section 8. */
   bots?(): import('../../../shared/remote').RemoteBots;
-  botAction?(action: import('../../../shared/remote').RemoteBotAction): Promise<void>;
+  /** What to say back, when the computer words it (a pause: phone-data.ts `runBotAction`). */
+  botAction?(action: import('../../../shared/remote').RemoteBotAction): Promise<string | void>;
   /** A signed webhook for a bot routine (docs/bots.md, section 5.3), checked before any device key; its answer's status. */
   botHook?(routineId: string, timestamp: string | undefined, signature: string | undefined, body: Buffer): { status: 200; duplicate: boolean } | { status: 401 | 429 };
   /**
@@ -1324,8 +1325,8 @@ export class RemoteServer {
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
       if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       if (!this.host.botAction) return this.send(response, 409, { error: 'This computer cannot change its bots right now.' });
-      try { await this.host.botAction(parsed.data); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be changed.' }); }
-      return this.send(response, 200, { ok: true });
+      let said: string | void; try { said = await this.host.botAction(parsed.data); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be changed.' }); }
+      return this.send(response, 200, { ok: true, ...(typeof said === 'string' ? { said } : {}) });
     }
     // Bots' chats (docs/bots.md, section 22): reading them is open to every paired device, as /api/bots is; writing to one is a chat
     // request, refused to a watch-only phone as /api/chat refuses it. A running one is then followed, written to and answered

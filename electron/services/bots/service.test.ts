@@ -16,6 +16,7 @@ import type { ScheduledRunRequest } from '../../../shared/remote';
 import type { WebhookPayload } from '../../../shared/bot-webhook';
 import type { SendResult } from './send';
 import { remoteBots } from '../remote/phone-data';
+import { handoffRoutineId, roomRoutineId } from './handoff';
 
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -428,7 +429,7 @@ describe('BotService', () => {
     expect(delivered).toHaveLength(2); expect(delivered.map((item) => item.message).join('\n')).toContain('{"deploy":"failed"}');
     // Started again later (a quit called off): nothing more.
     again.start(); again.stop(); await flush(); expect(delivered).toHaveLength(2);
-    expect(service.store.runs(bot.id).every((run) => run.result === 'queued' || run.details === undefined)).toBe(true);
+    expect(service.store.runs(bot.id).every((run) => run.result === 'queued' || run.result === 'running' || run.details === undefined)).toBe(true);
   });
 
   it('keeps Stop all channels and quit when a tick was already talking to the runner', async () => {
@@ -1000,7 +1001,7 @@ describe('Discord (section 18)', () => {
 
   it('a turn from Discord: never above Allow edits nor the bot’s own level, not a run, and busy while a routine runs', async () => {
     const env = withDiscord(); const bot = (await env.service.execute({ action: 'bot-save', bot: botInput({ permissions: 'full' }) }) as BotData).bots[0];
-    expect(await env.service.discordTurn(bot.id, '[Discord · Kim]\nhi', [], 'full', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'edits', marker: '[Discord · Kim]', strict: true });
+    expect(await env.service.discordTurn(bot.id, '[Discord · Kim]\nhi', [], 'full', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'edits', marker: '[Discord · Kim]', strict: true, discord: true });
     expect(env.delivered.at(-1)).toMatchObject({ sessionId: bot.chatSessionId, message: '[Discord · Kim]\nhi' }); expect(env.delivered.at(-1)!.images).toBeUndefined();
     const image = { mediaType: 'image/png' as const, data: 'iVBORw0KGgo=' }; await env.service.discordTurn(bot.id, 'look', [image], 'ask', '[Discord · Kim]'); expect(env.delivered.at(-1)!.images).toEqual([image]);
     const asks = (await env.service.execute({ action: 'bot-save', bot: { ...botInput({ permissions: 'ask' }), id: bot.id } }) as BotData).bots[0];
@@ -1022,7 +1023,7 @@ describe('Discord (section 18)', () => {
     await env.service.discordRun(bot.id, 'Morning check'); expect(env.turns.at(-1)).toMatchObject({ level: 'edits' });
     const other = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Other' }) }) as BotData).bots.find((item) => item.name === 'Other')!;
     env.host.held = () => 'Trace is installing an update.'; expect(await env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('busy');
-    env.host.held = () => null; expect(await env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'ask', marker: '[Discord · Kim]', strict: true });
+    env.host.held = () => null; expect(await env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('sent'); expect(env.turns.at(-1)).toEqual({ level: 'ask', marker: '[Discord · Kim]', strict: true, discord: true });
   });
 
   it('a turn from Discord restarts a chat set up before Talk or isolation changed, and refuses a chat at a Round Table', async () => {
@@ -1068,5 +1069,117 @@ describe('Discord (section 18)', () => {
     await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id });
     env.service.chatEvent(sender.chatSessionId, 'assistant', false, 'Done.\nHandoff: Reviewer: Check https://github.com/o/r/pull/12 with token ghp_' + 'abcdefghijklmnopqrstuvwxyz012345'); env.service.chatEvent(sender.chatSessionId, 'done'); await flush(); await flush();
     expect(env.posts.find((post) => post.kind === 'handoff')).toEqual({ kind: 'handoff', botId: receiver.id, head: 'Ops', text: 'Check [link] with token [redacted]', silent: false });
+  });
+});
+
+describe('an event’s run across a restart (audit 1.79.0, finding 7)', () => {
+  type Env = ReturnType<typeof setup>;
+  /** The next Trace on the same storage: its clock starts (reconcile) and its queue is sent. */
+  const restart = async (env: Env) => { const again = new BotService(env.root, env.host, () => env.clock.now); again.start(); again.stop(); await flush(); await flush(); return again; };
+  /** The fenced event part of a message, as the bot reads it. */
+  const fenced = (message: string) => message.slice(message.indexOf('<untrusted>'), message.indexOf('</untrusted>') + 12);
+  const hookBot = async (env: Env) => {
+    const bot = (await env.service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const hook = (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Deploys', trigger: { kind: 'webhook' } }) }) as BotData).bots[0].routines[0];
+    return { bot, hook };
+  };
+
+  it('runs a webhook again with its body after Trace quit while it ran, and while it waited', async () => {
+    for (const waiting of [false, true]) {
+      const env = setup('2026-12-07T13:00:20Z'); const { bot, hook } = await hookBot(env); if (waiting) env.held('held');
+      env.service.fire(bot.id, hook.id, 'webhook', '{"event":"evt_42","deploy":"failed"}'); await flush();
+      const first = env.delivered.at(-1)!; expect(env.service.store.runs(bot.id).at(-1)!.result).toBe(waiting ? 'queued' : 'running');
+      env.service.close(); env.held('sent'); env.delivered.length = 0; await restart(env);
+      expect(env.delivered).toHaveLength(1); expect(fenced(env.delivered[0].message)).toBe(fenced(first.message)); expect(env.delivered[0].message).toContain('evt_42');
+      // Its body is kept only until it ends.
+      expect(env.service.store.runs(bot.id).filter((run) => run.details !== undefined).map((run) => run.result)).toEqual(['running']);
+    }
+  });
+
+  it('runs a job another bot handed it again with the same job after Trace quit while it ran', async () => {
+    const env = setup('2026-12-07T13:00:20Z');
+    const sender = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Ops' }) }) as BotData).bots[0];
+    const target = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Reviewer' }), handoff: { acceptsFrom: [sender.id], instruction: 'Review what it names.', target: 'chat', paused: false } }) as BotData).bots.find((item) => item.name === 'Reviewer')!;
+    const routine = (await env.service.execute({ action: 'bot-routine-save', botId: sender.id, routine: routineInput() }) as BotData).bots.find((item) => item.id === sender.id)!.routines[0];
+    await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id });
+    env.service.chatEvent(sender.chatSessionId, 'assistant', false, 'Handoff: Reviewer: Check PR #77 for the event evt_42.'); env.service.chatEvent(sender.chatSessionId, 'done'); await flush(); await flush();
+    const first = env.delivered.at(-1)!; expect(first.sessionId).toBe(target.chatSessionId); expect(env.service.store.runs(target.id).at(-1)!.result).toBe('running');
+    env.service.close(); env.delivered.length = 0; await restart(env);
+    expect(env.delivered).toHaveLength(1); expect(fenced(env.delivered[0].message)).toBe(fenced(first.message)); expect(env.delivered[0].message).toContain('Check PR #77 for the event evt_42.');
+  });
+
+  it('does not run blind an event run recorded without its details (an earlier Trace dropped them): it needs you, and says so', async () => {
+    const env = setup('2026-12-07T13:00:20Z'); const { bot, hook } = await hookBot(env);
+    env.service.fire(bot.id, hook.id, 'webhook', '{"event":"evt_42"}'); await flush();
+    const { details: _gone, ...running } = env.service.store.runs(bot.id).at(-1)!; env.service.store.putRun(running);
+    env.service.close(); env.delivered.length = 0; await restart(env);
+    expect(env.delivered).toEqual([]);
+    expect(env.service.store.runs(bot.id).at(-1)).toMatchObject({ id: running.id, result: 'failed', note: 'Needs you: Trace quit while it ran, and what the event sent was not kept, so it was not run again without it. Run it again if it still needs doing. Told you.' });
+    expect(env.alerts.at(-1)).toContain('was not kept');
+    // A webhook with an empty body had nothing to keep: it runs again as it was.
+    env.service.fire(bot.id, hook.id, 'webhook', ''); await flush(); env.service.close(); env.delivered.length = 0; await restart(env);
+    expect(env.delivered).toHaveLength(1);
+  });
+
+  it('records such a run quietly for a bot paused since, words a handed-on job as one, and never breaks the routine’s clean runs', async () => {
+    const env = setup('2026-12-07T13:00:20Z'); const { bot, hook } = await hookBot(env);
+    const strip = () => { const { details: _gone, ...run } = env.service.store.runs(bot.id).at(-1)!; env.service.store.putRun(run); return run; };
+    env.service.fire(bot.id, hook.id, 'webhook', '{"event":"evt_42"}'); await flush(); const first = strip(); env.service.close();
+    await env.service.execute({ action: 'bot-pause', id: bot.id, paused: true }); env.alerts.length = 0; env.phone.length = 0;
+    // stopWork recorded it stopped; put it back as Trace left it going, then restart with the bot paused.
+    env.service.store.putRun({ ...first, result: 'running' });
+    const outcome = vi.spyOn(BotService.prototype as unknown as { outcome: () => void }, 'outcome'); await restart(env);
+    expect(env.service.store.runs(bot.id).find((run) => run.id === first.id)).toMatchObject({ result: 'failed', note: 'Interrupted: Trace quit while it ran, and what the event sent was not kept, so it was not run again without it. Run it again if it still needs doing.' });
+    expect(env.alerts).toEqual([]); expect(env.phone).toEqual([]); expect(outcome).not.toHaveBeenCalled(); outcome.mockRestore();
+    // A job another bot handed it: what to do is the sender's routine, not this one.
+    const job = { ...first, id: randomUUID(), routineId: handoffRoutineId(bot.id), trigger: 'handoff from Lead, chain 0a1b2c3d · step 1/4', result: 'running' as const };
+    await env.service.execute({ action: 'bot-pause', id: bot.id, paused: false });
+    const lead = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Lead' }) }) as BotData).bots.find((item) => item.name === 'Lead')!;
+    await env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: bot.id }, handoff: { acceptsFrom: [lead.id], instruction: 'Do what it names.', target: 'chat', paused: false } });
+    env.service.store.putRun(job); await restart(env);
+    expect(env.service.store.runs(bot.id).find((run) => run.id === job.id)!.note).toMatch(/^Needs you: Trace quit while it ran, and the job another bot handed it was not kept, so it was not run again without it\. Run the routine that handed it on again if it still needs doing\./);
+  });
+});
+
+describe('the bot’s runs a day (audit 1.79.0, finding 9)', () => {
+  type Env = ReturnType<typeof setup>;
+  /** A bot allowed `perDay` runs, with a webhook routine run in its chat. */
+  const busyBot = async (env: Env, perDay: number) => {
+    const bot = (await env.service.execute({ action: 'bot-save', bot: botInput({ budgets: { runsPerDay: perDay, minutesPerRun: 30 } }) }) as BotData).bots[0];
+    const hook = (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Hook', trigger: { kind: 'webhook' } }) }) as BotData).bots[0].routines[0];
+    return { bot, hook };
+  };
+  /** An event for the routine; its reply ends at once. Whether it was sent to the chat. */
+  const event = async (env: Env, service: BotService, bot: BotData['bots'][number], hook: { id: string }, n: number) => {
+    const before = env.delivered.length; service.fire(bot.id, hook.id, 'webhook', `event ${n}`); await flush(); service.chatEvent(bot.chatSessionId, 'done'); await flush();
+    return env.delivered.length > before;
+  };
+
+  it('starts 199 and the 200th, then skips the 201st, however many skips and room records push the started ones out of the 200 kept, and after a restart', async () => {
+    const env = setup('2026-12-07T15:00:00Z'); const { bot, hook } = await busyBot(env, 200);
+    let sent = 0; for (let n = 1; n <= 199; n++) if (await event(env, env.service, bot, hook, n)) sent++;
+    expect(sent).toBe(199); expect(await event(env, env.service, bot, hook, 200)).toBe(true); expect(await event(env, env.service, bot, hook, 201)).toBe(false);
+    // Many skips: before, they pushed started runs out of the 200 records, and the day's count fell.
+    for (let n = 0; n < 210; n++) expect(await event(env, env.service, bot, hook, 300 + n)).toBe(false);
+    // Room traffic: the person's requests never count, and their records push the rest out too.
+    for (let n = 0; n < 200; n++) env.service.store.putRun({ id: randomUUID(), botId: bot.id, routineId: roomRoutineId(bot.id), trigger: 'team room', at: env.clock.now.toISOString(), startedAt: env.clock.now.toISOString(), endedAt: env.clock.now.toISOString(), result: 'done', note: 'Replied in the bot’s chat.' });
+    expect(env.service.store.runs(bot.id).filter((run) => run.routineId !== roomRoutineId(bot.id))).toEqual([]);
+    expect(await event(env, env.service, bot, hook, 999)).toBe(false);
+    const again = new BotService(env.root, env.host, () => env.clock.now); expect(await event(env, again, bot, hook, 1000)).toBe(false);
+    expect(again.store.runs(bot.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: Ops already made its 200 runs today.' });
+   }, 120_000);
+
+  it('starts again at local midnight, and gives the runner what is left, counting each of its runs once', async () => {
+    const env = setup(); env.clock.now = new Date(2026, 11, 7, 23, 50); env.runnerOn(); const { bot, hook } = await busyBot(env, 3);
+    await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
+    expect(await event(env, env.service, bot, hook, 1)).toBe(true);
+    // A run the runner made today, collected twice (Trace did not hear the forget): one run.
+    const fired = { id: randomUUID(), routineId: env.service.store.bot(bot.id).routines[1].id, botId: bot.id, at: env.clock.now.toISOString(), checkedAt: env.clock.now.toISOString(), startedAt: env.clock.now.toISOString(), endedAt: env.clock.now.toISOString(), exitCode: 0, output: '{"type":"result","result":"Done.","is_error":false}' };
+    env.runner.fired.push(fired); await env.service.tick(); env.runner.fired.push({ ...fired }); await env.service.tick();
+    expect(env.runner.table![0].runsLeft).toBe(1);
+    expect(await event(env, env.service, bot, hook, 2)).toBe(true); expect(await event(env, env.service, bot, hook, 3)).toBe(false);
+    // Past local midnight: a new day, the whole allowance again.
+    env.clock.now = new Date(2026, 11, 8, 0, 1); await env.service.tick(); expect(env.runner.table![0].runsLeft).toBe(3);
+    expect(await event(env, env.service, bot, hook, 4)).toBe(true);
   });
 });

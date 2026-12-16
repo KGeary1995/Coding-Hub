@@ -4,7 +4,7 @@ import { ArrowDown, Check, CircleAlert, Clock, Play, Plus, RotateCcw, Send, Squa
 import type { BotView } from '../../../shared/bots';
 import { roomMentions, roomTurnHead, MAX_ROOM_TEXT, type BotRoomView, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
 import { botHasChat } from '../../../shared/bots';
-import type { BotTeam } from '../../../shared/bot-teams';
+import { teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
 import { useChatStore, type ChatItem, type ChatThread } from '../../state/chat-store';
 import { loadRoom, roomAnswer, roomDrafts, roomSeen, roomSendKept, roomShown, roomStop, takeRefused, useBotRooms, type RoomState } from '../../state/bot-rooms';
 import { turnSplit } from './RoomTurns';
@@ -197,7 +197,7 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
       {/* A log, read as it grows: only the conversation. The team's lists, How this works and the banners above it are not conversation, so their changes are not said as such (`aria-live="off"`), and neither is the history a room is first read with (`quiet`). */}
       <div className="chat-thread" ref={scroller} role="log" aria-label="Team room conversation" aria-live={quiet ? 'off' : 'polite'} aria-relevant="additions text" onScroll={(event) => onScroll?.(event.currentTarget)}>
         <div className="bot-col bot-lead bot-room-lead" aria-live="off">
-          {team.paused && !pausedAll && <p className="ui-banner warning" role="status">The {team.name} team is paused. What its bots were doing was stopped, and they do nothing, their chats included, until you resume the team.</p>}
+          {team.paused && !pausedAll && <p className="ui-banner warning" role="status">{teamPausedWords(team)}</p>}
           {!count ? <div className="bot-intro-top"><TeamMark size="large" /><div><h3>No bots in {team.name} yet</h3>
             <p>Its bots will work in {team.directory}. Start with a team lead: it answers what you ask here and hands work to the others as you add them.</p><p><button type="button" className="button primary" onClick={actions.addBot}><Plus aria-hidden="true" />Add a bot</button></p></div></div>
             : <div className="bot-asks" role="group" aria-label="Ask the team"><span className="bot-asks-lead">Ask the team</span>

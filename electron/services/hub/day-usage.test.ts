@@ -122,6 +122,48 @@ describe("today's usage from the CLIs' own logs", () => {
     const read = vi.spyOn(fs.promises, 'readFile'); const again = new DayUsage(sources, () => [], () => now, saved); await again.refresh();
     expect(read.mock.calls.filter(([file]) => String(file).endsWith('.zst'))).toEqual([]); expect(again.totals().codex).toBe(1950);
   });
+  it('counts what an old Codex thread resumed today gains, in its date folder older than the window, once, also compressed and after a restart', async () => {
+    const { codex } = homes(); const saved = path.join(path.dirname(codex), 'day-usage.json'); const sources = () => [{ engine: 'codex' as const, root: codex }];
+    // Codex appends a resumed session to its first rollout: here one from 2026-08-01, 93 days before today.
+    const folder = path.join(codex, 'sessions', '2026', '08', '01'); fs.mkdirSync(folder, { recursive: true }); const file = path.join(folder, 'rollout-old.jsonl');
+    const started = new Date(2026, 7, 1, 10, 0); const lines = JSON.stringify({ type: 'turn_context', payload: { model: 'a-model-with-no-price' } }) + '\n' + total(started, 5000, 0, 500) + total(now, 6000, 250, 750);
+    fs.writeFileSync(file, lines);
+    // One in the same folder not written to since then is not opened.
+    const idle = path.join(folder, 'rollout-idle.jsonl'); fs.writeFileSync(idle, total(started, 9000, 0, 900)); fs.utimesSync(idle, started, started);
+    const open = vi.spyOn(fs.promises, 'open');
+    const usage = new DayUsage(sources, () => [], () => now, saved); await usage.refresh();
+    // Today: 1,000 input (250 of it cached) and 250 output; 2026-08-01 is outside the window.
+    expect(usage.totals()).toMatchObject({ codex: 1000, complete: true }); expect(usage.days().days['2026-08-01']).toBeUndefined();
+    expect(open.mock.calls.map(([name]) => String(name))).not.toContain(idle);
+    await usage.refresh(); expect(usage.totals().codex).toBe(1000);
+    fs.appendFileSync(file, total(now, 6500, 250, 800)); await usage.refresh(); expect(usage.totals().codex).toBe(1550);
+    await usage.refresh(); expect(usage.totals().codex).toBe(1550);
+    // Codex compresses it with what it gained since: only that gain counts.
+    fs.writeFileSync(`${file}.zst`, zlib.zstdCompressSync(Buffer.from(lines + total(now, 6500, 250, 800) + total(now, 7000, 250, 900)))); fs.rmSync(file);
+    await usage.refresh(); expect(usage.totals().codex).toBe(2150); await usage.refresh(); expect(usage.totals().codex).toBe(2150); await usage.save();
+    const again = new DayUsage(sources, () => [], () => now, saved); await again.refresh(); expect(again.totals().codex).toBe(2150);
+    // Another old thread resumed after that is found at the next look through the older folders (OLDER_EVERY), not at every read.
+    fs.writeFileSync(path.join(folder, 'rollout-later.jsonl'), total(started, 100, 0, 10) + total(now, 200, 0, 20));
+    await again.refresh(); expect(again.totals().codex).toBe(2150);
+    (again as unknown as { olderAt: Map<string, number> }).olderAt.clear(); await again.refresh(); expect(again.totals().codex).toBe(2260);
+  });
+  it('looks through Codex date folders older than the window newest first, as the listing stops at its limit', async () => {
+    const { codex } = homes(); for (const [year, month] of [['2025', '12'], ['2026', '07'], ['2026', '08']]) fs.mkdirSync(path.join(codex, 'sessions', year, month, '01'), { recursive: true });
+    const readdir = vi.spyOn(fs.promises, 'readdir'); await new DayUsage(() => [{ engine: 'codex', root: codex }], () => [], () => now).refresh();
+    const days = readdir.mock.calls.map(([folder]) => path.relative(path.join(codex, 'sessions'), String(folder)).split(path.sep)).filter((parts) => parts.length === 3 && parts.join('-') < '2026-09-04').map((parts) => parts.join('-'));
+    expect(days).toEqual(['2026-08-01', '2026-07-01', '2025-12-01']);
+  });
+  it('keeps counting a Codex session whose date folder leaves the window while it goes on, without counting its earlier days again', async () => {
+    const { codex } = homes(); let clock = now;
+    const folder = path.join(codex, 'sessions', '2026', '09', '10'); fs.mkdirSync(folder, { recursive: true }); const file = path.join(folder, 'rollout-1.jsonl');
+    fs.writeFileSync(file, total(new Date(2026, 9, 1, 12, 0), 2000, 0, 100));
+    const usage = new DayUsage(() => [{ engine: 'codex', root: codex }], () => [], () => clock); await usage.refresh();
+    expect(usage.days().days['2026-10-01'].codex).toMatchObject({ input: 2000, output: 100 });
+    // Ten days on, 2026-09-10 is older than the window; the session goes on today.
+    clock = new Date(2026, 10, 12, 9, 0); fs.appendFileSync(file, total(clock, 3000, 0, 150)); await usage.refresh();
+    expect(usage.totals()).toMatchObject({ day: '2026-11-12', codex: 1050 }); expect(usage.days().days['2026-10-01'].codex).toMatchObject({ input: 2000, output: 100 });
+    await usage.refresh(); expect(usage.totals().codex).toBe(1050);
+  });
   it('counts a side chat\'s copy of a Codex thread (forked_from_id) from the thread\'s total, not from zero', async () => {
     const { codex, sessions } = homes();
     // As codex-cli 0.171 wrote a thread/fork (2026-12-06): the copy's running total goes on from the thread's, and each report's `last` is that request's own.

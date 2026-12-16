@@ -98,13 +98,31 @@ export const DOING_WORD: Record<BotDoing, string> = { paused: 'Paused', working:
  * its chat or to start, the lessons it wants to keep and the skills it offers, or Ready; and, after that, what is wrong
  * with it ("Paused. A routine needs a new secret").
  */
-export function botDoing(bot: Pick<BotView, 'state' | 'paused' | 'doing' | 'teamPaused'> & BotNeeds, pausedAll = false): string {
+export function botDoing(bot: Pick<BotView, 'state' | 'paused' | 'doing' | 'teamPaused' | 'stopping' | 'finishing'> & BotNeeds, pausedAll = false): string {
   const pending = bot.learning?.pending ?? 0; const offers = offersOf(bot); const problem = botProblem(bot);
   const keep = [pending ? `keep ${pending === 1 ? 'a lesson' : `${pending} lessons`}` : '', offers ? `save ${offers === 1 ? 'a skill' : `${offers} skills`}` : ''].filter(Boolean).join(' and ');
-  const state = bot.state === 'paused' ? pausedAll && !bot.paused ? 'Paused with every bot' : bot.teamPaused && !bot.paused ? 'Paused with the team' : 'Paused' : bot.state === 'running' ? bot.doing ? bot.doing.routine === ROOM_ROUTINE ? 'Working on a team room request' : `Working on ${bot.doing.routine}` : 'Working'
+  // Paused while the background runner has not yet said its run stopped: said as it is, never as stopped (docs/bots.md, section 21.5).
+  const paused = `${pausedAll && !bot.paused ? 'Paused with every bot' : bot.teamPaused && !bot.paused ? 'Paused with the team' : 'Paused'}${bot.stopping ? ', stopping its background run' : bot.finishing ? ', its background run finishes first' : ''}`;
+  const state = bot.state === 'paused' ? paused : bot.state === 'running' ? bot.doing ? bot.doing.routine === ROOM_ROUTINE ? 'Working on a team room request' : `Working on ${bot.doing.routine}` : 'Working'
     : bot.state === 'held' ? 'Waiting for its chat' : bot.state === 'queued' ? 'Waiting to start' : keep ? `Wants to ${keep}` : problem ? '' : 'Ready';
   return [state, problem].filter(Boolean).join('. ');
 }
+/**
+ * A paused team, as its banner and its Pause confirmation say it: its work is said to be stopped only once no bot of it
+ * is still stopping a run the background runner made while Trace was away (`BotView.stopping`, docs/bots.md section 21.5).
+ */
+export function teamPausedWords(team: { name: string; bots: readonly Pick<BotView, 'stopping' | 'finishing'>[] }, brief = false): string {
+  const stopping = team.bots.some((bot) => bot.stopping);
+  // An earlier background runner cannot stop one bot's run: it finishes within its time limit, and that is what is said.
+  if (team.bots.some((bot) => bot.finishing)) return brief ? `The ${team.name} team is paused. A run its bots started while Trace was closed finishes first: this background runner cannot stop it.`
+    : `The ${team.name} team is paused. A run its bots started while Trace was closed finishes first, within its time limit: this background runner cannot stop it. After that they do nothing, their chats included, until you resume the team.`;
+  if (brief) return stopping ? `The ${team.name} team is paused. Stopping what its bots started while Trace was closed.` : `The ${team.name} team is paused. Nothing runs until you resume it.`;
+  return stopping ? `The ${team.name} team is paused. Its bots are still stopping what they started while Trace was closed, and they do nothing more, their chats included, until you resume the team.`
+    : `The ${team.name} team is paused. What its bots were doing was stopped, and they do nothing, their chats included, until you resume the team.`;
+}
+/** What a bot's pause did to its work, for a confirmation (the phone's, Discord's): stopped only once it is (`BotView.stopping`, `finishing`). */
+export const pausedWorkWords = (bot: Pick<BotView, 'stopping' | 'finishing'> | undefined) => bot?.finishing ? 'the run it started while Trace was closed finishes first, within its time limit, because this background runner cannot stop it'
+  : bot?.stopping ? 'the run it started while Trace was closed is still being stopped' : 'what it was doing was stopped';
 /** A roster button's name: the bot's name, its title when it has one, and what it is doing ("Ops, Release manager, Ready"). */
 export const memberLabel = (bot: Pick<BotView, 'name' | 'title'>, doing: string) => [bot.name, bot.title.trim(), doing].filter(Boolean).join(', ');
 

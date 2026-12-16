@@ -1,5 +1,22 @@
 ## What's new
 
+1.80.0 fixes twelve problems found in a review of 1.79.0, and gives Claude Code your shared rules once.
+
+- **Automatic pull requests send only what passed the checks.** If the checks keep changing files, if a file changes after they pass, if a pre-commit hook rewrites a file, or if the checks ran with changed files the pull request would leave out, the pull request is held and the task says why and what to do. A hook that formats files (lint-staged, Prettier) now stops the first try: the commit stays on your computer, and moving the task to Ready for review again checks it and sends it. A task limited to a subfolder now commits only that folder's changes.
+- **A task runs where it was saved.** A task is not sent, and no pull request is made, while its channel works in a different repository; the message says how to fix it. A channel in a subfolder of the same repository is fine, and the task names the folder.
+- **Undo and Redo do exactly what they asked about.** If any file changes while the question is open, nothing is changed and you are asked again with the new count.
+- **A restore keeps the devices you removed removed.** A phone removed or made watch-only, or a computer unlinked, while a restore waits for the restart stays that way after it. "Let my other computers start Trace here" stays off if you turned it off.
+- **Bots after a restart.** A bot's reply cut off by quitting Trace is continued only if it was your message. A routine is run again once, at its own level, never as a message from you; a Discord message continues at Discord's level. An event that was running is retried with what the event sent; if that was not kept, it is not run without it, and you are told.
+- **Queued bot work stays in its project.** A message, picture or Team room request waiting for a bot that was moved to another project is not delivered there; you are told instead.
+- **Pause stops background runs too.** Pausing a bot or a team now also stops a run the background runner started while Trace was closed. Until the runner confirms, the page, phone and Discord say it is still stopping. A background runner from an older Trace cannot do this: its run finishes within its time limit, and the page says so. Pause all works as before.
+- **A bot's runs a day are counted properly.** The count no longer resets when a busy bot's history fills up, and it starts again at your local midnight. Requests you type still do not count.
+- **Drafts on the phone and other computers.** Text and pictures you are writing in a chat are kept while an earlier message is still sending, and when the chat stops, starts or restarts. Only what was sent is cleared. Closing or reloading the page still loses a draft.
+- **Today's Codex usage** now includes new work added to a conversation started weeks ago.
+- **Claude Code reads your shared rules once.** A project's CLAUDE.md no longer gets its own copy when Claude Code already gets them through an `@AGENTS.md` line or from a CLAUDE.md in a folder above. AGENTS.md always keeps them for Codex. To take out copies already doubled, choose **Save and apply** on the Shared rules page once.
+- **Releases.** An automatic release is no longer skipped because a build-only run of the same version happened first.
+
+After updating, a bot reply that was cut off by the update itself is not continued once; ask again if you need it.
+
 1.79.0 gives each team a Team room, and brings teams to the phone and Discord.
 
 - **Team room.** Each project's team has one conversation where you ask the team for something. Your team lead answers, or hands the request to the right bot, and the room says who took it ("Scout handed this to Vera").

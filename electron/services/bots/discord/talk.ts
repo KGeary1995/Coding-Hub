@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { askedQuestions, toolSummary, type ChatEvent, type ChatImage } from '../../../../shared/chat';
 import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, DISCORD_LEVEL_WORDS, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, sentAt, talksFromDiscord, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
+import { pausedWorkWords } from '../../../../shared/bot-teams';
+import type { BotView } from '../../../../shared/bots';
 import { HubError } from '../../cli/engine-adapter';
 import { STRICT_REFUSED } from '../../chat/claude-stream';
 import { redactSecrets } from '../threats';
@@ -25,7 +27,8 @@ export interface TalkHost {
   turn(botId: string, text: string, images: ChatImage[], level: DiscordLevel, marker: string): Promise<'sent' | 'held' | 'busy'>;
   /** A routine now, at its own level; refused (HubError) when that is Full access, which Discord never gets. */
   run(botId: string, routine: string): Promise<void>;
-  pause(botId: string, paused: boolean): Promise<void> | void; resumeAll(): Promise<void> | void;
+  /** `pause`: the bot as it is once paused (its runner run stopped, stopping or finishing first: docs/bots.md, section 21.5). */
+  pause(botId: string, paused: boolean): Promise<Pick<BotView, 'stopping' | 'finishing'> | void | undefined> | Pick<BotView, 'stopping' | 'finishing'> | void | undefined; resumeAll(): Promise<void> | void;
   /** Pause all, and every bot's work under way stopped (its chat's turn, a run on its own), with a notice naming who stopped it. */
   stop(by: string): void;
   /** Whether the bot is paused, its team is, or every bot is; null when none is (docs/bots.md, section 21). */
@@ -341,7 +344,7 @@ export class DiscordTalk {
     try {
       if (command.kind === 'help') return this.help(bot);
       if (command.kind === 'status') return `${before}${this.host.status(bot.id)}\nMessages from Discord today: ${this.port.turnsToday(bot.id)} of ${DISCORD_TURNS_PER_DAY}.`;
-      if (command.kind === 'pause') { await this.host.pause(bot.id, true); return `${before}${name} is paused: what it was doing was stopped, and it runs nothing and takes no messages until you send resume.`; }
+      if (command.kind === 'pause') { const after = await this.host.pause(bot.id, true); return `${before}${name} is paused: ${pausedWorkWords(after || undefined)}, and it runs nothing and takes no messages until you send resume.`; }
       if (command.kind === 'resume') { await this.host.pause(bot.id, false); return this.host.paused(bot.id) === 'team' ? `${before}${name} is resumed, but ${bot.team ? `its team, ${plain(bot.team.name)},` : 'its team'} is still paused. Resume the team on the Bots page in Trace, or on the phone.` : `${before}${name} is on again.`; }
       if (command.kind === 'resume-all') { await this.host.resumeAll(); return `${before}Every bot is on again.`; }
       if (command.kind === 'stop') return `${before}${this.stop(by)}`;

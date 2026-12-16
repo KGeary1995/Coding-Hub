@@ -5,7 +5,7 @@ import { forkStart, subagentLogsAsync, usageCost } from './telemetry';
 import { CLAUDE_SUBSCRIPTION_PROVIDER } from '../../../shared/model-prices';
 import { geminiUsageFiles, readGeminiRequests } from './gemini-usage';
 import { hermesDatabase, hermesStamp, readHermesUsage } from './hermes-usage';
-import { isCompressed, plainName, readRollout } from './rollouts';
+import { COMPRESSED, isCompressed, plainName, readRollout } from './rollouts';
 
 type Json = Record<string, any>;
 type Engine = 'claude' | 'codex';
@@ -25,7 +25,9 @@ interface Tokens { input: number; output: number; cached: number; cacheWrite: nu
  */
 interface FileState { engine: Engine; offset: number; partial: Buffer; model: string; total: Tokens; packed?: number;
   /** A forked thread (session_meta `forked_from_id`) whose first token report has not been read: it starts from the thread's total (forkStart). */
-  fork?: true }
+  fork?: true;
+  /** A Codex rollout's last change when listed: its progress is kept while that is inside the window, wherever its date folder is. */
+  mtime?: number }
 export interface UsageSource { engine: Engine; root: string }
 /**
  * A suggested reply Trace asked a small model for (chat/suggest.ts), counted by its own id: no log Trace reads holds it
@@ -38,6 +40,8 @@ const zero = (): Tokens => ({ input: 0, output: 0, cached: 0, cacheWrite: 0 });
 /** Each read takes at most this much of a log, so parsing it never holds the main process for long; the next piece follows after the I/O. */
 const READ_CHUNK = 1024 * 1024;
 const VISITED = 50000;
+/** Codex appends a resumed session to its first rollout, in its old date folder: folders older than the window are looked through this often at most (and at a start). */
+const OLDER_EVERY = 60000;
 /** A read that finished this recently answers the window's quick follow-up questions instead of starting another. */
 const FRESH = 2000;
 /** What was read is saved at most this often while logs grow, and when a catch-up finishes. */
@@ -47,7 +51,7 @@ const SAVED_VERSION = 1;
 const WANTED: Record<Engine, Buffer[]> = { claude: [Buffer.from('"usage"')], codex: [Buffer.from('"session_meta"'), Buffer.from('"turn_context"'), Buffer.from('"token_count"')] };
 const tokens = (value: unknown): Tokens => { if (!Array.isArray(value) || value.length !== 4 || !value.every((n) => count(n) === n)) throw new Error('Not tokens.'); return { input: value[0], output: value[1], cached: value[2], cacheWrite: value[3] }; };
 const list = (used: Tokens) => [used.input, used.output, used.cached, used.cacheWrite];
-/** The day of a Codex rollout's date folder (`sessions/YYYY/MM/DD/`), the only folder it is listed from. */
+/** The day of a Codex rollout's date folder (`sessions/YYYY/MM/DD/`). */
 const folderDay = (file: string) => { const match = /(\d{4})[\\/](\d{2})[\\/](\d{2})[\\/][^\\/]+$/.exec(file); return match ? `${match[1]}-${match[2]}-${match[3]}` : null; };
 
 /**
@@ -71,6 +75,8 @@ export class DayUsage {
   private used = new Map<string, Map<string, Tokens>>();
   private complete = false; private reading: Promise<void> | null = null; private readAt = 0; private loaded = false; private dirty = false; private savedAt = 0; private saving: Promise<void> | null = null;
   private gemini = new Map<string, GeminiFile>(); private geminiReadAt = 0;
+  /** When each Codex root's date folders older than the window were last looked through (OLDER_EVERY). */
+  private olderAt = new Map<string, number>();
   /** Each Hermes usage row's running total as last counted (hermes-usage.ts), and when its database was last read. */
   private hermes = new Map<string, Tokens>(); private hermesReadAt = 0; private hermesStamp: number | null = null;
   /**
@@ -148,9 +154,9 @@ export class DayUsage {
   /** Saves where each log was read to and the totals (written to a temporary file, then renamed), if anything changed. */
   save(): Promise<void> {
     if (!this.file || !this.dirty) return this.saving ?? Promise.resolve();
-    const files: Record<string, { engine: Engine; offset: number; model: string; total: number[]; packed?: number; fork?: true }> = {};
+    const files: Record<string, { engine: Engine; offset: number; model: string; total: number[]; packed?: number; fork?: true; mtime?: number }> = {};
     // A line not yet complete is read again from its start next time.
-    for (const [file, state] of this.files) files[file] = { engine: state.engine, offset: state.offset - state.partial.length, model: state.model, total: list(state.total), ...(state.packed !== undefined ? { packed: state.packed } : {}), ...(state.fork ? { fork: true as const } : {}) };
+    for (const [file, state] of this.files) files[file] = { engine: state.engine, offset: state.offset - state.partial.length, model: state.model, total: list(state.total), ...(state.packed !== undefined ? { packed: state.packed } : {}), ...(state.fork ? { fork: true as const } : {}), ...(state.mtime !== undefined ? { mtime: state.mtime } : {}) };
     // Hermes' days are kept apart (`hermesUsed`): an older Trace reading this file refuses an engine it does not know in `used`, and would read every log again.
     const used: Record<string, Record<string, number[]>> = {}; const hermesUsed: typeof used = {}; for (const [key, models] of this.used) (key.endsWith('\nhermes') ? hermesUsed : used)[key] = Object.fromEntries([...models].map(([model, value]) => [model, list(value)]));
     const seen: Record<string, (string | (string | number)[])[]> = {}; for (const [id, item] of this.seen) (seen[item.day] ??= []).push(item.tokens ? [id, item.model, ...list(item.tokens)] : id);
@@ -167,15 +173,16 @@ export class DayUsage {
   private async scan() {
     if (!this.loaded) { this.loaded = true; await this.load(); this.loadSuggested(); }
     const now = this.now(); const first = this.first(now); const oldest = localDay(first); const found = new Set<string>(); let cut = false;
-    for (const source of this.sources()) { const candidates = await this.candidates(source, first.getTime(), now); cut ||= candidates.cut; for (const { file, size } of candidates.files) { found.add(plainName(file)); await this.read(source.engine, file, size, oldest); } }
+    for (const source of this.sources()) { const candidates = await this.candidates(source, first.getTime(), now); cut ||= candidates.cut; for (const { file, size, mtime } of candidates.files) { found.add(plainName(file)); await this.read(source.engine, file, size, mtime, oldest); } }
     await this.readGemini(first.getTime(), oldest);
     await this.readHermes(first.getTime(), oldest);
     // Logs that left the window, and replies and days older than it, are not needed again. A Codex rollout keeps its
-    // running total until its date folder leaves the window: one listing without it (moved away and back, a failed stat)
-    // must not read it again from its start with a zero total and count it twice. Claude replies count once by id.
+    // running total until its last change leaves the window (its date folder, when that was not saved): one listing
+    // without it (moved away and back, a failed stat) must not read it again from its start with a zero total and count
+    // its days in the window twice. Claude replies count once by id.
     for (const [file, state] of this.files) {
-      const day = state.engine === 'codex' ? folderDay(file) : null;
-      if (day ? day < oldest : !cut && !found.has(file)) { this.files.delete(file); this.dirty = true; }
+      const day = state.engine === 'codex' && state.mtime === undefined ? folderDay(file) : null;
+      if (state.engine === 'codex' && state.mtime !== undefined ? state.mtime < first.getTime() : day ? day < oldest : !cut && !found.has(file)) { this.files.delete(file); this.dirty = true; }
     }
     for (const [id, item] of this.seen) if (item.day < oldest) { this.seen.delete(id); this.dirty = true; }
     for (const key of this.used.keys()) if (key.split('\n')[0] < oldest) { this.used.delete(key); this.dirty = true; }
@@ -190,7 +197,7 @@ export class DayUsage {
     let saved: Json; try { saved = JSON.parse(await fs.promises.readFile(this.file, 'utf8')); } catch { return; }
     try {
       if (saved?.version !== SAVED_VERSION) return;
-      for (const [file, state] of Object.entries(saved.files as Record<string, Json>)) { if (count(state.offset) !== state.offset || typeof state.model !== 'string' || (state.engine !== 'claude' && state.engine !== 'codex')) throw new Error('Not a log.'); this.files.set(file, { engine: state.engine, offset: state.offset, partial: Buffer.alloc(0), model: state.model, total: tokens(state.total), ...(count(state.packed) === state.packed ? { packed: state.packed } : {}), ...(state.fork === true ? { fork: true as const } : {}) }); }
+      for (const [file, state] of Object.entries(saved.files as Record<string, Json>)) { if (count(state.offset) !== state.offset || typeof state.model !== 'string' || (state.engine !== 'claude' && state.engine !== 'codex')) throw new Error('Not a log.'); this.files.set(file, { engine: state.engine, offset: state.offset, partial: Buffer.alloc(0), model: state.model, total: tokens(state.total), ...(count(state.packed) === state.packed ? { packed: state.packed } : {}), ...(state.fork === true ? { fork: true as const } : {}), ...(typeof state.mtime === 'number' && Number.isFinite(state.mtime) ? { mtime: state.mtime } : {}) }); }
       for (const [key, models] of Object.entries(saved.used as Record<string, Record<string, unknown>>)) { if (!/^\d{4}-\d{2}-\d{2}\n(claude|codex|gemini)$/.test(key)) throw new Error('Not a day.'); this.used.set(key, new Map(Object.entries(models).map(([model, value]) => [model, tokens(value)]))); }
       // Absent in a file saved before Hermes' usage was read: its rows are then read from their start.
       for (const [key, models] of Object.entries((saved.hermesUsed ?? {}) as Record<string, Record<string, unknown>>)) { if (!/^\d{4}-\d{2}-\d{2}\nhermes$/.test(key)) throw new Error('Not a day.'); this.used.set(key, new Map(Object.entries(models).map(([model, value]) => [model, tokens(value)]))); }
@@ -264,28 +271,45 @@ export class DayUsage {
   }
   /**
    * Logs changed since `since`: Claude's conversations (`projects/<project>/<id>.jsonl`) and, for those, their
-   * subagents' (see subagentLogs); Codex's rollouts in the date folders of the same days, compressed (`.jsonl.zst`) or
-   * not. `cut`: the listing was cut short.
+   * subagents' (see subagentLogs); Codex's rollouts, compressed (`.jsonl.zst`) or not, in the date folders of the same
+   * days, and in older ones: those whose progress is kept, every time, and all of them every OLDER_EVERY. `cut`: the
+   * listing was cut short.
    */
-  private async candidates(source: UsageSource, since: number, now: Date): Promise<{ files: { file: string; size: number }[]; cut: boolean }> {
-    const found: { file: string; size: number }[] = []; let visited = 0; let cut = false;
-    const changed = async (file: string) => { try { const stat = await fs.promises.stat(file); return stat.isFile() && stat.mtimeMs >= since ? { file, size: stat.size } : null; } catch { return null; } };
+  private async candidates(source: UsageSource, since: number, now: Date): Promise<{ files: { file: string; size: number; mtime: number }[]; cut: boolean }> {
+    const found: { file: string; size: number; mtime: number }[] = []; let visited = 0; let cut = false;
+    const changed = async (file: string) => { try { const stat = await fs.promises.stat(file); return stat.isFile() && stat.mtimeMs >= since ? { file, size: stat.size, mtime: stat.mtimeMs } : null; } catch { return null; } };
     const logs = async (folder: string) => {
       let names: string[]; try { names = await fs.promises.readdir(folder); } catch { return []; }
-      const files: { file: string; size: number }[] = [];
+      const files: { file: string; size: number; mtime: number }[] = [];
       for (const name of names) { if (++visited > VISITED) { cut = true; break; } const log = name.endsWith('.jsonl') || (source.engine === 'codex' && name.endsWith('.jsonl.zst')) ? await changed(path.join(folder, name)) : null; if (log) files.push(log); }
       return files;
     };
     if (source.engine === 'claude') {
       const projects = path.join(source.root, 'projects'); let folders: string[] = []; try { folders = await fs.promises.readdir(projects); } catch { /* No conversations yet. */ }
       for (const project of folders) for (const conversation of await logs(path.join(projects, project))) { found.push(conversation); for (const { file } of await subagentLogsAsync(path.join(conversation.file.slice(0, -'.jsonl'.length), 'subagents'))) { const log = await changed(file); if (log) found.push(log); } }
-    } else for (let back = 0; back < LOG_DAYS; back++) { const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back); found.push(...await logs(path.join(source.root, 'sessions', String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')))); }
+    } else {
+      const sessions = path.join(source.root, 'sessions'); const oldest = localDay(new Date(since));
+      for (let back = 0; back < LOG_DAYS; back++) { const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back); found.push(...await logs(path.join(sessions, String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')))); }
+      // A session resumed today is written to in its first day's folder: the reporting day comes from each report's own time.
+      const names = async (folder: string, pattern: RegExp) => { try { return (await fs.promises.readdir(folder)).filter((name) => pattern.test(name)); } catch { return []; } };
+      if (Date.now() - (this.olderAt.get(source.root) ?? 0) >= OLDER_EVERY) {
+        this.olderAt.set(source.root, Date.now());
+        // Newest first: a recent thread is the likeliest to be resumed, and the listing stops at VISITED entries.
+        const newest = async (folder: string, pattern: RegExp) => (await names(folder, pattern)).sort().reverse();
+        for (const year of await newest(sessions, /^\d{4}$/)) for (const month of await newest(path.join(sessions, year), /^\d{2}$/)) for (const day of await newest(path.join(sessions, year, month), /^\d{2}$/)) if (`${year}-${month}-${day}` < oldest) found.push(...await logs(path.join(sessions, year, month, day)));
+      } else for (const [file, state] of this.files) {
+        // Between those looks, the older rollouts already being counted, under either name.
+        const day = folderDay(file); const under = path.relative(sessions, file); if (state.engine !== 'codex' || !day || day >= oldest || under.startsWith('..') || path.isAbsolute(under)) continue;
+        const log = await changed(file) ?? await changed(`${file}${COMPRESSED}`); if (log) found.push(log);
+      }
+    }
     return { files: found, cut };
   }
   /** Reads what a log gained up to `size` (its size when listed), a piece at a time; a log that did not grow is not opened. */
-  private async read(engine: Engine, file: string, size: number, oldest: string) {
+  private async read(engine: Engine, file: string, size: number, mtime: number, oldest: string) {
     // A rollout keeps its place under its `.jsonl` name once Codex compresses it, so what was counted is not counted again.
     const key = plainName(file); let state = this.files.get(key); if (!state) { state = { engine, offset: 0, partial: Buffer.alloc(0), model: 'CLI default', total: zero() }; this.files.set(key, state); }
+    if (engine === 'codex' && state.mtime !== mtime) { state.mtime = mtime; this.dirty = true; }
     if (isCompressed(file)) return this.readCompressed(engine, file, size, state, oldest);
     // A log that got shorter was rewritten: read it again from its start. Claude's replies count once by id, and a Codex
     // session keeps its running total, so what was counted before is not counted twice.

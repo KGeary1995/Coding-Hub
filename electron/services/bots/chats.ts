@@ -69,9 +69,16 @@ export interface BotChatsHost {
   kept?(): Promise<string[]>;
   /** Preferences → start channels again (on unless off): a chat cut off mid-reply by a quit is started again and asked to go on. */
   continueOn?(): boolean;
+  /**
+   * A chat the runner kept through a quit that was cut off then in a routine's, a hand-off's or a Team room request's turn,
+   * and whose reply had ended when Trace took it up: what Trace quit during is not run a second time (BotService.keptEnded).
+   */
+  keptEnded?(sessionId: string): void;
 }
-interface Turn { level: BotLevel; marker: string; strict?: boolean }
-interface Queued { text: string; images: ChatImage[]; /** The window that sent it shows it already. */ shown: boolean; /** A routine's (or a hand-off's, or Discord's) message: its turn's cap. */ turn?: Turn }
+/** `discord`: a turn from Discord (BotService.discordTurn), which is no run BotService records: a quit's recovery of it is this one's. */
+interface Turn { level: BotLevel; marker: string; strict?: boolean; discord?: true }
+interface Queued { text: string; images: ChatImage[]; /** The window that sent it shows it already. */ shown: boolean; /** A routine's (or a hand-off's, or Discord's) message: its turn's cap. */ turn?: Turn;
+  /** The folder it was for: never sent to a run in another (its bot moved to another project meanwhile). */ cwd?: string }
 interface Chat {
   botId: string; sessionId: string; status: BotChatView['status']; runId: string | null; config: ChannelConfig | null; cwd: string; resumed: boolean;
   /** When it last did anything (started, a message, any sign of its reply, an answer): the idle stop and the silent turn's limit count from here. */ activeAt: number;
@@ -81,12 +88,23 @@ interface Chat {
   /** This start is the new conversation tried once after the kept one could not be continued; that fresh start, under way. */ retried: boolean; again: Promise<Chat> | null; /** The run that failed ended while its start was still under way: that start makes the new one once it has settled. */ renew: boolean;
   /** Whose turn is under way: a routine's is given the bot's minutes a run of silence, the person's the silent limit. When Trace stopped it for silence. */ turn: 'routine' | 'person' | null; silencedAt: number | null;
   /** Its bot's level, agent, model or folder changed while it replied: it stops once the reply ends, to start on the new ones. The lower level set on it meanwhile. */ stale: boolean; lowered: BotLevel | null;
+  /** A capped turn (a routine's, a hand-off's, a Team room request's, Discord's) sent since its reply last ended: a quit that cuts the reply off cuts that turn off, never the person's. */ capped: Turn | null;
 }
 // Unknown fields are dropped, not refused: a field a later Trace adds must not make this one treat the file as unreadable.
 const conversationSchema = z.object({ conversation: z.string().min(1).max(200), engine: z.enum(['claude', 'codex', 'custom']), profile: z.uuid().nullable().optional(),
   /** The folder the conversation was made in: an agent resumes one only from there (Claude Code keeps conversations by folder). */ cwd: z.string().min(1).max(4096).optional() });
-/** `bot-chats.json`: per computer, never synced or backed up. Each bot's conversation to resume, and the chats a quit cut off mid-reply. */
-const fileSchema = z.object({ chats: z.record(z.uuid(), conversationSchema), quit: z.object({ interrupted: z.array(z.string().max(80)).max(50) }).optional() });
+/**
+ * Whose turn a quit cut off (`by`): the person's, a run BotService records (a routine's, a hand-off's, a Team room request's)
+ * or a turn from Discord, with that turn's cap. `by` is read as text, so a kind a later Trace adds is no reason to refuse the file.
+ */
+const quitTurn = z.object({ sessionId: z.string().max(80), by: z.string().max(20), level: z.enum(['ask', 'edits', 'full']).optional(), marker: z.string().max(500).optional() });
+type QuitTurn = z.infer<typeof quitTurn>;
+/**
+ * `bot-chats.json`: per computer, never synced or backed up. Each bot's conversation to resume, and the chats a quit cut off
+ * mid-reply: `interrupted` the person's own turns only (all an earlier Trace reads), `turns` whose each was. A note with no
+ * `turns` (an earlier Trace wrote it) does not say whose, so none of it is asked to go on; one that cannot be read is taken so too.
+ */
+const fileSchema = z.object({ chats: z.record(z.uuid(), conversationSchema), quit: z.object({ interrupted: z.array(z.string().max(80)).max(50), turns: z.array(quitTurn).max(50).optional().catch(undefined) }).optional() });
 type Saved = z.infer<typeof fileSchema>;
 export const BOT_CHATS_FILE = 'bot-chats.json';
 const text = z.string().max(200_000);
@@ -111,6 +129,12 @@ const STOP_WAIT_MS = 15_000;
 export { exitReason };
 const isUuid = (value: string) => z.uuid().safeParse(value).success;
 const word = (error: unknown, fallback: string) => error instanceof HubError ? error.message : fallback;
+/** Work for a folder its bot has left (it moved to another project meanwhile) is never delivered there (docs/bots.md, sections 22.2 and 22.3). */
+const moved = (name: string) => new HubError('BOT_MOVED', `${name} moved to another folder after this was asked, so Trace did not send it there. Ask again if it still needs doing.`);
+/** A cut-off turn that was the person's own (`quit.turns` `by`): the only one asked to go on as theirs; a run's or Discord's has its own recovery. */
+const PERSON = 'person';
+/** The most a turn from Discord may run at, whatever the bot's own level (BotService.discordTurn; docs/bots.md, section 19.1). */
+const DISCORD_CEILING: BotLevel = 'edits';
 
 export class BotChats {
   private chats = new Map<string, Chat>(); private starts = new Map<string, Promise<Chat>>(); private writingAt = new Map<string, number>(); private typedAt = new Map<string, number>();
@@ -120,13 +144,17 @@ export class BotChats {
   private untiled = new Set<string>();
   /** Chats the runner kept that could not be taken up yet (an update, a backup, a busy account): tried again at each tick. */
   private untaken = new Set<string>();
+  /** Kept chats a quit cut off in a capped turn, settled once each is taken up (settleKept). */
+  private cuts = new Map<string, QuitTurn>();
   private saved: Saved; private unreadable = false; private timer: ReturnType<typeof setInterval> | null = null; private draining = false;
   readonly limit: number; readonly idleMs: number; readonly silentMs: number; readonly stopWaitMs: number;
   constructor(private root: string, private host: BotChatsHost, options: { limit?: number; idleMs?: number; silentMs?: number; stopWaitMs?: number; now?: () => number } = {}) {
     this.limit = options.limit ?? BOT_CHAT_LIMIT; this.idleMs = options.idleMs ?? BOT_CHAT_IDLE_MS; this.silentMs = options.silentMs ?? BOT_CHAT_SILENT_MS; this.stopWaitMs = options.stopWaitMs ?? STOP_WAIT_MS; this.now = options.now ?? Date.now;
     try { this.saved = load(root, BOT_CHATS_FILE, fileSchema, { chats: {} }); } catch { this.saved = { chats: {} }; this.unreadable = true; try { host.unreadable?.(); } catch { /* Said in the health record only, or not at all. */ } }
+    // Known from the start, so a routine's message waits for its chat to be settled (deliver) even before takeUp runs.
+    for (const cut of this.saved.quit?.turns ?? []) if (cut.by !== PERSON) this.cuts.set(cut.sessionId, cut);
   }
-  private blank(bot: Bot, cwd: string): Chat { return { botId: bot.id, sessionId: bot.chatSessionId, status: 'stopped', runId: null, config: null, cwd, resumed: false, activeAt: this.now(), waiting: null, error: null, queue: [], asked: new Map(), readied: false, first: [], retried: false, again: null, renew: false, turn: null, silencedAt: null, stale: false, lowered: null }; }
+  private blank(bot: Bot, cwd: string): Chat { return { botId: bot.id, sessionId: bot.chatSessionId, status: 'stopped', runId: null, config: null, cwd, resumed: false, activeAt: this.now(), waiting: null, error: null, queue: [], asked: new Map(), readied: false, first: [], retried: false, again: null, renew: false, turn: null, silencedAt: null, stale: false, lowered: null, capped: null }; }
   /** Whether a bot's chat is a channel of the workspace: saved there, and not one the window has since closed. */
   tiled(sessionId: string): boolean { return !this.untiled.has(sessionId) && this.host.inWorkspace(sessionId); }
   private now: () => number;
@@ -169,7 +197,7 @@ export class BotChats {
       const again = event.exitCode !== 0 && Boolean(event.diagnostic) && chat.resumed && !chat.readied && !chat.retried;
       // A routine's (or a room request's) turn was under way: one whose reply ended a moment ago has said so already (`done`).
       const open = chat.turn === 'routine';
-      Object.assign(chat, { status: 'stopped', runId: null, waiting: null, turn: null, silencedAt: null, stale: false, error: event.diagnostic ? exitReason(event.diagnostic) : null }); chat.asked.clear();
+      Object.assign(chat, { status: 'stopped', runId: null, waiting: null, turn: null, capped: null, silencedAt: null, stale: false, error: event.diagnostic ? exitReason(event.diagnostic) : null }); chat.asked.clear();
       for (const told of this.exits.get(chat.sessionId) ?? []) told(); this.exits.delete(chat.sessionId);
       // While its start is still under way (begin), that start makes the new one once the host's start has settled; else it is made now.
       const lost = () => { try { this.host.lost?.(chat.sessionId, chat.error); } catch { /* Its run ends at its minutes a run. */ } };
@@ -198,7 +226,7 @@ export class BotChats {
       // A reply that ended (stopped, say) with its approval still open leaves nothing to answer, unless the agent says it still waits.
       const open = new Set(type === 'done' ? event.open ?? [] : []); for (const id of [...chat.asked.keys()]) if (!open.has(id)) chat.asked.delete(id);
       if (!this.host.state(chat.sessionId)?.awaiting) { chat.waiting = null; chat.asked.clear(); } else if (chat.asked.size) chat.waiting = [...chat.asked.values()].at(-1) ?? chat.waiting;
-      chat.turn = null; chat.silencedAt = null;
+      chat.turn = null; chat.capped = null; chat.silencedAt = null;
     }
     this.push();
     if (type === 'done' || type === 'settled') { if (chat.stale) this.refresh(); void this.drain(); }
@@ -311,7 +339,7 @@ export class BotChats {
   private async begin(bot: Bot, retry = false): Promise<Chat> {
     const config = this.configFor(bot); const cwd = this.host.folderOf(bot);
     const chat: Chat = this.chats.get(bot.chatSessionId) ?? this.blank(bot, cwd);
-    Object.assign(chat, { botId: bot.id, status: 'starting', runId: null, config, cwd, resumed: Boolean((config as { resumeId?: string }).resumeId), error: null, waiting: null, activeAt: this.now(), readied: false, retried: retry, renew: false, turn: null, silencedAt: null, stale: false, lowered: null });
+    Object.assign(chat, { botId: bot.id, status: 'starting', runId: null, config, cwd, resumed: Boolean((config as { resumeId?: string }).resumeId), error: null, waiting: null, activeAt: this.now(), readied: false, retried: retry, renew: false, turn: null, capped: null, silencedAt: null, stale: false, lowered: null });
     chat.asked.clear(); if (!retry) chat.first = []; this.chats.set(chat.sessionId, chat); this.push();
     let runId: string;
     try { ({ runId } = await this.host.start(chat.sessionId, cwd, config)); }
@@ -338,6 +366,9 @@ export class BotChats {
       try { this.host.notice?.(chat.sessionId, `${bot.name}’s earlier conversation could not be continued, so this is a new one.${why ? ` (${why})` : ''}`); } catch { /* Said by its error only. */ }
       for (const item of lost) {
         const state = this.host.state(chat.sessionId); if (!state) break;
+        // The new run is in another folder (its bot moved meanwhile): not sent there, and a run's turn ends now.
+        if (item.cwd !== undefined && !sameFolder(item.cwd, fresh.cwd)) { fresh.error = `Not sent: ${moved(bot.name).message}`; if (item.turn) { try { this.host.lost?.(chat.sessionId, null); } catch { /* Its run ends at its minutes a run. */ } } continue; }
+        if (item.turn) fresh.capped = item.turn;
         if (item.turn) this.host.cap(chat.sessionId, item.turn.level, item.turn.marker, item.turn.strict);
         try { this.host.send({ sessionId: chat.sessionId, runId: state.runId }, item.text, item.images, item.shown); fresh.turn = item.turn ? 'routine' : 'person'; fresh.activeAt = this.now(); }
         catch (error) { if (item.turn) this.host.uncap(chat.sessionId); fresh.error = `Not sent: ${word(error, 'the message could not be delivered.')}`; }
@@ -348,8 +379,8 @@ export class BotChats {
   /** A message into the chat's run. One sent to a run that resumed a conversation and has not named it yet is kept, to send again should that conversation not resume after all. */
   private post(chat: Chat, runId: string, message: Queued) {
     this.host.send({ sessionId: chat.sessionId, runId }, message.text, message.images, message.shown);
-    chat.activeAt = this.now(); chat.turn = message.turn ? 'routine' : 'person'; chat.silencedAt = null;
-    if (chat.resumed && !chat.readied && chat.first.length < BOT_CHAT_QUEUE) chat.first.push(message);
+    chat.activeAt = this.now(); chat.turn = message.turn ? 'routine' : 'person'; chat.silencedAt = null; if (message.turn) chat.capped = message.turn;
+    if (chat.resumed && !chat.readied && chat.first.length < BOT_CHAT_QUEUE) chat.first.push({ ...message, cwd: chat.cwd });
   }
   /** Stops a bot's chat (its conversation stays, to resume): a start under way is waited for first, so it is that run that stops. */
   async close(sessionId: string) {
@@ -365,9 +396,12 @@ export class BotChats {
    * starting; 'full' while all BOT_CHAT_LIMIT chats are busy; otherwise the chat is started if it must be, its turn capped
    * at the routine's level, and the message sent.
    */
-  async deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; strict?: boolean }): Promise<'sent' | 'held' | 'full'> {
+  async deliver(request: BotChatRequest, turn: Turn): Promise<'sent' | 'held' | 'full'> {
     const bot = this.host.bots().find((item) => item.id === request.botId); if (!bot) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
-    if (this.starts.has(bot.chatSessionId) || this.writing(bot.chatSessionId)) return 'held';
+    // Asked of it in the folder it had then (`directory`): it moved to another project since, so it is not sent there.
+    if (this.movedFrom(bot.id, request.directory)) throw moved(bot.name);
+    // A quit cut it off in a capped turn and it is not settled yet (takeUp): held, so that turn is never taken for this one.
+    if (this.cuts.has(bot.chatSessionId) || this.starts.has(bot.chatSessionId) || this.writing(bot.chatSessionId)) return 'held';
     const state = this.host.state(bot.chatSessionId); const known = this.chats.get(bot.chatSessionId);
     if (state && known?.status === 'running' && (state.turnOpen || state.awaiting || known.waiting)) return 'held';
     // Being stopped, or its settings changed and it is about to be: held, to go to its next run.
@@ -376,6 +410,9 @@ export class BotChats {
     // What passes by itself (an update, a backup, a Git delivery, a sign-in, a stop still under way) holds the routine; it is not a failed run.
     try { chat = await this.open(bot); } catch (error) { if (error instanceof HubError && PASSING.has(error.code)) return 'held'; throw error; }
     if (chat === 'full') return 'full';
+    // Moved while its chat started: not sent there. A run still in the folder it had (it stops to start in the new one): held for the next.
+    if (this.movedFrom(bot.id, request.directory)) throw moved(bot.name);
+    if (!sameFolder(chat.cwd, request.directory)) return 'held';
     // Written in, or taken by another message, while it started: held, to go at the next try.
     const now = this.host.state(chat.sessionId); if (!now || now.turnOpen || now.awaiting || this.writing(chat.sessionId)) return 'held';
     this.host.cap(chat.sessionId, turn.level, turn.marker, turn.strict);
@@ -392,12 +429,19 @@ export class BotChats {
     const bot = this.host.bots().find((item) => item.id === botId); if (!bot) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
     if (!message.trim() && !images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
     const why = this.host.refusal(bot); if (why) throw new HubError('BOT_PAUSED', why);
+    // The folder the bot works in as the person writes: what they wrote is for it there (and waits bound to it).
+    const cwd = this.host.folderOf(bot);
     const chat = await this.open(bot);
     if (chat === 'full') {
-      const entry = this.chats.get(bot.chatSessionId) ?? this.blank(bot, this.host.folderOf(bot));
+      const entry = this.chats.get(bot.chatSessionId) ?? this.blank(bot, cwd);
       if (entry.queue.length >= BOT_CHAT_QUEUE) throw new HubError('BOT_CHAT_QUEUE', `${bot.name} already has ${BOT_CHAT_QUEUE} messages waiting for a free chat. Wait for one of the other bots to finish.`);
-      entry.queue.push({ text: message, images, shown }); this.chats.set(entry.sessionId, entry); this.push(); return { queued: true };
+      entry.queue.push({ text: message, images, shown, cwd }); this.chats.set(entry.sessionId, entry); this.push(); return { queued: true };
     }
+    // It moved to another folder while its chat started, or its chat still runs in the folder it had (it stops at its reply's end): not sent to a run elsewhere.
+    if (this.movedFrom(bot.id, cwd)) throw new HubError('BOT_MOVED', `${bot.name} moved to another folder while its chat started, so your message was not sent. Send it again if it still applies.`);
+    if (!sameFolder(chat.cwd, cwd)) throw new HubError('BOT_MOVED', `${bot.name}’s chat is still finishing a reply in the folder it had before it moved, so your message was not sent. Send it again once that reply ends.`);
+    // A kept chat a quit cut off in a capped turn is settled before the person's message goes in, so that settling never stops their turn.
+    this.settleKept(bot);
     const state = this.host.state(chat.sessionId); if (!state) throw new HubError('BOT_CHAT_STOPPED', `${bot.name}’s chat stopped before it got the message. Send it again.`);
     this.post(chat, state.runId, { text: message, images, shown }); return {};
   }
@@ -409,13 +453,31 @@ export class BotChats {
         const bot = this.host.bots().find((item) => item.id === chat.botId);
         const refused = !bot ? 'This bot is no longer here.' : this.host.refusal(bot);
         if (refused || !bot) { chat.queue = []; chat.error = `Not sent: ${refused}`; this.push(); continue; }
+        // Before its chat is started, and again once it has (it may have moved meanwhile): nothing waits on into another folder.
+        if (this.dropMoved(chat, bot, [this.folderNow(bot.id)]) && !chat.queue.length) continue;
         let opened: Chat | 'full'; try { opened = await this.open(bot); } catch (error) { chat.queue = []; chat.error = `Not sent: ${word(error, 'its chat could not start.')}`; this.push(); continue; }
         if (opened === 'full') break;
+        if (this.dropMoved(opened, bot, [opened.cwd, this.folderNow(bot.id)]) && !opened.queue.length) continue;
+        this.settleKept(bot);
         const state = this.host.state(opened.sessionId); if (!state || (state.turnOpen && bot.engine.engine === 'custom')) continue;
         const next = opened.queue.shift()!; try { this.post(opened, state.runId, next); } catch (error) { opened.error = `Not sent: ${word(error, 'the message could not be delivered.')}`; }
         this.push();
       }
     } finally { this.draining = false; }
+  }
+  /** The folder a bot works in now, read afresh (after any wait); null when it is gone or cannot be said. */
+  private folderNow(botId: string): string | null { try { const bot = this.host.bots().find((item) => item.id === botId); return bot ? this.host.folderOf(bot) : null; } catch { return null; } }
+  /** Whether the bot works in another folder now than `cwd`, the one something was asked of it in (it moved to another project). */
+  private movedFrom(botId: string, cwd: string): boolean { const now = this.folderNow(botId); return now !== null && !sameFolder(cwd, now); }
+  /**
+   * The person's messages that waited for a folder their bot has left (`folders`: where it is now, where its run is): not
+   * sent to a run elsewhere, pictures and all, and the chat says so. Whether any was dropped.
+   */
+  private dropMoved(chat: Chat, bot: Bot, folders: (string | null)[]): boolean {
+    const gone = chat.queue.filter((item) => item.cwd !== undefined && folders.some((folder) => folder !== null && !sameFolder(item.cwd!, folder))); if (!gone.length) return false;
+    chat.queue = chat.queue.filter((item) => !gone.includes(item));
+    chat.error = `Not sent: ${bot.name} moved to another folder while ${gone.length === 1 ? 'your message' : `${gone.length} of your messages`} waited, so Trace did not send ${gone.length === 1 ? 'it' : 'them'} there. Send ${gone.length === 1 ? 'it' : 'them'} again if ${gone.length === 1 ? 'it still applies' : 'they still apply'}.`;
+    this.push(); return true;
   }
   /** The window says whether the person is writing in a bot's chat (the hold). */
   setWriting(sessionId: string, writing: boolean, typed = false) {
@@ -500,26 +562,53 @@ export class BotChats {
     for (const id of [...this.untaken]) {
       if (this.starts.has(id)) continue;
       const bot = bots.find((item) => item.chatSessionId === id); const chat = this.chats.get(id);
-      if (!bot || this.tiled(id) || (chat && chat.status !== 'stopped')) { this.untaken.delete(id); continue; }
-      try { await this.launch(bot); this.untaken.delete(id); } catch { /* Tried again at the next tick. */ }
+      // Being started by something else (a message): its cut is kept, and settled at a later tick once it runs.
+      if (bot && chat?.status === 'starting' && !this.tiled(id)) continue;
+      // Started meanwhile (it was taken up by that start): settled now; gone, or a channel: nothing to settle.
+      if (!bot || this.tiled(id) || (chat && chat.status !== 'stopped')) { this.untaken.delete(id); if (bot && chat?.status === 'running') this.settleKept(bot); else this.cuts.delete(id); continue; }
+      try { await this.launch(bot); this.untaken.delete(id); this.settleKept(bot); } catch { /* Tried again at the next tick. */ }
     }
+  }
+  /**
+   * A kept chat a quit cut off in a capped turn, just taken up (docs/bots.md, section 22.4). A reply still under way is
+   * stopped: no cap outlives a restart (`adoptChat`), and Trace no longer follows that turn, so it would go on past its
+   * limits and unseen. A run's turn is then run once more by BotService (reconcile), at its own limits; one whose reply had
+   * already ended in the runner is not run again (`keptEnded`). Discord's is not answered there.
+   */
+  private settleKept(bot: Bot) {
+    const cut = this.cuts.get(bot.chatSessionId); if (!cut) return; this.cuts.delete(bot.chatSessionId);
+    if (!this.host.state(bot.chatSessionId)?.turnOpen) { if (cut.by !== 'discord') { try { this.host.keptEnded?.(bot.chatSessionId); } catch { /* Run again, as after any quit. */ } } return; }
+    try { this.host.interrupt?.(bot.chatSessionId); } catch { /* Stopped at its silent limit. */ }
+    const said = cut.by === 'discord' ? 'answered a message from Discord here, so Trace stopped that reply: its limits cannot be kept after a restart. Send the message again from Discord if it still needs doing.'
+      : 'worked on a routine, a job from another bot or a team room request here, so Trace stopped that reply. Its run on the Bots page says what happens next.';
+    try { this.host.notice?.(bot.chatSessionId, `Trace closed while ${bot.name} ${said}`); } catch { /* Said by its run. */ }
   }
   /** A quit was called off (Keep Trace open): nothing was cut off, so nothing is asked to go on after a later crash. */
   quitCalledOff() { if (this.saved.quit) { delete this.saved.quit; this.keep(); } }
   /** The window closed these channels: a bot's chat among them is the host's from now, though the workspace is saved without it only a moment later. */
   untile(sessionIds: readonly string[]) { const mine = new Set(this.sessions()); for (const id of sessionIds) if (mine.has(id)) this.untiled.add(id); }
+  /**
+   * Whose turn each cut-off chat was in is noted with it (`turns`): only the person's own is asked to go on. A capped one
+   * (a routine's, a hand-off's, a Team room request's, Discord's) is noted whatever that preference, so a chat the runner
+   * keeps is settled as it is taken up (settleKept); `interrupted` keeps the person's alone, which is all an earlier Trace reads.
+   */
   quitting(interrupted: readonly string[]) {
-    const mine = this.host.continueOn?.() === false ? [] : interrupted.filter((id) => this.chats.has(id)).slice(0, 50);
-    if (!mine.length && !this.saved.quit) return; this.saved = { ...this.saved, ...(mine.length ? { quit: { interrupted: mine } } : {}) }; if (!mine.length) delete this.saved.quit; this.keep();
+    const person = this.host.continueOn?.() !== false;
+    const turns = interrupted.flatMap((id): QuitTurn[] => { const chat = this.chats.get(id); if (!chat) return []; const cap = chat.capped;
+      return !cap ? (person ? [{ sessionId: id, by: PERSON }] : []) : cap.discord ? [{ sessionId: id, by: 'discord', level: cap.level, marker: cap.marker.slice(0, 500) }] : [{ sessionId: id, by: 'run' }]; }).slice(0, 50);
+    if (!turns.length && !this.saved.quit) return;
+    if (turns.length) this.saved = { ...this.saved, quit: { interrupted: turns.filter((item) => item.by === PERSON).map((item) => item.sessionId), turns } }; else delete this.saved.quit; this.keep();
   }
   /**
    * As Trace starts: the bots' chats the background runner kept running while it was closed are taken up (they run, unseen
-   * otherwise), and those a quit cut off mid-reply are started again and asked to go on. A chat that is a channel in the
-   * workspace is the window's to take up. Returns how many of each.
+   * otherwise), and those a quit cut off mid-reply in the person's own turn are started again and asked to go on. A turn of a
+   * run BotService records is its to run once more (reconcile), at its limits; Discord's goes on at its own cap. A chat that
+   * is a channel in the workspace is the window's to take up. Returns how many of each.
    */
   async takeUp(): Promise<{ kept: number; resumed: number }> {
-    const quit = this.saved.quit?.interrupted ?? []; if (this.saved.quit) { delete this.saved.quit; this.keep(); }
-    const kept = await this.host.kept?.().catch(() => [] as string[]) ?? []; let bots: Bot[]; try { bots = this.host.bots(); } catch { return { kept: 0, resumed: 0 }; }
+    // A note with no `turns` (an earlier Trace's) does not say whose turn each was, so none is asked to go on: it may have been a routine's.
+    const quit = new Map((this.saved.quit?.turns ?? []).map((item) => [item.sessionId, item])); if (this.saved.quit) { delete this.saved.quit; this.keep(); }
+    const kept = await this.host.kept?.().catch(() => [] as string[]) ?? []; let bots: Bot[]; try { bots = this.host.bots(); } catch { this.cuts.clear(); return { kept: 0, resumed: 0 }; }
     let taken = 0; let resumed = 0; this.adoptTiles(bots);
     for (const bot of bots) {
       if (bot.engine.engine === 'gemini' || this.tiled(bot.chatSessionId)) continue;
@@ -527,12 +616,25 @@ export class BotChats {
         // It never stopped: taken up as it is, paused or not (a pause stops its work, not the chat), past any allowance. As the
         // one start there is for it (`starts`): a message for it meanwhile waits for this, and does not start it a second time.
         // Not taken (an update's restart, a backup, a busy account): it still runs in the runner, so it is tried again at each tick.
-        try { await (this.starts.get(bot.chatSessionId) ?? this.launch(bot)); taken++; } catch { this.untaken.add(bot.chatSessionId); }
+        // One a message started meanwhile was taken up by that start.
+        try { const chat = this.chats.get(bot.chatSessionId); if (!(chat?.status === 'running' && this.host.state(bot.chatSessionId))) await (this.starts.get(bot.chatSessionId) ?? this.launch(bot)); taken++; this.settleKept(bot); } catch { this.untaken.add(bot.chatSessionId); }
         continue;
       }
-      if (!quit.includes(bot.chatSessionId) || this.host.refusal(bot)) continue;
-      try { if (await this.say(bot.id, CONTINUE_REQUEST).then((result) => !result.queued)) resumed++; } catch { /* Said on its chat (error). */ }
+      this.cuts.delete(bot.chatSessionId);
+      const cut = quit.get(bot.chatSessionId); if (!cut || this.host.refusal(bot)) continue;
+      try {
+        if (cut.by === PERSON) { if (await this.say(bot.id, CONTINUE_REQUEST).then((result) => !result.queued)) resumed++; }
+        // A turn from Discord goes on at its own cap, in a strict Ask, with its first line (so the cap is that turn's), while start channels again is on.
+        else if (cut.by === 'discord' && cut.level && cut.marker && this.host.continueOn?.() !== false) {
+          const asked = { botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.host.folderOf(bot), permissions: bot.permissions, message: `${cut.marker}\n\n${CONTINUE_REQUEST}` };
+          // The note's level is never trusted alone: at most Allow edits (Discord's ceiling, as BotService.discordTurn) and the bot's own level.
+          const level = [cut.level, DISCORD_CEILING, bot.permissions].reduce((low, item) => LEVEL_ORDER[item] < LEVEL_ORDER[low] ? item : low);
+          if (await this.deliver(asked, { level, marker: cut.marker, strict: true, discord: true }) === 'sent') resumed++;
+        }
+      } catch { /* Said on its chat (error). */ }
     }
+    // Only a kept chat not taken up yet still waits to be settled (retake); any other cut is done with.
+    for (const id of [...this.cuts.keys()]) if (!this.untaken.has(id)) this.cuts.delete(id);
     return { kept: taken, resumed };
   }
 

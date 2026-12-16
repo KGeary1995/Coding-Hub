@@ -22,6 +22,8 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 
 let root = ''; let fake: FakeDiscord; let api = ''; let service: DiscordService; let now = new Date('2026-12-09T10:00:00');
 const HUB = { key: 'project:c:/work/coding-hub', name: 'Coding-Hub' };
 let bots: TalkBot[]; let turns: { botId: string; text: string; images: ChatImage[]; level: DiscordLevel; marker: string }[]; let answer: 'sent' | 'held' | 'busy';
+/** The bot as the computer has it once paused (its background runner's run: stopping or finishing first; none: stopped). */
+let pausedView: { stopping?: true; finishing?: true } | undefined;
 let answers: { requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string> }[]; let did: string[]; let notes: { title: string; body: string }[]; let routineIn: boolean; let downloads: string[]; let pausedState: 'bot' | 'team' | 'all' | null; let hold: Promise<void> | null;
 /** What the chat says while a message is being sent to it (a running chat takes it before the send is answered). */
 let during: ((text: string) => void) | null;
@@ -31,7 +33,7 @@ function talkHost(): TalkHost {
   return {
     turn: async (botId, text, images, level, marker) => { if (hold) await hold; if (answer === 'sent') { turns.push({ botId, text, images, level, marker }); during?.(text); } return answer; },
     run: async (botId, routine) => { if (routine === 'Broken') throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going.'); if (routine === 'Leaky') throw new Error('ENOENT C:\Users\kim\secret.txt'); did.push(`run ${routine}`); },
-    pause: (botId, paused) => { did.push(`${paused ? 'pause' : 'resume'} ${botId}`); }, resumeAll: () => { did.push('resume all'); }, stop: (by) => { did.push(`stop by ${by}`); }, interrupt: (sessionId) => { did.push(`interrupt ${sessionId}`); }, paused: () => pausedState,
+    pause: (botId, paused) => { did.push(`${paused ? 'pause' : 'resume'} ${botId}`); return pausedView; }, resumeAll: () => { did.push('resume all'); }, stop: (by) => { did.push(`stop by ${by}`); }, interrupt: (sessionId) => { did.push(`interrupt ${sessionId}`); }, paused: () => pausedState,
     status: () => '**Ops** is idle.', routineIn: () => routineIn,
     answer: (reference, requestId, allow, allowEdits, given) => { if (requestId === 'gone') throw new HubError('ANSWERED', 'That request was already answered.'); answers.push({ requestId, allow, ...(allowEdits ? { allowEdits } : {}), ...(given ? { answers: given } : {}) }); },
     notify: (title, body) => notes.push({ title, body }),
@@ -44,7 +46,7 @@ beforeEach(async () => {
   // Both in one team, so each channel is named after its bot alone (docs/bots.md, section 24).
   bots = [{ id: OPS, name: 'Ops', team: HUB, discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
     { id: CODEX, name: 'Coder', team: HUB, discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
-  turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
+  pausedView = undefined; turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
   fake.members.set(PERSON.id, { username: PERSON.username, global_name: PERSON.global_name });
   service = make();
 });
@@ -156,6 +158,10 @@ describe('Discord: commands', () => {
     // Pause says what it does now (docs/bots.md, section 21): its work is stopped and it takes nothing until resume.
     fake.say(PERSON, '/pause', ops, GUILD); await until(() => did.includes(`pause ${OPS}`)); await until(() => last(ops)?.content === 'Ops is paused: what it was doing was stopped, and it runs nothing and takes no messages until you send resume.');
     fake.say(PERSON, 'resume', ops, GUILD); await until(() => did.includes(`resume ${OPS}`)); await until(() => last(ops)?.content === 'Ops is on again.');
+    // A run the background runner made while Trace was away: said as it is, stopping or finishing first (audit finding 8).
+    pausedView = { stopping: true }; fake.say(PERSON, 'pause', ops, GUILD); await until(() => last(ops)?.content === 'Ops is paused: the run it started while Trace was closed is still being stopped, and it runs nothing and takes no messages until you send resume.');
+    pausedView = { finishing: true }; fake.say(PERSON, 'pause', ops, GUILD); await until(() => last(ops)?.content === 'Ops is paused: the run it started while Trace was closed finishes first, within its time limit, because this background runner cannot stop it, and it runs nothing and takes no messages until you send resume.');
+    pausedView = undefined; fake.say(PERSON, 'resume', ops, GUILD); await until(() => did.filter((item) => item === `resume ${OPS}`).length === 2);
     // Its team paused: a message is not sent to it, with where to resume the team; its own resume says the team still holds it.
     pausedState = 'team'; fake.say(PERSON, 'are you there?', ops, GUILD); await until(() => last(ops)?.content === 'Ops (Coding-Hub) is paused with its team, so this was not sent to it. Resume the team on the Bots page in Trace, or on the phone.');
     fake.say(PERSON, 'resume', ops, GUILD); await until(() => last(ops)?.content === 'Ops is resumed, but its team, Coding-Hub, is still paused. Resume the team on the Bots page in Trace, or on the phone.'); pausedState = null;

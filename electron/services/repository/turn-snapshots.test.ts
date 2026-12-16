@@ -156,6 +156,31 @@ describe('Undo last turn', () => {
     await snapshots.restore(agent, repo, true); expect(read('src/edit.txt')).toBe('other channel\n');
   });
 
+  it('does only what its question showed: an edit, a new file or another folder since the preview refuse it, and no file changes', async () => {
+    const { repo, git, write, read, snapshots } = fixture(); const other = fixture();
+    await snapshots.started(agent, repo); write('src/edit.txt', 'agent edit\n'); await snapshots.turnEnded(agent, repo);
+    const noRedo = () => expect(refs(git).filter((ref) => ref.includes('redo'))).toEqual([]);
+    // Another file edited while the question is open: planned afresh, Undo would put back that edit and leave the turn's.
+    let shown = await snapshots.preview(agent, repo); expect(shown).toMatchObject({ files: 1, between: false });
+    write('keep.txt', 'person\n');
+    await expect(snapshots.restore(agent, repo, false, shown.token)).rejects.toMatchObject({ code: 'UNDO_STALE' });
+    expect([read('src/edit.txt'), read('keep.txt')]).toEqual(['agent edit\n', 'person\n']); noRedo();
+    expect(await snapshots.preview(agent, repo)).toMatchObject({ files: 1, between: true });
+    // A new file while the question is open.
+    write('keep.txt', 'one\n'); shown = await snapshots.preview(agent, repo); write('src/third.txt', 'new\n');
+    await expect(snapshots.restore(agent, repo, false, shown.token)).rejects.toMatchObject({ code: 'UNDO_STALE' });
+    expect([read('src/edit.txt'), read('src/third.txt')]).toEqual(['agent edit\n', 'new\n']); noRedo();
+    // The channel's folder moved to another repository while the question is open.
+    fs.rmSync(path.join(repo, 'src', 'third.txt')); shown = await snapshots.preview(agent, repo);
+    await snapshots.started(agent, other.repo); other.write('src/edit.txt', 'other edit\n'); await snapshots.turnEnded(agent, other.repo);
+    await expect(snapshots.restore(agent, other.repo, false, shown.token)).rejects.toMatchObject({ code: 'UNDO_STALE' }); expect(other.read('src/edit.txt')).toBe('other edit\n');
+    // An Undo's question does not confirm a Redo; the question as shown goes through, and so does its Redo.
+    expect(await snapshots.restore(agent, repo, false, shown.token)).toMatchObject({ files: 1 }); expect(read('src/edit.txt')).toBe('original\n');
+    await expect(snapshots.restore(agent, repo, true, shown.token)).rejects.toMatchObject({ code: 'UNDO_STALE' }); expect(read('src/edit.txt')).toBe('original\n');
+    const redo = await snapshots.preview(agent, repo, true);
+    expect(await snapshots.restore(agent, repo, true, redo.token)).toMatchObject({ files: 1 }); expect(read('src/edit.txt')).toBe('agent edit\n');
+  });
+
   it('never deletes ignored files where a file and a folder swap places', async () => {
     const { repo, git, write, read, snapshots } = fixture();
     write('out', 'a file\n'); write('dist/a.txt', 'a\n');
