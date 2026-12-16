@@ -44,6 +44,15 @@ export function handoffInstruction(names: readonly string[]): string {
   return `If part of this is work for another bot, you may end with one line \`${HANDOFF_PREFIX} <bot name>: <the job, one paragraph, under ${MAX_JOB_CHARS.toLocaleString('en')} characters>\`. You may hand work only to ${names.map((name) => `"${name}"`).join(', ')}. Trace gives that bot the job; you will not see its answer. Otherwise don't.`;
 }
 
+/**
+ * The closing instruction of a team lead's Team room turn (docs/bots.md, section 22): firmer than handoffInstruction, so
+ * the lead hands a teammate's job over at once instead of starting it. Measured with real Claude Code and Codex runs
+ * (branch spike/bot-handoff): 30 of 30 correct, where handoffInstruction's wording was 12 of 18. Same line, same names.
+ */
+export function leadHandoffInstruction(names: readonly string[]): string {
+  return `If this is another bot's job, hand it over at once and do none of the work yourself: say in one short sentence who gets it and why, then end with one line \`${HANDOFF_PREFIX} <bot name>: <the job, one paragraph, under ${MAX_JOB_CHARS.toLocaleString('en')} characters>\`. You may hand work only to ${names.map((name) => `"${name}"`).join(', ')}. Trace gives that bot the job; you will not see its answer. If it is your own job, or no bot fits, answer it yourself and write no ${HANDOFF_PREFIX} line.`;
+}
+
 /** A hand-off run's first line, which tells the receiver (and Trace, capping that turn's level) that another bot sent it. */
 export const handoffHead = (sender: string, chain: string, step: number) => `[Handoff from "${sender}" · chain ${chain} · step ${step}/${MAX_CHAIN_STEPS}]`;
 /**

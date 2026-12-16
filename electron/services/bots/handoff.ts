@@ -19,6 +19,8 @@ export function uuidV5(name: string, namespace: string): string {
 }
 /** A receiver's jobs run as one routine that is never saved: its id, the same for good, so run records, the queue, budgets and learning work unchanged. */
 export const handoffRoutineId = (botId: string) => uuidV5('handoff', botId);
+/** A bot's Team room requests run as one routine that is never saved, likewise (docs/bots.md, section 22). */
+export const roomRoutineId = (botId: string) => uuidV5('room', botId);
 /** A chain's id: the first 8 hex of the run that started it. */
 export const chainOf = (runId: string) => runId.replace(/-/g, '').slice(0, 8).toLowerCase();
 export const jobHash = (job: string) => createHash('sha256').update(job.toLowerCase().replace(/\s+/g, ' ').trim()).digest('hex');
