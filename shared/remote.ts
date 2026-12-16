@@ -240,6 +240,13 @@ export type LinkedRefusal = 'manual' | 'closing' | 'running' | 'kept' | 'saving'
 export type LinkedUpdateAnswer =
   | { state: 'checking' | 'current' | 'downloading' | 'installing'; version: string | null; message: string }
   | { state: 'refused'; reason: LinkedRefusal; version: string | null; message: string };
+/**
+ * What a linked computer's tab says of that computer's bots (docs/bots.md, section 23): how many it has, and each bot's
+ * chat that runs there now (the host runs it on its Bots page, so it is no channel and has no tile here). To read only:
+ * `team` is its team's name (a project folder's last part), `waiting` what it asks the person.
+ */
+export interface LinkedBotChat { botId: string; name: string; team?: string; busy: boolean; waiting: string | null }
+export interface LinkedBots { bots: number; running: LinkedBotChat[] }
 export type LinkedComputerRequest =
   | { action: 'linked-status' }
   | { action: 'linked-link'; id: string; code: string }
@@ -270,6 +277,8 @@ export type LinkedComputerRequest =
   | { action: 'linked-history'; id: string }
   /** Resumes one of them there, as a new channel in its own workspace (`key` from linked-history). */
   | { action: 'linked-history-resume'; id: string; key: string }
+  /** Its bots' chats that run now (LinkedBots), to say on its tab: they are no channels there (docs/bots.md, section 23). */
+  | { action: 'linked-bot-chats'; id: string }
   /** Starts Trace there when it is closed, through its start service (Let my other computers start Trace here). */
   | { action: 'linked-open-trace'; id: string }
   /** Its version, update and channels (LinkedTraceStatus), or null from a Trace there that cannot say (1.63.1 or earlier). */

@@ -857,6 +857,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-chat-history'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('linked-history'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-history-resume'), id: z.uuid(), key: z.string().min(1).max(200) }).strict(),
+  z.object({ action: z.literal('linked-bot-chats'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-open-trace'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-trace-status'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-restart'), id: z.uuid() }).strict(),
@@ -1058,6 +1059,7 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-chat') { await linked.chat(request.id, request.request); return null; }
   if (request.action === 'linked-chat-history') return linked.chatHistory(request.id, request.sessionId);
   if (request.action === 'linked-history') return linked.history(request.id);
+  if (request.action === 'linked-bot-chats') return linked.botChats(request.id);
   if (request.action === 'linked-history-resume') { await linked.resumeHistory(request.id, request.key); return null; }
   if (request.action === 'linked-open-trace') { await linked.openTrace(request.id); return null; }
   if (request.action === 'linked-trace-status') return linked.traceStatus(request.id);
