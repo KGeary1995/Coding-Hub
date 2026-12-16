@@ -61,6 +61,18 @@ Every link needs a code (from 2026-12-06). Make one in **Settings → Phone and 
 
 **Fix:** from 1.11.2, starting a channel in that folder rewrites the entry to the current install and shows a notice (`AutoMemory.configured()` in `electron/services/hub/auto-memory.ts`). On older versions, either delete the entry, so automatic memory injects a working server, or correct both paths by hand. Restart the CLI afterwards, because MCP servers connect only at launch.
 
+### A channel's Trace tools are missing after an update
+
+**Symptom:** after Trace restarted to install an update on Windows, a channel has no shared memory and no channel tools: Claude Code lists `coding-hub-memory` and `trace-channels` as failed ("Connection closed"), for the whole session. Other channels are fine.
+
+**Cause (up to 1.76.0):** a CLI starts its MCP servers once, when it starts, and does not try again. The channel's launch named the two server scripts inside the install folder (`…\Programs\AI Coding Hub\Trace\resources\app\dist-electron\electron\services\hub\memory-server.js` and `channel-server.js`), and Windows' installer removes that folder and writes it again while it updates. A channel that started in that time found no script. It happened on 2026-12-15: Trace quit to install at 7:32:40, a Trace started again from the old folder at 7:32:55 (it is not recorded what started it; the installer ended it without a shutdown) and took up the three chats the runner had kept. One had passed the journal's 32 MB cap, so it was stopped and started again in the runner at 7:32:57 ([background-runner.md, section 10](background-runner.md)); the installer wrote the new files at 7:33:18. That chat kept running through the update with both servers dead. The other two were not affected: their servers were already running.
+
+**Fix:** stop the channel and start it again (it comes back on its conversation). After 1.76.0 a launch on Windows with the background runner on names Trace's own copies of the two scripts in the runner's kit (`~/.coding-hub/runner/kits/kit-…/servers/<name>/…`, `ensureServers` in `electron/services/runner/kit.ts`), which an update does not touch, so a channel started while an update installs gets its tools. A channel started by a Trace from before that still names the install folder.
+
+**Check:** the script a channel's memory server was started with is the first of `args` in `~/.coding-hub/auto-memory/<run id>.mcp.json` (Claude Code; the channel tools' is in `~/.coding-hub/channel-tools/<run id>.mcp.json`), or in the CLI's command line (Codex: `mcp_servers.coding-hub-memory.args=…`). A running server shows as a `Trace Runner.exe` process whose parent is the CLI.
+
+**Still named in the install folder** (so still open to this, and to the installer stopping `Trace.exe` run as Node): Gemini's servers, which agy reads from Trace's plugin (`~/.gemini/config/plugins/trace/mcp_config.json`, one file for every agy on the computer); a `coding-hub-memory` entry a project installed itself (`.mcp.json`, `.codex/config.toml`), which CLIs started outside Trace read; every launch with the background runner off; and a Mac, where both the program and the scripts are inside Trace.app (an update swaps the app in one step; not tried).
+
 ### `read_memory` returns `[]` even though notes exist
 
 **Cause:** the memory server was started with a different project key from the one Trace uses for the folder. Notes live in `~/.coding-hub/memory/<key>/`. Automatic memory uses `projectMemoryKey(cwd)`, which is `<repo-name>-<hash of the origin URL>` for Git clones and `<folder-name>-<hash of the path>` otherwise. A manual install before 1.11.2 used whatever the memory panel's key field said, and its default was `coding-hub`.
