@@ -1,5 +1,18 @@
 ## What's new
 
+1.79.0 gives each team a Team room, and brings teams to the phone and Discord.
+
+- **Team room.** Each project's team has one conversation where you ask the team for something. Your team lead answers, or hands the request to the right bot, and the room says who took it ("Scout handed this to Vera").
+- **Name a bot** to send a message straight to it: start with its name, or press its chip under the message box. A team with no lead asks you to name a bot or choose a lead.
+- **See the work as it happens.** Each bot's work shows as a card with what it is doing, then its result. **Stop** on a card stops only that request. A busy bot does your request next, and the room tells you so. If a bot's chat fails while it works, the room says so at once.
+- **A job the lead hands on runs carefully.** It runs at the lowest permission level involved, and anything the bot learns from it waits for your approval. A bot you name yourself works at its own level. Requests you type do not count against a bot's runs a day.
+- **A bot's own chat stays tidy.** Team room requests fold into one line there, and new results in a room are counted on its row until you look.
+- **Phone.** Bots are grouped by team, as on the computer, with what each is doing and what is waiting for you. A phone that may start and stop agents can pause or resume a team, and approve or dismiss a lesson. Skills are read and saved on the computer only. A watch-only phone can read all of this but change nothing.
+- **Discord.** Once your server has bots from more than one team, a new bot's channel is named with its team (`coding-hub-vera`). Existing channels keep their names unless a name becomes unclear, and a bot brought back with Undo reuses its channel. Status and paused messages say which team a bot is in.
+- **Other computers.** A linked computer's tab says which bots' chats are running there and where to read them.
+
+The Team room is on the computer only for now, not on the phone.
+
 1.78.0 puts each bot's chat on its own page.
 
 - **Chat with a bot on the Bots page.** Choose a bot and write to it there. You see its work, its approvals and its replies as in any chat, with one-click questions for its role. A bot's chat no longer needs a channel.
