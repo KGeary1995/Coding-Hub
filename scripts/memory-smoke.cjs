@@ -5,13 +5,14 @@ const os = require('node:os');
 const readline = require('node:readline');
 const { spawn } = require('node:child_process');
 const { removeFolder } = require('./lib/cleanup.cjs');
-(async () => {
+const { eachServers } = require('./lib/kit-servers.cjs');
+eachServers(async (servers, which) => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'coding-hub-memory-')));
   const children = new Set();
   // Started with arguments (Claude Code, Codex), or with none and the run's details in the environment (Gemini's agy plugin).
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('CODING_HUB_MEMORY_')));
   async function connect(engine, environment) {
-    const child = spawn(require('electron'), [path.resolve(__dirname, '../dist-electron/electron/services/hub/memory-server.js'), ...(environment ? [] : [root, 'shared-project', ...(engine ? [engine] : [])])], { env: { ...inherited, ELECTRON_RUN_AS_NODE: '1', ...environment }, stdio: ['pipe', 'pipe', 'pipe'] }); children.add(child);
+    const child = spawn(require('electron'), [servers.memory, ...(environment ? [] : [root, 'shared-project', ...(engine ? [engine] : [])])], { env: { ...inherited, ELECTRON_RUN_AS_NODE: '1', ...environment }, stdio: ['pipe', 'pipe', 'pipe'] }); children.add(child);
     const pending = new Map(); let next = 0;
     readline.createInterface({ input: child.stdout }).on('line', (line) => { const message = JSON.parse(line); const callback = pending.get(message.id); if (callback) { pending.delete(message.id); callback(message); } });
     child.stderr.on('data', () => {});
@@ -63,6 +64,6 @@ const { removeFolder } = require('./lib/cleanup.cjs');
     // agy started outside Trace starts the plugin's server too: with nothing in the environment it offers no tools and says nothing.
     const outside = await connect(undefined, {}); assert.equal(outside.initialized.result.instructions, undefined);
     assert.equal((await outside.call('tools/call', { name: 'read_memory', arguments: {} })).error.code, -32602); await outside.close();
-    console.log('PASS: standalone MCP negotiation, tool discovery, malformed-envelope recovery, escaped handoff persistence, Codex read after restart, validation rejection with the reason, revisions and search, default author, open items, pinned decisions, named commits, Gemini from the environment with its launch context, and no tools outside Trace.');
+    console.log('PASS (' + which + '): standalone MCP negotiation, tool discovery, malformed-envelope recovery, escaped handoff persistence, Codex read after restart, validation rejection with the reason, revisions and search, default author, open items, pinned decisions, named commits, Gemini from the environment with its launch context, and no tools outside Trace.');
   } finally { for (const child of children) child.kill(); await removeFolder(root); }
-})().catch((e) => { console.error(e); process.exitCode = 1; });
+}).catch((e) => { console.error(e); process.exitCode = 1; });

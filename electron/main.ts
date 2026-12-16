@@ -76,7 +76,7 @@ import { saveResume, takeResume } from './services/storage/resume-list';
 import { BackgroundRunner } from './services/runner/background';
 import { HerdrTerminals } from './services/runner/herdr';
 import { Jobs } from './services/runner/jobs';
-import { readPorts, runnerOutlivesUpdate, runnerPlace, writePorts } from './services/runner/kit';
+import { readPorts, runnerOutlivesUpdate, runnerPlace, SERVER_SCRIPTS, writePorts } from './services/runner/kit';
 import { ChannelTools } from './services/cli/channel-tools';
 import { Drafts, type MessageDelivery } from './services/cli/drafts';
 import { EventHooks } from './services/workbench/event-hooks';
@@ -424,6 +424,11 @@ function engineUse() { return preference((saved) => enginesInUse(saved), ALL_ENG
 function runnerOn() { if (process.env.CODING_HUB_NO_RUNNER) return false; return Boolean(herdrCore()) || process.env.CODING_HUB_RUNNER === '1' || (app.isPackaged && preference((saved) => saved.backgroundRunner !== false, true)); }
 /** What Trace's MCP servers run with: on Windows the background runner's kit, which an update does not stop (background.ts). */
 function serverProgram() { const held = runner(); return (held instanceof BackgroundRunner ? held.serverProgram() : null) ?? process.execPath; }
+/**
+ * The script of one of Trace's MCP servers as a launch names it: on Windows this Trace's copy in that kit, since the
+ * installer removes the install folder and writes it again while it updates (kit.ts ensureServers); else its own.
+ */
+function serverScript(name: keyof typeof SERVER_SCRIPTS) { const held = runner(); return (held instanceof BackgroundRunner ? held.serverScripts()?.[name] : null) ?? path.join(__dirname, 'services', 'hub', SERVER_SCRIPTS[name]); }
 function runner() { if (!runnerOn()) return null; if (!background) { const hc = herdrCore(); background = hc ? new HerdrTerminals(hc) : new BackgroundRunner(storageRoot, app.getAppPath(), process.execPath); background.meta = (meta) => ({ attention: attention.token(meta.session.runId), tools: channelTools.token(meta.session.runId) }); background.onProblem = (message) => reportStorageError(message); } return background; }
 /**
  * Windows job objects for the channels Trace runs itself (chats, and terminals with the runner off), through the same
@@ -622,7 +627,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // codex-cli 0.171.0); sending a message still asks, which a chat shows as a card (an MCP elicitation, codex-stream.ts). The task tools ride the same
   // server when their own setting is on (either one adds it); list_tasks only looks, adding or updating a task asks.
   if (toolsUrl) {
-    const server = { command: serverProgram(), args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };
+    const server = { command: serverProgram(), args: [serverScript('channels')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };
     if (config.engine === 'claude' && info.supportsMcpConfig) {
       try {
         const folder = path.join(storageRoot, 'channel-tools'); fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -744,7 +749,7 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
         const file = path.join(folder, `${run.runId}.address`); fs.writeFileSync(file, toolsUrl, { mode: 0o600 }); channelToolFiles.set(run.runId, file);
         toolsEnv = { CODING_HUB_CHANNEL_TOOLS_FILE: file };
       } catch { channelTools.unregister(run.runId); toolsEnv = null; }
-      if (toolsEnv) servers['trace-channels'] = { command: serverProgram(), args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', ...toolsEnv } };
+      if (toolsEnv) servers['trace-channels'] = { command: serverProgram(), args: [serverScript('channels')], env: { ELECTRON_RUN_AS_NODE: '1', ...toolsEnv } };
     }
     const common = { file: executable.file, name: definition.name, status: definition.status };
     // A chat (phase 2): the program as an ACP server; its level is Trace's to keep (modes and answers), so the channel's own.
@@ -1569,7 +1574,7 @@ else app.whenReady().then(() => {
       // Runs that kept going in the runner while Trace was closed keep their memory config files (auto-memory.ts).
       kept: () => runner()?.keptRuns?.() ?? Promise.resolve([]),
       server: path.join(__dirname, 'services', 'hub', 'memory-server.js'),
-      executable: process.execPath, program: serverProgram,
+      executable: process.execPath, program: serverProgram, script: () => serverScript('memory'),
       scratch: path.join(storageRoot, 'auto-memory'),
       onWrite: (key) => memoryHub.trackProject(key),
       refresh: (key) => memoryHub.trackProject(key),

@@ -38,6 +38,16 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
     await channel(page).locator('.xterm-rows').filter({ hasText: 'READY' }).waitFor();
     await type(page, 'before-crash'); await channel(page).locator('.xterm-rows').filter({ hasText: 'ECHO:before-crash' }).waitFor();
     console.log('a channel runs in the background runner');
+    // On Windows its launch names Trace's MCP servers in the runner's kit, with the kit's program: never this app's own
+    // folder, which an update removes and writes again (kit.ts ensureServers; a CLI starting its servers just then lost them).
+    if (process.platform === 'win32') {
+      const lines = require('node:child_process').execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | ? { $_.CommandLine -like '*${path.basename(root)}*' } | % { $_.CommandLine }`]).toString();
+      const named = lines.match(/[^"'\s=\[,]*-server\.js/g) ?? []; const kits = path.join(root, 'storage', 'runner', 'kits');
+      assert.ok(named.some((script) => script.endsWith('memory-server.js')), 'the launch names the memory server: ' + lines);
+      for (const script of named) assert.match(script.replace(/\\+/g, '\\'), /\\runner\\kits\\kit-[0-9a-f]{16}\\servers\\[0-9a-f]{16}\\app\\dist-electron\\electron\\services\\hub\\(memory|channel)-server\.js$/, 'a server script outside the kit: ' + script);
+      const copies = (await fs.readdir(kits, { recursive: true })).filter((name) => /servers.*-server\.js$/.test(name)); assert.equal(copies.length, 2, 'the kit holds both servers: ' + copies);
+      console.log('its launch names the MCP servers in the runner\'s kit, not the app folder');
+    }
 
     // Trace's main process is killed, as in a crash: nothing of Trace's shutdown runs.
     // Only the main process, by its id (not its tree, which a crash would not take either). Playwright's kill() was
