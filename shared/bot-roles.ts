@@ -10,7 +10,7 @@ export type BotRoleId = typeof BOT_ROLE_IDS[number];
 export type RoleEngine = 'claude' | 'codex' | 'gemini';
 export interface BotRole {
   id: BotRoleId; /** As the page and the bot's `title` say it. */ name: string; /** What it does, in plain words, under its name in Add a bot. */ what: string;
-  /** The name a new bot of this role is offered, and the agent it is offered when that agent is used on this computer. */ botName: string; engine: RoleEngine;
+  /** The name a new bot of this role is offered, and the agent it is offered when that agent is used on this computer (Claude Code for Writer and Researcher, not the mock-up's Gemini CLI, which has no chat in Trace: the owner's decision). */ botName: string; engine: RoleEngine;
   /** Its job to begin with: the bot's instructions, for the person to rewrite under About. */ instructions: string;
   /** Things to ask it, for its chat on the page (a later stage). */ asks: readonly string[];
 }
@@ -23,9 +23,9 @@ export const BOT_ROLES: readonly BotRole[] = [
     instructions: 'Review every pull request before I see it.\nReport only what you traced in the code, most serious first.\nNever approve a version bump without its release note.', asks: ['Review the latest change', 'What did you find last time?'] },
   { id: 'tester', name: 'Tester', what: 'Runs the checks and tells you what failed and why', botName: 'Tess', engine: 'claude',
     instructions: 'Run the build, the unit tests and the smoke tests when asked or when a change lands.\nSay whether a failure is real or the machine being slow, with the evidence.', asks: ['Run every check on the latest change', 'Did anything fail overnight?'] },
-  { id: 'writer', name: 'Writer', what: 'Writes release notes, help pages and replies in plain words', botName: 'Quill', engine: 'gemini',
+  { id: 'writer', name: 'Writer', what: 'Writes release notes, help pages and replies in plain words', botName: 'Quill', engine: 'claude',
     instructions: 'Write for someone who does not read code.\nLead with what the person will notice.', asks: ['Draft the release note', 'Explain the last change in plain words'] },
-  { id: 'researcher', name: 'Researcher', what: 'Looks things up and comes back with sources', botName: 'Rhea', engine: 'gemini',
+  { id: 'researcher', name: 'Researcher', what: 'Looks things up and comes back with sources', botName: 'Rhea', engine: 'claude',
     instructions: 'Answer questions with sources.\nSay plainly what you could not find.', asks: ['Look this up and give me sources', 'Compare the two options'] },
   { id: 'builder', name: 'Builder', what: 'Makes the change, with tests, on its own branch', botName: 'Bram', engine: 'claude',
     instructions: 'Make the smallest change that fully fixes the problem, with a test.\nWork on a branch and never merge by yourself.', asks: ['Fix the top open issue', 'Make this change on a branch'] },

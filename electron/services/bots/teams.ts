@@ -4,6 +4,9 @@ import { MAX_BOTS, MAX_ROUTINES, type Bot, type BotTeamRecord, type Routine } fr
 import { BOT_ROLE_IDS, DEFAULT_ROLE, type BotRoleId } from '../../../shared/bot-roles';
 import { sameFolder } from '../../../shared/channel-name';
 import { HubError } from '../cli/engine-adapter';
+import fs from 'node:fs';
+import path from 'node:path';
+import { keepBackup } from '../hub/file-backups';
 import { load, save } from '../workbench/local-store';
 
 /**
@@ -24,6 +27,21 @@ const memberSchema = z.object({ role: z.string().max(40), was: z.string().max(12
 const fileSchema = z.object({ teams: z.array(teamSchema).max(MAX_TEAMS).default([]), bots: z.record(z.uuid(), memberSchema).refine((value) => Object.keys(value).length <= MAX_BOTS * 4, 'Too many bots.').default({}) }).strip();
 type TeamsFile = z.infer<typeof fileSchema>; export type TeamMember = z.infer<typeof memberSchema>;
 const EMPTY = (): TeamsFile => ({ teams: [], bots: {} });
+/**
+ * Starts one of Trace's own record files again, empty, when it cannot be read (the person's choice, on the Bots page): the
+ * file as it is goes to Trace's backups first (`config-backups/`, as every file Trace replaces; nothing is thrown away),
+ * then an empty valid file takes its place. Where the old file was kept, or null when there was none to keep.
+ */
+function startAgain(root: string, name: string, empty: unknown): string | null {
+  const file = path.join(root, name); let kept: string | null = null;
+  if (fs.existsSync(file)) {
+    if (fs.lstatSync(file).isSymbolicLink() || !fs.statSync(file).isFile()) throw new HubError('LOCAL_DATA', `${name} is not a file Trace can replace. Remove it from Trace’s storage folder yourself.`);
+    // At most 8 MB of it is kept as text; a larger file is not one Trace wrote.
+    if (fs.statSync(file).size > 8 * 1024 * 1024) throw new HubError('LOCAL_DATA', `${name} is too large to keep a copy of. Move it out of Trace’s storage folder yourself.`);
+    kept = keepBackup(file, fs.readFileSync(file, 'utf8')); fs.unlinkSync(file);
+  }
+  save(root, name, empty); return kept;
+}
 const known = (role: string | undefined): BotRoleId => (BOT_ROLE_IDS as readonly string[]).includes(role ?? '') && role !== 'lead' ? role as BotRoleId : DEFAULT_ROLE;
 
 export class BotTeams {
@@ -34,6 +52,8 @@ export class BotTeams {
   read(): TeamsFile { try { return this.data(); } catch { return EMPTY(); } }
   /** Whether the file is there but cannot be read (the page says teams show without their pauses, leads and roles). */
   unreadable(): boolean { try { this.data(); return false; } catch { return true; } }
+  /** Empty records in place of a file that cannot be read, which is kept in Trace's backups: every team's pause, lead and roles are lost. */
+  startAgain(): string | null { return startAgain(this.root, FILE, EMPTY()); }
   private write(data: TeamsFile) {
     const checked = fileSchema.safeParse(data);
     if (!checked.success) throw new HubError('LOCAL_DATA', `The teams could not be saved: ${checked.error.issues[0]?.message ?? 'a value does not fit'}.`);
@@ -99,12 +119,24 @@ export interface Removal { id: string; at: string; kind: 'bot' | 'team' | 'routi
 
 export class BotTrash {
   constructor(private root: string) {}
+  /** The removed bots' ids and chats, kept in memory between writes: whether a chat or a bot is held here is asked often (every message sent, every run the runner made), and reads no file. */
+  private held: { bots: Set<string>; chats: Set<string> } | null = null;
+  private known() { if (!this.held) { const all = this.list(); this.held = { bots: new Set(all.flatMap((item) => item.bots.map(({ bot }) => bot.id))), chats: new Set(all.flatMap((item) => item.bots.map(({ bot }) => bot.chatSessionId))) }; } return this.held; }
+  private write(removals: Removal[]) { try { save(this.root, TRASH, trashSchema.parse({ removals })); } finally { this.held = null; } }
   /** Throws (LOCAL_DATA) when the file cannot be read: nothing is then removed with Undo, so nothing is lost. */
   list(): Removal[] { return load(this.root, TRASH, trashSchema, { removals: [] }).removals as unknown as Removal[]; }
+  /** Whether the file is there but cannot be read: nothing can be removed with Undo until it is started again (the Bots page offers that). */
+  unreadable(): boolean { try { this.list(); return false; } catch { return true; } }
+  /** An empty list in place of a file that cannot be read, which is kept in Trace's backups: what was removed and could still be brought back stays removed. */
+  startAgain(): string | null { try { return startAgain(this.root, TRASH, { removals: [] }); } finally { this.held = null; } }
   /** Kept before anything is taken out of bots.json: a removal the file cannot hold is refused, with everything as it was. */
-  add(removal: Removal) { save(this.root, TRASH, trashSchema.parse({ removals: [...this.list(), removal] })); }
+  add(removal: Removal) { this.write([...this.list(), removal]); }
   /** Takes a removal off the list (undone, or gone for good) and gives it back; null when it is not there. */
-  take(id: string): Removal | null { const all = this.list(); const found = all.find((item) => item.id === id) ?? null; if (found) save(this.root, TRASH, { removals: all.filter((item) => item.id !== id) }); return found; }
+  take(id: string): Removal | null { const all = this.list(); const found = all.find((item) => item.id === id) ?? null; if (found) this.write(all.filter((item) => item.id !== id)); return found; }
+  /** Whether a chat is a removed bot's that can still be brought back; false while the file cannot be read. */
+  hasChat(sessionId: string): boolean { try { return this.known().chats.has(sessionId); } catch { return false; } }
+  /** Whether a bot is held here. True while the file cannot be read too: what is asked for it (may its runs be forgotten?) must wait. */
+  holds(botId: string): boolean { try { return this.known().bots.has(botId); } catch { return true; } }
   /** The chat of a bot that was removed and can still be brought back: its name, for the reason a message there is refused. */
   chatOf(sessionId: string): string | null { try { for (const removal of this.list()) for (const { bot } of removal.bots) if (bot.chatSessionId === sessionId) return bot.name; } catch { /* Unreadable: no chat is known. */ } return null; }
 }

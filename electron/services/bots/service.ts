@@ -159,6 +159,7 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-remove'), id: z.uuid(), lead: z.uuid().nullable().optional() }).strict(),
   z.object({ action: z.literal('bot-routine-remove'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-undo'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('bot-records-reset'), file: z.enum(['teams', 'removed']) }).strict(),
   // What a bot learned (docs/bots.md, section 12).
   z.object({ action: z.literal('bot-learning'), botId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-learning-switch'), botId: z.uuid(), on: z.boolean() }).strict(),
@@ -346,18 +347,19 @@ export class BotService {
    * no routine, Run now, hand-off, Discord turn or chat message reaches it. Every bot's switch (`pausedAll`) is apart.
    */
   pausedBot(bot: Pick<Bot, 'paused' | 'folder'>, teams = this.teams.read()): boolean { return bot.paused || this.teams.paused(bot, teams); }
-  private state(bot: Bot, teams = this.teams.read()): BotView['state'] {
-    if (this.pausedBot(bot, teams) || this.store.data().pausedAll) return 'paused';
+  private state(bot: Bot, teams = this.teams.read(), pausedAll = this.store.data().pausedAll): BotView['state'] {
+    if (this.pausedBot(bot, teams) || pausedAll) return 'paused';
     if (this.active.has(bot.id)) return 'running';
     const waiting = this.queue.filter((item) => item.botId === bot.id); return waiting.some((item) => item.heldSince) ? 'held' : waiting.length ? 'queued' : 'idle';
   }
-  view(bot: Bot, extra = this.extraData(), teams = this.teams.read()): BotView {
+  /** `pausedAll`: every bot's switch, read once by a caller that draws many bots (bots.json is not read again for each). */
+  view(bot: Bot, extra = this.extraData(), teams = this.teams.read(), pausedAll = this.store.data().pausedAll): BotView {
     const now = this.now(); const routineNext: Record<string, string | null> = {}; const paused = this.pausedBot(bot, teams); const lead = this.teams.leads(bot, teams);
     for (const routine of bot.routines) routineNext[routine.id] = routine.trigger.kind === 'schedule' && !routine.paused && !paused ? nextRunOf({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now)?.toISOString() ?? null : null;
     const next = Object.values(routineNext).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
     let directory = ''; try { directory = this.store.folderOf(bot); } catch { /* Its own folder could not be made: shown empty. */ }
     const runs = this.store.runs(bot.id);
-    return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot, teams), lastRun: runs.filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, ...this.doingOf(bot, runs), learning: this.learning.summary(bot),
+    return { ...bot, memoryKey: botMemoryKey(bot.id), directory, nextAt: next, state: this.state(bot, teams, pausedAll), lastRun: runs.filter((run) => run.result !== 'queued').at(-1) ?? null, routineNext, ...this.doingOf(bot, runs), learning: this.learning.summary(bot),
       role: lead ? LEAD_ROLE : this.teams.role(bot.id, teams), ...(lead ? { lead: true as const } : {}), ...(this.teams.paused(bot, teams) ? { teamPaused: true as const } : {}),
       notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true, ...(bot.routines.some((routine) => this.runnerProblems.has(routine.id)) ? { runnerProblem: Object.fromEntries(bot.routines.filter((routine) => this.runnerProblems.has(routine.id)).map((routine) => [routine.id, this.runnerProblems.get(routine.id)!])) } : {}), ...(extra.bots[bot.id]?.profile ? { profile: extra.bots[bot.id]!.profile } : {}),
       ...(extra.bots[bot.id]?.handoff ? { handoff: { ...extra.bots[bot.id]!.handoff!, routineId: handoffRoutineId(bot.id) } } : {}),
@@ -382,7 +384,7 @@ export class BotService {
   }
   /** bots-extra.json, or as if empty while it cannot be read (the Bots page still opens). */
   private extraData() { try { return this.extra.data(); } catch { return { routines: {}, quiet: null, bots: {}, webhooks: { routines: {}, bots: {} } }; } }
-  data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); const teams = this.teams.read(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra, teams)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), teams: teams.teams, ...(this.teams.unreadable() ? { teamsUnread: true as const } : {}), quiet: extra.quiet, ...(webhook ? { webhook } : {}), ...(this.store.plainSecrets() ? { plainSecrets: true } : {}), ...(this.host.discord ? { discord: this.host.discord.summary() } : {}) }; }
+  data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); const teams = this.teams.read(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra, teams, saved.pausedAll)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), teams: teams.teams, ...(this.teams.unreadable() ? { teamsUnread: true as const } : {}), ...(this.trash.unreadable() ? { removedUnread: true as const } : {}), quiet: extra.quiet, ...(webhook ? { webhook } : {}), ...(this.store.plainSecrets() ? { plainSecrets: true } : {}), ...(this.host.discord ? { discord: this.host.discord.summary() } : {}) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
   botOfChat(sessionId: string): Bot | null { try { return this.store.bots().find((bot) => bot.chatSessionId === sessionId) ?? null; } catch { return null; } }
   /** The bot whose own folder this is (its chat, runs and side chats work there), if any. */
@@ -579,6 +581,10 @@ export class BotService {
       const before = request.bot.id ? (() => { try { const bot = this.store.bot(request.bot.id!); return this.launchStamp(bot); } catch { return null; } })() : null;
       const handoff = request.handoff ? this.handoffSettings(request.bot, request.handoff as HandoffSettings) : request.handoff;
       if (request.webhook) this.checkWebhook(request.webhook, request.bot.id ? { kind: 'bot', id: request.bot.id } : undefined);
+      // Renamed to a name another bot of its team has: refused, as Add a bot refuses it. A bot saved under the name it has is never refused (two made before names were checked stay as they are).
+      if (request.bot.id) { let was: Bot | null = null; try { was = this.store.bot(request.bot.id); } catch { /* saveBot says it is gone. */ }
+        const folder = request.bot.folder; const name = request.bot.name.trim();
+        if (was && nameKey(was.name) !== nameKey(name) && folder.kind === 'project' && this.store.bots().some((other) => other.id !== was!.id && other.folder.kind === 'project' && sameFolder(other.folder.directory, folder.directory) && nameKey(other.name) === nameKey(name))) throw new HubError('BOT_NAME_TAKEN', `There is already a ${name} in this team. Pick another name.`); }
       const saved = this.store.saveBot(request.bot as never); let warning: string | undefined;
       let sendSecret: string | undefined; try { sendSecret = this.setWebhook({ kind: 'bot', id: saved.id }, request.webhook); } catch (error) { warning = `The bot was saved, but not its web address: ${error instanceof HubError ? error.message : 'it could not be written.'}`; }
       // Its runs' arguments and environment change with them: resealed below. A chat takes them when it next starts.
@@ -595,6 +601,19 @@ export class BotService {
       // The settings sheet's Delete: for good at once, as a removal is once its Undo has passed (its work stopped, its lessons retired).
       const bot = this.store.bot(request.id); this.stopWork([bot], 'its bot was deleted.');
       this.store.takeBots([bot.id]); this.forget(bot); this.staleAll(); this.reseal(); return this.data();
+    }
+    if (request.action === 'bot-records-reset') {
+      // Only a file that cannot be read is started again: one that reads is never emptied on the window's word.
+      if (request.file === 'teams') {
+        if (!this.teams.unreadable()) throw new HubError('RECORDS_FINE', 'The teams’ records can be read again, so nothing was changed.');
+        this.teams.startAgain();
+        // Nothing catches up in a burst: schedules of bots in projects continue from now, as after a pause.
+        this.store.resumeBots(this.store.bots().filter((bot) => bot.folder.kind === 'project').map((bot) => bot.id));
+      } else {
+        if (!this.trash.unreadable()) throw new HubError('RECORDS_FINE', 'The list of what was removed can be read again, so nothing was changed.');
+        this.trash.startAgain();
+      }
+      this.staleAll(); this.reseal(); return this.data();
     }
     if (request.action === 'bot-team-add') return this.addTeam(request);
     if (request.action === 'bot-add') { const made = this.addBot(request); this.staleAll(); this.reseal(made.bot.id); return { ...this.data(), ...(made.warning ? { warning: made.warning } : {}) }; }
@@ -623,7 +642,9 @@ export class BotService {
     if (request.action === 'bot-team-remove') {
       const team = this.teamAt(request.directory); const ids = new Set(team.bots.map((bot) => bot.id)); const taken = this.store.bots().flatMap((bot, index) => ids.has(bot.id) ? [{ bot, index }] : []);
       const removal: Removal = { id: randomUUID(), at: this.now().toISOString(), kind: 'team', bots: taken, team: team.record ?? null, directory: team.directory };
-      this.keep(removal); this.stopWork(team.bots, 'its team was removed.'); this.store.takeBots([...ids]); if (team.record) this.teams.remove(team.directory);
+      this.keep(removal); this.stopWork(team.bots, 'its team was removed.'); this.store.takeBots([...ids]);
+      // Its record not taken out (its file could not be written): the removal still stands, with its Undo; the record goes when it is for good.
+      if (team.record) { try { this.teams.remove(team.directory); } catch { /* Tried again by purgeRemoved. */ } }
       this.staleAll(); this.reseal(undefined, false); return this.removed(removal, taken.length);
     }
     if (request.action === 'bot-routine-remove') {
@@ -634,12 +655,26 @@ export class BotService {
     }
     if (request.action === 'bot-undo') {
       const removal = this.trash.list().find((item) => item.id === request.id); if (!removal) throw new HubError('UNDO_GONE', 'It is too late to undo this: it was already removed for good.');
-      if (removal.bots.length) { this.store.restoreBots(removal.bots); this.store.resumeBots(removal.bots.map((item) => item.bot.id)); }
-      if (removal.routine) { try { this.store.restoreRoutine(removal.routine.botId, removal.routine); } catch (error) { throw error instanceof HubError && error.code === 'BOT_MISSING' ? new HubError('UNDO_GONE', 'Its bot is no longer here, so this routine cannot be brought back.') : error; } }
-      // The team as it was: its record (a removed team's, or the one whose lead was handed on), then the roles and titles that changed with it.
-      try { if (removal.team) this.teams.restore(removal.team); if (removal.members) this.teams.restoreMembers(removal.members); } catch { /* The bots are back; their team shows without what could not be written. */ }
-      for (const [id, title] of Object.entries(removal.titles ?? {})) this.store.change(id, (item) => ({ ...item, title }));
-      const timer = this.purges.get(removal.id); if (timer) clearTimeout(timer); this.purges.delete(removal.id); this.trash.take(removal.id);
+      // Its clock stops while it is put back. An Undo that cannot be done (no room for the bot, the file too large) is refused with why, and the
+      // removal's whole time starts again: it is never made for good because an Undo failed.
+      const timer = this.purges.get(removal.id); if (timer) clearTimeout(timer); this.purges.delete(removal.id);
+      try {
+        if (removal.bots.length) { this.store.restoreBots(removal.bots); this.store.resumeBots(removal.bots.map((item) => item.bot.id)); }
+        if (removal.routine) this.store.restoreRoutine(removal.routine.botId, removal.routine);
+      } catch (error) {
+        if (removal.routine && error instanceof HubError && error.code === 'BOT_MISSING') { this.trash.take(removal.id); this.purgeRoutine(removal.routine.routine.id); throw new HubError('UNDO_GONE', 'Its bot is no longer here, so this routine cannot be brought back.'); }
+        this.arm(removal.id, REMOVE_UNDO_MS); throw error;
+      }
+      try {
+        // A removed team's record comes back as it was. A removed bot's team keeps what was done to it since (its pause, a new lead): only what the
+        // removal itself changed is undone, the lead, and only while the bot it was handed to (or nobody) still leads.
+        if (removal.kind === 'team' && removal.team) this.teams.restore(removal.team);
+        if (removal.kind === 'bot' && removal.team && removal.bots[0]) {
+          const team = this.teamAt(removal.team.directory); const handed = Object.keys(removal.titles ?? {})[0] ?? null; const leads = team.bots.find((bot) => bot.id === this.teams.record(team.directory)?.lead)?.id ?? null;
+          if (leads === handed) this.setLead(team, removal.bots[0].bot.id); else this.demote(this.store.bot(removal.bots[0].bot.id));
+        }
+      } catch { /* The bots are back; their team shows without what could not be written. */ }
+      this.trash.take(removal.id);
       this.staleAll(); this.reseal(); return this.data();
     }
     if (request.action === 'bot-quiet-hours') { this.extra.setQuiet(request.quiet); this.host.changed(); return this.data(); }
@@ -823,11 +858,19 @@ export class BotService {
     try { this.trash.add(removal); }
     catch (error) { throw error instanceof HubError && error.code === 'LOCAL_LIMIT' ? new HubError('REMOVE_TOO_LARGE', 'This is too much to remove at once with Undo. Remove its bots one at a time.') : error instanceof HubError ? error : new HubError('LOCAL_DATA', 'The removal could not be kept for Undo, so nothing was removed. Check that Trace’s storage folder can be written.'); }
   }
+  /**
+   * A removal's clock: at its end it is for good. While Trace holds every run (a backup or restore, an update installing)
+   * nothing is written, so retiring its lessons waits, and it is tried again shortly (or when Trace next starts).
+   */
+  private arm(id: string, wait: number) {
+    const before = this.purges.get(id); if (before) clearTimeout(before);
+    const timer = setTimeout(() => { if (this.host.held()) this.arm(id, HELD_PURGE_MS); else this.purgeRemoved(id); }, wait); timer.unref?.(); this.purges.set(id, timer);
+  }
+  /** What is kept of a routine beside its bot goes for good: its Tell me choice, its web address and their secrets. */
+  private purgeRoutine(routineId: string) { const hook = this.extra.webhook({ kind: 'routine', id: routineId }); this.extra.forget([routineId]); if (hook) this.secrets.drop([hook.id]); this.store.purgeRoutine(routineId); }
   /** A removal's answer: the bots without it, and how long Undo holds; its clock starts. */
   private removed(removal: Removal, bots: number): BotData & Partial<BotSaved> {
-    // While Trace holds every run (a backup or restore, an update installing), nothing is written: retiring its lessons waits, and it is tried again shortly (or when Trace next starts).
-    const clock = (wait: number) => { const timer = setTimeout(() => { if (this.host.held()) clock(HELD_PURGE_MS); else this.purgeRemoved(removal.id); }, wait); timer.unref?.(); this.purges.set(removal.id, timer); };
-    clock(REMOVE_UNDO_MS);
+    this.arm(removal.id, REMOVE_UNDO_MS);
     return { ...this.data(), removal: { id: removal.id, until: new Date(Date.parse(removal.at) + REMOVE_UNDO_MS).toISOString(), bots } };
   }
   /**
@@ -856,8 +899,10 @@ export class BotService {
         for (const { bot } of removal.bots) if (!here.some((item) => item.id === bot.id)) this.forget(bot);
         if (removal.routine) {
           const routineId = removal.routine.routine.id;
-          if (!here.some((item) => item.routines.some((routine) => routine.id === routineId))) { const hook = this.extra.webhook({ kind: 'routine', id: routineId }); this.extra.forget([routineId]); if (hook) this.secrets.drop([hook.id]); this.store.purgeRoutine(routineId); }
+          if (!here.some((item) => item.routines.some((routine) => routine.id === routineId))) this.purgeRoutine(routineId);
         }
+        // A removed team's record that could not be taken out then goes now, while it is still that record and the team has no bots.
+        if (removal.kind === 'team' && removal.team && this.teams.record(removal.team.directory)?.id === removal.team.id && !here.some((item) => item.folder.kind === 'project' && sameFolder(item.folder.directory, removal.team!.directory))) { try { this.teams.remove(removal.team.directory); } catch { /* Left as a team with no bots. */ } }
         this.trash.take(removal.id); purged = true;
       } catch { /* Tried again when Trace next starts. */ }
     }
@@ -934,12 +979,16 @@ export class BotService {
   private queueDue() {
     let data; try { data = this.store.data(); } catch { return; }
     const now = this.now(); const teams = this.teams.read();
+    // The teams' records cannot be read, so which teams are paused is not known: no scheduled time of a bot in a project is run, and each is
+    // passed over as a pause would (checkedAt moves on), so nothing catches up in a burst once the file is repaired.
+    const unknown = this.teams.unreadable();
     if (!data.pausedAll) for (const bot of data.bots as Bot[]) {
       if (this.pausedBot(bot, teams)) continue;
       for (const routine of bot.routines) {
         if (routine.trigger.kind !== 'schedule') continue;
         const due = dueRun({ ...routine.trigger, checkedAt: routine.checkedAt, paused: routine.paused, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}) }, now); if (!due) continue;
         this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: now.toISOString() }));
+        if (unknown && bot.folder.kind === 'project') continue;
         // However late (Trace, the runner or the computer was off), the latest time owed runs once (docs/bots.md, 4.3).
         const late = now.getTime() - due.at.getTime() > 2 * ROUTINE_TICK_MS;
         this.enqueue(bot, routine, due.at, late ? `schedule, catching up ${due.at.toISOString().slice(0, 16).replace('T', ' ')} UTC` : 'schedule', null, false);
@@ -983,7 +1032,9 @@ export class BotService {
       this.delivering++;
       let answer: 'sent' | 'held';
       // The chat opens at its own level; the routine's turn runs at the routine level at most (an event must not drive a turn at Full access).
+      // Refused or timed out after its bot was paused or removed (the chat itself refuses a paused bot's message): the pause already recorded it, and it is no failure to tell.
       try { answer = await this.host.deliver(this.chatRequest(bot, message), { level: bot.routineLevel, marker: head }); }
+      catch (error) { if (!this.queue.includes(item)) return; throw error; }
       finally { this.delivering--; }
       // Dropped while its message was on its way (its bot was paused or removed meanwhile): it is no run of this bot's, and nothing else in the queue is touched.
       if (!this.queue.includes(item)) return;
@@ -1072,12 +1123,14 @@ export class BotService {
    * What tells two bots of one name apart where only names show (docs/bots.md, section 21): '' for a name no other bot
    * has, else the bot's team (and the first of its id for two of one team). Discord's channel names and the phone's list use it.
    */
-  labels(): Map<string, string> { try { return botLabels(this.store.bots(), this.teams.records()); } catch { return new Map(); } }
+  labels(): Map<string, string> { try { return botLabels(this.store.bots()); } catch { return new Map(); } }
   /**
    * Why a message to this chat is not sent (docs/bots.md, section 21): it is the chat of a bot that is paused, by its own
    * switch or its team's, or of one just removed. Null for every other chat. Approvals and Stop still reach it.
    */
   chatRefusal(sessionId: string): string | null {
+    // Most chats are no bot's: answered from memory, with no file read (the store and the removed list keep their chats' ids).
+    if (!this.store.hasChat(sessionId) && !this.trash.hasChat(sessionId)) return null;
     const bot = this.botOfChat(sessionId);
     if (bot) return bot.paused ? `${bot.name} is paused, so this was not sent. Resume it on the Bots page, then send it again.` : this.teams.paused(bot) ? `${bot.name}’s team is paused, so this was not sent. Resume the team on the Bots page, then send it again.` : null;
     const removed = this.trash.chatOf(sessionId); return removed ? `${removed} was removed, so this was not sent. Undo on the Bots page brings it back for a few seconds.` : null;
@@ -1167,6 +1220,13 @@ export class BotService {
         const why = error instanceof HubError ? error.message : 'the channel could not be opened.';
         try { tasks.note(task.id, `It did not start: ${why}`); } catch { /* The record says it. */ }
         this.finish(item, { result: 'failed', where: 'task', note: `Did not start: ${why}`.slice(0, 1000), taskId: task.id }); tasks.changed(); return;
+      }
+      // Paused while its channel was opening: the channel is stopped, and the run is not one that started.
+      let stopped = false; try { stopped = this.pausedBot(this.store.bot(bot.id)); } catch { stopped = true; }
+      if (stopped) {
+        try { if (readable) this.host.interruptChat?.(sessionId, 'trace'); this.host.stopChat?.(sessionId); } catch { /* Not running. */ }
+        try { tasks.note(task.id, 'Stopped: its bot was paused.'); } catch { /* Removed too. */ }
+        this.finish(item, { result: 'skipped', where: 'task', note: 'Skipped: the bot was paused.', taskId: task.id, sessionId }, false); tasks.changed(); return;
       }
       // Followed until its first reply ends; a channel closed before then is forgotten after 20 more task runs.
       if (readable) { this.taskReplies.set(sessionId, { botId: bot.id, routineId: routine.id, runId: item.id, at: item.at.toISOString(), untrusted: Boolean(item.untrusted) }); for (const old of [...this.taskReplies.keys()].slice(0, -20)) this.taskReplies.delete(old); }
@@ -1315,12 +1375,12 @@ export class BotService {
    */
   table(): RunnerRoutine[] | null {
     if (!this.spawns) return null; let data; try { data = this.store.data(); } catch { return null; }
-    const table: RunnerRoutine[] = []; const today = this.now(); const teams = this.teams.read();
+    const table: RunnerRoutine[] = []; const today = this.now(); const teams = this.teams.read(); const unknown = this.teams.unreadable();
     for (const bot of data.bots as Bot[]) {
       const used = this.store.runs(bot.id).filter((run) => sameDay(run.startedAt, today)).length;
       for (const routine of bot.routines) {
         const spawn = this.spawns.get(routine.id); if (!spawn || routine.trigger.kind !== 'schedule' || this.staleBots.has(bot.id)) continue;
-        table.push({ id: routine.id, botId: bot.id, cron: routine.trigger.cron, timezone: routine.trigger.timezone, checkedAt: routine.checkedAt, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}), paused: routine.paused || this.pausedBot(bot, teams) || data.pausedAll, runsLeft: Math.max(0, bot.budgets.runsPerDay - used), runsPerDay: bot.budgets.runsPerDay, day: today.toDateString(), minutesPerRun: bot.budgets.minutesPerRun, spawn });
+        table.push({ id: routine.id, botId: bot.id, cron: routine.trigger.cron, timezone: routine.trigger.timezone, checkedAt: routine.checkedAt, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}), paused: routine.paused || this.pausedBot(bot, teams) || data.pausedAll || unknown && bot.folder.kind === 'project', runsLeft: Math.max(0, bot.budgets.runsPerDay - used), runsPerDay: bot.budgets.runsPerDay, day: today.toDateString(), minutesPerRun: bot.budgets.minutesPerRun, spawn });
       }
     }
     return table;
@@ -1329,7 +1389,8 @@ export class BotService {
   collect(runs: FiredRun[]): string[] {
     const saved: string[] = [];
     for (const fired of runs) {
-      let bot: Bot; try { bot = this.store.bot(fired.botId); } catch { saved.push(fired.id); continue; }
+      // Forgotten only when its bot is really gone: one that cannot be read now (bots.json unreadable), or that was removed and can still be brought back, keeps its runs in the runner until it can be saved.
+      let bot: Bot; try { bot = this.store.bot(fired.botId); } catch (error) { if (error instanceof HubError && error.code === 'BOT_MISSING' && !this.trash.holds(fired.botId)) saved.push(fired.id); continue; }
       const routine = bot.routines.find((item) => item.id === fired.routineId); if (!routine) { saved.push(fired.id); continue; }
       // Saved already (the runner did not hear the forget, or sent it again): not told twice, only forgotten again.
       // One closed as interrupted (closeLost) that the runner reports after all is saved as it really went.

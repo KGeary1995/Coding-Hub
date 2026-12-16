@@ -8,8 +8,11 @@ import { MAX_BOTS, REMOVE_UNDO_MS, type BotData, type BotInput, type BotSaved, t
 import { botTeams } from '../../../shared/bot-teams';
 import type { EngineInfo } from '../../../shared/ipc';
 import { HubError } from '../cli/engine-adapter';
-import type { RunnerRoutine } from '../runner/routines';
+import type { FiredRun, RunnerRoutine } from '../runner/routines';
+import type { Task } from '../../../shared/workbench';
+import { backupFolder } from '../hub/file-backups';
 import { remoteBots } from '../remote/phone-data';
+import { channelSlug } from '../../../shared/bot-discord';
 import { BotService, HELD_PURGE_MS, type BotChatRequest, type BotHost } from './service';
 
 /** Bot teams, stage 2 (docs/bots.md, section 21): teams' records, roles and the lead, copies, the new pause, and removal with Undo. */
@@ -39,14 +42,19 @@ function setup(start = '2026-12-15T12:00:00Z') {
     run: () => { let finish!: (value: { exitCode: number; output: string; stderr: string; timedOut: boolean }) => void; const done = new Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>((resolve) => { finish = resolve; });
       fresh.end = (output) => finish({ exitCode: 0, output, stderr: '', timedOut: false });
       return { done, stop: () => { fresh.stops += 1; finish({ exitCode: 143, output: '{"type":"result","result":"Half an answer.\\nLesson: learned from a stopped run","is_error":false}', stderr: '', timedOut: false }); } }; },
-    runner: () => useRunner ? { setRoutines: async (table: RunnerRoutine[]) => { runner.table = table; return true; }, firedRoutines: async () => ({ runs: [], forget: () => {} }) } : null,
+    runner: () => useRunner ? { setRoutines: async (table: RunnerRoutine[]) => { runner.table = table; return true; }, firedRoutines: async () => ({ runs: [...fired], forget: (ids: string[]) => { forgotten.push(...ids); for (const id of ids) { const at = fired.findIndex((run) => run.id === id); if (at >= 0) fired.splice(at, 1); } } }) } : null,
     memoryTitles: (key) => liveTitles(notes.filter((note) => note.key === key)),
     writeMemory: (key, title, content, supersedes) => { const id = randomUUID(); notes.push({ id, key, title, content, createdAt: clock.now.toISOString(), ...(supersedes ? { supersedes } : {}) }); return id; },
     notify: (title, body) => { alerts.push(`${title}: ${body}`); }, notice: (sessionId, text) => { notices.push({ sessionId, text }); }, changed: () => {},
     interruptChat: (sessionId, by) => { interrupted.push(sessionId); stoppedBy.push(by ?? 'discord'); }, stopChat: (sessionId) => { stopped.push(sessionId); },
     knownProject: (directory) => projects.has(directory),
-    tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, add: async () => { throw new HubError('TASKS', 'No board in this test.'); }, note: () => {}, open: async () => {}, changed: () => {} },
+    // The Tasks board and the window, for task routines: a channel opened runs until the test stops it; `saving` and `opening` run while a task is saved or its channel opens.
+    tasks: { channelsFull: () => false, channelRunning: (id) => board.running.has(id), task: (id) => board.tasks.find((task) => task.id === id),
+      add: async (fields) => { await board.saving?.(); const task: Task = { id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }; board.tasks.push(task); return task; },
+      note: (id, note) => { board.notes.push({ id, note }); }, open: async (request) => { await board.opening?.(); board.opened.push(request.sessionId); board.running.add(request.sessionId); }, changed: () => {} },
   };
+  const board = { tasks: [] as Task[], running: new Set<string>(), opened: [] as string[], notes: [] as { id: string; note: string }[], saving: null as (() => Promise<unknown>) | null, opening: null as (() => Promise<unknown>) | null };
+  const fired: FiredRun[] = []; const forgotten: string[] = [];
   const service = new BotService(storage, host, () => clock.now);
   const ask = async (request: Record<string, unknown>) => await service.execute(request) as BotData & Partial<BotSaved>;
   /** A bot in a project folder (as the wizard and All settings make one), with a routine when asked. */
@@ -58,7 +66,7 @@ function setup(start = '2026-12-15T12:00:00Z') {
   };
   const view = (id: string) => service.data().bots.find((item) => item.id === id);
   const runs = (id: string) => service.store.runs(id);
-  return { service, host, clock, storage, app, academy, unknown, delivered, notices, notes, interrupted, stoppedBy, stopped, alerts, fresh, runner, runnerOn: () => { useRunner = true; }, ask, bot, view, runs };
+  return { service, host, clock, storage, app, academy, unknown, board, fired, forgotten, delivered, notices, notes, interrupted, stoppedBy, stopped, alerts, fresh, runner, runnerOn: () => { useRunner = true; }, ask, bot, view, runs };
 }
 
 describe('adding a team', () => {
@@ -224,14 +232,27 @@ describe('pausing a bot', () => {
     await ask({ action: 'bot-pause', id: ops.id, paused: false }); await ask({ action: 'bot-pause', id: ops.id, paused: true }); expect(interrupted).toEqual([ops.chatSessionId, ops.chatSessionId]);
   });
   it('makes no run of a message that was on its way to the chat as the bot was paused, and leaves the rest of the queue alone', async () => {
-    const { ask, bot, service, host, runs, stoppedBy } = setup(); const ops = await bot(null, { name: 'Ops' }, {}); const other = await bot(null, { name: 'Other' }, {});
+    const { ask, bot, service, host, runs, stoppedBy, alerts } = setup(); const ops = await bot(null, { name: 'Ops' }, {}); const other = await bot(null, { name: 'Other' }, {});
     // Other's run waits (its chat is busy); then Ops is paused while the window is still taking its message.
-    host.deliver = async (request) => { if (request.botId === other.id) return 'held'; await ask({ action: 'bot-pause', id: ops.id, paused: true }); return 'sent'; };
-    await ask({ action: 'bot-run-now', botId: other.id, routineId: other.routines[0].id }); await ask({ action: 'bot-run-now', botId: ops.id, routineId: ops.routines[0].id });
+    // As Trace's own host does: the window's send is refused by the chat itself once the bot is paused (PtyManager refuseSend), so the delivery REJECTS; it never answers 'sent'.
+    const rejects = (code: string) => async (request: BotChatRequest): Promise<'sent' | 'held'> => { if (request.botId === other.id) return 'held'; await ask({ action: 'bot-pause', id: ops.id, paused: true }); throw new HubError(code, code === 'BOT_PAUSED' ? service.chatRefusal(ops.chatSessionId)! : 'The window did not answer in 45 seconds.'); };
+    host.deliver = rejects('BOT_PAUSED');
+    await ask({ action: 'bot-run-now', botId: other.id, routineId: other.routines[0].id }); await ask({ action: 'bot-run-now', botId: ops.id, routineId: ops.routines[0].id }); await flush();
+    // Recorded once, as the pause recorded it: not a failed run, and nothing is told.
     expect(service.routineIn(ops.chatSessionId)).toBe(false); expect(service.view(service.store.bot(ops.id))).toMatchObject({ state: 'paused' }); expect(runs(ops.id).map((run) => [run.result, run.note])).toEqual([['skipped', 'Skipped: the bot was paused.']]);
+    expect(alerts).toEqual([]); expect(service.running).toBe(false);
     expect(runs(other.id).map((run) => run.result)).toEqual(['queued']); expect(service.view(service.store.bot(other.id)).state).toBe('held');
+    // The window not answering at all after a pause (its 45 seconds) ends the same way; and a host that did answer 'sent' makes no run of it either.
+    await ask({ action: 'bot-pause', id: ops.id, paused: false }); host.deliver = rejects('REMOTE_CONTROL_TIMEOUT'); await ask({ action: 'bot-run-now', botId: ops.id, routineId: ops.routines[0].id }); await flush();
+    expect(runs(ops.id).map((run) => run.result)).toEqual(['skipped', 'skipped']); expect(alerts).toEqual([]);
+    await ask({ action: 'bot-pause', id: ops.id, paused: false }); host.deliver = async (request) => { if (request.botId === other.id) return 'held'; await ask({ action: 'bot-pause', id: ops.id, paused: true }); return 'sent'; };
+    await ask({ action: 'bot-run-now', botId: ops.id, routineId: ops.routines[0].id }); await flush(); expect(runs(ops.id).map((run) => run.result)).toEqual(['skipped', 'skipped', 'skipped']); expect(service.routineIn(ops.chatSessionId)).toBe(false);
+    // A delivery that fails while the bot is NOT paused is still a failure, told as before.
+    await ask({ action: 'bot-pause', id: ops.id, paused: false }); host.deliver = async (request) => { if (request.botId === other.id) return 'held'; throw new HubError('REMOTE_CONTROL', 'The chat could not open.'); };
+    await ask({ action: 'bot-run-now', botId: ops.id, routineId: ops.routines[0].id }); await flush(); expect(runs(ops.id).at(-1)).toMatchObject({ result: 'failed', note: expect.stringMatching(/^Did not start: The chat could not open\./) }); expect(alerts).toHaveLength(1);
+    host.deliver = async (request) => { if (request.botId === other.id) return 'held'; await ask({ action: 'bot-pause', id: ops.id, paused: true }); return 'sent'; }; await ask({ action: 'bot-run-now', botId: ops.id, routineId: ops.routines[0].id }); await flush();
     // A pause stops the chat as Trace, not as Discord's stop does (the thread says who).
-    expect(stoppedBy).toEqual(['trace']); service.stopAll('Kim'); expect(stoppedBy.slice(1).every((by) => by === 'discord')).toBe(true); expect(stoppedBy.length).toBeGreaterThan(1);
+    const mine = stoppedBy.length; expect(stoppedBy.every((by) => by === 'trace')).toBe(true); service.stopAll('Kim'); expect(stoppedBy.slice(mine).every((by) => by === 'discord')).toBe(true); expect(stoppedBy.length).toBeGreaterThan(mine);
   });
   it('refuses Run now, a routine’s time, an event, a hand-off, a Discord turn and a chat message, each with what to do', async () => {
     const { ask, bot, service, clock, delivered } = setup('2026-12-15T07:00:00Z');
@@ -428,5 +449,154 @@ describe('teams when their file cannot be read', () => {
     // A bot is still added (its role is not kept, and the answer says so), run, paused and removed.
     const added = await ask({ action: 'bot-add', directory: app, name: 'Vera', role: 'reviewer' }); expect(added.bots).toHaveLength(2); expect(added.warning).toMatch(/Vera was added, but its role was not kept/);
     await ask({ action: 'bot-run-now', botId: tess.id, routineId: tess.routines[0].id }); expect((await ask({ action: 'bot-remove', id: tess.id })).bots.map((item) => item.name)).toEqual(['Vera']);
+  });
+});
+
+describe('what the review of stage 2 found', () => {
+  it('never makes a removal for good because its Undo was refused: with no room for the bot it says why, and holds it for its whole time again', async () => {
+    const { ask, app, service } = setup(); vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); await ask({ action: 'bot-team-add', directory: app, start: 'empty' });
+    for (let index = 0; index < MAX_BOTS; index++) await ask({ action: 'bot-add', directory: app, name: `Bot ${index}`, role: 'teammate' });
+    const first = service.data().bots[0]; const gone = await ask({ action: 'bot-remove', id: first.id }); const extra = (await ask({ action: 'bot-add', directory: app, name: 'Late', role: 'teammate' })).bots.at(-1)!;
+    await vi.advanceTimersByTimeAsync(REMOVE_UNDO_MS - 1000);
+    expect(await refused(ask({ action: 'bot-undo', id: gone.removal!.id }))).toMatchObject({ code: 'BOT_LIMIT', message: expect.stringContaining('Remove another bot first') });
+    // The clock started again: well past the first 8 seconds, it is still held, and can be brought back once there is room.
+    await vi.advanceTimersByTimeAsync(REMOVE_UNDO_MS - 1000); expect(service.trash.list()).toHaveLength(1); expect(service.data().bots).toHaveLength(50);
+    await ask({ action: 'bot-delete', id: extra.id }); const back = await ask({ action: 'bot-undo', id: gone.removal!.id });
+    expect(back.bots).toHaveLength(50); expect(back.bots[0].id).toBe(first.id); expect(service.trash.list()).toEqual([]);
+    // Left alone after a refused Undo, it is for good only when the new time has passed.
+    const again = await ask({ action: 'bot-remove', id: first.id }); await ask({ action: 'bot-add', directory: app, name: 'Later', role: 'teammate' }); expect(await refused(ask({ action: 'bot-undo', id: again.removal!.id }))).toMatchObject({ code: 'BOT_LIMIT' });
+    await vi.advanceTimersByTimeAsync(REMOVE_UNDO_MS - 1); expect(service.trash.list()).toHaveLength(1); await vi.advanceTimersByTimeAsync(1); expect(service.trash.list()).toEqual([]);
+  });
+  it('holds a routine whose Undo found no room, as it holds a bot', async () => {
+    const { ask, bot, service } = setup(); vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); const ops = await bot(null, {}, { name: 'R0' });
+    for (let index = 1; index < 20; index++) await ask({ action: 'bot-routine-save', botId: ops.id, routine: routineInput({ name: `R${index}` }) });
+    const gone = await ask({ action: 'bot-routine-remove', botId: ops.id, routineId: ops.routines[0].id }); await ask({ action: 'bot-routine-save', botId: ops.id, routine: routineInput({ name: 'Late' }) });
+    expect(await refused(ask({ action: 'bot-undo', id: gone.removal!.id }))).toMatchObject({ code: 'ROUTINE_LIMIT' }); await vi.advanceTimersByTimeAsync(REMOVE_UNDO_MS - 1); expect(service.trash.list()).toHaveLength(1);
+    await ask({ action: 'bot-routine-delete', botId: ops.id, routineId: service.store.bot(ops.id).routines.at(-1)!.id }); expect((await ask({ action: 'bot-undo', id: gone.removal!.id })).bots[0].routines[0].name).toBe('R0');
+  });
+  it('says what to do when the bots take more room than their file holds, and changes nothing', async () => {
+    const { ask, bot, service } = setup(); const skills = Array.from({ length: 20 }, (_, index) => ({ name: `Skill ${index}`, description: '', instructions: 'x'.repeat(20_000) }));
+    let error: HubError | null = null; for (let index = 0; index < 12 && !error; index++) error = await refused(ask({ action: 'bot-save', bot: botInput({ name: `Big ${index}`, skills }) }));
+    expect(error).toMatchObject({ code: 'BOTS_TOO_LARGE', message: expect.stringMatching(/^Your bots take more room than Trace can save \(4 MB in all\)\. It is usually their pictures: use a smaller picture or an initial/) });
+    const count = service.data().bots.length; expect(count).toBeGreaterThan(5); expect(service.store.bots()).toHaveLength(count); void bot;
+  });
+  it('reads bots.json once to draw every bot, and no file at all to say that a chat is no bot’s', async () => {
+    const { bot, service } = setup(); for (const name of ['A', 'B', 'C', 'D']) await bot(null, { name });
+    const reads = vi.spyOn(service.store, 'data'); expect(service.data().bots).toHaveLength(4); expect(reads).toHaveBeenCalledTimes(1);
+    // The first question reads the bots' chats once; after that, a chat that is no bot's costs nothing, whichever it is.
+    service.chatRefusal(randomUUID()); reads.mockClear(); const removed = vi.spyOn(service.trash, 'list'); removed.mockClear(); const teams = vi.spyOn(service.teams, 'data');
+    for (let index = 0; index < 20; index++) expect(service.chatRefusal(randomUUID())).toBeNull();
+    expect(reads).not.toHaveBeenCalled(); expect(removed).not.toHaveBeenCalled(); expect(teams).not.toHaveBeenCalled();
+    // A bot made, paused or removed since is known at once: the memory of chats follows every save.
+    const late = await bot(null, { name: 'Late' }); expect(service.chatRefusal(late.chatSessionId)).toBeNull(); await service.execute({ action: 'bot-pause', id: late.id, paused: true }); expect(service.chatRefusal(late.chatSessionId)).toMatch(/Late is paused/);
+    await service.execute({ action: 'bot-pause', id: late.id, paused: false }); await service.execute({ action: 'bot-remove', id: late.id }); expect(service.chatRefusal(late.chatSessionId)).toMatch(/Late was removed/);
+  });
+  it('keeps the runs the runner made for a bot that cannot be read now or is in its Undo, and forgets them only for a bot that is gone', async () => {
+    const { ask, bot, service, fired, forgotten, storage, runnerOn, runs } = setup(); runnerOn(); const vera = await bot(null, { name: 'Vera' }, { target: 'fresh' }); const gone = await bot(null, { name: 'Gone' }, { target: 'fresh' });
+    const made = (botId: string, routineId: string): FiredRun => ({ id: randomUUID(), botId, routineId, at: '2026-12-15T08:00:00.000Z', checkedAt: '2026-12-15T08:00:20.000Z', startedAt: '2026-12-15T08:00:20.000Z', endedAt: '2026-12-15T08:01:00.000Z', exitCode: 0, output: '{"type":"result","result":"Made while Trace was closed.","is_error":false}' }) as FiredRun;
+    await ask({ action: 'bot-delete', id: gone.id }); const removal = await ask({ action: 'bot-remove', id: vera.id });
+    const mine = made(vera.id, vera.routines[0].id); const theirs = made(gone.id, gone.routines[0].id); fired.push(mine, theirs);
+    // In its Undo window: its run stays with the runner. The deleted bot's is forgotten.
+    await service.tick(); expect(forgotten).toEqual([theirs.id]); expect(fired).toEqual([mine]);
+    // bots.json unreadable: nothing is forgotten on that account either.
+    const file = path.join(storage, 'bots.json'); const text = fs.readFileSync(file, 'utf8'); fs.writeFileSync(file, '{ broken'); fired.push(made(randomUUID(), randomUUID()));
+    await service.tick(); expect(forgotten).toEqual([theirs.id]); expect(fired).toHaveLength(2); fs.writeFileSync(file, text);
+    // Brought back, its run is saved as it went, and only then forgotten.
+    await ask({ action: 'bot-undo', id: removal.removal!.id }); await service.tick(); await flush();
+    expect(forgotten).toContain(mine.id); expect(runs(vera.id).at(-1)).toMatchObject({ id: mine.id, result: 'done', where: 'runner', summary: 'Made while Trace was closed.' });
+  });
+  it('gives the lead back on Undo without undoing what was done to the team meanwhile: its pause, or a lead chosen since', async () => {
+    const { ask, app, service } = setup(); await ask({ action: 'bot-team-add', directory: app, start: 'lead' }); const scout = service.data().bots[0];
+    const vera = (await ask({ action: 'bot-add', directory: app, name: 'Vera', role: 'reviewer' })).bots[1]; const tess = (await ask({ action: 'bot-add', directory: app, name: 'Tess', role: 'tester' })).bots[2];
+    // The team is paused while the lead's removal can still be undone: Undo leaves it paused.
+    let gone = await ask({ action: 'bot-remove', id: scout.id, lead: vera.id }); await ask({ action: 'bot-team-pause', directory: app, paused: true });
+    let back = await ask({ action: 'bot-undo', id: gone.removal!.id });
+    expect(back.teams![0]).toMatchObject({ paused: true, lead: scout.id }); expect(back.bots.map((item) => [item.name, item.title, Boolean(item.lead), item.state])).toEqual([['Scout', 'Team lead', true, 'paused'], ['Vera', 'Reviewer', false, 'paused'], ['Tess', 'Tester', false, 'paused']]);
+    // And the reverse: resumed during the window, it stays resumed.
+    gone = await ask({ action: 'bot-remove', id: scout.id, lead: null }); await ask({ action: 'bot-team-pause', directory: app, paused: false }); back = await ask({ action: 'bot-undo', id: gone.removal!.id });
+    expect(back.teams![0]).toMatchObject({ paused: false, lead: scout.id });
+    // Another lead chosen during the window keeps the lead; the bot brought back has its own title, and the record and the titles agree.
+    gone = await ask({ action: 'bot-remove', id: scout.id, lead: vera.id }); await ask({ action: 'bot-team-lead', directory: app, botId: tess.id }); back = await ask({ action: 'bot-undo', id: gone.removal!.id });
+    expect(back.teams![0].lead).toBe(tess.id); expect(back.bots.map((item) => [item.name, item.title, Boolean(item.lead)])).toEqual([['Scout', 'Teammate', false], ['Vera', 'Reviewer', false], ['Tess', 'Team lead', true]]);
+  });
+  it('still removes a team with Undo when its record cannot be taken out, and takes it out when the removal is for good', async () => {
+    const { ask, app, service } = setup(); vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); await ask({ action: 'bot-team-add', directory: app, start: 'lead' });
+    const remove = vi.spyOn(service.teams, 'remove').mockImplementationOnce(() => { throw new HubError('LOCAL_DATA', 'bot-teams.json could not be written.'); });
+    const gone = await ask({ action: 'bot-team-remove', directory: app });
+    expect(gone.removal).toMatchObject({ bots: 1 }); expect(gone.bots).toEqual([]); expect(service.trash.list()).toHaveLength(1); expect(gone.teams).toHaveLength(1);
+    // Undo brings the bot back; left alone, the record goes with the removal.
+    expect((await ask({ action: 'bot-undo', id: gone.removal!.id })).bots.map((item) => item.name)).toEqual(['Scout']);
+    remove.mockImplementationOnce(() => { throw new HubError('LOCAL_DATA', 'bot-teams.json could not be written.'); }); await ask({ action: 'bot-team-remove', directory: app }); await vi.advanceTimersByTimeAsync(REMOVE_UNDO_MS);
+    expect(service.data()).toMatchObject({ bots: [], teams: [] });
+  });
+  it('stops a task routine’s channel when its bot is paused: the reply of a chat, the channel itself of an agent with no chat', async () => {
+    const { ask, bot, service, board, interrupted, stopped, runs } = setup();
+    const gem = await bot(null, { name: 'Gem', engine: { engine: 'gemini', model: '' } }, { target: 'task' }); const claude = await bot(null, { name: 'Claude' }, { target: 'task' });
+    await ask({ action: 'bot-run-now', botId: gem.id, routineId: gem.routines[0].id }); await ask({ action: 'bot-run-now', botId: claude.id, routineId: claude.routines[0].id });
+    expect(board.opened).toHaveLength(2); const [gemChannel, claudeChannel] = board.opened; expect(service.taskBusy(service.store.bot(gem.id).routines[0])).toBe(true);
+    await ask({ action: 'bot-pause', id: gem.id, paused: true }); expect(stopped).toEqual([gemChannel]); expect(board.notes.at(-1)).toEqual({ id: board.tasks[0].id, note: 'Stopped: the bot was paused.' });
+    await ask({ action: 'bot-pause', id: claude.id, paused: true }); expect(stopped).toEqual([gemChannel]); expect(interrupted).toContain(claudeChannel); expect(board.notes.at(-1)).toEqual({ id: board.tasks[1].id, note: 'Stopped: the bot was paused.' });
+    // Its reply, ending as stopped, is not read for lessons.
+    service.chatEvent(claudeChannel, 'assistant', false, 'Half.\nLesson: from a stopped task\nTASK COMPLETE'); service.chatEvent(claudeChannel, 'done', false); await flush(); expect((await ask({ action: 'bot-learning', botId: claude.id }) as unknown as { items: unknown[] }).items).toEqual([]);
+    // A task whose channel has ended is not stopped again.
+    board.running.clear(); await ask({ action: 'bot-pause', id: gem.id, paused: false }); await ask({ action: 'bot-pause', id: gem.id, paused: true }); expect(stopped).toEqual([gemChannel]); void runs;
+  });
+  it('opens no channel for a task routine whose bot was paused while its task was saved, and stops one that opened as the pause landed', async () => {
+    const { ask, bot, service, board, stopped, interrupted, runs, alerts } = setup(); const gem = await bot(null, { name: 'Gem', engine: { engine: 'gemini', model: '' } }, { target: 'task' }); const claude = await bot(null, { name: 'Claude' }, { target: 'task' });
+    // Paused while the task is being saved: no channel.
+    board.saving = async () => { board.saving = null; service.store.setPaused(gem.id, true); }; await ask({ action: 'bot-run-now', botId: gem.id, routineId: gem.routines[0].id });
+    expect(board.opened).toEqual([]); expect(runs(gem.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: the bot was paused.' }); expect(board.notes.at(-1)?.note).toBe('It did not start: its bot was paused.');
+    // Paused while its channel opens (the window takes a moment): the channel is stopped, and the run is not recorded as started.
+    service.store.setPaused(gem.id, false); board.opening = async () => { board.opening = null; service.store.setPaused(gem.id, true); }; await ask({ action: 'bot-run-now', botId: gem.id, routineId: gem.routines[0].id });
+    expect(board.opened).toHaveLength(1); expect(stopped).toEqual([board.opened[0]]); expect(runs(gem.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: the bot was paused.' }); expect(runs(gem.id).some((run) => run.result === 'done')).toBe(false);
+    // A chat's task channel is interrupted and stopped too, and nothing is read from it later.
+    board.opening = async () => { board.opening = null; service.store.setPaused(claude.id, true); }; await ask({ action: 'bot-run-now', botId: claude.id, routineId: claude.routines[0].id });
+    expect(interrupted).toContain(board.opened[1]); expect(stopped).toContain(board.opened[1]); expect(runs(claude.id).at(-1)).toMatchObject({ result: 'skipped' }); expect(alerts).toEqual([]);
+    service.chatEvent(board.opened[1], 'assistant', false, 'Done.\nLesson: never read\nTASK COMPLETE'); service.chatEvent(board.opened[1], 'done', false); await flush(); expect(service.learning.view(service.store.bot(claude.id)).items).toEqual([]);
+  });
+  it('refuses a rename to a name another bot of the team has, as Add a bot does, and never a save under the name it already has', async () => {
+    const { ask, bot, app, academy } = setup(); const one = await bot(app, { name: 'Quill' }); const two = await bot(app, { name: 'Quill' }); const vera = await bot(app, { name: 'Vera' }); await bot(academy, { name: 'Rhea' }); const solo = await bot(null, { name: 'Solo' });
+    const save = (view: { id: string }, change: Partial<BotInput>, directory: string | null = app) => ask({ action: 'bot-save', bot: { ...botInput({ ...(directory ? { folder: { kind: 'project', directory } } : {}), ...change }), id: view.id } });
+    for (const name of ['Quill', ' quill ', 'QUILL']) expect(await refused(save(vera, { name }))).toMatchObject({ code: 'BOT_NAME_TAKEN', message: `There is already a ${name.trim()} in this team. Pick another name.` });
+    // Two that already share a name are not broken: each still saves under it (another setting changed, or only its case).
+    expect((await save(one, { name: 'Quill', title: 'Writer' })).bots[0]).toMatchObject({ name: 'Quill', title: 'Writer' }); expect((await save(two, { name: 'quill' })).bots[1].name).toBe('quill');
+    // A name of another team, or one no bot has, is free; bots not in a project are in no team.
+    expect((await save(vera, { name: 'Rhea' })).bots[2].name).toBe('Rhea'); expect((await save(vera, { name: 'Vera' })).bots[2].name).toBe('Vera'); expect((await save(solo, { name: 'Quill' }, null)).bots[4].name).toBe('Quill');
+  });
+});
+
+describe('names for Discord’s channels', () => {
+  it('names a twin’s channel after its bot and the last part of its folder only: no parent folder, drive or separator', async () => {
+    const { bot, service, app, academy } = setup(); const nested = path.join(app, 'clients', 'acme', 'Site'); const other = path.join(academy, 'clients', 'zenith', 'site'); fs.mkdirSync(nested, { recursive: true }); fs.mkdirSync(other, { recursive: true });
+    const one = await bot(nested, { name: 'Quill' }); const two = await bot(other, { name: 'Quill' }); const three = await bot(app, { name: 'Quill' }); const alone = await bot(app, { name: 'Vera' });
+    const labels = service.labels(); expect(labels.get(alone.id)).toBe(''); expect(labels.get(three.id)).toBe('App'); expect(labels.get(one.id)).toBe(`Site ${one.id.slice(0, 4)}`); expect(labels.get(two.id)).toBe(`site ${two.id.slice(0, 4)}`);
+    for (const view of [one, two, three]) { const channel = channelSlug(`${view.name} ${labels.get(view.id)}`); expect(channel).toMatch(/^quill-[a-z0-9-]+$/); expect(channel).not.toMatch(/clients|acme|zenith|projects|[\\/:]/); }
+  });
+});
+
+describe('record files that cannot be read, and starting them again', () => {
+  it('runs no scheduled routine of a bot in a project while the teams’ records cannot be read, and nothing catches up when they are started again', async () => {
+    const { ask, bot, service, app, storage, clock, delivered, runner, runnerOn } = setup('2026-12-15T07:00:00Z'); runnerOn();
+    const tess = await bot(app, { name: 'Tess' }, { target: 'fresh' }); const solo = await bot(null, { name: 'Solo' }, {}); await ask({ action: 'bot-team-pause', directory: app, paused: true });
+    const file = path.join(storage, 'bot-teams.json'); fs.writeFileSync(file, '{ broken');
+    // 08:00 passes: the paused team's routine is not run (its pause is not known, so nothing of a project is), the bot with no project runs as ever.
+    clock.now = new Date('2026-12-15T08:00:20Z'); await service.tick(); await flush();
+    expect(service.store.runs(tess.id)).toEqual([]); expect(delivered.map((request) => request.botId)).toEqual([solo.id]); expect(service.store.bot(tess.id).routines[0].checkedAt).toBe('2026-12-15T08:00:20.000Z');
+    expect(runner.table!.map((row) => [row.botId, row.paused])).toEqual([[tess.id, true], [solo.id, false]]); expect(service.data()).toMatchObject({ teamsUnread: true, teams: [] });
+    // Only an unreadable file is started again; the old one is kept, whole, in Trace's backups.
+    clock.now = new Date('2026-12-15T09:00:00Z'); const fixed = await ask({ action: 'bot-records-reset', file: 'teams' });
+    expect(fixed.teamsUnread).toBeUndefined(); expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ teams: [], bots: {} }); expect(fixed.bots[0]).toMatchObject({ state: 'idle' });
+    const kept = fs.readdirSync(backupFolder(file)).filter((name) => name.endsWith('.json')); expect(kept).toHaveLength(1); expect(fs.readFileSync(path.join(backupFolder(file), kept[0]), 'utf8')).toBe('{ broken');
+    // Nothing fires in a burst: the schedule continues from the repair.
+    expect(service.store.bot(tess.id).routines[0].checkedAt).toBe('2026-12-15T09:00:00.000Z'); await service.tick(); await flush(); expect(service.store.runs(tess.id)).toEqual([]);
+    clock.now = new Date('2026-12-16T08:00:20Z'); await service.tick(); await flush(); expect(service.store.runs(tess.id)).toHaveLength(1);
+    expect(await refused(ask({ action: 'bot-records-reset', file: 'teams' }))).toMatchObject({ code: 'RECORDS_FINE' }); expect(await refused(ask({ action: 'bot-records-reset', file: 'removed' }))).toMatchObject({ code: 'RECORDS_FINE' });
+  });
+  it('says when the removed list cannot be read, refuses to remove with Undo meanwhile, and removes again once it is started again', async () => {
+    const { ask, bot, service, storage } = setup(); const ops = await bot(null, {}, {}); const file = path.join(storage, 'bot-removed.json'); fs.writeFileSync(file, 'not a list');
+    expect(service.data().removedUnread).toBe(true); expect(await refused(ask({ action: 'bot-remove', id: ops.id }))).toMatchObject({ code: 'LOCAL_DATA' }); expect(await refused(ask({ action: 'bot-routine-remove', botId: ops.id, routineId: ops.routines[0].id }))).toMatchObject({ code: 'LOCAL_DATA' });
+    expect(service.data().bots).toHaveLength(1); expect(() => service.purgeRemoved()).not.toThrow(); expect(service.chatRefusal(ops.chatSessionId)).toBeNull();
+    const fixed = await ask({ action: 'bot-records-reset', file: 'removed' }); expect(fixed.removedUnread).toBeUndefined(); expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ removals: [] });
+    expect(fs.readdirSync(backupFolder(file)).filter((name) => name.endsWith('.json'))).toHaveLength(1); expect((await ask({ action: 'bot-remove', id: ops.id })).removal).toMatchObject({ bots: 1 });
   });
 });

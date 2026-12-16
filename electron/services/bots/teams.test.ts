@@ -98,12 +98,21 @@ describe('what was removed and can still be brought back (bot-removed.json)', ()
   });
 });
 
-describe('telling two bots of one name apart', () => {
-  it('says nothing for a name alone, the team for the same name in two teams, and the start of the id for two of one team or of no project', () => {
+describe('telling two bots of one name apart, for the phone and Discord', () => {
+  it('says nothing for a name alone, the folder’s last part for the same name in two teams, and the start of the id when that does not tell them apart', () => {
     const bots = [member(A, project('C:\\Work\\App'), 'Quill'), member(B, project('D:\\Sites\\Academy'), 'quill '), member(C, project('C:\\Work\\App'), 'Vera')];
     expect([...botLabels(bots)]).toEqual([[A, 'App'], [B, 'Academy'], [C, '']]);
     const own = [member(A, { kind: 'own' }, 'Ops'), member(B, { kind: 'own' }, 'Ops'), member(C, project('/w/app'), 'Ops')];
     expect([...botLabels(own)]).toEqual([[A, '1111'], [B, '2222'], [C, 'app']]);
     expect([...botLabels([member(A, project('/w/app'), 'Ops'), member(B, project('/w/app/'), 'Ops')])]).toEqual([[A, 'app 1111'], [B, 'app 2222']]);
+  });
+  it('never carries a path: two folders that end alike get the id, not their parents, and a root gives no drive or separator', () => {
+    // The rail names these teams "dev/app" and "prod/app", or by their whole folders: none of that leaves the computer.
+    const alike = [member(A, project('C:\\Clients\\dev\\app'), 'Quill'), member(B, project('D:\\Clients\\prod\\App'), 'Quill')];
+    expect(botTeams(alike).map((team) => team.name)).toEqual(['dev/app', 'prod/App']); expect([...botLabels(alike)]).toEqual([[A, 'app 1111'], [B, 'App 2222']]);
+    const whole = [member(A, project('C:\\one\\app'), 'Quill'), member(B, project('D:\\one\\app'), 'Quill'), member(C, project('C:\\'), 'Quill'), member('44444444-4444-4444-8444-444444444444', project('/'), 'Quill')];
+    expect(botTeams(whole).some((team) => /[\\/:]/.test(team.name))).toBe(true);
+    for (const label of [...botLabels(alike).values(), ...botLabels(whole).values()]) { expect(label).not.toMatch(/[\\/:]/); expect(label).not.toMatch(/Clients|dev|prod|one/); expect(label).toBeTruthy(); }
+    expect(botLabels(whole).get(C)).toBe('C'); expect(botLabels(whole).get('44444444-4444-4444-8444-444444444444')).toBe('4444');
   });
 });

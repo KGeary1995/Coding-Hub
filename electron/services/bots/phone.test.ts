@@ -34,6 +34,11 @@ describe('bots on the phone', () => {
     const bots = remoteBots({ ...data, bots: [data.bots[0], twin, alone], teams: [{ id: '77777777-7777-4777-8777-777777777777', directory: 'D:\\Sites\\Academy', paused: true, lead: null, createdAt: '2026-12-07T00:00:00.000Z' }] }, (id) => id).bots;
     expect(bots.map((bot) => [bot.name, bot.team, bot.teamPaused, bot.state])).toEqual([['ops', 'secret-project', undefined, 'idle'], ['Ops', 'Academy', true, 'paused'], ['Vera', undefined, undefined, 'idle']]);
     expect(JSON.stringify(bots)).not.toMatch(/hidden-work|Sites|Users/);
+    // Two folders that end alike (the rail tells them apart by their parents, or their whole paths): the phone gets the last part and the start of the id, never a path.
+    const dev = { ...data.bots[0], id: '88888888-8888-4888-8888-888888888888', name: 'Quill', folder: { kind: 'project' as const, directory: 'C:\\Clients\\acme-dev\\app' } }; const prod = { ...dev, id: '99999999-9999-4999-8999-999999999999', folder: { kind: 'project' as const, directory: 'D:\\Clients\\acme-prod\\app' } };
+    const root = { ...dev, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', folder: { kind: 'project' as const, directory: 'E:\\' } };
+    const alike = remoteBots({ ...data, bots: [dev, prod, root] }, (id) => id).bots; expect(alike.map((bot) => bot.team)).toEqual(['app 8888', 'app 9999', 'E']);
+    for (const bot of alike) { expect(bot.team).not.toMatch(/[\\/:]/); expect(JSON.stringify(bot)).not.toMatch(/Clients|acme/); }
   });
 
   it('shows what a bot learned to read, the newest 20, each at most 600 characters', () => {

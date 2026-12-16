@@ -105,6 +105,8 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
   /** The teams' records (docs/bots.md, section 21); a team with none is still worked out from its bots' folder. `teamsUnread`: bot-teams.json cannot be read, so teams show without their pauses, leads and roles. */
   teams?: BotTeamRecord[]; teamsUnread?: true;
+  /** bot-removed.json cannot be read: nothing can be removed with Undo until it is started again (`bot-records-reset`). */
+  removedUnread?: true;
   /** Quiet hours for bots' alerts (Settings → Alerts and budget), or none. */
   quiet?: import('./bot-notify').QuietHours | null;
   /** Where webhooks are taken on this computer (`url`, while some routine has one), or why not. */
@@ -150,6 +152,8 @@ export type BotRequest =
   | { action: 'bot-remove'; id: string; lead?: string | null }
   | { action: 'bot-routine-remove'; botId: string; routineId: string }
   | { action: 'bot-undo'; id: string }
+  /** Starts a record file that cannot be read again, empty; the file as it is goes to Trace's backups first. `teams`: bot-teams.json; `removed`: bot-removed.json. */
+  | { action: 'bot-records-reset'; file: 'teams' | 'removed' }
   | import('./bot-learning').BotLearningRequest;
 export type BotInput = Omit<Bot, 'id' | 'routines' | 'createdAt' | 'chatSessionId' | 'paused'> & { id?: string };
 export type RoutineInput = Omit<Routine, 'id' | 'checkedAt' | 'pausedUntil' | 'active'> & { id?: string };

@@ -1653,7 +1653,8 @@ else app.whenReady().then(() => {
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
     // Discord's stop says so in the chat ("Stopped from Discord."); a pause or a removal says "Stopped." (`by` 'trace').
-    interruptChat: (sessionId, by) => { manager.interruptTurn(sessionId, by ?? 'discord'); },
+    // A paused or removed bot's chat that leads a Round Table: the table's turns stop too, so the bot does not work on through it.
+    interruptChat: (sessionId, by) => { if (by === 'trace') manager.stopTableOf(sessionId); manager.interruptTurn(sessionId, by ?? 'discord'); },
     // A team is added only for a folder on the host's own list of projects (docs/bots.md, section 21).
     knownProject: (directory) => knownProject(directory),
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),

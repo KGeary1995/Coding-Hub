@@ -96,17 +96,17 @@ export function botDoing(bot: Pick<BotView, 'state' | 'paused' | 'doing' | 'team
 export const memberLabel = (bot: Pick<BotView, 'name' | 'title'>, doing: string) => [bot.name, bot.title.trim(), doing].filter(Boolean).join(', ');
 
 /**
- * What to say beside a bot's name where two bots share it (names are unique only within a team): its team's name, and
- * for two of one team or of no project (made before names were checked) the first of its id too. '' for a name alone.
+ * What to say beside a bot's name where two bots share it (names are a team's own), for the phone and Discord: only the
+ * LAST part of its project folder, never more of the path (the rail's longer names, "one/app" or a whole folder, stay on
+ * the computer), with nothing of a drive or a separator in it; and the first of its id when that part alone does not
+ * tell the twins apart (two folders that end alike, two of one team, or no project). '' for a name alone.
  */
-export function botLabels(bots: readonly (Pick<BotView, 'id' | 'name' | 'folder'>)[], records: readonly BotTeamRecord[] = []): Map<string, string> {
-  const teams = botTeams(bots.map((bot) => ({ ...bot, state: 'idle' as const })), records); const labels = new Map<string, string>();
-  const same = (bot: Pick<BotView, 'id' | 'name'>) => bots.filter((other) => other.name.trim().toLowerCase() === bot.name.trim().toLowerCase());
+export function botLabels(bots: readonly (Pick<BotView, 'id' | 'name' | 'folder'>)[]): Map<string, string> {
+  const part = (bot: Pick<BotView, 'folder'>) => bot.folder.kind === 'project' ? folderName(bot.folder.directory).replace(/[\\/:]/g, '').trim() : ''; const labels = new Map<string, string>();
   for (const bot of bots) {
-    const twins = same(bot); if (twins.length < 2) { labels.set(bot.id, ''); continue; }
-    const team = teamOf(teams, bot.id); const name = team && team.key !== OWN_TEAM ? team.name : '';
-    const alone = twins.every((other) => other.id === bot.id || teamOf(teams, other.id)?.key !== team?.key);
-    labels.set(bot.id, [name, alone && name ? '' : bot.id.slice(0, 4)].filter(Boolean).join(' '));
+    const twins = bots.filter((other) => other.id !== bot.id && other.name.trim().toLowerCase() === bot.name.trim().toLowerCase()); if (!twins.length) { labels.set(bot.id, ''); continue; }
+    const mine = part(bot); const alike = !mine || twins.some((other) => part(other).toLowerCase() === mine.toLowerCase());
+    labels.set(bot.id, [mine, alike ? bot.id.slice(0, 4) : ''].filter(Boolean).join(' '));
   }
   return labels;
 }

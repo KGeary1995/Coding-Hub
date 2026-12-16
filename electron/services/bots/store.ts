@@ -75,7 +75,18 @@ export function avatarImage(value: string): boolean {
 export class BotStore {
   constructor(private root: string, private now = () => new Date(), private cipher?: SecretCipher) {}
   data(): BotData { return load(this.root, FILE, dataSchema, { pausedAll: false, bots: [] }) as BotData; }
-  private write(data: BotData) { save(this.root, FILE, data); }
+  /**
+   * bots.json is one file of at most 4 MB (local-store.ts). Past it, the save is refused with what to do: with many bots
+   * it is their pictures (up to 96 KB each) and long skills that fill it.
+   */
+  private write(data: BotData) {
+    try { save(this.root, FILE, data); }
+    catch (error) { throw error instanceof HubError && error.code === 'LOCAL_LIMIT' ? new HubError('BOTS_TOO_LARGE', 'Your bots take more room than Trace can save (4 MB in all). It is usually their pictures: use a smaller picture or an initial for some bots, or shorten long skills. Nothing was changed.') : error; }
+    finally { this.chats = null; }
+  }
+  /** The bots' chat session ids, kept in memory between saves, so asking whether a chat is a bot's reads no file (every message sent in any chat asks). */
+  private chats: Set<string> | null = null;
+  hasChat(sessionId: string): boolean { if (!this.chats) { try { this.chats = new Set(this.bots().map((item) => item.chatSessionId)); } catch { return false; } } return this.chats.has(sessionId); }
   bots(): Bot[] { return this.data().bots as Bot[]; }
   bot(id: string): Bot { const found = this.bots().find((item) => item.id === id); if (!found) throw new HubError('BOT_MISSING', 'This bot is no longer here.'); return found; }
   /** Changes one bot as it is saved now; nothing when it was deleted meanwhile. */
