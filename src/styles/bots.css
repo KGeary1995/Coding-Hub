@@ -132,7 +132,8 @@ button.bot-fact:hover, button.bot-item:hover { border-color: var(--tr-line); bac
 .bot-room-did > summary { min-height: 24px; } .bot-room-did > .bot-room-steps { margin-top: 8px; }
 .bot-room-trouble { display: grid; gap: 8px; } .bot-room-trouble p { margin: 0; }
 /* The message box: the bots to name (a picture and a name; the ones named take the accent's frame and tint, and say so), and, when a message found no lead, the bots to send it to. */
-.bot-room-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+/* A team of many bots: the chips keep to two rows and scroll in themselves, so the message box is never pushed out of the page. */
+.bot-room-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-height: 56px; overflow: hidden auto; }
 .bot-room-pick { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; min-height: 24px; padding: 0 8px 0 4px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-small); background: none; color: var(--tr-fg-muted); font: 500 12px/16px var(--tr-font-ui); white-space: nowrap; }
 .bot-room-pick:hover:not(:disabled) { background: var(--tr-hover); color: var(--tr-fg-strong); }
 .bot-room-pick[aria-pressed="true"] { border-color: var(--tr-accent); background: var(--tr-accent-soft); color: var(--tr-fg-strong); }
@@ -226,6 +227,12 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
   .bot-roster-list { display: flex; align-items: flex-start; overflow: auto hidden; padding: 4px 8px; } .bot-member { flex: none; width: 64px; }
   .bot-main-head { min-height: 52px; padding-top: 8px; padding-bottom: 8px; }
   .bot-teams.panel-open .bot-desk { width: 100%; }
+  /* The room's message box has a row a bot's has not (Name a bot): where the teams and the roster are bars above it the page is short too, so its
+     padding closes, its box and Send are 32 px (as a short chat's are, styles/chat.css) and the chips keep one row that scrolls sideways. */
+  .bot-room .chat-thread { padding-top: 4px; padding-bottom: 4px; gap: 8px; }
+  .bot-room .chat-composer { gap: 4px; padding-top: 4px; padding-bottom: 4px; }
+  .bot-room .chat-composer .chat-input-row textarea { min-height: 32px; padding-top: 4px; padding-bottom: 4px; } .bot-room .chat-input-row .chat-icon { width: 32px; height: 32px; }
+  .bot-room-picks { flex-wrap: nowrap; max-height: none; overflow: auto hidden; } .bot-room-picks > * { flex: none; }
   /* The page's heading keeps one line: its sentence leaves, and its title takes only its own width, so the actions stay beside it. */
   .bot-page-top { padding: 8px 12px; } .bot-page-top .ui-page-head p { display: none; } .bot-page-top .ui-page-head > div:not(.ui-page-actions) { flex: 1 1 auto; }
 }

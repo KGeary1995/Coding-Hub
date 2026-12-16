@@ -103,8 +103,11 @@ describe('work under way', () => {
     const working = draw({ room: room([person('p1', '@Vera review it'), work('w1', vera, 'working')]) });
     expect(working).toContain('<p class="chat-working"><span class="chat-dots" aria-hidden="true"><i></i><i></i><i></i></span>Working…</p>'); expect(working).toContain('aria-label="Stop Vera"');
     const marker = '[Team room · request abcd1234]';
-    const done = draw({ room: room([person('p1', '@Vera review it'), work('w1', vera, 'done', { marker, text: 'Fine.' })]), threads: { 'chat-b': thread([{ kind: 'user', id: 'u1', text: marker, images: [], at: '' }, { kind: 'assistant', id: 'a1', blocks: [{ type: 'text', text: 'Fine.\nLesson: check first' }], streaming: '' }], { busy: false }) } });
+    const done = draw({ room: room([person('p1', '@Vera review it'), work('w1', vera, 'done', { marker, text: 'Fine.' })]), threads: { 'chat-b': thread([{ kind: 'user', id: 'u1', text: marker, images: [], at: '' }, { kind: 'assistant', id: 'a1', blocks: [{ type: 'tool', id: 't1', name: 'Bash', input: { command: 'git diff' } }, { type: 'text', text: 'Fine.\nLesson: check first' }], streaming: '' }], { busy: false }) } });
     expect(done).toContain('<details class="ui-how bot-room-did"><summary>What Vera did</summary>'); expect(done).not.toContain('aria-label="Stop Vera"');
+    // A turn that was only its reply has nothing more to show than the result.
+    const plain = draw({ room: room([person('p1', '@Vera review it'), work('w1', vera, 'done', { marker, text: 'Fine.' })]), threads: { 'chat-b': thread([{ kind: 'user', id: 'u1', text: marker, images: [], at: '' }, { kind: 'assistant', id: 'a1', blocks: [{ type: 'text', text: 'Fine.' }], streaming: '' }], { busy: false }) } });
+    expect(plain).not.toContain('bot-room-did'); expect(plain).toContain('<div class="chat-message assistant bot-room-result">');
   });
   it('shows a request waiting behind a busy bot: the host’s note, then the waiting block with Stop, and the host’s reason when it waits for more', () => {
     const html = draw({ room: room([person('p1', '@Vera first'), work('w1', vera, 'working'), person('p2', '@Vera second', local(15, 9, 4)), { id: 'n1', at: local(15, 9, 4), kind: 'note', text: 'Vera is in the middle of “first”. It will do this as soon as that is done.', botId: 'b' }, work('w2', vera, 'waiting', { request: 'p2' })]) });

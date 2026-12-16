@@ -113,8 +113,9 @@ function WorkBlock({ work, team, request, thread, stoppable, busy, actions }: { 
   const seat: SeatView = useMemo(() => ({ id: work.sessionId, engine: bot?.engine.engine ?? 'claude', lead: true, name: work.name, working: work.name, duties: [], driver: false, colour: bot?.engine.engine ?? 'claude' }), [work.sessionId, work.name, bot?.engine.engine]);
   const entries: ThreadEntry[] = useMemo(() => thread && turn ? turn.map((item) => ({ item, seat, thread })) : [], [turn, thread, seat]);
   const answerFor = useMemo(() => () => (requestId: string) => actions.answer(work.sessionId, requestId), [work.sessionId, actions.answer]);
-  // A request waiting for the person in this turn: its buttons are here too, so the room never looks stuck.
-  const steps = entries.length > 0;
+  // Live, the whole turn shows (a request waiting for the person too, with its buttons, so the room never looks stuck). Once
+  // it has ended its reply is the result above: what it did is offered only when there was more than that reply to see.
+  const steps = entries.length > 0; const did = Boolean(turn?.some((item) => item.kind !== 'assistant' || item.blocks.some((block) => block.type !== 'text')));
   return <article className={`bot-room-msg ${work.state}`} data-room-item={work.id} data-room-work={work.botId} data-state={work.state}>
     <BotFace bot={faceOf(team, work.botId, work.name)} size={32} doing={work.state === 'working' ? 'working' : work.state === 'waiting' ? 'waiting' : undefined} />
     <div className="bot-room-body">
@@ -134,7 +135,7 @@ function WorkBlock({ work, team, request, thread, stoppable, busy, actions }: { 
         {/* Live: the turn as its own chat has it, tool cards and the reply as it is written. */}
         {work.state === 'working' && (steps ? <div className="bot-room-steps"><ThreadItems entries={entries} table={false} answerFor={answerFor} view={noView} /></div>
           : <p className="chat-working"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>Working…</p>)}
-        {!live && steps && <details className="ui-how bot-room-did"><summary>What {work.name} did</summary><div className="bot-room-steps"><ThreadItems entries={entries} table={false} answerFor={answerFor} view={noView} /></div></details>}
+        {!live && did && <details className="ui-how bot-room-did"><summary>What {work.name} did</summary><div className="bot-room-steps"><ThreadItems entries={entries} table={false} answerFor={answerFor} view={noView} /></div></details>}
       </div>
     </div>
   </article>;
@@ -202,7 +203,8 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
             <button type="button" className="quiet-button small" onClick={() => actions.chooseLead(false)}>Not now</button></div>}
         </div>}
         {held && count > 0 && <p className="chat-notice bot-held" role="status">{held}{team.paused && !pausedAll && <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={actions.resumeTeam}><Play aria-hidden="true" />Resume the team</button>}</p>}
-        {!count && <p className="chat-notice bot-held" role="status">This team has no bots yet, so there is nobody to ask.<button type="button" className="button secondary small" onClick={actions.addBot}><Plus aria-hidden="true" />Add a bot</button></p>}
+        {/* Add a bot is above, in the room itself: one button of that name in the page. */}
+        {!count && <p className="chat-notice bot-held" role="status">This team has no bots yet, so there is nobody to ask.</p>}
         {/* Name a bot: its name goes to the front of the message, where the host reads names; several may be named. */}
         {count > 1 && <div className="bot-room-picks" role="group" aria-label="Name a bot"><span className="bot-asks-lead">Name a bot</span>
           {team.bots.map((bot) => { const off = held ?? chipOff(bot); return <button key={bot.id} type="button" className="bot-room-pick" data-room-name={bot.id} aria-pressed={named.has(bot.id)} disabled={Boolean(off)} title={off ?? (named.has(bot.id) ? `${bot.name} is named: this goes straight to it` : `Send this straight to ${bot.name}`)} aria-label={`Name ${bot.name}`} onClick={() => actions.name(bot)}><BotFace bot={bot} size={20} />{bot.name}</button>; })}</div>}
@@ -245,14 +247,18 @@ export function TeamRoom({ team, pausedAll, busy, lead, onAddBot, onResumeTeam, 
   useLayoutEffect(() => { const area = input.current; if (!area) return; if (!draft.text) { area.style.height = ''; return; } area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; }, [draft.text]);
   /** The control that had the keyboard left with its action (Stop, a bot offered): the message box takes it, not the page. */
   const settle = () => setTimeout(() => { if (focusLost(document.activeElement, document.body)) (input.current && !input.current.disabled ? input.current : document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]'))?.focus({ preventScroll: true }); }, 0);
-  const refused = (error: RoomRefusal, text: string) => patch({ sending: false, error: error.message, noLead: error.code === 'ROOM_NO_LEAD' ? text : null, choosing: false });
-  /** Sends `text` (the box's, a question's, or the message nobody led with a bot named before it); the box is emptied only once the host took it. */
+  /**
+   * Sends `text` (the box's, a question's, or the message nobody led with a bot named before it). The box is emptied at
+   * once when what goes is its own text, as a chat's is; a message the host did not take goes back in it (unless something
+   * else was written meanwhile), with why, so nothing is lost and nothing shows twice.
+   */
   const send = async (text: string, fromBox: boolean) => {
     const message = text.trim(); if (!message || draft.sending || !directory) return;
-    patch({ sending: true, error: '' }); pinned.current = true; setAway(false);
-    const error = await roomSend(key, directory, message);
-    // The box is emptied when what was sent was its own text (typed, or the message nobody led, still in it).
-    if (error) refused(error, message); else setDraft((current) => ({ ...EMPTY_DRAFT, text: fromBox || (current.noLead !== null && current.text.trim() === current.noLead) ? '' : current.text }));
+    const written = draft.text; const clears = fromBox || (draft.noLead !== null && written.trim() === draft.noLead);
+    patch({ sending: true, error: '', ...(clears ? { text: '' } : {}) }); pinned.current = true; setAway(false);
+    const error: RoomRefusal | null = await roomSend(key, directory, message);
+    if (error) setDraft((current) => ({ ...current, sending: false, error: error.message, noLead: error.code === 'ROOM_NO_LEAD' ? message : null, choosing: false, text: clears ? current.text || written : current.text }));
+    else setDraft((current) => ({ ...EMPTY_DRAFT, text: current.text }));
     settle();
   };
   const actions: RoomActions = {
