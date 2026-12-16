@@ -1888,11 +1888,21 @@ and a bot whose folder is changed in All settings changes team. `bot-teams.json`
   `bots-extra.json`. Trace's own data, written as `bots.json` is (`local-store.ts`: a temp file renamed, links refused);
   keys a later Trace adds are dropped on read.
 - **Missing or unreadable:** a missing file is no records. A file that cannot be read is no records too (`read`): teams
-  are still worked out from the bots, with no pauses, leads or roles, the Bots page says so in a banner
-  (`BotData.teamsUnread`), a team with no bots is not shown, and whatever would write the file (a team's pause, its lead,
-  Add a team) is refused with why; the file is left as it is. Adding a bot still works (the answer says its role was not
-  kept), and so do Run now, a bot's own Pause and removing. **A team that was paused runs again while its file cannot be
-  read**: pauses are in that file, and the bots' own switches and Pause all are not.
+  are still worked out from the bots, with no pauses, leads or roles, a team with no bots is not shown, and whatever
+  would write the file (a team's pause, its lead, Add a team) is refused with why; the file is left as it is. Adding a
+  bot still works (the answer says its role was not kept), and so do Run now, a bot's own Pause and removing.
+  **Which teams are paused is then not known, so no scheduled routine of a bot in a project is run**: each time that
+  falls due is passed over as a pause would pass it (`queueDue` moves `checkedAt` on), and the runner's table sends
+  those routines paused, so nothing runs that a pause held, and nothing catches up in a burst afterwards. Events, Run
+  now and chats of such bots still work (a paused team's too: its pause cannot be read). Bots not in a project are
+  untouched.
+- **Starting again:** the Bots page says so in a banner (`BotData.teamsUnread`) with one action, **Start again with
+  empty records**, which asks first and says what is lost (every team's pause, its lead and each bot's role).
+  `bot-records-reset { file: 'teams' }` keeps the file as it is in Trace's storage folder (`config-backups/`, `keepBackup`,
+  as every file Trace replaces; this is not the Backups feature, which holds no bot files: 21.9), writes an empty valid file, and continues the schedules of bots in projects from now. Only
+  a file that cannot be read is started again: one that reads is never emptied on the window's word. The same for
+  `bot-removed.json` (21.6; `removedUnread`, `file: 'removed'`): while it cannot be read nothing can be removed with
+  Undo, and starting it again loses only what could still have been brought back.
 
 `BotData.teams` carries the records to the window, and each `BotView` its `role`, `lead` (when it leads) and
 `teamPaused`. `botTeams(bots, records)` (`shared/bot-teams.ts`) adds the empty teams, each team's `paused` and its `lead`.
@@ -1902,7 +1912,8 @@ and a bot whose folder is changed in All settings changes team. `bot-teams.json`
 `shared/bot-roles.ts`: **Team lead, Reviewer, Tester, Writer, Researcher, Builder, Teammate**, each with what it does in
 plain words, a name for a new bot (Scout, Vera, Tess, Quill, Rhea, Bram, Nova), the agent it is offered, its job to
 begin with (the bot's instructions) and things to ask it (for its chat on the page, a later stage): the approved
-mock-up's words. A role is a label and a starting job, nothing more, except Team lead, which the team's record points at.
+mock-up's words, except that Writer and Researcher are offered Claude Code, not the mock-up's Gemini CLI (the owner's
+decision: a Gemini CLI bot has no chat). A role is a label and a starting job, nothing more, except Team lead, which the team's record points at.
 The role's name is written into the bot's existing `title`, so the phone, Discord and All settings show it with no change
 of their own. Bots made before this stage are Teammates, and a team has no lead until the person picks one.
 
@@ -1922,8 +1933,9 @@ Each is a request through the same `bot-` routing and schema as the rest (`botRe
   (`roleBot`): in the team's folder, at Ask for its chat and its routines, with the agent's default model. **Its name is
   its own within the team**, case and spaces aside: the host refuses another (`BOT_NAME_TAKEN`, "There is already a Vera
   in this team. Pick another name."), and the dialog says it under the name (`aria-invalid`, the error tied to the field).
-  Team lead is refused while the team has one. All settings (`bot-save`) does not check names, so two bots made before
-  this, or renamed there, can still share one in a team.
+  Team lead is refused while the team has one. **A rename in All settings** (`bot-save`) to a name another bot of the
+  team has is refused the same way, under the name; a bot saved under the name it already has is never refused, so two
+  made before this that share a name still save. A new bot made by the wizard or from scratch is not checked.
 - **A copy (`copyOf`)** is a NEW bot in this team's folder: its own id, chat session id and memory key. It brings the
   source's instructions, skills, both permission levels, agent and model (another agent chosen in the dialog takes that
   agent's default model), and **its lessons in effect, written as new memory notes under the copy's own key**
@@ -1970,8 +1982,12 @@ nothing at all (`BotService.pausedBot`: its own switch, or its team's):
   A team resumed leaves a bot paused by its own switch paused.
 - **`pausedAll` is as it was** (section 7): the one switch, which lets a run under way finish and leaves chats open.
 
+- **A Round Table its chat leads** is stopped with it (`PtyManager.stopTableOf`, as the table's Stop: every seat's
+  turn), and what would set the table to work again is refused as a message is: a message to the table, Continue, an
+  approved plan, another review, a waiting message sent on. Stop, Close and a plan sent back still reach it.
+
 Not covered: a side chat copied from a paused bot's chat still takes messages (it is its own channel), and so does a
-seat at a Round Table that is not the table's lead.
+paused bot's chat that sits at a Round Table another channel leads.
 
 ### 21.6 Removing, with Undo
 
@@ -1983,8 +1999,16 @@ seat at a Round Table that is not the table's lead.
   fire and nothing lists it: the page, the phone, Discord's commands, hand-offs. It is kept whole, with its place, in
   `bot-removed.json` (`BotTrash`), written first: a removal that cannot be kept is refused with everything as it was. Its
   chat takes no message meanwhile ("Vera was removed, so this was not sent…").
-- **Undo** puts it back where it was, its schedules continuing from now, with the team's record, the lead and the titles
-  a hand-on changed. Everything else of it (runs, lessons, secrets, choices, its Discord channel) was never touched.
+- **Undo** puts it back where it was, its schedules continuing from now. A removed team's record comes back as it was.
+  A removed bot's team keeps what was done to it meanwhile (its pause, a lead chosen since): only the lead the removal
+  handed on is given back, and only while the bot it was handed to (or nobody) still leads; otherwise the bot comes back
+  with its own title. Everything else of it (runs, lessons, secrets, choices, its Discord channel) was never touched.
+- **An Undo that cannot be done yet** (there is no room for the bot: 50 bots, 20 routines, or the 4 MB of `bots.json`)
+  is refused with why, and **the removal's whole time starts again**: it is never made for good because an Undo failed.
+  The page keeps the notice with its Undo and says the reason; the bot's chat tile is closed only when the host says the
+  removal is gone (`UNDO_GONE`).
+- **Runs the background runner made** for a bot that is in its Undo, or while `bots.json` cannot be read, stay with the
+  runner (`collect` has it forget a run only when its bot is really gone), and are saved once the bot is back.
 - **For good**, when the 8 seconds pass (a few seconds later while a backup or an update holds every run, so the notes
   that retire its lessons can be written), or when Trace next starts if it quit meanwhile (`purgeRemoved`): its runs and
   webhook secrets, its web addresses and their secrets, its choices in `bots-extra.json`, its role, and its chat is
@@ -2016,7 +2040,9 @@ bot that joined and a team added; errors stay on the page, as before.
 `/api/bots` and `/api/bot-action` are as they were, with two optional fields on a bot: **`team`**, only for a bot whose
 name another bot has (names are a team's own now): its team's name, shown beside its name (two of one team, or of no
 project, get the start of their id too: `botLabels`); no other bot's folder reaches a phone. **`teamPaused`**: its team
-is paused. The phone says "Paused with its team", says under a paused bot that it runs nothing and takes no messages,
+is paused. `team` is only the LAST part of the folder (never the rail's longer "dev/app" or a whole path), with nothing
+of a drive or a separator, and the start of the id when that part does not tell the twins apart; Discord's channel names
+are built from the same label. The phone says "Paused with its team", says under a paused bot that it runs nothing and takes no messages,
 and turns Run now off for it. A routine that is only switched off says "Off: runs only with Run now".
 
 Discord: a bot whose name another has gets a channel named after its name and its team (`TalkBot.channel`,
@@ -2032,7 +2058,15 @@ and Discord's (`discord.json`: channels, notes, access, seen and the day's turns
 refuses a `bots.json` that holds more than 20 bots** ("bots.json could not be read", its bots not shown, the file left
 as it is): the owner accepted that. With up to 20 bots, an older Trace reads the bots as before; it knows nothing of
 `bot-teams.json`, so it shows no empty team and holds no team's pause. `bots.json` is still one file of at most 4 MB:
-fifty bots that each carry a 96 KB picture and long instructions would pass it, and the save that would is refused.
+fifty bots that each carry a 96 KB picture and long skills would pass it, and the save that would is refused with what
+to do (`BOTS_TOO_LARGE`: "…It is usually their pictures: use a smaller picture or an initial for some bots, or shorten
+long skills."). The page's list reads `bots.json` once however many bots there are, and a message sent in a chat that
+is no bot's reads no file (the store and the removed list keep their chats' ids in memory between saves).
+
+**Backups** (`workbench/backups.ts`): `bots.json` is not in Trace's backups (they hold the workspace, usage,
+preferences, tasks, memory and a few more: `exact` and its prefixes), and neither are `bot-teams.json` and
+`bot-removed.json`: the same treatment. A restore therefore brings back none of the three; the memory notes of bots'
+lessons are in `memory/`, which is backed up.
 
 ### 21.10 Where this departs from the mock-up or the brief, and why
 
