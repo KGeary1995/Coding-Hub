@@ -2767,7 +2767,9 @@ approval asked during its turn shows there, as any approval in that bot's chat.
   records unreadable (which room is this team's is not known; work under way is still listed by bot, with Stop); the host
   not answering (why, with **Read again**, keeping what was shown).
 - **Focus:** the message box keeps the keyboard through a send; a chip gives it to the box, the cursor at the end; a
-  control that leaves with its action (Stop, a bot offered) hands it to the message box, never to the page.
+  control that leaves with its action (Stop, a bot offered) hands it to the message box, never to the page: also when
+  the control leaves a moment after its action was answered (the room is read again when the host says it changed, and
+  an answer older than that read is not drawn), for which the box is owed the keyboard for two seconds.
 - **In the bot's own chat** a room turn is folded into one line, **Worked on a team room request** ("Working on…" while
   it is under way; `RoomTurns.tsx`, ChatView's `fold` option, told by `roomTurnHead`: the head on the message's first
   line, or under a custom agent's preamble **and above its first `<untrusted>` block**). It opens to the whole turn. An

@@ -280,8 +280,16 @@ export function TeamRoom({ team, pausedAll, busy, lead, onAddBot, onResumeTeam, 
   useEffect(() => { if (!away) { seenMark.current = mark; setNewer(false); } else if (mark !== seenMark.current) setNewer(true); }, [away, mark]);
   useEffect(() => { const element = scroller.current; if (!element || typeof ResizeObserver === 'undefined') return; return followOnResize(element, pinned, ResizeObserver); }, []);
   useLayoutEffect(() => { const area = input.current; if (!area) return; if (!draft.text) { area.style.height = ''; return; } area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; }, [draft.text]);
-  /** The control that had the keyboard left with its action (Stop, a bot offered): the message box takes it, not the page. */
-  const settle = () => setTimeout(() => { if (focusLost(document.activeElement, document.body)) (input.current && !input.current.disabled ? input.current : document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]'))?.focus({ preventScroll: true }); }, 0);
+  /**
+   * The control that had the keyboard left with its action (Stop, a bot offered): the message box takes it, not the page.
+   * The control may leave a moment after its action was answered (the room is read again when the host says it changed,
+   * and an answer older than that read is not drawn), so the box is owed the keyboard for two seconds: given at once when
+   * it is already lost, else after the draw that loses it.
+   */
+  const owed = useRef(0);
+  const give = () => { if (!focusLost(document.activeElement, document.body)) return false; (input.current && !input.current.disabled ? input.current : document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]'))?.focus({ preventScroll: true }); return true; };
+  const settle = () => { owed.current = Date.now() + 2000; setTimeout(() => { if (give()) owed.current = 0; }, 0); };
+  useEffect(() => { if (owed.current && (Date.now() > owed.current || give())) owed.current = 0; });
   /**
    * Sends `text` (the box's, a question's, or the message nobody led with a bot named before it). The box is emptied at
    * once when what goes is its own text, as a chat's is; the text is kept until the host has taken the message

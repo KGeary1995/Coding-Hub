@@ -183,9 +183,9 @@ async function botRoomSmoke() {
     await ok({ action: 'bot-team-pause', directory: project, paused: false }); await until(() => box().isEnabled(), 'the box on again');
     assert.deepEqual(errors, []);
     await quit();
-    console.log('PASS: a team’s room on the Bots page (a bot named with its chip answers in a chat the host starts, its block showing the turn and then the result; Stop as stopped by you; the lead’s hand-off line and the teammate’s result; a busy bot’s request waiting and then run; each room turn folded in the bot’s own chat; Work naming the run; a result counted unread on the room’s row; a message with no lead sent on to a bot; a paused team).');
+    console.log('PASS: a team’s room on the Bots page (a bot named with its chip answers in a chat the host starts, its block showing the turn and then the result; Stop as stopped by you; the lead’s hand-off line and the teammate’s result; a busy bot’s request waiting and then run, and a waiting card’s Stop taking only that request off its list; each room turn folded in the bot’s own chat; Work naming the run; a result counted unread on the room’s row; a message with no lead sent on to a bot; a paused team).');
   } catch (error) {
-    try { if (page) console.error('Team room page at failure:\n' + await page.evaluate(() => [...document.querySelectorAll('.bot-room, .bot-talk, [role="alert"]')].map((node) => node.textContent.trim().slice(-2500)).join('\n'))); } catch { /* Gone. */ }
+    try { if (page) console.error('Team room page at failure:\n' + await page.evaluate(() => [...document.querySelectorAll('.bot-room, .bot-talk, [role="alert"]')].map((node) => node.textContent.trim().slice(-2500)).join('\n') + `\nThe keyboard is on: ${document.activeElement?.outerHTML.slice(0, 300) ?? 'nothing'} (Trace in front: ${document.hasFocus()})`)); } catch { /* Gone. */ }
     try { console.error('Stand-in log:', JSON.stringify(await botChatLog(log)).slice(-3000)); } catch { /* None. */ }
     throw error;
   } finally {
