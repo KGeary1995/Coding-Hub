@@ -107,7 +107,8 @@ async function botChatSmoke() {
     await openBot(bot); await row.locator('.bot-member-new').waitFor({ state: 'detached' });
     await until(async () => (await thread()).includes('[Routine "Check" · run by hand]'), 'the routine’s message in the conversation');
     // Work: the run opens its message in the conversation.
-    await page.locator('.bot-desk').getByRole('tab', { name: 'Work' }).click();
+    // A wide details panel shows all four parts at once and has no tabs (a CI window is wider than a desk one), so Work is chosen only where there is a tab for it.
+    { const work = page.locator('.bot-desk').getByRole('tab', { name: 'Work' }); if (await work.isVisible()) await work.click(); }
     await page.locator('.bot-desk').getByRole('button', { name: 'Show in its chat, Check', exact: true }).first().click();
     await page.locator('.bot-talk .chat-message.user.bot-found').getByText('[Routine "Check" · run by hand]').waitFor();
     // Only the conversation scrolled to it: the page itself stayed where it was.
