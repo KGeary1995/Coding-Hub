@@ -1652,7 +1652,8 @@ else app.whenReady().then(() => {
     tailnet: async () => { if (tailnetRead && Date.now() - tailnetRead.at < 60_000) return tailnetRead.addresses; const addresses = await tailnetAddresses(tailscaleRunner()).catch(() => null); tailnetRead = { at: Date.now(), addresses }; return addresses; },
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
-    interruptChat: (sessionId) => { manager.interruptTurn(sessionId, 'trace'); },
+    // Discord's stop says so in the chat ("Stopped from Discord."); a pause or a removal says "Stopped." (`by` 'trace').
+    interruptChat: (sessionId, by) => { manager.interruptTurn(sessionId, by ?? 'discord'); },
     // A team is added only for a folder on the host's own list of projects (docs/bots.md, section 21).
     knownProject: (directory) => knownProject(directory),
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),

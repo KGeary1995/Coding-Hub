@@ -56,8 +56,8 @@ export interface BotHost {
   hasConversation?(engine: 'claude', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
   stopChat?(sessionId: string): void;
-  /** Stops the reply under way in a bot's chat, if one is (Discord's stop: docs/bots.md, section 19; a pause: section 21). */
-  interruptChat?(sessionId: string): void;
+  /** Stops the reply under way in a bot's chat, if one is: Discord's stop (docs/bots.md, section 19), or (`by` 'trace') a pause or a removal (section 21). The chat's thread says who stopped it. */
+  interruptChat?(sessionId: string, by?: 'discord' | 'trace'): void;
   /** Whether a folder is a project Trace knows (main.ts `knownProject`): only such a folder gets a team (docs/bots.md, section 21). None: no team can be added. */
   knownProject?(directory: string): boolean;
   /** A running chat's launch stamp (null: none), or undefined when it does not run (PtyManager.stampOf). */
@@ -735,10 +735,10 @@ export class BotService {
         if (run) this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: 'failed', endedAt: ended, note: `Stopped: ${why}` });
         try { active.stop?.(); } catch { /* It ends at its minutes. */ }
       }
-      try { this.host.interruptChat?.(bot.chatSessionId); } catch { /* Not running. */ }
+      try { this.host.interruptChat?.(bot.chatSessionId, 'trace'); } catch { /* Not running. */ }
       for (const routine of bot.routines) {
         if (!routine.active) continue; let busy = false; try { busy = this.taskBusy(routine); } catch { /* Left as it is. */ } if (!busy) continue;
-        try { if (bot.engine.engine === 'claude' || bot.engine.engine === 'codex') this.host.interruptChat?.(routine.active.sessionId); else this.host.stopChat?.(routine.active.sessionId); } catch { /* Not running. */ }
+        try { if (bot.engine.engine === 'claude' || bot.engine.engine === 'codex') this.host.interruptChat?.(routine.active.sessionId, 'trace'); else this.host.stopChat?.(routine.active.sessionId); } catch { /* Not running. */ }
         try { this.host.tasks.note(routine.active.taskId, `Stopped: ${why}`); } catch { /* Its task is gone. */ }
       }
       for (const [sessionId, task] of this.taskReplies) if (task.botId === bot.id) this.taskReplies.delete(sessionId);
@@ -981,6 +981,8 @@ export class BotService {
       // The chat opens at its own level; the routine's turn runs at the routine level at most (an event must not drive a turn at Full access).
       try { answer = await this.host.deliver(this.chatRequest(bot, message), { level: bot.routineLevel, marker: head }); }
       finally { this.delivering--; }
+      // Dropped while its message was on its way (its bot was paused or removed meanwhile): it is no run of this bot's, and nothing else in the queue is touched.
+      if (!this.queue.includes(item)) return;
       if (answer === 'held') {
         item.heldSince ??= this.now().getTime();
         if (this.now().getTime() - item.heldSince > HOLD_LIMIT_MS) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'held', note: 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }); }
@@ -1151,6 +1153,9 @@ export class BotService {
       // Deleted while its task was being saved: its channel does not open.
       let kept = true; try { kept = this.store.bot(bot.id).routines.some((entry) => entry.id === routine.id); } catch { kept = false; }
       if (!kept) { try { tasks.note(task.id, 'It did not start: its routine was deleted.'); } catch { /* Removed too. */ } this.finish(item, { result: 'failed', where: 'task', note: 'Did not start: its routine was deleted.', taskId: task.id }); tasks.changed(); return; }
+      // Paused while its task was being saved (its own switch or its team's): its channel does not open.
+      let held = false; try { held = this.pausedBot(this.store.bot(bot.id)); } catch { /* Gone: handled above. */ }
+      if (held) { try { tasks.note(task.id, 'It did not start: its bot was paused.'); } catch { /* Removed too. */ } this.finish(item, { result: 'skipped', where: 'task', note: 'Skipped: the bot was paused.', taskId: task.id }, false); tasks.changed(); return; }
       this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, active: { taskId: task.id, sessionId } }));
       this.record(item, { result: 'running', where: 'task', startedAt: this.now().toISOString(), note: 'Opening its channel.', taskId: task.id, sessionId }); this.host.changed();
       try { await tasks.open({ taskId: task.id, sessionId, engine: bot.engine.engine, ...(bot.engine.engine === 'custom' ? { agent: bot.engine.agent } : {}), directory: task.directory, title: routine.name, permissions: bot.routineLevel, ...(bot.engine.model ? { model: bot.engine.model } : {}), ...(this.profileOf(bot) ? { profile: this.profileOf(bot)! } : {}), ...(replace ? { replace } : {}) }); }

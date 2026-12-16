@@ -28,7 +28,7 @@ function setup(start = '2026-12-15T12:00:00Z') {
   const folder = (name: string) => { const made = path.join(root, 'projects', name); fs.mkdirSync(made, { recursive: true }); return made; };
   const app = folder('App'); const academy = folder('Academy'); const unknown = folder('Elsewhere'); const projects = new Set([app, academy]);
   const clock = { now: new Date(start) }; const storage = path.join(root, 'storage');
-  const delivered: BotChatRequest[] = []; const notices: { sessionId: string; text: string }[] = []; const notes: Note[] = []; const interrupted: string[] = []; const stopped: string[] = []; const alerts: string[] = [];
+  const delivered: BotChatRequest[] = []; const notices: { sessionId: string; text: string }[] = []; const notes: Note[] = []; const interrupted: string[] = []; const stoppedBy: string[] = []; const stopped: string[] = []; const alerts: string[] = [];
   // A fresh run that goes on until it is stopped or the test ends it.
   const fresh = { stops: 0, end: (_output: string) => {} };
   const runner = { table: null as RunnerRoutine[] | null }; let useRunner = false;
@@ -43,7 +43,7 @@ function setup(start = '2026-12-15T12:00:00Z') {
     memoryTitles: (key) => liveTitles(notes.filter((note) => note.key === key)),
     writeMemory: (key, title, content, supersedes) => { const id = randomUUID(); notes.push({ id, key, title, content, createdAt: clock.now.toISOString(), ...(supersedes ? { supersedes } : {}) }); return id; },
     notify: (title, body) => { alerts.push(`${title}: ${body}`); }, notice: (sessionId, text) => { notices.push({ sessionId, text }); }, changed: () => {},
-    interruptChat: (sessionId) => { interrupted.push(sessionId); }, stopChat: (sessionId) => { stopped.push(sessionId); },
+    interruptChat: (sessionId, by) => { interrupted.push(sessionId); stoppedBy.push(by ?? 'discord'); }, stopChat: (sessionId) => { stopped.push(sessionId); },
     knownProject: (directory) => projects.has(directory),
     tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, add: async () => { throw new HubError('TASKS', 'No board in this test.'); }, note: () => {}, open: async () => {}, changed: () => {} },
   };
@@ -58,7 +58,7 @@ function setup(start = '2026-12-15T12:00:00Z') {
   };
   const view = (id: string) => service.data().bots.find((item) => item.id === id);
   const runs = (id: string) => service.store.runs(id);
-  return { service, host, clock, storage, app, academy, unknown, delivered, notices, notes, interrupted, stopped, alerts, fresh, runner, runnerOn: () => { useRunner = true; }, ask, bot, view, runs };
+  return { service, host, clock, storage, app, academy, unknown, delivered, notices, notes, interrupted, stoppedBy, stopped, alerts, fresh, runner, runnerOn: () => { useRunner = true; }, ask, bot, view, runs };
 }
 
 describe('adding a team', () => {
@@ -222,6 +222,16 @@ describe('pausing a bot', () => {
     service.chatEvent(ops.chatSessionId, 'done', true); await flush(); expect(runs(ops.id).at(-1)).toMatchObject({ note: 'Stopped: the bot was paused.' }); expect(notes).toEqual([]);
     // With no routine in it, the person's own turn is stopped all the same (the chat is interrupted whenever it is paused).
     await ask({ action: 'bot-pause', id: ops.id, paused: false }); await ask({ action: 'bot-pause', id: ops.id, paused: true }); expect(interrupted).toEqual([ops.chatSessionId, ops.chatSessionId]);
+  });
+  it('makes no run of a message that was on its way to the chat as the bot was paused, and leaves the rest of the queue alone', async () => {
+    const { ask, bot, service, host, runs, stoppedBy } = setup(); const ops = await bot(null, { name: 'Ops' }, {}); const other = await bot(null, { name: 'Other' }, {});
+    // Other's run waits (its chat is busy); then Ops is paused while the window is still taking its message.
+    host.deliver = async (request) => { if (request.botId === other.id) return 'held'; await ask({ action: 'bot-pause', id: ops.id, paused: true }); return 'sent'; };
+    await ask({ action: 'bot-run-now', botId: other.id, routineId: other.routines[0].id }); await ask({ action: 'bot-run-now', botId: ops.id, routineId: ops.routines[0].id });
+    expect(service.routineIn(ops.chatSessionId)).toBe(false); expect(service.view(service.store.bot(ops.id))).toMatchObject({ state: 'paused' }); expect(runs(ops.id).map((run) => [run.result, run.note])).toEqual([['skipped', 'Skipped: the bot was paused.']]);
+    expect(runs(other.id).map((run) => run.result)).toEqual(['queued']); expect(service.view(service.store.bot(other.id)).state).toBe('held');
+    // A pause stops the chat as Trace, not as Discord's stop does (the thread says who).
+    expect(stoppedBy).toEqual(['trace']); service.stopAll('Kim'); expect(stoppedBy.slice(1).every((by) => by === 'discord')).toBe(true); expect(stoppedBy.length).toBeGreaterThan(1);
   });
   it('refuses Run now, a routine’s time, an event, a hand-off, a Discord turn and a chat message, each with what to do', async () => {
     const { ask, bot, service, clock, delivered } = setup('2026-12-15T07:00:00Z');
