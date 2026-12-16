@@ -53,6 +53,13 @@ export type BotRoomRequest =
 export const roomHead = (runId: string) => `${ROOM_MARK} · request ${runId.replace(/-/g, '').slice(0, 8).toLowerCase()}]`;
 /** Whether a chat message is a Team room turn (its first line is a room head). */
 export const isRoomTurn = (text: string) => text.startsWith(`${ROOM_MARK} · request `);
+const ROOM_HEAD_LINE = /^\[Team room · request [0-9a-f]{8}\]$/m;
+/**
+ * A chat message's room head (a work message's `marker`), when the message is a Team room turn: its first line, or,
+ * for a custom agent, a line of its own under the preamble Trace writes above it ("Your instructions as …"). Null: not
+ * a room turn. The window shows such a turn collapsed in the bot's own chat, and mirrors it in the room.
+ */
+export const roomTurnHead = (text: string): string | null => isRoomTurn(text) || text.startsWith('Your instructions as ') ? ROOM_HEAD_LINE.exec(text)?.[0] ?? null : null;
 
 /**
  * The bots a room message names at its start ("@Vera @Tess check this", "@Code Reviewer, look"), as leadingMentions reads

@@ -98,6 +98,8 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   runnerProblem?: Record<string, string>;
   /** Which bots may hand it work and how it takes it (bots-extra.json; docs/bots.md, section 16), with the id its jobs' runs are recorded under. */
   handoff?: import('./bot-handoff').HandoffSettings & { routineId: string };
+  /** The id its Team room requests run under (a routine that is never saved: docs/bots.md, section 23), so a run of one is named as that, not as a deleted routine. */
+  roomRoutine?: string;
   /** The web address its routines' results also go to, and each routine's own (bots-extra.json; docs/bots.md, section 17); never a secret. */
   webhook?: import('./bot-webhook').WebhookView; webhooks?: Record<string, import('./bot-webhook').WebhookView>;
   /** Post to Discord (bots-extra.json; docs/bots.md, section 18): its choices and its channel once made; or, off, why Trace turned it off. */

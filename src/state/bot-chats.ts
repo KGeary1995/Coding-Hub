@@ -9,6 +9,8 @@ import { applyChatEvent, chatDrafts, chatEnded, chatStarted, keptChats, useChatS
 import { lookOf, useAgentStore } from './agent-store';
 import { createSession, useWorkspaceStore } from './workspace-store';
 import { workbench } from '../runtime/workbench';
+import { roomTurnHead } from '../../shared/bot-room';
+import { roomReplied } from './bot-rooms';
 import type { ChannelTranscript } from '../../shared/remote';
 
 /**
@@ -55,6 +57,9 @@ export function lookingAt(read: () => string | null) { looking = read; }
 /** A reply ended in a bot's chat: unread, unless the person is looking at that bot on the Bots page with Trace in front. */
 export function botChatReplied(sessionId: string) {
   const chat = botChatOf(sessionId); if (!chat) return;
+  // A Team room turn's reply is the room's, where its result shows (docs/bots.md, section 23): counted for the room, not as a reply in the bot's own chat, where that turn is folded away.
+  const asked = [...(useChatStore.getState().threads[sessionId]?.items ?? [])].reverse().find((item) => item.kind === 'user');
+  if (asked?.kind === 'user' && roomTurnHead(asked.text)) { roomReplied(chat.team); return; }
   if (typeof document !== 'undefined' && document.hasFocus() && looking() === chat.botId) return;
   useBotChats.setState((state) => ({ unread: { ...state.unread, [chat.botId]: (state.unread[chat.botId] ?? 0) + 1 } }));
 }

@@ -130,7 +130,7 @@ export interface TaskHost {
   changed(): void;
 }
 export const HOLD_LIMIT_MS = 30 * 60_000;
-/** How long a Stop waits for a room turn whose message has not reached its chat yet (the chat was starting: the window sends it when the agent is ready, within 2 minutes; a turn's cap waits 5). */
+/** How long a Stop waits for a room turn whose message has not reached its chat yet (a chat that is a channel in the workspace and was starting: the window sends it when the agent is ready, within 2 minutes; a turn's cap waits 5). A chat the host runs opens its turn as the message goes in (BotChats.deliver), so its Stop is never held. */
 export const STOP_HOLD_MS = 5 * 60_000;
 /** A room's work message that could not be written (its file in use just now) is mirrored again, this many times, this far apart. */
 export const ROOM_RETRIES = 3; export const ROOM_RETRY_MS = 250;
@@ -410,6 +410,8 @@ export class BotService {
       role: lead ? LEAD_ROLE : this.teams.role(bot.id, teams), ...(lead ? { lead: true as const } : {}), ...(this.teams.paused(bot, teams) ? { teamPaused: true as const } : {}),
       notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true, ...(bot.routines.some((routine) => this.runnerProblems.has(routine.id)) ? { runnerProblem: Object.fromEntries(bot.routines.filter((routine) => this.runnerProblems.has(routine.id)).map((routine) => [routine.id, this.runnerProblems.get(routine.id)!])) } : {}), ...(extra.bots[bot.id]?.profile ? { profile: extra.bots[bot.id]!.profile } : {}),
       ...(extra.bots[bot.id]?.handoff ? { handoff: { ...extra.bots[bot.id]!.handoff!, routineId: handoffRoutineId(bot.id) } } : {}),
+      // The id its Team room requests run under, so the window names those runs as what they are (section 23).
+      roomRoutine: roomRoutineId(bot.id),
       // Web addresses as the window sets them: never a secret, nor whether one is kept.
       ...(extra.webhooks.bots[bot.id] ? { webhook: shownHook(extra.webhooks.bots[bot.id]!) } : {}),
       // A webhook routine whose secret cannot be read here (its keychain is gone): its row says to make a new one.
@@ -1079,7 +1081,8 @@ export class BotService {
     try {
       const teamId = item.room?.teamId ?? (() => { try { return this.teams.recordOf(this.store.bot(item.botId))?.id; } catch { return undefined; } })(); if (!teamId) return;
       const state = roomState(run); const ended = state !== 'waiting' && state !== 'working';
-      const text = state === 'done' ? clip(replyBody(run.summary) || run.note) : ended ? clip(run.note) : undefined;
+      // While it waits for more than its turn (the person writes in its chat, or every bot chat is busy: section 22.2), its work message says which.
+      const text = state === 'done' ? clip(replyBody(run.summary) || run.note) : ended ? clip(run.note) : state === 'waiting' && run.note.startsWith('Waiting:') ? clip(run.note) : undefined;
       const edit = (message: RoomMessage): RoomMessage => { if (message.kind !== 'work') return message; const { text: _text, endedAt: _ended, ...rest } = message; return { ...rest, runId: run.id, marker: roomHead(run.id), state, ...(text ? { text } : {}), ...(ended ? { endedAt: run.endedAt ?? this.now().toISOString() } : {}) }; };
       // Changed where it is, or added when the room does not have it yet: decided from one read of the file (BotRooms.put), so
       // a read that fails never adds a second work message of the same id.
@@ -1167,9 +1170,11 @@ export class BotService {
   /** Room turns stopped before their message reached the chat, by the turn's marker: the chat, and when the Stop is given up. */
   private stops = new Map<string, { sessionId: string; until: number }>();
   /**
-   * Stops a room turn in the bot's chat. The window reports a message as sent to a chat it had to start first before the
+   * Stops a room turn in the bot's chat, as the person's Stop (the chat's thread says "Stopped by you."). For a chat that is
+   * still a channel in the workspace, the window reports a message as sent to a chat it had to start first before the
    * message is in (it goes when the agent is ready), so there may be no turn to stop yet; the Stop is then held until the
-   * chat says that message went in (`chatEvent` 'user', by the turn's marker) and the turn is stopped then. Never throws.
+   * chat says that message went in (`chatEvent` 'user', by the turn's marker) and the turn is stopped then. A chat the host
+   * runs itself (BotChats, section 22) opens its turn as the message is sent, so there the Stop takes at once. Never throws.
    */
   private stopRoomTurn(bot: Pick<Bot, 'chatSessionId'>, runId: string) {
     let stopped: boolean | void = undefined; try { stopped = this.host.interruptChat?.(bot.chatSessionId, 'you'); } catch { /* Not running. */ }

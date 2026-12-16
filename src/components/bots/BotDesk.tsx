@@ -31,6 +31,7 @@ export interface BotActions {
   addTeam(): void; addBot(team: BotTeam<BotView>): void; newBot(): void; pauseTeam(team: BotTeam<BotView>, paused: boolean): void; /** Asks first (a dialog that says how many bots go with it). */ removeTeam(team: BotTeam<BotView>): void;
   /** A bot leads its team, or no longer does; is removed (`next`: who leads the team after it, when it led); or, not in a project, is copied to a team. */
   setLead(bot: BotView, leads: boolean): void; removeBot(bot: BotView, next?: string | null): void; copyToTeam(bot: BotView): void;
+  /** The Team room's "Choose a team lead" (docs/bots.md, section 23): whether the bot leads now. */ makeLead(bot: BotView): Promise<boolean>;
 }
 /** A control that is busy stays focusable (a disabled one drops the keyboard's place): it says so, and the store ignores a second press. */
 export const whileBusy = (busy: boolean) => busy ? { 'aria-disabled': true as const } : {};

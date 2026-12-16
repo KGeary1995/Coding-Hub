@@ -4,6 +4,7 @@ import type { BotLearningRequest, BotLearningView } from '../../shared/bot-learn
 import { botTeams, teamKey, type BotTeam } from '../../shared/bot-teams';
 import { workbench, workbenchAsk } from '../runtime/workbench';
 import { botChatSeen, lookingAt, useBotChats } from './bot-chats';
+import { lookingAtRoom } from './bot-rooms';
 import { useWorkspaceStore } from './workspace-store';
 
 /**
@@ -114,6 +115,9 @@ export function openBotPage(botId: string) {
 }
 /** The bot the person is looking at, for its chat's unread replies: the one shown while the Bots page is. */
 lookingAt(() => { const member = useBotStore.getState().member; return useWorkspaceStore.getState().activeView === 'bots' && member !== TEAM_OVERVIEW ? member : null; });
+/** The team whose room the person is looking at, for its unread replies (docs/bots.md, section 23): the team shown while its first row is, on the Bots page. */
+export const roomShown = () => { const { member, team } = useBotStore.getState(); return useWorkspaceStore.getState().activeView === 'bots' && member === TEAM_OVERVIEW ? team : null; };
+lookingAtRoom(roomShown);
 
 /**
  * Reads what the page shows beyond the list: the chosen bot's lessons and runs; for a team's overview, the lessons of

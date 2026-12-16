@@ -102,3 +102,14 @@ describe('room messages', () => {
     expect(mateLine({ name: 'Tess', title: 'Release checks', role: 'tester', instructions: '' })).toBe('- Tess (Release checks): Runs the checks and tells you what failed and why.');
   });
 });
+
+describe('a room turn in a chat', () => {
+  it('is told by its head: the first line, or a line of its own under a custom agent’s preamble', async () => {
+    const { isRoomTurn, roomHead, roomTurnHead } = await import('./bot-room');
+    const head = roomHead('ABCDEF12-0000-4000-8000-000000000000'); expect(head).toBe('[Team room · request abcdef12]');
+    expect(isRoomTurn(`${head}\n\nThe person asks you`)).toBe(true); expect(roomTurnHead(`${head}\n\nThe person asks you`)).toBe(head);
+    expect(roomTurnHead(`Your instructions as Vera:\nReview.\n\n\n${head}\n\nThe person asks you`)).toBe(head);
+    // The person's own words about the room, or a line like a head inside their message, are theirs.
+    expect(roomTurnHead('what did the [Team room say?')).toBeNull(); expect(roomTurnHead(`see this:\n${head}`)).toBeNull(); expect(roomTurnHead('[Team room · request nothexxx]')).toBeNull();
+  });
+});
