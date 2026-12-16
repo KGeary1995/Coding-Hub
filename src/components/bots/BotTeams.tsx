@@ -1,10 +1,13 @@
 import { memo, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react';
-import { Bot as BotIcon, MessageSquare, Pause, Play } from 'lucide-react';
+import { Bot as BotIcon, Ellipsis, MessageSquare, Pause, Play, Plus } from 'lucide-react';
 import { botHasChat, type BotData, type BotEngine, type BotSaved, type BotSkill, type BotView, type Routine } from '../../../shared/bots';
 import { botDoing, botDoingKind, botTeams, botWaiting, countWords, DOING_WORD, memberLabel, OWN_TEAM, teamNeeds, teamWords, type BotTeam } from '../../../shared/bot-teams';
 import { localZone } from '../../../shared/cron';
-import { botAct, botLearn, botRunNow, loadShown, selectMember, selectTeam, shownBots, TEAM_OVERVIEW, useBotStore, type BotStore, type BotTab } from '../../state/bot-store';
-import { botForm, botSave, PAUSED_ALL_RUN, PAUSED_NOTE, RESULT, routineForm, routineSave, runName, triggerWords, when } from '../BotsPanel';
+import { botAct, botLearn, botRunNow, loadShown, selectBot, selectMember, selectTeam, shownBots, TEAM_OVERVIEW, useBotStore, type BotStore, type BotTab } from '../../state/bot-store';
+import { showNotice } from '../../state/page-notice';
+import { removeWithUndo } from '../../runtime/bot-remove';
+import { botForm, botSave, PAUSED_ALL_RUN, pausedNote, RESULT, routineForm, routineSave, runName, triggerWords, when } from '../BotsPanel';
+import { MenuButton } from '../shell/MenuButton';
 import { focusLost, focusSoon } from '../focus-return';
 import { BotDesk, BotFace, TeamDesk, TeamMark, TeamSections, whileBusy, type BotActions } from './BotDesk';
 
@@ -14,7 +17,7 @@ import { BotDesk, BotFace, TeamDesk, TeamMark, TeamSections, whileBusy, type Bot
  * widths are its own box's (container queries in styles/bots.css), since it stands inside Trace's top and status bars.
  */
 /** The sheets the page keeps from before (BotsPage.tsx): a bot's settings, a routine, its runs, a skill offered, and a webhook's secret shown once. */
-export interface BotSheets { settings(bot: BotView): void; editRoutine(bot: BotView, routine: Routine): void; newRoutine(bot: BotView): void; history(bot: BotView): void; openChat(bot: BotView): void;
+export interface BotSheets { /** The dialogs of section 21 (Remove this team asks first, saying how many bots go), and the wizard of ready-made routines. */ addTeam(): void; addBot(team: BotTeam<BotView>): void; copyToTeam(bot: BotView): void; removeTeam(team: BotTeam<BotView>): void; newBot(): void; settings(bot: BotView): void; editRoutine(bot: BotView, routine: Routine): void; newRoutine(bot: BotView): void; history(bot: BotView): void; openChat(bot: BotView): void;
   review(bot: Pick<BotView, 'id' | 'name'>, routineId: string, routine: string, skill: BotSkill): void; setSecret(secret: NonNullable<BotSaved['secret']>): void }
 
 /** While a bot's details lie over the page, what is under them is out of reach of Tab, the pointer and a screen reader (React 18 passes `inert` through as written). */
@@ -45,6 +48,7 @@ function TeamRail({ teams, team, actions, covered }: Pick<BotTeamsViewProps, 'te
     {teams.map((item) => { const label = `${item.name}, ${teamWords(item)}`; return <button key={item.key} type="button" className="bot-rail-team" data-team={item.key} aria-current={item.key === team.key ? 'true' : undefined} aria-label={label} title={item.directory !== null ? `${label}. ${item.directory}` : label} onClick={() => actions.pickTeam(item.key)}>
       <span className="bot-rail-mark" aria-hidden="true">{item.key === OWN_TEAM ? <BotIcon size={16} /> : item.name.trim().charAt(0).toUpperCase() || '?'}</span><span className="bot-rail-name">{item.name}</span>
       {teamNeeds(item) > 0 && <span className="bot-rail-count" aria-hidden="true"><span className="ui-count waiting">{teamNeeds(item)}</span></span>}</button>; })}
+    <button type="button" className="bot-rail-team add" data-team-add aria-label="Add a team" title="Add a team, for a project that has none" onClick={actions.addTeam}><span className="bot-rail-mark" aria-hidden="true"><Plus size={16} /></span><span className="bot-rail-name">Add a team</span></button>
   </nav>;
 }
 /**
@@ -52,37 +56,44 @@ function TeamRail({ teams, team, actions, covered }: Pick<BotTeamsViewProps, 'te
  * page the pictures, short names and one word of what each is doing show (never the dot's colour alone); each button keeps its whole name.
  */
 function TeamRoster({ team, bot, data, actions, covered }: Pick<BotTeamsViewProps, 'team' | 'bot' | 'data' | 'actions'> & { covered: boolean }) {
-  const words = teamWords(team);
+  const words = teamWords(team); const project = team.key !== OWN_TEAM; const count = team.bots.length;
   return <nav className="bot-roster" aria-label={`The ${team.name} team`} {...under(covered)}>
-    <div className="bot-team-head"><h2 title={team.directory ?? team.name}>{team.name}</h2><p>{data.pausedAll ? 'Every bot is paused' : words}</p></div>
+    <div className="bot-team-head"><div className="bot-team-title"><h2 title={team.directory ?? team.name}>{team.name}</h2><p>{data.pausedAll ? 'Every bot is paused' : team.paused ? `The team is paused, ${countWords(count, 'bot')}` : words}</p></div>
+      {project && <MenuButton className="bot-team-menu" buttonClassName="icon-button" ariaLabel="Team actions" title="Team actions" label={<Ellipsis aria-hidden="true" />} items={[
+        { label: team.paused ? 'Resume the team' : 'Pause the team', onSelect: () => actions.pauseTeam(team, !team.paused) }, { label: 'Remove this team', onSelect: () => actions.removeTeam(team) }]} />}</div>
     <div className="bot-roster-list">
       <button type="button" className="bot-member" data-member={TEAM_OVERVIEW} aria-current={bot ? undefined : 'true'} aria-label={`Team overview, ${words}`} title={`Team overview, ${words}`} onClick={() => actions.go(TEAM_OVERVIEW)}>
         <TeamMark size="large" /><span className="bot-member-who"><b>Team overview</b><span className="bot-member-doing">Everyone, at a glance</span></span><span className="bot-member-short">Team</span>
         {teamNeeds(team) > 0 && <span className="ui-count waiting" aria-hidden="true">{teamNeeds(team)}</span>}</button>
-      <h3>Bots</h3>
+      {count > 0 && <h3>Bots</h3>}
       {team.bots.map((item) => { const doing = botDoing(item, data.pausedAll); const kind = botDoingKind(item); const label = memberLabel(item, doing); return <button key={item.id} type="button" className="bot-member" data-member={item.id} aria-current={item.id === bot?.id ? 'true' : undefined} aria-label={label} title={label} onClick={() => actions.go(item.id)}>
         <BotFace bot={item} doing={kind} /><span className="bot-member-who"><span className="bot-member-name"><b>{item.name}</b>{item.title.trim() && <span>{item.title}</span>}</span><span className={`bot-member-doing ${kind}`}>{doing}</span></span><span className="bot-member-short">{item.name}</span><span className={`bot-member-state ${kind}`}>{DOING_WORD[kind]}</span></button>; })}
     </div>
+    {/* Add a bot joins this project's team (a role, or a copy); bots not in a project are made by the wizard, which chooses their folder. */}
+    <div className="bot-roster-foot">{project ? <button type="button" className="button secondary" data-bot-add aria-keyshortcuts="N" aria-label="Add a bot" title="Add a bot to this team (N)" onClick={() => actions.addBot(team)}><Plus aria-hidden="true" /><span>Add a bot</span></button>
+      : <button type="button" className="button secondary" data-bot-add aria-keyshortcuts="N" aria-label="New bot" title="New bot, from a ready-made routine (N)" onClick={actions.newBot}><Plus aria-hidden="true" /><span>New bot</span></button>}</div>
   </nav>;
 }
 /** A bot in the page's middle: who it is and what it does, its three facts, Open chat (its chat is a channel) and Run now for each routine. No message box: the chat is not on this page. */
-function BotMain({ bot, data, learned, panelOpen, busy, started, local, actions }: BotTeamsViewProps & { bot: BotView }) {
-  const doing = botDoing(bot, data.pausedAll); const kind = botDoingKind(bot);
+function BotMain({ bot, team, data, learned, panelOpen, busy, started, local, actions }: BotTeamsViewProps & { bot: BotView }) {
+  const doing = botDoing(bot, data.pausedAll); const kind = botDoingKind(bot); const paused = pausedNote(bot, data.pausedAll); const held = data.pausedAll || bot.state === 'paused';
   return <section className="bot-main" aria-label={bot.name} {...under(panelOpen)}>
     <header className="bot-main-head"><BotFace bot={bot} doing={kind} /><div className="bot-main-title"><h2 tabIndex={-1} data-bot-fallback>{bot.name}</h2><p>{[bot.title.trim(), doing].filter(Boolean).join('. ')}</p></div>
-      <button type="button" className="button secondary" title={bot.paused ? 'Let its routines run on their own again' : 'Its routines do not run on their own until you resume it'} {...whileBusy(busy)} onClick={() => actions.pause(bot)}>{bot.paused ? <><Play aria-hidden="true" />Resume</> : <><Pause aria-hidden="true" />Pause</>}</button>
+      {/* A team that is paused is resumed as a whole here; else the bot's own switch. Pause stops what it is doing and holds everything, its chat too. */}
+      {team.paused ? <button type="button" className="button secondary" title="Let the whole team work again" {...whileBusy(busy)} onClick={() => actions.pauseTeam(team, false)}><Play aria-hidden="true" />Resume the team</button>
+        : <button type="button" className="button secondary" title={bot.paused ? 'Let it work again' : 'Stops what it is doing. It does nothing until you resume it'} {...whileBusy(busy)} onClick={() => actions.pause(bot)}>{bot.paused ? <><Play aria-hidden="true" />Resume</> : <><Pause aria-hidden="true" />Pause</>}</button>}
       <button type="button" className="quiet-button bot-narrow" data-bot-details aria-expanded={panelOpen} onClick={actions.togglePanel}>Details</button></header>
     <div className="bot-main-scroll"><div className="bot-col">
       <div className="bot-intro-top"><BotFace bot={bot} size={48} doing={kind} /><div><h3>{[bot.name, bot.title.trim()].filter(Boolean).join(', ')}</h3>
         {/* Its instructions are its job, read under About: a line of them here read as a description of the bot. Only a bot with none says so, with the way to write them. */}
         {!bot.instructions.trim() && <p>No job written yet. <button type="button" className="quiet-button small" onClick={() => actions.openTab('about')}>Write its job under About</button></p>}</div></div>
       <div className="bot-facts">{botFacts(bot, learned[bot.id], local).map((fact) => <button key={fact.tab} type="button" className="bot-fact" onClick={() => actions.openTab(fact.tab)}><span className="bot-fact-label">{fact.label}</span><span className="bot-fact-value">{fact.value}</span><span className="bot-fact-detail">{fact.detail}</span></button>)}</div>
-      {bot.paused && !data.pausedAll && <p className="ui-hint">{PAUSED_NOTE}</p>}
+      {paused && <p className="ui-hint">{paused}</p>}
       <div className="bot-asks">{botHasChat(bot.engine.engine) ? <button type="button" className="button primary" onClick={() => actions.openChat(bot)}><MessageSquare aria-hidden="true" />Open chat</button>
         : <p className="bot-none">{bot.name} has no chat: Gemini CLI has no chat channel in Trace. It works through its routines, each as a task in a new channel.</p>}
         {botHasChat(bot.engine.engine) && <span className="ui-hint">Its chat opens as a channel in the workspace.</span>}</div>
       {bot.routines.length > 0 && <div className="bot-asks"><span className="bot-asks-lead">Run now</span>
-        {bot.routines.map((item) => <button key={item.id} type="button" className="button secondary small" aria-label={`Run now, ${item.name}`} disabled={data.pausedAll} title={data.pausedAll ? 'Every bot is paused: resume them to run' : undefined} {...whileBusy(busy)} onClick={() => actions.runNow(bot, item)}><Play aria-hidden="true" />{item.name}</button>)}</div>}
+        {bot.routines.map((item) => <button key={item.id} type="button" className="button secondary small" aria-label={`Run now, ${item.name}`} disabled={held} title={data.pausedAll ? 'Every bot is paused: resume them to run' : held ? 'It is paused: resume it to run' : undefined} {...whileBusy(busy)} onClick={() => actions.runNow(bot, item)}><Play aria-hidden="true" />{item.name}</button>)}</div>}
       {data.pausedAll && bot.routines.length > 0 && <p className="ui-hint" role="status">{PAUSED_ALL_RUN}</p>}
       {started && bot.routines.some((item) => item.id === started.routineId) && <p className="ui-hint" role="status">{started.text}</p>}
     </div></div>
@@ -92,10 +103,14 @@ function BotMain({ bot, data, learned, panelOpen, busy, started, local, actions 
 function TeamMain({ team, data, learned, busy, local, actions, how }: BotTeamsViewProps) {
   const count = team.bots.length; const needs = teamNeeds(team); const routines = team.bots.reduce((sum, bot) => sum + bot.routines.filter((routine) => !routine.paused).length, 0);
   return <section className="bot-main" aria-label="Team overview">
-    <header className="bot-main-head"><TeamMark size="large" /><div className="bot-main-title"><h2 tabIndex={-1} data-bot-fallback>Team overview</h2><p>{data.pausedAll ? 'Every bot is paused' : teamWords(team)}</p></div></header>
+    <header className="bot-main-head"><TeamMark size="large" /><div className="bot-main-title"><h2 tabIndex={-1} data-bot-fallback>Team overview</h2><p>{data.pausedAll ? 'Every bot is paused' : team.paused ? 'The team is paused' : teamWords(team)}</p></div>
+      {team.paused && <button type="button" className="button secondary" title="Let the whole team work again" {...whileBusy(busy)} onClick={() => actions.pauseTeam(team, false)}><Play aria-hidden="true" />Resume the team</button>}</header>
     <div className="bot-main-scroll"><div className="bot-col">
-      <div className="bot-intro-top"><TeamMark size="large" /><div><h3>{team.name}</h3>
-        <p>{team.directory !== null ? `${count === 1 ? 'This bot works' : `These ${count} bots work`} in ${team.directory}.` : `${count === 1 ? 'This bot works in a folder of its own, with its own memory' : 'These bots each work in a folder of their own, with their own memory'}.`} Choose a bot to see its job, routines, memory and work.</p></div></div>
+      {team.paused && !data.pausedAll && <p className="ui-banner warning" role="status">The {team.name} team is paused. What its bots were doing was stopped, and they do nothing, their chats included, until you resume the team.</p>}
+      <div className="bot-intro-top"><TeamMark size="large" /><div><h3>{count ? team.name : `No bots in ${team.name} yet`}</h3>
+        {/* A team with no bots yet (Add a team, Nobody yet): what to do first. The lead is a name only for now, so the words promise nothing of it. */}
+        {!count ? <><p>Its bots will work in {team.directory}. Start with the bot whose job you need first, or with a team lead.</p><p><button type="button" className="button primary" onClick={() => actions.addBot(team)}><Plus aria-hidden="true" />Add a bot</button></p></>
+          : <p>{team.directory !== null ? `${count === 1 ? 'This bot works' : `These ${count} bots work`} in ${team.directory}.` : `${count === 1 ? 'This bot works in a folder of its own, with its own memory' : 'These bots each work in a folder of their own, with their own memory'}.`} Choose a bot to see its job, routines, memory and work.</p>}</div></div>
       <dl className="bot-facts">
         <div className="bot-fact"><dt className="bot-fact-label">Bots</dt><dd className="bot-fact-value">{countWords(count, 'bot')}</dd><dd className="bot-fact-detail">{team.working ? `${team.working} working now.` : 'None is working now.'}</dd></div>
         <div className="bot-fact"><dt className="bot-fact-label">Routines</dt><dd className="bot-fact-value">{routines ? countWords(routines, 'routine') : 'None yet'}</dd><dd className="bot-fact-detail">Jobs the bots do without being asked.</dd></div>
@@ -116,7 +131,7 @@ export function BotTeamsView(props: BotTeamsViewProps) {
     <TeamRoster team={team} bot={bot} data={data} actions={actions} covered={panelOpen && Boolean(bot)} />
     {bot ? <BotMain {...props} bot={bot} /> : <TeamMain {...props} />}
     <button type="button" className="bot-scrim" aria-label="Close details" tabIndex={-1} onClick={actions.closePanel} />
-    {bot ? <BotDesk bot={bot} data={data} learned={learned[bot.id]} runs={runs[bot.id]} tab={tab} busy={busy} started={started} local={local} jobDraft={jobDraft} agentName={agentName} actions={actions} />
+    {bot ? <BotDesk bot={bot} team={team} data={data} learned={learned[bot.id]} runs={runs[bot.id]} tab={tab} busy={busy} started={started} local={local} jobDraft={jobDraft} agentName={agentName} actions={actions} />
       : <TeamDesk team={team} pausedAll={data.pausedAll} learned={learned} busy={busy} local={local} actions={actions} />}
   </div>;
 }
@@ -133,7 +148,7 @@ export function memberAfter(order: readonly string[], current: string, key: stri
  * is never left on the page's body; the details opened over a narrow page take focus, and give it back to Details.
  */
 export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { sheets: BotSheets; agentName: (engine: BotEngine) => string; how?: ReactNode }) {
-  const state = useBotStore(); const teams = useMemo(() => botTeams(state.data.bots), [state.data.bots]); const { team, bot } = shownBots(teams, state);
+  const state = useBotStore(); const teams = useMemo(() => botTeams(state.data.bots, state.data.teams), [state.data.bots, state.data.teams]); const { team, bot } = shownBots(teams, state);
   const root = useRef<HTMLDivElement>(null); const local = useMemo(() => localZone(), []);
   const shown = (selector: string) => [...(root.current?.querySelectorAll<HTMLElement>(selector) ?? [])].find((node) => node.offsetParent !== null) ?? null;
   /** Whether the page is too narrow for the details beside it, as its stylesheet decides (`--bot-desk`, set by the container query that hides them). */
@@ -169,7 +184,8 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
     runNow: (view, routine) => void botRunNow(view.id, routine.id),
     // The routine's own Paused, saved as its editor saves it: nothing else of the routine changes.
     toggleRoutine: (view, routine) => void botAct(routineSave(view.id, { ...routineForm(routine, view.notify?.[routine.id], view.webhooks?.[routine.id]), paused: !routine.paused }, view.engine.engine)).then(said),
-    deleteRoutine: (view, routine) => void botAct({ action: 'bot-routine-delete', botId: view.id, routineId: routine.id }).then(settle),
+    // At once, with Undo for a few seconds (the host holds it meanwhile, so it cannot fire).
+    deleteRoutine: (view, routine) => void removeWithUndo({ action: 'bot-routine-remove', botId: view.id, routineId: routine.id }, `“${routine.name}” was deleted.`).then(settle),
     newSecret: (view, routine) => void botAct({ action: 'bot-routine-secret', botId: view.id, routineId: routine.id }).then((value) => { if (value?.secret) sheets.setSecret(value.secret); }),
     editJob: (view) => { draft(view.id, view.instructions); focusSoon(() => document.getElementById('bot-job')); },
     draftJob: (view, text) => draft(view.id, text),
@@ -178,10 +194,18 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
     saveJob: (view) => { const text = useBotStore.getState().jobDrafts[view.id]; if (text === undefined) return; const done = () => { draft(view.id); focusSoon(() => document.getElementById('bot-job-edit')); };
       if (text === view.instructions) done(); else void botAct(botSave({ ...botForm(view), instructions: text })).then((value) => { if (said(value)) done(); }); },
     approve: (view, item) => void botLearn({ action: 'bot-learning-approve', botId: view.id, id: item.id }).then(settle),
-    dismiss: (view, item) => void botLearn(item.status === 'offered' ? { action: 'bot-skill-dismiss', botId: view.id, routineId: item.routineId } : { action: 'bot-learning-dismiss', botId: view.id, id: item.id }).then(settle),
+    // A waiting lesson dismissed can be brought back for a few seconds (bot-learning-undismiss); a skill offer set aside has no Undo.
+    dismiss: (view, item) => void botLearn(item.status === 'offered' ? { action: 'bot-skill-dismiss', botId: view.id, routineId: item.routineId } : { action: 'bot-learning-dismiss', botId: view.id, id: item.id }).then((value) => {
+      if (value && item.status === 'pending') showNotice(`${view.name} will not keep that lesson.`, { undo: () => botLearn({ action: 'bot-learning-undismiss', botId: view.id, id: item.id }, true) }); settle(); }),
     undo: (view, item) => void botLearn({ action: 'bot-learning-undo', botId: view.id, id: item.id }).then(settle),
     review: (view, offer) => { if (offer.skill) sheets.review(view, offer.routineId, offer.routine, offer.skill); },
     pickTeam: (key) => { if (key !== team.key) selectTeam(key); },
+    addTeam: sheets.addTeam, addBot: sheets.addBot, newBot: sheets.newBot, copyToTeam: sheets.copyToTeam,
+    pauseTeam: (item, paused) => { if (item.directory === null) return; void botAct({ action: 'bot-team-pause', directory: item.directory, paused }).then((value) => { if (value) showNotice(paused ? `The ${item.name} team is paused. Nothing runs until you resume it.` : `The ${item.name} team is back at work.`); settle(); }); },
+    removeTeam: sheets.removeTeam,
+    setLead: (view, leads) => { if (view.folder.kind === 'project') void botAct({ action: 'bot-team-lead', directory: view.folder.directory, botId: leads ? view.id : null }).then(said); },
+    // The page goes to the team's overview as the bot leaves, and back to the bot when it is undone.
+    removeBot: (view, next) => void removeWithUndo({ action: 'bot-remove', id: view.id, ...(next !== undefined ? { lead: next } : {}) }, `${view.name} was removed.`, [view.chatSessionId], () => selectBot(view)).then((value) => { if (value) closePanel(false); settle(); }),
     go: (member, tab) => {
       selectMember(member, tab);
       // From a team's list to a bot's part: its details open (over the page where they are not beside it) and take focus.

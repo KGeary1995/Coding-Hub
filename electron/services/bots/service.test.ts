@@ -62,13 +62,11 @@ describe('BotService', () => {
     expect(service.data().bots[0].doing).toBeUndefined(); expect('doing' in service.data().bots[0]).toBe(false);
     clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
     expect(service.data().bots[0]).toMatchObject({ state: 'running', doing: { routineId: routine.id, routine: 'Morning check' } });
-    // A paused bot whose run is still going says what it is finishing; the phone's list is built from named fields, so it carries none of this.
-    await service.execute({ action: 'bot-pause', id: bot.id, paused: true });
-    expect(service.data().bots[0]).toMatchObject({ state: 'paused', doing: { routine: 'Morning check' } });
+    // The phone's list is built from named fields, so it carries none of this.
     expect(JSON.stringify(remoteBots(service.data(), () => 'Agent'))).not.toContain('doing');
     // Its routine deleted while it runs: there is no name to show.
     await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id });
-    expect(service.data().bots[0].doing).toBeUndefined();
+    expect(service.data().bots[0]).toMatchObject({ state: 'running' }); expect(service.data().bots[0].doing).toBeUndefined();
     service.chatEvent(bot.chatSessionId, 'done', false); await flush();
     expect(service.data().bots[0].doing).toBeUndefined();
   });

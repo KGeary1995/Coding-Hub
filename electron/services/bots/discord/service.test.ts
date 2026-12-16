@@ -143,6 +143,11 @@ describe('Discord: channels and posting', () => {
     const category = fake.channels.find((channel) => channel.type === 4)!; fake.channels.push({ id: snowflake(), name: 'reviewer', type: 0, parent_id: category.id, guild_id: GUILD });
     bots = bots.map((bot) => bot.id === REVIEWER ? { ...bot, discord: { full: true } } : bot); service.botsChanged(); await service.settled();
     expect(fake.channels.filter((channel) => channel.name === 'reviewer')).toHaveLength(1); expect(service.channelOf(REVIEWER).channel).toBe('reviewer');
+    // Another bot takes the same name in another team (names are a team's own): each channel is named after its bot and its team, so they are told apart.
+    bots = bots.map((bot) => bot.id === OPS ? { ...bot, channel: 'Release Ops Coding-Hub' } : bot.id === REVIEWER ? { ...bot, name: 'Release Ops', channel: 'Release Ops Academy' } : bot); service.botsChanged(); await service.settled();
+    expect(fake.channels.filter((channel) => channel.type === 0).map((channel) => channel.name).sort()).toEqual(['release-ops-academy', 'release-ops-coding-hub']); expect(service.channelOf(OPS).channel).toBe('release-ops-coding-hub');
+    bots = bots.map((bot) => bot.id === OPS ? { ...bot, channel: undefined } : bot.id === REVIEWER ? { ...bot, name: 'Reviewer', channel: undefined } : bot); service.botsChanged(); await service.settled();
+    expect(fake.channels.filter((channel) => channel.type === 0).map((channel) => channel.name).sort()).toEqual(['release-ops', 'reviewer']);
     const ops = fake.channels.find((channel) => channel.name === 'release-ops')!; fake.channels = fake.channels.filter((channel) => channel.id !== ops.id); fake.dispatch('CHANNEL_DELETE', { id: ops.id, guild_id: GUILD, type: 0 });
     await until(() => switchedOff.includes(OPS)); expect(service.channelOf(OPS).note).toMatch(/was deleted in Discord/); expect(notes.some((note) => /Ops stopped posting/.test(note.title))).toBe(true);
   });

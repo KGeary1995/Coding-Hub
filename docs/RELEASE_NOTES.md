@@ -1,5 +1,16 @@
 ## What's new
 
+1.77.0 lets you build a team of bots, and makes Pause really stop a bot.
+
+- **Add a team.** On the Bots page, **Add a team** starts a team for any project Trace knows: with a team lead, with nobody, or with the same roles as another team.
+- **Add a bot by role.** **Add a bot** offers Team lead, Reviewer, Tester, Writer, Researcher, Builder or a blank Teammate, each with a ready-made job you can change. Or start from a copy of a bot in another team: the copy brings its job, skills, permissions and the lessons you kept, not its routines or chat. A bot's name must be unique within its team. The ready-made routines are still one click away.
+- **Team lead.** Each team can have one lead, chosen under a bot's About. For now it is a label; the lead starts handing work to teammates when the Team room arrives.
+- **Pause really stops a bot.** Pausing a bot now stops what it is doing and holds everything until you resume: routines, Run now, jobs from other bots, Discord messages and messages in its chat. **Pause the team**, under Team actions, does the same for every bot in a team. Pause all works as before.
+- **Undo.** Removing a bot, a team or a routine, or dismissing a lesson, shows a notice with **Undo** for a few seconds (Ctrl+Z works too). A removed bot's lessons are retired, not used again.
+- **Up to 50 bots** (it was 20). A Trace older than this version cannot read a bots file with more than 20 bots, so update your other computers before going past 20.
+- **Bots with the same name** in different teams are told apart by their team on the phone and in Discord.
+- **Tools after an update (Windows).** A channel that started in the seconds while an update was installing could come back without its Trace tools (shared memory and the channel tools) for its whole session. Channels now start those tools from Trace's own storage folder, which an update does not touch. If a channel is missing its tools after updating to this version, stop it and start it again once.
+
 1.76.0 turns the Bots page into teams: a team of bots for each project.
 
 - **A team for each project.** The Bots page now lists your projects down the left, each with its own team of bots and a count of what needs you. A bot joins the team of the project folder it works in; bots with a folder of their own are under **Not in a project**. Your bots, routines and settings are unchanged.

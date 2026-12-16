@@ -28,7 +28,7 @@ describe('a team for each project folder', () => {
   });
   it('puts every bot with a folder of its own in one group, named Not in a project', () => {
     const teams = botTeams([bot('a', { kind: 'own' }), bot('b', { kind: 'own' })]);
-    expect(teams).toEqual([{ key: OWN_TEAM, name: OWN_TEAM_NAME, directory: null, bots: [bot('a', { kind: 'own' }), bot('b', { kind: 'own' })], pending: 0, offers: 0, problems: 0, working: 0 }]);
+    expect(teams).toEqual([{ key: OWN_TEAM, name: OWN_TEAM_NAME, directory: null, bots: [bot('a', { kind: 'own' }), bot('b', { kind: 'own' })], paused: false, lead: null, pending: 0, offers: 0, problems: 0, working: 0 }]);
     expect(OWN_TEAM_NAME).toBe('Not in a project');
   });
   it('orders teams by name, whatever their case, with the own-folder group last, and keeps each team’s bots in their saved order', () => {

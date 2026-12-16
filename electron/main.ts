@@ -75,7 +75,7 @@ import { saveResume, takeResume } from './services/storage/resume-list';
 import { BackgroundRunner } from './services/runner/background';
 import { HerdrTerminals } from './services/runner/herdr';
 import { Jobs } from './services/runner/jobs';
-import { readPorts, runnerOutlivesUpdate, runnerPlace, writePorts } from './services/runner/kit';
+import { readPorts, runnerOutlivesUpdate, runnerPlace, SERVER_SCRIPTS, writePorts } from './services/runner/kit';
 import { ChannelTools } from './services/cli/channel-tools';
 import { Drafts, type MessageDelivery } from './services/cli/drafts';
 import { EventHooks } from './services/workbench/event-hooks';
@@ -420,6 +420,11 @@ function engineUse() { return preference((saved) => enginesInUse(saved), ALL_ENG
 function runnerOn() { if (process.env.CODING_HUB_NO_RUNNER) return false; return Boolean(herdrCore()) || process.env.CODING_HUB_RUNNER === '1' || (app.isPackaged && preference((saved) => saved.backgroundRunner !== false, true)); }
 /** What Trace's MCP servers run with: on Windows the background runner's kit, which an update does not stop (background.ts). */
 function serverProgram() { const held = runner(); return (held instanceof BackgroundRunner ? held.serverProgram() : null) ?? process.execPath; }
+/**
+ * The script of one of Trace's MCP servers as a launch names it: on Windows this Trace's copy in that kit, since the
+ * installer removes the install folder and writes it again while it updates (kit.ts ensureServers); else its own.
+ */
+function serverScript(name: keyof typeof SERVER_SCRIPTS) { const held = runner(); return (held instanceof BackgroundRunner ? held.serverScripts()?.[name] : null) ?? path.join(__dirname, 'services', 'hub', SERVER_SCRIPTS[name]); }
 function runner() { if (!runnerOn()) return null; if (!background) { const hc = herdrCore(); background = hc ? new HerdrTerminals(hc) : new BackgroundRunner(storageRoot, app.getAppPath(), process.execPath); background.meta = (meta) => ({ attention: attention.token(meta.session.runId), tools: channelTools.token(meta.session.runId) }); background.onProblem = (message) => reportStorageError(message); } return background; }
 /**
  * Windows job objects for the channels Trace runs itself (chats, and terminals with the runner off), through the same
@@ -542,6 +547,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // A bot chat's Claude account, whatever the window sent, and how it was set up (docs/bots.md, section 15.5).
   refuseStart: (engine) => agentUpdates?.refuse(engine),
   launchConfig: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchConfig(bot, config) : config; },
+  // A paused bot's chat takes no message, nor one just removed (docs/bots.md, section 21); approvals and Stop still reach it.
+  refuseSend: (sessionId) => { let why: string | null = null; try { why = bots?.chatRefusal(sessionId) ?? null; } catch { /* Unreadable bots: sent as to any chat. */ } if (why) throw new HubError('BOT_PAUSED', why); },
   launchStamp: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchStamp(bot) : undefined; },
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
   launchRules.check(run);
@@ -609,7 +616,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // codex-cli 0.171.0); sending a message still asks, which a chat shows as a card (an MCP elicitation, codex-stream.ts). The task tools ride the same
   // server when their own setting is on (either one adds it); list_tasks only looks, adding or updating a task asks.
   if (toolsUrl) {
-    const server = { command: serverProgram(), args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };
+    const server = { command: serverProgram(), args: [serverScript('channels')], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } };
     if (config.engine === 'claude' && info.supportsMcpConfig) {
       try {
         const folder = path.join(storageRoot, 'channel-tools'); fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -723,7 +730,7 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
         const file = path.join(folder, `${run.runId}.address`); fs.writeFileSync(file, toolsUrl, { mode: 0o600 }); channelToolFiles.set(run.runId, file);
         toolsEnv = { CODING_HUB_CHANNEL_TOOLS_FILE: file };
       } catch { channelTools.unregister(run.runId); toolsEnv = null; }
-      if (toolsEnv) servers['trace-channels'] = { command: serverProgram(), args: [path.join(__dirname, 'services', 'hub', 'channel-server.js')], env: { ELECTRON_RUN_AS_NODE: '1', ...toolsEnv } };
+      if (toolsEnv) servers['trace-channels'] = { command: serverProgram(), args: [serverScript('channels')], env: { ELECTRON_RUN_AS_NODE: '1', ...toolsEnv } };
     }
     const common = { file: executable.file, name: definition.name, status: definition.status };
     // A chat (phase 2): the program as an ACP server; its level is Trace's to keep (modes and answers), so the channel's own.
@@ -1542,7 +1549,7 @@ else app.whenReady().then(() => {
       // Runs that kept going in the runner while Trace was closed keep their memory config files (auto-memory.ts).
       kept: () => runner()?.keptRuns?.() ?? Promise.resolve([]),
       server: path.join(__dirname, 'services', 'hub', 'memory-server.js'),
-      executable: process.execPath, program: serverProgram,
+      executable: process.execPath, program: serverProgram, script: () => serverScript('memory'),
       scratch: path.join(storageRoot, 'auto-memory'),
       onWrite: (key) => memoryHub.trackProject(key),
       refresh: (key) => memoryHub.trackProject(key),
@@ -1607,7 +1614,8 @@ else app.whenReady().then(() => {
    * window; its state changes tell the window as the bots' do.
    */
   discord = new DiscordService(storageRoot, { version: app.getVersion(), cipher: systemCipher, ...(testDiscord() ?? {}),
-    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } return saved.map((bot) => ({ id: bot.id, name: bot.name, discord: bots!.extra.discord(bot.id), engine: bot.engine.engine, permissions: bot.permissions, chatSessionId: bot.chatSessionId, routines: bot.routines.map((routine) => routine.name), minutesPerRun: bot.budgets.minutesPerRun })); },
+    // Two bots of one name (names are a team's own) get channels named after their team too: `channel`.
+    bots: () => { if (!bots) return []; let saved: ReturnType<BotService['store']['bots']>; try { saved = bots.store.bots(); } catch { return []; } const labels = bots.labels(); return saved.map((bot) => ({ id: bot.id, name: bot.name, ...(labels.get(bot.id) ? { channel: `${bot.name} ${labels.get(bot.id)}` } : {}), discord: bots!.extra.discord(bot.id), engine: bot.engine.engine, permissions: bot.permissions, chatSessionId: bot.chatSessionId, routines: bot.routines.map((routine) => routine.name), minutesPerRun: bot.budgets.minutesPerRun })); },
     // Owners talk to bots from Discord (docs/bots.md, section 19): their messages are capped turns in the bot's chat, a few
     // words are commands, and approvals are answered here as from a phone (chatRemote), never raising a chat's level.
     talk: {
@@ -1649,7 +1657,11 @@ else app.whenReady().then(() => {
     tailnet: async () => { if (tailnetRead && Date.now() - tailnetRead.at < 60_000) return tailnetRead.addresses; const addresses = await tailnetAddresses(tailscaleRunner()).catch(() => null); tailnetRead = { at: Date.now(), addresses }; return addresses; },
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
     memoryServer: (bot, key, folder, ownOnly) => autoMemory?.botServer(path.join(storageRoot, 'bots', bot.id, 'memory.mcp.json'), key ?? projectMemoryKey(folder), folder, ownOnly) ?? null,
-    interruptChat: (sessionId) => { manager.interruptTurn(sessionId); },
+    // Discord's stop says so in the chat ("Stopped from Discord."); a pause or a removal says "Stopped." (`by` 'trace').
+    // A paused or removed bot's chat that leads a Round Table: the table's turns stop too, so the bot does not work on through it.
+    interruptChat: (sessionId, by) => { if (by === 'trace') manager.stopTableOf(sessionId); manager.interruptTurn(sessionId, by ?? 'discord'); },
+    // A team is added only for a folder on the host's own list of projects (docs/bots.md, section 21).
+    knownProject: (directory) => knownProject(directory),
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
     prepare: async (bot, args, stdin) => {

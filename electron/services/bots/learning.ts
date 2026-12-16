@@ -144,7 +144,56 @@ export class BotLearning {
   dismiss(bot: Bot, id: string) {
     const data = this.read(bot.id); const proposal = data.proposals.find((item) => item.id === id);
     if (!proposal) throw new HubError('LEARNING_MISSING', 'This lesson is no longer waiting. Refresh the list.');
-    this.write(bot.id, { ...data, proposals: data.proposals.filter((item) => item.id !== id), dismissed: [...data.dismissed, proposal.hash], entries: [...data.entries, this.entry({ id: proposal.routineId, name: proposal.routine }, { kind: 'lesson', action: 'dismissed', run: proposal.run, before: { lessons: proposal.lessons }, after: null })] });
+    // The ledger's line takes the lesson's own id, so a Dismiss can be taken back by it (undismiss).
+    this.write(bot.id, { ...data, proposals: data.proposals.filter((item) => item.id !== id), dismissed: [...data.dismissed, proposal.hash], entries: [...data.entries, { ...this.entry({ id: proposal.routineId, name: proposal.routine }, { kind: 'lesson', action: 'dismissed', run: proposal.run, before: { lessons: proposal.lessons }, after: null }), id: proposal.id }] });
+  }
+  /**
+   * Takes back a Dismiss (the page's Undo): the lesson waits for the person again, as it was, and its hash is no longer
+   * kept, so the same lessons may be offered again. Found by the ledger's line of that Dismiss, which goes with it.
+   */
+  undismiss(bot: Bot, id: string) {
+    const data = this.read(bot.id); if (data.proposals.some((item) => item.id === id)) return;
+    const entry = data.entries.find((item) => item.id === id && item.kind === 'lesson' && item.action === 'dismissed');
+    const lessons = (entry?.before as LessonState | null | undefined)?.lessons ?? [];
+    if (!entry || !entry.run || !lessons.length) throw new HubError('LEARNING_MISSING', 'This lesson can no longer be brought back. Refresh the list.');
+    if (data.proposals.length >= MAX_PENDING) throw new HubError('LEARNING_FULL', `${MAX_PENDING} lessons already wait for you, so this one cannot be brought back. Approve or dismiss one first.`);
+    const hash = hashOf(lessons.join('\n')); const at = data.dismissed.lastIndexOf(hash);
+    this.write(bot.id, { ...data, dismissed: data.dismissed.filter((_item, index) => index !== at), entries: data.entries.filter((item) => item !== entry),
+      proposals: [...data.proposals, { id, at: entry.run.at, routineId: entry.routineId, routine: entry.routine, run: entry.run, lessons, hash }] });
+  }
+  /** A bot's lessons in effect: saved by a run or approved, and not undone since. */
+  private live(data: LearningFile): (Entry & { after: LessonState })[] {
+    const undone = new Set(data.entries.flatMap((item) => item.action === 'undone' && item.undoes ? [item.undoes] : []));
+    return data.entries.filter((item): item is Entry & { after: LessonState } => item.kind === 'lesson' && item.action === 'saved' && !undone.has(item.id) && Boolean((item.after as LessonState | null)?.lessons?.length));
+  }
+  /**
+   * A copy of a bot takes its lessons in effect (docs/bots.md, section 21): each is written as a NEW memory note under the
+   * copy's own key (notes are immutable and belong to one bot), and listed in the copy's ledger as saved. Lessons that
+   * wait for the person, were dismissed or were undone stay behind, and so does whether the source learns. How many came.
+   */
+  copyTo(source: Bot, target: Bot): number {
+    let from: LearningFile; try { from = this.read(source.id); } catch { return 0; }
+    const entries: Entry[] = [];
+    for (const item of this.live(from)) {
+      const routine = { id: item.routineId, name: item.routine }; const run = item.run ?? { id: item.id, at: item.at }; const lessons = item.after.lessons!;
+      const noteId = this.saveNote(target, routine, run, lessons); if (noteId) entries.push(this.entry(routine, { kind: 'lesson', action: 'saved', run, approved: true, before: null, after: { noteId, lessons } }));
+    }
+    if (entries.length) { const data = this.read(target.id); this.write(target.id, { ...data, entries: [...data.entries, ...entries] }); }
+    return entries.length;
+  }
+  /**
+   * A bot removed for good (docs/bots.md, section 21): each lesson in effect is retired with a new note that supersedes it
+   * (memory notes are immutable: nothing is deleted), then its list goes. Never throws: a note that cannot be written is
+   * left, and the bot still goes. How many were retired.
+   */
+  retire(bot: Pick<Bot, 'id' | 'name'>): number {
+    let data: LearningFile; try { data = this.read(bot.id); } catch { this.remove(bot.id); return 0; }
+    let retired = 0;
+    for (const item of this.live(data)) {
+      if (!item.after.noteId) continue;
+      try { if (this.memory.write(botMemoryKey(bot.id), retiredLessonTitle(lessonTitle(item.routine, item.run?.at ?? item.at)), `Retired on ${localDay(this.now())}: ${bot.name} was removed. The lesson it replaces no longer counts.`, item.after.noteId)) retired += 1; } catch { /* Left in memory: its bot is gone, so no prompt reads it. */ }
+    }
+    this.remove(bot.id); return retired;
   }
   /**
    * Takes back a saved lesson or skill. A lesson's note is immutable, so a "Retired lesson" note supersedes it (it no

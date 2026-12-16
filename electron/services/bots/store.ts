@@ -75,7 +75,18 @@ export function avatarImage(value: string): boolean {
 export class BotStore {
   constructor(private root: string, private now = () => new Date(), private cipher?: SecretCipher) {}
   data(): BotData { return load(this.root, FILE, dataSchema, { pausedAll: false, bots: [] }) as BotData; }
-  private write(data: BotData) { save(this.root, FILE, data); }
+  /**
+   * bots.json is one file of at most 4 MB (local-store.ts). Past it, the save is refused with what to do: with many bots
+   * it is their pictures (up to 96 KB each) and long skills that fill it.
+   */
+  private write(data: BotData) {
+    try { save(this.root, FILE, data); }
+    catch (error) { throw error instanceof HubError && error.code === 'LOCAL_LIMIT' ? new HubError('BOTS_TOO_LARGE', 'Your bots take more room than Trace can save (4 MB in all). It is usually their pictures: use a smaller picture or an initial for some bots, or shorten long skills. Nothing was changed.') : error; }
+    finally { this.chats = null; }
+  }
+  /** The bots' chat session ids, kept in memory between saves, so asking whether a chat is a bot's reads no file (every message sent in any chat asks). */
+  private chats: Set<string> | null = null;
+  hasChat(sessionId: string): boolean { if (!this.chats) { try { this.chats = new Set(this.bots().map((item) => item.chatSessionId)); } catch { return false; } } return this.chats.has(sessionId); }
   bots(): Bot[] { return this.data().bots as Bot[]; }
   bot(id: string): Bot { const found = this.bots().find((item) => item.id === id); if (!found) throw new HubError('BOT_MISSING', 'This bot is no longer here.'); return found; }
   /** Changes one bot as it is saved now; nothing when it was deleted meanwhile. */
@@ -102,12 +113,30 @@ export class BotStore {
     const value: Bot = { ...(previous as Bot | undefined ?? { routines: [], paused: false, chatSessionId: randomUUID(), createdAt: this.now().toISOString() }), ...fields, folder: fields.folder.kind === 'project' ? { kind: 'project', directory: directory(fields.folder.directory) } : fields.folder, id: previous?.id ?? randomUUID() } as Bot;
     this.write({ ...data, bots: previous ? data.bots.map((item) => item.id === value.id ? value : item) : [...data.bots, value] }); return value;
   }
-  deleteBot(id: string) {
-    const data = this.data(); this.bot(id);
-    this.write({ ...data, bots: data.bots.filter((item) => item.id !== id) });
+  deleteBot(id: string) { this.bot(id); this.takeBots([id]); this.purgeBot(id); }
+  /**
+   * Takes bots out of bots.json and gives them back with their places, leaving what else is kept of them (their runs,
+   * their webhook secrets) as it is: a removal that can still be undone (docs/bots.md, section 21). Out of bots.json, a
+   * bot runs nothing and no reader finds it.
+   */
+  takeBots(ids: readonly string[]): { bot: Bot; index: number }[] {
+    const data = this.data(); const taken = (data.bots as Bot[]).flatMap((bot, index) => ids.includes(bot.id) ? [{ bot, index }] : []);
+    if (taken.length) this.write({ ...data, bots: data.bots.filter((item) => !ids.includes(item.id)) }); return taken;
+  }
+  /** Puts taken bots back where they were (one already back is left alone), within the limit. */
+  restoreBots(taken: readonly { bot: Bot; index: number }[]) {
+    const data = this.data(); const bots = [...data.bots as Bot[]];
+    for (const { bot, index } of [...taken].sort((a, b) => a.index - b.index)) if (!bots.some((item) => item.id === bot.id)) bots.splice(Math.min(index, bots.length), 0, bot);
+    if (bots.length > MAX_BOTS) throw new HubError('BOT_LIMIT', `Up to ${MAX_BOTS} bots are kept, so this cannot be brought back. Remove another bot first.`);
+    this.write(dataSchema.parse({ ...data, bots }) as BotData);
+  }
+  /** What is kept of a bot beside bots.json goes for good: its webhook secrets and its runs. */
+  purgeBot(id: string) {
     this.dropSecrets((entry) => entry.botId === id);
     try { fs.rmSync(path.join(this.root, 'bots', 'runs', `${id}.json`), { force: true }); } catch { /* Kept: a stray record file reads as nothing once its bot is gone. */ }
   }
+  /** The schedules of these bots continue from now (their team was resumed): what fell due meanwhile is not owed. A bot paused by its own switch is left, and resumed by it. */
+  resumeBots(ids: readonly string[]) { const data = this.data(); if (!ids.length) return; this.write({ ...data, bots: (data.bots as Bot[]).map((item) => ids.includes(item.id) && !item.paused ? { ...item, routines: this.resumed(item.routines) } : item) }); }
   /**
    * A bot's switch. Runs that fell due while it was paused are not owed when it is resumed (as a paused scheduled job's
    * were not): a missed run catches up however late (routine-clock.ts), and pausing is not missing.
@@ -133,7 +162,20 @@ export class BotStore {
     if (this.secrets().routines[value.id]) return { routine: value };
     return { routine: value, secret: this.newSecret(botId, value.id) };
   }
-  deleteRoutine(botId: string, routineId: string) { this.bot(botId); this.change(botId, (item) => ({ ...item, routines: item.routines.filter((entry) => entry.id !== routineId) })); this.dropSecrets((_entry, id) => id === routineId); }
+  deleteRoutine(botId: string, routineId: string) { this.takeRoutine(botId, routineId); this.purgeRoutine(routineId); }
+  /** Takes a routine out of its bot and gives it back with its place; its webhook secret stays until purgeRoutine (a removal that can still be undone). */
+  takeRoutine(botId: string, routineId: string): { routine: Routine; index: number } | null {
+    const owner = this.bot(botId); const index = owner.routines.findIndex((entry) => entry.id === routineId); if (index < 0) return null;
+    this.change(botId, (item) => ({ ...item, routines: item.routines.filter((entry) => entry.id !== routineId) })); return { routine: owner.routines[index], index };
+  }
+  /** Puts a taken routine back where it was, its schedule continuing from now (what fell due meanwhile is not owed). */
+  restoreRoutine(botId: string, taken: { routine: Routine; index: number }) {
+    const owner = this.bot(botId); if (owner.routines.some((entry) => entry.id === taken.routine.id)) return;
+    if (owner.routines.length >= MAX_ROUTINES) throw new HubError('ROUTINE_LIMIT', `Up to ${MAX_ROUTINES} routines are kept per bot, so this cannot be brought back.`);
+    const routine = { ...taken.routine, checkedAt: this.now().toISOString() };
+    this.change(botId, (item) => { const routines = [...item.routines]; routines.splice(Math.min(taken.index, routines.length), 0, routine); return { ...item, routines }; });
+  }
+  purgeRoutine(routineId: string) { this.dropSecrets((_entry, id) => id === routineId); }
   changeRoutine(botId: string, routineId: string, edit: (item: Routine) => Routine) { this.change(botId, (item) => ({ ...item, routines: item.routines.map((entry) => entry.id === routineId ? edit(entry) : entry) })); }
 
   /**

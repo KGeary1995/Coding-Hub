@@ -88,7 +88,7 @@ export function ProjectsPage({ cards, hidden = NONE, kind: firstKind = 'folder' 
 function CloneByName({ disabled, reason, clone }: { disabled: boolean; reason?: string; clone: (repository: string) => Promise<void> }) { const [repository, setRepository] = useState(''); return <form className="hub-toolbar" onSubmit={(e) => { e.preventDefault(); void clone(repository.trim()); }}><label className="ui-field">GitHub owner/repository<input aria-label="GitHub owner/repository" required value={repository} onChange={(e) => setRepository(e.target.value)} placeholder="owner/repository" /></label><button className="button secondary" disabled={disabled || !repository}>Clone by name</button>{reason && <small className="ui-hint">{reason}</small>}</form>; }
 
 /** The project list from the stores Trace already keeps (project-list.ts); tasks and worktrees are read again on opening. */
-function useProjectCards(): ProjectCard[] {
+export function useProjectCards(): ProjectCard[] {
   const { rootDirectory, sessions } = useWorkspaceStore(useShallow((state) => ({ rootDirectory: state.rootDirectory, sessions: state.sessions })));
   const { recent, openedAt, hidden, usage } = useHubStore(useShallow((state) => ({ recent: state.preferences.recentProjects, openedAt: state.preferences.projectOpenedAt, hidden: state.preferences.hiddenProjects, usage: state.usage })));
   const synced = useSyncedProjects((state) => state.list); const worktrees = useWorktrees((state) => state.list); const tasks = useTaskStore((state) => state.tasks);

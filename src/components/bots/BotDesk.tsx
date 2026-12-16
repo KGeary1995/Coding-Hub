@@ -1,11 +1,12 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Play, Plus, Settings2, Users, X } from 'lucide-react';
+import { Copy, Play, Plus, Settings2, Users, X } from 'lucide-react';
 import { routineTargets, type BotData, type BotEngine, type BotRun, type BotSkill, type BotView, type Routine } from '../../../shared/bots';
 import type { BotLearningView, LearnedItem } from '../../../shared/bot-learning';
-import { botDoing, botDoingKind, botProblem, botWaiting, countWords, type BotDoing, type BotTeam } from '../../../shared/bot-teams';
+import { botDoing, botDoingKind, botProblem, botWaiting, countWords, OWN_TEAM, type BotDoing, type BotTeam } from '../../../shared/bot-teams';
+import { botRole, roleWords } from '../../../shared/bot-roles';
 import { BOT_TABS, type BotStore, type BotTab } from '../../state/bot-store';
-import { BotAvatar, firedWords, LEVELS, PAUSED_ALL_RUN, PAUSED_NOTE, RESULT, RESULT_TONE, runName, triggerWords, WHERE_SHORT, when } from '../BotsPanel';
-import { ConfirmStep } from '../ConfirmStep';
+import { BotAvatar, firedWords, LEVELS, PAUSED_ALL_RUN, pausedNote, RESULT, RESULT_TONE, runName, triggerWords, WHERE_SHORT, when } from '../BotsPanel';
+import { focusSoon } from '../focus-return';
 import { Switch } from '../Switch';
 
 /**
@@ -24,6 +25,10 @@ export interface BotActions {
   pickTeam(key: string): void; /** A bot's id or TEAM_OVERVIEW; `tab`: with that tab of its details, opened. */ go(member: string, tab?: BotTab): void;
   /** A tab pressed, or reached with the arrow keys (`focus`). */ pickTab(tab: BotTab, focus?: boolean): void; /** A fact pressed: that part of the details, opened where they are not beside the page. */ openTab(tab: BotTab): void;
   togglePanel(): void; closePanel(): void;
+  /** Teams (docs/bots.md, section 21): Add a team and Add a bot open their dialogs; New bot is the wizard of ready-made routines; a team is paused or resumed, or removed with all its bots. */
+  addTeam(): void; addBot(team: BotTeam<BotView>): void; newBot(): void; pauseTeam(team: BotTeam<BotView>, paused: boolean): void; /** Asks first (a dialog that says how many bots go with it). */ removeTeam(team: BotTeam<BotView>): void;
+  /** A bot leads its team, or no longer does; is removed (`next`: who leads the team after it, when it led); or, not in a project, is copied to a team. */
+  setLead(bot: BotView, leads: boolean): void; removeBot(bot: BotView, next?: string | null): void; copyToTeam(bot: BotView): void;
 }
 /** A control that is busy stays focusable (a disabled one drops the keyboard's place): it says so, and the store ignores a second press. */
 export const whileBusy = (busy: boolean) => busy ? { 'aria-disabled': true as const } : {};
@@ -105,12 +110,26 @@ export function tabAfter(tab: BotTab, key: string): BotTab | null {
   const ids = BOT_TABS.map(([id]) => id); const at = ids.indexOf(tab);
   return key === 'Home' ? ids[0] : key === 'End' ? ids[ids.length - 1] : key === 'ArrowRight' ? ids[(at + 1) % ids.length] : key === 'ArrowLeft' ? ids[(at + ids.length - 1) % ids.length] : null;
 }
-export interface BotDeskProps { bot: BotView; data: Pick<BotData, 'bots' | 'pausedAll'>; learned?: BotLearningView; runs?: BotRun[]; tab: BotTab; busy: boolean; started: BotStore['started']; local: string;
+export interface BotDeskProps { bot: BotView; /** The team it is in. */ team: BotTeam<BotView>; data: Pick<BotData, 'bots' | 'pausedAll'>; learned?: BotLearningView; runs?: BotRun[]; tab: BotTab; busy: boolean; started: BotStore['started']; local: string;
   /** The bot's job as it is being rewritten; none while it is only shown. */ jobDraft?: string; agentName: (engine: BotEngine) => string; actions: BotActions }
 
+/**
+ * Remove asks first, in place of its button (the approved mock-up's confirm): what goes with the bot, who leads the team
+ * next when it led it and others are left, Remove and Keep. Keep has the focus as it opens; Escape keeps.
+ */
+export function RemoveBotQuestion({ bot, others, next, busy, onNext, onRemove, onKeep }: { bot: BotView; others: readonly BotView[]; next: string; busy: boolean; onNext(id: string): void; onRemove(): void; onKeep(): void }) {
+  return <div className="bot-confirm" role="group" aria-label={`Remove ${bot.name}?`} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onKeep(); } }}>
+    <p>Remove {bot.name}? Its chat and its routines go with it, and what it learned is retired. You can undo this for a few seconds.</p>
+    {bot.lead && others.length > 0 && <label className="ui-field">Who leads the team next?<select aria-label="Who leads the team next?" value={next} onChange={(event) => onNext(event.target.value)}><option value="">Nobody for now</option>{others.map((item) => <option key={item.id} value={item.id}>{item.name}, {roleWords(item.role)}</option>)}</select></label>}
+    <div className="bot-form-end start"><button type="button" className="button danger small" {...whileBusy(busy)} onClick={onRemove}>Remove {bot.name}</button><button type="button" className="button secondary small" autoFocus onClick={onKeep}>Keep</button></div></div>;
+}
 /** About: its job (instructions, edited here), how it runs (read here; All settings opens the bot's whole settings) and its skills. */
-function AboutPanel({ bot, data, busy, jobDraft, agentName, actions }: BotDeskProps) {
+function AboutPanel({ bot, team, data, busy, jobDraft, agentName, actions }: BotDeskProps) {
   const givers = bot.handoff?.acceptsFrom.map((id) => data.bots.find((item) => item.id === id)?.name).filter(Boolean) ?? [];
+  // Remove asks first, in place; the question is this bot's own (another bot chosen meanwhile shows none).
+  const [asking, setAsking] = useState<string | null>(null); const [next, setNext] = useState(''); const removing = asking === bot.id;
+  const own = team.key === OWN_TEAM; const others = team.bots.filter((item) => item.id !== bot.id); const lead = team.bots.find((item) => item.id === team.lead) ?? null;
+  const keep = () => { setAsking(null); focusSoon(() => document.getElementById('bot-remove')); };
   return <>
     <Sec title="Its job" action={jobDraft === undefined && <button type="button" id="bot-job-edit" className="button secondary small" aria-label="Edit its job" onClick={() => actions.editJob(bot)}>Edit</button>}>
       {jobDraft === undefined ? (bot.instructions.trim() ? <div className="bot-brief">{bot.instructions}</div> : <p className="bot-none">No job written yet. Edit says what {bot.name} should do.</p>)
@@ -133,13 +152,21 @@ function AboutPanel({ bot, data, busy, jobDraft, agentName, actions }: BotDeskPr
     </Sec>
     <Sec title="Skills">{!bot.skills.length ? <p className="bot-none">No skills yet. A skill is a how-to the bot follows every time. Add one in All settings.</p>
       : <ul className="bot-list">{bot.skills.map((skill, index) => <li key={`${index}-${skill.name}`} className="bot-item"><span className="bot-item-head"><strong>{skill.name}</strong></span>{skill.description && <span className="bot-item-sub">{skill.description}</span>}</li>)}</ul>}</Sec>
+    {/* Its place in its team: its role, and who leads. The lead is a name only for now (the team's own conversation is a later stage), and the words say so. */}
+    {own ? <Sec title="Not in a project"><p className="bot-none">{bot.name} works in a folder of its own, so it is in no team. A copy of it can join a project’s team; {bot.name} itself stays here.</p>
+        <div className="bot-item-acts"><button type="button" className="button secondary small" onClick={() => actions.copyToTeam(bot)}><Copy aria-hidden="true" />Copy to a team</button></div></Sec>
+      : <Sec title="In the team"><dl className="bot-kv"><dt>Role</dt><dd>{botRole(bot.lead ? 'lead' : bot.role).name}<small>{bot.lead ? `${bot.name} leads the ${team.name} team.` : lead ? `${lead.name} leads the ${team.name} team.` : `The ${team.name} team has no lead yet.`} For now a lead is shown by name only.</small></dd></dl>
+        <div className="bot-item-acts">{bot.lead ? <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => actions.setLead(bot, false)}>Stop leading the team</button>
+          : <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => actions.setLead(bot, true)}>{lead ? `Lead the team instead of ${lead.name}` : 'Make it the team lead'}</button>}</div></Sec>}
+    {removing ? <RemoveBotQuestion bot={bot} others={others} next={next} busy={busy} onNext={setNext} onKeep={keep} onRemove={() => { setAsking(null); actions.removeBot(bot, bot.lead ? next || null : undefined); }} />
+      : <div><button type="button" id="bot-remove" className="quiet-button small" onClick={() => { setNext(''); setAsking(bot.id); }}>Remove {bot.name}{own ? '' : ' from the team'}</button></div>}
   </>;
 }
 /** Routines: each with its switch (the routine's own Paused), when it runs in words, its next time and last result, Run now, Edit and Delete, which asks first. */
 function RoutinesPanel({ bot, data, runs, busy, started, local, actions }: BotDeskProps) {
-  const [removing, setRemoving] = useState<string | null>(null); const targets = routineTargets(bot.engine.engine);
+  const targets = routineTargets(bot.engine.engine); const paused = pausedNote(bot, data.pausedAll); const held = data.pausedAll || bot.state === 'paused';
   return <Sec title="Jobs it does without being asked" action={<button type="button" className="button secondary small" onClick={() => actions.newRoutine(bot)}><Plus aria-hidden="true" />Add a routine</button>}>
-    {bot.paused && !data.pausedAll && <p className="ui-hint">{PAUSED_NOTE}</p>}
+    {paused && <p className="ui-hint">{paused}</p>}
     {data.pausedAll && bot.routines.length > 0 && <p className="ui-hint" role="status">{PAUSED_ALL_RUN}</p>}
     {!bot.routines.length ? <p className="bot-none">No routines yet. A routine runs it on a schedule or when something happens on GitHub.</p>
       : <ul className="bot-list">{bot.routines.map((item) => { const next = bot.routineNext[item.id]; const last = lastRunWords(runs, item.id); return <li key={item.id} className="bot-item">
@@ -149,13 +176,13 @@ function RoutinesPanel({ bot, data, runs, busy, started, local, actions }: BotDe
         {last && <span className="bot-item-sub">{last}</span>}
         {bot.runnerProblem?.[item.id] && <span className="bot-item-sub error-message">Won’t run while Trace is closed: {bot.runnerProblem[item.id]}</span>}
         {bot.secretLost?.includes(item.id) && <span className="bot-item-sub error-message" role="status">This web request’s secret can’t be read on this computer: make a new secret.</span>}
-        {removing === item.id ? <ConfirmStep question={`Delete routine ${item.name}? Its past runs stay under Work.`} action="Delete routine" busy={busy} onCancel={() => setRemoving(null)} onConfirm={() => { setRemoving(null); actions.deleteRoutine(bot, item); }} />
-          : <span className="bot-item-acts">
-            <button type="button" className="button secondary small" aria-label={`Run now, ${item.name}`} disabled={data.pausedAll} title={data.pausedAll ? 'Every bot is paused: resume them to run' : undefined} {...whileBusy(busy)} onClick={() => actions.runNow(bot, item)}><Play aria-hidden="true" />Run now</button>
+        {/* Delete acts at once, with Undo in a notice for a few seconds (the approved mock-up); its past runs stay under Work. */}
+        <span className="bot-item-acts">
+            <button type="button" className="button secondary small" aria-label={`Run now, ${item.name}`} disabled={held} title={data.pausedAll ? 'Every bot is paused: resume them to run' : held ? 'It is paused: resume it to run' : undefined} {...whileBusy(busy)} onClick={() => actions.runNow(bot, item)}><Play aria-hidden="true" />Run now</button>
             <button type="button" className="quiet-button small" aria-label={`Edit ${item.name}`} onClick={() => actions.editRoutine(bot, item)}>Edit</button>
             {item.trigger.kind === 'webhook' && <button type="button" className="quiet-button small" aria-label={`New secret for ${item.name}`} {...whileBusy(busy)} onClick={() => actions.newSecret(bot, item)}>New secret</button>}
-            <button type="button" className="quiet-button small" aria-label={`Delete routine ${item.name}`} onClick={() => setRemoving(item.id)}>Delete</button>
-          </span>}
+            <button type="button" className="quiet-button small" aria-label={`Delete routine ${item.name}`} {...whileBusy(busy)} onClick={() => actions.deleteRoutine(bot, item)}>Delete</button>
+          </span>
         {started?.routineId === item.id && <span className="bot-item-sub" role="status">{started.text}</span>}
       </li>; })}</ul>}
   </Sec>;

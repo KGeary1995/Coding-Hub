@@ -169,7 +169,7 @@ export function codexInstructions(cwd: string, context: string): string {
 }
 
 interface Tracked { engine: CLIEngine; cwd: string; key: string; model: string; startedAt: number; files: string[]; head: string | null; ready?: Promise<void>; /** A hidden Round Table seat: the leading channel's summary covers the table. */ seat?: boolean }
-export interface AutoMemoryOptions { memory: MemoryService; enabled: () => boolean; /** The runs the background runner kept going while Trace was closed: their config files stay. */ kept?: () => Promise<Iterable<string>>; server: string; executable: string; /** What a launch's memory server runs with, when not `executable` (the runner's kit on Windows, which updates do not stop). */ program?: () => string; scratch: string; onWrite?: (key: string) => void; refresh?: (key: string) => void; onNotice?: (message: string) => void;
+export interface AutoMemoryOptions { memory: MemoryService; enabled: () => boolean; /** The runs the background runner kept going while Trace was closed: their config files stay. */ kept?: () => Promise<Iterable<string>>; server: string; executable: string; /** What a launch's memory server runs with, when not `executable` (the runner's kit on Windows, which updates do not stop). */ program?: () => string; /** The script a launch's memory server runs, when not `server` (a copy in that kit, which an update does not replace). */ script?: () => string; scratch: string; onWrite?: (key: string) => void; refresh?: (key: string) => void; onNotice?: (message: string) => void;
   /** Brings a project's notes up to date from other computers (Drive) before a launch reads them; see ready(). */
   sync?: (key: string) => Promise<unknown>; syncMilliseconds?: number }
 /** How long a launch waits for other computers' notes (Drive offline or slow): it then starts with the local ones. */
@@ -179,7 +179,7 @@ const READY_FOR_MS = 30000;
 /** Memory MCP config files prepare() writes, one per run: `<runId>.mcp.json`. */
 const RUN_CONFIG = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.mcp\.json$/i;
 /** A memory server the project configured itself; `key` and `root` are null when the entry is not one Trace wrote. */
-export interface Configured { engine: ChatEngine; file: string; key: string | null; root: string | null; /** It runs this Trace's own program and memory server (after any repair), not just a file of that name. */ trace?: boolean; /** Its arguments, with this Trace's server first (after any repair). */ args?: string[] }
+export interface Configured { engine: ChatEngine; file: string; key: string | null; root: string | null; /** It runs this Trace's own program and memory server (after any repair), not just a file of that name. */ trace?: boolean; /** Its arguments for a launch, with the script a launch names first (AutoMemoryOptions `script`). */ args?: string[] }
 
 /** The folder whose `.mcp.json` and `.codex/config.toml` sessions there read: the repository's top folder, else the folder. */
 export function projectConfigRoot(directory: string) { return gitLocation(directory)?.root ?? path.resolve(directory); }
@@ -265,6 +265,8 @@ export class AutoMemory {
     } catch { /* prepare() reads the notes itself. */ }
   }
 
+  /** The memory server's script as a launch names it. */
+  private script() { return this.options.script?.() ?? this.options.server; }
   private notice(id: string, message: string) { if (this.noticed.has(id)) return; this.noticed.add(id); try { this.options.onNotice?.(message); } catch { /* Notices are best effort. */ } }
 
   /**
@@ -288,7 +290,7 @@ export class AutoMemory {
         this.notice(`repaired:${file}`, `Trace updated the memory server paths in ${file}, which pointed at a program that no longer exists. Restart CLIs started outside Trace to use it.`);
       } catch { this.notice(`repair-failed:${file}`, `The memory server in ${file} points at a program that no longer exists, and Trace could not update it. Fix or remove the coding-hub-memory entry.`); }
     }
-    return { engine, file, key: args[2], root: args[1], trace, args: [server, ...args.slice(1)] };
+    return { engine, file, key: args[2], root: args[1], trace, args: [this.script(), ...args.slice(1)] };
   }
 
   /**
@@ -331,7 +333,7 @@ export class AutoMemory {
       this.track(run, model, key); return;
     }
     const engine: ChatEngine = run.engine;
-    const server = { command: this.options.program?.() ?? this.options.executable, args: [this.options.server, this.options.memory.root, key, engine, run.cwd], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    const server = { command: this.options.program?.() ?? this.options.executable, args: [this.script(), this.options.memory.root, key, engine, run.cwd], env: { ELECTRON_RUN_AS_NODE: '1' } };
     const configured = this.configured(engine, run.cwd);
     // A project entry with another key would read and write a different set of notes than the context above.
     if (configured?.key && (configured.key !== key || configured.root !== this.options.memory.root)) {
@@ -377,7 +379,7 @@ export class AutoMemory {
   botServer(file: string, key: string, cwd: string, ownOnly: boolean): string | null {
     if (!this.options.enabled()) return null;
     const configured = this.configured('claude', cwd); if (configured && !ownOnly) return null;
-    const server = { command: this.options.program?.() ?? this.options.executable, args: configured?.trace && configured.args ? configured.args : [this.options.server, this.options.memory.root, key, 'claude', cwd], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    const server = { command: this.options.program?.() ?? this.options.executable, args: configured?.trace && configured.args ? configured.args : [this.script(), this.options.memory.root, key, 'claude', cwd], env: { ELECTRON_RUN_AS_NODE: '1' } };
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, JSON.stringify({ mcpServers: { [SERVER]: server } }), { mode: 0o600 }); return file;
   }
   /**
@@ -400,7 +402,7 @@ export class AutoMemory {
     if (!this.options.enabled()) return null;
     try {
       const key = projectMemoryKey(cwd);
-      return { context: this.launchContext(key, SERVER), server: { command: this.options.program?.() ?? this.options.executable, args: [this.options.server], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_MEMORY_ROOT: this.options.memory.root, CODING_HUB_MEMORY_KEY: key, CODING_HUB_MEMORY_DIR: cwd } } };
+      return { context: this.launchContext(key, SERVER), server: { command: this.options.program?.() ?? this.options.executable, args: [this.script()], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_MEMORY_ROOT: this.options.memory.root, CODING_HUB_MEMORY_KEY: key, CODING_HUB_MEMORY_DIR: cwd } } };
     } catch { return null; }
   }
   /** A run that gets memory: what Git shows at its start, for the summary when it ends. */

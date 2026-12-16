@@ -33,7 +33,7 @@ import { legacySeats, ReviewChains } from '../chat/review-chain';
 import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
 import { suggest, suggestionPrompt, type SuggestEngine, type SuggestionUsage } from '../chat/suggest';
 import type { Executable } from './discovery';
-import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState } from '../../../shared/chat';
+import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type StopBy } from '../../../shared/chat';
 import { HERMES_ID } from '../../../shared/hermes';
 import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
@@ -316,6 +316,8 @@ export class PtyManager {
        * stopped and started again rather than taken up.
        */
       launchConfig?: (sessionId: string, config: ChannelConfig) => ChannelConfig;
+      /** Throws (a HubError the person can act on) when a message may not be sent to this chat now: a paused bot's (docs/bots.md, section 21). Approvals and Stop are not asked. */
+      refuseSend?: (sessionId: string) => void;
       launchStamp?: (sessionId: string, config: ChannelConfig) => string | undefined;
       /** Runs just seated at a Round Table without a tile of their own (partner, reviewer, planner). */
       onSeated?: (runIds: string[]) => void; /** The person declined an approval in a chat (a bot routine's run is then not clean: docs/bots.md, section 12). */ onDenied?: (sessionId: string) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
@@ -986,7 +988,16 @@ export class PtyManager {
   /** Whether the chat on that session leads or sits at a Round Table: a turn from Discord is not sent to a table. */
   seatedAtTable(sessionId: string): boolean { const run = this.runs.get(sessionId); return Boolean(run && this.leadsTableOrSeat(run.session.runId)); }
   /** Stops the reply under way in a chat, as its Stop does, when one is (Discord's stop, docs/bots.md section 19): whether there was one. */
-  interruptTurn(sessionId: string): boolean { const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.turnOpen) return false; run.stopped = true; run.chat.interrupt('discord'); return true; }
+  interruptTurn(sessionId: string, by: StopBy = 'discord'): boolean { const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.turnOpen) return false; run.stopped = true; run.chat.interrupt(by); return true; }
+  /**
+   * Stops the Round Table a chat leads, of either kind, as its Stop does (every seat's turn; the table stays open): a
+   * paused bot does not go on working through the table its chat leads (docs/bots.md, section 21). Whether it led one.
+   */
+  stopTableOf(sessionId: string): boolean {
+    const run = this.runs.get(sessionId); if (!run || run.finished) return false; const runId = run.session.runId;
+    try { if (this.chains.has(runId)) { this.chains.stop(runId); return true; } if (this.tables.leads(runId)) { this.tables.stop(runId); return true; } } catch { this.dependencies.onEventError?.(); }
+    return false;
+  }
   /** Whether a run leads an open Round Table of either kind, so a message to it goes to the table (`table-send`). */
   leadsTable(runId: string) { return this.tables.leads(runId) || this.chains.has(runId); }
   chatRemote(payload: unknown) {
@@ -1030,6 +1041,8 @@ export class PtyManager {
     if (!run.chat || run.finished) throw new HubError('NOT_CHAT', 'This channel is not a running chat.');
     if (run.stopping) throw new HubError('SESSION_STOPPING', 'This channel is stopping.');
     const request = parsed.data;
+    // Whatever would make this chat work: a message, a compact, and at a Round Table it leads a message to the table, an approved plan, a next step, another review, or a waiting message sent on.
+    if (request.action === 'send' || request.action === 'table-send' || request.action === 'compact' || request.action === 'table-continue' || request.action === 'table-review-again' || request.action === 'table-plan' && request.approve || request.action === 'table-waiting' && request.send) this.dependencies.refuseSend?.(request.sessionId);
     if (request.action === 'send') {
       if (!request.text.trim() && !request.images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
       this.clearRefused(run.session.engine, request.text, false);

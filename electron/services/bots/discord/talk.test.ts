@@ -21,7 +21,7 @@ const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 
 
 let root = ''; let fake: FakeDiscord; let api = ''; let service: DiscordService; let now = new Date('2026-12-09T10:00:00');
 let bots: TalkBot[]; let turns: { botId: string; text: string; images: ChatImage[]; level: DiscordLevel; marker: string }[]; let answer: 'sent' | 'held' | 'busy';
-let answers: { requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string> }[]; let did: string[]; let notes: { title: string; body: string }[]; let routineIn: boolean; let downloads: string[]; let pausedState: 'bot' | 'all' | null; let hold: Promise<void> | null;
+let answers: { requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string> }[]; let did: string[]; let notes: { title: string; body: string }[]; let routineIn: boolean; let downloads: string[]; let pausedState: 'bot' | 'team' | 'all' | null; let hold: Promise<void> | null;
 /** What the chat says while a message is being sent to it (a running chat takes it before the send is answered). */
 let during: ((text: string) => void) | null;
 /** How long an approval waits before it counts as No. Long, so a busy computer never expires one mid-test (150 ms did: the press came after it); the test about waiting too long sets its own. */
@@ -151,8 +151,12 @@ describe('Discord: commands', () => {
     await paired(); const ops = channelOf('ops');
     fake.say(PERSON, 'help', ops, GUILD); await until(() => /Commands:/.test(last(ops)?.content ?? '')); expect(last(ops)!.content).toMatch(/Routines: Morning check, Broken, Leaky/); expect(last(ops)!.content).toMatch(/Ask: it asks before editing files or running commands \(read-only commands run without asking, as in Claude’s default mode\)/); expect(last(ops)!.content).toMatch(/safe commands \(npm test, build and the like\) are not allowed unasked/);
     fake.say(PERSON, 'Status', ops, GUILD); await until(() => /is idle/.test(last(ops)?.content ?? '')); expect(last(ops)!.content).toMatch(/Messages from Discord today: 0 of 60/);
-    fake.say(PERSON, '/pause', ops, GUILD); await until(() => did.includes(`pause ${OPS}`));
-    fake.say(PERSON, 'resume', ops, GUILD); await until(() => did.includes(`resume ${OPS}`));
+    // Pause says what it does now (docs/bots.md, section 21): its work is stopped and it takes nothing until resume.
+    fake.say(PERSON, '/pause', ops, GUILD); await until(() => did.includes(`pause ${OPS}`)); await until(() => last(ops)?.content === 'Ops is paused: what it was doing was stopped, and it runs nothing and takes no messages until you send resume.');
+    fake.say(PERSON, 'resume', ops, GUILD); await until(() => did.includes(`resume ${OPS}`)); await until(() => last(ops)?.content === 'Ops is on again.');
+    // Its team paused: a message is not sent to it, with where to resume the team; its own resume says the team still holds it.
+    pausedState = 'team'; fake.say(PERSON, 'are you there?', ops, GUILD); await until(() => last(ops)?.content === 'Ops’s team is paused, so this was not sent to it. Resume the team on the Bots page in Trace.');
+    fake.say(PERSON, 'resume', ops, GUILD); await until(() => last(ops)?.content === 'Ops is resumed, but its team is still paused. Resume the team on the Bots page in Trace.'); pausedState = null;
     fake.say(PERSON, 'run morning check', ops, GUILD); await until(() => did.includes('run Morning check')); await until(() => /Running Morning check now/.test(last(ops)?.content ?? ''));
     fake.say(PERSON, 'run Broken', ops, GUILD); await until(() => /Not done: This routine’s last run is still going/.test(last(ops)?.content ?? ''));
     fake.say(PERSON, 'run Leaky', ops, GUILD); await until(() => /Not done: something went wrong in Trace\./.test(last(ops)?.content ?? '')); expect(posts(ops).some((message) => message.content.includes('secret.txt'))).toBe(false);

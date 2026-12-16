@@ -1,13 +1,21 @@
 /** Bots (docs/bots.md): the shapes the host, the window and the phone share. The host's zod schemas are in electron/services/bots/store.ts. */
 /** A bot's levels: Ask, Allow edits, Full access (Claude's auto mode is not offered for unattended runs). */
 export type BotLevel = 'ask' | 'edits' | 'full';
-export const MAX_BOTS = 20; export const MAX_ROUTINES = 20; export const MAX_RUNS = 200; export const MAX_RUN_EXTRA = 500;
+/** Bots kept in all: 50 (20 until bot teams, stage 2; a Trace from before then refuses a bots.json that holds more than 20). */
+export const MAX_BOTS = 50; export const MAX_ROUTINES = 20; export const MAX_RUNS = 200; export const MAX_RUN_EXTRA = 500;
 /**
  * The port webhooks listen on at 127.0.0.1 (electron/services/bots/local-hook.ts). Fixed, so a local program's address
  * stays; beside Trace's others: the phone server 47821 (REMOTE_PORT), the screen service 47822, the old input relay 47823,
  * the smoke tests' 47831 to 47836; hooks, channel tools and the plugin API take free ports.
  */
 export const BOT_HOOK_PORT = 47824;
+/** How long a removed bot, team or routine can be brought back (docs/bots.md, section 21): the host removes it for good then; the page's notice offers Undo a second less. */
+export const REMOVE_UNDO_MS = 8000;
+/**
+ * A team's record (bot-teams.json; docs/bots.md, section 21): what the bots' folders cannot say. Who is in a team is
+ * still each bot's `folder`; the record adds a team with no bots yet, the team's pause and its lead.
+ */
+export interface BotTeamRecord { id: string; directory: string; paused: boolean; /** The bot that leads it, or none. */ lead: string | null; createdAt: string }
 export type BotAvatar = { kind: 'initial'; color: string } | { kind: 'image'; data: string };
 /**
  * The colours a bot's initial can take, as saved (`avatar.color`). They are identifiers: each is drawn by its token,
@@ -73,6 +81,8 @@ export interface BotRun {
 export interface BotView extends Bot { memoryKey: string; /** The folder its chat and runs work in. */ directory: string; nextAt: string | null; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; lastRun: BotRun | null; routineNext: Record<string, string | null>;
   /** The routine it is running now, for the Bots page's roster ("Working on Morning check"); none while it runs nothing, or a routine since deleted. */
   doing?: { routineId: string; routine: string };
+  /** Its role in its team (shared/bot-roles.ts; Teammate when it was given none), whether it leads the team, and whether its team is paused (its `state` is then paused too). */
+  role?: import('./bot-roles').BotRoleId; lead?: true; teamPaused?: true;
   /** Whether it learns from its runs, lessons waiting for the person, and skills offered (docs/bots.md, section 12). */
   learning?: import('./bot-learning').BotLearningSummary;
   /** Each routine's "Tell me" choice, from bots-extra.json (docs/bots.md, section 14). */
@@ -93,6 +103,10 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   /** Webhook routines whose secret is kept but cannot be read on this computer (its keychain is gone): make a new secret. */
   secretLost?: string[] }
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
+  /** The teams' records (docs/bots.md, section 21); a team with none is still worked out from its bots' folder. `teamsUnread`: bot-teams.json cannot be read, so teams show without their pauses, leads and roles. */
+  teams?: BotTeamRecord[]; teamsUnread?: true;
+  /** bot-removed.json cannot be read: nothing can be removed with Undo until it is started again (`bot-records-reset`). */
+  removedUnread?: true;
   /** Quiet hours for bots' alerts (Settings → Alerts and budget), or none. */
   quiet?: import('./bot-notify').QuietHours | null;
   /** Where webhooks are taken on this computer (`url`, while some routine has one), or why not. */
@@ -105,7 +119,9 @@ export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: 
 export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string };
   /** Saved, but something beside it was not (a routine's Tell me choice): said to the person. */ warning?: string;
   /** A web address's new signing secret, shown once (docs/bots.md, section 17); and how a test request to it went. */
-  sendSecret?: { secret: string; url: string }; test?: { ok: boolean; text: string } }
+  sendSecret?: { secret: string; url: string }; test?: { ok: boolean; text: string };
+  /** A bot, a team or a routine was removed: `bot-undo` with this id brings it back until `until` (REMOVE_UNDO_MS); `bots`: how many bots went. */
+  removal?: { id: string; until: string; bots: number } }
 
 export type BotRequest =
   | { action: 'bot-list' }
@@ -125,6 +141,19 @@ export type BotRequest =
   | { action: 'bot-routine-secret'; botId: string; routineId: string }
   | { action: 'bot-run-now'; botId: string; routineId: string; /** A line after the instruction, for this run only (at most MAX_RUN_EXTRA characters; the wizard's first run). */ extra?: string }
   | { action: 'bot-runs'; botId: string }
+  // Teams (docs/bots.md, section 21). `directory` names a team by its project folder; only `bot-team-add` takes a folder that has no team yet, and the host checks it is a project Trace knows.
+  | { action: 'bot-team-add'; directory: string; /** The bots it begins with: a team lead, nobody, or the same roles as another team (its folder). */ start: 'lead' | 'empty' | { like: string } }
+  | { action: 'bot-team-pause'; directory: string; paused: boolean }
+  | { action: 'bot-team-lead'; directory: string; /** The bot that leads it, null for none. */ botId: string | null }
+  | { action: 'bot-team-remove'; directory: string }
+  /** A new bot in a team: of a role, or (`copyOf`) a copy of another bot, which brings its job, skills, levels, agent, model and approved lessons. `engine`: its agent; a copy keeps its source's when absent. */
+  | { action: 'bot-add'; directory: string; name: string; role?: import('./bot-roles').BotRoleId; engine?: import('./bot-roles').RoleEngine; copyOf?: string }
+  /** Removes a bot, with Undo for a few seconds (`removal` in the answer). `lead`: who leads its team next, when it led it. */
+  | { action: 'bot-remove'; id: string; lead?: string | null }
+  | { action: 'bot-routine-remove'; botId: string; routineId: string }
+  | { action: 'bot-undo'; id: string }
+  /** Starts a record file that cannot be read again, empty; the file as it is goes to Trace's backups first. `teams`: bot-teams.json; `removed`: bot-removed.json. */
+  | { action: 'bot-records-reset'; file: 'teams' | 'removed' }
   | import('./bot-learning').BotLearningRequest;
 export type BotInput = Omit<Bot, 'id' | 'routines' | 'createdAt' | 'chatSessionId' | 'paused'> & { id?: string };
 export type RoutineInput = Omit<Routine, 'id' | 'checkedAt' | 'pausedUntil' | 'active'> & { id?: string };

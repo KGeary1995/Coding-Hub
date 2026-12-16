@@ -96,6 +96,8 @@ export type BotLearningRequest =
   | { action: 'bot-learning-switch'; botId: string; on: boolean }
   | { action: 'bot-learning-approve'; botId: string; id: string }
   | { action: 'bot-learning-dismiss'; botId: string; id: string }
+  /** Takes back a Dismiss: the lesson waits for the person again (`id`: the lesson's, as it was dismissed). */
+  | { action: 'bot-learning-undismiss'; botId: string; id: string }
   | { action: 'bot-learning-undo'; botId: string; id: string }
   | { action: 'bot-skill-save'; botId: string; routineId: string; skill: BotSkill }
   | { action: 'bot-skill-dismiss'; botId: string; routineId: string };

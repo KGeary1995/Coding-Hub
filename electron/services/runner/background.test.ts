@@ -27,6 +27,31 @@ describe('the program Trace\'s MCP servers run with', () => {
   });
 });
 
+describe('the scripts Trace\'s MCP servers run', () => {
+  const write = (file: string, text = '') => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+  it('are this Trace\'s copies in the kit of that program on Windows, never the install folder an update replaces', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'server-scripts-')); cleanup.push(root);
+    const app = path.join(root, 'Programs', 'Trace', 'resources', 'app'); const hub = path.join(app, 'dist-electron', 'electron', 'services', 'hub');
+    write(path.join(hub, 'memory-server.js'), 'require("./memory");'); write(path.join(hub, 'memory.js')); write(path.join(hub, 'channel-server.js'));
+    const runner = new BackgroundRunner(path.join(root, 'storage'), app, path.join(root, 'Programs', 'Trace', 'Trace.exe'));
+    // No kit to be had (no runner answered, and this stand-in app has no runner files to make one from): the app's own.
+    expect(runner.serverScripts('win32')).toBeNull();
+    // A kit they cannot be copied into (a script is missing in the app folder) is not tried again at every launch.
+    const broken = new BackgroundRunner(path.join(root, 'storage'), path.join(root, 'no-app'), path.join(root, 'Trace.exe')); const other = path.join(root, 'storage', 'runner', 'kits', 'kit-0'); write(path.join(other, RUNNER_EXECUTABLE));
+    (broken as unknown as { home: string }).home = other; expect(broken.serverScripts('win32')).toBeNull(); expect((broken as unknown as { served: Map<string, unknown> }).served.get(other)).toBeNull();
+    // The runner an earlier Trace started answers from its kit, which has no such scripts: this Trace's are copied into it.
+    const home = path.join(root, 'storage', 'runner', 'kits', 'kit-1'); write(path.join(home, RUNNER_EXECUTABLE));
+    (runner as unknown as { home: string }).home = home;
+    const servers = runner.serverScripts('win32')!;
+    for (const script of [servers.memory, servers.channels]) { expect(fs.existsSync(script)).toBe(true); expect(path.relative(home, script).startsWith('..')).toBe(false); expect(path.relative(path.join(root, 'Programs'), script).startsWith('..')).toBe(true); }
+    expect(path.basename(servers.memory)).toBe('memory-server.js'); expect(fs.existsSync(path.join(path.dirname(servers.memory), 'memory.js'))).toBe(true);
+    // The install folder gone (an update under way): launches go on naming the copies.
+    fs.rmSync(path.join(root, 'Programs'), { recursive: true }); expect(runner.serverScripts('win32')).toEqual(servers);
+    // Elsewhere the program is Trace's own, and so are the scripts.
+    expect(runner.serverScripts('darwin')).toBeNull(); expect(runner.serverScripts('linux')).toBeNull();
+  });
+});
+
 describe('the program the runner runs as', () => {
   it('is what its welcome says (for keptThroughUpdate in main.ts), and unknown from an earlier runner that does not say', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-program-')); cleanup.push(root);

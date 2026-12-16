@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { QuietHours } from '../../../shared/bot-notify';
 import { BotNotifier, noteBody, OUTSIDE_LABEL, PER_BOT, PER_HOUR, type BotNote } from './notify';
 import { BotExtra } from './extra';
+import { MAX_BOTS, MAX_ROUTINES } from '../../../shared/bots';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -136,11 +137,11 @@ describe('bots-extra.json', () => {
     fs.writeFileSync(file, JSON.stringify({ routines: { [ROUTINE]: { notify: 'always' } }, quiet: null, discord: { channel: 'x' } }));
     expect(extra.data()).toEqual({ routines: { [ROUTINE]: { notify: 'always' } }, quiet: null, bots: {}, webhooks: { routines: {}, bots: {} } }); expect(extra.notify(ROUTINE)).toBe('always');
     extra.setQuiet({ from: '22:00', to: '07:00', timezone: 'UTC' }); expect(JSON.parse(fs.readFileSync(file, 'utf8'))).not.toHaveProperty('discord');
-    // 400 routines at most (20 bots of 20): the oldest choices go first; one saved again counts as new.
-    const ids = Array.from({ length: 400 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+    // 1,000 routines at most (50 bots of 20): the oldest choices go first; one saved again counts as new.
+    const ids = Array.from({ length: MAX_BOTS * MAX_ROUTINES }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
     fs.writeFileSync(file, JSON.stringify({ routines: Object.fromEntries(ids.map((id) => [id, { notify: 'never' }])), quiet: null }));
     extra.setNotify(ids[0], 'always'); extra.setNotify(ROUTINE, 'always');
-    const kept = Object.keys(extra.data().routines); expect(kept).toHaveLength(400); expect(kept).not.toContain(ids[1]); expect(kept.slice(-2)).toEqual([ids[0], ROUTINE]);
+    const kept = Object.keys(extra.data().routines); expect(MAX_BOTS * MAX_ROUTINES).toBe(1000); expect(kept).toHaveLength(1000); expect(kept).not.toContain(ids[1]); expect(kept.slice(-2)).toEqual([ids[0], ROUTINE]);
     expect(() => extra.setQuiet({ from: '22:00', to: '07:00', timezone: 'Mars/Base' })).toThrow(/alert settings could not be saved: Choose a time zone/);
   });
 

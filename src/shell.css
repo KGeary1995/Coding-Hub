@@ -369,6 +369,10 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4); }
 /* Actions at the right, the main one last. Answer is the waiting colour, as on the channel's tile. */
 .tr-toast footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .tr-toast-action kbd { height: auto; padding: 0; border: 0; background: none; color: inherit; opacity: .7; }
+/* A notice with Undo (state/page-notice.ts): one row, what was done and Undo beside it, as the approved bot-teams mock-up drew it. */
+.tr-notice { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; }
+.tr-notice p { flex: 1; min-width: 0; margin: 0; color: var(--tr-fg-strong); }
+.tr-notice footer { flex: none; align-items: center; gap: 4px; margin: 0; }
 @keyframes tr-toast-in { from { opacity: 0; transform: translateY(12px); } }
 
 /* ---------- Narrow windows and higher contrast ---------- */
