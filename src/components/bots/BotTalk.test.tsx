@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { BotView, Routine } from '../../../shared/bots';
+import type { BotRun, BotView, Routine } from '../../../shared/bots';
 import type { BotChatView } from '../../../shared/bot-chat';
 import { botTeams } from '../../../shared/bot-teams';
 import { useBotChats } from '../../state/bot-chats';
@@ -56,8 +56,15 @@ describe('a bot’s conversation on the Bots page (docs/bots.md, section 22)', (
   });
   it('finds a chat run’s message in its conversation, by its routine’s first line or a hand-off’s', () => {
     useChatStore.setState({ threads: { 'chat-a': { runId: 'r', items: [{ kind: 'user', id: 'm1', text: '[Routine "Morning check" · schedule]\n\nLook.', images: [], at: '' }, { kind: 'user', id: 'm2', text: '[Handoff from "Vera" · chain 0a1b2c3d · step 2/4]\n\nA job.', images: [], at: '' }], results: {}, busy: false, model: null } } });
-    expect(runMessage(scout, { routineId: 'r1', trigger: 'schedule' })).toBe('m1');
-    expect(runMessage(scout, { routineId: 'h', trigger: 'handoff from Vera, chain 0a1b2c3d · step 2/4' })).toBe('m2');
-    expect(runMessage(scout, { routineId: 'r1', trigger: 'run by hand' })).toBeNull();
+    const run = (id: string, at: string, change: Partial<BotRun> = {}): BotRun => ({ id, botId: 'a', routineId: 'r1', trigger: 'schedule', at, startedAt: at, where: 'chat', result: 'done', note: '', ...change });
+    expect(runMessage(scout, run('one', '2026-12-15T08:00:00Z'))).toBe('m1');
+    expect(runMessage(scout, run('h', '2026-12-15T08:00:00Z', { routineId: 'h', trigger: 'handoff from Vera, chain 0a1b2c3d · step 2/4' }))).toBe('m2');
+    expect(runMessage(scout, run('by-hand', '2026-12-15T08:00:00Z', { trigger: 'run by hand' }))).toBeNull();
+    // The routine ran three times: each run is its own message, counted back from the newest; one that never reached the chat (held, skipped) is not counted.
+    useChatStore.setState({ threads: { 'chat-a': { runId: 'r', items: ['m1', 'm2', 'm3'].map((id) => ({ kind: 'user' as const, order: 0, id, text: '[Routine "Morning check" · schedule]\n\nLook.', images: [], at: '' })), results: {}, busy: false, model: null } } });
+    const runs = [run('mon', '2026-12-14T08:00:00Z'), run('tue', '2026-12-15T08:00:00Z'), run('skipped', '2026-12-15T12:00:00Z', { result: 'skipped', where: undefined, startedAt: undefined }), run('wed', '2026-12-16T08:00:00Z')];
+    expect(runs.filter((item) => item.where === 'chat').map((item) => runMessage(scout, item, runs))).toEqual(['m1', 'm2', 'm3']);
+    // A run from before what the conversation shows is not there.
+    expect(runMessage(scout, run('old', '2026-12-01T08:00:00Z'), [...runs, run('old', '2026-12-01T08:00:00Z')])).toBeNull();
   });
 });

@@ -29,15 +29,24 @@ export const agentWord = (bot: Pick<BotView, 'engine'>) => bot.engine.engine ===
 /** The questions offered for the bot's role (shared/bot-roles.ts), a bot with none as a Teammate. */
 export const roleAsks = (bot: Pick<BotView, 'role'>) => botRole(bot.role ?? DEFAULT_ROLE).asks;
 
-/**
- * Where a chat run's message is in the bot's conversation: the first line Trace sent it with (its routine's head, or a
- * hand-off's, rebuilt from the run's trigger), found among the person's side of the thread. Null when it is not there.
- */
-export function runMessage(bot: Pick<BotView, 'routines' | 'chatSessionId'>, run: Pick<BotRun, 'routineId' | 'trigger'>): string | null {
+/** The first line Trace sent a chat run's message with: its routine's head, or a hand-off's, rebuilt from the run's trigger. Null for a routine since deleted. */
+function runHead(bot: Pick<BotView, 'routines'>, run: Pick<BotRun, 'routineId' | 'trigger'>): string | null {
   const handoff = /^handoff from (.+), chain ([0-9a-f]{8}) · step (\d+)\/\d+$/.exec(run.trigger);
   const routine = bot.routines.find((item) => item.id === run.routineId);
-  const head = handoff ? handoffHead(handoff[1], handoff[2], Number(handoff[3])) : routine ? routineHead(routine.name, run.trigger) : null; if (!head) return null;
-  return useChatStore.getState().threads[bot.chatSessionId]?.items.find((item) => item.kind === 'user' && item.text.includes(head))?.id ?? null;
+  return handoff ? handoffHead(handoff[1], handoff[2], Number(handoff[3])) : routine ? routineHead(routine.name, run.trigger) : null;
+}
+/**
+ * Where a chat run's message is in the bot's conversation: found by its first line among the person's side of the
+ * thread. A routine that ran several times sent that line each time (a saved conversation's messages carry no time), so
+ * the runs are counted back from the newest: the run with `n` later runs of the same line that reached the chat (`runs`,
+ * the bot's own) is the message with `n` later ones. Null when it is not there (a new conversation since, or before what is shown).
+ */
+export function runMessage(bot: Pick<BotView, 'routines' | 'chatSessionId'>, run: Pick<BotRun, 'id' | 'routineId' | 'trigger' | 'at' | 'startedAt'>, runs: readonly BotRun[] = []): string | null {
+  const head = runHead(bot, run); if (!head) return null;
+  const said = (useChatStore.getState().threads[bot.chatSessionId]?.items ?? []).filter((item) => item.kind === 'user' && item.text.includes(head));
+  const time = (item: Pick<BotRun, 'at' | 'startedAt'>) => Date.parse(item.startedAt ?? item.at);
+  const later = runs.filter((other) => other.id !== run.id && other.where === 'chat' && Boolean(other.startedAt) && runHead(bot, other) === head && time(other) > time(run)).length;
+  return said[said.length - 1 - later]?.id ?? null;
 }
 
 export function BotTalk({ bot, chat, tile, unread, intro, held }: BotTalkProps) {

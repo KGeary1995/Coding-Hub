@@ -266,7 +266,7 @@ function listen(sessionId: string | null) {
     if (value && !target.id) void collectKeys().catch(() => {});
     // What the phone may do (start, stop, + Channel) is asked at every connection: before 2026-12-06 only while unknown
     // (1.31.4), so it stayed the first computer's after a failover, or as it was before a setting changed while away.
-    if (value) void meOn(target).then((found) => { if (!found || JSON.stringify(found) === JSON.stringify(me)) return; me = found; tabAgain(); if (!current) renderList(); else showChannel(current); }).catch(() => {});
+    if (value) void meOn(target).then((found) => { if (!found || JSON.stringify(found) === JSON.stringify(me)) return; me = found; tabAgain(); const bot = botShown(); if (bot) void showBotChat(bot.botId, bot.name); else if (!current) renderList(); else showChannel(current); }).catch(() => {});
   }, () => showPair('This phone was removed on the computer. Pair it again to continue.'));
 }
 
@@ -741,7 +741,7 @@ function fitText() {
  * one tap moves between them; narrower, the channel takes the screen and the switcher in its header lists them.
  */
 const wide = matchMedia('(min-width: 768px)');
-wide.addEventListener('change', () => { if (current && !viewer) showChannel(current); });
+wide.addEventListener('change', () => { if (current && !viewer && !botShown()) showChannel(current); });
 function frame(top: Node, ...rest: Node[]) {
   if (!wide.matches) { app.replaceChildren(top, ...rest); return; }
   app.replaceChildren(top, h('nav', { id: 'side-list', className: 'side-list', aria: { label: 'Channels' } }), h('div', { className: 'split-main' }, ...rest)); renderSide();
@@ -1096,7 +1096,9 @@ function onEvent(event: StreamEvent) {
   // A chat's events come only while its view (and so the chat module) is shown.
   if (event.type === 'chat') { chatModule?.receiveChat(event.data); return; }
   if (event.type === 'chat-replay') { chatModule?.receiveReplay(event.data); return; }
-  if (event.type === 'me') { me = event.data; renderList(); tabAgain(); if (current) showChannel(current); return; }
+  // A bot's chat is no channel: drawn again as itself when what this phone may do changes (its message box comes or goes).
+  if (event.type === 'me') { me = event.data; renderList(); tabAgain(); const bot = botShown(); if (bot) void showBotChat(bot.botId, bot.name); else if (current) showChannel(current); return; }
+  if (event.type === 'bot-chats') { botShown()?.again(); return; }
   if (event.type === 'version') { computerVersion(event.data); return; }
   if (event.type === 'channels') {
     channels = event.data; pruneAnswered(answered, channels); renderList(); renderChannel();
@@ -1193,13 +1195,13 @@ function showSwitcher() {
  * reads it and writes nothing (the computer refuses with 403 all the same).
  */
 async function showBotChat(botId: string, name: string) {
-  enterInner(); leaveScreen(); closeScreen(); leaveChannel(); closeSheets(); disposeTerminal(); closeChat(); shownChat = null; current = null;
+  enterInner(); leaveScreen(); closeScreen(); leaveChannel(); closeSheets(); disposeTerminal(); closeChat(); shownChat = null; current = null; shownBot = null;
   app.replaceChildren(h('p', { className: 'dim', aria: { role: 'status' } }, 'Opening…'));
   const read = async () => (await (await api('/api/bot-chats')).json() as RemoteBotChat[]).find((chat) => chat.botId === botId);
   let module: ChatModule; let entry: RemoteBotChat | undefined;
   try { module = chatModule ?? await loadChat(); entry = await read(); } catch (error) { app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, (error as Error).message)); return; }
   if (!entry) { app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, `${name} has no chat on the computer now.`)); return; }
-  const sessionId = entry.sessionId; current = sessionId;
+  const sessionId = entry.sessionId; current = sessionId; let drawn = '';
   const container = h('main', { className: 'chat-host' }); const bar = header(() => showTab('more', 'bots', botId), h('h1', { className: 'title' }, h('span', { className: 'title-line' }, h('span', { className: 'title-name' }, `${name}’s chat`))));
   bar.querySelector('button.icon')?.setAttribute('aria-label', 'Back to Bots');
   app.replaceChildren(bar, offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
@@ -1207,15 +1209,22 @@ async function showBotChat(botId: string, name: string) {
   // Stopped: its saved conversation, read on the computer. Either way its next run goes on in this thread.
   let saved: ChannelTranscript = null; if (!entry.running) try { saved = (await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript }).transcript; } catch { /* Shown without it. */ }
   module.showSaved(sessionId, saved, agent);
-  const mount = (now: RemoteBotChat) => { if (current !== sessionId) return; closeChat(); unmountChat = module.mountChat(container, { sessionId, runId: now.runId, engine: now.engine, running: now.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(now.agentName ? { agentName: now.agentName } : {}),
+  const mount = (now: RemoteBotChat) => { if (current !== sessionId) return; drawn = `${now.runId}:${now.running}`; closeChat(); unmountChat = module.mountChat(container, { sessionId, runId: now.runId, engine: now.engine, running: now.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(now.agentName ? { agentName: now.agentName } : {}),
     // A message to it while it is stopped: the computer starts it and sends it; drawn again once it runs.
     wake: async (text, images) => {
       const answer = await (await api('/api/bot-chat', { method: 'POST', body: JSON.stringify({ botId, text, images }) })).json() as { queued?: true };
       if (answer.queued) alertText(`All ${BOT_CHAT_LIMIT} of the computer’s bots’ chats are busy: your message goes as soon as one is free.`);
-      for (let tries = 0; tries < 60 && current === sessionId; tries++) { const next = await read().catch(() => undefined); if (next?.running) { mount(next); return; } await new Promise((resolve) => setTimeout(resolve, 1000)); }
+      for (let tries = 0; tries < 60 && current === sessionId; tries++) { const next = await read().catch(() => undefined); if (next?.running) { if (`${next.runId}:${next.running}` !== drawn) mount(next); return; } await new Promise((resolve) => setTimeout(resolve, 1000)); }
     } }); };
   mount(entry); listen(sessionId);
+  // Its chat starts and stops by itself on the computer (a routine, its idle stop): drawn again for its new run, so a
+  // message goes to the run there is now, or starts one. Its thread stays (showSaved).
+  shownBot = { botId, name, sessionId, again: () => { void read().then((next) => { if (next && current === sessionId && `${next.runId}:${next.running}` !== drawn) mount(next); }, () => {}); } };
 }
+/** The bot's chat shown now (showBotChat), which is no channel: what leaves it is `current` changing. */
+let shownBot: { botId: string; name: string; sessionId: string; again: () => void } | null = null;
+/** The bot whose chat is on the screen, or null once another screen took its place. */
+const botShown = () => shownBot && shownBot.sessionId === current ? shownBot : null;
 /** Opens the channel an alert was for: now if the phone knows it, otherwise once the next channel list includes it. */
 function openChannel(id: string) {
   if (channels.some((item) => item.sessionId === id)) { opening = null; showChannel(id); return; }

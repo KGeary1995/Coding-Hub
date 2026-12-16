@@ -22,7 +22,8 @@ const asSeen = (envelope: ChatEnvelope): ChatEnvelope => envelope.event.type ===
 /** A chat event from the stream, into the shared chat state (a new run starts a new thread). */
 export function receiveChat(envelope: ChatEnvelope, keyOf: (sessionId: string) => string = (id) => id) {
   const key = keyOf(envelope.sessionId); const keyed = { ...asSeen(envelope), sessionId: key }; const thread = useChatStore.getState().threads[key];
-  if (thread?.runId !== envelope.runId) chatStarted(key, envelope.runId, continuing.has(key) && Boolean(thread?.items.length));
+  // A bot's chat goes on in its thread through its runs, with no line about each (chatStarted's `quiet`).
+  if (thread?.runId !== envelope.runId) chatStarted(key, envelope.runId, continuing.has(key) && Boolean(thread?.items.length), undefined, continuing.has(key));
   applyChatEvent(keyed);
 }
 /** A bot's chat (docs/bots.md, section 22) starts and stops by itself: its next run goes on in the thread shown, which keeps what it had. */

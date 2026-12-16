@@ -217,9 +217,12 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
     // A chat run's message, where it is in the conversation (or its channel, while its chat is one).
     showInChat: (view, run) => {
       if (useWorkspaceStore.getState().sessions.some((session) => session.id === view.chatSessionId)) { jumpToChannel(view.chatSessionId); return; }
-      const id = runMessage(view, run); closePanel(false);
+      const id = runMessage(view, run, useBotStore.getState().runs[view.id]); closePanel(false);
       if (!id) { showNotice('That run’s message is not in this conversation: it came before it, or a new conversation was started since.'); return; }
-      setTimeout(() => { const shown = document.querySelector<HTMLElement>(`.bot-talk [data-chat-item="${id}"]`); shown?.scrollIntoView({ block: 'center' }); shown?.classList.add('bot-found'); setTimeout(() => shown?.classList.remove('bot-found'), 2000); }, 0);
+      // Only its conversation scrolls: scrollIntoView would move the page under it too.
+      setTimeout(() => { const shown = document.querySelector<HTMLElement>(`.bot-talk [data-chat-item="${id}"]`); const thread = shown?.closest<HTMLElement>('.chat-thread'); if (!shown || !thread) return;
+        thread.scrollTop += shown.getBoundingClientRect().top - thread.getBoundingClientRect().top - Math.max(0, (thread.clientHeight - shown.offsetHeight) / 2);
+        shown.classList.add('bot-found'); setTimeout(() => shown.classList.remove('bot-found'), 2000); }, 0);
     },
     openChat: sheets.openChat, settings: sheets.settings, editRoutine: sheets.editRoutine, newRoutine: sheets.newRoutine, history: sheets.history,
     runNow: (view, routine) => void botRunNow(view.id, routine.id),

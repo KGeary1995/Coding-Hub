@@ -810,8 +810,12 @@ export class RemoteServer {
     for (const stream of this.streams) if (stream.kind === 'phone' && stream.sessionId === sessionId) this.write(stream, payload);
   }
   private local(sessionId: string) { return this.host.sessions().some((session) => session.id === sessionId) || Boolean(this.host.botChats?.().includes(sessionId)); }
-  /** Bots' chats the host runs changed (started, stopped): nothing is sent, but their replays are kept while they are known. */
-  botChatsChanged() { /* Their chat events reach phones following them through onChat; channelsChanged keeps their replays. */ }
+  /**
+   * Bots' chats the host runs changed (one started, stopped, began or ended a reply, waits for an answer): phones are told
+   * so (`bot-chats`, with nothing in it), and a phone showing one reads `/api/bot-chats` again, as its run changes with no
+   * channel list to say so. Not sent to linked computers, whose tabs show channels only.
+   */
+  botChatsChanged() { for (const stream of this.streams) if (stream.kind === 'phone') this.write(stream, 'event: bot-chats\ndata: {}\n\n'); }
   /** What a channel of this computer (or a bot's chat) waits for now, as Needs you says it; null when nothing. */
   attentionOf(sessionId: string): string | null { return this.attention.get(sessionId)?.message ?? null; }
   private write(stream: Stream, text: string) {
