@@ -10,7 +10,7 @@ import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
 import { LevelMeter } from '../src/components/LevelMeter';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
-import { resetText, taskFlag } from './state';
+import { BOT_CHATS_EVENT, repliesSeen, resetText, taskFlag, unreadReplies, type BotReplies } from './state';
 import { ENGINE_ICON, iconSvg } from './icons';
 
 /**
@@ -206,58 +206,125 @@ function SettingsScreen({ canRun, openAlerts }: { canRun: boolean; openAlerts: (
 
 const RUN_WORDS: Record<string, string> = { queued: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', skipped: 'Skipped', missed: 'Missed', held: 'Not sent (chat busy)', limited: 'Rate limited' };
 const BOT_STATE: Record<RemoteBots['bots'][number]['state'], string> = { idle: 'Idle', queued: 'Queued', running: 'Running', held: 'Waiting for its chat', paused: 'Paused' };
-const LEARNED_STATUS: Record<NonNullable<RemoteBots['bots'][number]['learned']>[number]['status'], string> = { saved: 'in effect', pending: 'waiting for you on the computer', offered: 'offered as a skill', undone: 'undone' };
+const LEARNED_STATUS: Record<NonNullable<RemoteBots['bots'][number]['learned']>[number]['status'], string> = { saved: 'in effect', pending: 'waiting for you', offered: 'offered as a skill', undone: 'undone' };
 type PhoneBot = RemoteBots['bots'][number];
+type PhoneTeam = NonNullable<RemoteBots['teams']>[number];
 /** A bot's chat as the computer tells it (GET /api/bot-chats); none while that is not read yet, or from a computer before bot chats were on its page. */
 const chatOf = (chats: RemoteBotChat[] | null, botId: string) => chats?.find((chat) => chat.botId === botId);
-/** A bot's state in a word or two: paused with its team when that, not its own switch, holds it (docs/bots.md, section 21). */
+/** A bot's state in a word or two: paused with its team when that, not its own switch, holds it (docs/bots.md, section 21). Only for a computer that does not say what the bot is doing (`doing`). */
 export const botStateWords = (bot: Pick<PhoneBot, 'state' | 'paused' | 'teamPaused'>, pausedAll: boolean) => bot.teamPaused && !bot.paused && !pausedAll ? 'Paused with its team' : BOT_STATE[bot.state];
 /** What Pause holds, said under a paused bot (it runs nothing, Run now included, and its chat takes no message); '' when it is not paused, or every bot is (the list's own button says that). */
-export const botPausedNote = (bot: Pick<PhoneBot, 'state' | 'paused' | 'teamPaused'>, pausedAll: boolean) => bot.state !== 'paused' || pausedAll ? '' : bot.teamPaused && !bot.paused ? 'Its team is paused: it runs nothing and takes no messages. Resume the team on the computer.' : 'Paused: it runs nothing and takes no messages until you resume it.';
+export const botPausedNote = (bot: Pick<PhoneBot, 'state' | 'paused' | 'teamPaused'>, pausedAll: boolean) => bot.state !== 'paused' || pausedAll ? '' : bot.teamPaused && !bot.paused ? 'Its team is paused: it runs nothing and takes no messages until the team is resumed.' : 'Paused: it runs nothing and takes no messages until you resume it.';
 /** A bot's name as the list shows it: with its team beside it when another bot has the same name. */
 export const botNameWords = (bot: Pick<PhoneBot, 'name' | 'team'>) => bot.team ? `${bot.name} · ${bot.team}` : bot.name;
-/** What a bot learned (docs/bots.md, section 12), to read: approving, dismissing and undoing are on the computer. */
+/** What a bot learned (docs/bots.md, section 12), to read: what waits is approved or dismissed under its team's Needs you; undoing is on the computer. */
 export function BotLearned({ bot }: { bot: Pick<RemoteBots['bots'][number], 'name' | 'learned'> }) {
   if (!bot.learned?.length) return null;
-  return <details className="note bot-learned"><summary><strong>What {bot.name} learned</strong><span className="meta">{bot.learned.length} {bot.learned.length === 1 ? 'item' : 'items'} · change them on the computer</span></summary>
+  return <details className="note bot-learned"><summary><strong>What {bot.name} learned</strong><span className="meta">{bot.learned.length} {bot.learned.length === 1 ? 'item' : 'items'} · undo them on the computer</span></summary>
     {bot.learned.map((item, index) => <div key={index} className="note-body"><p className="meta">{item.kind === 'skill' ? 'Skill' : 'Lesson'} · {item.routine} · {when(item.at)} · {LEARNED_STATUS[item.status]}</p>{item.text}</div>)}</details>;
 }
-/** Bots (docs/bots.md, section 8): see them, run a routine now, pause one or all, and open a bot's chat. */
+/**
+ * The groups the list is drawn in (docs/bots.md, section 23): the computer's teams in its order, each with its bots; a
+ * computer that sends no teams (an earlier Trace) gets one group with no heading, the flat list it always was.
+ */
+export function botGroups(data: RemoteBots): { team: PhoneTeam | null; bots: PhoneBot[] }[] {
+  const teams = data.teams; if (!teams) return [{ team: null, bots: data.bots }];
+  const loose = data.bots.filter((bot) => !teams.some((team) => team.key === bot.teamKey));
+  return [...teams.map((team) => ({ team, bots: data.bots.filter((bot) => bot.teamKey === team.key) })), ...(loose.length ? [{ team: null, bots: loose }] : [])];
+}
+/** "1 thing waits for you", "3 things wait for you": lessons, skills, an approval in a chat, and what is wrong with a bot. */
+export const waitWords = (count: number) => `${count} ${count === 1 ? 'thing waits' : 'things wait'} for you`;
+export const replyWords = (count: number) => `${count} new ${count === 1 ? 'reply' : 'replies'}`;
+/** What of a bot waits for the person: what the computer counts (lessons, skills, something wrong) and an approval or a question in its chat. */
+const botNeeds = (bot: PhoneBot, chats: RemoteBotChat[] | null) => (bot.needs ?? 0) + (chatOf(chats, bot.id)?.waiting ? 1 : 0);
+/** A team in one line under its name: "3 bots, 1 working, 2 things wait for you, 1 new reply". */
+export function teamLine(team: Pick<PhoneTeam, 'paused'>, bots: PhoneBot[], needs: number, unread: number) {
+  const working = bots.filter((bot) => bot.state === 'running').length;
+  return [`${bots.length || 'no'} ${bots.length === 1 ? 'bot' : 'bots'}`, team.paused ? 'paused' : working ? `${working} working` : '', needs ? waitWords(needs) : '', unread ? replyWords(unread) : ''].filter(Boolean).join(', ');
+}
+type Act = (action: RemoteBotAction, done: string, undo?: { action: RemoteBotAction; done: string }) => void;
+interface BotsListProps { data: RemoteBots; chats: RemoteBotChat[] | null; seen: Record<string, BotReplies>; canRun: boolean; act: Act; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean; openBotChat?: (botId: string, name: string) => void }
+/**
+ * A team's Needs you, in one place (docs/bots.md, section 23): each approval or question in a bot's chat (answered in that
+ * chat), each lesson that waits (Approve, Dismiss) and each skill offered (Approve saves it as the computer drafted it,
+ * from the routine's instructions and its lessons; its text is instructions, so it is read and changed on the computer).
+ * A watch-only phone reads them; the computer refuses its Approve and Dismiss whatever this screen shows.
+ */
+function TeamNeeds({ bots, chats, canRun, act, open }: { bots: PhoneBot[]; chats: RemoteBotChat[] | null; canRun: boolean; act: Act; open: (bot: PhoneBot) => (() => void) | null }) {
+  const asks = bots.flatMap((bot) => { const waiting = chatOf(chats, bot.id)?.waiting; return waiting ? [{ bot, waiting }] : []; });
+  const items = bots.flatMap((bot) => (bot.waiting ?? []).map((item) => ({ bot, item }))); const count = asks.length + items.length;
+  if (!count) return null;
+  return <div className="phone-card team-needs"><h3>Needs you<span className="count waiting">{count}</span></h3><ul className="rows">
+    {asks.map(({ bot, waiting }) => { const go = open(bot); return <li key={`ask-${bot.id}`} className="task"><div><strong>{botNameWords(bot)} asks in its chat</strong><p className="meta">{waiting}</p>{go && <div className="row"><button type="button" className="primary small" aria-label={`Open ${bot.name}’s chat to answer`} onClick={go}>Open chat</button></div>}</div></li>; })}
+    {items.map(({ bot, item }) => <li key={`${item.kind}-${bot.id}-${item.id}`} className="task"><div>
+      <strong>{item.kind === 'lesson' ? `${botNameWords(bot)} wants to keep a lesson` : `${botNameWords(bot)} offers a skill`}</strong>
+      <p className="meta">{item.routine} · {when(item.at)}</p>
+      {item.kind === 'lesson' ? <p className="need-text">{item.text}</p> : <p className="meta">How it does “{item.routine}”, written by Trace from that routine’s instructions and what its runs taught. Approve saves it as written; to read or change it first, open Bots on the computer.</p>}
+      {canRun && <div className="row">
+        <button type="button" className="primary small" aria-label={`Approve ${bot.name}’s ${item.kind} from ${item.routine}`} onClick={() => act(item.kind === 'lesson' ? { action: 'lesson-approve', botId: bot.id, id: item.id } : { action: 'skill-approve', botId: bot.id, routineId: item.id }, item.kind === 'lesson' ? `Approved: ${bot.name} keeps the lesson.` : `Approved: ${bot.name} has the skill.`)}>Approve</button>
+        <button type="button" className="small" aria-label={`Dismiss ${bot.name}’s ${item.kind} from ${item.routine}`} onClick={() => item.kind === 'lesson' ? act({ action: 'lesson-dismiss', botId: bot.id, id: item.id }, 'Lesson dismissed.', { action: { action: 'lesson-undismiss', botId: bot.id, id: item.id }, done: 'The lesson waits for you again.' }) : act({ action: 'skill-dismiss', botId: bot.id, routineId: item.id }, 'Skill dismissed: it is not offered again until the routine changes.')}>Dismiss</button></div>}
+    </div></li>)}</ul>
+    {!canRun && items.length > 0 && <p className="dim setting-locked">{needsRun('Approving and dismissing')}</p>}</div>;
+}
+/** The bots, a team at a time as the computer's Bots page has them (docs/bots.md, section 23): drawn from what was read, so it is checked as markup. */
+export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = null, hasChannel = () => true, openBotChat }: BotsListProps) {
+  const unread = (bot: PhoneBot) => unreadReplies(chatOf(chats, bot.id)?.replies, seen[bot.id]);
+  // Its chat: on the computer's Bots page, opened here by its bot; or, while it is still a channel there, as that channel (when it runs).
+  const open = (bot: PhoneBot) => bot.chat === false ? null : !chatOf(chats, bot.id)?.workspace && openBotChat ? () => openBotChat(bot.id, bot.name) : hasChannel(bot.chatSessionId) ? () => openChannel(bot.chatSessionId) : null;
+  const row = (bot: PhoneBot) => { const go = open(bot); const needs = botNeeds(bot, chats); const fresh = unread(bot); return <article key={bot.id} id={`bot-${bot.id}`} className={`task bot${bot.id === focus ? ' focused' : ''}`} aria-current={bot.id === focus ? 'true' : undefined}><div>
+    <div className="row">{'image' in bot.avatar ? <img className="bot-avatar" src={bot.avatar.image} alt="" width={28} height={28} /> : <span className={`bot-avatar ${botTone(bot.avatar.color)}`} aria-hidden="true">{bot.avatar.initial}</span>}
+      {/* Two bots of one name are told apart by their team (names are a team's own). */}
+      <strong>{bot.name}{bot.team && <span className="dim" title={botNameWords(bot)}> · {bot.team}</span>}</strong><span className="dim">{bot.doing ?? botStateWords(bot, data.pausedAll)}</span></div>
+    {/* A failed or missed last run in the danger colour, not lost in the grey line. */}
+    <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun && <> · Last run {when(bot.lastRun.at)}: <span className={bot.lastRun.result === 'failed' || bot.lastRun.result === 'missed' ? 'run-failed' : undefined}>{RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}</span></>}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
+    {/* What waits for the person and what they have not read, in words with their numbers (never a colour alone). */}
+    {(needs > 0 || fresh > 0) && <p className="meta bot-counts">{needs > 0 && <span className="bot-needs">{waitWords(needs)}</span>}{needs > 0 && fresh > 0 ? ' · ' : ''}{fresh > 0 && <span className="bot-unread">{replyWords(fresh)}</span>}</p>}
+    {/* A bot's chat waiting for an approval says so, as Needs you does on the computer. */}
+    {chatOf(chats, bot.id)?.waiting && <p className="meta bot-needs" role="status">Needs you: {chatOf(chats, bot.id)!.waiting}</p>}
+    <div className="row">{bot.chat !== false && (go ? <button type="button" className="primary small" onClick={go}>Open chat</button> : <span className="dim bot-chat-off">Its chat opens here once it runs on the computer.</span>)}
+      {canRun && <button type="button" className="small" onClick={() => act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused: what it was doing was stopped.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
+    {/* A paused bot does nothing (docs/bots.md, section 21): Run now is off, and why is said, as its chat takes no message. */}
+    {botPausedNote(bot, data.pausedAll) && <p className="meta bot-paused" role="status">{botPausedNote(bot, data.pausedAll)}</p>}
+    {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused && <span className="routine-paused"> · Off: runs only with Run now</span>}</span>
+      {canRun && <button type="button" className="small" disabled={data.pausedAll || bot.state === 'paused'} onClick={() => act({ action: 'run', botId: bot.id, routineId: routine.id }, `${routine.name} is running. Its answer goes to ${bot.name}’s chat.`)}>Run now</button>}</p>)}
+    <BotLearned bot={bot} />
+  </div></article>; };
+  return <>{botGroups(data).map(({ team, bots }) => {
+    if (!team) return bots.length ? <div key="bots" className="rows">{bots.map(row)}</div> : null;
+    const needs = bots.reduce((sum, bot) => sum + botNeeds(bot, chats), 0); const fresh = bots.reduce((sum, bot) => sum + unread(bot), 0); const lead = bots.find((bot) => bot.id === team.lead);
+    return <section key={team.key} className="bot-team" aria-labelledby={`team-${team.key}`}>
+      <div className="bot-team-head"><h2 id={`team-${team.key}`}>{team.name}{needs > 0 && <span className="count waiting" aria-hidden="true">{needs}</span>}</h2>
+        {/* A team is paused and resumed as a whole; the group of bots with their own folder is no team (Pause all, or each bot's own). */}
+        {canRun && !team.own && <button type="button" className="small" aria-label={`${team.paused ? 'Resume' : 'Pause'} the team ${team.name}`} onClick={() => act({ action: team.paused ? 'team-resume' : 'team-pause', team: team.key }, team.paused ? `${team.name} resumed: its bots’ schedules go on from now.` : `${team.name} paused: what its bots were doing was stopped.`)}>{team.paused ? 'Resume the team' : 'Pause the team'}</button>}</div>
+      <p className="meta bot-team-line">{teamLine(team, bots, needs, fresh)}{lead ? ` · Led by ${lead.name}` : ''}</p>
+      {team.paused && <p className="meta bot-paused" role="status">This team is paused: its bots run nothing and take no messages until the team is resumed{canRun ? '.' : ' on the computer, or from a phone that may start and stop agents.'}</p>}
+      <TeamNeeds bots={bots} chats={chats} canRun={canRun} act={act} open={open} />
+      {bots.length ? <div className="rows">{bots.map(row)}</div> : <p className="dim">No bots in this team yet. Add one on the computer (Bots).</p>}
+    </section>; })}</>;
+}
+/** Bots (docs/bots.md, sections 8 and 23): each team and its bots; run a routine now, pause a bot, a team or all, approve what waits, and open a bot's chat. */
 /** `focus`: the bot an alert was about (docs/bots.md, section 14), scrolled to and marked once the list is read. */
 /** `hasChannel`: whether a bot's chat is a channel the phone can open now (it is one only while it runs on the computer). */
 /** `openBotChat`: a bot's chat the computer runs on its Bots page, which is no channel (docs/bots.md, section 22). */
 export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () => true, openBotChat }: { canRun: boolean; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean; openBotChat?: (botId: string, name: string) => void }) {
-  const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState('');
+  const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState<{ text: string; undo?: { action: RemoteBotAction; done: string } } | null>(null);
   // Each bot's chat: running, replying, waiting for an approval, or a channel in the computer's workspace (read apart: /api/bots keeps its shape).
-  const [chats] = useRoute<RemoteBotChat[]>('/api/bot-chats');
+  const [chats, , reloadChats] = useRoute<RemoteBotChat[]>('/api/bot-chats');
+  // What this phone has read of each chat, as it was when the screen opened (opening a chat reads it: phone/main.ts).
+  const [seen] = useState(() => repliesSeen.all());
+  // The computer says when bots' chats change (a reply ended, an approval waits): both lists are read again (BOT_CHATS_EVENT, phone/main.ts).
+  useEffect(() => { const again = () => { reload(); reloadChats(); }; window.addEventListener(BOT_CHATS_EVENT, again); return () => window.removeEventListener(BOT_CHATS_EVENT, again); }, []);
   useEffect(() => { if (data && focus) document.getElementById(`bot-${focus}`)?.scrollIntoView({ block: 'start' }); }, [Boolean(data), focus]);
-  const act = async (action: RemoteBotAction, done: string) => { setNote(''); try { await post('/api/bot-action', action); setNote(done); reload(); } catch (e) { setNote((e as Error).message); } };
+  const act: Act = (action, done, undo) => { setNote(null); void post('/api/bot-action', action).then(() => { setNote({ text: done, ...(undo ? { undo } : {}) }); reload(); }, (e: Error) => setNote({ text: e.message })); };
   if (error) return <LoadError message={error} onRetry={reload} />;
   if (!data) return <p className="dim">Loading…</p>;
   return <>
-    {note && <p className="dim" role="status">{note}</p>}
+    {note && <p className="dim bots-note" role="status">{note.text}{note.undo && <> <button type="button" className="small" onClick={() => act(note.undo!.action, note.undo!.done)}>Undo</button></>}</p>}
     {!canRun && <p className="dim setting-locked">{needsRun('Running and pausing bots')}</p>}
-    {canRun && data.bots.length > 0 && <div className="row bots-all"><button type="button" className="small" onClick={() => void act({ action: data.pausedAll ? 'resume-all' : 'pause-all' }, data.pausedAll ? 'Bots resumed.' : 'Every bot is paused.')}>{data.pausedAll ? 'Resume all' : 'Pause all'}</button></div>}
-    {!data.bots.length && <Empty title="No bots">Make a bot on the computer (Bots).</Empty>}
-    <div className="rows">{data.bots.map((bot) => <article key={bot.id} id={`bot-${bot.id}`} className={`task bot${bot.id === focus ? ' focused' : ''}`} aria-current={bot.id === focus ? 'true' : undefined}><div>
-      <div className="row">{'image' in bot.avatar ? <img className="bot-avatar" src={bot.avatar.image} alt="" width={28} height={28} /> : <span className={`bot-avatar ${botTone(bot.avatar.color)}`} aria-hidden="true">{bot.avatar.initial}</span>}
-        {/* Two bots of one name are told apart by their team (names are a team's own). */}
-        <strong>{bot.name}{bot.team && <span className="dim" title={botNameWords(bot)}> · {bot.team}</span>}</strong><span className="dim">{botStateWords(bot, data.pausedAll)}</span></div>
-      {/* A failed or missed last run in the danger colour, not lost in the grey line. */}
-      <p className="meta">{bot.title ? `${bot.title} · ` : ''}{bot.agent}{bot.lastRun && <> · Last run {when(bot.lastRun.at)}: <span className={bot.lastRun.result === 'failed' || bot.lastRun.result === 'missed' ? 'run-failed' : undefined}>{RUN_WORDS[bot.lastRun.result] ?? bot.lastRun.result}</span></>}{bot.nextAt ? ` · Next ${when(bot.nextAt)}` : ''}</p>
-      {/* A bot's chat waiting for an approval says so, as Needs you does on the computer. */}
-      {chatOf(chats, bot.id)?.waiting && <p className="meta bot-needs" role="status">Needs you: {chatOf(chats, bot.id)!.waiting}</p>}
-      {/* Its chat: on the computer's Bots page, opened here by its bot; or, while it is still a channel there, as that channel (when it runs). */}
-      <div className="row">{bot.chat !== false && (!chatOf(chats, bot.id)?.workspace && openBotChat ? <button type="button" className="primary small" onClick={() => openBotChat(bot.id, bot.name)}>Open chat</button>
-        : hasChannel(bot.chatSessionId) ? <button type="button" className="primary small" onClick={() => openChannel(bot.chatSessionId)}>Open chat</button> : <span className="dim bot-chat-off">Its chat opens here once it runs on the computer.</span>)}
-        {canRun && <button type="button" className="small" onClick={() => void act({ action: bot.paused ? 'resume' : 'pause', botId: bot.id }, bot.paused ? `${bot.name} resumed.` : `${bot.name} paused: what it was doing was stopped.`)}>{bot.paused ? 'Resume' : 'Pause'}</button>}</div>
-      {/* A paused bot does nothing (docs/bots.md, section 21): Run now is off, and why is said, as its chat takes no message. */}
-      {botPausedNote(bot, data.pausedAll) && <p className="meta bot-paused" role="status">{botPausedNote(bot, data.pausedAll)}</p>}
-      {bot.routines.map((routine) => <p key={routine.id} className="meta bot-routine"><span><strong>{routine.name}</strong> · {routine.trigger}{routine.paused && <span className="routine-paused"> · Off: runs only with Run now</span>}</span>
-        {canRun && <button type="button" className="small" disabled={data.pausedAll || bot.state === 'paused'} onClick={() => void act({ action: 'run', botId: bot.id, routineId: routine.id }, `${routine.name} is running. Its answer goes to ${bot.name}’s chat.`)}>Run now</button>}</p>)}
-      <BotLearned bot={bot} />
-    </div></article>)}</div>
-    <p className="dim">Bots are made and changed on the computer.</p>
+    {canRun && data.bots.length > 0 && <div className="row bots-all"><button type="button" className="small" onClick={() => act({ action: data.pausedAll ? 'resume-all' : 'pause-all' }, data.pausedAll ? 'Bots resumed.' : 'Every bot is paused.')}>{data.pausedAll ? 'Resume all' : 'Pause all'}</button></div>}
+    {!data.bots.length && !data.teams?.some((team) => !team.own) && <Empty title="No bots">Make a bot on the computer (Bots).</Empty>}
+    <BotsList data={data} chats={chats} seen={seen} canRun={canRun} act={act} openChannel={openChannel} focus={focus} hasChannel={hasChannel} {...(openBotChat ? { openBotChat } : {})} />
+    <p className="dim">Bots and teams are made and changed on the computer.</p>
   </>;
 }
 

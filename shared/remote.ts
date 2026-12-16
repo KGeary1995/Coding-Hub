@@ -161,10 +161,29 @@ export interface RemoteBot {
   learned?: { kind: 'lesson' | 'skill'; status: 'saved' | 'pending' | 'offered' | 'undone'; routine: string; at: string; text?: string }[];
   /** Posts to Discord (docs/bots.md, section 18): whether its channel is made, and the channel's name. Nothing else of Discord reaches a phone. */
   discord?: { linked: boolean; channel: string | null };
+  /** Its team's key in `RemoteBots.teams` (docs/bots.md, section 23): never a folder. Absent from a computer before teams reached the phone. */
+  teamKey?: string;
+  /** What it is doing, in the computer's own words (shared/bot-teams.ts `botDoing`): "Ready", "Working on Morning check", "Paused with the team". */
+  doing?: string;
+  /** How many things of it wait for the person: lessons to approve, skills offered, and one when something is wrong with it. Absent for none. */
+  needs?: number;
+  /** The lessons and skills that wait for the person, to approve or dismiss (POST /api/bot-action). A skill's text is instructions, so only its routine is told. */
+  waiting?: RemoteBotWaiting[];
 }
-export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean }
-/** POST /api/bot-action: needs Can start and stop agents. */
-export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' };
+/** A lesson (`id`: the lesson's) or an offered skill (`id`: its routine's) that waits for the person. `text`: a lesson's lines, whole. */
+export interface RemoteBotWaiting { kind: 'lesson' | 'skill'; id: string; routine: string; at: string; text?: string }
+/**
+ * A team of bots as a phone sees it (docs/bots.md, section 23). `key` is a short hash, never the project folder; `name` is
+ * only the folder's last part ("Not in a project" for the group of bots with their own folder, whose `own` is set and which
+ * has no pause). `lead`: the id of the bot that leads it.
+ */
+export interface RemoteBotTeam { key: string; name: string; paused: boolean; lead: string | null; own?: true }
+export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean; /** Every team, in the computer's order; absent from a computer before teams reached the phone. */ teams?: RemoteBotTeam[] }
+/** POST /api/bot-action: needs Can start and stop agents. `team`: a `RemoteBotTeam.key`. A lesson or a skill by its `RemoteBotWaiting.id`. */
+export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' }
+  | { action: 'team-pause' | 'team-resume'; team: string }
+  | { action: 'lesson-approve' | 'lesson-dismiss' | 'lesson-undismiss'; botId: string; id: string }
+  | { action: 'skill-approve' | 'skill-dismiss'; botId: string; routineId: string };
 /**
  * A Claude Code or Codex conversation on this computer (GET /api/history), newest first. `folder` is only the last part
  * of its project folder's path ('' when the CLI did not record one); `key` is what POST /api/history-resume takes.

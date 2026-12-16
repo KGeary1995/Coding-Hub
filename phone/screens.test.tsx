@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotLearned, botNameWords, botPausedNote, botStateWords, LeaveHandoff, LimitNote, LoadError, SettingResults, settingNumber, withNextStep } from './screens';
+import { BotLearned, botGroups, botNameWords, botPausedNote, BotsList, botStateWords, LeaveHandoff, LimitNote, LoadError, replyWords, SettingResults, settingNumber, teamLine, waitWords, withNextStep } from './screens';
+import { unreadReplies } from './state';
+import type { RemoteBots } from '../shared/remote';
+import type { RemoteBotChat } from '../shared/bot-chat';
 
 describe('what a bot learned, on the phone', () => {
   it('lists it to read, with no buttons, and nothing when there is none', () => {
     const html = renderToStaticMarkup(<BotLearned bot={{ name: 'Ops', learned: [{ kind: 'lesson', status: 'pending', routine: 'Deploy hook', at: '2026-12-07T08:00:00.000Z', text: '<i>Use the branch name.</i>' }, { kind: 'skill', status: 'saved', routine: 'Morning check', at: '2026-12-07T09:00:00.000Z' }] }} />);
-    expect(html).toContain('What Ops learned'); expect(html).toContain('2 items · change them on the computer');
-    expect(html).toContain('Lesson · Deploy hook'); expect(html).toContain('waiting for you on the computer'); expect(html).toContain('&lt;i&gt;Use the branch name.&lt;/i&gt;');
+    expect(html).toContain('What Ops learned'); expect(html).toContain('2 items · undo them on the computer');
+    expect(html).toContain('Lesson · Deploy hook'); expect(html).toContain('· waiting for you</p>'); expect(html).toContain('&lt;i&gt;Use the branch name.&lt;/i&gt;');
     expect(html).toContain('Skill · Morning check'); expect(html).not.toContain('<button');
     expect(renderToStaticMarkup(<BotLearned bot={{ name: 'Ops' }} />)).toBe('');
   });
@@ -81,11 +84,71 @@ describe('a paused bot, and two bots of one name, on the phone (docs/bots.md, se
     expect(botStateWords({ state: 'paused', paused: true }, false)).toBe('Paused'); expect(botStateWords({ state: 'paused', paused: false, teamPaused: true }, false)).toBe('Paused with its team');
     expect(botStateWords({ state: 'paused', paused: true, teamPaused: true }, false)).toBe('Paused'); expect(botStateWords({ state: 'paused', paused: false, teamPaused: true }, true)).toBe('Paused'); expect(botStateWords({ state: 'running', paused: false }, false)).toBe('Running');
     expect(botPausedNote({ state: 'paused', paused: true }, false)).toBe('Paused: it runs nothing and takes no messages until you resume it.');
-    expect(botPausedNote({ state: 'paused', paused: false, teamPaused: true }, false)).toBe('Its team is paused: it runs nothing and takes no messages. Resume the team on the computer.');
+    expect(botPausedNote({ state: 'paused', paused: false, teamPaused: true }, false)).toBe('Its team is paused: it runs nothing and takes no messages until the team is resumed.');
     // Every bot paused is said by the list's own Resume all; a bot at work has nothing to say.
     expect(botPausedNote({ state: 'paused', paused: true }, true)).toBe(''); expect(botPausedNote({ state: 'idle', paused: false }, false)).toBe('');
   });
   it('shows a bot’s team beside its name only when another bot has that name', () => {
     expect(botNameWords({ name: 'Quill', team: 'Academy' })).toBe('Quill · Academy'); expect(botNameWords({ name: 'Vera' })).toBe('Vera');
+  });
+});
+
+describe('the phone’s Bots screen, by team (docs/bots.md, section 23)', () => {
+  const bot = (id: string, name: string, teamKey: string, more: Partial<RemoteBots['bots'][number]> = {}): RemoteBots['bots'][number] => ({ id, name, title: 'Reviewer', avatar: { initial: name[0], color: '#4f8cff' }, agent: 'Claude Code', state: 'idle', paused: false, lastRun: null, nextAt: null, chatSessionId: `chat-${id}`, routines: [{ id: `routine-${id}`, name: 'Morning check', trigger: 'Weekdays at 08:00', paused: false }], teamKey, doing: 'Ready', ...more });
+  const lesson = { kind: 'lesson' as const, id: 'lesson-1', routine: 'Deploy hook', at: '2026-12-07T08:00:00.000Z', text: '<i>Use the branch name.</i>\nTag after the build.' }; const skill = { kind: 'skill' as const, id: 'routine-vera', routine: 'Morning check', at: '2026-12-07T09:00:00.000Z' };
+  const data: RemoteBots = { pausedAll: false, teams: [{ key: 'tacademy', name: 'Academy', paused: true, lead: null }, { key: 'thub', name: 'Coding-Hub', paused: false, lead: 'scout' }, { key: 'tempty', name: 'Empty-Site', paused: false, lead: null }, { key: 'own', name: 'Not in a project', paused: false, lead: null, own: true }],
+    bots: [bot('vera', 'Vera', 'thub', { needs: 2, waiting: [lesson, skill], doing: 'Wants to keep a lesson and save a skill' }), bot('scout', 'Scout', 'thub', { title: 'Team lead', state: 'running', doing: 'Working on Morning check' }), bot('quill', 'Quill', 'tacademy', { state: 'paused', teamPaused: true, doing: 'Paused with the team' }), bot('solo', 'Solo', 'own')] };
+  const chats: RemoteBotChat[] = [{ botId: 'scout', sessionId: 'chat-scout', running: true, runId: 'run-1', busy: false, waiting: 'Approve Write: notes.txt', workspace: false, queued: 0, engine: 'claude', replies: { since: 'A', count: 3 } }, { botId: 'vera', sessionId: 'chat-vera', running: false, runId: null, busy: false, waiting: null, workspace: false, queued: 0, engine: 'claude', replies: { since: 'A', count: 1 } }];
+  const draw = (canRun: boolean, from: RemoteBots = data, seen: Record<string, { since: string; count: number }> = { scout: { since: 'A', count: 1 } }) => renderToStaticMarkup(<BotsList data={from} chats={chats} seen={seen} canRun={canRun} act={() => {}} openChannel={() => {}} openBotChat={() => {}} />);
+
+  it('draws a heading for each team in the computer’s order, with its bots under it, their role and what each is doing in words', () => {
+    const html = draw(true); const at = (text: string) => { const index = html.indexOf(text); expect([text, index >= 0]).toEqual([text, true]); return index; };
+    // Teams in order, each bot under its own team's heading.
+    const order = ['>Academy<', '>Quill<', '>Coding-Hub<', '>Vera<', '>Scout<', '>Empty-Site<', '>Not in a project<', '>Solo<'].map((text) => at(text === '>Academy<' || text === '>Coding-Hub<' || text === '>Empty-Site<' || text === '>Not in a project<' ? text.replace('<', '') : text.replace('>', '<strong>')));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(html.match(/<section class="bot-team"/g)).toHaveLength(4); expect(html.match(/<h2 id="team-/g)).toHaveLength(4);
+    // Role (the bot's title), and its state in the computer's own words.
+    expect(html).toContain('Team lead · Claude Code'); expect(html).toContain('<span class="dim">Working on Morning check</span>'); expect(html).toContain('<span class="dim">Paused with the team</span>');
+    // What needs the person and unread replies, as counts in words: Vera's lesson and skill, Scout's approval and its 2 replies not read here, Vera's 1.
+    expect(html).toContain('<span class="bot-needs">2 things wait for you</span> · <span class="bot-unread">1 new reply</span>'); expect(html).toContain('<span class="bot-needs">1 thing waits for you</span> · <span class="bot-unread">2 new replies</span>');
+    expect(html).toContain('2 bots, 1 working, 3 things wait for you, 3 new replies · Led by Scout'); expect(html).toContain('1 bot, paused'); expect(html).toContain('no bots'); expect(html).toContain('No bots in this team yet. Add one on the computer (Bots).');
+    // Everything the screen did before is still there.
+    expect(html.match(/>Open chat</g)!.length).toBeGreaterThanOrEqual(4); expect(html.match(/>Run now</g)).toHaveLength(4); expect(html).toContain('>Pause</button>');
+    // A paused bot's Run now is off, and why is said.
+    expect(html).toContain('Its team is paused: it runs nothing and takes no messages until the team is resumed.'); expect(html.match(/disabled=""[^>]*>Run now</g)).toHaveLength(1);
+  });
+
+  it('shows a team’s pause, and Pause the team or Resume the team only to a phone that may start and stop agents; never for the bots with their own folder', () => {
+    const may = draw(true);
+    expect(may).toContain('aria-label="Resume the team Academy">Resume the team</button>'); expect(may).toContain('aria-label="Pause the team Coding-Hub">Pause the team</button>'); expect(may).toContain('aria-label="Pause the team Empty-Site"');
+    expect(may).not.toContain('the team Not in a project'); expect(may).toContain('This team is paused: its bots run nothing and take no messages until the team is resumed.');
+    const watch = draw(false);
+    expect(watch).not.toMatch(/the team<\/button>/); expect(watch).not.toContain('>Pause</button>'); expect(watch).not.toContain('>Run now<'); expect(watch).not.toContain('>Approve<'); expect(watch).not.toContain('>Dismiss<');
+    // It still reads everything: the pause, the counts, and what waits.
+    expect(watch).toContain('This team is paused: its bots run nothing and take no messages until the team is resumed on the computer, or from a phone that may start and stop agents.');
+    expect(watch).toContain('2 bots, 1 working, 3 things wait for you'); expect(watch).toContain('Approving and dismissing needs Can start and stop agents'); expect(watch).toContain('>Open chat<');
+  });
+
+  it('gathers a team’s Needs you in one place: an approval in a chat, each lesson and each skill, with Approve and Dismiss for a phone that may act', () => {
+    const html = draw(true);
+    expect(html.match(/<div class="phone-card team-needs">/g)).toHaveLength(1); expect(html).toContain('<h3>Needs you<span class="count waiting">3</span></h3>');
+    expect(html).toContain('Scout asks in its chat'); expect(html).toContain('Approve Write: notes.txt'); expect(html).toContain('aria-label="Open Scout’s chat to answer"');
+    // A lesson is shown whole and as text (never as markup); a skill's text is instructions and is not on the phone.
+    expect(html).toContain('Vera wants to keep a lesson'); expect(html).toContain('&lt;i&gt;Use the branch name.&lt;/i&gt;\nTag after the build.'); expect(html).toContain('Vera offers a skill'); expect(html).toContain('Approve saves it as written; to read or change it first, open Bots on the computer.');
+    expect(html).toContain('aria-label="Approve Vera’s lesson from Deploy hook"'); expect(html).toContain('aria-label="Dismiss Vera’s lesson from Deploy hook"'); expect(html).toContain('aria-label="Approve Vera’s skill from Morning check"'); expect(html).toContain('aria-label="Dismiss Vera’s skill from Morning check"');
+  });
+
+  it('keeps the flat list for a computer that sends no teams, and counts unread replies from what this phone has read', () => {
+    const { teams: _teams, ...old } = data; const flat = draw(true, { ...old, bots: old.bots.map(({ teamKey: _key, doing: _doing, ...item }) => item) });
+    expect(flat).not.toContain('bot-team'); expect(flat.match(/<article/g)).toHaveLength(4); expect(flat).toContain('<span class="dim">Running</span>'); expect(flat).toContain('Paused with its team');
+    expect(botGroups({ pausedAll: false, bots: old.bots })).toHaveLength(1); expect(botGroups(data).map((group) => [group.team?.name, group.bots.map((item) => item.name)])).toEqual([['Academy', ['Quill']], ['Coding-Hub', ['Vera', 'Scout']], ['Empty-Site', []], ['Not in a project', ['Solo']]]);
+    // A bot whose team the list does not name is still shown.
+    expect(botGroups({ ...data, bots: [...data.bots, bot('lost', 'Lost', 'tgone')] }).at(-1)).toMatchObject({ team: null, bots: [{ name: 'Lost' }] });
+    expect(unreadReplies({ since: 'A', count: 3 }, { since: 'A', count: 1 })).toBe(2); expect(unreadReplies({ since: 'A', count: 3 }, undefined)).toBe(3); expect(unreadReplies(undefined, { since: 'A', count: 1 })).toBe(0);
+    // The computer started again: it counts from nothing, and all it counted since is unread. A count behind what was read is none.
+    expect(unreadReplies({ since: 'B', count: 1 }, { since: 'A', count: 5 })).toBe(1); expect(unreadReplies({ since: 'A', count: 1 }, { since: 'A', count: 5 })).toBe(0);
+    expect(teamLine({ paused: false }, [], 0, 0)).toBe('no bots'); expect(waitWords(1)).toBe('1 thing waits for you'); expect(replyWords(2)).toBe('2 new replies');
+    // Read everything: no count is shown.
+    expect(draw(true, data, { scout: { since: 'A', count: 3 }, vera: { since: 'A', count: 1 } })).not.toContain('bot-unread');
   });
 });

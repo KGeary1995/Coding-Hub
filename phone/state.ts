@@ -65,3 +65,19 @@ export const watchesOnly = (phone: { canRun?: boolean } | null) => phone !== nul
  * could, or could not, start agents (`mounted`; not, while the computer had not said), and the computer now says otherwise.
  */
 export const tabOutdated = (mounted: boolean, phone: { canRun?: boolean } | null) => mounted !== (phone?.canRun ?? false);
+/**
+ * A bot's chat's replies as the computer counts them (GET /api/bot-chats `replies`: since Trace started there) and as this
+ * phone last read them (docs/bots.md, section 23): what came since is unread here. A computer that started again counts
+ * from nothing, so all it has counted since is unread; a phone that never opened the chat has read none.
+ */
+export interface BotReplies { since: string; count: number }
+/** Sent on the window when the computer says bots' chats changed (the stream's `bot-chats`): the Bots screen reads its lists again. */
+export const BOT_CHATS_EVENT = 'trace-bot-chats';
+export const unreadReplies = (replies: BotReplies | undefined, seen: BotReplies | undefined) => !replies ? 0 : seen && seen.since === replies.since ? Math.max(0, replies.count - seen.count) : replies.count;
+const REPLIES_SEEN = 'trace-bot-replies-seen';
+/** What this phone has read of each bot's chat, kept on the phone (a count and when the count began, nothing of the chat). */
+export const repliesSeen = {
+  all: (): Record<string, BotReplies> => { try { const value = JSON.parse(localStorage.getItem(REPLIES_SEEN) ?? '{}') as Record<string, BotReplies>; return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { return {}; } },
+  /** The bot's chat is on the screen: its replies so far are read. */
+  mark: (botId: string, replies: BotReplies | undefined) => { if (!replies) return; try { const all = repliesSeen.all(); if (all[botId]?.since === replies.since && all[botId].count === replies.count) return; localStorage.setItem(REPLIES_SEEN, JSON.stringify({ ...all, [botId]: { since: replies.since, count: replies.count } })); } catch { /* A phone that keeps nothing counts every reply as new. */ } },
+};

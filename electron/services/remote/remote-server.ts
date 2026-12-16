@@ -243,7 +243,9 @@ const HANDOFF_REFUSED = `This phone can’t leave handoffs for the agents. On th
 const BOT_HOOK_BODY = 64 * 1024;
 /** A phone's message for a bot's chat (POST /api/bot-chat), as /api/chat takes a message's text and images. */
 const botChatSchema = z.object({ botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).default([]) }).strict();
-const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict()]);
+const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict(),
+  // A team by the key /api/bots gave it (a hash, or the own-folder group's), never by a folder; a waiting lesson by its id, an offered skill by its routine (docs/bots.md, section 23).
+  z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.enum(['skill-approve', 'skill-dismiss']), botId: z.uuid(), routineId: z.uuid() }).strict()]);
 const taskStatusSchema = z.object({ id: z.uuid(), status: z.enum(['todo', 'working', 'review', 'done']) }).strict();
 const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
 /** The same limits as the desktop's Memory (memory-write); a project must be one of this computer's channels'. */
@@ -643,6 +645,8 @@ export class RemoteServer {
    */
   onChat(full: ChatEnvelope) {
     const envelope = forFollowers(full); this.chats.record(envelope);
+    // A reply that ended in a bot's chat (not one that failed), as the window counts its unread: phones count theirs from it.
+    if (full.event.type === 'done' && !full.event.isError && this.host.botChats?.().includes(full.sessionId)) this.replies.set(full.sessionId, (this.replies.get(full.sessionId) ?? 0) + 1);
     const payload = `event: chat\ndata: ${eventJSON(envelope)}\n\n`;
     for (const stream of this.streams) if (stream.sessionId === envelope.sessionId || stream.all) this.write(stream, payload);
   }
@@ -815,6 +819,8 @@ export class RemoteServer {
    * so (`bot-chats`, with nothing in it), and a phone showing one reads `/api/bot-chats` again, as its run changes with no
    * channel list to say so. Not sent to linked computers, whose tabs show channels only.
    */
+  /** Replies that ended in each bot's chat since this Trace started (`repliesSince`), in memory: what /api/bot-chats adds as `replies`. */
+  private replies = new Map<string, number>(); private readonly repliesSince = new Date().toISOString();
   botChatsChanged() { for (const stream of this.streams) if (stream.kind === 'phone') this.write(stream, 'event: bot-chats\ndata: {}\n\n'); }
   /** What a channel of this computer (or a bot's chat) waits for now, as Needs you says it; null when nothing. */
   attentionOf(sessionId: string): string | null { return this.attention.get(sessionId)?.message ?? null; }
@@ -1320,7 +1326,7 @@ export class RemoteServer {
     // through /api/stream, /api/chat and /api/transcript with its session id, as a channel's chat is.
     if (request.method === 'GET' && url.pathname === '/api/bot-chats') {
       if (!this.host.botChatList) return this.send(response, 409, { error: 'This computer cannot show its bots’ chats right now.' });
-      try { return this.send(response, 200, this.host.botChatList()); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bots’ chats could not be read.' }); }
+      try { return this.send(response, 200, this.host.botChatList().map((chat) => { const count = this.replies.get(chat.sessionId) ?? 0; return count ? { ...chat, replies: { since: this.repliesSince, count } } : chat; })); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bots’ chats could not be read.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/bot-chat') {
       if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: WATCH_ONLY }); }

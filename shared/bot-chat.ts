@@ -43,7 +43,8 @@ export type BotChatRequestOf =
   /** /clear in a bot's chat: it stops, and its next message starts a new conversation. */
   | { action: 'bot-chat-new'; botId: string };
 /** What the phone gets of every bot's chat (GET /api/bot-chats): the same for a chat that is a channel in the workspace (`workspace`). */
-export interface RemoteBotChat { botId: string; sessionId: string; running: boolean; runId: string | null; busy: boolean; waiting: string | null; workspace: boolean; queued: number; engine: 'claude' | 'codex' | 'custom'; agentName?: string }
+export interface RemoteBotChat { botId: string; sessionId: string; running: boolean; runId: string | null; busy: boolean; waiting: string | null; workspace: boolean; queued: number; engine: 'claude' | 'codex' | 'custom'; agentName?: string;
+  /** Replies that ended in it since Trace started on the computer (`since`), for a phone's count of those it has not read; absent for none. */ replies?: { since: string; count: number } }
 
 /** A new channel's settings for a bot's agent, as a new tile of that agent starts with them (workspace-store createSession). */
 export function botChatBase(engine: BotEngine): ChannelConfig {
