@@ -158,6 +158,8 @@ export class BotChats {
    * copied: it is the same conversation of the same CLI, found by the same id.
    */
   private adoptTiles(bots: readonly Bot[]) {
+    // The saved workspace is read only while there is a bot whose chat it could hold.
+    if (!bots.some((bot) => bot.engine.engine !== 'gemini')) return;
     let tiles: ReturnType<NonNullable<BotChatsHost['tiles']>>; try { tiles = this.host.tiles?.() ?? []; } catch { return; } if (!tiles.length) return;
     let changed = false;
     for (const tile of tiles) {
