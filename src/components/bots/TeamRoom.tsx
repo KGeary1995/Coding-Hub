@@ -234,6 +234,15 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
         {/* Name a bot: its name goes to the front of the message, where the host reads names; several may be named. */}
         {count > 1 && <div className="bot-room-picks" role="group" aria-label="Name a bot"><span className="bot-asks-lead">Name a bot</span>
           {team.bots.map((bot) => { const off = held ?? chipOff(bot); return <button key={bot.id} type="button" className="bot-room-pick" data-room-name={bot.id} aria-pressed={named.has(bot.id)} disabled={Boolean(off)} title={off ?? (named.has(bot.id) ? `${bot.name} is named: this goes straight to it. Press again to take its name off` : `Send this straight to ${bot.name}`)} aria-label={`Name ${bot.name}`} onClick={() => actions.name(bot)}><BotFace bot={bot} size={20} />{bot.name}</button>; })}</div>}
+        {namedNow && 'bots' in namedNow && named.size >= 2 && team.lead && !named.has(team.lead) && <div className="bot-room-picks">
+          <button type="button" className="bot-room-pick" aria-pressed={/^\/panel(?:\s|$)/i.test(namedNow.rest)} disabled={Boolean(held)}
+            onClick={() => {
+              const prefix = draft.text.trimEnd().slice(0, draft.text.trimEnd().length - namedNow.rest.length).trimEnd();
+              const next = /^\/panel(?:\s|$)/i.test(namedNow.rest) ? namedNow.rest.slice(6).trimStart() : '/panel ' + namedNow.rest;
+              actions.write(prefix + ' ' + next); input?.current?.focus();
+            }}>Panel review</button>
+          <span>Independent reviews at Ask, then one summary from the lead.</span>
+        </div>}
         <div className="chat-input-row">
           <textarea ref={input} rows={1} value={draft.text} maxLength={MAX_ROOM_TEXT} disabled={Boolean(held)} placeholder={held ?? (count === 1 ? `Message ${team.bots[0].name} (Enter to send, Shift+Enter for a new line)` : 'Message the team (Enter to send, Shift+Enter for a new line)')} aria-label="Message to the team" onChange={(event) => actions.write(event.target.value)} onKeyDown={onKeyDown} />
           <button type="button" className="chat-icon send" aria-label="Send" disabled={Boolean(held) || !draft.text.trim()} {...whileBusy(draft.sending)} onClick={actions.send}><Send size={16} /></button>

@@ -20,7 +20,7 @@ export const ROOM_MARK = '[Team room';
 export type RoomWorkState = 'waiting' | 'working' | 'done' | 'failed' | 'stopped';
 interface RoomBase { id: string; /** An ISO instant; shown in the person's local time by the window. */ at: string }
 /** What the person wrote (`text`, as typed), what the bots were given (`ask`, without the leading @names), and the bots it named (`to`, ids; none: the lead or the only bot). */
-export interface RoomPerson extends RoomBase { kind: 'person'; text: string; ask: string; to: string[] }
+export interface RoomPerson extends RoomBase { kind: 'person'; text: string; ask: string; to: string[]; /** A one-shot review, binding the summarizer at submission. */ panelLead?: string }
 /** "Scout handed this to Vera": `note` is the lead's job text, a bot's words. */
 export interface RoomHandoff extends RoomBase { kind: 'handoff'; from: string; fromName: string; to: string; toName: string; note: string }
 /** Trace's own line ("Quill is paused and did not see this."); `botId`: the bot it is about. */

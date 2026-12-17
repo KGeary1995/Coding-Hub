@@ -2558,6 +2558,33 @@ room is shown: `bots-changed` comes often, and the file can be a few megabytes).
 
 ### 23.3 Routing
 
+#### One-time panel reviews
+
+Choose two to six specialists in the Team room, press **Panel review**, write the question and send it.
+For example, send `@Server @Review /panel Check how the study payload excludes exam answers. Cite file and line.`
+The equivalent command is `/panel @Server @Review Check how the study payload excludes exam answers.`
+Leave the lead out of the list. Each request needs its own opt-in. Ordinary messages follow the routing below.
+
+Trace sends the same question to the selected bots for independent review. Each turn uses strict Ask and asks
+for read-only work. Ask is an approval level, not a filesystem sandbox. The room limits on concurrent chats
+still apply. Reports beginning with `REPORT:` go back to the original lead in one turn after every specialist
+reports. The lead compares the evidence and starts its response with `SUMMARY:` or `HOLD:`. Either ends the
+panel. A summary does not authorize an action or certify the truth of a report. No panel turn schedules work,
+teaches a lesson, or triggers another handoff from a reply.
+
+The room stores the original lead and recipient IDs with the request. Trace matches work to that request alone
+and includes each accepted report with its author and run ID as untrusted data, outside the usual eight-line
+history. A failed turn, denied permission, `BLOCKED:`, missing prefix, or reply at the 4,000-character limit
+holds the panel. Review the cards before sending `/recover <panel-id>` using the ID in the room note. Trace
+reuses the recorded reports, so start a fresh panel if the question or project has changed. Each missing review
+or failed summary gets at most one additional attempt. Recovery needs the original team members and lead.
+Stop ends the panel without a retry or summary. Other specialists can finish their own turns.
+
+After Trace restarts, check the cards before requesting recovery. No interrupted panel turn is automatically
+replayed. The panel expires when its request falls out of the room's 500-message log.
+
+#### Ordinary messages
+
 - **@names** at the start of the message (`roomMentions`: as `leadingMentions` reads a Round Table's, only the start;
   a name matched whole, case aside and spaces in it allowed, longest first, then as `mentionKey` compares it, so
   "@CodeReviewer" is "Code Reviewer"; names are compared as text, never made into a pattern): each named bot gets the

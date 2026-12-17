@@ -162,6 +162,18 @@ async function botRoomSmoke() {
     if (await page.evaluate(() => document.hasFocus())) await row.locator('.bot-member-new').waitFor({ state: 'detached' }); else { await sleep(500); assert.equal(await unread(), before1 + 1, 'a room shown while Trace is not in front keeps its count'); console.log('NOTE: Trace’s window was not in front, so “opening the room reads its replies” was not checked; that it keeps its count there was.'); }
     await page.locator('.bot-room .chat-message.user').getByText('one more check').waitFor();
 
+    // A person opts into a panel. Two separate chat turns return to the lead without a further prompt.
+    const baseline = (await works()).length;
+    await box().fill('@Vera @Tess Independent panel smoke');
+    const panel = page.locator('.bot-room').getByRole('button', { name: 'Panel review', exact: true });
+    await panel.click(); assert.equal(await box().inputValue(), '@Vera @Tess /panel Independent panel smoke');
+    await panel.click(); assert.equal(await box().inputValue(), '@Vera @Tess Independent panel smoke');
+    await panel.click(); await box().press('Enter');
+    await until(async () => (await works()).at(-1)?.text === 'SUMMARY: both reports received', 'the lead received both panel reports');
+    const reviews = (await works()).slice(baseline);
+    assert.deepEqual(reviews.map((work) => work.botId), [vera.id, tess.id, scout.id]);
+    assert.ok(reviews.every((work) => work.state === 'done' && work.request === reviews[0].request));
+
     // No lead: the message is refused with what to do, each bot is offered for it, and one press sends it to that bot.
     await ok({ action: 'bot-team-lead', directory: project, botId: null });
     await until(async () => (await page.locator('.bot-main-title p').textContent()) === 'This team has no lead. Name the bot you want, or choose a team lead.', 'the heading says there is no lead');
