@@ -82,7 +82,12 @@ export class TaskPullRequests {
     if (!this.deps.enabled() || this.working.has(id)) return;
     const task = this.deps.tasks.list().find((item) => item.id === id); if (!task || task.status !== 'review') return;
     this.working.add(id);
-    try { const done = await this.deliver(task); if (done) this.note(id, done.note, done.url); }
+    try {
+      const done = await this.deliver(task); if (!done) return;
+      // Edited to another folder while its pull request was opened: that pull request is the old folder's work, never this task's link.
+      const moved = done.url && this.deps.tasks.list().find((item) => item.id === id)?.directory !== task.directory;
+      this.note(id, moved ? `A pull request was opened from ${task.directory}, where this task was until it was changed: ${done.url}. It is not linked to this task.` : done.note, moved ? undefined : done.url);
+    }
     catch (error) { this.note(id, error instanceof Refusal ? error.message : `No pull request was opened: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}`); }
     finally { this.working.delete(id); this.deps.changed(); }
   }
@@ -106,12 +111,21 @@ export class TaskPullRequests {
     // The channel may work in another project or folder since the task was saved or sent: its work is not this folder's changes.
     const bound = async () => { const problem = task.sessionId && this.deps.channelFolder ? await bindingProblem(task, this.deps.channelFolder(task.sessionId)) : null; if (problem) throw new Refusal(`No pull request: ${problem} ${AGAIN}`); };
     await bound();
+    /**
+     * Whether the task still waits in Ready for review as this try read it: false once it was moved on or removed (nothing
+     * more is done), refused once it was edited to another folder, channel or files (the checks ran for what it was).
+     */
+    const still = () => {
+      const now = this.deps.tasks.list().find((item) => item.id === task.id); if (now?.status !== 'review') return false;
+      if (now.directory !== task.directory || now.sessionId !== task.sessionId || now.scope.join('\n') !== task.scope.join('\n')) throw new Refusal(`No pull request: this task was changed while Trace worked on it (its folder, channel or files), so what was checked is not what it asks for now. ${AGAIN}`);
+      return true;
+    };
     const checks = task.sessionId ? await this.deps.checks(task.directory, task.sessionId) : null;
     if (checks?.unsettled) throw new Refusal(`No pull request: ${checks.summary} ${AGAIN}`);
     if (checks && !checks.passed) throw new Refusal(`No pull request: the project's checks did not pass (${checks.summary.replace(/\.$/, '')}). Fix them, or ask the agent to. ${AGAIN}`);
     if (checks && checks.tested === null) throw new Refusal(`No pull request: Trace could not tell which files the checks ran on (too many changed files, or Git did not answer), so it cannot make sure it sends what passed. Commit or set aside some changes. ${AGAIN}`);
     // The checks can take minutes: the person may have moved the task on, or the files changed, meanwhile.
-    if (this.deps.tasks.list().find((item) => item.id === task.id)?.status !== 'review') return null;
+    if (!still()) return null;
     // A task with a pull request sends its changes to that pull request's branch, whatever its name: one opened before 1.59.2
     // from a managed worktree is on coding-hub/<uuid>, and the title may have changed since (not the trace/<title> made now).
     const head = task.pullRequest ? await (this.deps.pullRequestHead ?? pullRequestHead)(root, task.pullRequest) : null;
@@ -121,7 +135,7 @@ export class TaskPullRequests {
     if (prRepo && pushRepo && prRepo !== pushRepo) throw new Refusal(`No changes sent: its pull request (${task.pullRequest}) is in another repository than ${remote} (${pushRepo}), so Trace does not push there.`);
     if (head?.fork) throw new Refusal(`No changes sent: its pull request is opened from another repository (a fork), which Trace does not push to. Push branch ${head.branch} there yourself.`);
     return this.deps.delivery.hold(root, async () => {
-      await bound();
+      await bound(); if (!still()) return null;
       const status = await this.deps.delivery.inspect(root); const all = [...new Set([...status.staged, ...status.unstaged])];
       // Only files in the task's folder (all of it, the repository's top or a folder in it, when it has no files of its own;
       // its checks ran there), and only its files when it has some (paths from the repository's top, scopes from the
@@ -165,6 +179,8 @@ export class TaskPullRequests {
         const folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'trace-task-pr-')); const list = (name: string, names: string[]) => { const file = path.join(folder, name); fs.writeFileSync(file, names.join('\0')); return file; };
         /** Whether any of the task's paths differ from the last commit: in the index (`cached`), else on disk. */
         const differs = (cached: boolean) => this.git(root, ['diff', ...(cached ? ['--cached'] : []), '--no-ext-diff', '--name-only', '-z', '--no-renames', 'HEAD']).then((text) => text.split('\0').some((file) => paths.includes(file)), () => true);
+        // The last commit before this one ('' in a repository with none): what the new commit holds is read against it.
+        const from = await this.git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => '');
         try {
           const add = changes.filter((file) => status.unstaged.includes(file));
           if (add.length) await this.git(root, ['add', `--pathspec-from-file=${list('add', add)}`, '--pathspec-file-nul']);
@@ -174,8 +190,14 @@ export class TaskPullRequests {
         } finally { await fs.promises.rm(folder, { recursive: true, force: true }).catch(() => {}); }
         // Files that changed while they were committed (another program, or the repository's own hooks, such as a formatter)
         // make a commit the checks did not see: it stays here, unpushed, and the next try checks it first.
+        // A hook can also put other files in the commit (git add in pre-commit): files the task did not have, in a state no check saw.
+        const committed = (await this.git(root, from ? ['diff', '--no-ext-diff', '--name-only', '-z', '--no-renames', from, 'HEAD'] : ['ls-tree', '-r', '--name-only', '-z', 'HEAD']).catch(() => null))?.split('\0').filter(Boolean) ?? null;
+        const beyond = committed?.filter((file) => !paths.includes(file)) ?? [];
+        if (checks && (committed === null || beyond.length)) throw new Refusal(`No pull request: ${committed === null ? `Trace could not read what the commit on branch ${branch} holds` : `the repository's own hooks put files in the commit on branch ${branch} that Trace did not (${some(beyond)})`}, so it is not what the checks passed. It was not pushed. ${AGAIN} Trace checks the commit first.`);
         if (checks && (await differs(false) || await filesState(root, paths) !== before)) throw new Refusal(`No pull request: files changed while Trace committed them (the repository's own hooks, or another program), so the commit on branch ${branch} is not what the checks passed. It was not pushed. ${AGAIN} Trace checks the commit first.`);
       }
+      // The commit can take minutes (hooks): a task changed meanwhile is not sent as it was.
+      if (!still()) return null;
       // Never forced: a push GitHub refuses stops here, with what it said.
       await this.git(root, ['push', '--', remote!, `HEAD:refs/heads/${branch}`], 120000).catch((error) => { throw new Refusal(`No pull request: GitHub did not accept the push of branch ${branch}. Your changes are committed on it here. ${error instanceof HubError ? error.message : ''}`); });
       if (task.pullRequest) return { note: `Sent the new changes to its pull request on branch ${branch}.${leftOut}` };

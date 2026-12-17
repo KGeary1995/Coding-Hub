@@ -1,5 +1,13 @@
 ## What's new
 
+1.80.1 closes five gaps a second review found in 1.80.0's fixes.
+
+- **Automatic pull requests: files added by a commit hook.** If a project's own commit hook adds a file to the commit that Trace did not put there, the commit stays on your computer and is not sent until the checks have run with it.
+- **A task changed while Trace works on it.** If you change a task's folder, channel or files while its checks run or its changes are being sent, nothing is sent as it was, and the task says why. A pull request opened a moment before the change is named in a note and never linked to the task in its new project.
+- **A bot's waiting work after a restart.** A webhook or routine that was waiting when Trace quit is not run if its bot was moved to another project in between; its history says so.
+- **A bot's runs a day after updating.** A bot that had already used all its runs for the day before the update can no longer start one more.
+- **Releases.** An automatic release now stops if a newer change is merged while it waits, so it can never build a commit other than the one that was tested.
+
 1.80.0 fixes twelve problems found in a review of 1.79.0, and gives Claude Code your shared rules once.
 
 - **Automatic pull requests send only what passed the checks.** If the checks keep changing files, if a file changes after they pass, if a pre-commit hook rewrites a file, or if the checks ran with changed files the pull request would leave out, the pull request is held and the task says why and what to do. A hook that formats files (lint-staged, Prettier) now stops the first try: the commit stays on your computer, and moving the task to Ready for review again checks it and sends it. A task limited to a subfolder now commits only that folder's changes.

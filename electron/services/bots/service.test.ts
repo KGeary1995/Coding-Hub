@@ -411,6 +411,24 @@ describe('BotService', () => {
     await service.execute({ action: 'bot-pause', id: bot.id, paused: true }); expect(again.runnerArmed()).toBe(false);
   });
 
+  it('does not run a webhook a quit left waiting once its bot was moved to another project: it stays bound to the folder it was queued for', async () => {
+    const { service, clock, delivered, held } = setup('2026-12-07T12:00:00Z'); const [first, second] = [0, 1].map(() => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bot-project-'))));
+    try {
+      const bot = (await service.execute({ action: 'bot-save', bot: botInput({ folder: { kind: 'project', directory: first } }) }) as BotData).bots[0];
+      const hook = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Deploys', trigger: { kind: 'webhook' } }) }) as BotData).bots[0].routines[0];
+      // A webhook waits behind the person's writing; Trace quits; the bot is moved to another project before the next start.
+      held('held'); service.fire(bot.id, hook.id, 'webhook', '{"deploy":"failed"}'); await flush();
+      const waiting = service.store.runs(bot.id).filter((run) => run.result === 'queued'); expect(waiting).toHaveLength(1); expect(waiting[0].folderMark).toMatch(/^[0-9a-f]{32}$/); expect(JSON.stringify(waiting[0])).not.toContain(path.basename(first)); service.close();
+      const { chatSessionId: _chat, paused: _paused, routines: _routines, createdAt: _created, ...kept } = service.store.bot(bot.id); service.store.saveBot({ ...kept, folder: { kind: 'project', directory: second } });
+      held('sent'); delivered.length = 0;
+      const again = new BotService((service as unknown as { store: { root: string } }).store.root, (service as unknown as { host: BotHost }).host, () => clock.now);
+      again.start(); again.stop(); await flush(); await flush();
+      expect(delivered).toHaveLength(0); const runs = service.store.runs(bot.id); expect(runs).toHaveLength(1);
+      expect(runs[0]).toMatchObject({ result: 'skipped', note: 'Interrupted: Trace quit before it ran, and Ops works in another folder now, so Trace did not run it there. Run it again if it still needs doing.' });
+      expect(runs[0].folderMark).toBeUndefined(); expect(runs[0].details).toBeUndefined();
+    } finally { for (const dir of [first, second]) fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('records runs a quit left waiting or going as interrupted, and runs each once more when Trace starts again', async () => {
     const { service, clock, delivered, held } = setup('2026-12-07T12:00:00Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
@@ -1168,6 +1186,17 @@ describe('the bot’s runs a day (audit 1.79.0, finding 9)', () => {
     const again = new BotService(env.root, env.host, () => env.clock.now); expect(await event(env, again, bot, hook, 1000)).toBe(false);
     expect(again.store.runs(bot.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: Ops already made its 200 runs today.' });
    }, 120_000);
+
+  it('after an update from a Trace that kept no count: 200 runs already in the records today stay 200, whatever pushes them out', async () => {
+    const env = setup('2026-12-07T15:00:00Z'); const { bot, hook } = await busyBot(env, 200); const at = env.clock.now.toISOString();
+    // As Trace 1.79 left it: 200 started runs in the records, and no bot-starts.json.
+    for (let n = 0; n < 200; n++) env.service.store.putRun({ id: randomUUID(), botId: bot.id, routineId: hook.id, trigger: 'webhook', at, startedAt: at, endedAt: at, where: 'chat', result: 'done', note: 'Replied in the bot’s chat.' });
+    expect(fs.existsSync(path.join(env.root, 'bot-starts.json'))).toBe(false);
+    // Each skip's own record pushes a started one out of the 200 kept: before, the second event ran as a 201st.
+    for (let n = 1; n <= 5; n++) expect(await event(env, env.service, bot, hook, 200 + n), `event ${200 + n}`).toBe(false);
+    expect(env.service.store.startsToday(bot.id).size).toBe(5);
+    const again = new BotService(env.root, env.host, () => env.clock.now); expect(await event(env, again, bot, hook, 300)).toBe(false);
+  }, 120_000);
 
   it('starts again at local midnight, and gives the runner what is left, counting each of its runs once', async () => {
     const env = setup(); env.clock.now = new Date(2026, 11, 7, 23, 50); env.runnerOn(); const { bot, hook } = await busyBot(env, 3);

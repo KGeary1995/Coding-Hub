@@ -13,13 +13,29 @@ on:
         description: Publish on the downloads page as v<package.json version> (main only)
         type: boolean
         default: false
+      commit:
+        description: The commit this run must be on (auto-release.yml gives the one it checked); empty for any
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  # A run started on a branch builds that branch's newest commit, which can be a later one than whoever started it
+  # checked (main moved on in between). auto-release.yml names the commit it checked, and nothing is built for another.
+  commit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check this is the commit the release was started for
+        env:
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          if [ -n "$COMMIT" ] && [ "$COMMIT" != "$GITHUB_SHA" ]; then echo "::error::This run is on $GITHUB_SHA, but the release was started for $COMMIT: main moved on in between. Nothing is built or published here; the newer commit goes through the release steps itself."; exit 1; fi
   windows:
+    needs: commit
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -60,6 +76,7 @@ jobs:
             release/latest.yml
             release/catalog.json
   mac:
+    needs: commit
     runs-on: macos-latest
     # Notarizing two disk images waits on Apple, so this one gets longer.
     timeout-minutes: 90
