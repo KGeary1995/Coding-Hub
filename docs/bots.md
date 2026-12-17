@@ -64,7 +64,7 @@ id. So no number of skipped, waiting or Team room records pushing older ones out
 a restart keeps the count, and the runner's runs left are counted the same way. A started run its history still shows
 today counts too (runs started before the file was kept). A file that cannot be read (in use for a moment, or damaged) is never
 written over: the count reads the run records meanwhile, and the next start tries the file again. Team room requests, the person's messages and Discord turns
-never count (audit 1.79.0, finding 9).
+never count (audit 1.79.0, finding 9), except for panel reviews, which reserve a daily run per turn.
 
 Webhook secrets are in `bot-secrets.json` (mode 0600), not in `bots.json`, so the Bots page and the phone never read
 them: see section 5.3.
@@ -2565,10 +2565,17 @@ For example, send `@Server @Review /panel Check how the study payload excludes e
 The equivalent command is `/panel @Server @Review Check how the study payload excludes exam answers.`
 Leave the lead out of the list. Each request needs its own opt-in. Ordinary messages follow the routing below.
 
+A panel requires a Git commit and no tracked changes. It covers committed files only. At dispatch,
+on receipt of each result, and on recovery, Trace verifies the commit and the tracked checkout.
+When either changes, start a new review. Each participant (including the lead and each recovery attempt)
+reserves one of its daily runs before delivery. Waiting for a chat reuses the same reservation that day.
+A reservation can be consumed even if delivery fails. Timed-out panel turns are interrupted.
+
 Trace sends the same question to the selected bots for independent review. Each turn uses strict Ask and asks
 for read-only work. Ask is an approval level, not a filesystem sandbox. The room limits on concurrent chats
-still apply. Reports beginning with `REPORT:` go back to the original lead in one turn after every specialist
-reports. The lead compares the evidence and starts its response with `SUMMARY:` or `HOLD:`. Either ends the
+still apply. Each specialist returns one line like `REPORT: src/app.ts:42 | The handler checks the current user's ID.`
+Trace checks the format and that the cited line exists and is nonblank in the pinned commit. This does
+not prove the claim. The original lead gets one turn after every specialist supplies a valid report. The lead compares the evidence and starts its response with `SUMMARY:` or `HOLD:`. Either ends the
 panel. A summary does not authorize an action or certify the truth of a report. No panel turn schedules work,
 teaches a lesson, or triggers another handoff from a reply.
 
@@ -2576,7 +2583,7 @@ The room stores the original lead and recipient IDs with the request. Trace matc
 and includes each accepted report with its author and run ID as untrusted data, outside the usual eight-line
 history. A failed turn, denied permission, `BLOCKED:`, missing prefix, or reply at the 4,000-character limit
 holds the panel. Review the cards before sending `/recover <panel-id>` using the ID in the room note. Trace
-reuses the recorded reports, so start a fresh panel if the question or project has changed. Each missing review
+reuses recorded reports only for the same commit and question. Each missing review
 or failed summary gets at most one additional attempt. Recovery needs the original team members and lead.
 Stop ends the panel without a retry or summary. Other specialists can finish their own turns.
 
@@ -2725,12 +2732,12 @@ routine run's; its result goes to the room only: **no alert, phone, desktop noti
 - **The 30-minute hold** applies as to any chat run (the person writing in that bot's chat, or every bot's chat busy:
   23.6): dropped after 30 minutes, and its work message says so ("Not sent: for 30 minutes you were writing in the bot’s
   chat, or it was busy.", "Not sent: for 30 minutes all 4 bots’ chats were busy.").
-- **Runs a day:** room requests do not count toward `runsPerDay`, and are not stopped by it (the owner's decision: they
+- **Runs a day:** ordinary room requests do not count toward `runsPerDay`, and are not stopped by it (the owner's decision: they
   are the person's, as Discord turns are). `minutesPerRun` still ends a turn with no reply.
 - **Long jobs (rule 9):** a room run is in `active` (and `starting` while it is delivered), and `BotService.running`
   counts a room turn in a chat, so updates and backups wait for it, the lead's routing turn included. A routine's chat
   turn is still counted as its chat channel is, as before.
-- **A restart:** a request left waiting is taken up again once (`reconcile`), from its room (its person message and work
+- **A restart:** outside panels (23.3), a request left waiting is taken up again once (`reconcile`), from its room (its person message and work
   message), under the same work message with a new run. A request a lead handed on keeps its place in its chain from its
   work message (`chain`), else from the hand-off log; with neither it is **not** taken up again (its own hand-offs would
   begin a new count, past the 4 steps), and ends "Interrupted: Trace quit before it ran." One

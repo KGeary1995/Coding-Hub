@@ -39,13 +39,15 @@ import { BotNotifier, fullBody, OUTSIDE_LABEL } from './notify';
 import { redactSecrets } from './threats';
 import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, leadHandoffInstruction, MAX_CHAIN_STEPS, MAX_JOB_CHARS, parseHandoff, type HandoffSettings } from '../../../shared/bot-handoff';
 import { chainOf, handoffRoutineId, HandoffLog, jobHash, roomRoutineId, type HandoffEntry, type HandoffRefusal } from './handoff';
-import { isPanel, panelKey, panelState, panelInstructions, synthesis, PANEL_LIMIT, type Panel } from './panel';
+import { panelRevision } from './panel-revision';
+import { citationOf, isPanel, panelKey, panelState, panelInstructions, synthesis, PANEL_LIMIT, type Panel } from './panel';
 import { busyNote, MAX_ROOM_TEXT, ROOM_CONTEXT_LINES, ROOM_ROUTINE, roomDirectMessage, roomHandedMessage, roomHead, roomLeadMessage, roomMentions, type BotRoomView, type RoomMate, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
 import { BotRooms, clip, type NewRoomMessage } from './room';
 
 export interface SealedSpawn { file: string; args: string[]; cwd: string; env: Record<string, string>; stdin: string }
 /** What the bots need of Trace (main.ts); tests give their own. */
 export interface BotHost {
+  panelRevision?: typeof panelRevision;
   /** Whether the window can open and message channels now. */
   ready(): boolean;
   /** Why no run may start now (an update installing, a backup), or null; a held run waits for the next tick. */
@@ -226,7 +228,7 @@ interface RoomContext { panel?: 'review' | 'summary'; teamId: string; work: stri
 /** The routine as one run asks it: a Run now's `extra` after its instruction. */
 const asked = (routine: Routine, extra?: string): Routine => extra ? { ...routine, instruction: `${routine.instruction.trim()}\n\n${extra}` } : routine;
 /** `untrusted`: the run carried outside input (its lessons wait for the person); `reply` and `denied`: a chat run's last answer and whether an approval was declined in it. */
-interface Active { runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void; untrusted?: boolean; reply?: string; denied?: boolean; /** Its chain, for a Handoff line in its reply. */ chain?: Chain; /** A Team room request. */ room?: RoomContext }
+interface Active { validating?: boolean; runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void; untrusted?: boolean; reply?: string; denied?: boolean; /** Its chain, for a Handoff line in its reply. */ chain?: Chain; /** A Team room request. */ room?: RoomContext }
 /** A run's place in a hand-off chain: the chain's id and the run's step in it (0 for a routine's own run). */
 interface Chain { chain: string; step: number }
 const chainOfItem = (item: Pick<Queued, 'id' | 'handoff' | 'room'>): Chain => item.room?.chain ?? (item.handoff ? { chain: item.handoff.chain, step: item.handoff.step } : { chain: chainOf(item.id), step: 0 });
@@ -1024,15 +1026,29 @@ export class BotService {
   }
   /** Whether a bot can take a room request: in its chat, which a Gemini CLI bot does not have in Trace. */
   private roomTakes(bot: Pick<Bot, 'engine'>) { return bot.engine.engine !== 'gemini'; }
+  private async checkPanel(panel: Panel, teamId: string, citation?: { file: string; line: number }) {
+    const team = this.teams.read().teams.find((item) => item.id === teamId);
+    if (!team || !panel.revision || await (this.host.panelRevision ?? panelRevision)(team.directory, citation) !== panel.revision)
+      throw new HubError('PANEL_STALE', 'The revision or cited line could not be verified. Check tracked changes and start a new panel if the commit changed.');
+  }
+
+  private checkPanelBudget(members: Bot[], ids: string[]) {
+    for (const bot of members) if (ids.includes(bot.id) && this.usedToday(bot, this.now()) >= bot.budgets.runsPerDay)
+      throw new HubError('PANEL_BUDGET', bot.name + ' has reached the daily run limit. No further panel work today.');
+  }
+
   /** Only a person's explicit /panel command can start a review. No model output selects recipients. */
-  private startPanel(directory: string, text: string, ask: string, targets: Bot[], lead?: string) {
+  private async startPanel(directory: string, text: string, ask: string, targets: Bot[], lead?: string) {
     if (!lead || targets.length < 2 || targets.length > PANEL_LIMIT || targets.some((bot) => bot.id === lead))
       throw new HubError('PANEL_NAMES', `Choose a team lead, then use /panel @Name @Name followed by a question. Name 2 to ${PANEL_LIMIT} different specialists, excluding the lead.`);
     const team = this.teamAt(directory);
     if (!team.record || team.record.lead !== lead) throw new HubError('PANEL_TEAM', 'Choose a team lead first.');
-    const panel: Panel = { id: randomUUID(), at: this.now().toISOString(), kind: 'person', text, ask, to: targets.map((bot) => bot.id), panelLead: lead };
+    const revision = await (this.host.panelRevision ?? panelRevision)(team.directory);
+    if (!revision) throw new HubError('PANEL_REVISION', 'A panel needs a Git commit and a clean tracked checkout. Untracked files are outside its scope.');
+    const panel: Panel = { revision, id: randomUUID(), at: this.now().toISOString(), kind: 'person', text, ask, to: targets.map((bot) => bot.id), panelLead: lead };
     const members = this.panelMembers(team.record.id, panel);
-    this.rooms.post(team.record.id, panel, { kind: 'note', text: `Panel ${panelKey(panel)}. Independent reviews at Ask, then one lead summary. If interrupted, check the work before sending /recover ${panelKey(panel)}.` });
+    this.checkPanelBudget(members, [...panel.to, lead]);
+    this.rooms.post(team.record.id, panel, { kind: 'note', text: `Panel ${panelKey(panel)}. Committed files at ${revision.slice(0, 12)} only. Independent reviews at Ask, then one lead summary. If interrupted, check the work before sending /recover ${panelKey(panel)}.` });
     this.dispatchPanel(team.record.id, panel, members, panel.to);
   }
 
@@ -1079,11 +1095,12 @@ export class BotService {
     return this.queue.some((item) => item.room?.request === request) || [...this.active.values()].some((item) => item.room?.request === request);
   }
 
-  private recoverPanel(teamId: string | undefined, key: string) {
+  private async recoverPanel(teamId: string | undefined, key: string) {
     const messages = teamId ? this.rooms.read(teamId).messages : [];
     const matches = messages.filter((m): m is Panel => isPanel(m) && panelKey(m) === key);
     if (!teamId || matches.length !== 1) throw new HubError('PANEL_ID', 'Send /recover followed by the panel ID from this room. Older panels may have expired.');
-    const panel = matches[0]; const members = this.panelMembers(teamId, panel);
+    const panel = matches[0]; await this.checkPanel(panel, teamId);
+    const members = this.panelMembers(teamId, panel);
     // The run file is written first. A quit between writes can leave a terminal run looking busy in the room.
     if (this.panelBusy(panel.id)) throw new HubError('PANEL_STATE', 'This panel is busy. Nothing was sent.');
     for (const card of messages) {
@@ -1095,8 +1112,26 @@ export class BotService {
     if (!saved.messages.some((m) => m.id === panel.id)) throw new HubError('PANEL_ID', 'The panel record is unavailable.');
     const state = panelState(panel, saved.messages);
     if (state.status !== 'held' && state.status !== 'ready') throw new HubError('PANEL_STATE', `This panel is ${state.status}. Nothing was sent.`);
+    this.checkPanelBudget(members, [...state.targets, panel.panelLead]);
     this.rooms.post(teamId, { kind: 'note', text: `You requested recovery of panel ${key}.` });
     this.dispatchPanel(teamId, panel, members, state.targets);
+  }
+
+  private async validatePanelReply(botId: string, active: Active, run: BotRun, reply: string) {
+    const room = active.room!;
+    let error = '';
+    try {
+      const panel = this.rooms.read(room.teamId).messages.find((m): m is Panel => isPanel(m) && m.id === room.request);
+      if (!panel) throw new HubError('PANEL_MISSING', 'Panel record unavailable.');
+      const citation = room.panel === 'review' ? citationOf(replyBody(reply)) : undefined;
+      if (citation === null) throw new HubError('PANEL_REPORT', 'Expected REPORT: path:line | finding. ' + reply.slice(0, 300));
+      await this.checkPanel(panel, room.teamId, citation);
+      this.panelMembers(room.teamId, panel);
+    } catch (e) { error = e instanceof HubError ? e.message : 'Panel verification failed.'; }
+    if (this.active.get(botId) !== active) return;
+    this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, room },
+      { result: error ? 'failed' : 'done', note: error || 'Panel reply received.', summary: reply }, false);
+    this.host.changed();
   }
 
   private panelMessage(bot: Bot, room: RoomContext, head: string, preamble?: string) {
@@ -1108,7 +1143,7 @@ export class BotService {
     const lead = room.panel === 'summary';
     if (lead ? bot.id !== panel.panelLead || reports.length !== panel.to.length : !panel.to.includes(bot.id))
       throw new HubError('PANEL_INCOMPLETE', 'The panel membership or evidence is incomplete.');
-    return roomDirectMessage(head, panel.ask, preamble, lead ? synthesis(reports) : panelInstructions);
+    return roomDirectMessage(head, panel.ask, preamble, 'Review only tracked files at commit ' + panel.revision + '.\n' + (lead ? synthesis(reports) : panelInstructions));
   }
 
   /**
@@ -1117,14 +1152,14 @@ export class BotService {
    * Refused before anything is written while every bot or the team is paused, a name is not the team's, or the message is
    * only names. A named bot that is paused, or cannot take requests here, is told nothing, and the room says so.
    */
-  private roomSend(directory: string, text: string): BotRoomView {
+  private async roomSend(directory: string, text: string): Promise<BotRoomView> {
     if (this.store.data().pausedAll) throw new HubError('BOTS_PAUSED', 'Every bot is paused, so nobody would see this. Turn bots back on first.');
     const team = this.teamAt(directory);
     if (this.teams.unreadable()) throw new HubError('ROOM_RECORDS', 'The teams’ records cannot be read, so the team room cannot be used until they are started again on the Bots page.');
     if (team.record?.paused) throw new HubError('TEAM_PAUSED', `The ${folderName(team.directory)} team is paused, so nobody would see this. Resume the team first.`);
     if (!team.bots.length) throw new HubError('ROOM_NO_BOTS', 'This team has no bots yet. Add a bot first.');
     if (/^\/recover(?:\s|$)/i.test(text)) {
-      this.recoverPanel(team.record?.id, text.slice(8).trim());
+      await this.recoverPanel(team.record?.id, text.slice(8).trim());
       return this.roomView(this.teamAt(directory));
     }
     const panel = /^\/panel(?:\s|$)/i.test(text);
@@ -1135,7 +1170,7 @@ export class BotService {
     if (panel || (named && /^\/panel(?:\s|$)/i.test(ask))) {
       const question = panel ? ask : ask.slice(6).trim();
       if (!question) throw new HubError('ROOM_EMPTY', 'Write a question for the specialists.');
-      this.startPanel(directory, text, question, named?.bots ?? [], team.record?.lead ?? undefined);
+      await this.startPanel(directory, text, question, named?.bots ?? [], team.record?.lead ?? undefined);
       return this.roomView(this.teamAt(directory));
     }
     let targets: Bot[] = named ? named.bots : team.bots; const routing = !named && team.bots.length > 1;
@@ -1384,8 +1419,8 @@ export class BotService {
     // runs can make it again with them (reconcile); never in its history.
     if (!LIVE.has(next.result)) delete next.details;
     try { this.store.putRun(next); } catch { /* Storage unwritable: nothing more can be kept. */ }
-    // Its start counts in the bot's runs today (store.startsToday), apart from the 200 records shown; a Team room request is the person's and never counts.
-    if (change.startedAt && next.routineId !== roomRoutineId(next.botId)) { try { this.store.countStart(next.botId, next.id, change.startedAt); } catch { /* Counted from its record while that is kept. */ } }
+    // Persist starts beyond the 200 display records. Panel reservations are idempotent by run ID.
+    if (change.startedAt && (next.trigger === PANEL_TRIGGER || next.routineId !== roomRoutineId(next.botId))) { try { this.store.countStart(next.botId, next.id, change.startedAt); } catch { /* Counted from its record while that is kept. */ } }
     if (item.routineId === roomRoutineId(item.botId)) this.roomRecord(item, next);
   }
 
@@ -1441,6 +1476,13 @@ export class BotService {
   }
 
   private async begin(item: Queued) {
+    if (item.room?.panel) {
+      const room = item.room;
+      const panel = this.rooms.read(room.teamId).messages.find((m): m is Panel => isPanel(m) && m.id === room.request);
+      if (!panel) throw new HubError('PANEL_MISSING', 'Panel record missing. Ask again.');
+      await this.checkPanel(panel, room.teamId);
+      if (!this.queue.includes(item)) return;
+    }
     let bot: Bot; try { bot = this.store.bot(item.botId); } catch { this.queue.splice(this.queue.indexOf(item), 1); return; }
     // Paused since it was queued (its own switch or its team's): nothing of a paused bot starts.
     if (this.pausedBot(bot)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: 'Skipped: the bot was paused.' }, false); return; }
@@ -1448,10 +1490,9 @@ export class BotService {
     const routine = this.routineOf(bot, item.routineId); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); if (item.handoff) this.finish(item, { result: 'skipped', note: 'Skipped: it no longer takes jobs from other bots.' }); return; }
     // Moved to another folder since it was queued (another project's team): it is not run there (docs/bots.md, section 4.3).
     if (this.movedFrom(bot, item)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} moved to another folder after this was queued, so Trace did not run it there. ${item.room ? 'Ask again' : 'Run it again'} if it still needs doing.` }); return; }
-    // The bot's runs for this computer's day (docs/bots.md, section 2). Team room requests are the person's, as their own chat
-    // messages and Discord turns are: they neither count nor wait for it (the owner's decision); minutesPerRun holds them all.
+    // Ordinary room messages are exempt. Every panel participant, including the lead, spends a daily run.
     const today = this.usedToday(bot, this.now(), item.id);
-    if (!item.room && today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
+    if ((!item.room || item.room.panel) && today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
     const where = this.whereOf(bot, routine);
     // A room request never becomes a task: a bot switched to Gemini CLI since it was queued has no chat to take it in.
     if (where !== 'chat' && item.room) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} is a Gemini CLI bot now, which has no chat in Trace, so it cannot take requests from the team room.` }); return; }
@@ -1468,6 +1509,11 @@ export class BotService {
       : item.handoff ? handoffMessage(head, routine.instruction, item.details ?? '', item.handoff.fromName, Boolean(item.untrusted), preamble, this.closing(bot, routine, chain.step))
       : routineMessage(asked(routine, item.extra), item.fired, item.details, preamble, this.closing(bot, routine));
     const untrusted = Boolean(item.untrusted || item.room?.panel);
+    if (item.room?.panel) {
+      // Reserve before delivery, even across a crash or a held chat. Retrying the same queue item is idempotent.
+      this.store.countStart(bot.id, item.id, this.now().toISOString());
+      if (!this.store.startsToday(bot.id).has(item.id)) throw new HubError('PANEL_ACCOUNTING', 'Unable to record the daily panel budget. Nothing was sent.');
+    }
     if (where === 'chat') {
       this.delivering++;
       let answer: 'sent' | 'held' | 'full';
@@ -1488,7 +1534,11 @@ export class BotService {
         return;
       }
       this.queue.splice(this.queue.indexOf(item), 1);
-      const timer = setTimeout(() => { if (this.active.get(bot.id)?.runId === item.id) this.finish(item, { result: 'failed', note: `No reply within ${bot.budgets.minutesPerRun} minutes. The chat was left as it is.` }); }, bot.budgets.minutesPerRun * 60_000); timer.unref?.();
+      const timer = setTimeout(() => {
+        if (this.active.get(bot.id)?.runId !== item.id) return;
+        this.finish(item, { result: 'failed', note: 'No reply within ' + bot.budgets.minutesPerRun + ' minutes.' + (item.room?.panel ? ' Panel turn stopped.' : ' The chat was left as it is.') });
+        if (item.room?.panel) this.stopRoomTurn(bot, item.id);
+      }, bot.budgets.minutesPerRun * 60_000); timer.unref?.();
       this.active.set(bot.id, { runId: item.id, where, sessionId: bot.chatSessionId, timer, untrusted, chain, ...(item.room ? { room: item.room } : {}) });
       this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Sent to the bot’s chat.' }); this.host.changed(); return;
     }
@@ -1510,11 +1560,11 @@ export class BotService {
   /**
    * The bot's runs started this computer's day (docs/bots.md, section 2): its own count (`bot-starts.json`), which no number of
    * records can push out, with any started run its history still shows today (counted before that file was kept). Each start
-   * counts once, Trace's and the runner's alike (by run id). Team room requests are the person's: never counted.
+   * counts once, Trace's and the runner's alike (by run id). Only ordinary room messages are exempt.
    */
   private usedToday(bot: Bot, now: Date, except?: string): number {
     const ids = this.store.startsToday(bot.id);
-    for (const run of this.store.runs(bot.id)) if (run.startedAt && sameDay(run.startedAt, now) && run.routineId !== roomRoutineId(bot.id)) ids.add(run.id);
+    for (const run of this.store.runs(bot.id)) if (run.startedAt && sameDay(run.startedAt, now) && (run.trigger === PANEL_TRIGGER || run.routineId !== roomRoutineId(bot.id))) ids.add(run.id);
     if (except) ids.delete(except); return ids.size;
   }
   /** Whether the bot works in another folder now than the one a queued item was queued for. One that cannot be said is left to its start. */
@@ -1781,6 +1831,12 @@ export class BotService {
       if (active.where !== 'chat' || active.sessionId !== sessionId) continue;
       const run = this.store.runs(botId).find((entry) => entry.id === active.runId); if (!run) { this.active.delete(botId); continue; }
       const reply = text ?? active.reply;
+      if (active.room?.panel && !isError && !active.denied && (reply?.length ?? 0) < MAX_ROOM_TEXT) {
+        if (active.validating) continue;
+        active.validating = true;
+        void this.validatePanelReply(botId, active, run, reply ?? '');
+        continue;
+      }
       const held = active.room?.panel && (active.denied ? 'Panel evidence held because permission was denied.'
         : (reply?.length ?? 0) >= MAX_ROOM_TEXT ? 'Panel evidence held because the reply reached the room limit.' : undefined);
       // `room`: its work message is in the room the request came from, wherever the bot's folder puts it now.

@@ -22,6 +22,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function botRoomSmoke() {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'coding-hub-bot-room-'))); const bin = path.join(root, 'bin'); const log = path.join(root, 'received.log');
   const project = path.join(root, 'App'); await botChatClis(bin); await mkdir(path.join(root, 'home')); await mkdir(project);
+  const git = (...args) => require('node:child_process').execFileSync('git', ['-C', project, ...args], { windowsHide: true, stdio: 'pipe' });
+  git('init'); await writeFile(path.join(project, 'README.md'), 'Fixture evidence\n'); git('add', 'README.md');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '-m', 'fixture');
   const env = { ...process.env, ...NO_DRIVE, BOT_CHAT_LOG: log, CODING_HUB_STORAGE_DIR: path.join(root, 'storage'), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), CODING_HUB_TEST_NO_CLI_UPDATES: '1',
     // No chat stops for being idle while this runs (10 minutes): an idle stop would otherwise fall anywhere among the requests
     // sent here. A room request starting a stopped chat is the first one below; one starting it again after its idle stop is

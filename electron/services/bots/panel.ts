@@ -7,11 +7,18 @@ export const isPanel = (message: RoomMessage): message is Panel => message.kind 
 export const panelKey = (panel: Panel) => panel.id.slice(0, 12);
 export const PANEL_LIMIT = 6;
 
+/** One primary citation per review. The host also checks that the cited Git blob and line exist. */
+export function citationOf(text: string) {
+  const match = /^REPORT: ([\w .@/-]+):([1-9]\d{0,7}) \| (\S[^\r\n]{9,})$/u.exec(text.trim());
+  if (!match || /\b(?:blocked|no evidence|cannot verify|unable to verify|not verified|insufficient evidence)\b/i.test(match[3])) return null;
+  return { file: match[1], line: Number(match[2]) };
+}
+
 /** A completed transport is not evidence. A clipped or unstructured answer never opens the next stage. */
 function accepted(work: RoomWork, lead: boolean) {
   const text = work.text?.trim() ?? '';
   return work.state === 'done' && (work.text?.length ?? 0) < MAX_ROOM_TEXT &&
-    (lead ? /^(SUMMARY|HOLD):\s*\S/i : /^REPORT:\s*\S/i).test(text);
+    (lead ? /^HOLD:\s*\S/i.test(text) || (/^SUMMARY:\s*\S/i.test(text) && !/\b(?:blocked|no evidence|cannot verify|insufficient evidence)\b/i.test(text)) : Boolean(citationOf(text)));
 }
 
 /** Fold only the work of this request, in insertion order (the clock can move). No retries of Stop. */
@@ -33,7 +40,7 @@ export function panelState(panel: Panel, messages: RoomMessage[]) {
   return { status, targets, reports, summary };
 }
 
-export const panelInstructions = 'Independently review the request in your specialty. Read only. No changes, external actions or handoffs. Start with REPORT: and cite specific evidence, or start with BLOCKED: and explain the gap. Keep the reply under 3500 characters.';
+export const panelInstructions = 'Independently review the request in your specialty. Read only. No changes, external actions or handoffs. Review committed files only. Return exactly one plain line in the form REPORT: relative/file.ext:23 | specific finding and supporting evidence (at least 10 characters). Cite a nonblank line. If unable to verify, start with BLOCKED: and explain the gap. Keep the reply under 3500 characters.';
 
 /** JSON keeps each attribution unambiguous. Escape the whole bundle, including names, as untrusted data. */
 export function synthesis(reports: RoomWork[]) {

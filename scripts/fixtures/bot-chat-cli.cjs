@@ -102,8 +102,8 @@ if (ENGINE === 'codex' && args[0] === 'app-server') {
     }
     // A team lead handing its Team room request to a teammate: one sentence, then the Handoff line Trace reads.
     const handed = /You lead this team/.test(text) && /Handoff: <bot name>/.test(text) ? /The person asks the team:\s*handoff (\S+) ([^\n]+)/.exec(text) : null;
-    const panel = text.includes('Independent panel smoke') && text.includes('Start with REPORT:') ? 'REPORT: fixture evidence'
-      : text.includes('Independent panel smoke') && text.includes('Start with SUMMARY:') && text.match(/REPORT: fixture evidence/g)?.length === 2 ? 'SUMMARY: both reports received' : null;
+    const panel = text.includes('Independent panel smoke') && text.includes('form REPORT:') ? 'REPORT: README.md:1 | fixture evidence'
+      : text.includes('Independent panel smoke') && text.includes('Start with SUMMARY:') && text.match(/fixture evidence/g)?.length === 2 ? 'SUMMARY: both reports received' : null;
     const answer = () => { reply(id, panel ?? (handed ? `${handed[1]} should take this.\nHandoff: ${handed[1]}: ${handed[2]}` : `Reply ${count} to: ${text.slice(0, 200)}`)); done(); };
     // Held until the test releases it (a file beside the log): the turn stays under way for exactly as long as the test needs.
     const held = /hold:([a-z0-9]+)/.exec(text);
