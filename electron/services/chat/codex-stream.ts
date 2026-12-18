@@ -10,7 +10,7 @@ const shorten = (value: string) => value.length > TOOL_RESULT_LIMIT ? value.slic
 const record = (value: unknown) => (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
 
 /** How a Codex thread starts: the model and reasoning chosen for the channel, and a saved thread to resume. */
-export interface CodexThreadOptions { cwd: string; model: string; reasoningEffort: string | null; resumeId?: string; /** A side chat: the thread to copy (thread/fork), read-only. */ forkOf?: string; permissions?: PermissionLevel; /** Where a steered message's id comes from (random); a replay gives the same ones (runner step 2). */ ids?: () => string }
+export interface CodexThreadOptions { /** Saved with the runner protocol so replay uses the same approval IDs. */ approvalScope?: string; cwd: string; model: string; reasoningEffort: string | null; resumeId?: string; /** A side chat: the thread to copy (thread/fork), read-only. */ forkOf?: string; permissions?: PermissionLevel; /** Where a steered message's id comes from (random); a replay gives the same ones (runner step 2). */ ids?: () => string }
 /** Codex's approval policy and sandbox per level (the app server's names); `ask` keeps what Codex started with. */
 const APPROVAL = { edits: 'on-request', full: 'never' } as const;
 const SANDBOX = { edits: 'workspace-write', full: 'danger-full-access' } as const;
@@ -28,6 +28,7 @@ const FORK_POLICY = { approvalPolicy: 'untrusted', sandbox: { type: 'readOnly' }
 export class CodexStream implements ChatStream {
   private lines = new Lines(); private nextId = 1;
   private calls = new Map<number, (message: Record<string, unknown>) => void>();
+  private approvalNumber = 0;
   private approvals = new Map<string, { id: number | string; method: string }>();
   private threadId: string | null = null; private turnId: string | null = null;
   /**
@@ -208,7 +209,9 @@ export class CodexStream implements ChatStream {
     if (!method && typeof message.id === 'number' && this.calls.has(message.id)) { const done = this.calls.get(message.id)!; this.calls.delete(message.id); done(message); return; }
     // A request from Codex: approvals become cards; anything else is declined so Codex does not wait.
     if (method && message.id !== undefined) {
-      const requestId = `codex-${String(message.id)}`;
+      // A resumed chat retains earlier cards, but a new app server starts its RPC IDs over.
+      // Keep the original wire ID for answers and the old card format for pre-scope tapes.
+      const requestId = this.options.approvalScope ? `codex-${this.options.approvalScope}-${++this.approvalNumber}` : `codex-${String(message.id)}`;
       if (method === 'item/commandExecution/requestApproval' || method === 'execCommandApproval') {
         const command = text(params.command) || (Array.isArray(params.command) ? (params.command as unknown[]).map(text).join(' ') : '');
         this.approvals.set(requestId, { id: message.id as number | string, method });

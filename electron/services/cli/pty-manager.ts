@@ -648,7 +648,7 @@ export class PtyManager {
       // A terminal run starts in the background runner when there is one; without it (it failed to start), here.
       // A Gemini terminal's start is kept with it, so a Trace that takes it up again still finds the conversation it wrote (adopt).
       const since = Date.now(); const geminiTerminal = session.engine === 'gemini' && !chat;
-      const codex: Omit<CodexThreadOptions, 'ids'> | undefined = chat && request.config.engine === 'codex' ? { cwd, model: request.config.model, reasoningEffort: request.config.reasoningEffort, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), permissions: level } : undefined;
+      const codex: Omit<CodexThreadOptions, 'ids'> | undefined = chat && request.config.engine === 'codex' ? { approvalScope: session.runId, cwd, model: request.config.model, reasoningEffort: request.config.reasoningEffort, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), permissions: level } : undefined;
       // A Claude Code or Codex chat starts there too when the person turned that on (docs/background-runner.md, section
       // 10); not a side chat, which has no channel of its own. Gemini and custom agents' chats are not kept (section 10).
       const keptChat: HeldChat | null = chat && (session.engine === 'claude' || session.engine === 'codex') && !isSideConfig(request.config) && this.dependencies.held?.spawnChat && this.dependencies.chatsHeld?.() === true ? { seed: randomUUID(), level, ...(codex ? { codex } : {}) } : null;

@@ -8,7 +8,7 @@
 //   "slow …"    is answered after 8 s (a first word streams at once), so the turn can be interrupted or found busy;
 //   "… hold:<token> …" is answered only once the file `release-<token>` stands beside BOT_CHAT_LOG (a first word streams at
 //                once): the test lets the reply go when it has seen what it came to see, so nothing rests on a fixed time;
-//   "approve …" asks to write a file (Claude: control_request/can_use_tool; Codex: not supported here);
+//   "approve …" asks to write a file (Claude: control_request/can_use_tool; Codex: asks to read the commit);
 //   "handoff <name> <job>", asked of a team's lead in its Team room turn (the message says "You lead this team" and gives
 //                the Handoff line to use), is answered with one sentence and a closing `Handoff: <name>: <job>` line, as a
 //                real lead hands a request on (scripts/lib/bot-room-smoke.cjs); to any other bot it is an ordinary message;
@@ -29,12 +29,19 @@ const out = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 
 if (ENGINE === 'codex' && args[0] === 'app-server') {
   log({ type: 'start', mode: 'app-server', botPrompt: args.join(' ').includes('BOT-CHAT-RULE') });
-  let thread = null; let turn = 0; let file = null;
+  let thread = null; let turn = 0; let file = null; let pending = null;
   const keep = (payload) => { if (file) fs.appendFileSync(file, JSON.stringify({ type: 'response_item', timestamp: new Date().toISOString(), payload }) + '\n'); };
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
     let message; try { message = JSON.parse(line); } catch { return; }
     if (message.id === undefined) return;
     const { method, params = {} } = message;
+    if (pending && message.id === 0 && message.result) {
+      const decision = message.result.decision;
+      log({ type: 'codex-answer', decision });
+      out({ method: 'item/completed', params: { threadId: thread, item: { type: 'agentMessage', id: randomUUID(), text: pending.panel && decision === 'accept' ? 'REPORT: README.md:1 | fixture evidence' : 'Decision: ' + decision } } });
+      out({ method: 'turn/completed', params: { threadId: thread, turn: { id: pending.id, status: 'completed' } } });
+      pending = null; return;
+    }
     if (method === 'initialize') out({ id: message.id, result: { userAgent: 'bot-chat-stand-in' } });
     else if (method === 'model/list') out({ id: message.id, result: { data: [], nextCursor: null } });
     else if (method === 'thread/start' || method === 'thread/resume') {
@@ -50,6 +57,12 @@ if (ENGINE === 'codex' && args[0] === 'app-server') {
       keep({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
       out({ id: message.id, result: { turn: { id } } });
       out({ method: 'turn/started', params: { threadId: thread, turn: { id } } });
+      // Like a fresh app-server process, start the server request counter at zero.
+      if (text.includes('approve commit') || text.includes('panel shell check')) {
+        pending = { id, panel: text.includes('form REPORT:') };
+        out({ id: 0, method: 'item/commandExecution/requestApproval', params: { threadId: thread, turnId: id, itemId: item, command: 'git show HEAD' } });
+        return;
+      }
       out({ method: 'item/agentMessage/delta', params: { threadId: thread, itemId: item, delta: answer } });
       out({ method: 'item/completed', params: { threadId: thread, item: { type: 'agentMessage', id: item, text: answer } } });
       keep({ type: 'message', role: 'assistant', id: item, content: [{ type: 'output_text', text: answer }] });
