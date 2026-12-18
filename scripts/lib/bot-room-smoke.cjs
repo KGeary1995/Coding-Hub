@@ -22,6 +22,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function botRoomSmoke() {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'coding-hub-bot-room-'))); const bin = path.join(root, 'bin'); const log = path.join(root, 'received.log');
   const project = path.join(root, 'App'); await botChatClis(bin); await mkdir(path.join(root, 'home')); await mkdir(project);
+  const git = (...args) => require('node:child_process').execFileSync('git', ['-C', project, ...args], { windowsHide: true, stdio: 'pipe' });
+  git('init'); await writeFile(path.join(project, 'README.md'), 'Fixture evidence\n'); git('add', 'README.md');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '-m', 'fixture');
   const env = { ...process.env, ...NO_DRIVE, BOT_CHAT_LOG: log, CODING_HUB_STORAGE_DIR: path.join(root, 'storage'), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), CODING_HUB_TEST_NO_CLI_UPDATES: '1',
     // No chat stops for being idle while this runs (10 minutes): an idle stop would otherwise fall anywhere among the requests
     // sent here. A room request starting a stopped chat is the first one below; one starting it again after its idle stop is
@@ -161,6 +164,18 @@ async function botRoomSmoke() {
     await openRoom();
     if (await page.evaluate(() => document.hasFocus())) await row.locator('.bot-member-new').waitFor({ state: 'detached' }); else { await sleep(500); assert.equal(await unread(), before1 + 1, 'a room shown while Trace is not in front keeps its count'); console.log('NOTE: Trace’s window was not in front, so “opening the room reads its replies” was not checked; that it keeps its count there was.'); }
     await page.locator('.bot-room .chat-message.user').getByText('one more check').waitFor();
+
+    // A person opts into a panel. Two separate chat turns return to the lead without a further prompt.
+    const baseline = (await works()).length;
+    await box().fill('@Vera @Tess Independent panel smoke');
+    const panel = page.locator('.bot-room').getByRole('button', { name: 'Panel review', exact: true });
+    await panel.click(); assert.equal(await box().inputValue(), '@Vera @Tess /panel Independent panel smoke');
+    await panel.click(); assert.equal(await box().inputValue(), '@Vera @Tess Independent panel smoke');
+    await panel.click(); await box().press('Enter');
+    await until(async () => (await works()).at(-1)?.text === 'SUMMARY: both reports received', 'the lead received both panel reports');
+    const reviews = (await works()).slice(baseline);
+    assert.deepEqual(reviews.map((work) => work.botId), [vera.id, tess.id, scout.id]);
+    assert.ok(reviews.every((work) => work.state === 'done' && work.request === reviews[0].request));
 
     // No lead: the message is refused with what to do, each bot is offered for it, and one press sends it to that bot.
     await ok({ action: 'bot-team-lead', directory: project, botId: null });

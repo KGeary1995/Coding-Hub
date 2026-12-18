@@ -18,7 +18,7 @@ import { save } from '../workbench/local-store';
 const at = z.iso.datetime(); const id = z.uuid();
 const base = { id, at };
 const messageSchema = z.discriminatedUnion('kind', [
-  z.object({ ...base, kind: z.literal('person'), text: z.string().max(MAX_ROOM_TEXT), ask: z.string().max(MAX_ROOM_TEXT), to: z.array(id).max(50) }).strip(),
+  z.object({ ...base, kind: z.literal('person'), text: z.string().max(MAX_ROOM_TEXT), ask: z.string().max(MAX_ROOM_TEXT), to: z.array(id).max(50), panelLead: id.optional(), revision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional() }).strip(),
   z.object({ ...base, kind: z.literal('handoff'), from: id, fromName: z.string().max(200), to: id, toName: z.string().max(200), note: z.string().max(MAX_JOB_CHARS) }).strip(),
   z.object({ ...base, kind: z.literal('note'), text: z.string().max(MAX_ROOM_NOTE), botId: id.optional() }).strip(),
   z.object({ ...base, kind: z.literal('work'), botId: id, name: z.string().max(200), request: id, runId: id, sessionId: id, marker: z.string().max(200), state: z.enum(['waiting', 'working', 'done', 'failed', 'stopped']),

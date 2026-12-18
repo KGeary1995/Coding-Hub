@@ -26,6 +26,14 @@ const work = (id: string, bot: BotView, state: RoomWork['state'], change: Partia
 const room = (messages: RoomMessage[], change: Partial<BotRoomView> = {}): RoomState => ({ loaded: true, error: '', view: { team: { id: 'team-1', directory: 'C:\\Work\\App', lead: 'a' }, messages, working: messages.flatMap((message) => message.kind === 'work' && (message.state === 'waiting' || message.state === 'working') ? [{ botId: message.botId, runId: message.runId, work: message.id, state: message.state }] : []), ...change } });
 const draw = (change: Partial<TeamRoomViewProps> = {}) => renderToStaticMarkup(<TeamRoomView team={teamOf([scout, vera, tess])} pausedAll={false} room={room([])} threads={{}} draft={EMPTY_DRAFT} busy={false} now={NOW} actions={actions} {...change} />);
 const draft = (change: Partial<RoomDraft>): RoomDraft => ({ ...EMPTY_DRAFT, ...change });
+it('offers panel review only for multiple named specialists without the lead', () => {
+  const render = (text: string) => draw({ draft: draft({ text }) });
+  expect(render('@Vera @Tess review')).toContain('Panel review');
+  expect(render('@Vera @Tess /panel review')).toMatch(/aria-pressed="true"[^>]*>Panel review/);
+  expect(render('@Vera review')).not.toContain('Panel review');
+  expect(render('@Scout @Tess review')).not.toContain('Panel review');
+});
+
 const thread = (items: ChatThread['items'], change: Partial<ChatThread> = {}): ChatThread => ({ runId: 'run-1', items, results: {}, busy: true, model: null, ...change });
 
 describe('the Team room’s heading and what it says of who answers', () => {
