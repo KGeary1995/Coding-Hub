@@ -19,7 +19,8 @@ const { quitTrace } = require('./quit.cjs');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function botRoomSmoke() {
+// Standalone: node scripts/lib/bot-room-smoke.cjs --approvals runs two supervised panels across an idle restart.
+async function botRoomSmoke({ approvals = false } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'coding-hub-bot-room-'))); const bin = path.join(root, 'bin'); const log = path.join(root, 'received.log');
   const project = path.join(root, 'App'); await botChatClis(bin); await mkdir(path.join(root, 'home')); await mkdir(project);
   const git = (...args) => require('node:child_process').execFileSync('git', ['-C', project, ...args], { windowsHide: true, stdio: 'pipe' });
@@ -29,7 +30,7 @@ async function botRoomSmoke() {
     // No chat stops for being idle while this runs (10 minutes): an idle stop would otherwise fall anywhere among the requests
     // sent here. A room request starting a stopped chat is the first one below; one starting it again after its idle stop is
     // room-chats.test.ts's, and the idle stop itself in a running Trace is the bot-chat part's.
-    CODING_HUB_TEST_BOT_CHAT_IDLE_MS: '600000' };
+    CODING_HUB_TEST_BOT_CHAT_IDLE_MS: approvals ? '6000' : '600000' };
   env.USERPROFILE = env.HOME = path.join(root, 'home'); delete env.ELECTRON_RUN_AS_NODE; delete env.CODING_HUB_RUNNER;
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'; env[pathKey] = bin + path.delimiter + (env[pathKey] ?? '');
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..', '..'), '--production'];
@@ -61,9 +62,9 @@ async function botRoomSmoke() {
   try {
     await launch();
     // A size of its own, as design-smoke sets one (the details beside the page), and Trace in front: unread goes by whether the person can see the room.
-    await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; if (win.isMaximized()) win.unmaximize(); win.setSize(1440, 960); win.show(); win.focus(); win.webContents.focus(); });
+    await app.evaluate(({ BrowserWindow }, hidden) => { const win = BrowserWindow.getAllWindows()[0]; if (win.isMaximized()) win.unmaximize(); win.setSize(1440, 960); if (!hidden) { win.show(); win.focus(); win.webContents.focus(); } }, env.CODING_HUB_TEST_HIDDEN === '1');
     // A team of three in one project folder, Scout its lead. Each asks before it edits, with the stand-in as its agent.
-    const made = {}; for (const [name, title] of [['Scout', 'Team lead'], ['Vera', 'Reviewer'], ['Tess', 'Tester']]) made[name] = (await ok({ action: 'bot-save', bot: { ...chatBot(name), title, folder: { kind: 'project', directory: project } } })).bots.find((item) => item.name === name);
+    const made = {}; for (const [name, title] of [['Scout', 'Team lead'], ['Vera', 'Reviewer'], ['Tess', 'Tester']]) made[name] = (await ok({ action: 'bot-save', bot: { ...chatBot(name, approvals && name !== 'Scout' ? 'codex' : 'claude'), title, folder: { kind: 'project', directory: project } } })).bots.find((item) => item.name === name);
     const { Scout: scout, Vera: vera, Tess: tess } = made;
     await ok({ action: 'bot-team-lead', directory: project, botId: scout.id });
     await openView(page, 'Bots'); await page.locator('.bot-teams').waitFor();
@@ -74,6 +75,32 @@ async function botRoomSmoke() {
     assert.equal(await page.locator('.bot-room [role="log"]').getAttribute('aria-label'), 'Team room conversation');
     await page.locator('.bot-room-empty').waitFor(); assert.match(await page.locator('.bot-room-empty').textContent(), /^Nothing has been asked here yet\./);
     assert.deepEqual(await page.locator('.bot-room [aria-label="Ask the team"] button').allTextContents(), ['What needs me today?', 'Review the latest change', 'Run every check', 'Draft the release note']);
+    if (approvals) {
+      for (const round of [1, 2]) {
+        await say('/panel @Vera @Tess Independent panel smoke panel shell check ' + round);
+        const allow = (where) => where.getByRole('button', { name: 'Allow', exact: true });
+        await allow(block(vera)).waitFor(); await allow(block(tess)).waitFor();
+        await page.locator('.needs-you-cell').click();
+        const dialog = page.getByRole('dialog', { name: 'Needs you' });
+        const requests = dialog.getByRole('listitem');
+        assert.equal(await requests.count(), 2);
+        await requests.filter({ hasText: 'Vera needs you' }).getByRole('button', { name: 'Answer' }).click();
+        await allow(page.locator('.bot-talk')).click();
+        await openRoom();
+        await allow(block(tess)).click();
+        await until(async () => {
+          const rows = await works();
+          return rows.length === round * 3 && rows.at(-1).text === 'SUMMARY: both reports received';
+        }, 'two independent approvals and the lead summary');
+        await page.locator('.needs-you-cell').waitFor({ state: 'detached' });
+        if (round === 1) await until(async () => (await ok({ action: 'bot-chat-list' })).every((chat) => chat.status === 'stopped'), 'idle stop', 60000);
+      }
+      assert.deepEqual((await botChatLog(log)).filter((entry) => entry.type === 'codex-answer').map((entry) => entry.decision), Array(4).fill('accept'));
+      assert.deepEqual(errors, []);
+      await quit();
+      console.log('PASS: two simultaneous approvals from Needs you and Team room, repeated after idle restart, both lead summaries received.');
+      return;
+    }
     await shoot('empty');
 
     // A bot named with its chip: its name goes to the front of the message, and the request goes straight to it. The host
@@ -209,4 +236,4 @@ async function botRoomSmoke() {
   }
 }
 module.exports = { botRoomSmoke };
-if (require.main === module) botRoomSmoke().catch((error) => { console.error(error); process.exitCode = 1; });
+if (require.main === module) botRoomSmoke({ approvals: process.argv.includes('--approvals') }).catch((error) => { console.error(error); process.exitCode = 1; });

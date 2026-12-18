@@ -1,5 +1,10 @@
 ## What's new
 
+1.81.1 improves long desktop chats and fixes missing Codex approval controls.
+
+- **Long conversations.** Trace shows the latest 80 entries by default to reduce freezes when resizing busy channels. Use Show earlier messages to read older entries without losing your place. Pending approvals stay visible.
+- **Resumed Codex chats.** New requests now keep their own Allow and Deny controls when Codex restarts after going idle, even if it reuses an earlier request number.
+
 1.81.0 adds supervised panel reviews in the Team room.
 
 - **Ask several specialists at once.** Name two to six teammates, select Panel review and send a question. Each reviews independently at Ask. The lead gets their reports together and can flag disagreements or missing evidence.

@@ -121,11 +121,27 @@ async function botChatSmoke() {
     await openBot(vera); assert.ok(!(await thread()).includes('hello there'), 'another bot’s conversation is shown');
     await say('hello codex', 'Vera'); await until(async () => (await thread()).includes('Reply 1 to: hello codex'), 'the Codex bot’s reply');
     assert.equal(await page.locator('.session-tile').count(), 0);
+    await say('approve commit', 'Vera');
+    await allow.click();
+    await until(async () => (await thread()).includes('Decision: accept'), 'one-time Codex approval');
     await openBot(bot); await until(async () => (await thread()).includes('Reply 1 to: hello there'), 'Scout’s conversation again');
 
     // Idle: each stops by itself; the box still takes a message (which would start it again).
     await until(async () => (await ok({ action: 'bot-chat-list' })).every((chat) => chat.status === 'stopped'), 'the idle stop', 60000);
     assert.equal(await box().isEnabled(), true);
+
+    // The same window keeps the old decision while a new process reuses request 0.
+    await openBot(vera);
+    await say('approve commit again', 'Vera');
+    await page.locator('.needs-you-cell').click();
+    await page.getByRole('dialog', { name: 'Needs you' }).getByRole('button', { name: 'Answer', exact: true }).click();
+    await allow.waitFor();
+    assert.equal(await allow.count(), 1);
+    await page.locator('.bot-talk').getByRole('button', { name: 'Deny', exact: true }).click();
+    await until(async () => (await thread()).includes('Decision: decline'), 'new Codex approval after idle restart');
+    assert.ok((await thread()).includes('Decision: accept'));
+    assert.deepEqual((await botChatLog(log)).filter((entry) => entry.type === 'codex-answer').map((entry) => entry.decision), ['accept', 'decline']);
+    await until(async () => (await page.locator('.needs-you-cell').count()) === 0, 'Codex approval cleared');
 
     // Trace restarts: the saved conversation shows while the chat is stopped, and a message resumes that conversation.
     await quit(); await launch(); await openBot(bot);

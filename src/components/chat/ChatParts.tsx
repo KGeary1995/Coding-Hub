@@ -1,4 +1,4 @@
-import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, Settings2, Sparkle, Square, TerminalSquare, TriangleAlert, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
 import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, toolSummary, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState, type SubagentStep } from '../../../shared/chat';
@@ -309,6 +309,39 @@ export function ThreadItems({ entries, table, answerFor, view, tileAnnounces = f
   return <>{entries.map(({ item, seat, thread }) => { const { hidden, decided, carded } = threadLinks(thread.items); if (hidden.has(item.id)) return null;
     return <Item key={seat.lead ? item.id : `${seat.id}-${item.id}`} item={item} results={thread.results} agents={thread.agents} agent={seat.name} engine={seat.engine} author={table ? seat.colour : undefined} shade={table && seat.shade ? true : undefined} role={table ? seat.role : undefined} decided={decided.get(item.id)} carded={carded.get(item.id)} quiet={tileAnnounces && seat.lead ? true : undefined} answer={answerFor(seat.id)} view={view} />; })}</>;
 }
+/** Desktop channels keep the full thread in the store. Only the recent part needs layout in
+ * every tile on resize. Keep outstanding questions and approvals reachable across the cutoff. */
+export const HISTORY_PAGE = 80;
+export function channelPage(entries: ThreadEntry[], start: number) {
+  if (start <= 0) return entries;
+  return entries.filter(({ item }, index) => index >= start || (item.kind === 'permission' && !item.answer));
+}
+
+export function ChannelHistory({ away, onEarlier, entries, ...props }: Parameters<typeof ThreadItems>[0] & { away: boolean; onEarlier: () => void }) {
+  // While reading, keep the first row fixed as replies arrive. Back at Latest, release older pages.
+  const [first, setFirst] = useState<number | null>(null);
+  const start = Math.min(first ?? Infinity, Math.max(0, entries.length - HISTORY_PAGE));
+  const anchor = useRef<{ element: HTMLElement; below: number } | null>(null);
+  useLayoutEffect(() => {
+    if (away && first === null) setFirst(start);
+    if (!away && first !== null) setFirst(null);
+  }, [away, first, start]);
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    if (saved) { anchor.current = null; saved.element.scrollTop = saved.element.scrollHeight - saved.below; }
+  }, [start]);
+  const page = useMemo(() => channelPage(entries, start), [entries, start]);
+  return <>
+    {start > 0 && <button type="button" className="quiet-button small chat-earlier" onClick={(event) => {
+      const element = event.currentTarget.parentElement!;
+      anchor.current = { element, below: element.scrollHeight - element.scrollTop };
+      onEarlier();
+      setFirst(Math.max(0, start - HISTORY_PAGE));
+    }}>Show earlier messages</button>}
+    <ThreadItems {...props} entries={page} />
+  </>;
+}
+
 /**
  * Whether a chat should keep following new content after a scroll: not once the person scrolled up, however little
  * (a wheel's first step during a fast reply is often under the 40 px that counts as the bottom, and new text pulled

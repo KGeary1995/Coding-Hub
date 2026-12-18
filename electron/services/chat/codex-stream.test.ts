@@ -231,6 +231,20 @@ describe('Codex chat protocol', () => {
       { type: 'done', isError: false, error: null },
     ]);
   });
+  it('keeps repeated server IDs distinct across restarts and stable when replaying the same run', () => {
+    const request = (approvalScope: string) => {
+      const { stream, sent, events } = codex({ cwd: '/p', model: '', reasoningEffort: null, approvalScope });
+      stream.push(JSON.stringify({ id: 0, method: 'item/commandExecution/requestApproval', params: { command: 'git show HEAD' } }) + '\n');
+      const event = events[0]; if (event.type !== 'permission') throw new Error('Expected an approval');
+      return { stream, sent, id: event.requestId };
+    };
+    const first = request('first'); const resumed = request('second');
+    expect(resumed.id).not.toBe(first.id);
+    expect(request('second').id).toBe(resumed.id);
+    expect(resumed.stream.answer(first.id, true)).toBe(false);
+    expect(resumed.stream.answer(resumed.id, false)).toBe(true);
+    expect(resumed.sent).toEqual([{ id: 0, result: { decision: 'decline' } }]);
+  });
   it('turns Codex approval requests into approvals, answers them, and declines requests it does not handle', () => {
     const { stream, sent, events, reply } = codex();
     stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });
