@@ -56,13 +56,16 @@ in words, at most 500 characters), `at` (the time it was due or the event came),
 (`chat`, `fresh`, `runner`), `result` (`running`, `done`, `failed`, `skipped`, `missed`, `held`, `limited`), `note`,
 `summary` (the reply's text, at most 4,000 characters), `usage` (tokens and cost when the CLI reported them) and, only
 while the run waits or runs, `details` (an event's details: the at most 8,000 characters its message uses, an empty
-webhook body included, for a catch-up after a quit: 4.3; dropped as the run ends).
+webhook body included, for a catch-up after a quit: 4.3; dropped as the run ends) and `folderMark` (the folder it was
+queued for, as a hash and never the path: 4.3, "Bound to its folder"; dropped as the run ends).
 
 **Runs a day** are counted apart from these records, in `bot-starts.json` (this computer's day, local midnight to
 midnight: `{ day, bots: { <bot id>: [run ids] } }`), as each run starts, Trace's and the runner's collected alike, each once by its
 id. So no number of skipped, waiting or Team room records pushing older ones out of the newest 200 gives a bot more runs,
 a restart keeps the count, and the runner's runs left are counted the same way. A started run its history still shows
-today counts too (runs started before the file was kept). A file that cannot be read (in use for a moment, or damaged) is never
+today counts too (runs started before the file was kept), and a started record leaving the newest 200 is counted in
+the file as it goes (from 1.80.1: before, 200 such records from a Trace without the file, pushed out one by one after the
+update, let a 201st run start). A file that cannot be read (in use for a moment, or damaged) is never
 written over: the count reads the run records meanwhile, and the next start tries the file again. Team room requests, the person's messages and Discord turns
 never count (audit 1.79.0, finding 9).
 
@@ -201,7 +204,10 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   folder (another project's team) before the run's turn does not take it along: the run is `skipped` ("Skipped: <bot>
   moved to another folder after this was queued, so Trace did not run it there."), a Team room request's work message
   says so. A chat run is also checked once its chat has started (`BotChats.deliver`, section 22.3), so a move during
-  that start fails it with why (audit 1.79.0, finding 5).
+  that start fails it with why (audit 1.79.0, finding 5). From 1.80.1 the run's record keeps that folder too, as a mark
+  (`folderMark`), so a run a quit left waiting or going is not run again once its bot works in another folder: it ends
+  "Interrupted: Trace quit before it ran, and <bot> works in another folder now, so Trace did not run it there." A
+  record an earlier Trace queued has no mark, and is run where the bot is.
 - **Rate limits:** a run whose output reports a rate limit (Claude's `rate_limit` / "usage limit" result, Codex's
   `429` / "rate limit" error, case-insensitive on the run's error text only) is recorded `limited`, and the routine is
   paused for an hour (`pausedUntil`), then tried again by its schedule. A routine run by hand is not paused.

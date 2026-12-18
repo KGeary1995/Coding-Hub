@@ -7,7 +7,8 @@ name: Release a new version on main
 # One job that waits, because a run this workflow starts raises no event of its own when it ends: with 1.27.0 the
 # candidate was started and passed, and nothing started Release (2026-11-22).
 # A merge that does not raise the version starts nothing. If main moves on meanwhile, nothing is published for the older
-# commit; the newer one goes through the same steps. Doing the steps by hand still works (docs/windows-releases.md).
+# commit (asked before the candidate, after it and right before Release, which is given the commit and refuses another);
+# the newer one goes through the same steps. Doing the steps by hand still works (docs/windows-releases.md).
 on:
   workflow_run:
     workflows: [CI]
@@ -88,5 +89,9 @@ jobs:
               *) echo "::error::The release guard answered \"$step\"."; exit 1 ;;
             esac
           done
+          # That wait can be two hours, and a run started on main builds main's newest commit: asked once more, and Release
+          # is told the commit, so a commit merged in the seconds between here and its start stops it (its "commit" job).
+          head=$(newest)
+          if [ "$head" != "$SHA" ]; then echo "main moved on while a Release run was waited for; nothing is published for $SHA."; exit 0; fi
           echo "The Windows release candidate passed on $SHA: starting Release for Trace $version."
-          gh workflow run release.yml --ref main -f publish=true
+          gh workflow run release.yml --ref main -f publish=true -f commit="$SHA"

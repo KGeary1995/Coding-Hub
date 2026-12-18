@@ -10,6 +10,7 @@ import { botModelRule, validBotModel } from '../../../shared/bot-pickers';
 import { HubError } from '../cli/engine-adapter';
 import { directory, load, save } from '../workbench/local-store';
 import type { SecretCipher } from '../remote/screen-sharing';
+import { roomRoutineId } from './handoff';
 
 /**
  * Bots' records (docs/bots.md, section 2): `bots.json` (the bots, their routines and the one switch), `bots/runs/<id>.json`
@@ -59,7 +60,7 @@ const routine = z.object({ id: z.uuid(), ...routineFields, checkedAt: z.iso.date
 const botFields = { name, title: text(120), avatar, engine, folder, instructions: text(20_000), facts: z.array(z.string().trim().min(1).max(500)).max(50), skills: z.array(skill).max(20), apps: z.array(app).max(10), permissions: level, routineLevel: level, budgets };
 const bot = z.object({ id: z.uuid(), ...botFields, chatSessionId: z.uuid(), paused: z.boolean(), routines: z.array(routine).max(MAX_ROUTINES), createdAt: z.iso.datetime() }).strict();
 const dataSchema = z.object({ pausedAll: z.boolean(), bots: z.array(bot).max(MAX_BOTS) }).strict();
-const run = z.object({ id: z.uuid(), botId: z.uuid(), routineId: z.uuid(), trigger: text(500), at: z.iso.datetime(), startedAt: z.iso.datetime().optional(), endedAt: z.iso.datetime().optional(), where: z.enum(['chat', 'fresh', 'runner', 'task']).optional(), taskId: z.uuid().optional(), sessionId: z.uuid().optional(), result: z.enum(['queued', 'running', 'done', 'failed', 'skipped', 'missed', 'held', 'limited']), note: text(1000), summary: text(4000).optional(), usage: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative(), costUsd: z.number().nonnegative().optional() }).strict().optional(), details: z.string().max(8000).optional() }).strict();
+const run = z.object({ id: z.uuid(), botId: z.uuid(), routineId: z.uuid(), trigger: text(500), at: z.iso.datetime(), startedAt: z.iso.datetime().optional(), endedAt: z.iso.datetime().optional(), where: z.enum(['chat', 'fresh', 'runner', 'task']).optional(), taskId: z.uuid().optional(), sessionId: z.uuid().optional(), result: z.enum(['queued', 'running', 'done', 'failed', 'skipped', 'missed', 'held', 'limited']), note: text(1000), summary: text(4000).optional(), usage: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative(), costUsd: z.number().nonnegative().optional() }).strict().optional(), details: z.string().max(8000).optional(), folderMark: z.string().regex(/^[0-9a-f]{32}$/).optional() }).strict();
 const runsSchema = z.object({ runs: z.array(run).max(MAX_RUNS) }).strict();
 /**
  * A webhook routine's secret: `sealed`, as the system encrypts it (safeStorage, 1.68.0), or `secret` in plain text where
@@ -200,6 +201,7 @@ export class BotStore {
   /** Adds run records for a bot that may not be saved yet (the jobs' move writes them first, so a crash keeps none half-done). */
   importRuns(botId: string, records: BotRun[]) {
     const runs = this.runs(botId); const kept = [...runs.filter((item) => !records.some((entry) => entry.id === item.id)), ...records.map((item) => run.parse(item) as BotRun)].sort((a, b) => a.at.localeCompare(b.at));
+    this.keepStarts(botId, kept.slice(0, -MAX_RUNS));
     fs.mkdirSync(this.runsRoot(), { recursive: true, mode: 0o700 }); save(this.runsRoot(), `${botId}.json`, { runs: kept.slice(-MAX_RUNS) });
   }
 
@@ -244,12 +246,21 @@ export class BotStore {
     const ids = file.bots[botId] ?? []; if (ids.includes(runId)) return;
     save(this.root, STARTS, { day, bots: { ...file.bots, [botId]: [...ids, runId].slice(-MAX_STARTS) } });
   }
+  /**
+   * Records leaving the 200 kept stay in the day's count: one started today is counted before it goes. A record made
+   * before `bot-starts.json` was kept (Trace 1.79 and earlier) is in no count yet, so 200 of them, pushed out one at a
+   * time after the update, would have let a 201st run start. A Team room request never counts.
+   */
+  private keepStarts(botId: string, dropped: BotRun[]) {
+    for (const item of dropped) if (item.startedAt && item.routineId !== roomRoutineId(botId)) { try { this.countStart(botId, item.id, item.startedAt); } catch { /* Not counted: the storage folder cannot be written. */ } }
+  }
   private runsRoot() { return path.join(this.root, 'bots', 'runs'); }
   runs(botId: string): BotRun[] { try { return load(this.runsRoot(), `${botId}.json`, runsSchema, { runs: [] }).runs as BotRun[]; } catch { return []; } }
   /** Adds or replaces a run record (by id); the newest 200 are kept. */
   putRun(value: BotRun) {
     run.parse(value); if (!this.bots().some((item) => item.id === value.botId)) return;
     const runs = this.runs(value.botId); const kept = runs.some((item) => item.id === value.id) ? runs.map((item) => item.id === value.id ? value : item) : [...runs, value];
+    this.keepStarts(value.botId, kept.slice(0, -MAX_RUNS));
     fs.mkdirSync(this.runsRoot(), { recursive: true, mode: 0o700 }); save(this.runsRoot(), `${value.botId}.json`, { runs: kept.slice(-MAX_RUNS) });
   }
 }
