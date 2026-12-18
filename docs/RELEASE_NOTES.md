@@ -1,5 +1,11 @@
 ## What's new
 
+1.81.0 adds supervised panel reviews in the Team room.
+
+- **Ask several specialists at once.** Name two to six teammates, select Panel review and send a question. Each reviews independently at Ask. The lead gets their reports together and can flag disagreements or missing evidence.
+- **Keep reviews on the same revision.** Panels require a clean tracked Git checkout. Trace checks the commit and each report's file and line. You still decide whether the evidence supports the conclusion.
+- **Recover interrupted reviews.** Use the recovery command in the room to retry missing work once. Stopped reviews stay stopped. Each panel turn reserves a daily run, including retries and the lead's summary. Ordinary room messages remain exempt.
+
 1.80.1 closes five gaps a second review found in 1.80.0's fixes.
 
 - **Automatic pull requests: files added by a commit hook.** If a project's own commit hook adds a file to the commit that Trace did not put there, the commit stays on your computer and is not sent until the checks have run with it.
