@@ -3,7 +3,7 @@ import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatBlock } from '../../../shared/chat';
 import type { ChatItem, ChatThread, SubagentActivity, ToolResult } from '../../state/chat-store';
-import { answeredChoices, approvesPlan, closeWords, followsBottom, Item, type ItemProps, questionAnswer, requestLinks, sameItem, SeatShow, stepLine, TableBar, ThreadItems, currentStep, waitsForAnswer, workingText } from './ChatParts';
+import { channelPage, HISTORY_PAGE, answeredChoices, approvesPlan, closeWords, followsBottom, Item, type ItemProps, questionAnswer, requestLinks, sameItem, SeatShow, stepLine, TableBar, ThreadItems, currentStep, waitsForAnswer, workingText } from './ChatParts';
 import { withShades } from './seat-view';
 import { seatViews } from './seat-view';
 
@@ -310,6 +310,19 @@ describe('a request already answered, said on its tool call', () => {
     expect(requestLinks([call, asked('allowed', { file_path: 'other.txt', content: 'x' })]).hidden.size).toBe(0);
     // Not across the person's message: a call from an earlier turn is not this request's.
     expect(requestLinks([call, { kind: 'user', id: 'u', text: 'again', images: [], at: '' }, asked('allowed')]).hidden.size).toBe(0);
+  });
+  it('bounds a long channel without hiding pending approvals or removing stored history', () => {
+    const seat = { id: 's', engine: 'claude' as const, lead: true, name: 'Claude', working: 'Claude', duties: [], driver: false, colour: 'claude' as const };
+    const items = [asked(null), ...Array.from({ length: HISTORY_PAGE * 3 }, (_, i) => said(String(i), 'reply ' + i))];
+    const thread: ChatThread = { runId: 'r', items, results: {}, busy: true, model: null };
+    const entries = items.map(item => ({ item, seat, thread }));
+    const start = entries.length - HISTORY_PAGE;
+    const page = channelPage(entries, start);
+    expect(page).toEqual([entries[0], ...entries.slice(start)]);
+    expect(channelPage(entries, start - HISTORY_PAGE).slice(-HISTORY_PAGE)).toEqual(page.slice(1));
+    expect(channelPage(entries, 0)).toBe(entries);
+    expect(channelPage([...entries, entries[1]], start)[1]).toBe(page[1]);
+    expect(items).toHaveLength(1 + 3 * HISTORY_PAGE);
   });
   it('draws one card, saying who answered, and no tool card for a question', () => {
     const seat = { id: 's', engine: 'claude' as const, lead: true, name: 'Claude', working: 'Claude', duties: [], driver: false, colour: 'claude' as const };
