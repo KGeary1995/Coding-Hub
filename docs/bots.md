@@ -2599,6 +2599,12 @@ When startup resume is enabled, Trace reconnects bot chats first and retries int
 once at strict Ask, counting against the same daily and retry limits as manual recovery. It reuses accepted
 reports. A stopped panel, denial, other failure, changed revision or team, or a reply known to have
 finished in the runner prevents automatic recovery. Check the cards before requesting manual recovery.
+In the desktop Team room, **Allow once for 2 reviewers** (or the number waiting) answers matching
+Codex requests together. The reviewers must be working on the same panel in the same directory with
+the same command and reason. This covers plain `git show HEAD`, `git show HEAD:path`, `git status`,
+`git status --short` and `git rev-parse HEAD` requests. Each card can still be answered separately.
+The shared button grants no future permission. Requests for added privileges stay separate.
+
 Reviewers are asked to use supplied evidence first and avoid redundant Git checks. The lead is asked to
 summarize without tools. These instructions do not change permission enforcement. The panel expires when its request falls out of the room's 500-message log.
 

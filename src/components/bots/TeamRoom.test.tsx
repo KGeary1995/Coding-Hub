@@ -107,6 +107,24 @@ describe('work under way', () => {
     expect(html).toMatch(/<button type="button" class="button danger small" data-room-stop="b" aria-label="Stop Vera" title="Stop what Vera is doing for the team room now"><svg[^>]*>.*?<\/svg>Stop<\/button>/);
     expect(roomTurn(thread(items), marker)?.map((item) => item.id)).toEqual(['a1']); expect(roomTurn(thread(items), '[Team room · request 00000000]')).toBeNull(); expect(roomTurn(undefined, marker)).toBeNull();
   });
+  it('offers a single decision only for matching pending reads in the same panel and project', () => {
+    const bots = [vera, tess].map((bot) => view(bot.id, bot.name, { engine: { engine: 'codex', model: '' } }));
+    const team = teamOf([scout, ...bots]);
+    const render = (mode = '') => {
+      const panel = (id: string) => ({ ...person(id, 'review', undefined, ['b', 'c']), panelLead: 'a', revision: 'a'.repeat(40) });
+      const cards = bots.map((bot, i) => work(String(i + 1), bot, 'working', { request: i && mode === 'other' ? 'p2' : 'p1' }));
+      const threads = Object.fromEntries(cards.map((card, i) => [card.sessionId, thread([
+        { kind: 'user', id: 'u', text: card.marker, images: [], at: '' },
+        { kind: 'permission', id: 'codex-run-1-' + i, toolName: 'Shell', description: 'read',
+          input: { command: i && mode === 'different' ? 'git status' : 'git show HEAD', panelReadDirectory: i && mode === 'folder' ? '/else' : team.directory },
+          canAllowEdits: true, answer: i && mode === 'answered' ? 'denied' : null },
+      ], { runId: i && mode === 'stale' ? 'run-2' : 'run-1' })]));
+      return draw({ team, threads, pausedAll: mode === 'paused', room: room([panel('p1'), panel('p2'), ...cards]) });
+    };
+    expect(render()).toContain('Allow once for 2 reviewers');
+    for (const mode of ['other', 'different', 'folder', 'answered', 'stale', 'paused']) expect(render(mode)).not.toContain('Allow once for');
+  });
+
   it('shows an approval the bot asks for during its room turn, where it can be answered', () => {
     const marker = '[Team room · request abcd1234]';
     const items: ChatThread['items'] = [{ kind: 'user', id: 'u1', text: `${marker}\n\nwrite it`, images: [], at: '' }, { kind: 'permission', id: 'p9', toolName: 'Write', description: 'notes.txt', input: { file_path: 'notes.txt' }, canAllowEdits: true, answer: null }];

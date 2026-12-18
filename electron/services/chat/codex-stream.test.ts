@@ -231,6 +231,21 @@ describe('Codex chat protocol', () => {
       { type: 'done', isError: false, error: null },
     ]);
   });
+  it('marks only plain scoped Git reads for a shared panel decision', () => {
+    const read = (command: unknown, extra = {}, strict = true) => {
+      const { stream, events } = codex({ cwd: '/p', model: '', reasoningEffort: null, approvalScope: 'run' });
+      stream.strictAsk(strict);
+      stream.push(JSON.stringify({ id: 0, method: 'item/commandExecution/requestApproval', params: { command, ...extra } }) + '\n');
+      const event = events[0]; if (event.type !== 'permission') throw new Error('Expected a permission card');
+      return event.input.panelReadDirectory;
+    };
+    for (const cmd of ['git show HEAD:README.md', 'git show HEAD', 'git status --short', 'git rev-parse HEAD']) expect(read(cmd)).toBe('/p');
+    for (const cmd of ['git push', 'git show HEAD; echo hi', 'git show HEAD:../other', ['git', 'show', 'HEAD']]) expect(read(cmd)).toBeUndefined();
+    expect(read('git show HEAD', { cwd: '/other' })).toBeUndefined();
+    expect(read('git show HEAD', { additionalPermissions: { network: true } })).toBeUndefined();
+    expect(read('git show HEAD', {}, false)).toBeUndefined();
+  });
+
   it('keeps repeated server IDs distinct across restarts and stable when replaying the same run', () => {
     const request = (approvalScope: string) => {
       const { stream, sent, events } = codex({ cwd: '/p', model: '', reasoningEffort: null, approvalScope });

@@ -215,7 +215,13 @@ export class CodexStream implements ChatStream {
       if (method === 'item/commandExecution/requestApproval' || method === 'execCommandApproval') {
         const command = text(params.command) || (Array.isArray(params.command) ? (params.command as unknown[]).map(text).join(' ') : '');
         this.approvals.set(requestId, { id: message.id as number | string, method });
-        this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command }, canAllowEdits: true });
+        // Only mark plain, scoped Git reads for a shared one-time button. Never infer an
+        // executable command from flattened argv, or group extra capabilities with a read.
+        const groupable = this.strict && this.options.approvalScope && method === 'item/commandExecution/requestApproval' &&
+          typeof params.command === 'string' && (!params.cwd || params.cwd === this.options.cwd) &&
+          Object.entries(params).every(([key, value]) => value == null || ['threadId', 'turnId', 'itemId', 'command', 'cwd', 'reason', 'commandActions', 'approvalId'].includes(key)) &&
+          /^git (?:show HEAD(?::[a-zA-Z0-9_./-]+)?|status(?: --short)?|rev-parse HEAD)$/.test(command) && !command.includes('..');
+        this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd } : {}) }, canAllowEdits: true });
       } else if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') {
         this.approvals.set(requestId, { id: message.id as number | string, method });
         const files = Object.keys(record(params.fileChanges ?? params.changes));
