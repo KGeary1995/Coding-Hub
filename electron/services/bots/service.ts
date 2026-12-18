@@ -1,12 +1,12 @@
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ChatImage, StopBy } from '../../../shared/chat';
 import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_BOTS, MAX_RUN_EXTRA, REMOVE_UNDO_MS, routineHead, routineMessage, type Bot, type BotInput, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotTeamRecord, type BotView, type Routine } from '../../../shared/bots';
 import { BOT_ROLE_IDS, botRole, DEFAULT_ROLE, freeColor, LEAD_ROLE, nameKey, roleBot, type BotRoleId, type RoleEngine } from '../../../shared/bot-roles';
 import { botLabels, teamKey, teamLabel } from '../../../shared/bot-teams';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
-import { folderName, sameFolder } from '../../../shared/channel-name';
+import { folderKey, folderName, sameFolder } from '../../../shared/channel-name';
 import { validBotModel } from '../../../shared/bot-pickers';
 import { BotTeams, BotTrash, type Removal } from './teams';
 export type { BotChatRequest } from '../../../shared/bots';
@@ -263,6 +263,8 @@ const untrustedRun = (routine: Routine, details: string | null | undefined) => B
 const TASK_DETAILS = 2000;
 /** A run's states before its end: its event's details are kept through them (record). */
 const LIVE = new Set<BotRun['result']>(['queued', 'running']);
+/** A folder as a run's record keeps it (BotRun.folderMark): a hash of the path as folders are compared, so the record never holds the path. */
+const folderMark = (folder: string) => createHash('sha256').update(folderKey(folder)).digest('hex').slice(0, 32);
 /**
  * Whether a run needs its event's details to be made again: a job another bot handed it, or a GitHub or webhook routine's
  * run that an event fired (not a Run now, whose trigger says so). One recorded without them (an earlier Trace dropped them
@@ -353,6 +355,13 @@ export class BotService {
         if (run.result !== 'queued' && (run.result !== 'running' || run.where === 'runner')) continue;
         // One under way in the bot's chat: its chat may have been kept by the runner, which BotChats says as it takes it up (keptEnded).
         if (run.result === 'running' && run.where === 'chat') this.cutChats.set(bot.chatSessionId, { botId: bot.id, runId: run.id });
+        // Queued for another folder than the bot works in now (moved to another project's team before the quit, or since):
+        // never run there, as one still waiting in a running Trace is not (begin; docs/bots.md, section 4.3).
+        if (run.folderMark && this.movedMark(bot, run.folderMark)) {
+          const going = run.result === 'running';
+          this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: going ? 'failed' : 'skipped', endedAt: this.now().toISOString(), note: `Interrupted: Trace quit ${going ? 'while it ran' : 'before it ran'}, and ${bot.name} works in another folder now, so Trace did not run it there. ${run.routineId === roomRoutineId(bot.id) ? 'Ask again' : 'Run it again'} if it still needs doing.` });
+          continue;
+        }
         // A Team room request (section 23): one that waited is taken up again, from its room; one under way is not sent twice
         // (the bot may have done it), and the room says to ask again.
         if (run.routineId === roomRoutineId(bot.id)) {
@@ -1406,7 +1415,7 @@ export class BotService {
     let folder: string | undefined; try { folder = this.store.folderOf(bot); } catch { /* Its own folder could not be made: its start says so. */ }
     const item: Queued = { id: randomUUID(), botId: bot.id, routineId: routine.id, at, fired, details, manual, untrusted: room ? Boolean(room.from) : handoff ? handoff.untrusted : untrustedRun(routine, details), ...(extra ? { extra } : {}), ...(handoff ? { handoff } : {}), ...(room ? { room } : {}), ...(folder !== undefined ? { folder } : {}) }; this.queue.push(item);
     // Kept even when empty (an empty webhook body), so a run with no details recorded is known to have had none (reconcile).
-    this.record(item, { result: 'queued', note: 'Waiting for its turn.', ...(details !== null ? { details: details.slice(0, 8000) } : {}) }); this.host.changed(); return item;
+    this.record(item, { result: 'queued', note: 'Waiting for its turn.', ...(details !== null ? { details: details.slice(0, 8000) } : {}), ...(folder !== undefined ? { folderMark: folderMark(folder) } : {}) }); this.host.changed(); return item;
   }
   private dropQueued(match: (item: Queued) => boolean, note: string) {
     for (const item of this.queue.filter(match)) { this.queue.splice(this.queue.indexOf(item), 1); this.record(item, { result: 'skipped', note }); }
@@ -1417,7 +1426,7 @@ export class BotService {
     const next: BotRun = { ...(existing ?? { id: item.id, botId: item.botId, routineId: item.routineId, trigger: item.fired.slice(0, 500), at: item.at.toISOString() }), ...change, note: change.note.slice(0, 1000) };
     // An event's details (the 8,000 characters its message uses) are kept until the run ends, so a quit while it waits or
     // runs can make it again with them (reconcile); never in its history.
-    if (!LIVE.has(next.result)) delete next.details;
+    if (!LIVE.has(next.result)) { delete next.details; delete next.folderMark; }
     try { this.store.putRun(next); } catch { /* Storage unwritable: nothing more can be kept. */ }
     // Persist starts beyond the 200 display records. Panel reservations are idempotent by run ID.
     if (change.startedAt && (next.trigger === PANEL_TRIGGER || next.routineId !== roomRoutineId(next.botId))) { try { this.store.countStart(next.botId, next.id, change.startedAt); } catch { /* Counted from its record while that is kept. */ } }
@@ -1568,6 +1577,8 @@ export class BotService {
     if (except) ids.delete(except); return ids.size;
   }
   /** Whether the bot works in another folder now than the one a queued item was queued for. One that cannot be said is left to its start. */
+  /** Whether the bot works in another folder now than the one a run's record was marked with (`folderMark`). One that cannot be said is left to its start. */
+  private movedMark(bot: Bot, mark: string): boolean { try { return folderMark(this.store.folderOf(bot)) !== mark; } catch { return false; } }
   private movedFrom(bot: Bot, item: Pick<Queued, 'folder'>): boolean { if (item.folder === undefined) return false; try { return !sameFolder(item.folder, this.store.folderOf(bot)); } catch { return false; } }
   /**
    * A message for the bot's chat: opened on its settings (folder, level, memory key, account) when it is not running.

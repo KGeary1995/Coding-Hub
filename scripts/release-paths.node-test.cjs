@@ -119,6 +119,19 @@ test('auto-release skips publishing only for a published version, and waits for 
   // jobs' limits, 5 + 60 each), then 120 minutes for a Release run (its jobs' limits: 90 + 15), under GitHub's 360.
   assert.match(script, /deadline=\$\(\( \$\(date \+%s\) \+ 120 \* 60 \)\)/); assert.match(script, /timeout "\$left" gh run watch "\$run"/);
   assert.match(script, /::error::Release run \$run on \$SHA did not finish within 120 minutes[^\n]*finish by hand \(AGENTS\.md, Releasing; docs\/windows-releases\.md\)[^\n]*exit 1/);
+  // main can move on while that wait lasts: it is asked again after the wait, and Release gets the commit, which its
+  // first job checks before anything is built (a run started on main builds main's newest commit).
+  const asked = script.lastIndexOf('head=$(newest)'); assert.ok(asked > guard && asked < start, 'main is asked again between the wait and the start');
+  assert.match(script.slice(asked, start), /if \[ "\$head" != "\$SHA" \]; then echo "[^"\n]*nothing is published for \$SHA\."; exit 0; fi/);
+  assert.ok(script.includes('gh workflow run release.yml --ref main -f publish=true -f commit="$SHA"'));
+  const releaseFlow = load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/release.yml'), 'utf8'));
+  assert.equal(releaseFlow.on.workflow_dispatch.inputs.commit.default, '');
+  const check = releaseFlow.jobs.commit.steps[0]; assert.equal(check.env.COMMIT, '${{ inputs.commit }}');
+  assert.match(check.run, /if \[ -n "\$COMMIT" \] && \[ "\$COMMIT" != "\$GITHUB_SHA" \]; then echo "::error::[^\n]*exit 1; fi/);
+  assert.equal(releaseFlow.jobs.windows.needs, 'commit'); assert.equal(releaseFlow.jobs.mac.needs, 'commit'); assert.deepEqual(releaseFlow.jobs.publish.needs, ['windows', 'mac']);
+  // The check itself, run as the workflow runs it: another commit stops the run; the same one, or none given (a tag, a run by hand), does not.
+  const bash = (COMMIT, GITHUB_SHA) => { try { execFileSync('bash', ['-c', check.run], { env: { ...process.env, COMMIT, GITHUB_SHA }, stdio: 'pipe' }); return 0; } catch (error) { return error.status; } };
+  assert.equal(bash(other, sha), 1); assert.equal(bash(sha, sha), 0); assert.equal(bash('', sha), 0);
   const limit = load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/auto-release.yml'), 'utf8')).jobs.release['timeout-minutes'];
   assert.ok(limit >= 2 * (5 + 60) + 120 + 10 && limit <= 360, `auto-release's timeout-minutes is ${limit}`);
 });

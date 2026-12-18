@@ -79,6 +79,8 @@ export interface BotRun {
   usage?: { input: number; output: number; costUsd?: number };
   /** An event's details (at most 8,000 characters) while the run waits, so one queued when Trace quit is caught up with them; dropped once it starts. */
   details?: string;
+  /** The folder the run was queued for, as a mark (a hash, never the path), while it waits or runs: one a quit interrupted is not run again in another folder. */
+  folderMark?: string;
 }
 /** A bot as the Bots page and the phone see it: the next run and the state, never a webhook's secret. */
 export interface BotView extends Bot { memoryKey: string; /** The folder its chat and runs work in. */ directory: string; nextAt: string | null; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; lastRun: BotRun | null; routineNext: Record<string, string | null>;
