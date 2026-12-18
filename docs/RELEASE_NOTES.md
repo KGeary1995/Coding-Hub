@@ -1,5 +1,11 @@
 ## What's new
 
+1.82.0 helps Team room reviewers share evidence and resume interrupted work.
+
+- **Share source excerpts.** Name a file such as `src/save.ts:85` in a panel question. Trace can send the reviewers and lead the same numbered excerpts from up to three committed files. The composer previews eligible names. Add `--no-evidence` to skip sharing. Excerpts become part of the participants' chats, so leave confidential files out.
+- **Approve matching Git reads together.** When several Codex reviewers in one panel ask for the same supported Git read, the desktop Team room offers a single Allow once button. You can still answer individually. Future requests still need approval.
+- **Resume interrupted reviews.** With startup resume on, Trace reconnects chats first and can retry unfinished reviews or a missing summary once. It keeps accepted reports and checks the revision, team, evidence and run limits again. Stops and denials still hold the panel.
+
 1.81.1 improves long desktop chats and fixes missing Codex approval controls.
 
 - **Long conversations.** Trace shows the latest 80 entries by default to reduce freezes when resizing busy channels. Use Show earlier messages to read older entries without losing your place. Pending approvals stay visible.
