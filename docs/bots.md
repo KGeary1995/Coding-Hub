@@ -2595,8 +2595,12 @@ reuses recorded reports only for the same commit and question. Each missing revi
 or failed summary gets at most one additional attempt. Recovery needs the original team members and lead.
 Stop ends the panel without a retry or summary. Other specialists can finish their own turns.
 
-After Trace restarts, check the cards before requesting recovery. No interrupted panel turn is automatically
-replayed. The panel expires when its request falls out of the room's 500-message log.
+When startup resume is enabled, Trace reconnects bot chats first and retries interrupted panel turns
+once at strict Ask, counting against the same daily and retry limits as manual recovery. It reuses accepted
+reports. A stopped panel, denial, other failure, changed revision or team, or a reply known to have
+finished in the runner prevents automatic recovery. Check the cards before requesting manual recovery.
+Reviewers are asked to use supplied evidence first and avoid redundant Git checks. The lead is asked to
+summarize without tools. These instructions do not change permission enforcement. The panel expires when its request falls out of the room's 500-message log.
 
 #### Ordinary messages
 

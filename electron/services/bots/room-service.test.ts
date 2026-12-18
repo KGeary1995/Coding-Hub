@@ -163,6 +163,48 @@ describe('explicit room panels', () => {
     expect(env.to(Scout.chatSessionId)).toHaveLength(0);
   });
 
+  const restartPanels = async (env: ReturnType<typeof setup>, kept: string[] = [], ended?: string) => {
+    const again = new BotService(env.storage, env.host, () => env.clock.now); again.start();
+    if (ended) again.keptEnded(ended);
+    await again.resumePanels(kept); await again.resumePanels(kept); await flush(); again.stop(); return again;
+  };
+
+  it('retries a waiting panel once at Ask after chat restoration', async () => {
+    const env = setup(); await env.team(); env.held('held'); await env.send(request);
+    const before = env.delivered.length; env.held('sent'); await restartPanels(env);
+    expect(env.delivered).toHaveLength(before + 2);
+    expect(env.turns.every((turn) => turn.strict && turn.level === 'ask')).toBe(true);
+  });
+
+  it('automatically retries only a missing reviewer once at strict Ask', async () => {
+    const env = setup(); const { Vera, Tess } = await env.team(); await env.send(request);
+    await env.reply(Vera.chatSessionId, 'REPORT: app.js:1 | supporting detail retained');
+    await restartPanels(env); await restartPanels(env);
+    expect(env.to(Vera.chatSessionId)).toHaveLength(1); expect(env.to(Tess.chatSessionId)).toHaveLength(2);
+    expect(env.turns.every((turn) => turn.strict && turn.level === 'ask')).toBe(true);
+  });
+
+  it('automatically retries only the interrupted summary with both original reports', async () => {
+    const env = setup(); const { Scout, Vera, Tess } = await env.team(); await env.send(request);
+    for (const bot of [Vera, Tess]) await env.reply(bot.chatSessionId, 'REPORT: app.js:1 | supporting detail from ' + bot.name);
+    await restartPanels(env);
+    expect(env.delivered).toHaveLength(4);
+    expect(env.to(Vera.chatSessionId)[0].message).toContain('Avoid redundant Git checks');
+    expect(env.to(Scout.chatSessionId)[1].message).toContain('Do not call tools');
+    expect(env.to(Scout.chatSessionId)[1].message).toContain('detail from Vera');
+    expect(env.to(Scout.chatSessionId)[1].message).toContain('detail from Tess');
+  });
+
+  it.each(['denied', 'stale', 'kept', 'ended', 'failed', 'stop'])('holds the interrupted panel when %s', async (reason) => {
+    const env = setup(); const { Vera } = await env.team(); await env.send(request);
+    if (reason === 'denied') env.service.chatDenied(Vera.chatSessionId);
+    if (reason === 'stale') env.host.panelRevision = async () => 'b'.repeat(40);
+    if (reason === 'failed') await env.reply(Vera.chatSessionId, 'BLOCKED: no evidence');
+    if (reason === 'stop') await env.room({ action: 'bot-room-stop', directory: env.app, botId: Vera.id });
+    await restartPanels(env, reason === 'kept' ? [Vera.chatSessionId] : [], reason === 'ended' ? Vera.chatSessionId : undefined);
+    expect(env.delivered).toHaveLength(2);
+  });
+
   it('keeps a successful report across a restart and requires recovery for interrupted work', async () => {
     const env = setup(); const { Scout, Vera, Tess } = await env.team();
     await env.send(request); const text = await recovery(env);

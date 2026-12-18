@@ -348,6 +348,8 @@ export class BotService {
    * interrupted and queued again, each once: a schedule's once per routine, an event's each with its details (docs/bots.md,
    * section 4.3). Not the runner's (it still has them), and not for a bot or routine paused since.
    */
+  // Only interrupted runs from this startup qualify. Never scan old failures for work.
+  private interruptedPanels = new Map<string, Map<string, string>>();
   private reconcile() {
     if (this.reconciled) return; this.reconciled = true; let data; try { data = this.store.data(); } catch { return; } const teams = this.teams.read();
     for (const bot of data.bots as Bot[]) {
@@ -367,6 +369,13 @@ export class BotService {
         // (the bot may have done it), and the room says to ask again.
         if (run.routineId === roomRoutineId(bot.id)) {
           const going = run.result === 'running'; const panel = run.trigger === PANEL_TRIGGER;
+          if (panel && run.folderMark && run.details && !data.pausedAll && !this.pausedBot(bot, teams)) {
+            const teamId = this.teams.recordOf(bot)?.id;
+            if (teamId) {
+              const runs = this.interruptedPanels.get(teamId) ?? new Map<string, string>();
+              runs.set(run.id, bot.chatSessionId); this.interruptedPanels.set(teamId, runs);
+            }
+          }
           const room = !panel && !going && !data.pausedAll && !this.pausedBot(bot, teams) && bot.engine.engine !== 'gemini' ? this.roomOfRun(bot, run.id) : undefined;
           this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: going || panel ? 'failed' : 'skipped', endedAt: this.now().toISOString(), note: panel ? 'Interrupted: check this panel before requesting recovery.' : going ? 'Interrupted: Trace quit while it worked on this. Ask again if it still needs doing.' : `Interrupted: Trace quit before it ran.${room ? ' It runs once more.' : ''}` });
           if (room) rooms.push({ run, room }); continue;
@@ -1059,7 +1068,7 @@ export class BotService {
     const panel: Panel = { revision, id: randomUUID(), at: this.now().toISOString(), kind: 'person', text, ask, to: targets.map((bot) => bot.id), panelLead: lead };
     const members = this.panelMembers(team.record.id, panel);
     this.checkPanelBudget(members, [...panel.to, lead]);
-    this.rooms.post(team.record.id, panel, { kind: 'note', text: `Panel ${panelKey(panel)}. Committed files at ${revision.slice(0, 12)} only. Independent reviews at Ask, then one lead summary. If interrupted, check the work before sending /recover ${panelKey(panel)}.` });
+    this.rooms.post(team.record.id, panel, { kind: 'note', text: `Panel ${panelKey(panel)}. Committed files at ${revision.slice(0, 12)} only. Independent reviews at Ask, then one lead summary. With startup resume on, interrupted reviews may retry once. Check the work before sending /recover ${panelKey(panel)}.` });
     this.dispatchPanel(team.record.id, panel, members, panel.to);
   }
 
@@ -1106,7 +1115,25 @@ export class BotService {
     return this.queue.some((item) => item.room?.request === request) || [...this.active.values()].some((item) => item.room?.request === request);
   }
 
-  private async recoverPanel(teamId: string | undefined, key: string) {
+  /** Called after runner reattachment. Never duplicate work still held by the runner. */
+  async resumePanels(kept: readonly string[]) {
+    const pending = this.interruptedPanels; this.interruptedPanels = new Map();
+    for (const [teamId, runs] of pending) {
+      for (const [id, session] of runs) if (kept.includes(session)) runs.delete(id);
+      const requests = new Set<string>();
+      try {
+        for (const card of this.rooms.read(teamId).messages)
+          if (card.kind === 'work' && runs.has(card.runId)) requests.add(card.request);
+      } catch { continue; }
+      for (const request of requests) {
+        const key = request.slice(0, 12);
+        try { await this.recoverPanel(teamId, key, runs); }
+        catch { this.roomPost(teamId, { kind: 'note', text: 'Panel ' + key + ' was not retried after restart. Check the work before requesting recovery.' }); }
+      }
+    }
+  }
+
+  private async recoverPanel(teamId: string | undefined, key: string, interrupted?: ReadonlyMap<string, string>) {
     const messages = teamId ? this.rooms.read(teamId).messages : [];
     const matches = messages.filter((m): m is Panel => isPanel(m) && panelKey(m) === key);
     if (!teamId || matches.length !== 1) throw new HubError('PANEL_ID', 'Send /recover followed by the panel ID from this room. Older panels may have expired.');
@@ -1123,8 +1150,13 @@ export class BotService {
     if (!saved.messages.some((m) => m.id === panel.id)) throw new HubError('PANEL_ID', 'The panel record is unavailable.');
     const state = panelState(panel, saved.messages);
     if (state.status !== 'held' && state.status !== 'ready') throw new HubError('PANEL_STATE', `This panel is ${state.status}. Nothing was sent.`);
+    // A denial, error, missing card or manual retry racing startup must not be replayed.
+    if (interrupted && !state.targets.every((id) => {
+      const last = saved.messages.filter((m): m is RoomWork => m.kind === 'work' && m.request === panel.id && m.botId === id).at(-1);
+      return last?.state === 'failed' && interrupted.get(last.runId) === last.sessionId && last.sessionId === this.store.bot(id).chatSessionId;
+    })) throw new HubError('PANEL_STATE', 'Review this panel before retrying.');
     this.checkPanelBudget(members, [...state.targets, panel.panelLead]);
-    this.rooms.post(teamId, { kind: 'note', text: `You requested recovery of panel ${key}.` });
+    this.rooms.post(teamId, { kind: 'note', text: interrupted ? `Retrying interrupted work on panel ${key} after restart at Ask.` : `You requested recovery of panel ${key}.` });
     this.dispatchPanel(teamId, panel, members, state.targets);
   }
 
@@ -1287,7 +1319,7 @@ export class BotService {
       const teamId = this.teams.recordOf(bot)?.id; if (!teamId) return undefined; const messages = this.rooms.read(teamId).messages;
       const work = messages.find((message): message is RoomWork => message.kind === 'work' && message.runId === runId); if (!work) return undefined;
       const request = messages.find((message): message is RoomPerson => message.kind === 'person' && message.id === work.request); if (!request) return undefined;
-      // An interrupted panel requires explicit recovery. Never resume it as a normal, higher-level chat.
+      // An interrupted panel goes through recoverPanel only. Never resume it as a normal, higher-level chat.
       if (request.panelLead) return undefined;
       // A request a lead handed on keeps its place in its chain: from its work message, else from the hand-off log. With
       // neither it is not taken up again: its own hand-offs would begin a new count, past the 4 steps of a chain.
@@ -1813,6 +1845,7 @@ export class BotService {
    */
   keptEnded(sessionId: string) {
     const cut = this.cutChats.get(sessionId); if (!cut) return; this.cutChats.delete(sessionId);
+    for (const runs of this.interruptedPanels.values()) runs.delete(cut.runId);
     try {
       const run = this.store.runs(cut.botId).find((entry) => entry.id === cut.runId); const ended = this.now().toISOString();
       if (run) this.record({ id: run.id, botId: cut.botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: run.result, endedAt: run.endedAt ?? ended, note: 'Trace quit while it worked on this, but its chat kept running in the background runner and the reply had ended when Trace opened again. Read it in the bot’s chat.' });
@@ -1869,7 +1902,14 @@ export class BotService {
   }
   /** The person declined an approval in a bot's chat or a task run's channel: that run is not clean (no skill is offered from it). */
   chatDenied(sessionId: string) {
-    for (const active of this.active.values()) if (active.where === 'chat' && active.sessionId === sessionId) active.denied = true;
+    for (const [botId, active] of this.active) if (active.where === 'chat' && active.sessionId === sessionId) {
+      active.denied = true;
+      // Drop the saved retry input even if Trace quits before the denied turn finishes.
+      if (active.room?.panel) {
+        const run = this.store.runs(botId).find((entry) => entry.id === active.runId);
+        if (run) this.store.putRun({ ...run, details: undefined });
+      }
+    }
     const task = this.taskReplies.get(sessionId); if (task) task.denied = true;
   }
   /**

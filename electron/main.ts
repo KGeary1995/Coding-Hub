@@ -1810,7 +1810,10 @@ else app.whenReady().then(() => {
   } catch { hostHealth?.record('jobs-migration-failed'); }
   bots.start(); discord.start();
   // Bots' chats the background runner kept through a quit are taken up, and those a quit cut off mid-reply are asked to go on.
-  botChats.start(); void botChats.takeUp().catch(() => hostHealth?.record('bot-chats-take-up-failed'));
+  botChats.start(); void botChats.takeUp().then(async () => {
+    if (preference((saved) => saved.resumeOnStart !== false, true))
+      await bots?.resumePanels(await runner()?.kept() ?? []);
+  }).catch(() => hostHealth?.record('bot-chats-take-up-failed'));
   // A check a few minutes after start, then every 6 hours, each engine only while nothing of it runs. A test's Trace
   // (CODING_HUB_TEST_NO_CLI_UPDATES, set by every smoke) never checks or updates the person's CLIs.
   agentUpdates = new AgentUpdates(storageRoot, {

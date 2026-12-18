@@ -20,7 +20,7 @@ const { quitTrace } = require('./quit.cjs');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Standalone: node scripts/lib/bot-room-smoke.cjs --approvals runs two supervised panels across an idle restart.
-async function botRoomSmoke({ approvals = false } = {}) {
+async function botRoomSmoke({ restart = false, approvals = restart } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'coding-hub-bot-room-'))); const bin = path.join(root, 'bin'); const log = path.join(root, 'received.log');
   const project = path.join(root, 'App'); await botChatClis(bin); await mkdir(path.join(root, 'home')); await mkdir(project);
   const git = (...args) => require('node:child_process').execFileSync('git', ['-C', project, ...args], { windowsHide: true, stdio: 'pipe' });
@@ -75,6 +75,21 @@ async function botRoomSmoke({ approvals = false } = {}) {
     assert.equal(await page.locator('.bot-room [role="log"]').getAttribute('aria-label'), 'Team room conversation');
     await page.locator('.bot-room-empty').waitFor(); assert.match(await page.locator('.bot-room-empty').textContent(), /^Nothing has been asked here yet\./);
     assert.deepEqual(await page.locator('.bot-room [aria-label="Ask the team"] button').allTextContents(), ['What needs me today?', 'Review the latest change', 'Run every check', 'Draft the release note']);
+    if (restart) {
+      await say('/panel @Vera @Tess Independent panel smoke panel shell check restart');
+      const allow = (bot) => block(bot).getByRole('button', { name: 'Allow', exact: true });
+      await allow(tess).waitFor(); await allow(vera).click();
+      await until(async () => await stateOf(vera) === 'done', 'first report before restart');
+      await quit(); await launch(); await openRoom();
+      // Startup work may wait for the first 30-second routine tick after the workspace loads.
+      await allow(tess).click({ timeout: 60000 });
+      await until(async () => (await works()).at(-1)?.text === 'SUMMARY: both reports received', 'summary after restart');
+      const rows = await works();
+      assert.deepEqual(rows.filter((row) => row.botId === vera.id).map((row) => row.state), ['done']);
+      assert.deepEqual(rows.filter((row) => row.botId === tess.id).map((row) => row.state), ['failed', 'done']);
+      assert.equal(rows.length, 4); assert.deepEqual(errors, []);
+      await quit(); console.log('PASS: across a full restart, one report retained, one retry at Ask and one summary.'); return;
+    }
     if (approvals) {
       for (const round of [1, 2]) {
         await say('/panel @Vera @Tess Independent panel smoke panel shell check ' + round);
@@ -236,4 +251,4 @@ async function botRoomSmoke({ approvals = false } = {}) {
   }
 }
 module.exports = { botRoomSmoke };
-if (require.main === module) botRoomSmoke({ approvals: process.argv.includes('--approvals') }).catch((error) => { console.error(error); process.exitCode = 1; });
+if (require.main === module) botRoomSmoke({ restart: process.argv.includes('--restart'), approvals: process.argv.includes('--approvals') || undefined }).catch((error) => { console.error(error); process.exitCode = 1; });
