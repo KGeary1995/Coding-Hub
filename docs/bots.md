@@ -2569,7 +2569,22 @@ room is shown: `bots-changed` comes often, and the file can be a few megabytes).
 Choose two to six specialists in the Team room, press **Panel review**, write the question and send it.
 For example, send `@Server @Review /panel Check how the study payload excludes exam answers. Cite file and line.`
 The equivalent command is `/panel @Server @Review Check how the study payload excludes exam answers.`
-Leave the lead out of the list. Each request needs its own opt-in. Ordinary messages follow the routing below.
+Leave the lead out of the list. Each request needs its own opt-in.
+
+**Shared source excerpts.** For example, send `/panel @Server @Review Check the retry at src/save.ts:85`.
+Trace reads up to three literal project-relative source or Markdown paths in the question. Use forward
+slashes and names without spaces. The first reference to each file selects its line (default 1).
+The composer previews candidate names. Include `--no-evidence` in the question to disable automatic sharing.
+
+Each reviewer and the panel lead receive the same numbered excerpts from the pinned commit, up to 24 lines and 3,600
+escaped characters per file, starting up to eight lines before the reference. Only regular Git blobs
+up to 2 MiB qualify. Links, local changes, untracked files, binary data, blank references, long lines,
+sensitive filenames and detected secrets or suspicious instructions are skipped. Detection is imperfect.
+Avoid naming confidential files. Excerpts enter participants' chat histories as untrusted data. The panel log
+keeps a fingerprint for retry. The lead receives the same evidence alongside the independent reports. Older panels
+never gain attachments on recovery. Additional reads still use Ask.
+
+Ordinary messages follow the routing below.
 
 A panel requires a Git commit and no tracked changes. It covers committed files only. At dispatch,
 on receipt of each result, and on recovery, Trace verifies the commit and the tracked checkout.

@@ -29,6 +29,10 @@ const draft = (change: Partial<RoomDraft>): RoomDraft => ({ ...EMPTY_DRAFT, ...c
 it('offers panel review only for multiple named specialists without the lead', () => {
   const render = (text: string) => draw({ draft: draft({ text }) });
   expect(render('@Vera @Tess review')).toContain('Panel review');
+  expect(render('@Vera @Tess /panel review study.md:8')).toContain('committed excerpts from study.md');
+  expect(render('/panel @Vera @Tess review study.md')).toContain('committed excerpts from study.md');
+  expect(render('@Vera @Tess /panel --no-evidence study.md')).not.toContain('committed excerpts');
+  expect(render('@Vera @Tess review study.md')).not.toContain('committed excerpts');
   expect(render('@Vera @Tess /panel review')).toMatch(/aria-pressed="true"[^>]*>Panel review/);
   expect(render('@Vera review')).not.toContain('Panel review');
   expect(render('@Scout @Tess review')).not.toContain('Panel review');

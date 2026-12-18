@@ -2,7 +2,7 @@ import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown, Check, CircleAlert, Clock, Play, Plus, RotateCcw, Send, Square } from 'lucide-react';
 import type { BotView } from '../../../shared/bots';
-import { roomMentions, roomTurnHead, MAX_ROOM_TEXT, type BotRoomView, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
+import { panelFiles, roomMentions, roomTurnHead, MAX_ROOM_TEXT, type BotRoomView, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
 import { botHasChat } from '../../../shared/bots';
 import { teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
 import { useChatStore, type ChatItem, type ChatThread } from '../../state/chat-store';
@@ -220,6 +220,8 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
   const watching = useContext(WatchOnly);
   const reads = useMemo(() => !watching && !held && view && !view.unreadable ? matchingReads(view, team, threads) : [], [watching, held, view, team, threads]);
   const namedNow = roomMentions(draft.text, team.bots); const named = new Set(namedNow && 'bots' in namedNow ? namedNow.bots.map((bot) => bot.id) : []);
+  const question = /^\/panel\s/i.test(draft.text.trimStart()) ? draft.text : namedNow && 'bots' in namedNow ? namedNow.rest : '';
+  const sources = /^\/panel\s/i.test(question.trimStart()) ? [...panelFiles(question).keys()] : [];
   let day = '';
   return <section className="bot-main" aria-label="Team room">
     <header className="bot-main-head"><TeamMark size="large" /><div className="bot-main-title"><h2 tabIndex={-1} data-bot-fallback>Team room</h2><p>{roomLine(team, pausedAll)}</p></div>
@@ -283,6 +285,7 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
             }}>Panel review</button>
           <span>Independent reviews at Ask, then one summary from the lead.</span>
         </div>}
+        {sources.length > 0 && <p className="ui-hint">Reviewers and the lead may receive committed excerpts from {sources.join(', ')}. Add --no-evidence to skip sharing.</p>}
         <div className="chat-input-row">
           <textarea ref={input} rows={1} value={draft.text} maxLength={MAX_ROOM_TEXT} disabled={Boolean(held)} placeholder={held ?? (count === 1 ? `Message ${team.bots[0].name} (Enter to send, Shift+Enter for a new line)` : 'Message the team (Enter to send, Shift+Enter for a new line)')} aria-label="Message to the team" onChange={(event) => actions.write(event.target.value)} onKeyDown={onKeyDown} />
           <button type="button" className="chat-icon send" aria-label="Send" disabled={Boolean(held) || !draft.text.trim()} {...whileBusy(draft.sending)} onClick={actions.send}><Send size={16} /></button>
