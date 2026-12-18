@@ -75,7 +75,7 @@ describe('explicit room panels', () => {
 
   it('refuses a rules sync before starting a panel or delivering a queued review', async () => {
     const env = setup(); await env.team();
-    const refuse = () => { throw new HubError('RULES_NOT_APPLIED', 'Apply rules first.'); };
+    const refuse = (): void => { throw new HubError('RULES_NOT_APPLIED', 'Apply rules first.'); };
     env.host.verifyPanelRules = refuse;
     expect(await refused(env.send(request))).toMatchObject({ code: 'RULES_NOT_APPLIED' });
     expect(await env.works()).toHaveLength(0);
