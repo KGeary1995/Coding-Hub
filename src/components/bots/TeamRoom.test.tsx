@@ -116,12 +116,13 @@ describe('work under way', () => {
       const threads = Object.fromEntries(cards.map((card, i) => [card.sessionId, thread([
         { kind: 'user', id: 'u', text: card.marker, images: [], at: '' },
         { kind: 'permission', id: 'codex-run-1-' + i, toolName: 'Shell', description: 'read',
-          input: { command: i && mode === 'different' ? 'git status' : 'git show HEAD', panelReadDirectory: i && mode === 'folder' ? '/else' : team.directory },
+          input: { command: i && mode === 'wrapper' ? 'wrapped command' : 'git show HEAD', panelGitRead: i && mode === 'different' ? 'git status' : 'git show HEAD', panelReadDirectory: i && mode === 'folder' ? '/else' : team.directory },
           canAllowEdits: true, answer: i && mode === 'answered' ? 'denied' : null },
       ], { runId: i && mode === 'stale' ? 'run-2' : 'run-1' })]));
       return draw({ team, threads, pausedAll: mode === 'paused', room: room([panel('p1'), panel('p2'), ...cards]) });
     };
     expect(render()).toContain('Allow once for 2 reviewers');
+    expect(render('wrapper')).toContain('Allow once for 2 reviewers'); expect(render('wrapper')).toContain('wrapped command');
     for (const mode of ['other', 'different', 'folder', 'answered', 'stale', 'paused']) expect(render(mode)).not.toContain('Allow once for');
   });
 

@@ -6,6 +6,14 @@ import { basicLevel } from '../../../shared/schemas';
 import { Lines, readLines } from './lines';
 
 const text = (value: unknown) => typeof value === 'string' ? value : '';
+// Windows Codex displays PowerShell with single or doubled path separators.
+// Recognize only the complete wrapper. Keep the original command visible alongside each reviewer.
+function panelRead(command: string) {
+  const wrapped = /^"C:\\{1,2}Windows\\{1,2}System32\\{1,2}WindowsPowerShell\\{1,2}v1\.0\\{1,2}powershell\.exe" (?:-NoProfile )?-Command '([^']+)'$/.exec(command);
+  const git = wrapped?.[1] ?? command;
+  return /^git (?:show HEAD(?::[a-zA-Z0-9_./-]+)?|status(?: --short)?|rev-parse HEAD)$/.test(git) && !git.includes('..') ? git : undefined;
+}
+
 const shorten = (value: string) => value.length > TOOL_RESULT_LIMIT ? value.slice(0, TOOL_RESULT_LIMIT) + `\n… ${(value.length - TOOL_RESULT_LIMIT).toLocaleString('en-US')} more characters` : value;
 const record = (value: unknown) => (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
 
@@ -219,9 +227,11 @@ export class CodexStream implements ChatStream {
         // executable command from flattened argv, or group extra capabilities with a read.
         const groupable = this.strict && this.options.approvalScope && method === 'item/commandExecution/requestApproval' &&
           typeof params.command === 'string' && (!params.cwd || params.cwd === this.options.cwd) &&
-          Object.entries(params).every(([key, value]) => value == null || ['threadId', 'turnId', 'itemId', 'command', 'cwd', 'reason', 'commandActions', 'approvalId'].includes(key)) &&
-          /^git (?:show HEAD(?::[a-zA-Z0-9_./-]+)?|status(?: --short)?|rev-parse HEAD)$/.test(command) && !command.includes('..');
-        this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd } : {}) }, canAllowEdits: true });
+          (params.kind == null || params.kind === 'command') && (params.environmentId == null || params.environmentId === 'local') &&
+          (params.availableDecisions == null || (Array.isArray(params.availableDecisions) && params.availableDecisions.includes('accept'))) &&
+          Object.entries(params).every(([key, value]) => value == null || ['threadId', 'turnId', 'itemId', 'command', 'cwd', 'reason', 'commandActions', 'approvalId',
+            'kind', 'startedAtMs', 'environmentId', 'availableDecisions', 'proposedExecpolicyAmendment'].includes(key)) && panelRead(command);
+        this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true });
       } else if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') {
         this.approvals.set(requestId, { id: message.id as number | string, method });
         const files = Object.keys(record(params.fileChanges ?? params.changes));

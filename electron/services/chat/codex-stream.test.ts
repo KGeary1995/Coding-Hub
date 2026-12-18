@@ -241,6 +241,15 @@ describe('Codex chat protocol', () => {
     };
     for (const cmd of ['git show HEAD:README.md', 'git show HEAD', 'git status --short', 'git rev-parse HEAD']) expect(read(cmd)).toBe('/p');
     for (const cmd of ['git push', 'git show HEAD; echo hi', 'git show HEAD:../other', ['git', 'show', 'HEAD']]) expect(read(cmd)).toBeUndefined();
+    const local = { kind: 'command', environmentId: 'local', startedAtMs: 123, proposedExecpolicyAmendment: ['git'], availableDecisions: ['accept', 'cancel'] };
+    const shell = String.raw`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"`;
+    const wrapped = shell + " -Command 'git show HEAD:README.md'";
+    expect(read(wrapped, local)).toBe('/p');
+    expect(read(wrapped.replaceAll('\\', '\\\\').replace('-Command', '-NoProfile -Command'), local)).toBe('/p');
+    expect(read(wrapped + '; echo extra', local)).toBeUndefined();
+    expect(read(wrapped.replace('README.md', 'README.md; echo extra'), local)).toBeUndefined();
+    expect(read(wrapped, { ...local, environmentId: 'remote' })).toBeUndefined();
+    expect(read(wrapped, { ...local, availableDecisions: ['cancel'] })).toBeUndefined();
     expect(read('git show HEAD', { cwd: '/other' })).toBeUndefined();
     expect(read('git show HEAD', { additionalPermissions: { network: true } })).toBeUndefined();
     expect(read('git show HEAD', {}, false)).toBeUndefined();

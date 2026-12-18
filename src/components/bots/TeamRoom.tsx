@@ -120,10 +120,13 @@ function matchingReads(view: BotRoomView, team: TeamRoomViewProps['team'], threa
       if (card.kind !== 'permission' || card.answer !== null || card.toolName !== 'Shell' ||
           !card.id.startsWith('codex-' + thread.runId + '-') || card.input.panelReadDirectory !== team.directory) continue;
       const command = card.input.command; if (typeof command !== 'string') continue;
-      const key = JSON.stringify([work.request, command, card.description]);
+      const read = card.input.panelGitRead;
+      if (typeof read !== 'string') continue;
+      const reason = card.description === command ? '' : card.description;
+      const key = JSON.stringify([work.request, read, reason]);
       const group = groups.get(key) ?? [];
       if (!group.some((entry) => entry.session === work.sessionId))
-        group.push({ name: bot.name, session: work.sessionId, id: card.id, command, reason: card.description });
+        group.push({ name: bot.name, session: work.sessionId, id: card.id, command, reason });
       groups.set(key, group);
     }
   }
@@ -241,9 +244,10 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
         {messages.map((message) => { const key = dayKey(message.at); const first = key !== day; day = key;
           return <div key={message.id} className="bot-room-row">{first && <p className="bot-room-day">{dayLabel(message.at, now)}</p>}<Line message={message} team={team} request={message.kind === 'work' ? asked.get(message.request) : undefined} going={going.has(message.id)} thread={message.kind === 'work' ? threads[message.sessionId] : undefined} busy={busy} onStop={actions.stop} onAnswer={actions.answer} /></div>; })}
         {reads.map((group) => <div className="chat-permission open" key={group.map((entry) => entry.id).join(',')}>
-          <p><strong>{group.map((entry) => entry.name).join(', ')}</strong> requested the same command in {team.directory}</p>
-          {group[0].reason !== group[0].command && <p>{group[0].reason}</p>}
-          <pre>{group[0].command}</pre>
+          <p><strong>{group.map((entry) => entry.name).join(', ')}</strong> requested the same Git read in {team.directory}</p>
+          {group[0].reason && <p>{group[0].reason}</p>}
+          {group.every((item) => item.command === group[0].command) ? <pre>{group[0].command}</pre>
+            : group.map((item) => <pre key={item.id}>{item.name} - {item.command}</pre>)}
           <button type="button" className="button primary" disabled={busy} onClick={() => {
             for (const entry of group) actions.answer(entry.session, entry.id)(true);
           }}>Allow once for {group.length} reviewers</button>

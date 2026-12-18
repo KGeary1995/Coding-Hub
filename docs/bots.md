@@ -2601,7 +2601,7 @@ reports. A stopped panel, denial, other failure, changed revision or team, or a 
 finished in the runner prevents automatic recovery. Check the cards before requesting manual recovery.
 In the desktop Team room, **Allow once for 2 reviewers** (or the number waiting) answers matching
 Codex requests together. The reviewers must be working on the same panel in the same directory with
-the same command and reason. This covers plain `git show HEAD`, `git show HEAD:path`, `git status`,
+the same Git read and reason. On Windows, if PowerShell launch flags differ, both full commands are shown. This covers plain `git show HEAD`, `git show HEAD:path`, `git status`,
 `git status --short` and `git rev-parse HEAD` requests. Each card can still be answered separately.
 The shared button grants no future permission. Requests for added privileges stay separate.
 
