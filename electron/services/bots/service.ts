@@ -48,6 +48,7 @@ export interface SealedSpawn { file: string; args: string[]; cwd: string; env: R
 /** What the bots need of Trace (main.ts); tests give their own. */
 export interface BotHost {
   panelRevision?: typeof panelRevision;
+  verifyPanelRules?(directory: string): void;
   /** Whether the window can open and message channels now. */
   ready(): boolean;
   /** Why no run may start now (an update installing, a backup), or null; a held run waits for the next tick. */
@@ -1052,6 +1053,7 @@ export class BotService {
       throw new HubError('PANEL_NAMES', `Choose a team lead, then use /panel @Name @Name followed by a question. Name 2 to ${PANEL_LIMIT} different specialists, excluding the lead.`);
     const team = this.teamAt(directory);
     if (!team.record || team.record.lead !== lead) throw new HubError('PANEL_TEAM', 'Choose a team lead first.');
+    this.host.verifyPanelRules?.(team.directory);
     const revision = await (this.host.panelRevision ?? panelRevision)(team.directory);
     if (!revision) throw new HubError('PANEL_REVISION', 'A panel needs a Git commit and a clean tracked checkout. Untracked files are outside its scope.');
     const panel: Panel = { revision, id: randomUUID(), at: this.now().toISOString(), kind: 'person', text, ask, to: targets.map((bot) => bot.id), panelLead: lead };
@@ -1491,6 +1493,9 @@ export class BotService {
       if (!panel) throw new HubError('PANEL_MISSING', 'Panel record missing. Ask again.');
       await this.checkPanel(panel, room.teamId);
       if (!this.queue.includes(item)) return;
+      // A normal chat start may sync instruction files. An audit must never trigger that write.
+      if (!item.folder) throw new HubError('PANEL_MISSING', 'Panel folder unavailable.');
+      this.host.verifyPanelRules?.(item.folder);
     }
     let bot: Bot; try { bot = this.store.bot(item.botId); } catch { this.queue.splice(this.queue.indexOf(item), 1); return; }
     // Paused since it was queued (its own switch or its team's): nothing of a paused bot starts.

@@ -11,6 +11,17 @@ function codex(options: import('./codex-stream').CodexThreadOptions = { cwd: '/p
   return { stream, sent, events, reply, notify };
 }
 
+it('forces read-only and untrusted approvals for strict turns, then restores the thread policy', () => {
+  const { stream, sent, reply, notify } = codex();
+  stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } });
+  stream.strictAsk(true); stream.send('panel', []);
+  expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'untrusted' } });
+  reply(Number(sent.at(-1)!.id), { turn: { id: 'a' } });
+  notify('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  stream.strictAsk(false); stream.send('normal', []);
+  expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' } });
+});
+
 describe('Codex reports after a turn ended (T3 Code checklist: work outliving a turn)', () => {
   it('shows no text or items that arrive once the turn is over, so the chat is not left working', () => {
     const { stream, sent, events, reply, notify } = codex(); stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });

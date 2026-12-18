@@ -2577,8 +2577,10 @@ When either changes, start a new review. Each participant (including the lead an
 reserves one of its daily runs before delivery. Waiting for a chat reuses the same reservation that day.
 A reservation can be consumed even if delivery fails. Timed-out panel turns are interrupted.
 
+Trace checks shared rules before dispatch. If they need applying, resolve that separately before reviewing.
 Trace sends the same question to the selected bots for independent review. Each turn uses strict Ask and asks
-for read-only work. Ask is an approval level, not a filesystem sandbox. The room limits on concurrent chats
+for read-only work. Claude uses its default approval mode. Codex uses a read-only sandbox and untrusted
+command approvals during the turn, even if its own profile is more permissive. The room limits on concurrent chats
 still apply. Each specialist returns one line like `REPORT: src/app.ts:42 | The handler checks the current user's ID.`
 Trace checks the format and that the cited line exists and is nonblank in the pinned commit. This does
 not prove the claim. The original lead gets one turn after every specialist supplies a valid report. The lead compares the evidence and starts its response with `SUMMARY:` or `HOLD:`. Either ends the

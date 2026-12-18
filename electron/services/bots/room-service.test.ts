@@ -73,6 +73,18 @@ describe('explicit room panels', () => {
   const request = '/panel @Vera @Tess review the change';
   const recovery = async (env: ReturnType<typeof setup>) => '/recover ' + (await env.read()).messages[0].id.slice(0, 12);
 
+  it('refuses a rules sync before starting a panel or delivering a queued review', async () => {
+    const env = setup(); await env.team();
+    const refuse = () => { throw new HubError('RULES_NOT_APPLIED', 'Apply rules first.'); };
+    env.host.verifyPanelRules = refuse;
+    expect(await refused(env.send(request))).toMatchObject({ code: 'RULES_NOT_APPLIED' });
+    expect(await env.works()).toHaveLength(0);
+    env.host.verifyPanelRules = vi.fn(refuse).mockImplementationOnce(() => {});
+    await env.send(request);
+    expect(env.delivered).toHaveLength(0);
+    expect((await env.works()).map((work) => work.state)).toEqual(['failed', 'failed']);
+  });
+
   it('rejects contradictory, empty, and unverified evidence even on a successful turn', async () => {
     const env = setup(); const { Scout, Vera, Tess } = await env.team();
     env.host.panelRevision = async (_, cite) => cite?.line === 404 ? null : 'a'.repeat(40);

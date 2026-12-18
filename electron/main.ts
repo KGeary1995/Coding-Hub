@@ -1704,6 +1704,10 @@ else app.whenReady().then(() => {
     interruptChat: (sessionId, by) => { if (by === 'trace') manager.stopTableOf(sessionId); return manager.interruptTurn(sessionId, by ?? 'discord'); },
     // A team is added only for a folder on the host's own list of projects (docs/bots.md, section 21).
     knownProject: (directory) => knownProject(directory),
+    verifyPanelRules: (directory) => {
+      if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Shared rules storage is unavailable.');
+      hub.rules.verifyLaunch(directory);
+    },
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
     prepare: async (bot, args, stdin) => {

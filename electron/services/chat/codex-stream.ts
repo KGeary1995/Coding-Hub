@@ -71,7 +71,11 @@ export class CodexStream implements ChatStream {
   permissions() { return this.level; }
   awaiting() { return this.approvals.size > 0; }
   setPermissions(next: PermissionLevel) { const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; } }
+  private strict = false;
+  /** A capped review must not inherit a permissive Codex profile, even if the level already says Ask. */
+  strictAsk(on: boolean) { this.strict = on; this.policyChanged = true; }
   private policy() {
+    if (this.strict) return { approvalPolicy: FORK_POLICY.approvalPolicy, sandboxPolicy: FORK_POLICY.sandbox };
     // A side chat's copy asks about anything not safe at every level (Trace declines it): none lets it act unasked.
     const approvalPolicy = this.level === 'ask' || this.options.forkOf ? this.own.approvalPolicy : APPROVAL[this.level];
     const sandboxPolicy = this.readOnly || this.options.forkOf ? { type: 'readOnly' } : this.level === 'ask' ? this.own.sandbox : SANDBOX_POLICY[this.level];
