@@ -39,7 +39,7 @@ import { BotNotifier, fullBody, OUTSIDE_LABEL } from './notify';
 import { redactSecrets } from './threats';
 import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, leadHandoffInstruction, MAX_CHAIN_STEPS, MAX_JOB_CHARS, parseHandoff, type HandoffSettings } from '../../../shared/bot-handoff';
 import { chainOf, handoffRoutineId, HandoffLog, jobHash, roomRoutineId, type HandoffEntry, type HandoffRefusal } from './handoff';
-import { panelRevision } from './panel-revision';
+import { panelEvidence, panelRevision } from './panel-revision';
 import { citationOf, isPanel, panelKey, panelState, panelInstructions, synthesis, PANEL_LIMIT, type Panel } from './panel';
 import { busyNote, MAX_ROOM_TEXT, ROOM_CONTEXT_LINES, ROOM_ROUTINE, roomDirectMessage, roomHandedMessage, roomHead, roomLeadMessage, roomMentions, type BotRoomView, type RoomMate, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
 import { BotRooms, clip, type NewRoomMessage } from './room';
@@ -225,7 +225,7 @@ interface Queued { id: string; botId: string; routineId: string; at: Date; fired
  * `roomLevel`'s: the bot's own for a request the person sent it, lower for one a lead handed on, whose run also counts
  * as outside input (`enqueue`): the lead's note is a bot's.
  */
-interface RoomContext { panel?: 'review' | 'summary'; teamId: string; work: string; request: string; ask: string; routing?: true; from?: { botId: string; name: string; note: string }; chain?: Chain }
+interface RoomContext { evidence?: string; panel?: 'review' | 'summary'; teamId: string; work: string; request: string; ask: string; routing?: true; from?: { botId: string; name: string; note: string }; chain?: Chain }
 /** The routine as one run asks it: a Run now's `extra` after its instruction. */
 const asked = (routine: Routine, extra?: string): Routine => extra ? { ...routine, instruction: `${routine.instruction.trim()}\n\n${extra}` } : routine;
 /** `untrusted`: the run carried outside input (its lessons wait for the person); `reply` and `denied`: a chat run's last answer and whether an approval was declined in it. */
@@ -234,6 +234,7 @@ interface Active { validating?: boolean; runId: string; where: 'chat' | 'fresh';
 interface Chain { chain: string; step: number }
 const chainOfItem = (item: Pick<Queued, 'id' | 'handoff' | 'room'>): Chain => item.room?.chain ?? (item.handoff ? { chain: item.handoff.chain, step: item.handoff.step } : { chain: chainOf(item.id), step: 0 });
 /** A room work message's state from its run's record: a run skipped or stopped (a pause, Stop) is stopped; one that failed or was not sent failed. */
+const evidenceHash = (panel: Panel, evidence: string) => createHash('sha256').update(JSON.stringify([panel.id, panel.revision, panel.ask, evidence])).digest('hex');
 const PANEL_TRIGGER = 'team room, panel review';
 const roomState = (run: Pick<BotRun, 'result' | 'note'>): RoomWorkState => run.result === 'queued' ? 'waiting' : run.result === 'running' ? 'working' : run.result === 'done' ? 'done' : run.result === 'skipped' || run.note.startsWith('Stopped') ? 'stopped' : 'failed';
 /** Why the lead's hand-off from the Team room was refused, where the room's wording differs from section 16's. */
@@ -348,6 +349,8 @@ export class BotService {
    * interrupted and queued again, each once: a schedule's once per routine, an event's each with its details (docs/bots.md,
    * section 4.3). Not the runner's (it still has them), and not for a bot or routine paused since.
    */
+  // Only interrupted runs from this startup qualify. Never scan old failures for work.
+  private interruptedPanels = new Map<string, Map<string, string>>();
   private reconcile() {
     if (this.reconciled) return; this.reconciled = true; let data; try { data = this.store.data(); } catch { return; } const teams = this.teams.read();
     for (const bot of data.bots as Bot[]) {
@@ -367,6 +370,13 @@ export class BotService {
         // (the bot may have done it), and the room says to ask again.
         if (run.routineId === roomRoutineId(bot.id)) {
           const going = run.result === 'running'; const panel = run.trigger === PANEL_TRIGGER;
+          if (panel && run.folderMark && run.details && !data.pausedAll && !this.pausedBot(bot, teams)) {
+            const teamId = this.teams.recordOf(bot)?.id;
+            if (teamId) {
+              const runs = this.interruptedPanels.get(teamId) ?? new Map<string, string>();
+              runs.set(run.id, bot.chatSessionId); this.interruptedPanels.set(teamId, runs);
+            }
+          }
           const room = !panel && !going && !data.pausedAll && !this.pausedBot(bot, teams) && bot.engine.engine !== 'gemini' ? this.roomOfRun(bot, run.id) : undefined;
           this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: going || panel ? 'failed' : 'skipped', endedAt: this.now().toISOString(), note: panel ? 'Interrupted: check this panel before requesting recovery.' : going ? 'Interrupted: Trace quit while it worked on this. Ask again if it still needs doing.' : `Interrupted: Trace quit before it ran.${room ? ' It runs once more.' : ''}` });
           if (room) rooms.push({ run, room }); continue;
@@ -1040,6 +1050,7 @@ export class BotService {
     const team = this.teams.read().teams.find((item) => item.id === teamId);
     if (!team || !panel.revision || await (this.host.panelRevision ?? panelRevision)(team.directory, citation) !== panel.revision)
       throw new HubError('PANEL_STALE', 'The revision or cited line could not be verified. Check tracked changes and start a new panel if the commit changed.');
+    return team.directory;
   }
 
   private checkPanelBudget(members: Bot[], ids: string[]) {
@@ -1057,10 +1068,12 @@ export class BotService {
     const revision = await (this.host.panelRevision ?? panelRevision)(team.directory);
     if (!revision) throw new HubError('PANEL_REVISION', 'A panel needs a Git commit and a clean tracked checkout. Untracked files are outside its scope.');
     const panel: Panel = { revision, id: randomUUID(), at: this.now().toISOString(), kind: 'person', text, ask, to: targets.map((bot) => bot.id), panelLead: lead };
+    const evidence = await panelEvidence(team.directory, revision, ask);
+    if (evidence) panel.evidenceHash = evidenceHash(panel, evidence);
     const members = this.panelMembers(team.record.id, panel);
     this.checkPanelBudget(members, [...panel.to, lead]);
-    this.rooms.post(team.record.id, panel, { kind: 'note', text: `Panel ${panelKey(panel)}. Committed files at ${revision.slice(0, 12)} only. Independent reviews at Ask, then one lead summary. If interrupted, check the work before sending /recover ${panelKey(panel)}.` });
-    this.dispatchPanel(team.record.id, panel, members, panel.to);
+    this.rooms.post(team.record.id, panel, { kind: 'note', text: `Panel ${panelKey(panel)}. Committed files at ${revision.slice(0, 12)} only. ${evidence ? 'Shared numbered excerpts with reviewers and the lead. ' : ''}Independent reviews at Ask, then one lead summary. With startup resume on, interrupted reviews may retry once. Check the work before sending /recover ${panelKey(panel)}.` });
+    this.dispatchPanel(team.record.id, panel, members, panel.to, evidence);
   }
 
   private panelMembers(teamId: string, panel: Panel) {
@@ -1075,10 +1088,10 @@ export class BotService {
     return members;
   }
 
-  private dispatchPanel(teamId: string, panel: Panel, members: Bot[], ids: string[]) {
+  private dispatchPanel(teamId: string, panel: Panel, members: Bot[], ids: string[], evidence = '') {
     for (const id of ids) {
       const bot = members.find((member) => member.id === id)!;
-      this.roomAsk(teamId, bot, panel.id, panel.ask, { panel: id === panel.panelLead ? 'summary' : 'review' });
+      this.roomAsk(teamId, bot, panel.id, panel.ask, { panel: id === panel.panelLead ? 'summary' : 'review', evidence });
     }
     this.host.changed(); void this.pump().catch(() => {});
   }
@@ -1095,7 +1108,7 @@ export class BotService {
     if (state.status === 'stopped' || state.status === 'exhausted') note = `Panel ${key} ended (${state.status}). Start a new panel if needed.`;
     if (state.status === 'ready') {
       try {
-        this.dispatchPanel(room.teamId, panel, this.panelMembers(room.teamId, panel), [panel.panelLead]);
+        this.dispatchPanel(room.teamId, panel, this.panelMembers(room.teamId, panel), [panel.panelLead], room.evidence);
         return;
       } catch { /* The team changed. Keep the reports and let the person decide. */ }
     }
@@ -1106,11 +1119,36 @@ export class BotService {
     return this.queue.some((item) => item.room?.request === request) || [...this.active.values()].some((item) => item.room?.request === request);
   }
 
-  private async recoverPanel(teamId: string | undefined, key: string) {
+  /** Called after runner reattachment. Never duplicate work still held by the runner. */
+  async resumePanels(kept: readonly string[]) {
+    const pending = this.interruptedPanels; this.interruptedPanels = new Map();
+    for (const [teamId, runs] of pending) {
+      for (const [id, session] of runs) if (kept.includes(session)) runs.delete(id);
+      const requests = new Set<string>();
+      try {
+        for (const card of this.rooms.read(teamId).messages)
+          if (card.kind === 'work' && runs.has(card.runId)) requests.add(card.request);
+      } catch { continue; }
+      for (const request of requests) {
+        const key = request.slice(0, 12);
+        try { await this.recoverPanel(teamId, key, runs); }
+        catch { this.roomPost(teamId, { kind: 'note', text: 'Panel ' + key + ' was not retried after restart. Check the work before requesting recovery.' }); }
+      }
+    }
+  }
+
+  private async recoverPanel(teamId: string | undefined, key: string, interrupted?: ReadonlyMap<string, string>) {
     const messages = teamId ? this.rooms.read(teamId).messages : [];
     const matches = messages.filter((m): m is Panel => isPanel(m) && panelKey(m) === key);
     if (!teamId || matches.length !== 1) throw new HubError('PANEL_ID', 'Send /recover followed by the panel ID from this room. Older panels may have expired.');
-    const panel = matches[0]; await this.checkPanel(panel, teamId);
+    const panel = matches[0]; const directory = await this.checkPanel(panel, teamId);
+    // Recreate the original packet only. An older panel never gains access to new evidence on retry.
+    let evidence = '';
+    if (panel.evidenceHash && panel.revision) {
+      evidence = await panelEvidence(directory, panel.revision, panel.ask);
+      if (!evidence || evidenceHash(panel, evidence) !== panel.evidenceHash)
+        throw new HubError('PANEL_STALE', 'The original review evidence is unavailable. Start another panel.');
+    }
     const members = this.panelMembers(teamId, panel);
     // The run file is written first. A quit between writes can leave a terminal run looking busy in the room.
     if (this.panelBusy(panel.id)) throw new HubError('PANEL_STATE', 'This panel is busy. Nothing was sent.');
@@ -1123,9 +1161,14 @@ export class BotService {
     if (!saved.messages.some((m) => m.id === panel.id)) throw new HubError('PANEL_ID', 'The panel record is unavailable.');
     const state = panelState(panel, saved.messages);
     if (state.status !== 'held' && state.status !== 'ready') throw new HubError('PANEL_STATE', `This panel is ${state.status}. Nothing was sent.`);
+    // A denial, error, missing card or manual retry racing startup must not be replayed.
+    if (interrupted && !state.targets.every((id) => {
+      const last = saved.messages.filter((m): m is RoomWork => m.kind === 'work' && m.request === panel.id && m.botId === id).at(-1);
+      return last?.state === 'failed' && interrupted.get(last.runId) === last.sessionId && last.sessionId === this.store.bot(id).chatSessionId;
+    })) throw new HubError('PANEL_STATE', 'Review this panel before retrying.');
     this.checkPanelBudget(members, [...state.targets, panel.panelLead]);
-    this.rooms.post(teamId, { kind: 'note', text: `You requested recovery of panel ${key}.` });
-    this.dispatchPanel(teamId, panel, members, state.targets);
+    this.rooms.post(teamId, { kind: 'note', text: interrupted ? `Retrying interrupted work on panel ${key} after restart at Ask.` : `You requested recovery of panel ${key}.` });
+    this.dispatchPanel(teamId, panel, members, state.targets, evidence);
   }
 
   private async validatePanelReply(botId: string, active: Active, run: BotRun, reply: string) {
@@ -1154,7 +1197,11 @@ export class BotService {
     const lead = room.panel === 'summary';
     if (lead ? bot.id !== panel.panelLead || reports.length !== panel.to.length : !panel.to.includes(bot.id))
       throw new HubError('PANEL_INCOMPLETE', 'The panel membership or evidence is incomplete.');
-    return roomDirectMessage(head, panel.ask, preamble, 'Review only tracked files at commit ' + panel.revision + '.\n' + (lead ? synthesis(reports) : panelInstructions));
+    const evidence = room.evidence ?? '';
+    if ((evidence ? evidenceHash(panel, evidence) : undefined) !== panel.evidenceHash)
+      throw new HubError('PANEL_STALE', 'The original review evidence is unavailable. Start another panel.');
+    const instructions = [evidence, lead ? synthesis(reports) : panelInstructions].filter(Boolean).join('\n');
+    return roomDirectMessage(head, panel.ask, preamble, 'Review only tracked files at commit ' + panel.revision + '.\n' + instructions);
   }
 
   /**
@@ -1200,7 +1247,7 @@ export class BotService {
     return this.roomView(this.teamAt(team.directory));
   }
   /** One bot's part of a request: queued as its room run (its work message comes with its record), or a note why it is not. */
-  private roomAsk(teamId: string, bot: Bot, request: string, ask: string, extra: Pick<RoomContext, 'panel' | 'routing' | 'from' | 'chain'>): Queued | undefined {
+  private roomAsk(teamId: string, bot: Bot, request: string, ask: string, extra: Pick<RoomContext, 'evidence' | 'panel' | 'routing' | 'from' | 'chain'>): Queued | undefined {
     if (this.pausedBot(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: `${bot.name} is paused and did not see this.` }); return undefined; }
     if (!this.roomTakes(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: `${bot.name} is a Gemini CLI bot, which has no chat in Trace, so it cannot take requests here.` }); return undefined; }
     if (this.atTable(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: tableNote(bot.name) }); return undefined; }
@@ -1287,7 +1334,7 @@ export class BotService {
       const teamId = this.teams.recordOf(bot)?.id; if (!teamId) return undefined; const messages = this.rooms.read(teamId).messages;
       const work = messages.find((message): message is RoomWork => message.kind === 'work' && message.runId === runId); if (!work) return undefined;
       const request = messages.find((message): message is RoomPerson => message.kind === 'person' && message.id === work.request); if (!request) return undefined;
-      // An interrupted panel requires explicit recovery. Never resume it as a normal, higher-level chat.
+      // An interrupted panel goes through recoverPanel only. Never resume it as a normal, higher-level chat.
       if (request.panelLead) return undefined;
       // A request a lead handed on keeps its place in its chain: from its work message, else from the hand-off log. With
       // neither it is not taken up again: its own hand-offs would begin a new count, past the 4 steps of a chain.
@@ -1813,6 +1860,7 @@ export class BotService {
    */
   keptEnded(sessionId: string) {
     const cut = this.cutChats.get(sessionId); if (!cut) return; this.cutChats.delete(sessionId);
+    for (const runs of this.interruptedPanels.values()) runs.delete(cut.runId);
     try {
       const run = this.store.runs(cut.botId).find((entry) => entry.id === cut.runId); const ended = this.now().toISOString();
       if (run) this.record({ id: run.id, botId: cut.botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: run.result, endedAt: run.endedAt ?? ended, note: 'Trace quit while it worked on this, but its chat kept running in the background runner and the reply had ended when Trace opened again. Read it in the bot’s chat.' });
@@ -1869,7 +1917,14 @@ export class BotService {
   }
   /** The person declined an approval in a bot's chat or a task run's channel: that run is not clean (no skill is offered from it). */
   chatDenied(sessionId: string) {
-    for (const active of this.active.values()) if (active.where === 'chat' && active.sessionId === sessionId) active.denied = true;
+    for (const [botId, active] of this.active) if (active.where === 'chat' && active.sessionId === sessionId) {
+      active.denied = true;
+      // Drop the saved retry input even if Trace quits before the denied turn finishes.
+      if (active.room?.panel) {
+        const run = this.store.runs(botId).find((entry) => entry.id === active.runId);
+        if (run) this.store.putRun({ ...run, details: undefined });
+      }
+    }
     const task = this.taskReplies.get(sessionId); if (task) task.denied = true;
   }
   /**

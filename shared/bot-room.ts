@@ -9,6 +9,19 @@ import { mentionKey } from './table-seats';
  */
 /** Messages a room keeps (the newest); text kept of each, by kind. */
 export const MAX_ROOM_MESSAGES = 500; export const MAX_ROOM_TEXT = 4000; export const MAX_ROOM_NOTE = 2000;
+/** Literal project-relative names from the person's question only. Never expand URLs, globs or Git revisions. */
+export function panelFiles(ask: string) {
+  const files = new Map<string, number>();
+  if (/(?:^|\s)--no-evidence\b/i.test(ask)) return files;
+  const token = /(?:^|[\s(\x60"'])(?:\.\/)?((?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:md|[cm]?[jt]sx?|php|py|css|html|rs|go|java|cs|rb|swift|kt|c|cpp|h))(?::([1-9]\d{0,7}))?(?=[.,;!?)]?(?:[\s\x60"']|$))/gi;
+  for (const [, file, at] of ask.matchAll(token)) {
+    if (file.length > 200 || file.includes('..') || /(?:secret|credential|password|private|token|auth[-_.]?key|api[-_.]?key|patient|\.pem\b|\.env\b)/i.test(file)) continue;
+    if (!files.has(file)) files.set(file, Number(at ?? 1));
+    if (files.size === 3) break;
+  }
+  return files;
+}
+
 /** How many earlier room lines the lead's message carries as context, and how much of each. */
 export const ROOM_CONTEXT_LINES = 8; export const ROOM_CONTEXT_CHARS = 400;
 /** What a room run's record and the "What it learned" list call a bot's room work (its stable virtual routine). */
@@ -20,7 +33,7 @@ export const ROOM_MARK = '[Team room';
 export type RoomWorkState = 'waiting' | 'working' | 'done' | 'failed' | 'stopped';
 interface RoomBase { id: string; /** An ISO instant; shown in the person's local time by the window. */ at: string }
 /** What the person wrote (`text`, as typed), what the bots were given (`ask`, without the leading @names), and the bots it named (`to`, ids; none: the lead or the only bot). */
-export interface RoomPerson extends RoomBase { kind: 'person'; text: string; ask: string; to: string[]; /** A one-shot review, binding the summarizer at submission. */ panelLead?: string; revision?: string }
+export interface RoomPerson extends RoomBase { kind: 'person'; text: string; ask: string; to: string[]; /** A one-shot review, binding the summarizer at submission. */ panelLead?: string; revision?: string; evidenceHash?: string }
 /** "Scout handed this to Vera": `note` is the lead's job text, a bot's words. */
 export interface RoomHandoff extends RoomBase { kind: 'handoff'; from: string; fromName: string; to: string; toName: string; note: string }
 /** Trace's own line ("Quill is paused and did not see this."); `botId`: the bot it is about. */

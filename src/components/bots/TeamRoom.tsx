@@ -1,8 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown, Check, CircleAlert, Clock, Play, Plus, RotateCcw, Send, Square } from 'lucide-react';
 import type { BotView } from '../../../shared/bots';
-import { roomMentions, roomTurnHead, MAX_ROOM_TEXT, type BotRoomView, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
+import { panelFiles, roomMentions, roomTurnHead, MAX_ROOM_TEXT, type BotRoomView, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
 import { botHasChat } from '../../../shared/bots';
 import { teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
 import { useChatStore, type ChatItem, type ChatThread } from '../../state/chat-store';
@@ -10,7 +10,7 @@ import { loadRoom, roomAnswer, roomDrafts, roomSeen, roomSendKept, roomShown, ro
 import { turnSplit } from './RoomTurns';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { showNotice } from '../../state/page-notice';
-import { followOnResize, followsBottom, ThreadItems, type Answer, type ThreadEntry } from '../chat/ChatParts';
+import { followOnResize, followsBottom, ThreadItems, WatchOnly, type Answer, type ThreadEntry } from '../chat/ChatParts';
 import { Markdown } from '../chat/Markdown';
 import type { SeatView } from '../chat/seat-view';
 import { focusLost } from '../focus-return';
@@ -104,6 +104,35 @@ export function roomTurn(thread: Pick<ChatThread, 'items'> | undefined, marker: 
   return turnSplit(items.slice(at + 1, end < 0 ? undefined : end), (item) => item, live).inside;
 }
 
+/** Group only currently pending requests from distinct reviewers on the same panel.
+ * Each answer still goes to the original run-scoped card. Nothing is remembered. */
+function matchingReads(view: BotRoomView, team: TeamRoomViewProps['team'], threads: TeamRoomViewProps['threads']) {
+  const groups = new Map<string, { name: string; session: string; id: string; command: string; reason: string }[]>();
+  for (const live of view.working) {
+    const work = view.messages.find((m): m is RoomWork => m.kind === 'work' && m.id === live.work);
+    if (!work || work.state !== 'working' || work.runId !== live.runId || work.botId !== live.botId) continue;
+    const panel = view.messages.find((m) => m.id === work.request);
+    if (panel?.kind !== 'person' || !panel.panelLead || !panel.revision || !panel.to.includes(work.botId)) continue;
+    const bot = team.bots.find((b) => b.id === work.botId && b.chatSessionId === work.sessionId);
+    const thread = threads[work.sessionId];
+    if (!bot || bot.paused || bot.engine.engine !== 'codex' || !thread?.runId) continue;
+    for (const card of roomTurn(thread, work.marker, true) ?? []) {
+      if (card.kind !== 'permission' || card.answer !== null || card.toolName !== 'Shell' ||
+          !card.id.startsWith('codex-' + thread.runId + '-') || card.input.panelReadDirectory !== team.directory) continue;
+      const command = card.input.command; if (typeof command !== 'string') continue;
+      const read = card.input.panelGitRead;
+      if (typeof read !== 'string') continue;
+      const reason = card.description === command ? '' : card.description;
+      const key = JSON.stringify([work.request, read, reason]);
+      const group = groups.get(key) ?? [];
+      if (!group.some((entry) => entry.session === work.sessionId))
+        group.push({ name: bot.name, session: work.sessionId, id: card.id, command, reason });
+      groups.set(key, group);
+    }
+  }
+  return [...groups.values()].filter((group) => group.length > 1);
+}
+
 /** What the room's message box holds and says: kept by the room (TeamRoom), drawn by its view. */
 export interface RoomDraft {
   text: string; /** What the host refused, in its own sentence. */ error: string;
@@ -188,7 +217,11 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
   const unseen = view ? view.working.filter((item) => !messages.some((message) => message.id === item.work)) : [];
   // Each work message's request and whether the host still lists it, found once for the room as read (not once a card, at every key typed).
   const asked = useMemo(() => new Map(messages.flatMap((message) => message.kind === 'person' ? [[message.id, message] as const] : [])), [messages]); const going = useMemo(() => new Set(view?.working.map((item) => item.work) ?? []), [view?.working]);
+  const watching = useContext(WatchOnly);
+  const reads = useMemo(() => !watching && !held && view && !view.unreadable ? matchingReads(view, team, threads) : [], [watching, held, view, team, threads]);
   const namedNow = roomMentions(draft.text, team.bots); const named = new Set(namedNow && 'bots' in namedNow ? namedNow.bots.map((bot) => bot.id) : []);
+  const question = /^\/panel\s/i.test(draft.text.trimStart()) ? draft.text : namedNow && 'bots' in namedNow ? namedNow.rest : '';
+  const sources = /^\/panel\s/i.test(question.trimStart()) ? [...panelFiles(question).keys()] : [];
   let day = '';
   return <section className="bot-main" aria-label="Team room">
     <header className="bot-main-head"><TeamMark size="large" /><div className="bot-main-title"><h2 tabIndex={-1} data-bot-fallback>Team room</h2><p>{roomLine(team, pausedAll)}</p></div>
@@ -212,6 +245,15 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
         {view && !view.unreadable && !view.teamsUnread && count > 0 && !messages.length && <p className="bot-none bot-room-empty">Nothing has been asked here yet. {count === 1 ? `Write to ${team.bots[0].name} below.` : 'Ask the team for something below, or name the bot you want.'}</p>}
         {messages.map((message) => { const key = dayKey(message.at); const first = key !== day; day = key;
           return <div key={message.id} className="bot-room-row">{first && <p className="bot-room-day">{dayLabel(message.at, now)}</p>}<Line message={message} team={team} request={message.kind === 'work' ? asked.get(message.request) : undefined} going={going.has(message.id)} thread={message.kind === 'work' ? threads[message.sessionId] : undefined} busy={busy} onStop={actions.stop} onAnswer={actions.answer} /></div>; })}
+        {reads.map((group) => <div className="chat-permission open" key={group.map((entry) => entry.id).join(',')}>
+          <p><strong>{group.map((entry) => entry.name).join(', ')}</strong> requested the same Git read in {team.directory}</p>
+          {group[0].reason && <p>{group[0].reason}</p>}
+          {group.every((item) => item.command === group[0].command) ? <pre>{group[0].command}</pre>
+            : group.map((item) => <pre key={item.id}>{item.name} - {item.command}</pre>)}
+          <button type="button" className="button primary" disabled={busy} onClick={() => {
+            for (const entry of group) actions.answer(entry.session, entry.id)(true);
+          }}>Allow once for {group.length} reviewers</button>
+        </div>)}
         {unseen.map((item) => { const bot = team.bots.find((entry) => entry.id === item.botId); const name = bot?.name ?? 'A bot';
           return <p key={item.work} className="bot-room-line bot-room-going" data-room-work={item.botId}><span>{name} is {item.state === 'waiting' ? 'waiting to start' : 'working on'} a request from this room.</span>
             <button type="button" className="button danger small" data-room-stop={item.botId} aria-label={`Stop ${name}`} {...whileBusy(busy)} onClick={() => actions.stop({ id: item.botId, name }, item.work)}><Square aria-hidden="true" />Stop</button></p>; })}
@@ -243,6 +285,7 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
             }}>Panel review</button>
           <span>Independent reviews at Ask, then one summary from the lead.</span>
         </div>}
+        {sources.length > 0 && <p className="ui-hint">Reviewers and the lead may receive committed excerpts from {sources.join(', ')}. Add --no-evidence to skip sharing.</p>}
         <div className="chat-input-row">
           <textarea ref={input} rows={1} value={draft.text} maxLength={MAX_ROOM_TEXT} disabled={Boolean(held)} placeholder={held ?? (count === 1 ? `Message ${team.bots[0].name} (Enter to send, Shift+Enter for a new line)` : 'Message the team (Enter to send, Shift+Enter for a new line)')} aria-label="Message to the team" onChange={(event) => actions.write(event.target.value)} onKeyDown={onKeyDown} />
           <button type="button" className="chat-icon send" aria-label="Send" disabled={Boolean(held) || !draft.text.trim()} {...whileBusy(draft.sending)} onClick={actions.send}><Send size={16} /></button>

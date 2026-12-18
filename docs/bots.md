@@ -2569,7 +2569,22 @@ room is shown: `bots-changed` comes often, and the file can be a few megabytes).
 Choose two to six specialists in the Team room, press **Panel review**, write the question and send it.
 For example, send `@Server @Review /panel Check how the study payload excludes exam answers. Cite file and line.`
 The equivalent command is `/panel @Server @Review Check how the study payload excludes exam answers.`
-Leave the lead out of the list. Each request needs its own opt-in. Ordinary messages follow the routing below.
+Leave the lead out of the list. Each request needs its own opt-in.
+
+**Shared source excerpts.** For example, send `/panel @Server @Review Check the retry at src/save.ts:85`.
+Trace reads up to three literal project-relative source or Markdown paths in the question. Use forward
+slashes and names without spaces. The first reference to each file selects its line (default 1).
+The composer previews candidate names. Include `--no-evidence` in the question to disable automatic sharing.
+
+Each reviewer and the panel lead receive the same numbered excerpts from the pinned commit, up to 24 lines and 3,600
+escaped characters per file, starting up to eight lines before the reference. Only regular Git blobs
+up to 2 MiB qualify. Links, local changes, untracked files, binary data, blank references, long lines,
+sensitive filenames and detected secrets or suspicious instructions are skipped. Detection is imperfect.
+Avoid naming confidential files. Excerpts enter participants' chat histories as untrusted data. The panel log
+keeps a fingerprint for retry. The lead receives the same evidence alongside the independent reports. Older panels
+never gain attachments on recovery. Additional reads still use Ask.
+
+Ordinary messages follow the routing below.
 
 A panel requires a Git commit and no tracked changes. It covers committed files only. At dispatch,
 on receipt of each result, and on recovery, Trace verifies the commit and the tracked checkout.
@@ -2595,8 +2610,18 @@ reuses recorded reports only for the same commit and question. Each missing revi
 or failed summary gets at most one additional attempt. Recovery needs the original team members and lead.
 Stop ends the panel without a retry or summary. Other specialists can finish their own turns.
 
-After Trace restarts, check the cards before requesting recovery. No interrupted panel turn is automatically
-replayed. The panel expires when its request falls out of the room's 500-message log.
+When startup resume is enabled, Trace reconnects bot chats first and retries interrupted panel turns
+once at strict Ask, counting against the same daily and retry limits as manual recovery. It reuses accepted
+reports. A stopped panel, denial, other failure, changed revision or team, or a reply known to have
+finished in the runner prevents automatic recovery. Check the cards before requesting manual recovery.
+In the desktop Team room, **Allow once for 2 reviewers** (or the number waiting) answers matching
+Codex requests together. The reviewers must be working on the same panel in the same directory with
+the same Git read and reason. On Windows, if PowerShell launch flags differ, both full commands are shown. This covers plain `git show HEAD`, `git show HEAD:path`, `git status`,
+`git status --short` and `git rev-parse HEAD` requests. Each card can still be answered separately.
+The shared button grants no future permission. Requests for added privileges stay separate.
+
+Reviewers are asked to use supplied evidence first and avoid redundant Git checks. The lead is asked to
+summarize without tools. These instructions do not change permission enforcement. The panel expires when its request falls out of the room's 500-message log.
 
 #### Ordinary messages
 
