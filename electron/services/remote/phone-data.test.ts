@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lastSegment, phoneTaskFields, remoteChannelFacts, remoteTasks, remoteUsage, remoteUsagePeriod, USAGE_ROWS } from './phone-data';
+import { channelFactsMemo, lastSegment, phoneTaskFields, remoteChannelFacts, remoteTasks, remoteUsage, remoteUsagePeriod, USAGE_ROWS } from './phone-data';
 import type { UsageRecord } from '../../../shared/hub';
 import type { Task } from '../../../shared/workbench';
 
@@ -41,6 +41,11 @@ describe('what phones see of tasks, channels and longer usage', () => {
     expect(facts.s1).toEqual({ model: 'claude-opus-5-5', context: { used: 45000, limit: 0 }, tokens: 165, cost: 1.5 });
     // An earlier day's session is not today's tokens; a channel with no run has no model; a window is passed on only as the CLI reported it.
     expect(facts.s2).toEqual({ model: 'gpt-6', context: { used: 10, limit: 100 }, tokens: 0, cost: null }); expect(facts.s3).toEqual({ tokens: 0, cost: null });
+  });
+  it('does not read every usage record again for a repeated question: the same records, channels and day give the same answer', () => {
+    const now = new Date(2026, 10, 10, 15); const records = [record({ runId: 'r1' })]; const channels = [{ id: 's1', runId: 'r1' }]; const facts = channelFactsMemo();
+    const first = facts(records, channels, now); expect(facts(records, [...channels], now)).toBe(first);
+    expect(facts([...records], channels, now)).not.toBe(first); expect(facts(records, [{ id: 's1', runId: null }], now)).not.toBe(first); expect(facts(records, channels, new Date(2026, 10, 11, 1))).not.toBe(first);
   });
   it('totals the sessions that started in a window, lists the newest 100 and counts the rest, and leaves other computers\' out', () => {
     const now = new Date(2026, 10, 10, 15);

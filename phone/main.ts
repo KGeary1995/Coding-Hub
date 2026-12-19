@@ -427,7 +427,7 @@ async function showSettings(channel: RemoteChannel) {
         body.insertBefore(ask, problem); no.focus(); return;
       }
       save.disabled = true; status.textContent = 'Saving…';
-      try { await changeChannel(change); pending = () => 0; status.textContent = 'Saved.'; setTimeout(close, 600); }
+      try { await changeChannel(asked && change.permissions === 'full' ? { ...change, confirmFull: true } : change); pending = () => 0; status.textContent = 'Saved.'; setTimeout(close, 600); }
       catch (error) { status.textContent = ''; problem.textContent = (error as Error).message; save.disabled = false; asked = false; }
     };
   } catch (error) { status.textContent = ''; body.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, (error as Error).message)); }

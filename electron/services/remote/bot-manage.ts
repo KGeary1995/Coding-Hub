@@ -26,10 +26,10 @@ export const botManageSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('routine-delete'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   z.object({ action: z.literal('learning'), botId: z.uuid(), on: z.boolean() }).strict(),
   z.object({ action: z.literal('quiet-hours'), quiet: z.object({ from: clock, to: clock, timezone: z.string().max(64) }).strict().nullable() }).strict(),
-  z.object({ action: z.literal('team-add'), directory: z.string().min(1).max(4096), start: z.union([z.enum(['lead', 'empty']), z.object({ like: key }).strict()]), engine: agent.optional() }).strict(),
+  z.object({ action: z.literal('team-add'), directory: z.string().min(1).max(4096), start: z.union([z.enum(['lead', 'empty']), z.object({ like: key }).strict()]), engine: agent.optional(), confirmFull: z.literal(true).optional() }).strict(),
   z.object({ action: z.literal('team-lead'), team: key, botId: z.uuid().nullable() }).strict(),
   z.object({ action: z.literal('team-remove'), team: key }).strict(),
-  z.object({ action: z.literal('bot-add'), team: key, name: z.string().max(200), role: z.enum(BOT_ROLE_IDS).optional(), engine: agent.optional(), copyOf: z.uuid().optional() }).strict(),
+  z.object({ action: z.literal('bot-add'), team: key, name: z.string().max(200), role: z.enum(BOT_ROLE_IDS).optional(), engine: agent.optional(), copyOf: z.uuid().optional(), confirmFull: z.literal(true).optional() }).strict(),
   z.object({ action: z.literal('bot-remove'), botId: z.uuid(), lead: z.uuid().nullable().optional() }).strict(),
   z.object({ action: z.literal('undo'), id: z.uuid() }).strict(),
 ]);
@@ -49,7 +49,9 @@ export const REMOTE_RUNS = 30;
 export const remoteBotRuns = (runs: BotRun[]): RemoteBotRun[] => runs.slice(0, REMOTE_RUNS).map((run) => ({ id: run.id, routineId: run.routineId, trigger: run.trigger, at: run.at, ...(run.startedAt ? { startedAt: run.startedAt } : {}), ...(run.endedAt ? { endedAt: run.endedAt } : {}), ...(run.where ? { where: run.where } : {}), result: run.result, note: run.note, ...(run.summary ? { summary: run.summary } : {}) }));
 
 const inputOf = (bot: BotView): BotInput => ({ id: bot.id, name: bot.name, title: bot.title, avatar: bot.avatar, engine: bot.engine, folder: bot.folder, instructions: bot.instructions, facts: bot.facts, skills: bot.skills, apps: bot.apps, permissions: bot.permissions, routineLevel: bot.routineLevel, budgets: bot.budgets });
-const FULL_WORDS = 'Full access means the bot never asks: any command, any file. Confirm it to raise a level to Full access.';
+const FULL_WORDS = 'Full access means the bot never asks: any command, any file. Confirm it to raise a level to Full access, or to copy a bot that has it.';
+/** Whether a bot works at Full access, in its job or its routines: a copy of it does too. */
+const atFull = (bot: Pick<BotView, 'permissions' | 'routineLevel'>) => bot.permissions === 'full' || bot.routineLevel === 'full';
 type Host = { data(): Pick<BotData, 'bots' | 'teams'>; execute(request: BotRequest): Promise<unknown> };
 /** The bot a request names, and its team found by the key a device was given (a folder is never taken from a device). */
 const botOf = (host: Host, id: string) => host.data().bots.find((item) => item.id === id) ?? (() => { throw new HubError('BOT_MISSING', 'This bot is no longer here.'); })();
@@ -99,11 +101,16 @@ export async function runBotManage(host: Host, action: RemoteBotManage): Promise
   if (action.action === 'quiet-hours') return done({ action: 'bot-quiet-hours', quiet: action.quiet });
   if (action.action === 'team-add') {
     const like = typeof action.start === 'object' ? teamOf(host, action.start.like) : null;
+    // Each bot of the team copied brings its levels with it: a team with a bot at Full access makes bots at Full access.
+    if (typeof action.start === 'object' && phoneTeams(host.data()).find((item) => item.key === (action.start as { like: string }).like)!.team.bots.some(atFull) && action.confirmFull !== true) throw new HubError('FULL_UNCONFIRMED', FULL_WORDS);
     return done({ action: 'bot-team-add', directory: action.directory, start: like ? { like } : action.start as 'lead' | 'empty', ...(action.engine ? { engine: action.engine } : {}) } as BotRequest);
   }
   if (action.action === 'team-lead') return done({ action: 'bot-team-lead', directory: teamOf(host, action.team), botId: action.botId } as BotRequest);
   if (action.action === 'team-remove') return done({ action: 'bot-team-remove', directory: teamOf(host, action.team) });
-  if (action.action === 'bot-add') return done({ action: 'bot-add', directory: teamOf(host, action.team), name: action.name, ...(action.role ? { role: action.role as never } : {}), ...(action.engine ? { engine: action.engine } : {}), ...(action.copyOf ? { copyOf: action.copyOf } : {}) });
+  if (action.action === 'bot-add') {
+    if (action.copyOf && atFull(botOf(host, action.copyOf)) && action.confirmFull !== true) throw new HubError('FULL_UNCONFIRMED', FULL_WORDS);
+    return done({ action: 'bot-add', directory: teamOf(host, action.team), name: action.name, ...(action.role ? { role: action.role as never } : {}), ...(action.engine ? { engine: action.engine } : {}), ...(action.copyOf ? { copyOf: action.copyOf } : {}) });
+  }
   if (action.action === 'bot-remove') return done({ action: 'bot-remove', id: action.botId, ...(action.lead !== undefined ? { lead: action.lead } : {}) });
   if (action.action === 'undo') return done({ action: 'bot-undo', id: action.id });
   throw new HubError('BOT_REQUEST', 'Trace on the computer does not know this bot request. Update Trace there.');

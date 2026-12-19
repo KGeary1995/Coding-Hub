@@ -600,7 +600,7 @@ describe('linked computers', () => {
   });
   it('passes a repository, checks or backups request to the other computer as it is, and says to update a Trace that has none of the routes', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host; const seen: unknown[] = [];
-    host.work = async (family, who, body) => { seen.push({ family, who: who.canRun, body }); if ((body as { action: string }).action === 'refused') throw new HubError('FOLDER_REFUSED', 'That folder is not one of this computer’s projects.'); return { token: 'a'.repeat(64), title: 'Review Git delivery', detail: 'Push main', confirm: 'Push', expiresAt: '2026-12-19T10:00:00.000Z' }; };
+    host.work = async (family, who, body) => { seen.push({ family, who: who.canRun, body }); if ((body as { action: string }).action === 'refused') throw new HubError('FOLDER_REFUSED', 'That folder is not one of this computer’s projects.'); if (family === 'backups') return { backups: [], restartRequired: false }; if (family === 'checks') return { profiles: [], results: [], running: false, fresh: {}, failure: null }; return { token: 'a'.repeat(64), title: 'Review Git delivery', detail: 'Push main', confirm: 'Push', expiresAt: '2026-12-19T10:00:00.000Z' }; };
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
     cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
     const ask = { action: 'ship-ask', directory: '/p', step: 'push', remote: 'origin' };
@@ -615,6 +615,36 @@ describe('linked computers', () => {
     await expect(mac.work(PC, 'backups', { action: 'list' })).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to use its backups from here.' });
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response('"text"', { status: 200 });
     await expect(mac.work(PC, 'repository', ask)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+  });
+  it('does not trust what the other computer answers to a repository, checks or backups request: the wrong shape, a list or text far past its limit, or a body of any size', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    const answers = (body: string | object) => { (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200 }); };
+    // A status that is another action's answer, or has a field of another type, is not drawn.
+    answers({ backups: [], restartRequired: false }); await expect(mac.work(PC, 'repository', { action: 'status', directory: '/p' })).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    answers({ root: '/p', branch: 5, head: null, changes: [], limited: false }); await expect(mac.work(PC, 'repository', { action: 'status', directory: '/p' })).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    // A list of a million changes, or a diff of 100 MB, is more than a screen shows.
+    answers({ root: '/p', branch: 'main', head: null, changes: Array.from({ length: 20_000 }, () => ({ path: 'a', originalPath: null, indexStatus: ' ', worktreeStatus: 'M', untracked: false, conflicted: false, submodule: false })), limited: false });
+    await expect(mac.work(PC, 'repository', { action: 'status', directory: '/p' })).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    answers(JSON.stringify({ path: 'a', area: 'working', patch: 'x'.repeat(7 * 1024 * 1024), binary: false, truncated: false, conflicted: false })); await expect(mac.work(PC, 'repository', { action: 'diff', directory: '/p', path: 'a', area: 'working' })).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    answers({ profiles: [], results: [], running: false, fresh: { a: 'sure' }, failure: null }); await expect(mac.work(PC, 'checks', { action: 'list' })).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    // A body past the cap is refused as it arrives, whatever it says.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode('"' + 'x'.repeat(1024 * 1024))); for (let i = 0; i < 20; i++) controller.enqueue(new Uint8Array(1024 * 1024).fill(120)); controller.close(); } }), { status: 200 });
+    await expect(mac.work(PC, 'repository', { action: 'status', directory: '/p' })).rejects.toMatchObject({ code: 'LINK_TOO_LARGE' });
+    await expect(mac.usage(PC)).rejects.toMatchObject({ code: 'LINK_TOO_LARGE' });
+    // A well-formed answer, with a field it was not asked for dropped, is still taken.
+    answers({ backups: [{ id: 'b', createdAt: '2026-12-19T07:00:00.000Z', appVersion: '1.86.0', files: 3, bytes: 9, includesLogs: false, extra: 'x' }], restartRequired: false, extra: 1 });
+    expect(await mac.work(PC, 'backups', { action: 'list' })).toEqual({ backups: [{ id: 'b', createdAt: '2026-12-19T07:00:00.000Z', appVersion: '1.86.0', files: 3, bytes: 9, includesLogs: false }], restartRequired: false });
+  });
+  it('takes a chat’s last reply only as a timestamp, and a quiet-hours time only as a clock time', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    const answers = (body: unknown) => { (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify(body), { status: 200 }); };
+    answers({ context: { used: 5, lastReply: 'x'.repeat(100_000) } }); expect(await mac.runContext(PC, 'pc-1')).toBeNull();
+    answers({ context: { used: 5, lastReply: 'not a time' } }); expect(await mac.runContext(PC, 'pc-1')).toBeNull();
+    const prefs = { useClaude: true, useCodex: true, useGemini: true, updateAgents: true, safeActions: false, suggestReplies: false, suggestRepliesOthers: false, taskTools: false, channelTools: false, automaticMemory: false, autoApplyRules: false, taskPullRequests: false, watchPullRequests: false, autoCleanup: false, autoChecks: false, alerts: false, dailyTokens: null, dailyCost: null, limitWarning: null };
+    answers({ ...prefs, quietHours: { from: '22:00', to: '07:30' } }); expect((await mac.prefs(PC)).quietHours).toEqual({ from: '22:00', to: '07:30' });
+    answers({ ...prefs, quietHours: { from: '25:99', to: '07:30' } }); expect((await mac.prefs(PC)).quietHours).toBeUndefined();
   });
   it('shows a channel’s folder there and changes it through its settings', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host; const folder = path.resolve(os.tmpdir(), 'trace-app'); const changes: unknown[] = [];

@@ -18,6 +18,8 @@ import { SCREEN_CLIPBOARD_LIMIT } from '../../../shared/screen';
 import { MAX_ROOM_TEXT } from '../../../shared/bot-room';
 import type { LinkedBotTeams, RemoteRoom, RemoteRoomRequest } from '../../../shared/remote';
 import { REMOTE_WORK_ROUTE, updateTrace, type LinkedWorkAnswer, type RemoteWorkFamily } from '../../../shared/remote-repository';
+import { CLOCK_TIME } from '../../../shared/bot-notify';
+import { checkedWorkAnswer, WORK_BODY_LIMIT } from './linked-work-answers';
 
 /** A computer found through the Drive sync folder: its sync identity, and its remote's address when it has one. */
 export interface AdvertisedComputer { id: string; name: string; url: string | null }
@@ -113,7 +115,7 @@ const MEMORY_SCHEMA = z.array(z.object({ project: z.string().min(1).max(80), nam
 const BOT_CHAT_FULL_SCHEMA = z.array(z.object({ botId: z.string().min(1).max(100), sessionId: z.string().min(1).max(100), running: z.boolean(), runId: z.string().max(100).nullable().catch(null), workspace: z.boolean().catch(false), engine: z.enum(['claude', 'codex', 'custom']).catch('claude'), agentName: cut(80).optional().catch(undefined) })).max(200);
 const PREVIEW_SCHEMA = z.object({ image: z.string().max(12 * 1024 * 1024).startsWith('data:image/jpeg;base64,').regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/), url: z.string().max(300).nullable().catch(null) });
 /** That computer's everyday settings (shared/phone-settings.ts): the switches, the three budgets, and bots' quiet hours when it could read its bots. */
-const PREFS_SCHEMA = z.object({ useClaude: z.boolean(), useCodex: z.boolean(), useGemini: z.boolean(), updateAgents: z.boolean(), safeActions: z.boolean(), suggestReplies: z.boolean(), suggestRepliesOthers: z.boolean(), taskTools: z.boolean(), channelTools: z.boolean(), automaticMemory: z.boolean(), autoApplyRules: z.boolean(), taskPullRequests: z.boolean(), watchPullRequests: z.boolean(), autoCleanup: z.boolean(), autoChecks: z.boolean(), alerts: z.boolean(), quietHours: z.object({ from: z.string().max(5), to: z.string().max(5) }).nullable().optional().catch(undefined), dailyTokens: z.number().min(0).max(1e15).nullable().catch(null), dailyCost: z.number().min(0).max(1e9).nullable().catch(null), limitWarning: z.number().min(0).max(100).nullable().catch(null) });
+const PREFS_SCHEMA = z.object({ useClaude: z.boolean(), useCodex: z.boolean(), useGemini: z.boolean(), updateAgents: z.boolean(), safeActions: z.boolean(), suggestReplies: z.boolean(), suggestRepliesOthers: z.boolean(), taskTools: z.boolean(), channelTools: z.boolean(), automaticMemory: z.boolean(), autoApplyRules: z.boolean(), taskPullRequests: z.boolean(), watchPullRequests: z.boolean(), autoCleanup: z.boolean(), autoChecks: z.boolean(), alerts: z.boolean(), quietHours: z.object({ from: z.string().regex(CLOCK_TIME), to: z.string().regex(CLOCK_TIME) }).nullable().optional().catch(undefined), dailyTokens: z.number().min(0).max(1e15).nullable().catch(null), dailyCost: z.number().min(0).max(1e9).nullable().catch(null), limitWarning: z.number().min(0).max(100).nullable().catch(null) });
 /** The most bot chats this computer's tab keeps events of beyond its channels (the host runs 4 at once). */
 const BOT_SESSIONS = 20;
 const RETRY_MAX = 30000;
@@ -123,6 +125,24 @@ export const STABLE_MS = 60000;
 export const SILENCE_MS = 30000;
 /** The most one stream event may take (a channel's screen with its scrollback is a few MB): more, and the connection is dropped rather than buffered without end. */
 export const STREAM_EVENT_LIMIT = 32 * 1024 * 1024;
+/** The most another computer's answer may weigh unless its kind says more: a transcript, a history or a list of bots is far below it. */
+export const BODY_LIMIT = 8 * 1024 * 1024;
+/** A picture of an app is the largest legitimate answer (PREVIEW_SCHEMA's 12 MB, with the JSON around it). */
+const PREVIEW_BODY_LIMIT = 16 * 1024 * 1024;
+const ERROR_LIMIT = 64 * 1024;
+/** The answer read to its end, or refused (LINK_TOO_LARGE) as soon as it is seen to pass `limit`, rather than held in memory without end. */
+async function cappedBody(response: Response, limit: number, name: string): Promise<Response> {
+  const tooLarge = () => new HubError('LINK_TOO_LARGE', `${name} sent a larger answer than Trace takes.`);
+  const declared = Number(response.headers.get('content-length')); if (Number.isFinite(declared) && declared > limit) { void response.body?.cancel().catch(() => {}); throw tooLarge(); }
+  if (!response.body) return response;
+  const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read(); if (done) break;
+    total += value.byteLength; if (total > limit) { void reader.cancel().catch(() => {}); throw tooLarge(); }
+    chunks.push(value);
+  }
+  return new Response(Buffer.concat(chunks), { status: response.status });
+}
 /** Typing that has not reached the computer in this long fails, so keys typed after it are not held for minutes and then all delivered at once. */
 export const INPUT_TIMEOUT = 8000;
 /** A terminal size within what a channel's terminal can have (as its PTY is sized): anything else from another computer is ignored, never allocated. */
@@ -400,10 +420,11 @@ export class LinkedComputers implements RemoteRelay {
    */
   async work(id: string, family: RemoteWorkFamily, request: unknown): Promise<LinkedWorkAnswer> {
     const link = this.linked(id); let body: unknown;
-    try { body = await (await this.request(link, REMOTE_WORK_ROUTE[family], { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(family === 'backups' ? 180000 : 90000) })).json(); }
+    try { body = await (await this.request(link, REMOTE_WORK_ROUTE[family], { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(family === 'backups' ? 180000 : 90000) }, WORK_BODY_LIMIT)).json(); }
     catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', updateTrace(link.name, `use its ${family === 'repository' ? 'repository' : family === 'checks' ? 'project checks' : 'backups'}`)); throw error; }
-    if (!body || typeof body !== 'object') throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
-    return body as LinkedWorkAnswer;
+    // The other computer is not trusted to send what it was asked for, nor only that: the answer is checked and bounded for the action asked.
+    const answer = checkedWorkAnswer(family, request, body); if (!answer) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
+    return answer;
   }
   /**
    * The projects and folders that computer lists for a new channel (its /api/projects), checked here, for the folder choice on its tab.
@@ -547,9 +568,9 @@ export class LinkedComputers implements RemoteRelay {
    * with `schema`. A Trace there without the route (404) is asked to update, in `old`'s words ("see its usage from here");
    * a refusal it words itself is passed on as it is, and an answer that does not fit is not drawn.
    */
-  private async checked<T>(id: string, path: string, init: RequestInit, schema: z.ZodType<T>, what: { old: string; unreadable: string; old403?: true }): Promise<T> {
+  private async checked<T>(id: string, path: string, init: RequestInit, schema: z.ZodType<T>, what: { old: string; unreadable: string; old403?: true; limit?: number }): Promise<T> {
     const link = this.linked(id); let body: unknown;
-    try { body = await (await this.request(link, path, { signal: AbortSignal.timeout(20000), ...init })).json(); }
+    try { body = await (await this.request(link, path, { signal: AbortSignal.timeout(20000), ...init }, what.limit)).json(); }
     catch (error) { if (isOldTrace(error) || what.old403 && error instanceof LinkFailed && error.status === 403) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to ${what.old}.`); throw error; }
     const parsed = schema.safeParse(body); if (!parsed.success) throw new HubError('LINK_FAILED', `${link.name} sent ${what.unreadable} Trace could not read.`);
     return parsed.data;
@@ -598,7 +619,7 @@ export class LinkedComputers implements RemoteRelay {
   }
   /** A picture of the app a channel there serves (GET /api/preview, from 1.39.0); a channel with no app running says why in that computer's words. */
   preview(id: string, sessionId: string): Promise<LinkedPreview> {
-    return this.checked(id, `api/preview?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(60000) }, PREVIEW_SCHEMA, { old: 'see its apps from here', unreadable: 'a picture' });
+    return this.checked(id, `api/preview?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(60000) }, PREVIEW_SCHEMA, { old: 'see its apps from here', unreadable: 'a picture', limit: PREVIEW_BODY_LIMIT });
   }
   /**
    * Its everyday settings (GET and POST /api/settings, shared/phone-settings.ts: ten switches and budgets, nothing that
@@ -738,7 +759,7 @@ export class LinkedComputers implements RemoteRelay {
   /** A chat channel's context size and last reply there (/api/run-context, from 1.86); null from a Trace before it has the route, or with no reading. */
   async runContext(id: string, sessionId: string): Promise<RunContext> {
     const link = this.linked(id);
-    try { const { context } = await (await this.request(link, `api/run-context?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(10000) })).json() as { context?: RunContext }; return context && Number.isFinite(context.used) && typeof context.lastReply === 'string' ? { used: context.used, lastReply: context.lastReply } : null; }
+    try { const { context } = await (await this.request(link, `api/run-context?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(10000) })).json() as { context?: RunContext }; return context && Number.isFinite(context.used) && typeof context.lastReply === 'string' && context.lastReply.length <= 40 && Number.isFinite(Date.parse(context.lastReply)) ? { used: context.used, lastReply: context.lastReply } : null; }
     catch (error) { if (isOldTrace(error)) return null; throw error; }
   }
   /** For a phone of this computer: the context size of a chat on whichever linked computer runs it. */
@@ -775,13 +796,14 @@ export class LinkedComputers implements RemoteRelay {
 
   private tagged(connection: Connection) { return connection.channels.map((channel) => ({ ...channel, computer: { id: connection.link.id, name: connection.link.name } })); }
   private linked(id: string) { const link = this.links().find((item) => item.id === id); if (!link) throw new HubError('LINK_UNKNOWN', 'That computer is not linked.'); return link; }
-  private async request(link: Link, path: string, init: RequestInit = {}) {
+  /** `limit`: the most the answer may weigh (BODY_LIMIT unless a kind needs more); null for the event stream, which is read as it comes and cut by STREAM_EVENT_LIMIT. */
+  private async request(link: Link, path: string, init: RequestInit = {}, limit: number | null = BODY_LIMIT) {
     let response: Response;
     try { response = await this.fetcher(new URL(path, link.url), { ...init, headers: { ...init.headers, Authorization: `Bearer ${link.token}`, 'Content-Type': 'application/json' } }); }
     catch (error) { if ((error as Error).name === 'AbortError') throw error; throw new HubError('LINK_UNREACHABLE', `${link.name} could not be reached.`); }
     if (response.status === 401) throw new HubError('LINK_REVOKED', `${link.name} no longer accepts this computer. Link it again in Settings → Other computers.`);
-    if (!response.ok) throw new LinkFailed((await response.json().catch(() => ({})) as { error?: string }).error ?? `${link.name} did not accept the request (${response.status}).`, response.status);
-    return response;
+    if (!response.ok) throw new LinkFailed((await cappedBody(response, ERROR_LIMIT, link.name).then((body) => body.json(), () => ({})).catch(() => ({})) as { error?: string }).error ?? `${link.name} did not accept the request (${response.status}).`, response.status);
+    return limit === null ? response : cappedBody(response, limit, link.name);
   }
   /** Coalesces status updates for the desktop window. */
   private notify() {
@@ -798,7 +820,7 @@ export class LinkedComputers implements RemoteRelay {
       while (!connection.stopped) {
         connection.controller = new AbortController();
         try {
-          const response = await this.request(link, 'api/stream?all=1', { signal: connection.controller.signal });
+          const response = await this.request(link, 'api/stream?all=1', { signal: connection.controller.signal }, null);
           connection.connected = true; connection.error = null; connection.old = false; connectedAt = Date.now(); this.notify();
           void this.sendRevocations(link);
           // The other computer gave the tiles' sizes back when the last stream closed: ask for them again.

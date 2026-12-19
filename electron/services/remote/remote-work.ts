@@ -11,13 +11,18 @@ import type { Delivery } from '../workbench/delivery';
 import { verificationDetail, type Verification } from '../workbench/verification';
 import { listedFolder } from './project-folders';
 import { RemoteConfirmations } from './remote-confirm';
+import { SECRET_FILE_NOTE, type RemoteGuard } from './remote-guard';
 
 /** Code of the refusal for a device that may only watch: the route answers it with 403. */
 export const REMOTE_REFUSED = 'REMOTE_REFUSED';
 /** Codes the route answers with 400: the request itself was wrong, not the state of this computer. */
 export const BAD_REQUEST_CODES = new Set(['INVALID_REQUEST', 'FOLDER_REFUSED']);
-/** The repository views a phone or linked computer holds at once; the rest wait their turn. */
+/** Code of the refusal for a device that already has as many requests waiting here as it may: the route answers it with 429. */
+export const REMOTE_BUSY = 'REMOTE_BUSY';
+/** The repository and checks requests (each runs Git, reads or hashes files, or looks at the project) the computer works on at once, whoever asks; the rest wait their turn. */
 const READS_AT_ONCE = 4;
+/** The most one device may have running or waiting: a device that asks faster than its answers come back is refused, so it cannot fill the line for the others. */
+const PER_DEVICE = 3;
 /** The owner id of this host's own repository views: windows' are positive (webContents ids), so they never meet. */
 const HOST_OWNER = -1;
 /** How long a started run is watched for an immediate failure (busy, a tool that is not installed) before its answer goes back. */
@@ -71,6 +76,8 @@ export interface RemoteWorkDeps {
   /** Refuses (HubError) while this computer cannot take that work now: an update installing, a backup running, a delivery in progress (the window's own refusals, main.ts). */
   hold(kind: 'ship' | 'checks' | 'backup'): void;
   confirmations?: RemoteConfirmations;
+  /** What no repository read may reach: folders of sign-ins and keys, and files that look like secrets (remote-guard.ts). */
+  guard: RemoteGuard;
 }
 const SHIP_LABEL: Record<ShipStep['step'], string> = { stage: 'Stage', unstage: 'Unstage', commit: 'Commit', push: 'Push', pr: 'Open pull request' };
 const unavailable = () => new HubError('WORK_UNAVAILABLE', 'This computer cannot do that right now.');
@@ -87,7 +94,7 @@ const trimmed = (result: VerificationResult): VerificationResult => ({ ...result
  */
 export class RemoteWork {
   readonly confirmations: RemoteConfirmations;
-  private reading = 0; private waiting: (() => void)[] = [];
+  private reading = 0; private waiting: (() => void)[] = []; private held = new Map<string, number>();
   /** Why the last run of checks started from a remote ended without a result (it left no record), until the next one starts. */
   private failure: string | null = null;
   constructor(private deps: RemoteWorkDeps) { this.confirmations = deps.confirmations ?? new RemoteConfirmations(); }
@@ -96,39 +103,48 @@ export class RemoteWork {
   async handle(family: RemoteWorkFamily, who: { device: string; canRun: boolean }, body: unknown): Promise<unknown> {
     if (!who.canRun) throw new HubError(REMOTE_REFUSED, 'This device can only watch. Turn on Can start and stop agents for it on the computer.');
     const request = parseWork(family, body);
-    if (family === 'repository') return this.repository(who.device, request as RepositoryRequest);
-    if (family === 'checks') return this.checks(who.device, request as ChecksRequest);
+    // Everything that reads a repository or the checks goes through the same line (a backup is one job at a time already: `hold`).
+    if (family === 'repository') return this.slot(who.device, () => this.repository(who.device, request as RepositoryRequest));
+    if (family === 'checks') return this.slot(who.device, () => this.checks(who.device, request as ChecksRequest));
     return this.backups(who.device, request as BackupsRequest);
   }
 
   private listed(named: string): string {
     const found = listedFolder(named, this.deps.projects());
     if ('refusal' in found) throw new HubError('FOLDER_REFUSED', found.refusal);
+    const secret = this.deps.guard.folderRefusal(found.directory); if (secret) throw new HubError('FOLDER_REFUSED', secret);
     return found.directory;
   }
-  private async slot<T>(work: () => Promise<T>): Promise<T> {
-    while (this.reading >= READS_AT_ONCE) await new Promise<void>((resolve) => this.waiting.push(resolve));
-    this.reading++;
-    try { return await work(); } finally { this.reading--; this.waiting.shift()?.(); }
+  private async slot<T>(device: string, work: () => Promise<T>): Promise<T> {
+    const mine = this.held.get(device) ?? 0;
+    if (mine >= PER_DEVICE) throw new HubError(REMOTE_BUSY, 'This computer is still working on your earlier requests. Try again in a moment.');
+    this.held.set(device, mine + 1);
+    try {
+      while (this.reading >= READS_AT_ONCE) await new Promise<void>((resolve) => this.waiting.push(resolve));
+      this.reading++;
+      try { return await work(); } finally { this.reading--; this.waiting.shift()?.(); }
+    } finally { const left = (this.held.get(device) ?? 1) - 1; if (left > 0) this.held.set(device, left); else this.held.delete(device); }
   }
-  /** One view of a listed folder, opened and closed within the request: nothing stays open for a device to find later. */
-  private view<T>(directory: string, work: (repositoryId: string) => Promise<T>): Promise<T> {
-    return this.slot(async () => {
-      const context = await this.deps.files.open(HOST_OWNER, { directory });
-      try { return await work(context.id); } finally { try { this.deps.files.close(HOST_OWNER, { repositoryId: context.id }); } catch { /* Already gone. */ } }
-    });
+  /** One view of a listed folder, opened and closed within the request (and within its slot): nothing stays open for a device to find later. */
+  private async view<T>(directory: string, work: (repositoryId: string) => Promise<T>): Promise<T> {
+    const context = await this.deps.files.open(HOST_OWNER, { directory });
+    try { return await work(context.id); } finally { try { this.deps.files.close(HOST_OWNER, { repositoryId: context.id }); } catch { /* Already gone. */ } }
   }
 
   private async repository(device: string, request: RepositoryRequest) {
-    const directory = this.listed(request.directory); const { git, files } = this.deps;
+    const directory = this.listed(request.directory); const { git, files, guard } = this.deps;
+    // A file that looks like a secret is listed by name but its content (preview, diff, a commit's file) is not sent.
     switch (request.action) {
       case 'status': return this.view(directory, (repositoryId) => git.status(HOST_OWNER, { repositoryId }));
-      case 'diff': return this.view(directory, (repositoryId) => git.diff(HOST_OWNER, { repositoryId, path: request.path, area: request.area }));
+      case 'diff': if (guard.secretPath(request.path)) return { path: request.path, area: request.area, patch: SECRET_FILE_NOTE, binary: false, truncated: false, conflicted: false };
+        return this.view(directory, (repositoryId) => git.diff(HOST_OWNER, { repositoryId, path: request.path, area: request.area }));
       case 'log': return this.view(directory, (repositoryId) => git.log(HOST_OWNER, { repositoryId }));
       case 'commit': return this.view(directory, (repositoryId) => git.commit(HOST_OWNER, { repositoryId, sha: request.sha }));
-      case 'commit-file': return this.view(directory, (repositoryId) => git.commitFile(HOST_OWNER, { repositoryId, sha: request.sha, path: request.path }));
+      case 'commit-file': if (guard.secretPath(request.path)) return { sha: request.sha, path: request.path, patch: SECRET_FILE_NOTE, binary: false };
+        return this.view(directory, (repositoryId) => git.commitFile(HOST_OWNER, { repositoryId, sha: request.sha, path: request.path }));
       case 'files': return this.view(directory, (repositoryId) => files.list(HOST_OWNER, { repositoryId, path: request.path }));
-      case 'file': return this.view(directory, (repositoryId) => files.read(HOST_OWNER, { repositoryId, path: request.path }));
+      case 'file': if (guard.secretPath(request.path)) return { path: request.path, text: SECRET_FILE_NOTE, encoding: 'utf-8', size: 0, truncated: false, binary: false };
+        return this.view(directory, (repositoryId) => files.read(HOST_OWNER, { repositoryId, path: request.path }));
     }
     const delivery = this.deps.delivery(); if (!delivery) throw unavailable();
     if (request.action === 'ship-status') return delivery.inspect(directory);

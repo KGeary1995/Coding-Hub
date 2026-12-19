@@ -413,6 +413,8 @@ describe('phone remote', () => {
     // A watch-only phone (no Can start and stop agents) changes nothing, alerts and budgets included (2026-12-13).
     const untouched = JSON.stringify(saved);
     for (const body of [{ alerts: false }, { dailyCost: 12.5 }, { limitWarning: 90 }, { safeActions: false }, { watchPullRequests: false }]) { const refused = await change(body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY }); }
+    // The right is judged before the body is read: even a body that is not settings at all is refused as watch-only, not read and found wanting.
+    expect((await change({ driveDirectory: 'C:\\x' })).status).toBe(403);
     expect(changes).toEqual([]); expect(JSON.stringify(saved)).toBe(untouched);
     server.setCanRun(server.status().devices[0].id, true);
     expect((await change({ alerts: false, dailyCost: 12.5, limitWarning: 90 })).status).toBe(200);
@@ -465,6 +467,10 @@ describe('phone remote', () => {
     expect(changes).toHaveLength(1);
     // Auto, which the phone's Channel sheet offers for Claude Code, is a level like the others (it was refused as unreadable).
     expect((await change({ sessionId: 's1', permissions: 'auto' })).status).toBe(200); expect(changes.at(-1)).toEqual({ sessionId: 's1', permissions: 'auto' });
+    // Full access is asked for on the device first, and said so: without that (an older app) it is refused here, with a message to update; with it, it is not passed on to the window.
+    const before = changes.length; const unconfirmed = await change({ sessionId: 's1', permissions: 'full' }); expect(unconfirmed.status).toBe(400); expect((await unconfirmed.json() as { error: string }).error).toMatch(/confirmed.*Update Trace/); expect(changes).toHaveLength(before);
+    expect((await change({ sessionId: 's1', permissions: 'full', confirmFull: true })).status).toBe(200); expect(changes.at(-1)).toEqual({ sessionId: 's1', permissions: 'full' });
+    expect((await change({ sessionId: 's1', permissions: 'edits', confirmFull: false })).status).toBe(400);
     // Why the window refused reaches the phone.
     const refused = await change({ sessionId: 's1', model: 'refused' }); expect(refused.status).toBe(409); expect((await refused.json() as { error: string }).error).toContain('only while the channel is stopped');
   });
@@ -1580,7 +1586,14 @@ describe('what a phone that may start agents can do like the computer\'s own win
     host.channelFacts = () => ({ s1: { model: 'claude-opus-5-5', context: { used: 45000, limit: 0 }, tokens: 1200, cost: 0.5 }, s2: { tokens: 0, cost: null } });
     await server.setEnabled(true); const token = await paired(server);
     const list = await (await read(server, token, '/api/channels')).json() as { sessionId: string; directory?: string; model?: string }[];
-    expect(list[0]).toMatchObject({ sessionId: 's1', directory: '/work/app', model: 'claude-opus-5-5' }); expect(list[1]).not.toHaveProperty('directory'); expect(list[1]).not.toHaveProperty('model');
+    // A watch-only phone is told the folder's last part, not where it is on this computer; one that may start and stop agents gets the whole folder.
+    expect(list[0]).toMatchObject({ sessionId: 's1', folder: 'app', model: 'claude-opus-5-5' }); expect(list[0]).not.toHaveProperty('directory'); expect(JSON.stringify(list)).not.toContain('/work/app'); expect(list[1]).not.toHaveProperty('directory'); expect(list[1]).not.toHaveProperty('model');
+    server.setCanRun(server.status().devices[0].id, true);
+    const run = await (await read(server, token, '/api/channels')).json() as { sessionId: string; directory?: string; folder?: string }[];
+    expect(run[0]).toMatchObject({ sessionId: 's1', directory: '/work/app' }); expect(run[0]).not.toHaveProperty('folder');
+    server.setCanRun(server.status().devices[0].id, false);
+    const opened = await new Promise<string>((resolve) => { const request = http.get({ host: '127.0.0.1', port: server.address!, path: '/api/stream', headers: { Authorization: `Bearer ${token}` } }, (response) => { let text = ''; response.on('data', (chunk: Buffer) => { text += chunk.toString(); if (text.includes('event: channels') && text.includes('\n\n', text.indexOf('event: channels'))) { request.destroy(); resolve(text); } }); }); });
+    expect(opened).toContain('"folder":"app"'); expect(opened).not.toContain('/work/app');
     // Any paired phone reads the facts; a Claude window is never guessed (limit 0 stays 0).
     expect(await (await read(server, token, '/api/channel-usage')).json()).toEqual({ s1: { model: 'claude-opus-5-5', context: { used: 45000, limit: 0 }, tokens: 1200, cost: 0.5 }, s2: { tokens: 0, cost: null } });
     expect((await fetch(base(server) + '/api/channel-usage')).status).toBe(401);
@@ -1615,6 +1628,16 @@ describe('what a phone that may start agents can do like the computer\'s own win
       expect(await (await read(server, token, `/api/task-detail?id=${TASK}`)).json()).toEqual({ branch: 'feat/login', head: 'abc1234' });
       expect((await read(server, token, '/api/task-detail?id=nope')).status).toBe(400); expect((await read(server, token, `/api/task-detail?id=${SESSION}`)).status).toBe(400);
     });
+    it('reads a task\'s branch once for a few seconds however often it is asked, and only two tasks at a time', async () => {
+      const { server, host, token } = await board(); let reads = 0; const open: (() => void)[] = [];
+      host.taskDetail = () => { reads++; return new Promise((resolve) => open.push(() => resolve({ branch: 'main', head: 'abc' }))); };
+      const OTHER = '22222222-2222-4222-8222-222222222222'; const third = '33333333-3333-4333-8333-333333333333'; const tasks = host.tasks!(); host.tasks = () => [...tasks, { ...tasks[0], id: OTHER }, { ...tasks[0], id: third }];
+      const asked = [1, 2, 3].map(() => read(server, token, `/api/task-detail?id=${TASK}`)); await new Promise((resolve) => setTimeout(resolve, 100)); expect(reads).toBe(1);
+      const other = read(server, token, `/api/task-detail?id=${OTHER}`); await new Promise((resolve) => setTimeout(resolve, 100)); expect(reads).toBe(2);
+      expect((await read(server, token, `/api/task-detail?id=${third}`)).status).toBe(429); expect(reads).toBe(2);
+      open.forEach((release) => release()); for (const response of await Promise.all([...asked, other])) expect(response.status).toBe(200);
+      expect((await read(server, token, `/api/task-detail?id=${TASK}`)).status).toBe(200); expect(reads).toBe(2);
+    });
     it('refuses a watch-only phone and a linked computer everything that changes a task, before and after the body, and saves nothing', async () => {
       const { server, calls, token } = await board(); const linked = await computer(server);
       const save = { title: 'New', directory: '/work/app', sessionId: null };
@@ -1632,6 +1655,12 @@ describe('what a phone that may start agents can do like the computer\'s own win
       const { server, calls, token } = await board(); server.setCanRun(server.status().devices[0].id, true);
       expect((await call(server, token, '/api/task-save', { title: 'New', details: 'Do it', directory: '/work/app', sessionId: SESSION })).status).toBe(200);
       expect((await call(server, token, '/api/task-save', { id: TASK, title: 'Edited', notes: 'n', directory: '/work/app', sessionId: null })).status).toBe(200);
+      // A task a channel is working on is not typed in a second time (the window offers Send only for To do, Review, and a stopped or failed one): refused with nothing sent, as it is for done.
+      const host = (server as unknown as { host: RemoteHost }).host; const tasks = host.tasks!(); const sendable = (status: 'queued' | 'active' | 'review' | 'done', outcome?: 'stopped' | 'failed' | 'finished') => { host.tasks = () => [{ ...tasks[0], status, ...(outcome ? { outcome } : {}) }]; return call(server, token, '/api/task-send', { id: TASK }); };
+      for (const [status, outcome] of [['active', undefined], ['active', 'finished'], ['done', undefined]] as const) { const refused = await sendable(status, outcome); expect([status, outcome, refused.status]).toEqual([status, outcome, 409]); expect((await refused.json() as { error: string }).error).toMatch(/already with its channel or done/); }
+      expect(calls.filter((item) => (item as unknown[])[0] === 'send')).toEqual([]);
+      for (const [status, outcome] of [['queued', undefined], ['review', undefined], ['active', 'stopped'], ['active', 'failed']] as const) expect([status, outcome, (await sendable(status, outcome)).status]).toEqual([status, outcome, 200]);
+      calls.splice(calls.findIndex((item) => (item as unknown[])[0] === 'send'), 4); host.tasks = () => tasks.map((task) => ({ ...task, status: 'queued' as const }));
       expect((await call(server, token, '/api/task-send', { id: TASK })).status).toBe(200); expect((await call(server, token, '/api/task-remove', { id: TASK })).status).toBe(200);
       expect(calls).toEqual([['save', { title: 'New', details: 'Do it', directory: '/work/app', sessionId: SESSION }], ['save', { id: TASK, title: 'Edited', notes: 'n', directory: '/work/app', sessionId: null }], ['send', TASK], ['remove', TASK]]);
       const before = calls.length;

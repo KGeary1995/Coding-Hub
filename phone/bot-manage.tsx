@@ -17,6 +17,8 @@ const stamp = (iso: string) => { const date = new Date(iso); return Number.isNaN
 export const manageBot = async (action: RemoteBotManage) => await (await api('/api/bot-manage', { method: 'POST', body: JSON.stringify(action) })).json() as RemoteBotManaged;
 /** Sends a change and says it: `done` when it worked (with the Undo a removal offers), the computer's words when it did not. Answers whether it worked. */
 export type Manage = (action: RemoteBotManage, done: string) => Promise<boolean>;
+/** What is asked before a copy of a bot (or a team of copies) is made: a copy has the original's levels, Full access included, which the computer refuses unless it is confirmed. */
+export const COPY_NOTE = 'A copy has the same access as the original, and Full access if the original has it. Full access means the bot never asks: any command, any file. Make the copy?';
 export const FULL_NOTE = 'Full access means the bot never asks: any command, any file. Use it only for work you trust.';
 const LEVELS: RemoteLevel[] = ['ask', 'edits', 'full'];
 export const TARGET_WORDS: Record<RoutineTarget, string> = { chat: 'In its chat', fresh: 'A fresh run each time', task: 'As a task in a new channel' };
@@ -177,28 +179,32 @@ export function BotSettingsScreen({ botId, canRun, manage, onBack, onRun, locked
 /** Add a bot to a team: by role (a name, an agent), or as a copy of one of the team's bots, which brings its job, skills, levels and approved lessons. */
 export function AddBotForm({ team, bots, hasLead, manage, close }: { team: { key: string; name: string }; bots: Pick<RemoteBots['bots'][number], 'id' | 'name'>[]; hasLead: boolean; manage: Manage; close: () => void }) {
   const [name, setName] = useState(''); const [role, setRole] = useState<string>(rolesOffered(hasLead).find((item) => item.id === 'teammate')?.id ?? 'teammate'); const [copy, setCopy] = useState(''); const [engine, setEngine] = useState<'' | 'claude' | 'codex' | 'gemini'>('');
-  const offered = rolesOffered(hasLead);
+  const offered = rolesOffered(hasLead); const [asking, setAsking] = useState(false);
+  const add = (confirmed: boolean) => void manage({ action: 'bot-add', team: team.key, name: name.trim(), ...(copy ? { copyOf: copy, ...(confirmed ? { confirmFull: true as const } : {}) } : { role }), ...(engine ? { engine } : {}) }, `${name.trim()} joined ${team.name}.`).then((ok) => { if (ok) close(); });
   return <div className="phone-card add-bot" role="group" aria-label={`Add a bot to ${team.name}`}><strong>Add a bot to {team.name}</strong>
     <label className="field">Name<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
     <label className="field">As<select value={copy ? `copy:${copy}` : role} onChange={(event) => { const value = event.target.value; if (value.startsWith('copy:')) setCopy(value.slice(5)); else { setCopy(''); setRole(value); } }}>
       {offered.map((item) => <option key={item.id} value={item.id}>{item.name}: {item.what}</option>)}{bots.map((bot) => <option key={bot.id} value={`copy:${bot.id}`}>A copy of {bot.name}</option>)}</select></label>
     <label className="field">Agent<select value={engine} onChange={(event) => setEngine(event.target.value as typeof engine)}><option value="">{copy ? 'The same as the one it copies' : 'The role’s usual agent'}</option><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="gemini">Gemini CLI</option></select></label>
-    <div className="row"><button type="button" className="primary small" disabled={!name.trim()} onClick={() => void manage({ action: 'bot-add', team: team.key, name: name.trim(), ...(copy ? { copyOf: copy } : { role }), ...(engine ? { engine } : {}) }, `${name.trim()} joined ${team.name}.`).then((ok) => { if (ok) close(); })}>Add</button><button type="button" className="small" onClick={close}>Cancel</button></div></div>;
+    {asking ? <Confirm text={COPY_NOTE} yes="Yes, make the copy" no="Not now" onYes={() => { setAsking(false); add(true); }} onNo={() => setAsking(false)} />
+      : <div className="row"><button type="button" className="primary small" disabled={!name.trim()} onClick={() => copy ? setAsking(true) : add(false)}>Add</button><button type="button" className="small" onClick={close}>Cancel</button></div>}</div>;
 }
 
 /** A team for a project: the folder only from the computer's own list (GET /api/projects), never a path typed here. */
 export function AddTeamForm({ teams, manage, close }: { teams: RemoteBots['teams']; manage: Manage; close: () => void }) {
-  const [projects, setProjects] = useState<RemoteProject[] | null>(null); const [error, setError] = useState(''); const [directory, setDirectory] = useState(''); const [start, setStart] = useState('lead');
+  const [projects, setProjects] = useState<RemoteProject[] | null>(null); const [error, setError] = useState(''); const [directory, setDirectory] = useState(''); const [start, setStart] = useState('lead'); const [asking, setAsking] = useState(false);
   useEffect(() => { api('/api/projects').then((response) => response.json() as Promise<{ projects: RemoteProject[] }>).then((answer) => { setProjects(answer.projects); setDirectory(answer.projects[0]?.directory ?? ''); }).catch((reason) => setError((reason as Error).message)); }, []);
   const like = teams?.filter((team) => !team.own) ?? [];
   const chosen = projects?.find((project) => project.directory === directory);
+  const addTeam = (confirmed: boolean) => void manage({ action: 'team-add', directory, start: start.startsWith('like:') ? { like: start.slice(5) } : start as 'lead' | 'empty', ...(confirmed ? { confirmFull: true as const } : {}) }, `A team for ${chosen?.name ?? 'the project'} was added.`).then((ok) => { if (ok) close(); });
   return <div className="phone-card add-team" role="group" aria-label="Add a team"><strong>Add a team for a project</strong>
     {error && <p className="error" role="alert">{error}</p>}{!projects && !error && <p className="dim">Loading…</p>}
     {projects && !projects.length && <p className="dim">The computer lists no projects yet. Open a project in Trace there first.</p>}
     {projects && projects.length > 0 && <>
       <label className="field">Project<select value={directory} onChange={(event) => setDirectory(event.target.value)}>{projects.map((project) => <option key={project.directory} value={project.directory}>{project.name}{project.open ? ' (open)' : ''}</option>)}</select></label>
       <label className="field">Begin with<select value={start} onChange={(event) => setStart(event.target.value)}><option value="lead">A team lead</option><option value="empty">Nobody</option>{like.map((team) => <option key={team.key} value={`like:${team.key}`}>The same roles as {team.name}</option>)}</select></label>
-      <div className="row"><button type="button" className="primary small" disabled={!directory} onClick={() => void manage({ action: 'team-add', directory, start: start.startsWith('like:') ? { like: start.slice(5) } : start as 'lead' | 'empty' }, `A team for ${chosen?.name ?? 'the project'} was added.`).then((ok) => { if (ok) close(); })}>Add the team</button><button type="button" className="small" onClick={close}>Cancel</button></div></>}
+      {asking ? <Confirm text={COPY_NOTE} yes="Yes, make the copies" no="Not now" onYes={() => { setAsking(false); addTeam(true); }} onNo={() => setAsking(false)} />
+        : <div className="row"><button type="button" className="primary small" disabled={!directory} onClick={() => start.startsWith('like:') ? setAsking(true) : addTeam(false)}>Add the team</button><button type="button" className="small" onClick={close}>Cancel</button></div>}</>}
     {!projects && error && <div className="row"><button type="button" className="small" onClick={close}>Close</button></div>}</div>;
 }
 

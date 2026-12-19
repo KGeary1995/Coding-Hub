@@ -56,7 +56,7 @@ export function LinkedSettings({ computer, channel, onDone }: { computer: Linked
   }
   async function apply(change: RemoteChannelChange) {
     setPending(null); setSaving(true);
-    try { fill(await workbench<RemoteChannelSettings>({ action: 'linked-change', id: computer.id, change })); setSaved(true); }
+    try { fill(await workbench<RemoteChannelSettings>({ action: 'linked-change', id: computer.id, change: asksFullAccess(change) ? { ...change, confirmFull: true } : change })); setSaved(true); }
     catch (error) { setProblem((error as Error).message); }
     finally { setSaving(false); }
   }

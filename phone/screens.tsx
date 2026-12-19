@@ -14,6 +14,7 @@ import { LevelMeter } from '../src/components/LevelMeter';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
 import { BOT_CHATS_EVENT, compactTokens, contextOf, filterHistory, repliesSeen, resetText, REVIEW_NOTE, taskFlag, taskForm, taskMoves, taskRequest, unreadReplies, type BotReplies, type TaskForm } from './state';
 import { ENGINE_ICON, iconSvg } from './icons';
+import { taskSendable } from '../shared/task-send';
 import { ProjectScreen } from './project';
 
 /**
@@ -182,7 +183,7 @@ export function TasksScreen({ canRun, openChannel, hasChannel, channelChoices = 
         {flag && <p className="task-flag">{flag[0].toUpperCase() + flag.slice(1)}</p>}
         <TaskMore task={task} canRun={canRun} />
         <div className="row">{channel && task.channel && <button type="button" className="small" onClick={() => openChannel(channel)}>Open CH{task.channel}</button>}
-          {canRun && task.sessionId && column.status !== 'done' && <button type="button" className="primary small" onClick={() => void act('/api/task-send', { id: task.id }, 'Sent to its channel.')}>Send to channel</button>}
+          {canRun && taskSendable(task) && <button type="button" className="primary small" onClick={() => void act('/api/task-send', { id: task.id }, 'Sent to its channel.')}>Send to channel</button>}
           {canRun && <button type="button" className="small" onClick={() => edit(task)}>Edit</button>}</div>
         {/* Every move the board has: the computer takes any of them. */}
         {canRun && <div className="row task-moves" role="group" aria-label={`Move ${task.title}`}>{taskMoves(task.status).map((move_) => <button key={move_.status} type="button" className="small" onClick={() => move(task, move_.status)}>{move_.status === 'done' ? 'Mark done' : `Move to ${move_.label}`}</button>)}<button type="button" className="small stop" onClick={() => remove(task)}>Remove</button></div>}

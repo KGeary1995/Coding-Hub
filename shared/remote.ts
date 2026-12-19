@@ -46,8 +46,8 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   account?: AccountLabel;
   /** The address of the app (a dev server) the running channel printed, which GET /api/preview pictures (from 1.39.0). */
   preview?: string;
-  /** The full folder it works in (where it runs, else where it would start) and the model chosen for it (absent: the CLI's own); this computer's own channels. The owner allows folders on a paired phone (2026-12-19). */
-  directory?: string; model?: string }
+  /** The full folder it works in (where it runs, else where it would start) and the model chosen for it (absent: the CLI's own); this computer's own channels. The full folder goes only to a device that may start and stop agents (a computer, or a phone with Can start and stop agents); a watch-only phone gets `folder`, its last part. */
+  directory?: string; folder?: string; model?: string }
 /**
  * A channel's usage facts as its tile shows them (GET /api/channel-usage, by session id): the model of its current run, the
  * context in use (`limit` 0 when the agent reports no window, Claude's: never guess one, so only a `limit` above 0 is a share),
@@ -91,7 +91,7 @@ export interface RemoteChannelSettings { sessionId: string; title: string; engin
   /** A custom agent's channel: its name, and whether its definition takes a model and maps the permission levels. */
   agent?: { name: string; models: boolean; permissions: boolean } }
 /** What a phone changes (POST /api/channel-settings); a field left out stays as it is. `model` '' and `effort` null are the CLI's own default. */
-export interface RemoteChannelChange { sessionId: string; title?: string; permissions?: import('./types').PermissionLevel; model?: string; effort?: string | null; /** A full folder from the computer's own projects (RemoteProject.directory); only while the channel is stopped. */ directory?: string }
+export interface RemoteChannelChange { sessionId: string; /** Sent with `permissions: 'full'` once the person confirmed it on this device: the computer refuses Full access without it, and does not pass it on. */ confirmFull?: true; title?: string; permissions?: import('./types').PermissionLevel; model?: string; effort?: string | null; /** A full folder from the computer's own projects (RemoteProject.directory); only while the channel is stopped. */ directory?: string }
 /**
  * A folder a new channel may work in on a computer (GET /api/projects), as that computer lists its projects: the full path
  * (a person picks by it, and sends it back as `directory`), the folder's name, and whether it is the project open there.
@@ -243,10 +243,10 @@ export type RemoteBotManage =
   | { action: 'routine-delete'; botId: string; routineId: string }
   | { action: 'learning'; botId: string; on: boolean }
   | { action: 'quiet-hours'; quiet: { from: string; to: string; timezone: string } | null }
-  | { action: 'team-add'; directory: string; start: 'lead' | 'empty' | { like: string }; engine?: 'claude' | 'codex' | 'gemini' }
+  | { action: 'team-add'; directory: string; start: 'lead' | 'empty' | { like: string }; engine?: 'claude' | 'codex' | 'gemini'; /** Sent when the person confirmed it: a copy of a bot at Full access is made at Full access, which the computer refuses without it. */ confirmFull?: true }
   | { action: 'team-lead'; team: string; botId: string | null }
   | { action: 'team-remove'; team: string }
-  | { action: 'bot-add'; team: string; name: string; role?: string; engine?: 'claude' | 'codex' | 'gemini'; copyOf?: string }
+  | { action: 'bot-add'; team: string; name: string; role?: string; engine?: 'claude' | 'codex' | 'gemini'; copyOf?: string; /** As for `team-add`. */ confirmFull?: true }
   | { action: 'bot-remove'; botId: string; lead?: string | null }
   | { action: 'undo'; id: string };
 /** What POST /api/bot-manage answers: never the bots (read them again), a removal's Undo, and what the computer wants said. */
