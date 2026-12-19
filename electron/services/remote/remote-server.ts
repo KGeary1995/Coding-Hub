@@ -33,6 +33,7 @@ import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import { ANSWERED, type AttentionKind } from '../../../shared/terminal-approval';
 import type { NativeConversation, Task } from '../../../shared/workbench';
+import { taskSendable } from '../../../shared/task-send';
 import { SKILL_ON_COMPUTER, FROM_PHONE, lastSegment, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
 import { validQuietHours, type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
 import { CLOCK_TIME } from '../../../shared/bot-notify';
@@ -1446,7 +1447,9 @@ export class RemoteServer {
           if (fields.sessionId && !this.host.sessions().some((session) => session.id === fields.sessionId && !session.seatedAt)) return this.send(response, 400, { error: 'Unknown channel.' });
           await this.host.taskSave!({ ...fields, directory: listed.directory });
         } else {
-          const { id } = parsed.data as z.infer<typeof taskIdSchema>; if (!board.some((task) => task.id === id)) return this.send(response, 400, { error: 'Unknown task.' });
+          const { id } = parsed.data as z.infer<typeof taskIdSchema>; const found = board.find((task) => task.id === id); if (!found) return this.send(response, 400, { error: 'Unknown task.' });
+          // What the window's Send does not offer is not done for a phone either: a task being worked on, or done, is not typed in a second time.
+          if (url.pathname === '/api/task-send' && !taskSendable(found)) return this.send(response, 409, { error: found.sessionId ? 'This task is already with its channel or done. Move it back to To do on the board to send it again.' : 'Choose the channel to give this task to first.' });
           if (url.pathname === '/api/task-send') await this.host.taskSend!(id); else await this.host.taskRemove!(id);
         }
       } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : save ? 'The task could not be saved.' : url.pathname === '/api/task-send' ? 'The task could not be sent.' : 'The task could not be removed.' }); }

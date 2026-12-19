@@ -35,9 +35,15 @@ describe('remote confirmations', () => {
     const time = clock(); const c = new RemoteConfirmations(time.now, 1000); const ask = c.ask('d', 'ship', {}, words);
     time.tick(999); expect(c.take('d', 'ship', {}, ask.token)).toBe('');
   });
-  it('keeps at most 64 questions outstanding, dropping the oldest', () => {
-    const c = new RemoteConfirmations(); const first = c.ask('d', 'a', {}, words);
-    for (let i = 0; i < 70; i++) c.ask('d', 'a', { i }, words);
-    expect(c.outstanding).toBe(64); expect(() => c.take('d', 'a', {}, first.token)).toThrowError(expect.objectContaining({ code: 'CONFIRM_UNKNOWN' }));
+  it('keeps at most 8 questions outstanding for a device, dropping its own oldest, so one device that floods cannot void another\'s', () => {
+    const c = new RemoteConfirmations(); const other = c.ask('phone-2', 'a', {}, words); const first = c.ask('phone-1', 'a', {}, words);
+    for (let i = 0; i < 70; i++) c.ask('phone-1', 'a', { i }, words);
+    expect(c.outstanding).toBe(9); expect(() => c.take('phone-1', 'a', {}, first.token)).toThrowError(expect.objectContaining({ code: 'CONFIRM_UNKNOWN' }));
+    expect(c.take('phone-2', 'a', {}, other.token)).toBe('');
+  });
+  it('keeps at most 64 questions outstanding across devices, taking from the device with the most', () => {
+    const c = new RemoteConfirmations(); const quiet = c.ask('quiet', 'a', {}, words);
+    for (let d = 0; d < 10; d++) for (let i = 0; i < 8; i++) c.ask(`phone-${d}`, 'a', { i }, words);
+    expect(c.outstanding).toBeLessThanOrEqual(64); expect(c.take('quiet', 'a', {}, quiet.token)).toBe('');
   });
 });

@@ -1655,6 +1655,12 @@ describe('what a phone that may start agents can do like the computer\'s own win
       const { server, calls, token } = await board(); server.setCanRun(server.status().devices[0].id, true);
       expect((await call(server, token, '/api/task-save', { title: 'New', details: 'Do it', directory: '/work/app', sessionId: SESSION })).status).toBe(200);
       expect((await call(server, token, '/api/task-save', { id: TASK, title: 'Edited', notes: 'n', directory: '/work/app', sessionId: null })).status).toBe(200);
+      // A task a channel is working on is not typed in a second time (the window offers Send only for To do, Review, and a stopped or failed one): refused with nothing sent, as it is for done.
+      const host = (server as unknown as { host: RemoteHost }).host; const tasks = host.tasks!(); const sendable = (status: 'queued' | 'active' | 'review' | 'done', outcome?: 'stopped' | 'failed' | 'finished') => { host.tasks = () => [{ ...tasks[0], status, ...(outcome ? { outcome } : {}) }]; return call(server, token, '/api/task-send', { id: TASK }); };
+      for (const [status, outcome] of [['active', undefined], ['active', 'finished'], ['done', undefined]] as const) { const refused = await sendable(status, outcome); expect([status, outcome, refused.status]).toEqual([status, outcome, 409]); expect((await refused.json() as { error: string }).error).toMatch(/already with its channel or done/); }
+      expect(calls.filter((item) => (item as unknown[])[0] === 'send')).toEqual([]);
+      for (const [status, outcome] of [['queued', undefined], ['review', undefined], ['active', 'stopped'], ['active', 'failed']] as const) expect([status, outcome, (await sendable(status, outcome)).status]).toEqual([status, outcome, 200]);
+      calls.splice(calls.findIndex((item) => (item as unknown[])[0] === 'send'), 4); host.tasks = () => tasks.map((task) => ({ ...task, status: 'queued' as const }));
       expect((await call(server, token, '/api/task-send', { id: TASK })).status).toBe(200); expect((await call(server, token, '/api/task-remove', { id: TASK })).status).toBe(200);
       expect(calls).toEqual([['save', { title: 'New', details: 'Do it', directory: '/work/app', sessionId: SESSION }], ['save', { id: TASK, title: 'Edited', notes: 'n', directory: '/work/app', sessionId: null }], ['send', TASK], ['remove', TASK]]);
       const before = calls.length;
