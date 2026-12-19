@@ -106,7 +106,10 @@ describe('changing bots from a phone: GET /api/bot-settings, GET /api/bot-runs, 
     expect((await phone.manage({ action: 'quiet-hours', quiet: { from: '25:00', to: '07:00', timezone: 'UTC' } })).status).toBe(400);
     // Teams: a bot by role, a copy, the lead, a bot removed and brought back, a team removed and brought back.
     const nova = await phone.manage({ action: 'bot-add', team: key, name: 'Tess', role: 'tester' }); expect(nova.status).toBe(200); const tess = service.data().bots.find((item) => item.name === 'Tess')!; expect(tess).toMatchObject({ title: 'Tester' });
-    expect((await phone.manage({ action: 'bot-add', team: key, name: 'Vera again 2', copyOf: vera.id })).status).toBe(200); expect(service.data().bots.find((item) => item.name === 'Vera again 2')!.skills).toHaveLength(1);
+    // Vera works at Full access: a copy of her does too, so it is asked for as Full access is anywhere else (the same words), and nothing is made without it.
+    const before = service.data().bots.length; const copy = await phone.manage({ action: 'bot-add', team: key, name: 'Vera again 2', copyOf: vera.id });
+    expect(copy).toMatchObject({ status: 409, body: { error: expect.stringContaining('Full access') } }); expect(service.data().bots).toHaveLength(before);
+    expect((await phone.manage({ action: 'bot-add', team: key, name: 'Vera again 2', copyOf: vera.id, confirmFull: true })).status).toBe(200); expect(view(service.data().bots.find((item) => item.name === 'Vera again 2')!.id)).toMatchObject({ permissions: 'full', routineLevel: 'full' }); expect(service.data().bots.find((item) => item.name === 'Vera again 2')!.skills).toHaveLength(1);
     expect((await phone.manage({ action: 'team-lead', team: key, botId: tess.id })).status).toBe(200); expect((await phone.bots()).teams!.find((team) => team.key === key)!.lead).toBe(tess.id);
     const gone = await phone.manage({ action: 'bot-remove', botId: tess.id, lead: scout.id }); expect(gone.body.removal).toMatchObject({ bots: 1 }); expect(service.data().bots.some((item) => item.id === tess.id)).toBe(false);
     expect((await phone.manage({ action: 'undo', id: gone.body.removal!.id })).status).toBe(200); expect(service.data().bots.some((item) => item.id === tess.id)).toBe(true);
@@ -119,7 +122,10 @@ describe('changing bots from a phone: GET /api/bot-settings, GET /api/bot-runs, 
     // Not on the list: a project the computer knows but does not list, a path it has never heard of, a relative path, a `..`, a key in place of a folder.
     for (const bad of [hidden, path.join(root, 'elsewhere'), 'Lab', path.join(lab, '..', 'Hidden'), key, '']) { const answer = await phone.manage({ action: 'team-add', directory: bad, start: 'empty' }); expect([bad, answer.status]).toEqual([bad, 400]); }
     expect(service.data().teams ?? []).toEqual([expect.objectContaining({ directory: app })]);
-    expect((await phone.manage({ action: 'team-add', directory: lab, start: { like: key } })).status).toBe(200);
+    // A team with a bot at Full access is copied at Full access: asked for first, and nothing is made without it.
+    const vera = service.data().bots.find((bot) => bot.name === 'Vera')!; expect((await phone.manage({ action: 'bot-update', botId: vera.id, permissions: 'full', confirmFull: true })).status).toBe(200);
+    expect((await phone.manage({ action: 'team-add', directory: lab, start: { like: key } }))).toMatchObject({ status: 409, body: { error: expect.stringContaining('Full access') } }); expect(service.data().teams ?? []).toEqual([expect.objectContaining({ directory: app })]);
+    expect((await phone.manage({ action: 'team-add', directory: lab, start: { like: key }, confirmFull: true })).status).toBe(200);
     expect(service.data().bots.filter((bot) => bot.folder.kind === 'project' && bot.folder.directory === lab).map((bot) => bot.title).sort()).toEqual(service.data().bots.filter((bot) => bot.folder.kind === 'project' && bot.folder.directory === app).map((bot) => bot.title).sort());
     // A team to copy is named by its key, never a folder.
     expect((await phone.manage({ action: 'team-add', directory: lab, start: { like: app } })).status).toBe(400); expect((await phone.manage({ action: 'team-add', directory: lab, start: { like: 't00000000000000000000' } })).status).toBe(409);

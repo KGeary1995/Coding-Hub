@@ -302,7 +302,7 @@ const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
 const handoffSchema = z.object({ project: z.string().min(1).max(80), title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000) }).strict();
 /** The limits the window's own fields have (a name of 100 characters, a model ID of 160 in its characters, its four levels: Auto is Ask for any agent but Claude, levelFor). */
 export const channelChangeSchema = z.object({ sessionId: z.string().min(1).max(100), title: z.string().trim().min(1).max(100).optional(), permissions: permissionLevelSchema.optional(),
-  model: z.string().max(160).refine((value) => modelValue(value) !== null).optional(), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable().optional(), directory: z.string().min(1).max(1000).optional() }).strict();
+  model: z.string().max(160).refine((value) => modelValue(value) !== null).optional(), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable().optional(), directory: z.string().min(1).max(1000).optional(), confirmFull: z.literal(true).optional() }).strict();
 /**
  * A phone's change to this computer's everyday settings: only the fields of shared/phone-settings.ts (switches, three
  * numbers in the ranges the computer's own Settings keeps, and bots' quiet hours as two clock times), and at least one of
@@ -1382,7 +1382,9 @@ export class RemoteServer {
       const parsed = channelChangeSchema.safeParse(await this.body(request)); if (!parsed.success || !this.local(parsed.data.sessionId)) return this.send(response, 400, { error: 'Those settings could not be read.' });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
       if (!this.me(now).canRun) return this.send(response, 403, { error: SETTINGS_REFUSED });
-      let change = parsed.data;
+      // Full access never asks the agent again: the device asks the person first and says so (an older app that does not is told to update).
+      if (parsed.data.permissions === 'full' && parsed.data.confirmFull !== true) return this.send(response, 400, { error: 'Full access has to be confirmed on this device first. Update Trace on it to turn Full access on from here.' });
+      const { confirmFull: _confirmed, ...asked } = parsed.data; let change = asked;
       if (change.directory) { const listed = listedFolder(change.directory, this.host.projects?.() ?? []); if ('refusal' in listed) return this.send(response, 400, { error: listed.refusal }); change = { ...change, directory: listed.directory }; }
       try { await this.host.changeChannel(change); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The settings could not be changed.' }); }
@@ -1397,6 +1399,8 @@ export class RemoteServer {
       if (!this.host.settings || !this.host.changeSettings) return this.send(response, 409, { error: 'This computer cannot show its settings right now.' });
       try {
         if (request.method === 'GET') return this.send(response, 200, this.host.settings());
+        // Before the body is read, as the other routes do: a device that may only watch is not made to send one.
+        if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: WATCH_ONLY }); }
         const parsed = phoneSettingsSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: `That setting can’t be changed from ${kind === 'computer' ? 'another computer' : 'a phone'}. Change it in Settings on the computer.` });
         const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
         // A watch-only phone changes no setting, alerts and budgets included (2026-12-13).

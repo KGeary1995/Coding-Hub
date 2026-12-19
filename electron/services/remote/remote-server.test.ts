@@ -413,6 +413,8 @@ describe('phone remote', () => {
     // A watch-only phone (no Can start and stop agents) changes nothing, alerts and budgets included (2026-12-13).
     const untouched = JSON.stringify(saved);
     for (const body of [{ alerts: false }, { dailyCost: 12.5 }, { limitWarning: 90 }, { safeActions: false }, { watchPullRequests: false }]) { const refused = await change(body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY }); }
+    // The right is judged before the body is read: even a body that is not settings at all is refused as watch-only, not read and found wanting.
+    expect((await change({ driveDirectory: 'C:\\x' })).status).toBe(403);
     expect(changes).toEqual([]); expect(JSON.stringify(saved)).toBe(untouched);
     server.setCanRun(server.status().devices[0].id, true);
     expect((await change({ alerts: false, dailyCost: 12.5, limitWarning: 90 })).status).toBe(200);
@@ -465,6 +467,10 @@ describe('phone remote', () => {
     expect(changes).toHaveLength(1);
     // Auto, which the phone's Channel sheet offers for Claude Code, is a level like the others (it was refused as unreadable).
     expect((await change({ sessionId: 's1', permissions: 'auto' })).status).toBe(200); expect(changes.at(-1)).toEqual({ sessionId: 's1', permissions: 'auto' });
+    // Full access is asked for on the device first, and said so: without that (an older app) it is refused here, with a message to update; with it, it is not passed on to the window.
+    const before = changes.length; const unconfirmed = await change({ sessionId: 's1', permissions: 'full' }); expect(unconfirmed.status).toBe(400); expect((await unconfirmed.json() as { error: string }).error).toMatch(/confirmed.*Update Trace/); expect(changes).toHaveLength(before);
+    expect((await change({ sessionId: 's1', permissions: 'full', confirmFull: true })).status).toBe(200); expect(changes.at(-1)).toEqual({ sessionId: 's1', permissions: 'full' });
+    expect((await change({ sessionId: 's1', permissions: 'edits', confirmFull: false })).status).toBe(400);
     // Why the window refused reaches the phone.
     const refused = await change({ sessionId: 's1', model: 'refused' }); expect(refused.status).toBe(409); expect((await refused.json() as { error: string }).error).toContain('only while the channel is stopped');
   });
