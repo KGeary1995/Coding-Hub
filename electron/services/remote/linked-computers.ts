@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem } from '../../../shared/remote';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteProject } from '../../../shared/remote';
 import { isThumbnail, MAX_THUMBNAILS, type ChatEnvelope, type ChatEvent, type ChatRequest } from '../../../shared/chat';
 import { ChatReplayBuffer, CHAT_REPLAY_EVENTS } from './chat-replay';
 import type { ChannelEngine } from '../../../shared/types';
@@ -73,7 +73,9 @@ const ROOM_SCHEMA = z.object({ team: z.object({ key: z.string().regex(/^t[0-9a-f
 const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean(), running: z.boolean(),
   permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(),
   models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500),
-  agent: z.object({ name: z.string().max(40), models: z.boolean(), permissions: z.boolean() }).optional() });
+  agent: z.object({ name: z.string().max(40), models: z.boolean(), permissions: z.boolean() }).optional(), directory: z.string().max(1000).optional() });
+/** Another computer's project list (GET /api/projects): a bounded list of full folders with names. */
+const PROJECTS_SCHEMA = z.array(z.object({ directory: z.string().min(1).max(1000), name: z.string().max(200), open: z.boolean() })).max(100);
 /** Another computer's Trace and update (its GET /api/trace-status): fields it adds later are dropped, text cut. */
 const TRACE_STATUS_SCHEMA = z.object({ version: z.string().max(40), platform: z.string().max(20), running: z.number().int().min(0).max(1000), kept: z.number().int().min(0).max(1000), keptStop: z.boolean().optional(),
   update: z.object({ phase: z.enum(['disabled', 'idle', 'checking', 'available', 'current', 'downloading', 'ready', 'installing', 'error']), availableVersion: z.string().max(40).nullable(), progress: z.number().min(0).max(100).nullable(),
@@ -349,11 +351,23 @@ export class LinkedComputers implements RemoteRelay {
    */
   async input(id: string, sessionId: string, runId: string, data: string, signal?: AbortSignal) { await this.request(this.linked(id), 'api/input', { method: 'POST', body: JSON.stringify({ sessionId, runId, data }), ...(signal ? { signal } : {}) }); }
   /** Adds a channel on that computer, in its own workspace; `agent` names one of its custom agents. A Trace before 1.11.9 there answers 404. */
-  async add(id: string, engine: ChannelEngine, chat = false, agent?: string) {
+  async add(id: string, engine: ChannelEngine, chat = false, agent?: string, directory?: string) {
     const link = this.linked(id);
-    try { await this.request(link, 'api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chat ? { chat } : {}), ...(engine === 'custom' && agent ? { agent } : {}) }), signal: AbortSignal.timeout(30000) }); }
+    try { await this.request(link, 'api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chat ? { chat } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}) }), signal: AbortSignal.timeout(30000) }); }
     catch (error) {
-      if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to add channels there from here.`); throw error; }
+      if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to add channels there from here.`);
+      // Its Trace takes no folder when it has no project list: it answers the folder as an invalid channel (400).
+      if (directory && error instanceof LinkFailed && error.status === 400 && /^Invalid channel/.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to choose its folder from here.`);
+      throw error; }
+  }
+  /**
+   * The projects and folders that computer lists for a new channel (its /api/projects), checked here, for the folder choice on its tab.
+   * None from a Trace before it lists them (404) or when it can't be reached: its channels then open as they always did.
+   */
+  async projects(id: string): Promise<RemoteProject[]> {
+    const link = this.linked(id); let body: { projects?: unknown };
+    try { body = await (await this.request(link, 'api/projects', { signal: AbortSignal.timeout(5000) })).json() as { projects?: unknown }; } catch { return []; }
+    const listed = PROJECTS_SCHEMA.safeParse(body.projects); return listed.success ? listed.data : [];
   }
   /**
    * The custom agents turned on there (docs/custom-agents.md), for + Channel on its tab: its /api/me, as its phones read

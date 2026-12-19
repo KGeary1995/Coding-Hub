@@ -6,7 +6,7 @@ import type { PluginData } from '../../../shared/plugins';
 import { useShallow } from 'zustand/react/shallow';
 import { seatRoom } from '../../runtime/round-table';
 import type { TableKind } from '../../../shared/table-seats';
-import { addLinkedChannel, refreshLinkedAgents, useLinkedStore, waitingOn } from '../../state/linked-store';
+import { addLinkedChannel, refreshLinkedAgents, refreshLinkedProjects, useLinkedStore, waitingOn } from '../../state/linked-store';
 import type { LinkedComputer } from '../../../shared/remote';
 import { Bot, Puzzle, ChartColumn, CircleHelp, ClipboardList, Columns2, Files, Folder, FolderCog, FolderOpen, Grid2X2, GraduationCap, History, ListChecks, Monitor, Network, PanelLeft, Plus, Rows2, Settings2, UsersRound, type LucideIcon } from 'lucide-react';
 import { channelsFullNote, channelsOf, useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
@@ -156,7 +156,10 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   useEffect(() => { void refreshAgents(); }, [activeView]);
   // On another computer's tab, its own agents (1.40 there and later), read when the tab opens or it connects again.
   const otherAgents = useLinkedStore((state) => other ? state.agents[other.id] : undefined) ?? [];
-  useEffect(() => { if (other?.connected) void refreshLinkedAgents(other.id); }, [other?.id, other?.connected]);
+  useEffect(() => { if (other?.connected) { void refreshLinkedAgents(other.id); void refreshLinkedProjects(other.id); } }, [other?.id, other?.connected]);
+  // Its projects, and the folder chosen for the channels added there: its tab's own picker, beside + Channel (nothing when that Trace lists none).
+  const theirProjects = useLinkedStore((state) => other ? state.projects[other.id] : undefined) ?? []; const otherFolder = useLinkedStore((state) => other ? state.folder[other.id] : undefined);
+  const chosenProject = theirProjects.find((project) => project.directory === otherFolder) ?? theirProjects.find((project) => project.open);
   useEffect(() => { void workbench<PluginData>({ action: 'plugin-list' }).then((data) => setTiles(data.plugins.filter((plugin) => plugin.enabled && !plugin.problem).flatMap((plugin) => plugin.tiles.map((tile) => ({ plugin: plugin.id, tile: tile.id, title: tile.title, name: plugin.name }))))).catch(() => setTiles([])); }, [activeView]);
   const addPluginTile = useWorkspaceStore((state) => state.addPluginTile);
   const channelMenu: MenuItem[] = other
@@ -206,6 +209,9 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
     {/* One Settings since 1.65: Agent setup's pages are its sections (src/components/settings). */}
     <button className={`tr-menu-button tr-settings-entry ${settingsActive ? 'active' : ''}`} aria-label="Settings" title="Settings" aria-current={settingsActive ? 'page' : undefined} onClick={() => setView('settings')}><Settings2 size={16} aria-hidden="true" /><span className="tr-wide-label">Settings</span></button>
     {setup && <Suspense fallback={null}><TableSetup mode={{ type: 'new', table: setup }} onFailure={tableFailed} onClose={() => { setSetup(null); document.querySelector<HTMLElement>('.tr-new-channel .tr-menu-button')?.focus(); }} /></Suspense>}
+    {other && theirProjects.length > 0 && <MenuButton className="tr-project" buttonClassName="quiet-button" ariaLabel={`Folder for new channels on ${other.name}${chosenProject ? `: ${chosenProject.name}` : ''}`} title={chosenProject?.directory} disabled={!other.connected}
+      label={<><Folder className="tr-project-icon" size={16} aria-hidden="true" /><span className="tr-project-name">{chosenProject?.name ?? 'Folder'}</span></>}
+      items={theirProjects.map((project): MenuItem => ({ label: project.name, detail: `${project.directory}${project.open ? ' · open project' : ''}`, role: 'menuitemradio', checked: project.directory === chosenProject?.directory, onSelect: () => useLinkedStore.setState((state) => ({ folder: { ...state.folder, [other.id]: project.directory } })) }))} />}
     <MenuButton className="tr-new-channel" buttonClassName="button primary" ariaLabel="New channel" title={!other && sessions.length >= MAX_CHANNELS ? channelsFullNote(sessions) ?? undefined : undefined} disabled={other ? !other.connected || other.channels.length >= MAX_CHANNELS : sessions.length >= MAX_CHANNELS} label={<><Plus size={16} aria-hidden="true" /><span className="tr-wide-label">Channel</span></>} items={channelMenu} />
   </header>;
 }

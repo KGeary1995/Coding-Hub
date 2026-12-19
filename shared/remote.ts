@@ -67,21 +67,28 @@ export type ChannelControl = 'start' | 'stop' | 'restart' | 'close';
 /** What a linked computer asks this window to do: start, stop or restart a channel, or add a new one. */
 /** `chat` asks for a chat channel (Claude Code or Codex) rather than a terminal one. */
 /** `settings` changes a channel's name, permissions, model or effort (a phone's channel settings). */
-export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true };
+export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string; /** The full folder the channel works in (a project this computer lists: RemoteProject). */ directory?: string } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true };
 /**
  * One of this computer's channels' settings, as a phone that may start and stop agents sees them (GET
  * /api/channel-settings): its name and, for an agent, what it may do without asking, its model and (Codex) its
  * reasoning effort. `models` are the ones to choose from, by name: Claude Code's current ones, or what Codex or Gemini
  * CLI lists for the signed-in account (empty when that CLI could not list them; the model then stays as it is).
- * `efforts`: the levels the chosen Codex model lists. The account, folder and budgets are changed on the computer.
+ * `efforts`: the levels the chosen Codex model lists. `directory`: the folder the channel works in, which changes only while it is
+ * stopped and only to a project the computer lists (GET /api/projects). The account and budgets are changed on the computer.
  */
-export interface RemoteChannelSettings { sessionId: string; title: string; engine: RemoteEngine; chat: boolean; running: boolean;
+export interface RemoteChannelSettings { sessionId: string; title: string; engine: RemoteEngine; chat: boolean; running: boolean; directory?: string;
   permissions?: import('./types').PermissionLevel; model?: string; effort?: string | null;
   models: { id: string; name: string; efforts?: string[] }[];
   /** A custom agent's channel: its name, and whether its definition takes a model and maps the permission levels. */
   agent?: { name: string; models: boolean; permissions: boolean } }
 /** What a phone changes (POST /api/channel-settings); a field left out stays as it is. `model` '' and `effort` null are the CLI's own default. */
-export interface RemoteChannelChange { sessionId: string; title?: string; permissions?: import('./types').PermissionLevel; model?: string; effort?: string | null }
+export interface RemoteChannelChange { sessionId: string; title?: string; permissions?: import('./types').PermissionLevel; model?: string; effort?: string | null; /** A full folder from the computer's own projects (RemoteProject.directory); only while the channel is stopped. */ directory?: string }
+/**
+ * A folder a new channel may work in on a computer (GET /api/projects), as that computer lists its projects: the full path
+ * (a person picks by it, and sends it back as `directory`), the folder's name, and whether it is the project open there.
+ * Its channel's shared memory follows the folder, as for a channel added on the computer itself.
+ */
+export interface RemoteProject { directory: string; name: string; open: boolean }
 export interface TailscaleState {
   /** The tailscale CLI was found. */
   installed: boolean;
@@ -259,7 +266,9 @@ export type LinkedComputerRequest =
   | { action: 'linked-watch'; id: string }
   | { action: 'linked-unwatch'; id: string }
   /** Adds a channel on that computer, in its own workspace. */
-  | { action: 'linked-add'; id: string; engine: ChannelEngine; /** With engine 'custom': which of that computer's agents. */ agent?: string }
+  | { action: 'linked-add'; id: string; engine: ChannelEngine; /** With engine 'custom': which of that computer's agents. */ agent?: string; /** One of that computer's projects (RemoteProject.directory): the folder the channel works in. */ directory?: string }
+  /** The projects that computer lists for a new channel (RemoteProject[]); none from a Trace that has no such list. */
+  | { action: 'linked-projects'; id: string }
   /** The custom agents turned on there (AgentLook[]), for + Channel on its tab. */
   | { action: 'linked-agents'; id: string }
   /** An image pasted here (PNG or JPEG, base64) for a channel there; that computer attaches it as if pasted there. */

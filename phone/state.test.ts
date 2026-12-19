@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelState, pruneAnswered, resetText, STATE_WORD, stateTone, tabOutdated, taskFlag, waitingAnswer, watchesOnly } from './state';
+import { channelState, chosenFolder, folderOptions, pruneAnswered, resetText, STATE_WORD, stateTone, tabOutdated, taskFlag, waitingAnswer, watchesOnly } from './state';
 import { approvalKeys } from '../shared/terminal-approval';
 import { sessionTopic } from '../shared/channel-name';
 import { PHONE_ACCESS_PLACE, OTHER_COMPUTERS_PLACE, SETTINGS_SECTIONS, settingsPlace, WATCH_ONLY } from '../shared/settings-index';
@@ -137,5 +137,16 @@ describe('what this phone has read of a bot’s chat (docs/bots.md, section 24)'
       expect([...kept.keys()]).toEqual(['trace-bot-replies-seen']); expect(kept.get('trace-bot-replies-seen')).toBe('{"b1":{"since":"A","count":2},"b2":{"since":"A","count":1}}');
       kept.set('trace-bot-replies-seen', 'not json'); expect(repliesSeen.all()).toEqual({}); kept.set('trace-bot-replies-seen', '[1]'); expect(repliesSeen.all()).toEqual({});
     } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe('the folder picker on the phone', () => {
+  const projects = [{ directory: '/repos/app', name: 'app', open: true }, { directory: '/repos/site', name: 'site', open: false }];
+  it('names each project with its full folder and marks the open one', () => {
+    expect(folderOptions(projects)).toEqual([{ value: '/repos/app', label: 'app · /repos/app (open project)' }, { value: '/repos/site', label: 'site · /repos/site' }]);
+  });
+  it('sends no folder while the open project is chosen, so an older flow and an older Trace behave as before', () => {
+    expect(chosenFolder(projects, '/repos/app')).toBeUndefined(); expect(chosenFolder(projects, '')).toBeUndefined(); expect(chosenFolder([], '/repos/app')).toBe('/repos/app');
+    expect(chosenFolder(projects, '/repos/site')).toBe('/repos/site');
   });
 });

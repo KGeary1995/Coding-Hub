@@ -1,4 +1,4 @@
-import type { RemoteChannel } from '../shared/remote';
+import type { RemoteChannel, RemoteProject } from '../shared/remote';
 import { remoteChannelState, STATE_WORDS, type RemoteChannelState } from '../shared/channel-state';
 import { approvalKeys } from '../shared/terminal-approval';
 
@@ -81,3 +81,8 @@ export const repliesSeen = {
   /** The bot's chat is on the screen: its replies so far are read. */
   mark: (botId: string, replies: BotReplies | undefined) => { if (!replies) return; try { const all = repliesSeen.all(); if (all[botId]?.since === replies.since && all[botId].count === replies.count) return; localStorage.setItem(REPLIES_SEEN, JSON.stringify({ ...all, [botId]: { since: replies.since, count: replies.count } })); } catch { /* A phone that keeps nothing counts every reply as new. */ } },
 };
+
+/** A computer's project for a folder picker: its name with its full folder, the open project marked. */
+export const folderOptions = (projects: readonly RemoteProject[]) => projects.map((project) => ({ value: project.directory, label: `${project.name} · ${project.directory}${project.open ? ' (open project)' : ''}` }));
+/** The folder to send for a new channel: none while the open project is chosen, so the computer opens it as it always did. */
+export const chosenFolder = (projects: readonly RemoteProject[], value: string) => value && !projects.some((project) => project.open && project.directory === value) ? value : undefined;

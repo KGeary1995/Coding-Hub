@@ -575,6 +575,34 @@ describe('linked computers', () => {
     await expect(mac.pasteImage(PC, 'pc-1', 'run', 'iVBORw0KGgo=')).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to paste images there from here.' });
   });
 
+  it('lists the other computer’s projects and starts a channel in one of them, and says so when that Trace takes no folder', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host;
+    const app = path.resolve(os.tmpdir(), 'trace-app'); const projects = [{ directory: app, name: 'trace-app', open: true }, { directory: path.resolve(os.tmpdir(), 'site'), name: 'site', open: false }];
+    const started: unknown[] = []; host.projects = () => projects; host.add = async (engine, chat, _like, _agent, directory) => { started.push({ engine, chat, directory }); };
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    expect(await mac.projects(PC)).toEqual(projects);
+    await mac.add(PC, 'claude', false, undefined, projects[1].directory); await mac.add(PC, 'shell');
+    expect(started).toEqual([{ engine: 'claude', chat: false, directory: projects[1].directory }, { engine: 'shell', chat: false, directory: undefined }]);
+    // A folder that computer does not list is refused there, with its reason.
+    await expect(mac.add(PC, 'claude', false, undefined, path.resolve(os.tmpdir(), 'elsewhere'))).rejects.toMatchObject({ message: expect.stringMatching(/not one of this computer’s projects/) });
+    // A Trace before the list: no projects, and a folder sent to it is told to update.
+    (mac as unknown as { fetcher: unknown }).fetcher = async (input: string | URL | Request, init?: RequestInit) => String(input).endsWith('api/projects') ? new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 }) : String(input).endsWith('api/channel-add') && String(init?.body).includes('directory') ? new Response(JSON.stringify({ error: 'Invalid channel.' }), { status: 400 }) : fetch(input, init);
+    expect(await mac.projects(PC)).toEqual([]);
+    await expect(mac.add(PC, 'claude', false, undefined, app)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to choose its folder from here.' });
+    // A list that is not a list of folders is no list.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ projects: [{ directory: 5 }] }), { status: 200 });
+    expect(await mac.projects(PC)).toEqual([]);
+  });
+  it('shows a channel’s folder there and changes it through its settings', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host; const folder = path.resolve(os.tmpdir(), 'trace-app'); const changes: unknown[] = [];
+    host.projects = () => [{ directory: folder, name: 'trace-app', open: true }]; host.channelSettings = async (sessionId) => ({ sessionId, title: 'Claude Code', engine: 'claude', chat: false, running: false, directory: folder, models: [] }); host.changeChannel = async (change) => { changes.push(change); };
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    expect((await mac.settings(PC, 'pc-1')).directory).toBe(folder);
+    expect((await mac.changeSettings(PC, { sessionId: 'pc-1', directory: folder })).directory).toBe(folder); expect(changes).toEqual([{ sessionId: 'pc-1', directory: folder }]);
+  });
+
   it('only sends codes and keys to tailnet HTTPS addresses (or loopback in tests)', () => {
     expect(linkableAddress('https://desk.tail1234.ts.net/')).toBe('https://desk.tail1234.ts.net/');
     expect(linkableAddress('https://desk.tail1234.ts.net/some/path')).toBe('https://desk.tail1234.ts.net/');
