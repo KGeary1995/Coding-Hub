@@ -1,5 +1,11 @@
 ## What's new
 
+1.84.1 lets a bot you name in the Team room see the conversation, and lets a request run longer.
+
+- **A named bot sees the room.** When you wrote to one bot with @, it got only your message, so "@Scout review" had nothing to review. Every bot now gets the recent room messages with its request, as the team lead already did. The same goes for a bot the lead gives a job to.
+- **A request can go further.** One Team room request can now go eight rounds of hand-offs, not four, and hand out up to 24 jobs in all. When it reaches either limit the lead says so and you ask again to go on. Before, a busy lead could have jobs refused for handing out more than 20 in five minutes; that limit no longer applies to the lead in the Team room.
+- **Recent results in full.** The two most recent bot answers are passed on at length (up to 3,000 characters each), so a bot asked about a teammate's report can read it. Before, each was cut to 400 characters.
+
 1.84.0 fixes the team lead's hand-offs, and makes it check its team's work by itself.
 
 - **Jobs the lead hands out no longer go missing.** When the lead wrote a job over several lines, such as a list of steps, Trace did not read it as a hand-off: nothing was sent, the room said nothing, and the lead just seemed to keep answering you. Jobs of any shape are now read and sent.

@@ -7,6 +7,12 @@ import { fenced } from './bots';
  * and BotService. Hermes' `message_agent` guards: at most 4 steps a chain, 20 hand-offs a bot in 300 s, then 600 s off.
  */
 export const HANDOFF_PREFIX = 'Handoff:'; export const MAX_JOB_CHARS = 2000; export const MAX_CHAIN_STEPS = 4;
+/**
+ * A Team room request's own limits (section 23.4): how many rounds of hand-offs it may go (a lead's job, its check, the
+ * next job …), and how many jobs it may hand out in all. The person began it and is in the room, so it gets more rounds
+ * than a routine's chain, and the total takes the place of the 20 in 5 minutes that bots' own hand-offs keep.
+ */
+export const MAX_ROOM_STEPS = 8; export const MAX_ROOM_JOBS = 24;
 /** How many bots a lead's one Team room reply may give a job (section 23.4). */
 export const MAX_LEAD_HANDOFFS = 6;
 export const HANDOFF_WINDOW_MS = 300_000; export const HANDOFF_BURST = 20; export const HANDOFF_COOLDOWN_MS = 600_000;

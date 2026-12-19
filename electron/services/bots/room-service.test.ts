@@ -861,7 +861,7 @@ describe('the queue, Stop and the limits', () => {
     expect(env.alerts).toEqual([]); void Tess;
   });
 
-  it('keeps the guards of hand-offs: the loop across the chain, and a lead’s 20 in 5 minutes', async () => {
+  it('keeps the guards of hand-offs: the loop across the chain, and a request’s 24 jobs', async () => {
     const env = setup(); const { Scout, Vera } = await env.team();
     // Scout takes jobs from Vera, and Vera from Scout: ordinary hand-offs, after the room's.
     const input = (id: string) => { const { id: _id, routines: _r, createdAt: _c, chatSessionId: _s, paused: _p, ...rest } = env.service.store.bot(id); return { ...rest, id }; };
@@ -872,11 +872,18 @@ describe('the queue, Stop and the limits', () => {
     expect(env.service.handoffs.entries().map((entry) => [entry.step, entry.result])).toEqual([[1, 'sent'], [2, 'sent']]);
     await env.reply(Scout.chatSessionId, 'Handoff: Vera: Review the  change');
     expect(env.service.handoffs.entries().at(-1)).toMatchObject({ result: 'refused', code: 'loop', step: 3 });
-    // Twenty room hand-offs from the lead in 5 minutes; the next is refused, and the room says so.
+    // A request's own total takes the place of the 20 in 5 minutes for the lead's room hand-offs (1.84.1): 24 jobs, six a
+    // reply over four of the lead's turns, all sent; then the lead is offered no teammates, and a job it names anyway is refused.
     const fresh = setup(); const team = await fresh.team();
-    for (let i = 0; i < 21; i++) { await fresh.send(`Job ${i}`); await fresh.reply(team.Scout.chatSessionId, `Handoff: Tess: job ${i}`); }
-    expect(fresh.service.handoffs.entries().at(-1)).toMatchObject({ result: 'refused', code: 'rate' });
-    expect((await fresh.notes()).at(-1)).toBe('Scout could not hand this to Tess: Scout handed off 20 jobs in 5 minutes, so it waits 10 minutes before it hands off more. Nobody is working on it now: name the bot you want, or ask again.');
+    const six = (round: number) => Array.from({ length: 6 }, (_, i) => `Handoff: ${i % 2 ? 'Tess' : 'Vera'}: round ${round} job ${i}`).join('\n');
+    await fresh.send('A big job'); await fresh.reply(team.Scout.chatSessionId, six(1));
+    for (const round of [2, 3, 4]) { await fresh.reply(team.Vera.chatSessionId, 'Done.'); await fresh.reply(team.Scout.chatSessionId, six(round)); }
+    expect(fresh.service.handoffs.entries().filter((entry) => entry.result === 'sent')).toHaveLength(24); expect(fresh.service.handoffs.entries().every((entry) => entry.result === 'sent')).toBe(true);
+    await fresh.reply(team.Vera.chatSessionId, 'Done.');
+    const check = fresh.to(team.Scout.chatSessionId).at(-1)!.message; expect(check).toContain('You handed this to Vera.'); expect(check).not.toContain('`Handoff:');
+    await fresh.reply(team.Scout.chatSessionId, 'Handoff: Tess: one more');
+    expect(fresh.service.handoffs.entries().filter((entry) => entry.result === 'refused')).toMatchObject([{ code: 'jobs' }]);
+    expect((await fresh.notes()).at(-1)).toBe('Scout could not hand this to Tess: this request already had 24 jobs handed out. Ask again to go on. Nobody is working on it now: name the bot you want, or ask again.');
   });
 
   it('keeps the 4 steps of a chain that a room hand-off began', async () => {
