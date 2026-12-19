@@ -184,3 +184,20 @@ export function roomReviewMessage(head: string, ask: string, mate: string, faile
 }
 /** "Vera is in the middle of “Morning check”. It will do this as soon as that is done." No pronoun but "it". */
 export const busyNote = (name: string, what: string | null) => what ? `${name} is in the middle of ${what}. It will do this as soon as that is done.` : `${name} has other work waiting. It will do this after that.`;
+
+/** What a room work card's state is called, on the desktop and the phone. */
+export const ROOM_STATE_WORD: Record<RoomWorkState, string> = { waiting: 'Waiting', working: 'Working', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
+/** Why a message cannot be sent as it is (a bot's name put before it took it past what a room message holds), or ''. */
+export const tooLong = (text: string) => { const over = text.trim().length - MAX_ROOM_TEXT; return over > 0 ? `This message is ${over.toLocaleString('en')} ${over === 1 ? 'character' : 'characters'} too long to send (${MAX_ROOM_TEXT.toLocaleString('en')} at most, a bot’s name before it counted). Shorten it by ${over.toLocaleString('en')} and send it again.` : ''; };
+/** What Stop did, said as it was: a turn stopped, a request taken off the bot's list, or nothing left to stop. */
+export function stopWords(name: string, stopped: { running: boolean; waiting: number }): string {
+  if (stopped.running) return `${name} stopped.`;
+  return stopped.waiting ? `Taken off ${name}’s list: it will not start that.` : `Nothing was stopped: ${name} had already finished that.`;
+}
+/** What a work block is called: the request in a few words, or that the lead is deciding who does it. */
+export function workTitle(work: Pick<RoomWork, 'routing' | 'state' | 'review'>, request: Pick<RoomPerson, 'ask'> | undefined): string {
+  const ask = (request?.ask ?? '').replace(/\s+/g, ' ').trim(); const short = ask.length > 60 ? `${ask.slice(0, 59).trimEnd()}…` : ask;
+  if (work.review) return 'Checking the work';
+  if (work.routing && (work.state === 'waiting' || work.state === 'working')) return 'Deciding who does this';
+  return short || 'A team room request';
+}

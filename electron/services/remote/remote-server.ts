@@ -14,6 +14,7 @@ import { chatImage, chatRequestSchema, modelValue, permissionLevelSchema } from 
 import { MAX_SEATS } from '../../../shared/table-seats';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
 import { exitReason } from '../../../shared/bot-chat';
+import { MAX_ROOM_TEXT } from '../../../shared/bot-room';
 import { exitNotice, isPersonInput } from '../../../shared/terminal-input';
 import { sessionTopic } from '../../../shared/channel-name';
 import { HubError } from '../cli/engine-adapter';
@@ -109,6 +110,8 @@ export interface RemoteHost {
   bots?(): import('../../../shared/remote').RemoteBots;
   /** What to say back, when the computer words it (a pause: phone-data.ts `runBotAction`). */
   botAction?(action: import('../../../shared/remote').RemoteBotAction): Promise<string | void>;
+  /** A team's room for a phone or a linked computer (GET /api/bot-room, POST /api/bot-room-send and -stop; docs/bots.md, section 23.9): the team by its key, checked by the computer. */
+  botRoom?(request: import('../../../shared/remote').RemoteRoomRequest): Promise<import('../../../shared/remote').RemoteRoom>;
   /** A signed webhook for a bot routine (docs/bots.md, section 5.3), checked before any device key; its answer's status. */
   botHook?(routineId: string, timestamp: string | undefined, signature: string | undefined, body: Buffer): { status: 200; duplicate: boolean } | { status: 401 | 429 };
   /**
@@ -248,6 +251,10 @@ const botChatSchema = z.object({ botId: z.uuid(), text: z.string().max(200_000),
 const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict(),
   // A team by the key /api/bots gave it (a hash, or the own-folder group's), never by a folder; a waiting lesson by its id, an offered skill by its routine (docs/bots.md, section 24).
   z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.literal('skill-dismiss'), botId: z.uuid(), routineId: z.uuid() }).strict()]);
+/** A team's room (docs/bots.md, section 23.9): the team by a key /api/bots gave it, never a folder; a message as long as the room takes (the computer words a longer one), and a card's Stop by its bot and work. */
+const roomTeam = z.string().regex(/^t[0-9a-f]{20}$/);
+const roomSendSchema = z.object({ team: roomTeam, text: z.string().max(MAX_ROOM_TEXT * 2) }).strict();
+const roomStopSchema = z.object({ team: roomTeam, botId: z.uuid(), work: z.uuid().optional() }).strict();
 const taskStatusSchema = z.object({ id: z.uuid(), status: z.enum(['todo', 'working', 'review', 'done']) }).strict();
 const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
 /** The same limits as the desktop's Memory (memory-write); a project must be one of this computer's channels'. */
@@ -1346,6 +1353,21 @@ export class RemoteServer {
         if (!this.host.botChatSay) return this.send(response, 409, { error: 'This computer cannot take messages for its bots right now.' });
         try { return this.send(response, 200, { ok: true, ...await this.host.botChatSay(parsed.data.botId, parsed.data.text, parsed.data.images) }); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The message could not be delivered.' }); }
       });
+    }
+    // A team's room (docs/bots.md, section 23.9): reading is open to every paired device; writing to it and stopping a bot's work take Can start and stop agents, refused here (403) whatever the phone shows.
+    if (request.method === 'GET' && url.pathname === '/api/bot-room') {
+      const team = roomTeam.safeParse(url.searchParams.get('team')); if (!team.success) return this.send(response, 400, { error: 'Unknown team.' });
+      if (!this.host.botRoom) return this.send(response, 409, { error: 'This computer cannot show its team rooms right now.' });
+      try { return this.send(response, 200, await this.host.botRoom({ action: 'read', team: team.data })); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The team room could not be read.' }); }
+    }
+    if (request.method === 'POST' && (url.pathname === '/api/bot-room-send' || url.pathname === '/api/bot-room-stop')) {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      const send = url.pathname === '/api/bot-room-send'; const asked = await this.body(request);
+      const parsed = send ? roomSendSchema.safeParse(asked) : roomStopSchema.safeParse(asked); if (!parsed.success) return this.send(response, 400, { error: send ? 'Write a message for the team.' : 'Invalid team room request.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.botRoom) return this.send(response, 409, { error: 'This computer cannot change its team rooms right now.' });
+      try { return this.send(response, 200, await this.host.botRoom(send ? { action: 'send', ...(parsed.data as z.infer<typeof roomSendSchema>) } : { action: 'stop', ...(parsed.data as z.infer<typeof roomStopSchema>) })); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : send ? 'The message could not be sent.' : 'The bot could not be stopped.' }); }
     }
     if (request.method === 'GET' && url.pathname === '/api/history') {
       if (!this.host.history) return this.send(response, 409, { error: 'This computer cannot show its CLI history right now.' });

@@ -13,7 +13,8 @@ import { BOT_HOOK_PORT } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
 import type { MemoryNote, DayUsage as DayUsageTotals } from '../shared/hub';
-import { remoteBots, runBotAction } from './services/remote/phone-data';
+import { remoteBots, runBotAction, runBotRoom } from './services/remote/phone-data';
+import { MAX_ROOM_TEXT } from '../shared/bot-room';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
 import { spawnChatProcess } from './services/chat/chat-process';
@@ -859,6 +860,8 @@ async function offerToRemoveOldApp() {
   fs.writeFileSync(asked, new Date().toISOString());
   if (response === 1) await shell.trashItem(old);
 }
+/** A team's key as a linked computer's /api/bots gave it (docs/bots.md, section 23.9): never a folder. */
+const roomTeamKey = z.string().regex(/^t[0-9a-f]{20}$/);
 const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-status') }).strict(),
   z.object({ action: z.literal('linked-link'), id: z.uuid(), code: z.string().min(1).max(40) }).strict(),
@@ -872,6 +875,8 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-history'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-history-resume'), id: z.uuid(), key: z.string().min(1).max(200) }).strict(),
   z.object({ action: z.literal('linked-bot-chats'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-bot-teams'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-bot-room'), id: z.uuid(), request: z.discriminatedUnion('action', [z.object({ action: z.literal('read'), team: roomTeamKey }).strict(), z.object({ action: z.literal('send'), team: roomTeamKey, text: z.string().max(MAX_ROOM_TEXT * 2) }).strict(), z.object({ action: z.literal('stop'), team: roomTeamKey, botId: z.uuid(), work: z.uuid().optional() }).strict()]) }).strict(),
   z.object({ action: z.literal('linked-open-trace'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-trace-status'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-restart'), id: z.uuid() }).strict(),
@@ -1074,6 +1079,8 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-chat-history') return linked.chatHistory(request.id, request.sessionId);
   if (request.action === 'linked-history') return linked.history(request.id);
   if (request.action === 'linked-bot-chats') return linked.botChats(request.id);
+  if (request.action === 'linked-bot-teams') return linked.botTeams(request.id);
+  if (request.action === 'linked-bot-room') return linked.botRoom(request.id, request.request);
   if (request.action === 'linked-history-resume') { await linked.resumeHistory(request.id, request.key); return null; }
   if (request.action === 'linked-open-trace') { await linked.openTrace(request.id); return null; }
   if (request.action === 'linked-trace-status') return linked.traceStatus(request.id);
@@ -1943,6 +1950,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
       // A team by the key the device was given; no skill is saved from a phone or a linked computer (docs/bots.md, section 24): phone-data.ts.
       return await runBotAction(bots, request); },
+    // A team's room for a phone or a linked computer, the team by its key (docs/bots.md, section 23.9): phone-data.ts. The route says who may send or stop.
+    botRoom: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (request.action !== 'read' && backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return await runBotRoom(bots, request); },
     botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },
     // Bots' chats (docs/bots.md, section 22): every bot's that can chat, whether the host runs it or it is a channel in the workspace.
     botChats: () => botChats?.sessions() ?? [],

@@ -282,6 +282,10 @@ export type LinkedComputerRequest =
   | { action: 'linked-history-resume'; id: string; key: string }
   /** Its bots' chats that run now (LinkedBots), to say on its tab: they are no channels there (docs/bots.md, section 24). */
   | { action: 'linked-bot-chats'; id: string }
+  /** Its bots by team (LinkedBotTeams), read when the tab's Bots view opens. */
+  | { action: 'linked-bot-teams'; id: string }
+  /** A team's room there, by the key linked-bot-teams gave: read it, write to it, stop a bot's work in it (RemoteRoom). */
+  | { action: 'linked-bot-room'; id: string; request: RemoteRoomRequest }
   /** Starts Trace there when it is closed, through its start service (Let my other computers start Trace here). */
   | { action: 'linked-open-trace'; id: string }
   /** Its version, update and channels (LinkedTraceStatus), or null from a Trace there that cannot say (1.63.1 or earlier). */
@@ -307,3 +311,27 @@ export type LinkedComputerEvent =
  * takes one for terminal output): each live event, and a chat's recent events when the tab opens or the link connects.
  */
 export type LinkedChatEvent = { type: 'chat'; id: string; envelope: ChatEnvelope } | { type: 'chat-replay'; id: string; replay: ChatReplay };
+
+/**
+ * A team's Team room as a phone or a linked computer reads it (docs/bots.md, section 23.9; GET /api/bot-room): the room's
+ * log as the window shows it, less what only the computer needs (a turn's run, session and marker, a review's panel).
+ * The team is named by its `RemoteBotTeam.key`, never by its folder. `work` messages carry the bot's `name` and `botId`
+ * (Stop names both), `request` is the person's message it answers, and `text` the result or why it failed or stopped.
+ */
+export type RemoteRoomMessage =
+  | { kind: 'person'; id: string; at: string; text: string; ask: string }
+  | { kind: 'handoff'; id: string; at: string; fromName: string; toName: string; note: string }
+  | { kind: 'note'; id: string; at: string; text: string }
+  | { kind: 'work'; id: string; at: string; botId: string; name: string; request: string; state: import('./bot-room').RoomWorkState; text?: string; routing?: true; review?: string; from?: { name: string } };
+export interface RemoteRoom {
+  team: { key: string; name: string; paused: boolean; lead: string | null };
+  messages: RemoteRoomMessage[]; working: { botId: string; work: string; state: 'waiting' | 'working' }[];
+  /** The room's log, or the teams' records, could not be read (the same words as BotRoomView). */
+  unreadable?: true; teamsUnread?: true;
+  /** POST /api/bot-room-stop's answer only. */
+  stopped?: { running: boolean; waiting: number };
+}
+/** A linked computer's bots by team, for its tab (docs/bots.md, section 24.5): the teams in its order (`own`: the bots with their own folder, which has no room), each with its bots and what each is doing. */
+export interface LinkedBotTeams { pausedAll: boolean; teams: (RemoteBotTeam & { bots: { id: string; name: string; title: string; doing?: string; needs?: number; paused: boolean }[] })[] }
+/** What a device asks of a team's room: read it, write to it, stop a bot's work in it (the last two need Can start and stop agents). */
+export type RemoteRoomRequest = { action: 'read'; team: string } | { action: 'send'; team: string; text: string } | { action: 'stop'; team: string; botId: string; work?: string };

@@ -544,3 +544,9 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
   .channel, .needs-you .need, .task.flagged, .phone-alert { border-left-width: var(--tr-edge); }
   .switch-row.current, .side-list .switch-row.current { border-width: 2px; }
 }
+/* A team's room (docs/bots.md, section 23.9). */
+.team-room { display: grid; gap: 12px; } .team-room h2 { margin: 0; overflow-wrap: anywhere; }
+.room-log { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.room-person { justify-self: end; max-width: 90%; padding: 8px 12px; border-radius: 12px; background: var(--tr-hover); } .room-person p, .room-result { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.room-line { text-align: center; } .room-line p { margin: 0; overflow-wrap: anywhere; }
+.room-box { display: grid; gap: 8px; } .room-box textarea { width: 100%; box-sizing: border-box; font: inherit; }

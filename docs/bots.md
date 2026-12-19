@@ -2920,9 +2920,10 @@ routine run's; its result goes to the room only: **no alert, phone, desktop noti
 The room adds nothing to either: for `/api/bots` and `/api/bot-action` a bot doing room work is `running`, as for a
 routine, Discord turns are handled as before (a bot doing room work is busy to them, as it is with a routine), a room
 turn's approvals are not sent to Discord (`routineIn` leaves room turns out), and no room result or hand-off is posted
-there. **The phone has no Team room**: no route reads or writes a room. The fold of 23.10 is the desktop window's only:
-the phone's view of a bot's chat (section 22.8) was not changed, so a room turn there is not folded (not tried on a
-phone).
+there. **The phone has a Team room (after 1.85.0), and a linked computer's tab too** (section 24.8): three routes read and
+write a room (`GET /api/bot-room`, `POST /api/bot-room-send` and `-stop`), by a team's key, never its folder. Nothing of
+a room is posted to Discord. The fold of 23.10 is the desktop window's only: the phone's view of a bot's chat (section
+22.8) was not changed, so a room turn there is not folded (not tried on a phone).
 
 With stage 5 (section 24) a phone is told a little more of room work, through what it already reads: the bot's `doing`
 says "Working on a team room request" (24.1); a room turn's reply is counted among that bot's chat's replies the phone
@@ -3072,7 +3073,7 @@ when Trace restarts.
 - **Lessons waiting are not drawn inside the conversation** (the mock-up's inline cards at narrow widths): they are in
   Needs you, beside the room or above it.
 - **The room's message box takes no images**: the host's request carries text only.
-- **The phone and linked computers have no Team room** (23.9).
+- **The phone and linked computers have no live view of a bot's turn in the room**: their Team room shows the log, each bot's card (state and result) and Stop, read again as the computer says bots changed (24.8). They had no room at all before.
 
 ### 23.13 Tests, and not tried
 
@@ -3170,9 +3171,8 @@ contrast by eye, and a Mac have not been tried.
 ## 24. Bot teams, stage 5: the phone and Discord follow the teams
 
 The phone's Bots screen and Discord's channel names now know the teams of sections 20 to 22, and a linked computer's
-tab says where bots' chats are. **The Team room (stage 4, section 23) stays the computer's**: no phone route reads or
-writes a room, the phone's screen has none, and nothing of a room is posted to Discord (23.9). What a phone does see of
-room work is said in 24.1 (a bot's `doing`) and 24.3 (unread replies).
+tab says where bots' chats are. **The Team room (stage 4, section 23) reached the phone and a linked computer's tab after 1.85.0** (24.8): they read a team's room, write to it and stop a card, and nothing of a room is posted to Discord (23.9).
+What a phone sees of room work besides is said in 24.1 (a bot's `doing`) and 24.3 (unread replies).
 
 The owner's rules, which this stage keeps: a phone without **Can start and stop agents** is watch-only, and **the
 computer** refuses what it may not do (403), not the phone's screen alone; no time is shown in UTC; **no project folder
@@ -3368,7 +3368,7 @@ that is done.
 - **Unread replies are counted on the phone**, since Trace started on the computer (24.3): the computer's own count is
   its window's, kept in memory there.
 - **The folder test's assertion changed** (24.1), and so did stage 1's test that the phone's list carries no `doing`: it now carries what the bot is doing as words, never the routine's id.
-- **A linked computer gets a line, not the chats** (24.5).
+- **A linked computer gets a line, not the chats** (24.5), and, after 1.85.0, its bots by team and each team's room (24.8).
 - **Discord's `status` names the team for every bot in a project**, not only where two teams post.
 
 ### 24.7 Tests, and not tried
@@ -3402,3 +3402,72 @@ restart of Trace; a real Discord server (every Discord check used the stand-in),
 on renames and how a long team name reads there; a linked computer's line against a second real computer; a real
 phone's screen sizes for the new headings (only what `scripts/phone-screen-smoke.cjs` already checks); a screen reader's
 reading of the grouped list.
+
+### 24.8 The Team room on the phone and on a linked computer's tab (after 1.85.0)
+
+The owner asked (2026-12-19) to reach the bots from a phone and from another computer through Trace. A linked
+computer's tab used to say only which bots' chats run (24.5); the phone had no room (23.9). Now both read and write a
+team's room. The team is named by the key `/api/bots` gave it (24.1, `t` and 20 hex digits), never by a folder: the
+computer finds the team with that key (`phoneTeams`) and asks the room's own requests, `bot-room`, `bot-room-send` and
+`bot-room-stop` (`runBotRoom`, `phone-data.ts`), so every rule of the room holds (23.2 to 23.8). **The bots with their
+own folder are no team and have no room** (`own` is refused: 400 on the route, "Bots that are not in a project have no
+team room." from the helper).
+
+| Route | Who | What |
+|---|---|---|
+| `GET /api/bot-room?team=<key>` | every paired device | The room: `RemoteRoom` (`shared/remote.ts`) |
+| `POST /api/bot-room-send` `{ team, text }` | **Can start and stop agents** | The person's message, as the window sends it (an @name at its start names bots; a lead decides otherwise). Answers the room. |
+| `POST /api/bot-room-stop` `{ team, botId, work? }` | **Can start and stop agents** | A card's Stop (`work`), or all of that bot's room work. Answers the room with `stopped: { running, waiting }`. |
+
+**A watch-only phone is refused by the computer** (403, before its request is read) for both writes, whatever its screen
+shows; a linked computer's key always may. A key that is not `t` and 20 hex digits is 400; a well-formed key that is no
+team here (Trace started again, the team removed) is 409 "This team is no longer on the computer. Refresh the list.";
+the room's own refusals (a message too long, a team paused, an unknown @name, no lead, a backup under way) reach the
+device as the computer's sentence (409).
+
+**What is sent** (`remoteRoom`): the log's messages as the window shows them (the person's `text` and `ask`, "Scout
+handed this to Vera" lines with the lead's note, Trace's notes, each bot's work with its `state`, `name`, the request it
+answers, its `text` and whether it is a routing or a review turn), the work going now, and the team's name, pause and
+lead. **Not sent:** a turn's `runId`, `sessionId` and `marker` (a device cannot mirror a turn, and a session id is the
+key to a bot's chat), a panel's evidence, revision and daily id, and the team's folder (`BotRoomView.team.directory`).
+A bot's words in a result are sent as they are written, which may name a path the bot worked in; that is the room's text,
+as on the computer.
+
+**The phone** (`phone/screens.tsx`: `TeamRoomScreen`, `RoomLog`): each team with bots on the Bots screen has a **Team
+room** button beside its name (not for **Not in a project**, nor a team with no bots). The room opens in place of the
+list, with **Back to Bots** and **Refresh**: the person's messages (text, never markup), the hand-off and note lines,
+and a card for each bot's work with its state (Waiting, Working, Done, Failed, Stopped), the request in a few words
+and its result (a failure in the danger colour). A phone that may start and stop agents has **Stop** on a card that is
+waiting or working, and a message box (Send; the computer cuts nothing: a message over 4,000 characters is refused in
+words on the phone first, `tooLong`); a watch-only phone reads, and is told where to change that. The room is read as
+it opens, after each message or Stop, and when the computer says bots changed (the `bot-chats` stream event, which the
+Bots list already reads its chats on). **No live mirror of a bot's turn**: a card shows what the work message says.
+
+**The linked computer's tab** (`LinkedBots.tsx`, `LinkedComputers.botTeams` and `botRoom`, requests `linked-bot-teams`
+and `linked-bot-room`): a **Bots** button in the tab's header, beside History and Screen, lists that computer's teams
+(from its `/api/bots`, read when the view opens and on Refresh, never in the background: that route carries every bot's
+picture; only names, titles, what each is doing, what waits, and each team's pause and lead are kept) with **Open team
+room** on a team that has bots. The room there reads, takes a message (Enter sends, Shift+Enter a new line) and has Stop
+on a live card, and is read again every 5 seconds while a bot is working there and the window is shown. Pausing, lessons
+and every other change to a bot stay on that computer's Bots page. **An older Trace there** answers 404 for a route it
+lacks, which is said as "Update Trace on <name> to use its team rooms from here." (or "…to see its bots from here."); a
+Trace that sends bots with no `teams` (before bots had teams on the phone, section 24.1) is "…to see its bot teams from here.", since a room is
+asked for by a team's key. What a computer sends is checked and cut here (`ROOM_SCHEMA`): a message of a kind this Trace
+does not know is left out and the rest of the room is kept; an answer that is no room is "…sent a team room Trace could
+not read."
+
+**Folders:** none is sent by these routes. The owner's decision of 2026-12-19 allows a full folder path to reach a paired
+phone and a linked computer where the computer's own window shows one; this stage adds none, so 24.1's "last part
+only" still describes everything it sends.
+
+**The words** `ROOM_STATE_WORD`, `stopWords`, `tooLong` and `workTitle` moved from `TeamRoom.tsx` to `shared/bot-room.ts`
+so the phone says them as the window does; `TeamRoom.tsx` exports them as before.
+
+**Tests:** `electron/services/remote/bot-room-remote.test.ts` (through to the real `BotService` over HTTP: read by a
+watch-only phone; 403 for a send and a stop, well formed or not, with nothing delivered or interrupted; both allowed
+with Can start and stop agents, a card's Stop, a phone made watch-only again; a folder, a key that is none, a team that
+is gone and the own group refused; the room's own sentences; a linked computer's key; what is not sent; the linked
+client's teams and rooms, a message of an unknown kind, an answer that is no room, an older Trace),
+`phone/screens.test.tsx` (the log, Stop and who sees it, the button on the team's heading) and
+`src/components/screens/LinkedBots.test.tsx`. Not tried: a real phone or a second real computer; the room's live refresh
+against a real bot turn; `scripts/remote-smoke.cjs` and `scripts/phone-screen-smoke.cjs` were not extended.
