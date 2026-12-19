@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { HANDOFF_BURST, HANDOFF_COOLDOWN_MS, HANDOFF_WINDOW_MS, MAX_CHAIN_STEPS, MAX_HANDOFF_LOG } from '../../../shared/bot-handoff';
+import { HANDOFF_BURST, HANDOFF_COOLDOWN_MS, HANDOFF_WINDOW_MS, MAX_CHAIN_STEPS, MAX_HANDOFF_LOG, MAX_ROOM_JOBS, MAX_ROOM_STEPS } from '../../../shared/bot-handoff';
 import { load, save } from '../workbench/local-store';
 
 /**
@@ -25,8 +25,8 @@ export const roomRoutineId = (botId: string) => uuidV5('room', botId);
 export const chainOf = (runId: string) => runId.replace(/-/g, '').slice(0, 8).toLowerCase();
 export const jobHash = (job: string) => createHash('sha256').update(job.toLowerCase().replace(/\s+/g, ' ').trim()).digest('hex');
 
-export type HandoffRefusal = 'paused-all' | 'chain' | 'self' | 'unknown' | 'ambiguous' | 'not-accepted' | 'paused' | 'loop' | 'rate' | 'cooldown' | 'empty' | 'too-long' | 'outside' | 'log' | 'table';
-const entrySchema = z.object({ chain: z.string().regex(/^[0-9a-f]{8}$/), step: z.number().int().min(1).max(MAX_CHAIN_STEPS + 1), from: z.uuid(), to: z.uuid().nullable(), toName: z.string().max(200), job: z.string().regex(/^[0-9a-f]{64}$/),
+export type HandoffRefusal = 'paused-all' | 'chain' | 'self' | 'unknown' | 'ambiguous' | 'not-accepted' | 'paused' | 'loop' | 'rate' | 'cooldown' | 'empty' | 'too-long' | 'outside' | 'log' | 'table' | 'jobs';
+const entrySchema = z.object({ chain: z.string().regex(/^[0-9a-f]{8}$/), step: z.number().int().min(1).max(Math.max(MAX_CHAIN_STEPS, MAX_ROOM_STEPS) + 1), from: z.uuid(), to: z.uuid().nullable(), toName: z.string().max(200), job: z.string().regex(/^[0-9a-f]{64}$/),
   runIds: z.array(z.uuid()).min(1).max(2), at: z.iso.datetime(), result: z.enum(['sent', 'refused']), refusedWhy: z.string().max(300).optional(), code: z.string().max(40).optional(), untrusted: z.boolean() }).strict();
 export type HandoffEntry = z.infer<typeof entrySchema>;
 const logSchema = z.object({ entries: z.array(entrySchema).max(MAX_HANDOFF_LOG) }).strict();
@@ -72,6 +72,19 @@ export class HandoffLog {
     if (entries.filter((entry) => entry.from === from && entry.result === 'sent' && since(entry.at) < HANDOFF_WINDOW_MS).length >= HANDOFF_BURST) return 'rate';
     return null;
   }
+  /**
+   * The same for a lead's hand-off from its Team room turn (section 23.4): past the room's rounds; the same receiver and
+   * job already in this chain; or the request's jobs all handed out. The sender's 20 in 300 s is not asked: the request's
+   * own total bounds it.
+   */
+  guardRoom(chain: string, step: number, to: string, job: string): HandoffRefusal | null {
+    if (step > MAX_ROOM_STEPS) return 'chain';
+    const sent = this.entries().filter((entry) => entry.chain === chain && entry.result === 'sent');
+    if (sent.some((entry) => entry.to === to && entry.job === job)) return 'loop';
+    return sent.length >= MAX_ROOM_JOBS ? 'jobs' : null;
+  }
+  /** How many jobs a chain has handed out. */
+  sent(chain: string): number { return this.entries().filter((entry) => entry.chain === chain && entry.result === 'sent').length; }
   /** A hand-off run queued again (after a quit) under a new id: its entry follows it. */
   moved(runId: string, next: string) { this.change((entry) => entry.result === 'sent' && entry.runIds[1] === runId, (entry) => ({ ...entry, runIds: [entry.runIds[0], next] })); }
   /** Whether this chain was refused before: a refusal is told to the person once per chain. */

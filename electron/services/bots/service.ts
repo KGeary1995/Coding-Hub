@@ -39,7 +39,7 @@ import type { SecretCipher } from '../remote/screen-sharing';
 import { maskedUrl, type WebhookDestination, type WebhookInput, type WebhookPayload, type WebhookView } from '../../../shared/bot-webhook';
 import { BotNotifier, fullBody, OUTSIDE_LABEL } from './notify';
 import { redactSecrets } from './threats';
-import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, leadHandoffInstruction, leadReviewInstruction, MAX_CHAIN_STEPS, MAX_JOB_CHARS, MAX_LEAD_HANDOFFS, parseHandoff, parseLeadHandoffs, type HandoffSettings } from '../../../shared/bot-handoff';
+import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, leadHandoffInstruction, leadReviewInstruction, MAX_CHAIN_STEPS, MAX_JOB_CHARS, MAX_LEAD_HANDOFFS, MAX_ROOM_JOBS, MAX_ROOM_STEPS, parseHandoff, parseLeadHandoffs, type HandoffSettings } from '../../../shared/bot-handoff';
 import { chainOf, handoffRoutineId, HandoffLog, jobHash, roomRoutineId, type HandoffEntry, type HandoffRefusal } from './handoff';
 import { panelEvidence, panelRevision } from './panel-revision';
 import { citationOf, isPanel, panelKey, panelState, panelInstructions, synthesis, PANEL_LIMIT, type Panel } from './panel';
@@ -243,7 +243,7 @@ const PANEL_TRIGGER = 'team room, panel review';
 const roomState = (run: Pick<BotRun, 'result' | 'note'>): RoomWorkState => run.result === 'queued' ? 'waiting' : run.result === 'running' ? 'working' : run.result === 'done' ? 'done' : run.result === 'skipped' || run.note.startsWith('Stopped') ? 'stopped' : 'failed';
 /** Why the lead's hand-off from the Team room was refused, where the room's wording differs from section 16's. */
 const ROOM_REFUSED: Partial<Record<HandoffRefusal, (sender: string, to: string) => string>> = {
-  unknown: () => 'no bot in this team has that name.', 'not-accepted': (_sender, to) => `${to} is a Gemini CLI bot, which cannot take requests here.`, paused: (_sender, to) => `${to} is paused and did not see this.`,
+  unknown: () => 'no bot in this team has that name.', chain: () => `this request already went ${MAX_ROOM_STEPS} rounds of hand-offs. Ask again to go on.`, jobs: () => `this request already had ${MAX_ROOM_JOBS} jobs handed out. Ask again to go on.`, 'not-accepted': (_sender, to) => `${to} is a Gemini CLI bot, which cannot take requests here.`, paused: (_sender, to) => `${to} is paused and did not see this.`,
 };
 /** A bot whose chat leads or sits at a Round Table takes no room request: sent there, it would go on to every seat (as a turn from Discord is refused: section 19). */
 const tableNote = (name: string) => `${name} is at a Round Table, so this was not sent to it. Ask again when its table is closed.`;
@@ -257,6 +257,7 @@ const REFUSED: Record<HandoffRefusal, (sender: string, to: string) => string> = 
   chain: () => `the chain already had ${MAX_CHAIN_STEPS} steps.`, loop: () => 'the same job went to that bot earlier in this chain (a loop).',
   rate: (sender) => `${sender} handed off 20 jobs in 5 minutes, so it waits 10 minutes before it hands off more.`, cooldown: (sender) => `${sender} is waiting 10 minutes after handing off 20 jobs in 5 minutes.`,
   table: (_sender, to) => `${to} is at a Round Table, where requests from the team room are not sent.`,
+  jobs: () => `this request already had ${MAX_ROOM_JOBS} jobs handed out.`,
 };
 /** A task routine's run in a chat channel, until its first reply ends (its lessons and outcome are read from it). */
 interface TaskReply { botId: string; routineId: string; runId: string; at: string; reply?: string; denied?: boolean; untrusted?: boolean }
@@ -1377,7 +1378,8 @@ export class BotService {
     const lesson = this.learning.closing(bot.id);
     // Every room turn has the room so far: a bot named with @, or given a job, can read what its teammates said.
     if (!room.routing) return room.from ? roomHandedMessage(head, room.ask, room.from.name, room.from.note, preamble, lesson, this.roomContext(room)) : roomDirectMessage(head, room.ask, preamble, lesson, this.roomContext(room));
-    const mates = chain.step < MAX_CHAIN_STEPS ? this.roomMates(bot, room.teamId) : []; const teams = this.teams.read();
+    // No teammates are offered once the request has had its rounds or its jobs: the lead can only answer.
+    const mates = chain.step < MAX_ROOM_STEPS && this.handoffs.sent(chain.chain) < MAX_ROOM_JOBS ? this.roomMates(bot, room.teamId) : []; const teams = this.teams.read();
     const listed: RoomMate[] = mates.map((mate) => ({ name: mate.name, title: mate.title, role: this.teams.role(mate.id, teams), instructions: mate.instructions }));
     if (room.review) return roomReviewMessage(head, room.ask, room.review.name, room.review.failed, room.review.text, listed, preamble, [lesson, mates.length ? leadReviewInstruction(mates.map((mate) => mate.name)) : undefined].filter(Boolean).join('\n\n') || undefined);
     const closing = [lesson, mates.length ? leadHandoffInstruction(mates.map((mate) => mate.name)) : undefined].filter(Boolean).join('\n\n') || undefined;
@@ -1481,10 +1483,10 @@ export class BotService {
       const named = team.filter((item) => nameKey(item.name) === nameKey(asked.to)); const to = named.length === 1 ? named[0] : null;
       const step = at.step + 1; const job = asked.job; const hash = jobHash(job);
       const code: HandoffRefusal | null = data.pausedAll ? 'paused-all' : !job ? 'empty' : job.length > MAX_JOB_CHARS ? 'too-long' : named.length > 1 ? 'ambiguous' : !to ? 'unknown' : to.id === sender.id ? 'self'
-        : !this.roomTakes(to) ? 'not-accepted' : this.pausedBot(to) ? 'paused' : this.atTable(to) ? 'table' : this.handoffs.guard(at.chain, step, sender.id, to.id, hash);
+        : !this.roomTakes(to) ? 'not-accepted' : this.pausedBot(to) ? 'paused' : this.atTable(to) ? 'table' : this.handoffs.guardRoom(at.chain, step, to.id, hash);
       // Trace's own sentences name a bot only as it is saved; a name the agent wrote that matches none is not repeated.
       const name = to?.name ?? named[0]?.name ?? 'a bot name it gave';
-      const entry = { chain: at.chain, step: Math.min(step, MAX_CHAIN_STEPS + 1), from: sender.id, to: to?.id ?? null, toName: (to?.name ?? asked.to).slice(0, 200) || 'a bot', job: hash, at: new Date(this.now().getTime() + index).toISOString(), untrusted: false };
+      const entry = { chain: at.chain, step: Math.min(step, MAX_ROOM_STEPS + 1), from: sender.id, to: to?.id ?? null, toName: (to?.name ?? asked.to).slice(0, 200) || 'a bot', job: hash, at: new Date(this.now().getTime() + index).toISOString(), untrusted: false };
       const refuse = (why: string, logged: boolean, refusal: HandoffRefusal) => {
         if (!logged) { try { this.handoffs.add({ ...entry, runIds: [runId], result: 'refused', refusedWhy: why.slice(0, 300), code: refusal }); } catch { /* The run note still says it. */ } }
         this.appendNote(botId, runId, `Hand-off to ${name} refused: ${why}`);
