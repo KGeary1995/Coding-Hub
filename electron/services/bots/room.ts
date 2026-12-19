@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { MAX_ROOM_MESSAGES, MAX_ROOM_NOTE, MAX_ROOM_TEXT, type RoomMessage } from '../../../shared/bot-room';
-import { MAX_CHAIN_STEPS, MAX_JOB_CHARS } from '../../../shared/bot-handoff';
+import { MAX_JOB_CHARS, MAX_ROOM_STEPS } from '../../../shared/bot-handoff';
 import { HubError } from '../cli/engine-adapter';
 import { save } from '../workbench/local-store';
 
@@ -23,7 +23,7 @@ const messageSchema = z.discriminatedUnion('kind', [
   z.object({ ...base, kind: z.literal('note'), text: z.string().max(MAX_ROOM_NOTE), botId: id.optional() }).strip(),
   z.object({ ...base, kind: z.literal('work'), botId: id, name: z.string().max(200), request: id, runId: id, sessionId: id, marker: z.string().max(200), state: z.enum(['waiting', 'working', 'done', 'failed', 'stopped']),
     routing: z.literal(true).optional(), from: z.object({ botId: id, name: z.string().max(200), note: z.string().max(MAX_JOB_CHARS) }).strip().optional(),
-    chain: z.object({ chain: z.string().regex(/^[0-9a-f]{8}$/), step: z.number().int().min(0).max(MAX_CHAIN_STEPS + 1) }).strip().optional(), text: z.string().max(MAX_ROOM_TEXT).optional(), endedAt: at.optional(), review: id.optional() }).strip(),
+    chain: z.object({ chain: z.string().regex(/^[0-9a-f]{8}$/), step: z.number().int().min(0).max(MAX_ROOM_STEPS + 1) }).strip().optional(), text: z.string().max(MAX_ROOM_TEXT).optional(), endedAt: at.optional(), review: id.optional() }).strip(),
 ]);
 /** Keys a later Trace adds are dropped on read, not a reason to refuse the file. */
 const fileSchema = z.object({ messages: z.array(messageSchema).max(MAX_ROOM_MESSAGES) }).strip();
