@@ -31,7 +31,7 @@ describe('another computer’s bots’ chats, on its tab (docs/bots.md, section 
     const html = line({ bots: 3, running: [{ botId: 'b1', name: 'Vera', team: 'Coding-Hub', busy: false, waiting: 'Approve Write: notes.txt' }, { botId: 'b2', name: 'Scout', busy: true, waiting: null }, { botId: 'b3', name: 'Solo', busy: false, waiting: null }] });
     expect(html).toContain('role="status"'); expect(html).toContain('3 bots’ chats are running on MacBook: ');
     expect(html).toContain('<strong>Vera (Coding-Hub)</strong> needs you (“Approve Write: notes.txt”)'); expect(html).toContain('<strong>Scout</strong> is replying'); expect(html).toContain('<strong>Solo</strong> is ready');
-    expect(html).toContain('Bots’ chats are not channels, so this tab does not show them: read and answer them on MacBook’s Bots page, or from a phone paired with MacBook.');
+    expect(html).toContain('Bots’ chats are not channels, so this tab has no tile for them: open one from Bots.');
     expect(html).not.toContain('<button'); expect(html).not.toContain('session-tile');
   });
   it('with bots but none running, says only where their chats are; with no bots, or a computer that cannot say, nothing', () => {

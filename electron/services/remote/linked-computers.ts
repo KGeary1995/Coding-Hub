@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteProject } from '../../../shared/remote';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBotChatOpen, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedPreview, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteBotAction, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteTask, RemoteTaskStatus, RemoteUsage } from '../../../shared/remote';
+import type { ChatImage } from '../../../shared/chat';
+import type { PhoneSettings, PhoneSettingsChange } from '../../../shared/phone-settings';
 import { isThumbnail, MAX_THUMBNAILS, type ChatEnvelope, type ChatEvent, type ChatRequest } from '../../../shared/chat';
 import { ChatReplayBuffer, CHAT_REPLAY_EVENTS } from './chat-replay';
 import type { ChannelEngine } from '../../../shared/types';
@@ -49,7 +51,8 @@ export function connectionError(error: unknown, name: string): string {
 }
 const limitReached = () => new HubError('LINK_LIMIT', `Trace links at most ${LINK_LIMIT} computers. Unlink one in Settings → Other computers, then link again.`);
 const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.number().int(), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), runId: z.string().max(100).nullable(), running: z.boolean(), attention: z.string().max(2000).nullable(), cols: dimensions.cols.nullable().catch(null), rows: dimensions.rows.nullable().catch(null), topic: z.string().max(200).optional(), failed: z.string().max(300).optional(), done: z.literal(true).optional(), ready: z.literal(true).optional(), review: z.literal(true).optional(), coaching: z.object({ id: z.uuid(), tips: z.array(z.string().max(500)).max(4), review: z.object({ advice: z.string().max(2000), rewrite: z.string().max(8000) }).nullable() }).optional(), chat: z.literal(true).optional(), table: z.enum(['claude', 'codex', 'gemini']).optional(), account: z.object({ name: z.string().min(1).max(120), tone: z.number().int().min(0).max(20) }).optional(),
-  // A custom agent's channel (1.40.0) and how it looks: without it, its channels were dropped here. No `preview`: GET /api/preview is for this computer's own channels.
+  // A custom agent's channel (1.40.0) and how it looks: without it, its channels were dropped here. `preview` (the app it serves) is kept for its own tab only: channels() leaves it out for this computer's phones, whose GET /api/preview is for this computer's own channels.
+  preview: z.string().max(300).optional().catch(undefined),
   agent: z.object({ id: z.string().regex(AGENT_ID), name: z.string().min(1).max(120), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), initials: z.string().min(1).max(4), chat: z.literal(true).optional(), chatOnly: z.literal(true).optional() }).optional() });
 /** Another computer's conversation list (its RemoteHistoryItem[], at most HISTORY_LIMIT there): the key as /api/history-resume takes it, long titles cut. */
 const HISTORY_SCHEMA = z.array(z.object({ key: z.string().min(1).max(200), engine: z.enum(['claude', 'codex', 'gemini']), title: z.string().max(10000).transform((title) => title.slice(0, 300)),
@@ -63,7 +66,13 @@ const BOT_CHATS_SCHEMA = z.array(z.object({ botId: z.string().min(1).max(100), n
  * not know is left out of the room, not the whole room.
  */
 const LINK_BOTS_SCHEMA = z.object({ pausedAll: z.boolean().catch(false), teams: z.array(z.object({ key: z.string().regex(/^(own|t[0-9a-f]{20})$/), name: cut(120), paused: z.boolean().catch(false), lead: z.string().max(100).nullable().catch(null), own: z.literal(true).optional().catch(undefined) })).max(200).optional(),
-  bots: z.array(z.object({ id: z.string().min(1).max(100), name: cut(120), title: cut(120).catch(''), teamKey: z.string().max(40).optional().catch(undefined), doing: cut(200).optional().catch(undefined), needs: z.number().int().min(0).max(1000).optional().catch(undefined), paused: z.boolean().catch(false) })).max(500) });
+  bots: z.array(z.object({ id: z.string().min(1).max(100), name: cut(120), title: cut(120).catch(''), teamKey: z.string().max(40).optional().catch(undefined), doing: cut(200).optional().catch(undefined), needs: z.number().int().min(0).max(1000).optional().catch(undefined), paused: z.boolean().catch(false),
+    agent: cut(80).catch(''), state: z.enum(['idle', 'queued', 'running', 'held', 'paused']).catch('idle'), teamPaused: z.literal(true).optional().catch(undefined), chat: z.literal(false).optional().catch(undefined),
+    lastRun: z.object({ at: z.string().max(40), result: cut(40), note: cut(300).catch('') }).nullable().catch(null), nextAt: z.string().max(40).nullable().catch(null),
+    routines: z.array(z.object({ id: z.string().min(1).max(100), name: cut(120), trigger: cut(200).catch(''), paused: z.boolean().catch(false) })).max(50).catch([]),
+    learned: z.array(z.object({ kind: z.enum(['lesson', 'skill']), status: z.enum(['saved', 'pending', 'offered', 'undone']), routine: cut(120), at: z.string().max(40), text: cut(1000).optional().catch(undefined) })).max(20).optional().catch(undefined),
+    waiting: z.array(z.object({ kind: z.enum(['lesson', 'skill']), id: z.string().min(1).max(100), routine: cut(120), at: z.string().max(40), text: cut(1000).optional().catch(undefined) })).max(50).optional().catch(undefined),
+    problem: cut(200).optional().catch(undefined) })).max(500) });
 const roomText = z.string().max(MAX_ROOM_TEXT * 25).transform((text) => text.slice(0, MAX_ROOM_TEXT * 5)); const roomId = z.string().min(1).max(100); const roomAt = z.string().max(40);
 const ROOM_MESSAGE_SCHEMA = z.discriminatedUnion('kind', [z.object({ kind: z.literal('person'), id: roomId, at: roomAt, text: roomText, ask: roomText }), z.object({ kind: z.literal('handoff'), id: roomId, at: roomAt, fromName: cut(120), toName: cut(120), note: roomText }), z.object({ kind: z.literal('note'), id: roomId, at: roomAt, text: roomText }),
   z.object({ kind: z.literal('work'), id: roomId, at: roomAt, botId: roomId, name: cut(120), request: roomId, state: z.enum(['waiting', 'working', 'done', 'failed', 'stopped']), text: roomText.optional(), routing: z.literal(true).optional().catch(undefined), review: roomId.optional().catch(undefined), from: z.object({ name: cut(120) }).optional().catch(undefined) })]);
@@ -85,6 +94,26 @@ const UPDATE_ANSWER_SCHEMA = z.union([
   z.object({ state: z.enum(['checking', 'current', 'downloading', 'installing']), version: z.string().max(40).nullable(), message: z.string().max(2000).transform((text) => text.slice(0, 600)) }),
   z.object({ state: z.literal('refused'), reason: z.enum(['manual', 'closing', 'running', 'kept', 'saving']), version: z.string().max(40).nullable(), message: z.string().max(2000).transform((text) => text.slice(0, 600)) }),
 ]);
+/**
+ * What another computer's phone routes answer a linked computer (usage, tasks, memory, a bot's chat, a picture of an app,
+ * its everyday settings), checked here: numbers within what they can be, words cut, what a newer Trace adds dropped.
+ */
+const count = z.number().min(0).max(1e15); const stamp = z.string().max(40);
+const USAGE_SCHEMA = z.object({ day: z.string().max(20), tokens: z.object({ claude: count, codex: count, gemini: count.optional().catch(undefined), hermes: count.optional().catch(undefined) }), cost: z.number().min(0).max(1e9).nullable(), complete: z.boolean().catch(true),
+  others: z.array(z.object({ machine: cut(100), tokens: count, cost: z.number().min(0).max(1e9).nullable().catch(null) })).max(50).optional().catch(undefined),
+  limits: z.array(z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'hermes']), account: cut(120), signedInAs: cut(160).nullable().optional().catch(undefined), plan: cut(80).nullable().catch(null), checkedAt: stamp.catch(''), error: cut(400).nullable().catch(null), failed: z.boolean().optional().catch(undefined),
+    credit: cut(40).nullable().optional().catch(undefined), note: cut(400).nullable().optional().catch(undefined), kept: cut(400).nullable().optional().catch(undefined),
+    windows: z.array(z.object({ label: cut(80), usedPercent: z.number().min(0).max(1000), resets: cut(100).nullable().catch(null) })).max(12).catch([]) })).max(20).catch([]),
+  budget: z.object({ tokens: z.number().min(0).max(1e15).nullable(), dollars: z.number().min(0).max(1e9).nullable(), warnAt: z.number().min(0).max(1) }).nullable().catch(null) });
+const TASK_SCHEMA = z.object({ id: z.string().min(1).max(100), title: cut(300), status: z.enum(['todo', 'working', 'review', 'done']), sessionId: z.string().max(100).nullable().catch(null), channel: z.number().int().min(1).max(100).nullable().catch(null),
+  files: z.array(cut(200)).max(50).catch([]), updatedAt: stamp, outcome: z.enum(['finished', 'quiet', 'stopped', 'failed', 'blocked', 'unconfirmed']).optional().catch(undefined) });
+const MEMORY_SCHEMA = z.array(z.object({ project: z.string().min(1).max(80), name: cut(200),
+  notes: z.array(z.object({ id: z.string().min(1).max(100), title: cut(300), author: z.enum(['claude', 'codex', 'gemini', 'human']).catch('human'), createdAt: stamp, content: z.string().max(100000).transform((text) => text.slice(0, 20000)) })).max(30).catch([]) })).max(100);
+const BOT_CHAT_FULL_SCHEMA = z.array(z.object({ botId: z.string().min(1).max(100), sessionId: z.string().min(1).max(100), running: z.boolean(), runId: z.string().max(100).nullable().catch(null), workspace: z.boolean().catch(false), engine: z.enum(['claude', 'codex', 'custom']).catch('claude'), agentName: cut(80).optional().catch(undefined) })).max(200);
+const PREVIEW_SCHEMA = z.object({ image: z.string().max(12 * 1024 * 1024).startsWith('data:image/jpeg;base64,').regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/), url: z.string().max(300).nullable().catch(null) });
+const PREFS_SCHEMA = z.object({ safeActions: z.boolean(), taskPullRequests: z.boolean(), watchPullRequests: z.boolean(), autoCleanup: z.boolean(), autoChecks: z.boolean(), taskTools: z.boolean(), alerts: z.boolean(), dailyTokens: z.number().min(0).max(1e15).nullable().catch(null), dailyCost: z.number().min(0).max(1e9).nullable().catch(null), limitWarning: z.number().min(0).max(100).nullable().catch(null) });
+/** The most bot chats this computer's tab keeps events of beyond its channels (the host runs 4 at once). */
+const BOT_SESSIONS = 20;
 const RETRY_MAX = 30000;
 /** A link must stay up this long before its retry delay starts again from 2 s, so one that keeps dropping backs off (herdr's rule). */
 export const STABLE_MS = 60000;
@@ -132,6 +161,8 @@ interface Connection {
   channels: RemoteChannel[]; mirrors: Map<string, ScreenMirror>; wake?: () => void; /** Woken from sleep: the next try is now. */ woken?: boolean;
   /** Its chat channels' recent events, for this window's tab and this computer's phones. */
   chats: ChatReplayBuffer;
+  /** Bot chats opened on this tab (they are no channels there): their events are kept, not forgotten with the channels they are not among. */
+  botSessions: Set<string>;
   /** The size each of its channels' tiles has in this computer's window, asked for while the tile is shown. */
   fits: Map<string, { runId: string; cols: number; rows: number }>;
 }
@@ -480,7 +511,7 @@ export class LinkedComputers implements RemoteRelay {
     catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to see its bots from here.`); throw error; }
     const listed = LINK_BOTS_SCHEMA.safeParse(body); if (!listed.success) throw new HubError('LINK_FAILED', `${link.name} sent a list of bots Trace could not read.`);
     if (!listed.data.teams) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to see its bot teams from here.`);
-    return { pausedAll: listed.data.pausedAll, teams: listed.data.teams.map((team) => ({ ...team, bots: listed.data.bots.filter((bot) => bot.teamKey === team.key).map(({ id: botId, name, title, doing, needs, paused }) => ({ id: botId, name, title, ...(doing ? { doing } : {}), ...(needs ? { needs } : {}), paused })) })) };
+    return { pausedAll: listed.data.pausedAll, teams: listed.data.teams.map((team) => ({ ...team, bots: listed.data.bots.filter((bot) => bot.teamKey === team.key).map(({ teamKey: _team, doing, needs, teamPaused, chat, learned, waiting, problem, ...bot }) => ({ ...bot, ...(doing ? { doing } : {}), ...(needs ? { needs } : {}), ...(teamPaused ? { teamPaused } : {}), ...(chat === false ? { chat } : {}), ...(learned ? { learned } : {}), ...(waiting ? { waiting } : {}), ...(problem ? { problem } : {}) })) })) };
   }
   /**
    * A team's room there (its GET /api/bot-room, POST /api/bot-room-send and -stop): read, written to or a bot's work
@@ -497,6 +528,70 @@ export class LinkedComputers implements RemoteRelay {
     const room = ROOM_SCHEMA.safeParse(body); if (!room.success) throw new HubError('LINK_FAILED', `${link.name} sent a team room Trace could not read.`);
     return { ...room.data, messages: room.data.messages.flatMap((message) => { const read = ROOM_MESSAGE_SCHEMA.safeParse(message); return read.success ? [read.data] : []; }) };
   }
+  /**
+   * One read or change of what its phones' screens use (usage, tasks, memory, settings, a bot's chat), its answer checked
+   * with `schema`. A Trace there without the route (404) is asked to update, in `old`'s words ("see its usage from here");
+   * a refusal it words itself is passed on as it is, and an answer that does not fit is not drawn.
+   */
+  private async checked<T>(id: string, path: string, init: RequestInit, schema: z.ZodType<T>, what: { old: string; unreadable: string; old403?: true }): Promise<T> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, path, { signal: AbortSignal.timeout(20000), ...init })).json(); }
+    catch (error) { if (isOldTrace(error) || what.old403 && error instanceof LinkFailed && error.status === 403) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to ${what.old}.`); throw error; }
+    const parsed = schema.safeParse(body); if (!parsed.success) throw new HubError('LINK_FAILED', `${link.name} sent ${what.unreadable} Trace could not read.`);
+    return parsed.data;
+  }
+  /** Its usage today, plan limits and budget (GET /api/usage), as its phones' Usage shows them. */
+  usage(id: string): Promise<RemoteUsage> { return this.checked(id, 'api/usage', {}, USAGE_SCHEMA, { old: 'see its usage from here', unreadable: 'a usage reading' }) as Promise<RemoteUsage>; }
+  /** Its tasks board (GET /api/tasks). */
+  async tasks(id: string): Promise<RemoteTask[]> {
+    // One card at a time, as channels are: a card a newer Trace words differently is left out, not the whole board.
+    const cards = await this.checked(id, 'api/tasks', {}, z.array(z.unknown()).max(500), { old: 'see its tasks from here', unreadable: 'a task list' });
+    return cards.flatMap((card) => { const read = TASK_SCHEMA.safeParse(card); return read.success ? [read.data as RemoteTask] : []; });
+  }
+  /** Moves a card to a column (POST /api/task-status); the other computer decides what it takes and words a refusal itself. */
+  async moveTask(id: string, taskId: string, status: RemoteTaskStatus) {
+    await this.checked(id, 'api/task-status', { method: 'POST', body: JSON.stringify({ id: taskId, status }) }, z.unknown(), { old: 'move its tasks from here', unreadable: 'an answer' });
+  }
+  /** Its projects' newest handoff notes (GET /api/memory). */
+  memory(id: string): Promise<RemoteMemory[]> { return this.checked(id, 'api/memory', {}, MEMORY_SCHEMA, { old: 'read its memory from here', unreadable: 'its memory' }) as Promise<RemoteMemory[]>; }
+  /** Leaves a handoff for that computer's agents (POST /api/memory), in a project it lists. */
+  async handoff(id: string, project: string, title: string, content: string) {
+    await this.checked(id, 'api/memory', { method: 'POST', body: JSON.stringify({ project, title, content }) }, z.unknown(), { old: 'leave handoffs there from here', unreadable: 'an answer' });
+  }
+  /** A bot action there (POST /api/bot-action): its own words come back when it refuses (a lesson no longer waiting, a paused team); `said` is how it words a pause. */
+  async botAction(id: string, request: RemoteBotAction): Promise<{ said?: string }> {
+    const answer = await this.checked(id, 'api/bot-action', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(60000) }, z.object({ said: cut(400).optional().catch(undefined) }), { old: 'change its bots from here', unreadable: 'an answer' });
+    return answer.said ? { said: answer.said } : {};
+  }
+  /**
+   * A bot's chat there, found by its bot (GET /api/bot-chats), for its tab to open: its events are kept from now on (a bot's
+   * chat is no channel there), and a stopped one comes with its saved conversation (GET /api/transcript), that thread being
+   * how it continues. None found says so. Read when the person opens it.
+   */
+  async botChatOpen(id: string, botId: string, withSaved = true): Promise<LinkedBotChatOpen> {
+    const chats = await this.checked(id, 'api/bot-chats', {}, BOT_CHAT_FULL_SCHEMA, { old: 'open its bots’ chats from here', unreadable: 'a list of bots’ chats' });
+    const chat = chats.find((item) => item.botId === botId); if (!chat) throw new HubError('LINK_FAILED', `${this.linked(id).name} has no chat for that bot now.`);
+    const connection = this.connections.get(id);
+    if (connection) { connection.botSessions.delete(chat.sessionId); connection.botSessions.add(chat.sessionId); for (const old of [...connection.botSessions].slice(0, -BOT_SESSIONS)) connection.botSessions.delete(old); }
+    // A running chat whose recent events were not kept (it started before this link connected) is read from its transcript too.
+    const saved = !withSaved || chat.workspace || chat.running && connection?.chats.take(chat.sessionId).events.length ? null : await this.transcript(id, chat.sessionId).catch((error) => { if (error instanceof HubError && error.code === 'LINK_REVOKED') throw error; return null; });
+    return { sessionId: chat.sessionId, runId: chat.runId, engine: chat.engine, running: chat.running, workspace: chat.workspace, ...(chat.agentName ? { agentName: chat.agentName } : {}), saved };
+  }
+  /** The person's message for a bot's chat that is not running (POST /api/bot-chat): the computer starts it and sends it, or holds it for a free chat (`queued`). */
+  async botChatSay(id: string, botId: string, text: string, images: ChatImage[] = []): Promise<{ queued?: true }> {
+    const answer = await this.checked(id, 'api/bot-chat', { method: 'POST', body: JSON.stringify({ botId, text, images }), signal: AbortSignal.timeout(120000) }, z.object({ queued: z.literal(true).optional().catch(undefined) }), { old: 'write to its bots’ chats from here', unreadable: 'an answer' });
+    return answer.queued ? { queued: true } : {};
+  }
+  /** A picture of the app a channel there serves (GET /api/preview, from 1.39.0); a channel with no app running says why in that computer's words. */
+  preview(id: string, sessionId: string): Promise<LinkedPreview> {
+    return this.checked(id, `api/preview?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(60000) }, PREVIEW_SCHEMA, { old: 'see its apps from here', unreadable: 'a picture' });
+  }
+  /**
+   * Its everyday settings (GET and POST /api/settings, shared/phone-settings.ts: ten switches and budgets, nothing that
+   * takes a path, a program or a secret). A Trace before they were open to a linked computer refuses it (403), said as needing an update.
+   */
+  prefs(id: string): Promise<PhoneSettings> { return this.checked(id, 'api/settings', {}, PREFS_SCHEMA, { old: 'change its settings from here', unreadable: 'its settings', old403: true }); }
+  changePrefs(id: string, change: PhoneSettingsChange): Promise<PhoneSettings> { return this.checked(id, 'api/settings', { method: 'POST', body: JSON.stringify(change) }, PREFS_SCHEMA, { old: 'change its settings from here', unreadable: 'its settings', old403: true }); }
   /** Resumes one of its conversations there, as a new channel in its own workspace (its window adds it, as its phones' Resume does). */
   async resumeHistory(id: string, key: string) {
     const link = this.linked(id);
@@ -619,7 +714,7 @@ export class LinkedComputers implements RemoteRelay {
   }
 
   // RemoteRelay: this computer's phones see linked computers' channels.
-  channels(): RemoteChannel[] { return [...this.connections.values()].filter((connection) => connection.connected).flatMap((connection) => this.tagged(connection)); }
+  channels(): RemoteChannel[] { return [...this.connections.values()].filter((connection) => connection.connected).flatMap((connection) => this.tagged(connection).map(({ preview: _preview, ...channel }) => channel)); }
   snapshot(sessionId: string, callback: (screen: { runId: string; cols: number; rows: number; data: string }) => void) {
     for (const connection of this.connections.values()) {
       const mirror = connection.mirrors.get(sessionId); if (mirror) { mirror.snapshot((screen) => callback({ runId: mirror.runId, ...screen })); return true; }
@@ -669,7 +764,7 @@ export class LinkedComputers implements RemoteRelay {
   }
 
   private connect(link: Link) {
-    const connection: Connection = { link, controller: null, stopped: false, connected: false, error: null, channels: [], mirrors: new Map(), fits: new Map(), chats: new ChatReplayBuffer() };
+    const connection: Connection = { link, controller: null, stopped: false, connected: false, error: null, channels: [], mirrors: new Map(), fits: new Map(), chats: new ChatReplayBuffer(), botSessions: new Set() };
     this.connections.set(link.id, connection);
     void (async () => {
       // A computer that keeps sending too much in one piece is retried with the usual backoff, not every 2 s.
@@ -748,7 +843,7 @@ export class LinkedComputers implements RemoteRelay {
             connection.channels = z.array(z.unknown()).max(64).parse(data).flatMap((item) => { const channel = channelSchema.safeParse(item); return channel.success ? [{ ...channel.data }] : []; });
       const current = new Map(connection.channels.map((channel) => [channel.sessionId, channel.runId]));
       for (const [sessionId, mirror] of connection.mirrors) if (current.get(sessionId) !== mirror.runId) { mirror.dispose(); connection.mirrors.delete(sessionId); }
-      for (const sessionId of connection.chats.sessionIds()) if (!current.has(sessionId)) connection.chats.forget(sessionId);
+      for (const sessionId of connection.chats.sessionIds()) if (!current.has(sessionId) && !connection.botSessions.has(sessionId)) connection.chats.forget(sessionId);
       this.notify(); this.sink.changed(); return;
     }
     if (type === 'chat') {

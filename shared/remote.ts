@@ -266,7 +266,7 @@ export type LinkedComputerRequest =
   | { action: 'linked-watch'; id: string }
   | { action: 'linked-unwatch'; id: string }
   /** Adds a channel on that computer, in its own workspace. */
-  | { action: 'linked-add'; id: string; engine: ChannelEngine; /** With engine 'custom': which of that computer's agents. */ agent?: string; /** One of that computer's projects (RemoteProject.directory): the folder the channel works in. */ directory?: string }
+  | { action: 'linked-add'; id: string; engine: ChannelEngine; /** A chat channel (Claude Code, Codex or Gemini) rather than a terminal. */ chat?: boolean; /** With engine 'custom': which of that computer's agents. */ agent?: string; /** One of that computer's projects (RemoteProject.directory): the folder the channel works in. */ directory?: string }
   /** The projects that computer lists for a new channel (RemoteProject[]); none from a Trace that has no such list. */
   | { action: 'linked-projects'; id: string }
   /** The custom agents turned on there (AgentLook[]), for + Channel on its tab. */
@@ -295,6 +295,25 @@ export type LinkedComputerRequest =
   | { action: 'linked-bot-teams'; id: string }
   /** A team's room there, by the key linked-bot-teams gave: read it, write to it, stop a bot's work in it (RemoteRoom). */
   | { action: 'linked-bot-room'; id: string; request: RemoteRoomRequest }
+  /** That computer's usage today, plan limits and budget (RemoteUsage), as its phones' Usage shows them. */
+  | { action: 'linked-usage'; id: string }
+  /** Its tasks board (RemoteTask[]), and moving a card (a column, as its phones may). */
+  | { action: 'linked-tasks'; id: string }
+  | { action: 'linked-task-move'; id: string; taskId: string; status: RemoteTaskStatus }
+  /** Its projects' handoff notes (RemoteMemory[]), and a handoff left for its agents. */
+  | { action: 'linked-memory'; id: string }
+  | { action: 'linked-handoff'; id: string; project: string; title: string; content: string }
+  /** Run a routine now, pause or resume a bot, a team or all, approve or dismiss a lesson there ({ said? }). */
+  | { action: 'linked-bot-action'; id: string; request: RemoteBotAction }
+  /** A bot's chat there, found by its bot (LinkedBotChatOpen): what it is now, and its saved conversation while it is stopped. */
+  | { action: 'linked-bot-chat-open'; id: string; botId: string; /** false: only what it is now, without its saved conversation. */ saved?: boolean }
+  /** A message for a bot's chat there that is not running: it starts, then takes the message ({ queued? }). */
+  | { action: 'linked-bot-chat-say'; id: string; botId: string; text: string; images?: import('./chat').ChatImage[] }
+  /** A picture of the app a channel there serves (LinkedPreview). */
+  | { action: 'linked-preview'; id: string; sessionId: string }
+  /** That computer's everyday settings (PhoneSettings, shared/phone-settings.ts), and changing some of them. */
+  | { action: 'linked-prefs'; id: string }
+  | { action: 'linked-prefs-change'; id: string; change: import('./phone-settings').PhoneSettingsChange }
   /** Starts Trace there when it is closed, through its start service (Let my other computers start Trace here). */
   | { action: 'linked-open-trace'; id: string }
   /** Its version, update and channels (LinkedTraceStatus), or null from a Trace there that cannot say (1.63.1 or earlier). */
@@ -340,7 +359,17 @@ export interface RemoteRoom {
   /** POST /api/bot-room-stop's answer only. */
   stopped?: { running: boolean; waiting: number };
 }
+/**
+ * A bot as a linked computer's tab shows it (the phone's Bots list, less its picture and its agent's settings): what it is
+ * doing, its last and next run, its routines, what it learned and what waits for the person. `chat: false`: a bot with no chat to open.
+ */
+export interface LinkedBot { id: string; name: string; title: string; agent: string; state: RemoteBot['state']; doing?: string; needs?: number; paused: boolean; teamPaused?: true; chat?: false;
+  lastRun: RemoteBot['lastRun']; nextAt: string | null; routines: RemoteBot['routines']; learned?: RemoteBot['learned']; waiting?: RemoteBotWaiting[]; problem?: string }
 /** A linked computer's bots by team, for its tab (docs/bots.md, section 24.5): the teams in its order (`own`: the bots with their own folder, which has no room), each with its bots and what each is doing. */
-export interface LinkedBotTeams { pausedAll: boolean; teams: (RemoteBotTeam & { bots: { id: string; name: string; title: string; doing?: string; needs?: number; paused: boolean }[] })[] }
+export interface LinkedBotTeams { pausedAll: boolean; teams: (RemoteBotTeam & { bots: LinkedBot[] })[] }
+/** A bot's chat there as the tab opens it: `workspace` is a chat that is a channel there (it is among its channels); `saved` is its conversation while it is stopped. */
+export interface LinkedBotChatOpen { sessionId: string; runId: string | null; engine: 'claude' | 'codex' | 'custom'; running: boolean; workspace: boolean; agentName?: string; saved: ChannelTranscript }
+/** A channel's app as a picture (a JPEG data URL, as the phone shows it) and the address it was taken from. */
+export interface LinkedPreview { image: string; url: string | null }
 /** What a device asks of a team's room: read it, write to it, stop a bot's work in it (the last two need Can start and stop agents). */
 export type RemoteRoomRequest = { action: 'read'; team: string } | { action: 'send'; team: string; text: string } | { action: 'stop'; team: string; botId: string; work?: string };

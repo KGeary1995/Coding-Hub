@@ -252,7 +252,7 @@ const HANDOFF_REFUSED = `This phone can’t leave handoffs for the agents. On th
 const BOT_HOOK_BODY = 64 * 1024;
 /** A phone's message for a bot's chat (POST /api/bot-chat), as /api/chat takes a message's text and images. */
 const botChatSchema = z.object({ botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).default([]) }).strict();
-const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict(),
+export const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict(),
   // A team by the key /api/bots gave it (a hash, or the own-folder group's), never by a folder; a waiting lesson by its id, an offered skill by its routine (docs/bots.md, section 24).
   z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.literal('skill-dismiss'), botId: z.uuid(), routineId: z.uuid() }).strict()]);
 /** A team's room (docs/bots.md, section 23.9): the team by a key /api/bots gave it, never a folder; a message as long as the room takes (the computer words a longer one), and a card's Stop by its bot and work. */
@@ -1294,17 +1294,17 @@ export class RemoteServer {
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The settings could not be changed.' }); }
       return this.send(response, 200, (await this.host.channelSettings(parsed.data.sessionId)) ?? { ok: true });
     }
-    // This computer's everyday settings, for its phones (shared/phone-settings.ts): any paired phone reads them,
-    // and only one that may start and stop agents changes them. A linked computer has its own Settings and its
-    // own preferences file, and sync between computers already carries settings between them: it is refused here, so
-    // linking a computer gives it no new way to change this one.
+    // This computer's everyday settings, for its phones and linked computers (shared/phone-settings.ts): any paired device
+    // reads them, and only one that may start and stop agents changes them (a linked computer always may). Settings from a
+    // linked computer were refused until the owner's decision of 2026-12-19, that using Trace from another computer offers
+    // what its own window does. The same ten settings only (nothing that takes a path, a program or a secret): everything
+    // else, sync and backups included, is changed on the computer itself, and phoneSettingsSchema is strict.
     if (url.pathname === '/api/settings' && (request.method === 'GET' || request.method === 'POST')) {
-      if (kind !== 'phone') return this.send(response, 403, { error: 'Only a paired phone can read or change these settings. Change them in Settings on this computer.' });
       if (!this.host.settings || !this.host.changeSettings) return this.send(response, 409, { error: 'This computer cannot show its settings right now.' });
       try {
         if (request.method === 'GET') return this.send(response, 200, this.host.settings());
-        const parsed = phoneSettingsSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'That setting can’t be changed from a phone. Change it in Settings on the computer.' });
-        const now = this.current(device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
+        const parsed = phoneSettingsSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: `That setting can’t be changed from ${kind === 'computer' ? 'another computer' : 'a phone'}. Change it in Settings on the computer.` });
+        const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
         // A watch-only phone changes no setting, alerts and budgets included (2026-12-13).
         if (!this.me(now).canRun) return this.send(response, 403, { error: WATCH_ONLY });
         await this.host.changeSettings(parsed.data); return this.send(response, 200, this.host.settings());

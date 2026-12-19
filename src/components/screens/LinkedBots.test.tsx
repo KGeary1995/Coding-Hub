@@ -6,7 +6,8 @@ vi.mock('../../runtime/workbench', () => ({ workbench: vi.fn() }));
 const { LinkedBotTeamsView, LinkedTeamRoom, linkedTeamLine, RoomLog } = await import('./LinkedBots');
 
 const computer: LinkedComputer = { id: 'c1', name: 'MacBook', url: null, linked: true, connected: true, error: null, channels: [] };
-const team: LinkedBotTeams['teams'][number] = { key: 'tabcdefabcdefabcdefab', name: 'Coding-Hub', paused: false, lead: 'scout', bots: [{ id: 'scout', name: 'Scout', title: 'Team lead', doing: 'Ready', paused: false }, { id: 'vera', name: 'Vera', title: '', needs: 2, paused: false }] };
+const more = { agent: 'Claude Code', state: 'idle' as const, lastRun: null, nextAt: null, routines: [] };
+const team: LinkedBotTeams['teams'][number] = { key: 'tabcdefabcdefabcdefab', name: 'Coding-Hub', paused: false, lead: 'scout', bots: [{ ...more, id: 'scout', name: 'Scout', title: 'Team lead', doing: 'Ready', paused: false }, { ...more, id: 'vera', name: 'Vera', title: '', needs: 2, paused: false }] };
 const room: RemoteRoom = { team: { key: team.key, name: team.name, paused: false, lead: 'scout' }, working: [{ botId: 'vera', work: 'w2', state: 'working' }], messages: [
   { kind: 'person', id: 'p1', at: '2026-12-15T09:00:00.000Z', text: '<b>Review it</b>', ask: 'Review it' },
   { kind: 'handoff', id: 'h1', at: '2026-12-15T09:00:02.000Z', fromName: 'Scout', toName: 'Vera', note: 'Read the diff.' },

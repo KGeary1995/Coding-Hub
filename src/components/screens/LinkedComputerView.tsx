@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import GridLayout, { type Layout } from 'react-grid-layout';
 import { arrangeLinked, loadPlaces, ROW_HEIGHT, savePlaces } from '../../state/linked-layout';
-import { Bot, CircleAlert, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, Settings2, Square, X } from 'lucide-react';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBots, LinkedComputer, RemoteChannel } from '../../../shared/remote';
+import { Bot, BookOpen, ChartColumn, CircleAlert, ClipboardList, Eye, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, SlidersHorizontal, Settings2, Square, X } from 'lucide-react';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBots, LinkedComputer, LinkedPreview, RemoteChannel } from '../../../shared/remote';
 import type { ChatRequest } from '../../../shared/chat';
 import { TranscriptView } from '../chat/TranscriptView';
 import { linkedChatKey, RemoteChat, receiveReplay } from '../chat/RemoteChat';
@@ -16,6 +16,10 @@ import { LinkedScreen } from './LinkedScreen';
 import { LinkedHistory } from './LinkedHistory';
 import { LinkedBotTeamsView } from './LinkedBots';
 import { LinkedSettings } from './LinkedSettings';
+import { LinkedUsage } from './LinkedUsage';
+import { LinkedTasks } from './LinkedTasks';
+import { LinkedMemory } from './LinkedMemory';
+import { LinkedComputerSettings } from './LinkedComputerSettings';
 import { useTraceControls } from './LinkedTraceControls';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 
@@ -50,10 +54,25 @@ function LinkedChat({ computer, channel, engine }: { computer: LinkedComputer; c
   return <RemoteChat sessionId={channel.sessionId} runId={channel.runId} engine={engine} running={channel.running} keyOf={keyOf} className="linked-chat"
     send={async (request: ChatRequest) => { await workbench({ action: 'linked-chat', id: computer.id, request }); }} />;
 }
+/**
+ * A picture of the app a channel there serves (a dev server it printed), as its phones show it. Taken by that computer when
+ * asked; a channel with no app running there says so in that computer's words.
+ */
+export function LinkedPreviewPanel({ computer, channel, onClose }: { computer: LinkedComputer; channel: RemoteChannel; onClose: () => void }) {
+  const [picture, setPicture] = useState<LinkedPreview | null>(null); const [error, setError] = useState('');
+  const take = () => { setError(''); setPicture(null); void workbench<LinkedPreview>({ action: 'linked-preview', id: computer.id, sessionId: channel.sessionId }).then(setPicture).catch((reason: Error) => setError(reason.message)); };
+  useEffect(take, [computer.id, channel.sessionId]);
+  return <div className="session-config linked-preview" role="region" aria-label={`App of channel ${channel.channel} on ${computer.name}`}>
+    {error && <p className="error-message" role="alert">{error}</p>}
+    {!error && !picture && <p className="muted" role="status"><LoaderCircle size={13} className="spin" aria-hidden="true" /> Taking a picture of the app on {computer.name}…</p>}
+    {picture && <><img src={picture.image} alt={`The app of channel ${channel.channel} on ${computer.name}`} />{picture.url && <p className="muted">{picture.url}</p>}</>}
+    <div className="linked-settings-actions"><button className="button secondary small" onClick={take}>Take another</button><button className="button secondary small" onClick={onClose}>Done</button></div>
+  </div>;
+}
 /** One channel on a linked computer: its live terminal at that CLI's size; start, stop, restart and interrupt; and its settings there. */
 export function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: RemoteChannel }) {
   const container = useRef<HTMLDivElement>(null);
-  const [busy, setBusy] = useState<ChannelControl | null>(null); const [error, setError] = useState(''); const [confirmClose, setConfirmClose] = useState(false); const [conversation, setConversation] = useState(false); const [settings, setSettings] = useState(false);
+  const [busy, setBusy] = useState<ChannelControl | null>(null); const [error, setError] = useState(''); const [confirmClose, setConfirmClose] = useState(false); const [conversation, setConversation] = useState(false); const [settings, setSettings] = useState(false); const [preview, setPreview] = useState(false);
   useEffect(() => {
     if (!container.current || channel.chat) return;
     const entry = linkedTerminal(computer.id, channel.sessionId, channel.engine, channel);
@@ -108,7 +127,8 @@ export function LinkedTile({ computer, channel }: { computer: LinkedComputer; ch
           <button className="tr-detail-button stop" disabled={Boolean(busy)} onClick={() => void control('stop')}><Square size={12} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">{busy === 'stop' ? 'Stopping' : 'Stop'}</span></button></>
         : <button className="tr-action start" disabled={Boolean(busy)} onClick={() => void control('start')}><Play size={12} aria-hidden="true" /> {busy === 'start' ? 'Starting' : 'Start'}</button>}
       <button className={`tr-detail-button ${settings ? 'selected' : ''}`} title={`This channel's settings on ${computer.name}`} aria-label={`Settings of channel ${channel.channel} on ${computer.name}`} aria-expanded={settings} disabled={!computer.connected} onClick={() => setSettings(!settings)}><Settings2 size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Settings</span></button>
-      {channel.engine !== 'shell' && channel.engine !== 'gemini' && !channel.chat && <button className={`tr-detail-button ${conversation ? 'selected' : ''}`} title="The whole conversation, including what was said before restarts" aria-pressed={conversation} aria-label={`Conversation of channel ${channel.channel} on ${computer.name}`} onClick={() => setConversation(!conversation)}><MessagesSquare size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Conversation</span></button>}
+      {channel.engine !== 'shell' && channel.engine !== 'gemini' && !(channel.chat && channel.engine === 'custom') && <button className={`tr-detail-button ${conversation ? 'selected' : ''}`} title="The whole conversation, including what was said before restarts" aria-pressed={conversation} aria-label={`Conversation of channel ${channel.channel} on ${computer.name}`} onClick={() => setConversation(!conversation)}><MessagesSquare size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Conversation</span></button>}
+      {channel.running && channel.preview && <button className={`tr-detail-button ${preview ? 'selected' : ''}`} title={`The app this channel serves, as a picture from ${computer.name}`} aria-pressed={preview} aria-label={`App of channel ${channel.channel} on ${computer.name}`} disabled={!computer.connected} onClick={() => setPreview(!preview)}><Eye size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">App</span></button>}
       {confirmClose
         ? <span className="linked-close-confirm" role="group" aria-label={`Close channel ${channel.channel} on ${computer.name}?`}><span className="tr-detail-label">{channel.running ? 'Stop and close?' : 'Close?'}</span>
           <button className="tr-detail-button stop" disabled={Boolean(busy)} onClick={() => { setConfirmClose(false); void control('close'); }}><span className="tr-detail-label">{busy === 'close' ? 'Closing' : 'Close'}</span></button>
@@ -117,11 +137,13 @@ export function LinkedTile({ computer, channel }: { computer: LinkedComputer; ch
       <span className="tr-state-chip ui-badge" role="status"><i className="dot" aria-hidden="true" />{CHANNEL_STATES[state].word}</span>
     </header>
     {settings && computer.connected && <LinkedSettings computer={computer} channel={channel} onDone={() => setSettings(false)} />}
+    {preview && computer.connected && <LinkedPreviewPanel computer={computer} channel={channel} onClose={() => setPreview(false)} />}
     {channel.attention && <div className="session-attention" role="alert"><span aria-hidden="true">◆</span><span>{channel.attention}</span></div>}
     {state === 'failed' && <div className="session-error failure" role="alert"><CircleAlert size={14} aria-hidden="true" /><span>{channel.failed}</span></div>}
     {error && <div className="session-error" role="alert"><span>{error}</span></div>}
     {channel.chat && channel.engine !== 'shell' && channel.engine !== 'custom'
-      ? <LinkedChat computer={computer} channel={channel} engine={channel.engine} />
+      ? <div className="linked-chat-frame"><LinkedChat computer={computer} channel={channel} engine={channel.engine} />
+        {conversation && <div className="transcript-overlay"><TranscriptView agent={ENGINE_NAME[channel.engine]} where={computer.name} load={() => workbench<ChannelTranscript>({ action: 'linked-transcript', id: computer.id, sessionId: channel.sessionId })} /></div>}</div>
       // A custom agent's chat (Hermes Agent's) has no terminal, and this tab does not draw it as a chat yet: where it
       // is, in the place of an empty frame named "Agent terminal".
       : channel.chat && channel.engine === 'custom' ? <div className="chat-view linked-chat"><div className="chat-thread"><div className="chat-empty" role="note"><MessagesSquare aria-hidden="true" /><strong>{channel.agent?.name ?? 'This agent'}’s chat is on {computer.name}</strong><p>This tab does not show a custom agent’s chat yet. Write to it on {computer.name}, or from a phone linked to it.</p></div></div></div>
@@ -140,7 +162,7 @@ export function LinkedBotChatsLine({ name, bots }: { name: string; bots: LinkedB
   const said = (chat: LinkedBots['running'][number]) => chat.waiting ? <> needs you (“{chat.waiting}”)</> : chat.busy ? ' is replying' : ' is ready';
   return <p className="linked-bot-chats" role="status"><Bot size={14} aria-hidden="true" /><span>
     {bots.running.length > 0 && <>{bots.running.length === 1 ? 'A bot’s chat is' : `${bots.running.length} bots’ chats are`} running on {name}: {bots.running.map((chat, index) => <span key={chat.botId}>{index > 0 ? '; ' : ''}<strong>{chat.name}{chat.team ? ` (${chat.team})` : ''}</strong>{said(chat)}</span>)}. </>}
-    Bots’ chats are not channels, so this tab does not show them: read and answer them on {name}’s Bots page, or from a phone paired with {name}.</span></p>;
+    Bots’ chats are not channels, so this tab has no tile for them: open one from Bots.</span></p>;
 }
 /**
  * Reads that computer's bots' chats as the tab opens or connects and every 30 seconds after (they start and stop by
@@ -157,15 +179,21 @@ function LinkedBotChats({ computer }: { computer: LinkedComputer }) {
   useEffect(() => { setBots(null); if (!computer.connected) return; return watchLinkedBots(() => workbench<LinkedBots>({ action: 'linked-bot-chats', id: computer.id }), setBots); }, [computer.id, computer.connected]);
   return <LinkedBotChatsLine name={computer.name} bots={bots} />;
 }
+type Panel = 'screen' | 'history' | 'bots' | 'usage' | 'tasks' | 'memory' | 'settings';
+/** The header's buttons that open one view of that computer: pressed shows the view, pressed again goes back (audit F10; it read "Channels, pressed"). */
+const PANELS: { view: Panel; label: string; icon: typeof Bot; title: (name: string) => string }[] = [
+  { view: 'usage', label: 'Usage', icon: ChartColumn, title: (name) => `${name}'s usage today and its plan limits` }, { view: 'tasks', label: 'Tasks', icon: ClipboardList, title: (name) => `${name}'s tasks board` },
+  { view: 'memory', label: 'Memory', icon: BookOpen, title: (name) => `${name}'s handoff notes, and leave one` }, { view: 'history', label: 'History', icon: History, title: (name) => `${name}'s Claude Code, Codex and Gemini conversations, to resume there` },
+  { view: 'bots', label: 'Bots', icon: Bot, title: (name) => `${name}'s bots and their team rooms` }, { view: 'settings', label: 'Settings', icon: SlidersHorizontal, title: (name) => `${name}'s everyday settings` }];
 /** The channels running on one linked computer, live. */
 export function LinkedComputerView() {
   const computerId = useWorkspaceStore((state) => state.computerId);
   const computer = useLinkedStore((state) => state.computers.find((item) => item.id === computerId));
   const addError = useLinkedStore((state) => state.addError);
-  // The tab shows its channels, its screen, its conversations (History) or its bots and their team rooms, one at a time.
-  const [screenOf, setScreenOf] = useState<string | null>(null); const showScreen = Boolean(computer && screenOf === computer.id);
-  const [historyOf, setHistoryOf] = useState<string | null>(null); const showHistory = Boolean(computer && historyOf === computer.id) && !showScreen;
-  const [botsOf, setBotsOf] = useState<string | null>(null); const showBots = Boolean(computer && botsOf === computer.id) && !showScreen && !showHistory;
+  // The tab shows its channels, or one view of that computer at a time: its screen, its conversations (History), its bots and
+  // their team rooms, its usage, tasks, memory or everyday settings. Each is kept for the computer it was opened on.
+  const [panel, setPanel] = useState<{ id: string; view: Panel } | null>(null); const view = computer && panel?.id === computer.id ? panel.view : null;
+  const toggle = (next: Panel) => setPanel(computer && view !== next ? { id: computer.id, view: next } : null);
   // Every channel's current screen, whenever the tab opens, reconnects, or a channel starts a new run.
   const runs = computer?.channels.map((channel) => `${channel.sessionId}:${channel.runId}`).join() ?? '';
   useEffect(() => { if (computer?.connected) void workbench({ action: 'linked-watch', id: computer.id }).catch(() => {}); }, [computer?.id, computer?.connected, runs]);
@@ -179,15 +207,13 @@ export function LinkedComputerView() {
       <span className={`linked-computer-status ${!computer.connected && computer.error ? 'off' : ''}`}>{computer.connected ? `${computer.channels.length} ${computer.channels.length === 1 ? 'channel' : 'channels'}` : computer.error ?? 'Connecting…'}</span>
       <span className="tr-spacer" />
       {trace.buttons}
-      {/* Toggles keep their names: pressed shows the view, pressed again goes back (audit F10; it read "Channels, pressed"). */}
-      <button className="tr-detail-button" aria-pressed={showHistory} disabled={!computer.connected && !showHistory} title={showHistory ? `Back to ${computer.name}'s channels` : `${computer.name}'s Claude Code, Codex and Gemini conversations, to resume there`} onClick={() => { setScreenOf(null); setBotsOf(null); setHistoryOf(showHistory ? null : computer.id); }}><History size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">History</span></button>
-      {/* Its bots by team, and each team's room (docs/bots.md, sections 23.9 and 24.5). */}
-      <button className="tr-detail-button" aria-pressed={showBots} disabled={!computer.connected && !showBots} title={showBots ? `Back to ${computer.name}'s channels` : `${computer.name}'s bots and their team rooms`} onClick={() => { setScreenOf(null); setHistoryOf(null); setBotsOf(showBots ? null : computer.id); }}><Bot size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Bots</span></button>
+      {PANELS.map(({ view: id, label, icon: Icon, title }) => <button key={id} className="tr-detail-button" aria-pressed={view === id} disabled={!computer.connected && view !== id} title={view === id ? `Back to ${computer.name}'s channels` : title(computer.name)} onClick={() => toggle(id)}><Icon size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">{label}</span></button>)}
       {/* Its own screen-sharing server answers even while Trace there is closed. */}
-      <button className="tr-detail-button" aria-pressed={showScreen} title={showScreen ? `Back to ${computer.name}'s channels` : `Show and control ${computer.name}'s screen (macOS Screen Sharing)`} onClick={() => { setHistoryOf(null); setBotsOf(null); setScreenOf(showScreen ? null : computer.id); }}><MonitorPlay size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Screen</span></button></header>
+      <button className="tr-detail-button" aria-pressed={view === 'screen'} title={view === 'screen' ? `Back to ${computer.name}'s channels` : `Show and control ${computer.name}'s screen (macOS Screen Sharing)`} onClick={() => toggle('screen')}><MonitorPlay size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Screen</span></button></header>
     {trace.line}
     {addError && <div className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{addError}</span><button className="icon-button small" aria-label="Dismiss this notice" onClick={() => useLinkedStore.setState({ addError: '' })}><X  aria-hidden="true" /></button></div>}
-    {showScreen ? <LinkedScreen key={computer.id} computer={computer} onClose={() => setScreenOf(null)} /> : showHistory ? <LinkedHistory key={computer.id} computer={computer} onChannels={() => setHistoryOf(null)} /> : showBots ? <LinkedBotTeamsView key={computer.id} computer={computer} onChannels={() => setBotsOf(null)} /> : <>
+    {view === 'screen' ? <LinkedScreen key={computer.id} computer={computer} onClose={() => setPanel(null)} /> : view === 'history' ? <LinkedHistory key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'bots' ? <LinkedBotTeamsView key={computer.id} computer={computer} onChannels={() => setPanel(null)} />
+      : view === 'usage' ? <LinkedUsage key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'tasks' ? <LinkedTasks key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'memory' ? <LinkedMemory key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'settings' ? <LinkedComputerSettings key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : <>
       <LinkedBotChats key={computer.id} computer={computer} />
       {computer.connected && !computer.channels.length && <div className="ui-empty linked-empty"><Monitor aria-hidden="true" /><h2>No channels on {computer.name}</h2><p>Add one with + Channel.</p></div>}
       {/* Not connected and no reason yet: still connecting, which is not a failure. */}
@@ -195,7 +221,7 @@ export function LinkedComputerView() {
       {/* Its screen-sharing server answers even while Trace there is closed, so the screen is the one action offered. */}
       {!computer.connected && (computer.error || !computer.linked) && <div className="ui-empty linked-empty danger"><MonitorOff aria-hidden="true" />{/* h2: the page's heading is the h1 above (audit F15). An old Trace there answered, so it is not "not reachable" (audit F11). */}{computer.old ? <><h2>{computer.name} needs a newer Trace</h2><p>Trace there answered but is too old to show its channels here. Install the latest Trace on {computer.name}; its screen still answers, so Screen below can do it from here.</p></> : <><h2>{computer.name} is not reachable; Trace keeps trying</h2><p>Check that it is on, with Trace open and Tailscale connected.</p></>}
         {computer.linked && <OpenTraceThere computer={computer} />}
-        {/* The header's Screen does the same; this one is named apart so each name stays unique. */}<button className="button secondary" aria-label={`Screen of ${computer.name}`} title={`If Trace has closed on ${computer.name}, its screen still answers`} onClick={() => setScreenOf(computer.id)}><MonitorPlay aria-hidden="true" />Screen</button></div>}
+        {/* The header's Screen does the same; this one is named apart so each name stays unique. */}<button className="button secondary" aria-label={`Screen of ${computer.name}`} title={`If Trace has closed on ${computer.name}, its screen still answers`} onClick={() => setPanel({ id: computer.id, view: 'screen' })}><MonitorPlay aria-hidden="true" />Screen</button></div>}
       {computer.channels.length > 0 && <LinkedGrid computer={computer} />}</>}
   </section>;
 }
