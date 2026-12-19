@@ -2749,6 +2749,21 @@ room turn is now read by `parseLeadHandoffs` (`shared/bot-handoff.ts`):
 `leadHandoffInstruction` says so: everything from the `Handoff:` line to the end of the reply is the job, and one block
 for each bot when several get work.
 
+#### A lead's routine is asked of its team (from 1.85.0)
+
+A routine run in a bot's own chat can hand on one job, to a bot that takes its jobs (section 16), and never sees the
+answer. So a team that should start by itself could not: only the person's own message opened a Team room request. Now a
+routine **on a schedule** (and its Run now) of **the bot that leads a team** is put in that team's room as a request
+(`BotService.leadRoutine`, as its run begins): a note ("Scout’s routine “Morning” asks the team (schedule 08:00):") and
+the routine's instruction as the request, which the person wrote; the lead's routing turn follows, and from there it is
+any request (its jobs, its checks, its limits). The routine's own run ends at once, `done`, "Asked of the team in its
+Team room, where the work and its result are.", counted in the lead's runs a day; it sends no alert of its own.
+
+Not an event's routine (GitHub, a webhook: outside text, never given as the person's words), not a job from another
+bot, not a task routine. When the bot leads no team, its team is paused or has nobody who can take work, its chat is at
+a Round Table, or the room cannot be written, the routine runs in the bot's own chat as before. It needs Trace running:
+the background runner does not run a chat routine.
+
 #### A request's own limits (from 1.84.1)
 
 A lead's room hand-offs are guarded by `HandoffLog.guardRoom`, not `guard`: a Team room request may go **8 rounds**

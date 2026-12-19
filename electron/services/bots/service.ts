@@ -1331,13 +1331,37 @@ export class BotService {
     return this.roomView(this.teamAt(team.directory));
   }
   /** One bot's part of a request: queued as its room run (its work message comes with its record), or a note why it is not. */
-  private roomAsk(teamId: string, bot: Bot, request: string, ask: string, extra: Pick<RoomContext, 'dailyId' | 'evidence' | 'panel' | 'routing' | 'from' | 'chain' | 'review'>): Queued | undefined {
+  private roomAsk(teamId: string, bot: Bot, request: string, ask: string, extra: Pick<RoomContext, 'dailyId' | 'evidence' | 'panel' | 'routing' | 'from' | 'chain' | 'review'>, quiet = false): Queued | undefined {
     if (this.pausedBot(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: `${bot.name} is paused and did not see this.` }); return undefined; }
     if (!this.roomTakes(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: `${bot.name} is a Gemini CLI bot, which has no chat in Trace, so it cannot take requests here.` }); return undefined; }
     if (this.atTable(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: tableNote(bot.name) }); return undefined; }
-    const busy = this.busyWith(bot); if (busy !== undefined) this.roomPost(teamId, { kind: 'note', botId: bot.id, text: busyNote(bot.name, busy) });
+    const busy = quiet ? undefined : this.busyWith(bot); if (busy !== undefined) this.roomPost(teamId, { kind: 'note', botId: bot.id, text: busyNote(bot.name, busy) });
     const fired = extra.panel ? PANEL_TRIGGER : extra.review ? `team room, to check ${extra.review.name}’s work`.slice(0, 500) : extra.routing ? 'team room, to decide who does it' : extra.from ? `team room, handed on by ${extra.from.name}` : 'team room';
     return this.enqueue(bot, this.routineOf(bot, roomRoutineId(bot.id))!, this.now(), fired, ask, false, undefined, undefined, { teamId, work: randomUUID(), request, ask, ...extra });
+  }
+  /**
+   * A team lead's routine, run as a request to its team (docs/bots.md, section 23.4; from 1.85.0). A routine run in the
+   * lead's own chat can hand on one job, to a bot that takes its jobs, and never sees the answer; asked in the Team room,
+   * the lead hands its parts out together and checks each (roomHandOff, roomReview). So a routine on a schedule (or its
+   * Run now) of the bot that leads a team with someone to hand to is put in that room as a request, in the routine's own
+   * words, which the person wrote. Never an event's routine (GitHub, a webhook: outside text), a job from another bot,
+   * or a task. The routine's run ends here, counted in the lead's runs a day; the work is the room's. True when it was
+   * asked there; false (the routine then runs in the lead's chat, as before) when there is no team to ask or the room
+   * could not be written.
+   */
+  private leadRoutine(bot: Bot, routine: Routine, item: Queued): boolean {
+    try {
+      if (item.room || item.handoff || item.details || routine.trigger.kind !== 'schedule' || this.teams.unreadable()) return false;
+      const record = this.teams.recordOf(bot); if (!record || record.lead !== bot.id || record.paused) return false;
+      if (!this.roomTakes(bot) || this.atTable(bot) || !this.roomMates(bot, record.id).length) return false;
+      const ask = clip(asked(routine, item.extra).instruction.trim());
+      // Both lines in one write: the room never has the note without the request.
+      const [, request] = this.rooms.post(record.id, { kind: 'note', botId: bot.id, text: clip(`${bot.name}’s routine “${routine.name}” asks the team (${item.fired}):`, 2000) }, { kind: 'person', text: ask, ask, to: [] });
+      const at = this.queue.indexOf(item); if (at >= 0) this.queue.splice(at, 1);
+      this.finish(item, { result: 'done', startedAt: this.now().toISOString(), where: 'chat', note: 'Asked of the team in its Team room, where the work and its result are.' }, false);
+      this.roomAsk(record.id, bot, request, ask, { routing: true }, true);
+      return true;
+    } catch { return false; }
   }
   /** What a bot is busy with, quoted (its run's routine, or a room request's first words); null: other work waits first; undefined: it is free. */
   private busyWith(bot: Bot): string | null | undefined {
@@ -1721,6 +1745,8 @@ export class BotService {
     // A job from another bot never becomes a task (its details hold neither the job nor its fence): a bot switched to Gemini CLI since it was queued refuses it, saying so.
     if (where === 'task' && item.handoff) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} is a Gemini CLI bot now, which runs only tasks, so it takes no jobs from other bots. The job from ${item.handoff.fromName} was not run.` }); return; }
     if (where === 'task') { this.queue.splice(this.queue.indexOf(item), 1); await this.taskRun(bot, routine, item); return; }
+    // A team lead's own scheduled routine is asked of its team, in the Team room (section 23.4; leadRoutine).
+    if (where === 'chat' && this.leadRoutine(bot, routine, item)) return;
     // A room request is not sent to a chat that leads or sits at a Round Table (it would go on to every seat): it ends here, and the room says why.
     if (item.room && this.atTable(bot)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'failed', note: `Not sent: ${tableNote(bot.name)}` }); return; }
     const preamble = bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined; const chain = chainOfItem(item);
