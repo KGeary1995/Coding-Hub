@@ -92,12 +92,12 @@ import { Plugins, type PluginContext } from './services/plugins/plugins';
 import { PluginApi } from './services/plugins/plugin-api';
 import type { PluginEventName } from '../shared/plugins';
 import { gpuCrashWindows, HostHealth, mainStalls, pruneCrashDumps, timed } from './services/storage/host-health';
-import { chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, submitSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
+import { chatImage, chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, submitSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
 import { DOWNLOADS_URL } from '../shared/updates';
 import { RepositoryFiles } from './services/repository/filesystem';
 import { RepositoryGit } from './services/repository/git';
 import { HubService } from './services/hub/service';
-import { channelChangeSchema, RemoteServer } from './services/remote/remote-server';
+import { botActionSchema, channelChangeSchema, phoneSettingsSchema, RemoteServer } from './services/remote/remote-server';
 import { folderKey, MAX_REMOTE_PROJECTS } from './services/remote/project-folders';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
@@ -869,7 +869,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-unlink'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-input'), id: z.uuid(), sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), data: z.string().min(1).max(4096) }).strict(),
   z.object({ action: z.literal('linked-control'), id: z.uuid(), sessionId: z.string().min(1).max(100), control: z.enum(['start', 'stop', 'restart', 'close']) }).strict(),
-  z.object({ action: z.literal('linked-add'), id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => !(value.chat && (value.engine === 'shell' || value.engine === 'gemini' || value.engine === 'custom')), 'Only Claude Code and Codex channels can be chats.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.'),
+  z.object({ action: z.literal('linked-add'), id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => !(value.chat && (value.engine === 'shell' || value.engine === 'custom')), 'Only Claude Code, Codex and Gemini channels can be chats.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.'),
   z.object({ action: z.literal('linked-agents'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-projects'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-chat'), id: z.uuid(), request: chatRequestSchema }).strict(),
@@ -878,6 +878,17 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-history-resume'), id: z.uuid(), key: z.string().min(1).max(200) }).strict(),
   z.object({ action: z.literal('linked-bot-chats'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-bot-teams'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-usage'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-tasks'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-task-move'), id: z.uuid(), taskId: z.uuid(), status: z.enum(['todo', 'working', 'review', 'done']) }).strict(),
+  z.object({ action: z.literal('linked-memory'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-handoff'), id: z.uuid(), project: z.string().min(1).max(80), title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000) }).strict(),
+  z.object({ action: z.literal('linked-bot-action'), id: z.uuid(), request: botActionSchema }).strict(),
+  z.object({ action: z.literal('linked-bot-chat-open'), id: z.uuid(), botId: z.uuid(), saved: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal('linked-bot-chat-say'), id: z.uuid(), botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).optional() }).strict(),
+  z.object({ action: z.literal('linked-preview'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
+  z.object({ action: z.literal('linked-prefs'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-prefs-change'), id: z.uuid(), change: phoneSettingsSchema }).strict(),
   z.object({ action: z.literal('linked-bot-room'), id: z.uuid(), request: z.discriminatedUnion('action', [z.object({ action: z.literal('read'), team: roomTeamKey }).strict(), z.object({ action: z.literal('send'), team: roomTeamKey, text: z.string().max(MAX_ROOM_TEXT * 2) }).strict(), z.object({ action: z.literal('stop'), team: roomTeamKey, botId: z.uuid(), work: z.uuid().optional() }).strict()]) }).strict(),
   z.object({ action: z.literal('linked-open-trace'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-trace-status'), id: z.uuid() }).strict(),
@@ -1075,7 +1086,7 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-unlink') return linked.unlink(request.id);
   if (request.action === 'linked-input') { await linked.input(request.id, request.sessionId, request.runId, request.data, AbortSignal.timeout(INPUT_TIMEOUT)); return null; }
   if (request.action === 'linked-control') { await linked.control(request.id, request.sessionId, request.control); return null; }
-  if (request.action === 'linked-add') { await linked.add(request.id, request.engine, request.chat === true && (request.engine === 'claude' || request.engine === 'codex'), request.agent, request.directory); return null; }
+  if (request.action === 'linked-add') { await linked.add(request.id, request.engine, request.chat === true && (request.engine === 'claude' || request.engine === 'codex' || request.engine === 'gemini'), request.agent, request.directory); return null; }
   if (request.action === 'linked-agents') return linked.agents(request.id);
   if (request.action === 'linked-projects') return linked.projects(request.id);
   if (request.action === 'linked-chat') { await linked.chat(request.id, request.request); return null; }
@@ -1084,6 +1095,17 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-bot-chats') return linked.botChats(request.id);
   if (request.action === 'linked-bot-teams') return linked.botTeams(request.id);
   if (request.action === 'linked-bot-room') return linked.botRoom(request.id, request.request);
+  if (request.action === 'linked-usage') return linked.usage(request.id);
+  if (request.action === 'linked-tasks') return linked.tasks(request.id);
+  if (request.action === 'linked-task-move') { await linked.moveTask(request.id, request.taskId, request.status); return null; }
+  if (request.action === 'linked-memory') return linked.memory(request.id);
+  if (request.action === 'linked-handoff') { await linked.handoff(request.id, request.project, request.title, request.content); return null; }
+  if (request.action === 'linked-bot-action') return linked.botAction(request.id, request.request);
+  if (request.action === 'linked-bot-chat-open') return linked.botChatOpen(request.id, request.botId, request.saved !== false);
+  if (request.action === 'linked-bot-chat-say') return linked.botChatSay(request.id, request.botId, request.text, request.images);
+  if (request.action === 'linked-preview') return linked.preview(request.id, request.sessionId);
+  if (request.action === 'linked-prefs') return linked.prefs(request.id);
+  if (request.action === 'linked-prefs-change') return linked.changePrefs(request.id, request.change);
   if (request.action === 'linked-history-resume') { await linked.resumeHistory(request.id, request.key); return null; }
   if (request.action === 'linked-open-trace') { await linked.openTrace(request.id); return null; }
   if (request.action === 'linked-trace-status') return linked.traceStatus(request.id);

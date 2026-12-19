@@ -3337,26 +3337,40 @@ paused and resumed in Trace or from a phone, not from Discord.
 ### 24.5 Linked computers
 
 Stage 3 left a gap (section 22.8): a bot's chat that the host runs is no channel, so a linked computer's tab has no
-tile for it. **The smallest honest thing was done: the tab says so, and says which run.** Above that computer's tiles,
-one line (`LinkedBotChatsLine`, `LinkedComputerView.tsx`): "2 bots' chats are running on MacBook: **Vera
-(Coding-Hub)** needs you ("Approve Write: notes.txt"); **Scout** is replying. Bots' chats are not channels, so this
-tab does not show them: read and answer them on MacBook's Bots page, or from a phone paired with MacBook." With bots but
-none running, only the last sentence; with no bots, or a Trace there that cannot say, nothing.
+tile for it. Stage 5 said so and said which run; **since the owner's decision of 2026-12-19 (using Trace from another
+computer offers what its own window does), the tab does what the phone's Bots screen does**, from the routes that
+computer already answers a linked computer's key (it may always start agents).
 
-It is read with one small route that computer already answers a linked computer, `/api/bot-chats` (which names each
-chat's bot and team; never `/api/bots`, which carries every bot's picture and reads each one's lessons), through one
-new request, `linked-bot-chats` (`LinkedComputers.botChats`), which checks the answer and keeps only names, a team's
-name, and whether each replies or waits. It is read as the tab opens or connects and every 30 seconds while the tab is
-shown, **never while Trace's window is hidden** (once as it is shown again), and a read that fails keeps what was last
-said (`watchLinkedBots`). A chat that is still a channel there is left out: it is among its channels. A Trace there
-that names no chat's bot (before this stage) is said nothing of.
+**The line.** Above that computer's tiles, one line (`LinkedBotChatsLine`, `LinkedComputerView.tsx`): "2 bots' chats are
+running on MacBook: **Vera (Coding-Hub)** needs you ("Approve Write: notes.txt"); **Scout** is replying. Bots' chats are
+not channels, so this tab has no tile for them: open one from Bots." It is read with one small route,
+`/api/bot-chats` (`linked-bot-chats`, `LinkedComputers.botChats`), as the tab opens or connects and every 30 seconds
+while the tab is shown, never while Trace's window is hidden (`watchLinkedBots`). A chat that is still a channel there is
+left out: it is among its channels.
 
-**Why not tiles:** putting bots' chats among that computer's channels would also put them in what this computer
-passes on to its own phones, in Needs you and the channel counts here, and under every channel control (Start, Restart,
-Close, Settings, + Channel "like this one"), each of which would have to refuse a session that is no channel; and an
-earlier Trace on the other side would draw one as an ordinary chat tile with all of those. That is more than this stage
-can do safely. So a linked computer still **cannot read or write** a bot's chat that the host runs; it now says where
-that is done.
+**The Bots view** (`LinkedBots.tsx`, the tab's **Bots** button; `linked-bot-teams` reads `/api/bots`, only when it
+opens, since that route carries every bot's picture, which the tab drops). For each team: its bots, each with what it is
+doing, its agent, last run and next run, its routines with **Run now**, what it learned (newest 20), what waits for the
+person (a lesson whole, **Approve** or **Dismiss** with **Undo**; an offered skill only **Dismiss**, its text is
+instructions and is read and saved on that computer, section 24.2), **Pause**/**Resume**, and **Chat**. A team has **Pause the
+team**/**Resume the team** and **Open team room** (24.8); **Pause all**/**Resume all** is on the list. Each is
+`POST /api/bot-action` through `linked-bot-action` (`LinkedComputers.botAction`), and the computer's own words come
+back when it refuses (a lesson no longer waiting, a team that is gone) or words a pause; the list is read again after each.
+
+**A bot's chat there** (`LinkedBotChat`): `linked-bot-chat-open` reads `/api/bot-chats` for that bot's session, remembers
+that session on the link so its events are not forgotten when the channel list changes (a bot's chat is no channel, so
+the `channels` event does not list it), and reads its saved conversation (`/api/transcript`) while it is stopped, or when
+a running one has no recent events kept here. The conversation is drawn by `RemoteChat` in the window's chat store under
+the computer's key, fed by the `chat` events of the `?all=1` stream and written to through `/api/chat`. A message to a
+stopped one goes through `/api/bot-chat` (`linked-bot-chat-say`): the computer starts it and says when it holds it for a
+free chat. It starts and stops by itself there, so the tab asks again every 15 seconds while the window is shown (`linked-bot-chat-open` without the
+conversation), and draws it for its new run. A chat that is still a channel there is said so, and opened from Channels.
+
+**Why not tiles** (unchanged): putting bots' chats among that computer's channels would also put them in what this
+computer passes on to its own phones, in Needs you and the channel counts here, and under every channel control
+(Start, Restart, Close, Settings, + Channel "like this one"). So the chat opens from Bots, in its own view.
+
+**Not done from a linked computer:** making a bot, changing its settings and saving a skill (24.2).
 
 ### 24.6 Where this departs from the brief, and why
 
@@ -3368,7 +3382,7 @@ that is done.
 - **Unread replies are counted on the phone**, since Trace started on the computer (24.3): the computer's own count is
   its window's, kept in memory there.
 - **The folder test's assertion changed** (24.1), and so did stage 1's test that the phone's list carries no `doing`: it now carries what the bot is doing as words, never the routine's id.
-- **A linked computer gets a line, not the chats** (24.5), and, after 1.85.0, its bots by team and each team's room (24.8).
+- **A linked computer got a line, not the chats** (24.5), then its bots by team and each team's room (24.8), and from 2026-12-19 the bots' cards, actions and chats (24.5).
 - **Discord's `status` names the team for every bot in a project**, not only where two teams post.
 
 ### 24.7 Tests, and not tried

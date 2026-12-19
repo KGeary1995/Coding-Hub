@@ -145,7 +145,7 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   const narrowTab = PRIMARY_VIEWS.find((item) => item.narrow && item.view === activeView);
   const settingsActive = isSettingsView(activeView);
   // Each channel is its own CLI process; past four, say so where the next one is added.
-  // On a linked computer's tab, + Channel adds the channel on that computer (chat channels are answered only there).
+  // On a linked computer's tab, + Channel adds the channel on that computer, a chat too (Claude Code, Codex and Gemini).
   // The order is the person's: Terminal, Claude Code, Codex, Gemini, the agents they added, then Round Table (on the phone
   // too). Since 1.43.0 each agent is one row with CLI and Chat, and Round Table one row with Discussion and Hierarchy.
   const other = activeView === 'computer' ? linkedComputers.find((item) => item.id === computerId) : undefined;
@@ -163,8 +163,11 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   useEffect(() => { void workbench<PluginData>({ action: 'plugin-list' }).then((data) => setTiles(data.plugins.filter((plugin) => plugin.enabled && !plugin.problem).flatMap((plugin) => plugin.tiles.map((tile) => ({ plugin: plugin.id, tile: tile.id, title: tile.title, name: plugin.name }))))).catch(() => setTiles([])); }, [activeView]);
   const addPluginTile = useWorkspaceStore((state) => state.addPluginTile);
   const channelMenu: MenuItem[] = other
-    ? [...(['shell', 'claude', 'codex', 'gemini'] as const).map((engine) => channelItem(engine, () => void addLinkedChannel(other.id, engine))),
-      // Another computer's chats are added there only, so an agent that is a chat only is not offered here.
+    ? [channelItem('shell', () => void addLinkedChannel(other.id, 'shell')),
+      // Each agent as a terminal or a chat there, as on this computer; its chat is drawn on this tab.
+      ...(['claude', 'codex', 'gemini'] as const).map((engine) => channelRow(channelItem(engine, () => void addLinkedChannel(other.id, engine)),
+        agentChoices(CHANNEL_KINDS[engine].label, CHANNEL_KINDS[`${engine}Chat`].label, () => void addLinkedChannel(other.id, engine), () => void addLinkedChannel(other.id, engine, undefined, true)), AGENT_DETAIL[engine])),
+      // This tab does not draw a custom agent's chat yet, so an agent that is a chat only is not offered here.
       ...otherAgents.filter((agent) => !agent.chatOnly).map((agent): MenuItem => ({ label: agent.name, icon: <span className="ui-avatar small custom" style={{ '--tone': agent.color } as CSSProperties} aria-hidden="true">{agent.initials}</span>, onSelect: () => void addLinkedChannel(other.id, 'custom', agent.id) }))]
     : [...waitingItems(channelsOf(sessions)), { ...channelItem('shell', () => addSession('shell')), detail: 'Your own shell, no agent' },
       // Each agent in its terminal (CLI) or as a chat (1.39.0): the same CLI, its conversation in Trace's own view.
