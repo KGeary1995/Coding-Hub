@@ -594,6 +594,24 @@ describe('linked computers', () => {
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ projects: [{ directory: 5 }] }), { status: 200 });
     expect(await mac.projects(PC)).toEqual([]);
   });
+  it('passes a repository, checks or backups request to the other computer as it is, and says to update a Trace that has none of the routes', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host; const seen: unknown[] = [];
+    host.work = async (family, who, body) => { seen.push({ family, who: who.canRun, body }); if ((body as { action: string }).action === 'refused') throw new HubError('FOLDER_REFUSED', 'That folder is not one of this computer’s projects.'); return { token: 'a'.repeat(64), title: 'Review Git delivery', detail: 'Push main', confirm: 'Push', expiresAt: '2026-12-19T10:00:00.000Z' }; };
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    const ask = { action: 'ship-ask', directory: '/p', step: 'push', remote: 'origin' };
+    expect(await mac.work(PC, 'repository', ask)).toMatchObject({ title: 'Review Git delivery', confirm: 'Push' });
+    await mac.work(PC, 'checks', { action: 'list' }); await mac.work(PC, 'backups', { action: 'list' });
+    // A linked computer's key may start agents there, so it is let through; the computer there still checks the folder and the request.
+    expect(seen).toEqual([{ family: 'repository', who: true, body: ask }, { family: 'checks', who: true, body: { action: 'list' } }, { family: 'backups', who: true, body: { action: 'list' } }]);
+    await expect(mac.work(PC, 'repository', { action: 'refused' })).rejects.toMatchObject({ code: 'LINK_FAILED', message: 'That folder is not one of this computer’s projects.' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
+    await expect(mac.work(PC, 'repository', ask)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to use its repository from here.' });
+    await expect(mac.work(PC, 'checks', { action: 'list' })).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to use its project checks from here.' });
+    await expect(mac.work(PC, 'backups', { action: 'list' })).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to use its backups from here.' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response('"text"', { status: 200 });
+    await expect(mac.work(PC, 'repository', ask)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+  });
   it('shows a channel’s folder there and changes it through its settings', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host; const folder = path.resolve(os.tmpdir(), 'trace-app'); const changes: unknown[] = [];
     host.projects = () => [{ directory: folder, name: 'trace-app', open: true }]; host.channelSettings = async (sessionId) => ({ sessionId, title: 'Claude Code', engine: 'claude', chat: false, running: false, directory: folder, models: [] }); host.changeChannel = async (change) => { changes.push(change); };
