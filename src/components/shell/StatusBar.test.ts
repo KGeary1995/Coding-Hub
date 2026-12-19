@@ -104,6 +104,13 @@ describe('which engines have a plan cell', () => {
 
 describe('Claude’s plan cell with several accounts (the owner’s request of 2026-12-13)', () => {
   const claude = (account: string, week: number, extra: Partial<PlanLimits> = {}) => reading({ account, windows: [window('Week', week)], ...extra });
+  it('labels available profiles when the default login has no reading', () => {
+    const work = claude('Work', 22); const personal = claude('Personal', 32);
+    const missing = reading({ error: 'Signed out' });
+    expect(rotatingReadings([missing, work, personal], new Set(['Work']))).toEqual([work]);
+    expect(rotatingReadings([missing, work, personal], new Set())).toEqual([work, personal]);
+    expect(rotatingReadings([missing, claude('Other', 40, { engine: 'codex' })], new Set())).toEqual([]);
+  });
   it('turns through the accounts that apply: the default login and each profile a channel runs on', () => {
     const all = [claude('Default', 23), claude('Personal', 10), claude('Work', 40)];
     expect(rotatingReadings(all, new Set(['Work'])).map((item) => item.account)).toEqual(['Default', 'Work']);

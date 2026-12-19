@@ -112,10 +112,12 @@ export function accountWarnings(all: PlanLimits[], inUse: ReadonlySet<string>, s
 export const ROTATE_MS = 6000;
 /**
  * The Claude accounts the plan cell shows in turn: each with limits that the default login is, or that a channel runs on
- * (a bot's chat is a channel), the default login first. Empty when fewer than two: the cell then shows one as it always did.
+ * (a bot's chat is a channel), the default login first. Keep a lone named account labelled when Default is unavailable.
  */
 export function rotatingReadings(all: PlanLimits[], inUse: ReadonlySet<string>): PlanLimits[] {
-  const applies = applyingReadings(all.filter((item) => item.engine === 'claude'), inUse);
+  const available = all.filter((item) => item.engine === 'claude' && item.windows.length);
+  const applies = applyingReadings(available, inUse);
+  if (!available.some((item) => item.account === 'Default')) return applies.length ? applies : distinctAccounts(available);
   return applies.length > 1 ? [...applies].sort((a, b) => Number(b.account === 'Default') - Number(a.account === 'Default')) : [];
 }
 /** An account as the cell names it: a profile's own name, or for the CLI's own login the profile it is signed in as, else "Default" (an email is too long for the bar). */
@@ -209,7 +211,7 @@ export function PlanCell({ engine, all, stale, inUse }: { engine: PlanLimits['en
   const warnings = current ? accountWarnings(all, inUse, current) : accountWarnings(all, inUse);
   const EngineIcon = ENGINE_ICONS[engine === 'hermes' ? 'custom' : engine];
   // When each reading was taken, and first of all that the last check failed: the numbers then are that old.
-  const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (turning.length ? `The bar shows each Claude account in use in turn${reduced ? ' (press it for the next)' : ''}, and keeps one near a limit in view.\n\n` : all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · ${item.kept ? 'as of' : 'checked'} ${readingTime(item.checkedAt)}\n${item.kept ? `  The last reading, shown until a check reads it again: ${item.kept}\n` : ''}${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}${item.credit ? `\n  ${item.credit} credit left` : ''}${item.note ? `\n  ${item.note}` : ''}`).join('\n\n');
+  const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (turning.length && !all.some((item) => item.account === 'Default' && item.windows.length) ? 'Default login limits unavailable. Showing named Claude accounts with readings, prioritizing accounts in use.\n\n' : turning.length ? `The bar shows each Claude account in use in turn${reduced ? ' (press it for the next)' : ''}, and keeps one near a limit in view.\n\n` : all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · ${item.kept ? 'as of' : 'checked'} ${readingTime(item.checkedAt)}\n${item.kept ? `  The last reading, shown until a check reads it again: ${item.kept}\n` : ''}${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}${item.credit ? `\n  ${item.credit} credit left` : ''}${item.note ? `\n  ${item.note}` : ''}`).join('\n\n');
   // Turning, the cell has one name that lists every account and does not change, so a screen reader is not told each turn.
   const press = () => { if (turning.length > 1 && reduced && !pinned) setStep((at) => at + 1); else useWorkspaceStore.getState().setView('usage'); };
   return <button ref={setCell} className={`tr-sb-cell tr-sb-plan ${stale || older ? 'stale' : ''}`} data-held={held || undefined} title={title} onClick={press}>
