@@ -5,9 +5,10 @@ import { CLOCK_TIME } from './bot-notify';
 /**
  * The everyday settings a paired phone may read and change (GET and POST /api/settings): which engines are used, what
  * agents may do and remember, and the alerts, quiet hours and budgets. Each is a switch, a number or a clock time, and
- * harmless in the hands of whoever holds a lost phone: none takes a path, a program or a secret, none reaches another
- * device, and those about agents change no more than a phone that may start and stop agents already can through a
- * channel's own settings. Everything else in Settings is changed on the computer: backups, sync and the Drive folder,
+ * none takes a path, a program or a secret, or reaches another device. They are not harmless: a phone with Can start and stop
+ * agents, or a linked computer, can turn on safe commands, channel tools, automatic memory and auto-apply rules, which change
+ * what agents may do and remember. That is why changing any of them takes that switch (a watch-only phone only reads them), and
+ * why a lost phone's switch is turned off on the computer. Everything else in Settings is changed on the computer: backups, sync and the Drive folder,
  * phone access and pairing, other computers, event hooks, updates of Trace itself, screen sharing, Discord, accounts, prices.
  * `quietHours` is kept with the bots, not in the preferences: its zone is the one already saved, or this computer's.
  */
