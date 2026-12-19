@@ -430,11 +430,15 @@ describe('phone remote', () => {
       // In range and of its kind, as the computer's own Settings keeps them; and never nothing at all.
       { dailyTokens: 0 }, { dailyTokens: 1.5 }, { dailyCost: 0 }, { dailyCost: -1 }, { limitWarning: 49 }, { limitWarning: 100 }, { alerts: 'yes' }, { safeActions: 1 }, { watchPullRequests: 'no' }, { autoCleanup: 0 }, { worktreeSetup: false }, {}, [], 'alerts', null]) expect((await change(bad)).status, JSON.stringify(bad)).toBe(400);
     expect(JSON.stringify(saved)).toBe(before); expect(changes).toHaveLength(count);
-    // A linked computer has its own Settings: it neither reads nor changes this computer's through the phone's route.
+    // A linked computer reads and changes the same ten (owner's decision, 2026-12-19), and nothing else: the computer-only fields stay refused for it too.
     const laptop = await computer(server); const linked = { Authorization: `Bearer ${laptop}`, 'Content-Type': 'application/json' };
-    expect((await fetch(base(server) + '/api/settings', { headers: linked })).status).toBe(403); expect((await change({ alerts: true }, linked)).status).toBe(403); expect(JSON.stringify(saved)).toBe(before);
+    expect(await (await fetch(base(server) + '/api/settings', { headers: linked })).json()).toMatchObject({ alerts: false, dailyCost: 12.5 });
+    expect((await change({ alerts: true }, linked)).status).toBe(200); expect(saved.alerts).toBe(true); expect((await fetch(base(server) + '/api/settings')).status).toBe(401);
+    const keep = JSON.stringify(saved); const kept = changes.length;
+    for (const bad of [{ driveDirectory: 'C:\\Elsewhere' }, { alerts: true, syncDevices: false }, { hooks: [{ program: 'C:\\x.exe' }] }, { canRun: true }, {}]) expect((await change(bad, linked)).status, JSON.stringify(bad)).toBe(400);
+    expect(JSON.stringify(saved)).toBe(keep); expect(changes).toHaveLength(kept);
     // A phone removed on the computer is refused.
-    server.revoke(server.status().devices.find((device) => device.kind === 'phone')!.id); expect((await change({ alerts: true })).status).toBe(401); expect(JSON.stringify(saved)).toBe(before);
+    server.revoke(server.status().devices.find((device) => device.kind === 'phone')!.id); expect((await change({ alerts: true })).status).toBe(401); expect(JSON.stringify(saved)).toBe(keep);
     // A host without the hooks (an older wiring) answers that it cannot, and does not fail.
     delete host.settings; const again = await paired(server); expect((await fetch(base(server) + '/api/settings', { headers: { Authorization: `Bearer ${again}` } })).status).toBe(409);
   });
