@@ -37,6 +37,15 @@ export const botTone = (color: string) => `bot-tone-${Math.max(0, BOT_COLORS.ind
 export type BotEngine = { engine: 'claude' | 'codex' | 'gemini'; model: string } | { engine: 'custom'; agent: string; model: string };
 export type BotFolder = { kind: 'project'; directory: string } | { kind: 'own' };
 export interface BotSkill { name: string; description: string; instructions: string }
+/** What a skill may hold: the Bots page's, a phone's and a linked computer's saves all keep to these (store.ts and schemas.ts `botSkillSchema` take them from here). */
+export const MAX_BOT_SKILLS = 20; export const SKILL_NAME_MAX = 80; export const SKILL_USE_MAX = 500; export const SKILL_TEXT_MAX = 20_000;
+/** What is wrong with a skill before it is sent, or null: the computer checks every one of these again. `others`: the names of the bot's other skills. */
+export function skillProblem(skill: BotSkill, others: string[]): string | null {
+  if (!skill.name.trim()) return 'Give the skill a name.'; if (!skill.instructions.trim()) return 'Write the skill’s steps and rules.';
+  if (skill.name.trim().length > SKILL_NAME_MAX) return `A skill’s name is at most ${SKILL_NAME_MAX} characters.`; if (skill.description.length > SKILL_USE_MAX) return `When to use it is at most ${SKILL_USE_MAX} characters.`;
+  if (skill.instructions.trim().length > SKILL_TEXT_MAX) return `A skill’s text is at most ${SKILL_TEXT_MAX.toLocaleString('en-US')} characters.`;
+  return others.includes(skill.name.trim()) ? 'This bot already has a skill of that name.' : null;
+}
 export interface BotApp { name: string; url: string }
 export interface BotBudgets { runsPerDay: number; minutesPerRun: number }
 export const GITHUB_EVENTS = ['pr-opened', 'pr-updated', 'checks-failed', 'issue-opened', 'issue-comment'] as const;

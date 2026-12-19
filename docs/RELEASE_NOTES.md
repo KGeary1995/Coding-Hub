@@ -7,7 +7,7 @@
 - **Choose the folder.** A new channel can start in any project or folder that computer already uses, shown with its full path, and a stopped channel's folder can be changed.
 - **Channels.** Close or duplicate a channel, paste a picture into a terminal channel, and see each channel's model and folder.
 - **Tasks.** Create, edit, send and remove tasks, move them to any column, and see their details, notes and pull request.
-- **Bots.** Change a bot's settings and instructions, create and edit its routines, add and remove bots and teams, choose the team lead.
+- **Bots.** Change a bot's settings and instructions, create and edit its routines, add and remove bots and teams, choose the team lead, read, approve and edit a bot's skills.
 - **Project.** Read a project's changes, history and files; ship (stage, commit, push, pull request); run project checks; restore or delete a backup.
 - **More.** Usage for 7, 14 and 30 days, a search box in History, and more of the everyday settings.
 

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AddBotForm, BotSettingsScreen, BotTools, Confirm, FULL_NOTE, QuietHoursForm, RoutineEditor, RunList, TeamTools, raisesToFull, routineFormOf, routineManage, settingsChange, settingsFormOf } from './bot-manage';
+import { AddBotForm, BotSettingsScreen, BotTools, Confirm, FULL_NOTE, OfferedSkills, QuietHoursForm, RoutineEditor, RunList, SkillEditor, SkillList, TeamTools, raisesToFull, routineFormOf, routineManage, settingsChange, settingsFormOf, skillManage } from './bot-manage';
 import { BotsList } from './screens';
 import type { RemoteBotRun, RemoteBotSettings, RemoteBots, RemoteRoutineSettings } from '../shared/remote';
 
 /** What the phone draws and asks when it changes bots (docs/bots.md, section 24.9); the computer judges every request again, which its route tests cover. */
-const bot: RemoteBotSettings = { id: 'bot-1', name: 'Vera', title: 'Reviewer', engine: 'claude', agent: 'Claude Code', model: '', permissions: 'edits', routineLevel: 'ask', runsPerDay: 24, minutesPerRun: 30, instructions: 'Review changes.', facts: ['Uses pnpm'], skills: ['Triage'], routines: [], learning: false, teamKey: 'tabc' };
+const bot: RemoteBotSettings = { id: 'bot-1', name: 'Vera', title: 'Reviewer', engine: 'claude', agent: 'Claude Code', model: '', permissions: 'edits', routineLevel: 'ask', runsPerDay: 24, minutesPerRun: 30, instructions: 'Review changes.', facts: ['Uses pnpm'], skills: [{ name: 'Triage', description: 'Sorts issues', instructions: 'Label each issue <b>first</b>.' }], routines: [], learning: false, teamKey: 'tabc' };
 const morning: RemoteRoutineSettings = { id: 'r-1', name: 'Morning check', instruction: 'Look.', trigger: { kind: 'schedule', cron: '0 8 * * 1-5', timezone: 'Europe/London' }, target: 'fresh', paused: false, notify: 'important' };
 
 describe('a bot’s settings form', () => {
@@ -16,7 +16,7 @@ describe('a bot’s settings form', () => {
     // A custom agent keeps its own: only its model is sent.
     const custom = { ...bot, engine: 'custom' as const, agent: 'Aider', model: 'a' }; expect(settingsChange(custom, { ...settingsFormOf(custom), model: 'b' }, false)).toEqual({ action: 'bot-update', botId: 'bot-1', model: 'b' });
   });
-  it('says what to fix before asking, and never sends a skill, a folder or a picture (the request has no place for them)', () => {
+  it('says what to fix before asking, and never sends a skill, a folder or a picture with a settings change (the request has no place for them)', () => {
     const form = settingsFormOf(bot);
     expect(settingsChange(bot, { ...form, name: '  ' }, false)).toEqual({ problem: 'Give the bot a name.' }); expect(settingsChange(bot, { ...form, runsPerDay: '0' }, false)).toEqual({ problem: 'Runs a day: a whole number from 1 to 200.' });
     expect(settingsChange(bot, { ...form, minutesPerRun: 'x' }, false)).toEqual({ problem: 'Minutes a run: a whole number from 1 to 120.' });
@@ -30,9 +30,36 @@ describe('a bot’s settings form', () => {
     expect(settingsChange(bot, { ...form, name: 'Y' }, true)).not.toHaveProperty('confirmFull');
   });
   it('is read by a watch-only phone, with where to change that, and is not drawn before it is read', () => {
-    expect(renderToStaticMarkup(<BotSettingsScreen botId="bot-1" canRun={false} manage={async () => true} onBack={() => {}} onRun={() => {}} locked="Changing bots needs Can start and stop agents." />)).toBe('<p class="dim">Loading…</p>');
+    expect(renderToStaticMarkup(<BotSettingsScreen botId="bot-1" canRun={false} manage={async () => true} approve={async () => true} onBack={() => {}} onRun={() => {}} locked="Changing bots needs Can start and stop agents." />)).toBe('<p class="dim">Loading…</p>');
     const asked = renderToStaticMarkup(<Confirm text={`Give Vera Full access? ${FULL_NOTE}`} yes="Yes, give Full access" no="Keep it as it was" onYes={() => {}} onNo={() => {}} />);
     expect(asked).toContain('role="group"'); expect(asked).toContain('never asks: any command, any file'); expect(asked).toContain('>Yes, give Full access</button>');
+  });
+});
+
+describe('a bot’s skills (docs/bots.md, section 24.9)', () => {
+  const triage = bot.skills[0]; const nova = { name: 'Nova', description: '', instructions: 'Steps.' };
+  it('asks to add or to edit by the skill’s name, trimmed, and says what to fix first: the Bots page’s limits, and 20 skills', () => {
+    expect(skillManage('bot-1', undefined, { ...nova, name: ' Nova ' }, [triage])).toEqual({ action: 'skill-save', botId: 'bot-1', skill: nova });
+    expect(skillManage('bot-1', 'Triage', { name: 'Sorting', description: 'd', instructions: 'x' }, [triage])).toEqual({ action: 'skill-save', botId: 'bot-1', replaces: 'Triage', skill: { name: 'Sorting', description: 'd', instructions: 'x' } });
+    expect(skillManage('bot-1', 'Triage', triage, [triage])).toMatchObject({ action: 'skill-save' });
+    expect(skillManage('bot-1', undefined, { ...nova, name: ' ' }, [])).toEqual({ problem: 'Give the skill a name.' }); expect(skillManage('bot-1', undefined, { ...nova, instructions: ' ' }, [])).toEqual({ problem: 'Write the skill’s steps and rules.' });
+    expect(skillManage('bot-1', undefined, { ...nova, instructions: 'x'.repeat(20_001) }, [])).toEqual({ problem: 'A skill’s text is at most 20,000 characters.' }); expect(skillManage('bot-1', undefined, { ...nova, description: 'x'.repeat(501) }, [])).toEqual({ problem: 'When to use it is at most 500 characters.' });
+    expect(skillManage('bot-1', undefined, { ...nova, name: 'Triage' }, [triage])).toEqual({ problem: 'This bot already has a skill of that name.' });
+    const full = Array.from({ length: 20 }, (_item, at) => ({ ...nova, name: `S${at}` })); expect(skillManage('bot-1', undefined, nova, full)).toEqual({ problem: 'A bot keeps up to 20 skills. Remove one first.' }); expect(skillManage('bot-1', 'S3', { ...nova, name: 'S3' }, full)).toMatchObject({ action: 'skill-save' });
+  });
+  it('draws each skill with its text as plain text, and Edit and Remove only for a phone that may start and stop agents', () => {
+    const draw = (canRun: boolean, removing: string | null = null) => renderToStaticMarkup(<SkillList skills={[triage]} canRun={canRun} busy={false} removing={removing} setRemoving={() => {}} onEdit={() => {}} onRemove={() => {}} />);
+    const mine = draw(true); expect(mine).toContain('<strong>Triage</strong>'); expect(mine).toContain('Sorts issues'); expect(mine).toContain('Label each issue &lt;b&gt;first&lt;/b&gt;.'); expect(mine).toContain('aria-label="Edit the skill Triage"'); expect(mine).toContain('aria-label="Remove the skill Triage"');
+    const watching = draw(false); expect(watching).toContain('Label each issue &lt;b&gt;first&lt;/b&gt;.'); expect(watching).not.toContain('Edit the skill'); expect(watching).not.toContain('Remove the skill');
+    expect(draw(true, 'Triage')).toContain('aria-label="Remove the skill Triage?"'); expect(renderToStaticMarkup(<SkillList skills={[]} canRun busy={false} removing={null} setRemoving={() => {}} onEdit={() => {}} onRemove={() => {}} />)).toContain('None yet.');
+    const form = renderToStaticMarkup(<SkillEditor skill={triage} set={() => {}} />); expect(form).toContain('maxLength="20000"'); expect(form).toContain('maxLength="500"'); expect(form).toContain('maxLength="80"');
+  });
+  it('draws an offered skill in full to every phone, with Approve and Edit first only for one that may start and stop agents', () => {
+    const offer = { routineId: 'r-1', routine: 'Morning check', skill: { name: 'Morning check', description: 'How ops does it.', instructions: 'Check the board.\nThen wait.' } };
+    const draw = (canRun: boolean) => renderToStaticMarkup(<OfferedSkills offered={[offer]} canRun={canRun} busy={false} locked="Changing bots needs Can start and stop agents." onApprove={() => {}} onEdit={() => {}} />);
+    const mine = draw(true); expect(mine).toContain('Skills it offers'); expect(mine).toContain('Check the board.\nThen wait.'); expect(mine).toContain('aria-label="Approve the skill from Morning check"'); expect(mine).toContain('aria-label="Edit the skill from Morning check first"'); expect(mine).not.toContain('Changing bots needs');
+    const watching = draw(false); expect(watching).toContain('Check the board.'); expect(watching).not.toContain('>Approve<'); expect(watching).toContain('Changing bots needs Can start and stop agents.');
+    expect(renderToStaticMarkup(<OfferedSkills offered={[]} canRun busy={false} locked="" onApprove={() => {}} onEdit={() => {}} />)).toBe('');
   });
 });
 

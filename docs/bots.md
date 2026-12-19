@@ -3360,7 +3360,8 @@ path reaches a phone or Discord**, only a folder's last part, which is the team'
   and "Working on a team room request" while it answers one, which the phone says as it is told, though the room itself
   is only on the computer),
   `waiting` (each lesson that waits, whole, with its id; each skill offered, by its routine's id and name, **without its
-  text**: a skill's text is instructions, drafted from the routine's own, and instructions never go to a phone),
+  text**: this list is polled by every phone and every linked computer, so a skill's text is not in it; since 2026-12-19
+  an offered skill is read in full in the bot's settings, `GET /api/bot-settings` `offered`, section 24.9),
   `problem` (what is wrong with it that only the person can put right, in `botProblem`'s few words) and `needs`: the
   number of `waiting` items plus one for `problem`. **Nothing is counted that is not also sent**: when a bot's lessons
   cannot be read, the count the roster keeps of them is not used, since the phone would have nothing to show for it.
@@ -3385,11 +3386,19 @@ the request is read at all, so a malformed one is 403 too) takes, beside `run`, 
 | `lesson-approve`, `lesson-dismiss`, `lesson-undismiss` `{ botId, id }` | The learning requests of section 12 (`bot-learning-approve`, `-dismiss`, `-undismiss`), with the lesson's id |
 | `skill-dismiss` `{ botId, routineId }` | `bot-skill-dismiss`: the offer is set aside until the routine changes |
 
-**No device saves a skill.** `skill-approve` is refused to every device, one that may start agents too, with 403 and
-"Read and save this skill on the computer." (the route, and `botActionRequest` again). A skill's text is instructions:
-it is drafted when it is saved from the routine's instruction and the lessons in effect, some of which may have come
-from outside text a run read; the phone is never shown it; and a save replaces a skill of the same name the person may
-have edited. So it is read, changed and saved on the computer's Bots page only.
+| `skill-approve` `{ botId, routineId, skill: { name, description, instructions } }` | `bot-skill-save`: the Bots page's own save of an offered skill (since 2026-12-19) |
+
+**A skill is approved from a device that may start agents (the owner's decision of 2026-12-19; it was refused before).**
+Until then `skill-approve` was refused to every device with 403 "Read and save this skill on the computer.", on the
+reasoning that a skill's text is instructions: it is drafted from the routine's instruction and the lessons in effect, some
+of which may have come from outside text a run read, and a save replaces a skill of the same name the person may have
+edited. The owner was asked specifically and said to open it. What keeps it safe is unchanged on the host: the device
+sends the skill it read (and may have edited), `botSkillSchema` (`shared/schemas.ts`, the one the Bots page uses: a name
+up to 80 characters, "when to use it" up to 500, steps up to 20,000, no other field) checks it before anything else is read of
+the bot, and `LearningStore.saveSkill` screens it as for the Bots page (text that reads like an instruction to take over the
+agent, or that holds a key, token or password, is refused with the reason; at most 20 skills, a skill of the same name
+replaced, with the version it replaced recorded for Undo). The body may be as long as a skill: `/api/bot-action` and
+`/api/bot-manage` take up to 256 KB (`BOT_SKILL_BODY`), after the right is checked, where other routes take 16 KB.
 
 **A linked computer** is answered as a phone that may start and stop agents (it always may: section 22.8), so through
 this route it can do exactly what such a phone can: run a routine, pause and resume a bot, a team or all, approve,
@@ -3402,7 +3411,7 @@ so). Before this stage a phone could read a bot's lessons (a waiting one too) an
 
 **A lesson that held a key** is masked when it is taken from the run (`screenLearned`, section 12.4), so what waits,
 what the phone shows and what Approve saves are the same masked text ("GITHUB_TOKEN=[redacted]"). Approving it is not
-refused: only saving a skill refuses text that holds a key, and no device saves a skill.
+refused: only saving a skill refuses text that holds a key, and a skill is saved from a device as the page saves it (24.2).
 
 ### 24.3 The phone's Bots screen
 
@@ -3420,7 +3429,8 @@ refused: only saving a skill refuses text that holds a key, and no device saves 
   each approval or question in a bot's chat (**Open chat** answers it there); what is wrong with a bot ("Vera: A
   routine needs a new secret", and that it is put right on the computer); each lesson that waits, shown whole, with
   **Approve** and **Dismiss** (a dismissed lesson has **Undo** in the line that says so); and each skill offered,
-  "Vera offers a skill for Morning check. Read and save it on the computer.", with **Dismiss** only.
+  "Vera offers a skill for Morning check. Its text is in Vera's settings.", with **Read skill** (it opens Vera's settings,
+  where the text is read in full and approved, section 24.9) and **Dismiss**.
 - **After an action** the list is read again, whether the computer did it or refused it ("This lesson is no longer
   waiting. Refresh the list." means the list shown was stale, and the screen has no other refresh).
 - **A watch-only phone** reads all of it (the pause, the counts, the lessons) and is shown no Pause, Run now, Approve or
@@ -3505,8 +3515,8 @@ left out: it is among its channels.
 **The Bots view** (`LinkedBots.tsx`, the tab's **Bots** button; `linked-bot-teams` reads `/api/bots`, only when it
 opens, since that route carries every bot's picture, which the tab drops). For each team: its bots, each with what it is
 doing, its agent, last run and next run, its routines with **Run now**, what it learned (newest 20), what waits for the
-person (a lesson whole, **Approve** or **Dismiss** with **Undo**; an offered skill only **Dismiss**, its text is
-instructions and is read and saved on that computer, section 24.2), **Pause**/**Resume**, and **Chat**. A team has **Pause the
+person (a lesson whole, **Approve** or **Dismiss** with **Undo**; an offered skill **Read skill** and **Dismiss**: its text
+is read in the bot's Skills, section 24.9), **Skills**, **Pause**/**Resume**, and **Chat**. A team has **Pause the
 team**/**Resume the team** and **Open team room** (24.8); **Pause all**/**Resume all** is on the list. Each is
 `POST /api/bot-action` through `linked-bot-action` (`LinkedComputers.botAction`), and the computer's own words come
 back when it refuses (a lesson no longer waiting, a team that is gone) or words a pause; the list is read again after each.
@@ -3524,15 +3534,19 @@ conversation), and draws it for its new run. A chat that is still a channel ther
 computer passes on to its own phones, in Needs you and the channel counts here, and under every channel control
 (Start, Restart, Close, Settings, + Channel "like this one"). So the chat opens from Bots, in its own view.
 
-**Not done from a linked computer:** making a bot, changing its settings and saving a skill (24.2).
+**Skills from a linked computer** (since 2026-12-19, 24.9): a bot's card has **Skills**, which reads that bot's skills with their text and what it offers (`linked-bot-skills`, `LinkedComputers.botSkills`, from its `/api/bot-settings`) and adds, edits and removes them (`linked-bot-manage`, from its `/api/bot-manage`); approving an offered one is a `linked-bot-action` with `skill-approve`. A Trace there from before this sends names only (`LINK_OLD`: asked to update).
+
+**Not done from a linked computer:** making a bot and changing its settings.
 
 ### 24.6 Where this departs from the brief, and why
 
 - **Existing channels keep their names when a second team arrives** (24.4). The brief asked both for names that say the
   team and for no needless rename; the rule above follows the second for channels that exist.
 - **No category per team** (24.4).
-- **A skill is not approved on the phone** (24.2; the owner's decision after review): the phone, and a linked computer,
-  may only dismiss one. The brief asked for Approve and Dismiss for both lessons and skills.
+- **A skill was not approved on the phone** (24.2; the owner's decision after review), so the phone, and a linked computer,
+  could only dismiss one, though the brief asked for Approve and Dismiss for both. **The owner decided otherwise on
+  2026-12-19** (asked specifically, he said yes): a device that may start and stop agents now reads a skill's text,
+  approves an offered skill and adds, edits and removes a bot's skills (24.9). The refusal this item describes is gone.
 - **Unread replies are counted on the phone**, since Trace started on the computer (24.3): the computer's own count is
   its window's, kept in memory there.
 - **The folder test's assertion changed** (24.1), and so did stage 1's test that the phone's list carries no `doing`: it now carries what the bot is doing as words, never the routine's id.
@@ -3545,12 +3559,12 @@ Unit: `phone.test.ts` (the teams and each bot's new fields, one folder in two sp
 empty team, no path in anything sent; a drive's, a share's and the disk's root; a folder really named "app (2)" and the
 numbers' order; the key equal to no plain or empty-keyed hash of the folder; what waits and what is wrong, and nothing
 counted that is not sent; each phone action as the bots' own request, a team found by its key; **403 for a watch-only
-phone on all eleven writes**, on a skill save and on a body that is no request, and 200 for one that may act; a skill
-save refused to it all the same; what the route refuses as malformed, a folder in place of a key among it; replies
+phone on all eleven writes**, on a skill approval and on a body that is no request, and 200 for one that may act, a skill
+approval among them (400 for a skill past the Bots page's limits); what the route refuses as malformed, a folder in place of a key among it; replies
 counted), `team-service.test.ts` (**through to the real `BotService`**: a watch-only phone changes nothing whatever it
 sends; a team's pause from a phone stops a fresh run and a chat turn; Approve writes the lesson's memory note; Dismiss
-and its Undo; a lesson that held a key approves as shown; a skill save refused to a phone and to a linked computer,
-which may pause a team and dismiss a skill), `shared/bot-teams.test.ts` (`teamLabel`), `phone/screens.test.tsx` (the headings and their order, role and
+and its Undo; a lesson that held a key approves as shown; an offered skill read in full in the settings, then approved as edited by a phone and by a linked
+computer's key, refused (403) to a watch-only phone and (409) when screened), `shared/bot-teams.test.ts` (`teamLabel`), `phone/screens.test.tsx` (the headings and their order, role and
 state words, the counts, the team's pause and its buttons, Needs you, a watch-only phone, the flat list, unread),
 `phone/state.test.ts` (what the phone has read), `shared/bot-discord.test.ts` (the naming rules, Discord's form and
 length, no two alike, each case of a rename and each case of none, and that naming again changes nothing),
@@ -3565,7 +3579,7 @@ with its own folder, no path in what is sent, a watch-only phone offered no team
 
 Not tried: Approve and Dismiss of a real waiting lesson or offered skill from a phone in the running app (the routes
 are tested through to the real `BotService` over HTTP; the smoke has no bot with one waiting, and checks only that a
-skill save is refused); unread replies on a real phone across a
+skill approval is refused without its text); unread replies on a real phone across a
 restart of Trace; a real Discord server (every Discord check used the stand-in), so a real rename, Discord's own limit
 on renames and how a long team name reads there; a linked computer's line against a second real computer; a real
 phone's screen sizes for the new headings (only what `scripts/phone-screen-smoke.cjs` already checks); a screen reader's
@@ -3645,25 +3659,25 @@ against a real bot turn; `scripts/remote-smoke.cjs` and `scripts/phone-screen-sm
 The owner decided (2026-12-19) that a phone, and another computer's tab, may do what the computer's own Bots page does.
 **This section is the phone and the host routes**; a linked computer's tab is built on the same routes and says its own part.
 Kept from the owner's earlier answers: **secrets never leave the computer** (a webhook routine's secret, the Discord token,
-`bot-secrets.json`, `discord-secret.json`), **Discord setup stays on the computer**, and **a skill's text is never sent or saved
-from a device** (24.2, 24.6; the owner has not been asked about this one specifically, so it is still refused).
+`bot-secrets.json`, `discord-secret.json`), **Discord setup stays on the computer**, and **a skill's text is no longer kept from a device:** the owner was asked about it specifically on 2026-12-19 and said yes (24.2, 24.6; before, it was never sent or saved from a device).
 
 | Route | Who | What |
 |---|---|---|
-| `GET /api/bot-settings?botId=<id>` | every paired device (as `/api/bots` is) | `RemoteBotSettings` (`shared/remote.ts`): name, title, agent and model, the two levels, `runsPerDay`, `minutesPerRun`, instructions, facts, **skill names only**, each routine (name, instruction, trigger, where it runs, paused, Tell me, `secretLost`), whether it learns, its `teamKey` |
+| `GET /api/bot-settings?botId=<id>` | every paired device (as `/api/bots` is) | `RemoteBotSettings` (`shared/remote.ts`): name, title, agent and model, the two levels, `runsPerDay`, `minutesPerRun`, instructions, facts, **each skill with its name, description and text, and the skills its runs offer (`offered`, each in full: `routineId`, `routine`, `skill`)**, each routine (name, instruction, trigger, where it runs, paused, Tell me, `secretLost`), whether it learns, its `teamKey` |
 | `GET /api/bot-runs?botId=<id>` | every paired device | The newest 30 runs as `RemoteBotRun`: id, routine id, trigger, times, where, result, note, summary. **Not sent:** an event's `details`, the `folderMark`, a task's or run's `taskId` and `sessionId`, usage |
-| `POST /api/bot-manage` `RemoteBotManage` | **Can start and stop agents** (403 from a watch-only phone before the body is read, and again after `current(device.id)` is re-read), and a linked computer's key | One of the fixed actions below. Answers `{ ok: true, removal?: { id, until, bots }, warning? }`; **never the bots** (read `/api/bots` and `/api/bot-settings` again), so no secret or skill text can ride on an answer |
+| `POST /api/bot-manage` `RemoteBotManage` | **Can start and stop agents** (403 from a watch-only phone before the body is read, and again after `current(device.id)` is re-read), and a linked computer's key | One of the fixed actions below. Answers `{ ok: true, removal?: { id, until, bots }, warning? }`; **never the bots** (read `/api/bots` and `/api/bot-settings` again), so no secret can ride on an answer (a bot's skills are read in `/api/bot-settings`) |
 | `GET /api/bots` | every paired device | now also `quiet` (quiet hours), when set |
 
 `runBotManage` (`electron/services/remote/bot-manage.ts`) turns each action into the bots' own request and runs it through
 `BotService.execute`, so every rule and every zod schema of the Bots page holds (a backup under way refuses it:
-`main.ts`). The list is the allowlist (`botManageSchema`, strict; anything else, a skill save, `bot-save`, `bot-delete`,
+`main.ts`). The list is the allowlist (`botManageSchema`, strict; anything else, `bot-save`, `bot-delete`,
 `bot-routine-secret`, `bot-webhook-secret`, `bot-webhook-test`, `bot-records-reset`, `bot-stop`, a folder or a web address on an
 allowed action, is 400):
 
 | Action | Becomes | Why it is safe to expose |
 |---|---|---|
-| `bot-update` `{ botId, name?, title?, engine?, model?, permissions?, routineLevel?, runsPerDay?, minutesPerRun?, instructions?, facts?, confirmFull? }` | `bot-save` of the stored bot with only those fields changed | The host merges onto the **stored** bot, so its skills' text, picture, folder and apps are kept as they are and no device has to send them. A level raised **to Full access** is refused (409) unless `confirmFull: true` came with it (the device asks first). The store still refuses a routine level above the bot's, a model that is none, a blank or taken name |
+| `bot-update` `{ botId, name?, title?, engine?, model?, permissions?, routineLevel?, runsPerDay?, minutesPerRun?, instructions?, facts?, confirmFull? }` | `bot-save` of the stored bot with only those fields changed | The host merges onto the **stored** bot, so its picture, folder and apps (and its skills, unless the action changes them) are kept as they are and no device has to send them. A level raised **to Full access** is refused (409) unless `confirmFull: true` came with it (the device asks first). The store still refuses a routine level above the bot's, a model that is none, a blank or taken name |
+| `skill-save` `{ botId, skill: { name, description, instructions }, replaces? }`, `skill-remove` `{ botId, name }` | `bot-save` of the stored bot with only its skill list changed | The host merges onto the **stored** bot (so no folder, picture, app, level or routine is round-tripped). No `replaces` adds (409 "already has a skill of that name" for a name another skill has; 409 at 20 skills); `replaces` is the name of the skill edited, which may be renamed in place (409 if it is no longer there); `skill-remove` is by name (409 if gone). The text is `botSkillSchema` (400 past 80, 500 and 20,000 characters or with another field), and `bot-save` checks the whole bot again (at most 20 skills). Unlike `skill-approve`, a save here is not screened for threats or keys, exactly as the Bots page's own settings save is not |
 | `routine-save` `{ botId, routineId?, name, instruction, trigger: schedule or github, target, notify? }` | `bot-routine-save` | The trigger cannot be a webhook (400), and an **existing webhook routine cannot be edited** (409: "changed on the computer"), so a secret is never made for a device. The routine's web address is not sent, so it is left as it was. The store validates cron, time zone, repositories and where it runs |
 | `routine-pause` `{ botId, routineId, paused }` | `bot-routine-save` of the stored routine with `paused` changed | Allowed for a webhook routine (its secret is kept); refused (409) when its secret is lost, since a save would make a new one nobody sees |
 | `routine-delete` `{ botId, routineId }` | `bot-routine-remove` | Answers `removal`; the secret is kept until the removal is for good, so Undo brings it back whole |
@@ -3674,18 +3688,35 @@ allowed action, is 400):
 | `bot-remove` `{ botId, lead? }` | `bot-remove` | Answers an Undo |
 | `undo` `{ id }` | `bot-undo` | The id is the one a removal gave, valid for `REMOVE_UNDO_MS` |
 
-Team pause and resume, run now, pause and resume of a bot or all, and a lesson's approval or dismissal are `POST
-/api/bot-action` (24.2), unchanged. A skill is still read and saved on the computer only.
+Team pause and resume, run now, pause and resume of a bot or all, a lesson's approval or dismissal, and the approval of an
+offered skill are `POST /api/bot-action` (24.2).
+
+**Skills (the owner's decision of 2026-12-19).** What a device may do with a bot's skills, and who:
+
+| | Watch-only phone | Phone that may start and stop agents, linked computer's key |
+|---|---|---|
+| Read each skill's name, description and text (`GET /api/bot-settings`) | yes (as it reads instructions and facts) | yes |
+| Read an offered skill in full (`offered`) | yes | yes |
+| `skill-approve`, `skill-save`, `skill-remove` | 403 from the computer, before the body is read and again after any await (`this.current(device.id)`) | yes |
+
+Secrets are unchanged: no webhook secret, Discord token or saved sign-in is in any of these answers. A skill's text is the
+person's own instructions to the bot, as its instructions are; an offered skill's text is drafted from a routine's, some of
+which may have come from outside text a run read, which is why approving it is screened on the computer (24.2) and why it
+is read in full before it is approved.
 
 **The phone** (`phone/bot-manage.tsx`, opened from `phone/screens.tsx`'s Bots screen):
 
-- Each bot has **Settings** (a watch-only phone too, read-only: its fields are disabled and it is told where to change that) and, for a phone that may start and stop agents, **Remove** (asked first, then an **Undo** in the note, as the computer's page gives). Settings holds the fields above; saving sends only what changed; **raising a level to Full access asks "Give Vera Full access? Full access means the bot never asks…"** first and sends `confirmFull`. Skills are listed by name with "read, added and saved on the computer, never here". **Turn learning on or off**. Each routine: its words, **Edit**, **Turn off** / **Turn on**, **Delete** (asked first, Undo), and **Runs**, its five newest with **Run again** (`run` through `/api/bot-action`). **Add a routine**: name, what it should do, where it runs (only the places that bot's agent can: `routineTargets`), when (every day, weekdays, every hour, every few minutes, a cron, or GitHub with repositories and events), time zone (the phone's own to begin with), and Tell me. A webhook routine says it is changed on the computer, and may be turned off or deleted.
+- Each bot has **Settings** (a watch-only phone too, read-only: its fields are disabled and it is told where to change that) and, for a phone that may start and stop agents, **Remove** (asked first, then an **Undo** in the note, as the computer's page gives). Settings holds the fields above; saving sends only what changed; **raising a level to Full access asks "Give Vera Full access? Full access means the bot never asks…"** first and sends `confirmFull`. **Skills** lists each with its description and its text to **Read**, with **Edit** and **Remove** (asked first) for a phone that may start and stop agents, and **Add a skill** (name, when to use it, steps and rules; the limits are said before it is sent); **Skills it offers** shows each offered skill in full with **Approve** and **Edit first**; a watch-only phone reads all of it and is told where to change that. In Needs you, an offered skill has **Read skill**, which opens that bot's settings. **Turn learning on or off**. Each routine: its words, **Edit**, **Turn off** / **Turn on**, **Delete** (asked first, Undo), and **Runs**, its five newest with **Run again** (`run` through `/api/bot-action`). **Add a routine**: name, what it should do, where it runs (only the places that bot's agent can: `routineTargets`), when (every day, weekdays, every hour, every few minutes, a cron, or GitHub with repositories and events), time zone (the phone's own to begin with), and Tell me. A webhook routine says it is changed on the computer, and may be turned off or deleted.
 - A team's heading, for a phone that may start and stop agents: **Add a bot** (by role, with Team lead offered only while the team has none, or as a copy of one of its bots; the agent), **Lead** (a choice of the team's bots, or nobody), **Remove the team** (asked first, Undo). Under the list: **Add a team for a project**, the project chosen from the computer's list (never typed), starting with a team lead, nobody, or the same roles as another team. **Quiet hours** (from, to, time zone, or off).
 - Wording is the computer's own where it speaks: each refusal reaches the phone as the computer's sentence and the list is read again.
 
 **For a linked computer's tab:** it uses the same three routes with its device key (`/api/bot-settings`, `/api/bot-runs`,
 `/api/bot-manage`), is answered as a phone that may start and stop agents, and takes the team keys from its `/api/bots`
-read. The key of a team changes whenever Trace starts again (24.1).
+read. The key of a team changes whenever Trace starts again (24.1). Its Bots view has a **Skills** panel for each bot
+(`LinkedBotSkills` in `LinkedBots.tsx`, 24.5) with the phone's skill list, form and offers, through `linked-bot-skills`
+(`LinkedComputers.botSkills`: the answer is cut to a skill's limits and to the fields the panel draws), `linked-bot-manage`
+(`skill-save`, `skill-remove` only: `skillManageSchema`) and `linked-bot-action` (`skill-approve`). A Trace there from
+before this answers names only for `skills` (asked to update) and does not know `skill-save` (400, asked to update).
 
 **Where this departs from the brief, and why**
 
@@ -3693,7 +3724,7 @@ read. The key of a team changes whenever Trace starts again (24.1).
 - *Instructions and facts are sent to every paired device*, a watch-only phone too, as the Bots page's other reading is. They were not sent before. The owner asked to read and edit them; if a watch-only phone should not read them, `GET /api/bot-settings` is the place to refuse.
 - *The Full access confirmation is the phone's own wording* (the one its channel Permissions use). The computer's bot editor, as far as I could find, shows no separate confirmation when a level is set to Full access, so there was none to copy; the computer also refuses a rise to Full without `confirmFull`.
 - *A device cannot change a bot's agent to a custom agent*; a custom agent's bot keeps it and may change its model.
-- *Skills can be read by name only*, and not removed from a device either (a removal is a save of the skill list; left to the computer with the rest of skills, pending the owner's answer).
+- *Skills were read by name only, and not removed from a device either*, pending the owner's answer. **He answered on 2026-12-19: yes** (24.2, and the Skills table above): skills are read with their text, approved, added, edited and removed from a device that may start and stop agents.
 - *Not on the phone:* a bot's picture, its apps, its folder, Claude.ai connectors, its account, Jobs from other bots, its web address and Discord choices, webhook routines (made or edited), the Team daily panel.
 
-**Tests:** `electron/services/remote/bot-manage.test.ts` (through to the real `BotService` over HTTP: 403 on every write for a watch-only phone, well formed or not, with nothing changed; each allowed action; Full access refused unconfirmed; a folder not on the list, a path, a key in place of a folder and a team that is gone refused; webhook routines refused to make or edit and allowed to pause and delete; an action off the list, and an extra field on an allowed one, refused; a phone made watch-only meanwhile; a linked computer's key; no secret, skill text, folder, picture or `data:image` in any answer, `/api/bots` included), `phone/bot-manage.test.tsx` (what changed is what is sent; the levels and Full access; each schedule to its cron and back; GitHub; who sees Run again, Remove and the team's tools). Not tried: a real phone or a second computer; the sheets' look at real screen sizes (`scripts/phone-screen-smoke.cjs` was only run, not extended); the add-a-team project list in a browser (its folder rule is tested at the route).
+**Tests:** `electron/services/remote/bot-manage.test.ts` (through to the real `BotService` over HTTP: 403 on every write for a watch-only phone, well formed or not, with nothing changed; each allowed action; Full access refused unconfirmed; a folder not on the list, a path, a key in place of a folder and a team that is gone refused; webhook routines refused to make or edit and allowed to pause and delete; an action off the list, and an extra field on an allowed one, refused; a phone made watch-only meanwhile; a linked computer's key; no secret, folder, picture or `data:image` in any answer, `/api/bots` included, and a skill added, edited, renamed, removed and refused at 20 skills, 20,001 characters or 403 for a watch-only phone, with a 20,000-character body let through), `phone/bot-manage.test.tsx` (what changed is what is sent; a skill's form and the limits it says first, and who sees a skill's Edit, Remove and an offer's Approve; the levels and Full access; each schedule to its cron and back; GitHub; who sees Run again, Remove and the team's tools). Not tried: a real phone or a second computer; the sheets' look at real screen sizes (`scripts/phone-screen-smoke.cjs` was only run, not extended); the add-a-team project list in a browser (its folder rule is tested at the route).

@@ -189,7 +189,7 @@ export interface RemoteBot {
   team?: string;
   /** Its team is paused, and so is it (its `state` is paused while its own `paused` is not). */
   teamPaused?: true;
-  /** What it learned, newest first, to read only (docs/bots.md, section 12): approving, dismissing and undoing are on the computer. `text`: a lesson's only (a skill's is instructions). */
+  /** What it learned, newest first, to read only (docs/bots.md, section 12): undoing is on the computer. `text`: a lesson's only (a skill's text is read in `RemoteBotSettings`). */
   learned?: { kind: 'lesson' | 'skill'; status: 'saved' | 'pending' | 'offered' | 'undone'; routine: string; at: string; text?: string }[];
   /** Posts to Discord (docs/bots.md, section 18): whether its channel is made, and the channel's name. Nothing else of Discord reaches a phone. */
   discord?: { linked: boolean; channel: string | null };
@@ -199,7 +199,7 @@ export interface RemoteBot {
   doing?: string;
   /** How many things of it wait for the person, each of which the phone is also sent: the lessons and skills in `waiting`, and one for `problem`. Absent for none. */
   needs?: number;
-  /** The lessons that wait for the person, to approve or dismiss, and the skills offered, to dismiss (POST /api/bot-action). A skill's text is instructions, so only its routine is told, and it is saved on the computer. */
+  /** The lessons that wait for the person, to approve or dismiss, and the skills offered, to dismiss or approve (POST /api/bot-action). An offered skill's text is not in this list (it is polled): it is read in `RemoteBotSettings.offered`. */
   waiting?: RemoteBotWaiting[];
   /** What is wrong with it that only the person can put right, in a few words (shared/bot-teams.ts `botProblem`); put right on the computer. Counted in `needs`. */
   problem?: string;
@@ -217,19 +217,23 @@ export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean; /** Quiet h
 export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' }
   | { action: 'team-pause' | 'team-resume'; team: string }
   | { action: 'lesson-approve' | 'lesson-dismiss' | 'lesson-undismiss'; botId: string; id: string }
-  /** An offered skill is only set aside from a phone: its text is instructions and is not sent, so it is read and saved on the computer. */
-  | { action: 'skill-dismiss'; botId: string; routineId: string };
+  | { action: 'skill-dismiss'; botId: string; routineId: string }
+  /** An offered skill saved, as read in `RemoteBotSettings.offered` and as the person may have edited it (docs/bots.md, section 24.9); the computer screens it as the Bots page does. */
+  | { action: 'skill-approve'; botId: string; routineId: string; skill: RemoteSkill };
 /**
  * A bot's settings as a phone or a linked computer reads and changes them (GET /api/bot-settings, POST /api/bot-manage;
- * docs/bots.md, section 24.9). Never sent: its skills' text (instructions, saved on the computer only), its picture's
+ * docs/bots.md, section 24.9). Its skills come with their text (the owner's decision of 2026-12-19). Never sent: its picture's
  * data, its folder, its apps, a web address or a webhook's secret.
  */
+export interface RemoteSkill { name: string; description: string; instructions: string }
+/** A skill its runs offer (`routineId`: the routine it was drafted from), in full, to read before it is approved (POST /api/bot-action `skill-approve`). */
+export interface RemoteSkillOffer { routineId: string; routine: string; skill: RemoteSkill }
 export type RemoteLevel = 'ask' | 'edits' | 'full';
 export type RemoteRoutineTrigger = { kind: 'schedule'; cron: string; timezone: string } | { kind: 'github'; repos: string[]; events: import('./bots').GitHubEvent[] } | { kind: 'webhook' };
 export interface RemoteRoutineSettings { id: string; name: string; instruction: string; trigger: RemoteRoutineTrigger; target: 'chat' | 'fresh' | 'task'; paused: boolean; notify: 'important' | 'always' | 'never';
   /** Its webhook secret is kept but cannot be read on the computer: made again there. */ secretLost?: true }
 export interface RemoteBotSettings { id: string; name: string; title: string; role?: string; lead?: true; engine: 'claude' | 'codex' | 'gemini' | 'custom'; agent: string; model: string; permissions: RemoteLevel; routineLevel: RemoteLevel; runsPerDay: number; minutesPerRun: number;
-  instructions: string; facts: string[]; /** Names only. */ skills: string[]; routines: RemoteRoutineSettings[]; /** Whether it learns from its runs. */ learning: boolean; teamKey: string }
+  instructions: string; facts: string[]; skills: RemoteSkill[]; /** Absent for none. */ offered?: RemoteSkillOffer[]; routines: RemoteRoutineSettings[]; /** Whether it learns from its runs. */ learning: boolean; teamKey: string }
 /** One run of a routine as a phone is told it: how it ended, in the computer's words. Never its event details or its channel. */
 export interface RemoteBotRun { id: string; routineId: string; trigger: string; at: string; startedAt?: string; endedAt?: string; where?: 'chat' | 'fresh' | 'runner' | 'task'; result: string; note: string; summary?: string }
 /**
@@ -248,7 +252,12 @@ export type RemoteBotManage =
   | { action: 'team-remove'; team: string }
   | { action: 'bot-add'; team: string; name: string; role?: string; engine?: 'claude' | 'codex' | 'gemini'; copyOf?: string; /** As for `team-add`. */ confirmFull?: true }
   | { action: 'bot-remove'; botId: string; lead?: string | null }
-  | { action: 'undo'; id: string };
+  | { action: 'undo'; id: string }
+  /** Add (no `replaces`) or edit a skill (`replaces`: its name now, so it may be renamed), or remove one by name: limits as the Bots page's (20 skills, 20,000 characters of text each). */
+  | { action: 'skill-save'; botId: string; skill: RemoteSkill; replaces?: string }
+  | { action: 'skill-remove'; botId: string; name: string };
+/** The part of `RemoteBotManage` a linked computer's tab makes (linked-bot-manage). */
+export type RemoteSkillManage = Extract<RemoteBotManage, { action: 'skill-save' | 'skill-remove' }>;
 /** What POST /api/bot-manage answers: never the bots (read them again), a removal's Undo, and what the computer wants said. */
 export interface RemoteBotManaged { ok: true; removal?: { id: string; until: string; bots: number }; warning?: string }
 /**
@@ -373,8 +382,11 @@ export type LinkedComputerRequest =
   /** Its projects' handoff notes (RemoteMemory[]), and a handoff left for its agents. */
   | { action: 'linked-memory'; id: string }
   | { action: 'linked-handoff'; id: string; project: string; title: string; content: string }
-  /** Run a routine now, pause or resume a bot, a team or all, approve or dismiss a lesson there ({ said? }). */
+  /** Run a routine now, pause or resume a bot, a team or all, approve or dismiss a lesson or a skill there ({ said? }). */
   | { action: 'linked-bot-action'; id: string; request: RemoteBotAction }
+  /** A bot's skills there with their text, and the skills it offers (LinkedBotSkills), and adding, editing or removing a skill (RemoteBotManaged); approving an offered one is a linked-bot-action. */
+  | { action: 'linked-bot-skills'; id: string; botId: string }
+  | { action: 'linked-bot-manage'; id: string; request: RemoteSkillManage }
   /** A bot's chat there, found by its bot (LinkedBotChatOpen): what it is now, and its saved conversation while it is stopped. */
   | { action: 'linked-bot-chat-open'; id: string; botId: string; /** false: only what it is now, without its saved conversation. */ saved?: boolean }
   /** A message for a bot's chat there that is not running: it starts, then takes the message ({ queued? }). */
@@ -437,6 +449,8 @@ export interface LinkedBot { id: string; name: string; title: string; agent: str
   lastRun: RemoteBot['lastRun']; nextAt: string | null; routines: RemoteBot['routines']; learned?: RemoteBot['learned']; waiting?: RemoteBotWaiting[]; problem?: string }
 /** A linked computer's bots by team, for its tab (docs/bots.md, section 24.5): the teams in its order (`own`: the bots with their own folder, which has no room), each with its bots and what each is doing. */
 export interface LinkedBotTeams { pausedAll: boolean; teams: (RemoteBotTeam & { bots: LinkedBot[] })[] }
+/** A bot's skills on another computer as its tab reads them (that computer's GET /api/bot-settings, less all else): each with its text, and the skills its runs offer. */
+export interface LinkedBotSkills { id: string; name: string; skills: RemoteSkill[]; offered: RemoteSkillOffer[] }
 /** A bot's chat there as the tab opens it: `workspace` is a chat that is a channel there (it is among its channels); `saved` is its conversation while it is stopped. */
 export interface LinkedBotChatOpen { sessionId: string; runId: string | null; engine: 'claude' | 'codex' | 'custom'; running: boolean; workspace: boolean; agentName?: string; saved: ChannelTranscript }
 /** A channel's app as a picture (a JPEG data URL, as the phone shows it) and the address it was taken from. */

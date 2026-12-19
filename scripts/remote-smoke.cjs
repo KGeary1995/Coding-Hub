@@ -511,8 +511,9 @@ else if (args.startsWith('serve --bg --https=443')) {
     for (const part of [project, project.replace(/\\/g, '/'), path.dirname(project), path.dirname(project).replace(/\\/g, '/'), path.basename(root), path.basename(path.dirname(root)) + path.sep + path.basename(root)]) assert.ok(!plain.includes(part) && !plain.toLowerCase().includes(part.toLowerCase()), `no part of the project folder’s path reaches the phone (${part})`);
     assert.ok(!new RegExp(`[\\\\/:]\\s*${teamName}`).test(plain) && !/"[A-Za-z]:[\\/]/.test(plain), 'no drive or separator comes with the team’s name');
     const { createHash } = require('node:crypto'); for (const guess of [project, project.toLowerCase(), project.replace(/\\/g, '/').toLowerCase(), 'project:' + project.replace(/\\/g, '/').toLowerCase()]) assert.ok(!createHash('sha256').update(guess).digest('hex').includes(sentTeam.key.slice(1)), 'the team’s key is not a hash of its folder');
-    // An offered skill cannot be saved from a phone, and this one may not act at all.
-    assert.equal((await asPhone('/api/bot-action', { action: 'skill-approve', botId: veraId, routineId: veraId })).status, 403);
+    // An offered skill cannot be approved, and a skill cannot be added or removed, by a phone that may not act (403, before the body is read).
+    assert.equal((await asPhone('/api/bot-action', { action: 'skill-approve', botId: veraId, routineId: veraId, skill: { name: 'x', description: '', instructions: 'y' } })).status, 403);
+    assert.equal((await asPhone('/api/bot-manage', { action: 'skill-save', botId: veraId, skill: { name: 'x', description: '', instructions: 'y' } })).status, 403);
     // Watch-only: no Pause the team, and the computer refuses the team's pause itself (403), whatever the screen shows.
     assert.equal(await phone.getByRole('button', { name: /the team/ }).count(), 0, 'a watch-only phone is offered no team pause');
     const refusedPause = await asPhone('/api/bot-action', { action: 'team-pause', team: sentTeam.key }); assert.equal(refusedPause.status, 403, 'the computer refuses a watch-only phone’s team pause'); assert.match(refusedPause.body.error, /Can start and stop agents/);
@@ -549,7 +550,8 @@ else if (args.startsWith('serve --bg --https=443')) {
     await page.locator('.bot-talk .chat-user-text').filter({ hasText: 'hello bot from the phone' }).waitFor(); await page.locator('.bot-talk .chat-thread').filter({ hasText: 'Wrote notes.txt.' }).waitFor();
     await phone.getByRole('button', { name: 'Back to Bots' }).click(); await phone.locator(`#bot-${botId}`).waitFor();
     // Allowed now: Pause the team on the phone pauses it on the computer, the phone says so in the computer's words, and Resume the team turns it on again.
-    const noSkill = await asPhone('/api/bot-action', { action: 'skill-approve', botId: veraId, routineId: veraId }); assert.equal(noSkill.status, 403); assert.equal(noSkill.body.error, 'Read and save this skill on the computer.', 'no phone saves a skill, one that may start agents neither');
+    // A phone that may start agents saves a skill (docs/bots.md, section 24.9): one without its text, or past the Bots page's limit, is refused by the computer's own schema.
+    for (const skill of [undefined, { name: 'x', description: '', instructions: ' ' }, { name: 'x', description: '', instructions: 'x'.repeat(20001) }]) { const refused = await asPhone('/api/bot-action', { action: 'skill-approve', botId: veraId, routineId: veraId, ...(skill ? { skill } : {}) }); assert.equal(refused.status, 400, 'a skill that does not keep to the Bots page’s limits is refused'); }
     await team.getByRole('button', { name: `Pause the team ${teamName}`, exact: true }).click();
     await team.getByRole('button', { name: `Resume the team ${teamName}`, exact: true }).waitFor(); await team.locator(`#bot-${veraId}`).filter({ hasText: 'Paused with the team' }).waitFor();
     await team.locator('.bot-paused').filter({ hasText: 'This team is paused' }).waitFor(); assert.equal((await hostVera()).teamPaused, true, 'the phone’s team pause holds the team on the computer');

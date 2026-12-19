@@ -10,7 +10,7 @@ import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
 import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
-import { chatImage, chatRequestSchema, modelValue, permissionLevelSchema } from '../../../shared/schemas';
+import { botSkillSchema, chatImage, chatRequestSchema, modelValue, permissionLevelSchema } from '../../../shared/schemas';
 import { MAX_SEATS } from '../../../shared/table-seats';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
 import { exitReason } from '../../../shared/bot-chat';
@@ -34,7 +34,7 @@ import type { PlanLimits } from '../../../shared/plan-limits';
 import { ANSWERED, type AttentionKind } from '../../../shared/terminal-approval';
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import { taskSendable } from '../../../shared/task-send';
-import { SKILL_ON_COMPUTER, FROM_PHONE, lastSegment, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
+import { FROM_PHONE, lastSegment, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
 import { validQuietHours, type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
 import { CLOCK_TIME } from '../../../shared/bot-notify';
 import { OTHER_COMPUTERS_PLACE, PHONE_ACCESS_PLACE, WATCH_ONLY } from '../../../shared/settings-index';
@@ -282,13 +282,17 @@ const RUN_REFUSED = `This phone can’t start or stop agents. On the computer, t
 const HANDOFF_REFUSED = `This phone can’t leave handoffs for the agents. On the computer, turn on ${PHONE_ACCESS_PLACE} → Can start and stop agents for it.`;
 /** A request for the repository, checks or backups: a pull request's text can be 10000 characters. */
 const WORK_BODY = 64 * 1024;
+/** A body that may hold a bot's skill (POST /api/bot-action, /api/bot-manage): 20,000 characters of text, up to 6 bytes each once JSON-escaped, with the 40,000 of a bot's instructions it may also carry. These routes only; the right is checked before the body is read. */
+const BOT_SKILL_BODY = 256 * 1024;
 /** A bot routine's webhook body, at most (webhook.ts WEBHOOK_BODY). */
 const BOT_HOOK_BODY = 64 * 1024;
 /** A phone's message for a bot's chat (POST /api/bot-chat), as /api/chat takes a message's text and images. */
 const botChatSchema = z.object({ botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).default([]) }).strict();
 export const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict(),
   // A team by the key /api/bots gave it (a hash, or the own-folder group's), never by a folder; a waiting lesson by its id, an offered skill by its routine (docs/bots.md, section 24).
-  z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.literal('skill-dismiss'), botId: z.uuid(), routineId: z.uuid() }).strict()]);
+  z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.literal('skill-dismiss'), botId: z.uuid(), routineId: z.uuid() }).strict(),
+  // An offered skill, as read in the bot's settings and as the person may have edited it: the Bots page's own limits (botSkillSchema). Its body may be as long as a skill (BOT_SKILL_BODY).
+  z.object({ action: z.literal('skill-approve'), botId: z.uuid(), routineId: z.uuid(), skill: botSkillSchema }).strict()]);
 /** A team's room (docs/bots.md, section 23.9): the team by a key /api/bots gave it, never a folder; a message as long as the room takes (the computer words a longer one), and a card's Stop by its bot and work. */
 const roomTeam = z.string().regex(/^t[0-9a-f]{20}$/);
 const roomSendSchema = z.object({ team: roomTeam, text: z.string().max(MAX_ROOM_TEXT * 2) }).strict();
@@ -1483,18 +1487,15 @@ export class RemoteServer {
       try { return this.send(response, 200, this.host.bots()); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bots could not be read.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/bot-action') {
-      if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
-      const asked = await this.body(request);
-      // No device saves a skill, a linked computer neither (it may always start agents): its text is instructions and is never sent, so it is read and saved on the computer.
-      if ((asked as { action?: unknown } | null)?.action === 'skill-approve') return this.send(response, 403, { error: SKILL_ON_COMPUTER });
-      const parsed = botActionSchema.safeParse(asked); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      const parsed = botActionSchema.safeParse(await this.body(request, BOT_SKILL_BODY)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
       if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       if (!this.host.botAction) return this.send(response, 409, { error: 'This computer cannot change its bots right now.' });
       let said: string | void; try { said = await this.host.botAction(parsed.data); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be changed.' }); }
       return this.send(response, 200, { ok: true, ...(typeof said === 'string' ? { said } : {}) });
     }
-    // A bot's settings and runs (docs/bots.md, section 24.9): read by every paired device, as /api/bots is; changing anything takes Can start and stop agents, refused here (403) before and after the body is read.
+    // A bot's settings and runs (docs/bots.md, section 24.9): read by every paired device, as /api/bots is (a watch-only phone reads its skills' text too, as it reads its instructions); changing anything takes Can start and stop agents, refused here (403) before and after the body is read.
     if (request.method === 'GET' && (url.pathname === '/api/bot-settings' || url.pathname === '/api/bot-runs')) {
       const botId = z.uuid().safeParse(url.searchParams.get('botId')); if (!botId.success) return this.send(response, 400, { error: 'Unknown bot.' });
       const settings = url.pathname === '/api/bot-settings'; if (!(settings ? this.host.botSettings : this.host.botRuns)) return this.send(response, 409, { error: 'This computer cannot show its bots’ settings right now.' });
@@ -1502,7 +1503,7 @@ export class RemoteServer {
     }
     if (request.method === 'POST' && url.pathname === '/api/bot-manage') {
       if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
-      const parsed = botManageSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
+      const parsed = botManageSchema.safeParse(await this.body(request, BOT_SKILL_BODY)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
       if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       if (!this.host.botManage) return this.send(response, 409, { error: 'This computer cannot change its bots right now.' });

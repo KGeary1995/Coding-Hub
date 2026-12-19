@@ -14,7 +14,7 @@ import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
 import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
 import { phoneTaskFields, remoteBots, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
-import { remoteBotRuns, remoteBotSettings, runBotManage } from './services/remote/bot-manage';
+import { remoteBotRuns, remoteBotSettings, runBotManage, skillManageSchema } from './services/remote/bot-manage';
 import { MAX_ROOM_TEXT } from '../shared/bot-room';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
@@ -889,6 +889,8 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-memory'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-handoff'), id: z.uuid(), project: z.string().min(1).max(80), title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000) }).strict(),
   z.object({ action: z.literal('linked-bot-action'), id: z.uuid(), request: botActionSchema }).strict(),
+  z.object({ action: z.literal('linked-bot-skills'), id: z.uuid(), botId: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-bot-manage'), id: z.uuid(), request: skillManageSchema }).strict(),
   z.object({ action: z.literal('linked-bot-chat-open'), id: z.uuid(), botId: z.uuid(), saved: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('linked-bot-chat-say'), id: z.uuid(), botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).optional() }).strict(),
   z.object({ action: z.literal('linked-preview'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
@@ -1108,6 +1110,8 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-memory') return linked.memory(request.id);
   if (request.action === 'linked-handoff') { await linked.handoff(request.id, request.project, request.title, request.content); return null; }
   if (request.action === 'linked-bot-action') return linked.botAction(request.id, request.request);
+  if (request.action === 'linked-bot-skills') return linked.botSkills(request.id, request.botId);
+  if (request.action === 'linked-bot-manage') return linked.botManage(request.id, request.request);
   if (request.action === 'linked-bot-chat-open') return linked.botChatOpen(request.id, request.botId, request.saved !== false);
   if (request.action === 'linked-bot-chat-say') return linked.botChatSay(request.id, request.botId, request.text, request.images);
   if (request.action === 'linked-preview') return linked.preview(request.id, request.sessionId);
@@ -2004,7 +2008,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       // A team by the key the device was given; no skill is saved from a phone or a linked computer (docs/bots.md, section 24): phone-data.ts.
       return await runBotAction(bots, request); },
     // A bot's settings, its runs and what a device may change of its bots (docs/bots.md, section 24.9): bot-manage.ts. The route says who may change.
-    botSettings: (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotSettings(bots.data(), botId, (id) => customAgents?.look(id)?.name ?? id); },
+    botSettings: (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotSettings(bots.data(), botId, (id) => customAgents?.look(id)?.name ?? id, (() => { try { return bots!.learning.summary(bots!.store.bot(botId)).offers; } catch { return []; } })()); },
     botRuns: async (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotRuns(await bots.execute({ action: 'bot-runs', botId }) as never); },
     botManage: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return await runBotManage(bots, request); },
     // A team's room for a phone or a linked computer, the team by its key (docs/bots.md, section 23.9): phone-data.ts. The route says who may send or stop.
