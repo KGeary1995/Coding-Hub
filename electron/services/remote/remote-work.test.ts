@@ -99,6 +99,30 @@ describe('what a phone or linked computer may not read', () => {
   });
 });
 
+describe('how much one device may ask of the computer at once', () => {
+  /** Requests that stay open until `release()`: Git's status, and the Ship status. */
+  function gated() {
+    const open: (() => void)[] = []; const wait = () => new Promise<unknown>((resolve) => open.push(() => resolve({ ok: true })));
+    return { open, wait, release: () => open.splice(0).forEach((release) => release()) };
+  }
+  it('lets a device have three requests running or waiting, then says to try again, and does not hold the others back for it', async () => {
+    const gate = gated(); const files = new RepositoryFiles();
+    const { cwd, call } = fixture({ files, git: { status: gate.wait } as unknown as RepositoryGit, delivery: () => ({ inspect: gate.wait }) as unknown as Delivery });
+    const one = { device: 'phone-1', canRun: true }; const two = { device: 'phone-2', canRun: true };
+    const first = [call({ action: 'status', directory: cwd }, one), call({ action: 'ship-status', directory: cwd }, one), call({ action: 'status', directory: cwd }, one)];
+    await expect(call({ action: 'ship-status', directory: cwd }, one)).rejects.toMatchObject({ code: 'REMOTE_BUSY' });
+    const other = call({ action: 'status', directory: cwd }, two); await new Promise((resolve) => setTimeout(resolve, 100)); expect(gate.open).toHaveLength(4);
+    // A fifth, from a third device, waits its turn for one of the four places.
+    const fifth = call({ action: 'status', directory: cwd }, { device: 'phone-3', canRun: true }); await new Promise((resolve) => setTimeout(resolve, 100)); expect(gate.open).toHaveLength(4);
+    gate.release(); await Promise.all([...first, other]); await new Promise((resolve) => setTimeout(resolve, 100)); gate.release(); await fifth;
+  });
+  it('holds the checks list behind the same line', async () => {
+    const gate = gated(); const { call } = fixture({ verification: () => ({ data: () => ({ profiles: [], results: [], running: false }), freshness: gate.wait }) as never });
+    const one = { device: 'phone-1', canRun: true }; const list = () => call({ action: 'list' }, one, 'checks');
+    const held = [list(), list(), list()]; await expect(list()).rejects.toMatchObject({ code: 'REMOTE_BUSY' }); gate.release(); await Promise.all(held);
+  });
+});
+
 describe('Ship from a phone or linked computer, through a confirmation', () => {
   it('stages, commits and pushes: each step first says what it would do, then acts without the computer’s pop-up', async () => {
     const { cwd, remote, call, asked } = fixture(); fs.writeFileSync(path.join(cwd, 'feature.txt'), 'feature\n');

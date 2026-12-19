@@ -13,7 +13,7 @@ import { BOT_HOOK_PORT } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
 import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
-import { phoneTaskFields, remoteBots, remoteChannelFacts, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
+import { phoneTaskFields, remoteBots, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
 import { remoteBotRuns, remoteBotSettings, runBotManage } from './services/remote/bot-manage';
 import { MAX_ROOM_TEXT } from '../shared/bot-room';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
@@ -1934,6 +1934,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   const testServicePort = !app.isPackaged && process.env.CODING_HUB_TEST_SCREEN_SERVICE_PORT ? Number(process.env.CODING_HUB_TEST_SCREEN_SERVICE_PORT) : null;
   // A phone's and a linked computer's repository, checks and backups (remote-work.ts), with views of its own (never a window's) and the same refusals as the window's requests.
   const remoteFiles = new RepositoryFiles();
+  const channelFactsOf = channelFactsMemo();
   const remoteWork = new RemoteWork({ projects: () => remoteProjects(), files: remoteFiles, git: new RepositoryGit(remoteFiles), delivery: () => delivery, verification: () => verification, backups: () => backups,
     // Never browsed from a phone: Trace's storage and the Electron profile, and the agents' and tools' sign-ins in the home folder (remote-guard.ts).
     guard: remoteGuard(() => [storageRoot, storageBase, profileRoot, ...['.claude', '.codex', '.ssh', '.aws', '.gnupg', path.join('.config', 'gh')].map((name) => path.join(homedir(), name)), ...[process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter((folder): folder is string => Boolean(folder))], [path.basename(storageRoot), path.basename(storageBase), path.basename(profileRoot)]),
@@ -2022,7 +2023,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     taskRemove: async (id) => { refuseDataWrite(); await tasks.execute({ action: 'task-remove', id }); tasksChanged(); },
     taskDetail: async (id) => await tasks.execute({ action: 'task-detail', id }) as TaskDetail,
     taskSend: (id) => sendTaskFromPhone(id),
-    channelFacts: () => { const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); return remoteChannelFacts(usageRecords(), workspaceChannels().filter((session) => !session.seatedAt).map((session) => ({ id: session.id, runId: running.get(session.id) ?? null }))); },
+    channelFacts: () => { const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); return channelFactsOf(usageRecords(), workspaceChannels().filter((session) => !session.seatedAt).map((session) => ({ id: session.id, runId: running.get(session.id) ?? null }))); },
     usagePeriod: (days) => { const numbers = new Map(workspaceChannels().filter((session) => !session.seatedAt).map((session, index) => [session.id, index + 1])); return remoteUsagePeriod(usageRecords(), days, (sessionId) => numbers.get(sessionId) ?? null); },
     history: async () => { const labels = workflows?.labels() ?? []; return (await nativeSessions.list()).map((item) => { const label = labels.find((entry) => entry.key === item.key)?.name; return label ? { ...item, label } : item; }); },
     resume: (key) => resumeConversation(key),

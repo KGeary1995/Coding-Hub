@@ -21,7 +21,7 @@ import { HubError } from '../cli/engine-adapter';
 import { listedFolder } from './project-folders';
 import { botManageSchema } from './bot-manage';
 import { REMOTE_WORK_ROUTE, type RemoteWorkFamily } from '../../../shared/remote-repository';
-import { BAD_REQUEST_CODES, REMOTE_REFUSED } from './remote-work';
+import { BAD_REQUEST_CODES, REMOTE_BUSY, REMOTE_REFUSED } from './remote-work';
 import { screenProblem } from './screen-sharing';
 import { load, save } from '../workbench/local-store';
 import { phoneFile } from './phone-files';
@@ -200,6 +200,8 @@ export interface RemoteRelay {
  * `held` collects what is sent while a phone waits for its channel's screen, so nothing arrives ahead of it. A linked
  * computer's stream (`all`) carries every channel's output; phones follow one channel at a time.
  */
+/** How long a task's branch and commit are kept, and how many tasks' are read at once (GET /api/task-detail). */
+const TASK_DETAIL_MS = 5000; const TASK_DETAILS_AT_ONCE = 2;
 interface Stream { device: string; kind: RemoteDeviceKind; response: http.ServerResponse; sessionId: string | null; all?: boolean; held?: string[];
   /** Its channel's output is held back until it catches up, when it gets the screen as it is then (`repaint`). */
   behind?: boolean;
@@ -405,6 +407,7 @@ export class RemoteServer {
     try { return await work(); } finally { const left = (places.get(id) ?? 1) - 1; if (left > 0) places.set(id, left); else places.delete(id); }
   }
   private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private detailKept = new Map<string, { at: number; answer: Promise<unknown> }>(); private detailReading = 0;
   private channelsTimer: ReturnType<typeof setTimeout> | null = null; private sentChannels = '';
   tailscale: TailscaleState = { installed: false, running: false, host: null, serving: false, funnel: false, error: null };
   /** The last failed `tailscale serve`, and the Tailscale page that fixes it; both clear once HTTPS works. */
@@ -822,6 +825,18 @@ export class RemoteServer {
   /** Whether a live stream of that device still follows the channel (a phone that reconnected has a newer one). */
   private follows(device: string, sessionId: string) { return [...this.streams].some((stream) => stream.device === device && (stream.all || stream.sessionId === sessionId)); }
   /** One of this computer's phones left a linked computer's channel: gives it back there only if that phone sized it. */
+  /**
+   * A task's branch and commit (host.taskDetail runs about four Git commands): the answer is kept for TASK_DETAIL_MS and shared by
+   * requests that come while it is read, and no more than TASK_DETAILS_AT_ONCE tasks are read at once, whoever asks.
+   */
+  private async taskDetail(id: string): Promise<unknown> {
+    const kept = this.detailKept.get(id); if (kept && Date.now() - kept.at < TASK_DETAIL_MS) return kept.answer;
+    if (this.detailReading >= TASK_DETAILS_AT_ONCE) throw new HubError(REMOTE_BUSY, 'This computer is busy reading other tasks. Try again in a moment.');
+    this.detailReading++;
+    const answer = this.host.taskDetail!(id); this.detailKept.set(id, { at: Date.now(), answer });
+    if (this.detailKept.size > 200) for (const [key, item] of this.detailKept) if (Date.now() - item.at >= TASK_DETAIL_MS) this.detailKept.delete(key);
+    try { return await answer; } catch (error) { if (this.detailKept.get(id)?.answer === answer) this.detailKept.delete(id); throw error; } finally { this.detailReading--; }
+  }
   private async relayRelease(sessionId: string, device: string) {
     if (!this.relay || this.relaySizes.get(sessionId)?.device !== device) return;
     this.relaySizes.delete(sessionId); await this.relay.size(sessionId, '', null);
@@ -1302,7 +1317,7 @@ export class RemoteServer {
       try { return this.send(response, 200, await this.host.work(family, { device: device.id, canRun: this.me(now).canRun }, asked)); }
       catch (error) {
         if (!(error instanceof HubError)) return this.send(response, 409, { error: 'That could not be done.' });
-        return this.send(response, error.code === REMOTE_REFUSED ? 403 : BAD_REQUEST_CODES.has(error.code) ? 400 : 409, { error: error.message, code: error.code });
+        return this.send(response, error.code === REMOTE_REFUSED ? 403 : error.code === REMOTE_BUSY ? 429 : BAD_REQUEST_CODES.has(error.code) ? 400 : 409, { error: error.message, code: error.code });
       }
     }
     if (request.method === 'POST' && url.pathname === '/api/channel-add') {
@@ -1405,7 +1420,7 @@ export class RemoteServer {
       const id = taskIdSchema.safeParse({ id: url.searchParams.get('id') ?? '' }); if (!id.success) return this.send(response, 400, { error: 'Unknown task.' });
       if (!this.host.tasks || !this.host.taskDetail) return this.send(response, 409, { error: 'This computer cannot show a task’s branch right now.' });
       if (!this.host.tasks().some((task) => task.id === id.data.id)) return this.send(response, 400, { error: 'Unknown task.' });
-      try { return this.send(response, 200, await this.host.taskDetail(id.data.id)); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The task’s branch could not be read.' }); }
+      try { return this.send(response, 200, await this.taskDetail(id.data.id)); } catch (error) { if (error instanceof HubError && error.code === REMOTE_BUSY) return this.send(response, 429, { error: error.message }); return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The task’s branch could not be read.' }); }
     }
     // Making, changing, sending and removing a task change the board and steer an agent: Can start and stop agents, refused here (403) before the body is read and again after it, whatever the phone shows.
     if (request.method === 'POST' && (url.pathname === '/api/task-save' || url.pathname === '/api/task-send' || url.pathname === '/api/task-remove')) {

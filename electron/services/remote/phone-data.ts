@@ -53,11 +53,26 @@ export function phoneTaskFields(save: RemoteTaskSave, existing: Task | undefined
 /** Each channel's usage facts, from the computer's own usage records (`channels`: each channel's id and its current run). */
 export function remoteChannelFacts(records: UsageRecord[], channels: { id: string; runId: string | null }[], now = new Date()): RemoteChannelFactsMap {
   const facts: RemoteChannelFactsMap = {};
+  // Grouped once: the records are every run the computer has kept, and each channel would otherwise read them all again.
+  const byRun = new Map<string, UsageRecord>(); const bySession = new Map<string, UsageRecord[]>();
+  for (const record of records) { if (!byRun.has(record.runId)) byRun.set(record.runId, record); const list = bySession.get(record.sessionId); if (list) list.push(record); else bySession.set(record.sessionId, [record]); }
   for (const { id, runId } of channels) {
-    const run = runId ? records.find((record) => record.runId === runId) : undefined; const today = todayTotals(records.filter((record) => record.sessionId === id), now);
+    const run = runId ? byRun.get(runId) : undefined; const today = todayTotals(bySession.get(id) ?? [], now);
     facts[id] = { ...(run?.model ? { model: run.model } : {}), ...(run?.context ? { context: { used: run.context.used, limit: run.context.limit } } : {}), tokens: today.tokens, cost: today.cost };
   }
   return facts;
+}
+/**
+ * remoteChannelFacts, kept while neither the records (the host reads them once in 15 seconds and hands the same list back), the channels
+ * and their runs, nor the day have changed: a phone asking again and again then costs a comparison.
+ */
+export function channelFactsMemo() {
+  let last: { records: UsageRecord[]; key: string; facts: RemoteChannelFactsMap } | null = null;
+  return (records: UsageRecord[], channels: { id: string; runId: string | null }[], now = new Date()): RemoteChannelFactsMap => {
+    const key = `${now.toDateString()}|${channels.map(({ id, runId }) => `${id}:${runId ?? ''}`).join(',')}`;
+    if (last && last.records === records && last.key === key) return last.facts;
+    const facts = remoteChannelFacts(records, channels, now); last = { records, key, facts }; return facts;
+  };
 }
 /** The sessions the Usage page lists at most, newest first: the rest are counted (`more`). */
 export const USAGE_ROWS = 100;

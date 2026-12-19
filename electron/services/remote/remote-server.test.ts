@@ -1622,6 +1622,16 @@ describe('what a phone that may start agents can do like the computer\'s own win
       expect(await (await read(server, token, `/api/task-detail?id=${TASK}`)).json()).toEqual({ branch: 'feat/login', head: 'abc1234' });
       expect((await read(server, token, '/api/task-detail?id=nope')).status).toBe(400); expect((await read(server, token, `/api/task-detail?id=${SESSION}`)).status).toBe(400);
     });
+    it('reads a task\'s branch once for a few seconds however often it is asked, and only two tasks at a time', async () => {
+      const { server, host, token } = await board(); let reads = 0; const open: (() => void)[] = [];
+      host.taskDetail = () => { reads++; return new Promise((resolve) => open.push(() => resolve({ branch: 'main', head: 'abc' }))); };
+      const OTHER = '22222222-2222-4222-8222-222222222222'; const third = '33333333-3333-4333-8333-333333333333'; const tasks = host.tasks!(); host.tasks = () => [...tasks, { ...tasks[0], id: OTHER }, { ...tasks[0], id: third }];
+      const asked = [1, 2, 3].map(() => read(server, token, `/api/task-detail?id=${TASK}`)); await new Promise((resolve) => setTimeout(resolve, 100)); expect(reads).toBe(1);
+      const other = read(server, token, `/api/task-detail?id=${OTHER}`); await new Promise((resolve) => setTimeout(resolve, 100)); expect(reads).toBe(2);
+      expect((await read(server, token, `/api/task-detail?id=${third}`)).status).toBe(429); expect(reads).toBe(2);
+      open.forEach((release) => release()); for (const response of await Promise.all([...asked, other])) expect(response.status).toBe(200);
+      expect((await read(server, token, `/api/task-detail?id=${TASK}`)).status).toBe(200); expect(reads).toBe(2);
+    });
     it('refuses a watch-only phone and a linked computer everything that changes a task, before and after the body, and saves nothing', async () => {
       const { server, calls, token } = await board(); const linked = await computer(server);
       const save = { title: 'New', directory: '/work/app', sessionId: null };
