@@ -392,7 +392,8 @@ describe('a chat started at Ask and raised to Full access while Codex works (1.8
     ask(run, 61); ask(run, 62, 'item/fileChange/requestApproval', { threadId: 't', turnId: 'u', itemId: 'f', reason: 'Write notes' });
     expect(run.sent.filter((line) => line.id === 61 || line.id === 62)).toEqual([{ id: 61, result: { decision: 'accept' } }, { id: 62, result: { decision: 'accept' } }]);
     expect(run.stream.awaiting()).toBe(false);
-    expect(run.events.filter((event) => event.type === 'permission').length).toBe(run.events.filter((event) => event.type === 'permission-done').length);
+    // The one card shown before the level was raised is closed; what Trace answered itself never showed a card or raised an alert.
+    expect(run.events.filter((event) => event.type === 'permission')).toHaveLength(1); expect(run.events.filter((event) => event.type === 'permission-done')).toHaveLength(1);
   });
   it('still asks at Allow edits, on a strict turn, and for a read-only reviewer', () => {
     const edits = started(); edits.stream.setPermissions('edits'); ask(edits, 70); expect(edits.stream.awaiting()).toBe(true);

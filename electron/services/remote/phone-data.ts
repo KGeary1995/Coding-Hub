@@ -12,7 +12,11 @@ import { HubError } from '../cli/engine-adapter';
 import type { BotRoomView } from '../../../shared/bot-room';
 import type { RemoteRoom, RemoteRoomRequest } from '../../../shared/remote';
 
-/** What phones see of Usage, tasks, CLI history and memory: shaped here so no full path ever leaves this computer. */
+/**
+ * What phones see of Usage, tasks, CLI history and memory. These views still send only a folder's last part; from the
+ * owner's decision of 2026-12-19 a full path may go to a paired phone or a linked computer where it is needed to choose
+ * or show a channel's folder (GET /api/projects, a channel's settings).
+ */
 /** The last part of a folder's path, Windows or POSIX ('' for none): a phone is told a project's name, never where it is. */
 export function lastSegment(directory: string | null | undefined) { return (directory ?? '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ''; }
 

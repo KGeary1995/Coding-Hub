@@ -463,12 +463,12 @@ export function remoteResume(request: RemoteResumeRequest): string | undefined {
 export async function remoteSettings(change: RemoteChannelChange): Promise<string | undefined> {
   const find = () => useWorkspaceStore.getState().sessions.find((item) => item.id === change.sessionId);
   const session = find(); if (!session) return 'That channel is no longer on this computer.';
-  if (change.title !== undefined && change.title !== session.title) useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((item) => item.id === session.id ? { ...item, title: change.title! } : item) }));
   // The folder, like the model, changes only while the channel is stopped (the host checked it is one of this computer's projects).
-  if (change.directory !== undefined && channelDirectory(session, useWorkspaceStore.getState().rootDirectory) !== change.directory) {
-    if (session.status === 'running' || session.status === 'starting') return 'The folder changes only while the channel is stopped. Stop it, then choose again.';
-    useWorkspaceStore.getState().updateBinding(session.id, { mode: 'independent', cwd: change.directory });
-  }
+  // Refused before anything is changed, so a change that cannot be made whole does not rename the channel on its way out.
+  const moves = change.directory !== undefined && channelDirectory(session, useWorkspaceStore.getState().rootDirectory) !== change.directory;
+  if (moves && (session.status === 'running' || session.status === 'starting')) return 'The folder changes only while the channel is stopped. Stop it, then choose again.';
+  if (change.title !== undefined && change.title !== session.title) useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((item) => item.id === session.id ? { ...item, title: change.title! } : item) }));
+  if (moves) useWorkspaceStore.getState().updateBinding(session.id, { mode: 'independent', cwd: change.directory! });
   const agentChange = change.permissions !== undefined || change.model !== undefined || change.effort !== undefined;
   if (!isAgentConfig(session.config)) return agentChange ? 'A terminal channel has no agent settings.' : undefined;
   if (change.permissions !== undefined && change.permissions !== permissionLevel(session.config)) { const error = await setPermissions(session.id, change.permissions); if (error) return error; }

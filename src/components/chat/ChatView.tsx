@@ -165,9 +165,13 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   const commands = useMemo(() => commanding ? chatCommands({ engine, agent, reported: chat.commands, aside: asideable }) : [], [commanding, engine, agent, chat.commands, asideable]);
   /** A line under the box about a command (a terminal-only one chosen); gone once the message changes. */
   const [commandNote, setCommandNote] = useState(''); useEffect(() => setCommandNote(''), [text]);
-  /** `again`: Send again's message (the one a reply that failed answered, with its images), sent as written; the box is left as it is. */
-  const send = async (again?: { text: string; images: ChatImage[] }) => {
-    if (bot?.held) return;
+  /**
+   * `again`: Send again's message (the one a reply that failed answered, with its images), sent as written; the box is left as it is.
+   * Answers `false` when the message was not taken and nothing was done with it (it stays in the box, with why): the
+   * held message's effect below then gives its message back to the box, since it is no longer there.
+   */
+  const send = async (again?: { text: string; images: ChatImage[] }): Promise<false | void> => {
+    if (bot?.held) return false;
     // A bot's chat that is stopped: the host starts it and sends the message, which the thread shows from the chat's own event.
     if (wakes && bot?.wake) {
       const message = (again?.text ?? text).trim(); const attached = again === undefined ? images : again.images; if (!message && !attached.length) return;
@@ -181,13 +185,13 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
     }
     // At a table a message may be written while the agents work: it goes to all of them once they finish their turn.
     // Claude, Codex and Hermes take one during their reply too (joinsReply); another agent's is held and sent once its reply ends (below).
-    if (!running || seatedAt || (again === undefined ? !text.trim() && !images.length : !again.text.trim() && !again.images.length) || !window.codingHub) return;
+    if (!running || seatedAt || (again === undefined ? !text.trim() && !images.length : !again.text.trim() && !again.images.length) || !window.codingHub) return false;
     // A hierarchy channel whose table is not open would send to the builder alone: the message stays in the box.
-    const detachedWhy = hierarchyDetached(session.id); if (detachedWhy) { setError(detachedWhy); return; }
+    const detachedWhy = hierarchyDetached(session.id); if (detachedWhy) { setError(detachedWhy); return false; }
     const message = (again?.text ?? text).trim(); const attached = again === undefined ? images : again.images;
     // Trace's commands (/clear, Codex's /compact) and the terminal's, which stay in the box with why; the rest go as written.
     const step = commanding ? commandStep(message, commands, chat.busy, attached.length > 0) : { kind: 'send' as const };
-    if (step.kind === 'refuse') { setError(step.why); return; }
+    if (step.kind === 'refuse') { setError(step.why); return false; }
     if (step.kind === 'clear') { setError(''); setText(''); const why = bot ? await bot.newConversation() : await newConversation(session.id); if (why) { setError(why); setText((current) => current || message); } return; }
     if (step.kind === 'compact') {
       setError(''); setText(''); pinned.current = true; const sent = chatSent(session.id, '/compact', []);
@@ -195,12 +199,12 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
       if (!result?.ok) { chatFailed(session.id, result && !result.ok ? result.error.message : 'The conversation could not be compacted.', true, sent); setText((current) => current || message); }
       return;
     }
-    // Gemini and other custom agents answer one message at a time: one written during a reply is held (shown above the box), joined with any held before it, and sent as the next message once the reply has ended.
-    if (chat.busy && !table && !joinsReply(engine, agentId)) { hold(holdMessage(waiting, message, attached)); setError(''); if (again === undefined) { setText(''); setImages([]); } return; }
     // `/btw <question>` asks it on the side (T3 Code's command), not in this conversation.
     const btw = asideable && !attached.length ? sideQuestion(message) : null;
+    // Gemini and other custom agents answer one message at a time: one written during a reply is held (shown above the box), joined with any held before it, and sent as the next message once the reply has ended. Not a side question, which is asked beside the reply.
+    if (btw === null && chat.busy && !table && !joinsReply(engine, agentId)) { hold(holdMessage(chatWaiting.get(session.id) ?? null, message, attached)); setError(''); if (again === undefined) { setText(''); setImages([]); } return; }
     if (btw !== null) {
-      if (!replied) { setError(`Ask a side question once ${agent} has replied: it starts from the conversation so far.`); return; }
+      if (!replied) { setError(`Ask a side question once ${agent} has replied: it starts from the conversation so far.`); return false; }
       // Not asked (the side chat closed meanwhile, say): the question goes back in the box, kept by channel as the view may have closed.
       setText(''); const why = await aside(btw); if (why) { setText((current) => current || message); const kept = chatDrafts.get(session.id); if (!kept?.text) chatDrafts.set(session.id, { text: message, images: kept?.images ?? [] }); } return;
     }
@@ -220,11 +224,11 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
     // then answers this message alone. Not at a hierarchy table, whose seats keep their steps; and not while an agent
     // here is replying, since seating it would stop that reply.
     // A saved table that is not open (a seat stopped): an @name for another agent stays in the box until it is reopened.
-    const closedWhy = hierarchy ? null : tableClosedFor(session.id, message); if (closedWhy) { setError(closedWhy); return; }
+    const closedWhy = hierarchy ? null : tableClosedFor(session.id, message); if (closedWhy) { setError(closedWhy); return false; }
     // An @name with a model ("@Hermes-Opus-5.5") needs the agent's models first: a model it does not offer stays in the box, with the closest.
-    const planned = hierarchy ? { seats: [], problem: null } : await agentsToSeatChecked(session.id, message); if (planned.problem) { setError(planned.problem); return; }
+    const planned = hierarchy ? { seats: [], problem: null } : await agentsToSeatChecked(session.id, message); if (planned.problem) { setError(planned.problem); return false; }
     const seating = planned.seats;
-    if (seating.length && busy) { setError(`Send this once the reply under way has finished: Trace then adds ${seating.length === 1 ? 'that agent' : 'those agents'} to this chat.`); return; }
+    if (seating.length && busy) { setError(`Send this once the reply under way has finished: Trace then adds ${seating.length === 1 ? 'that agent' : 'those agents'} to this chat.`); return false; }
     // This chat shows as working only if the message is for its agent: not one for other seats ("@Codex …"), at a table or one opened for it.
     // A refusal ends only the working state this message began, not a reply already under way (chatFailed).
     const answering = !hierarchy && leadAnswers(session.id, message, seating); const settles = answering && !chatBusy(session.id);
@@ -241,7 +245,9 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   /** The held message goes once the reply has ended, whatever ended it (Stop too, as Claude's goes on); a chat no longer running gives it back to the box. */
   useEffect(() => {
     const held = chatWaiting.get(session.id); if (!held || chat.busy) return; hold(null);
-    if (running) void send(held); else { setText((current) => [held.text, current].filter(Boolean).join('\n\n')); setImages((current) => [...held.images, ...current]); }
+    // Not taken (a terminal-only command, an @name that cannot be seated, a table that is not open): back in the box, with why, never dropped.
+    const giveBack = () => { setText((current) => [held.text, current].filter(Boolean).join('\n\n')); setImages((current) => [...held.images, ...current]); };
+    if (running) void send(held).then((taken) => { if (taken === false) giveBack(); }, giveBack); else giveBack();
   }, [waiting, chat.busy, running]);
   /** Sets the table's level; Full access only once confirmed (the select shows the level in effect until then). */
   const choose = (chosen: PermissionLevel, confirmed = false) => {

@@ -2199,7 +2199,11 @@ It runs without a shell. Save it only if you trust this program.` })).response =
    * folders its channels work in, each as knownProject counts it (the run history's old folders are left out), that still exist,
    * the open project first. The remote server accepts a named folder only if it is on this list (project-folders.ts).
    */
+  // Kept for a few seconds: each folder is looked at on disk, and one on a network drive that is away can take long to
+  // answer, which a phone asking again and again must not be able to make Trace wait for each time.
+  let listedProjects: { at: number; list: RemoteProject[] } | null = null;
   const remoteProjects = (): RemoteProject[] => {
+    if (listedProjects && Date.now() - listedProjects.at < 5000) return listedProjects.list;
     const open = storage?.load()?.rootDirectory ?? null; const seen = new Set<string>(); const found: RemoteProject[] = [];
     for (const directory of cheapFolders()) {
       if (!directory || !path.isAbsolute(directory) || found.length >= MAX_REMOTE_PROJECTS) continue;
@@ -2207,7 +2211,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       try { if (!fs.statSync(directory).isDirectory()) continue; } catch { continue; }
       found.push({ directory, name: path.basename(directory) || directory, open: Boolean(open) && key === folderKey(open!) });
     }
-    return found;
+    listedProjects = { at: Date.now(), list: found }; return found;
   };
   // The run history is a database read of up to 2000 runs: its folders are kept for half a minute (a page asks for a dozen).
   let runFolders: { at: number; keys: Set<string> } | null = null;
