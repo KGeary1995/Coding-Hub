@@ -84,8 +84,9 @@ const dayKey = (iso: string) => { const at = new Date(iso); return `${at.getFull
 /** A time of day in the computer's own time and form ("7:02 AM", "07:02"). */
 export const timeOf = (iso: string) => { const at = new Date(iso); return Number.isNaN(at.getTime()) ? '' : at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
 /** What a work block is called: the request in a few words, or that the lead is deciding who does it. */
-export function workTitle(work: Pick<RoomWork, 'routing' | 'state'>, request: Pick<RoomPerson, 'ask'> | undefined): string {
+export function workTitle(work: Pick<RoomWork, 'routing' | 'state' | 'review'>, request: Pick<RoomPerson, 'ask'> | undefined): string {
   const ask = (request?.ask ?? '').replace(/\s+/g, ' ').trim(); const short = ask.length > 60 ? `${ask.slice(0, 59).trimEnd()}…` : ask;
+  if (work.review) return 'Checking the work';
   if (work.routing && (work.state === 'waiting' || work.state === 'working')) return 'Deciding who does this';
   return short || 'A team room request';
 }

@@ -2718,6 +2718,61 @@ they write anyway is section 16's, with its opt-in and its alert when refused: t
 with the lead's own hand-off, and does not pass on to the receiver's. A receiver's line also needs `acceptsOutside`
 of the bot it names (23.5: its run counts as outside input); a named bot's does not.
 
+#### Jobs of several lines, and several jobs in one reply (from 1.84.0)
+
+Until 1.83 the lead's hand-off was read as any run's: one `Handoff:` line, the last line of the reply
+(`parseHandoff`, the closing block). A lead that wrote its job over several lines (a list of what to leave out, numbered
+steps) had a `Handoff:` line that was no longer last, so **nothing was handed on and the room said nothing**: seen on
+2026-12-18, three hand-offs in a row, the lead itself noting "the room doesn't show that handoff arriving". The lead's
+room turn is now read by `parseLeadHandoffs` (`shared/bot-handoff.ts`):
+
+- Every line that starts `Handoff:` **and names a teammate** (the room's team without the lead) starts a job. The job
+  runs to the next such line, or to the reply's end, the `Lesson:` and `Notify:` lines that close it aside. Its lines are
+  kept as written.
+- **Several jobs in one reply** each go to their bot, at most 6 (`MAX_LEAD_HANDOFFS`); past that the room says "Scout gave
+  8 jobs in one reply. Trace sent the first 6; ask again for the rest." Each is the chain's next step (the same step for
+  all of one reply), each logged and guarded by itself (2,000 characters, the loop, the lead's 20 in 5 minutes), and a
+  refusal of one does not stop the others. The bots work at once, within the 4 bot chats (23.6).
+- A `Handoff:` line that names nobody on the team starts no job (it is text of the job above it). When no line names a
+  teammate, the old reading holds, so a last line naming an unknown bot is still refused in the room.
+- The lead's own words in the room end where its first job begins; each job is its own "handed this to" line.
+- Only the lead's room turn (its first, and its checks below) is read this way. Every other run's `Handoff:` is still
+  one last line, which a line quoted mid-reply never is.
+
+`leadHandoffInstruction` says so: everything from the `Handoff:` line to the end of the reply is the job, and one block
+for each bot when several get work.
+
+#### The lead checks what it handed on (from 1.84.0)
+
+Until 1.83 a lead was told nothing after its hand-off ("you will not see its answer"): the teammate's result went to the
+room, and the person had to ask the lead to look. Now, when work a lead handed on ends, Trace gives it back to that lead
+by itself (`BotService.roomReview`, from `roomRecord` as the work message ends):
+
+- **When:** the work finished (`done`) or `failed`. Not work the person stopped or that was skipped (theirs to take
+  further), not a panel or daily review, not a bot the person named with @ (nobody handed it on), and not work whose
+  reply passes it on with its own `Handoff:` line (section 16: it is not finished). Once per work message: the lead's
+  check carries that message's id (`RoomWork.review`), and a room that already has one makes no second.
+- **Who:** the bot that handed it on (`from.botId`), while it is still in the room's team. Paused, a Gemini CLI bot or at
+  a Round Table, the room says so as for any request (`roomAsk`); busy, it waits its turn with the usual note.
+- **Its message** (`roomReviewMessage`): the person's words as theirs, "You handed this to Vera. It has finished." (or
+  that it did not finish), the teammate's answer fenced as a bot's words (`roomQuoted`, at most 4,000 characters), what to
+  do (say it is done in a few sentences, or what is missing), its teammates, and `leadReviewInstruction`: one
+  `Handoff: <bot name>: <what is still to do>` line when something is missing, none when it is done.
+  `leadHandoffInstruction` now ends "…and brings you its answer to check when it is done." (it said the lead would not
+  see the answer; that wording was the one measured, this one is not).
+- **Its place in the chain:** the check is a turn of the same chain at the work's step, `routing` as the lead's first
+  turn, so its `Handoff:` line is `roomHandOff`'s and the next step. A chain still ends after 4 hand-offs: the check
+  after the fourth is offered no teammates and can only answer. The loop check (the same job to the same bot) and the
+  lead's 20 in 5 minutes hold.
+- **Its level and trust:** it reads a bot's words, so it runs at the lower of the lead's `permissions` and
+  `routineLevel` (`roomLevel`), and counts as outside input (`enqueue`): its lessons wait for the person.
+- **The room** shows it as the lead's work card, "Checking the work" (`workTitle`), with its answer as any result. It is
+  a room run: it does not count toward `runsPerDay`, and sends no alert.
+- **A restart:** a check left waiting is taken up again from its room (`roomOfRun` reads the checked work message back);
+  one under way is not sent again, as any room turn.
+
+Each hand-off therefore costs one more turn of the lead. There is no switch for it.
+
 ### 23.5 Levels
 
 - **A request the person sent a bot themselves runs at that bot's own `permissions`**, as if typed in its chat: a bot
@@ -2730,8 +2785,8 @@ of the bot it names (23.5: its run counts as outside input); a named bot's does 
   a level it does not have. (Review of 2026-12-15: before, a receiver at Full access with routines at Ask ran a lead's
   hand-off, note and all, at Full access with no prompts.) It holds after a restart too: `from` is read back from the
   work message.
-- **Nothing the lead writes raises a bot**: its job text is a bot's words and stays fenced, only the last `Handoff:` line
-  counts and only one bot gets it, and a name outside the team or with pattern characters is matched as text within the team.
+- **Nothing the lead writes raises a bot**: its job text is a bot's words and stays fenced, each job goes to the one
+  teammate its `Handoff:` line names (at most 6 a reply, 23.4), and a name outside the team or with pattern characters is matched as text within the team.
 - **Outside text keeps `routineLevel` and its fencing**, as before: routines, events, and section 16's hand-offs are
   unchanged.
 - **Trusted, or outside input:** a room run of a request the person sent the bot themselves (a bot named with @, a team
