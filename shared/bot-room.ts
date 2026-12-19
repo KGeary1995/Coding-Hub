@@ -33,7 +33,7 @@ export const ROOM_MARK = '[Team room';
 export type RoomWorkState = 'waiting' | 'working' | 'done' | 'failed' | 'stopped';
 interface RoomBase { id: string; /** An ISO instant; shown in the person's local time by the window. */ at: string }
 /** What the person wrote (`text`, as typed), what the bots were given (`ask`, without the leading @names), and the bots it named (`to`, ids; none: the lead or the only bot). */
-export interface RoomPerson extends RoomBase { kind: 'person'; text: string; ask: string; to: string[]; /** A one-shot review, binding the summarizer at submission. */ panelLead?: string; revision?: string; evidenceHash?: string }
+export interface RoomPerson extends RoomBase { kind: 'person'; text: string; ask: string; to: string[]; /** A one-shot review, binding the summarizer at submission. */ panelLead?: string; revision?: string; evidenceHash?: string; dailyId?: string }
 /** "Scout handed this to Vera": `note` is the lead's job text, a bot's words. */
 export interface RoomHandoff extends RoomBase { kind: 'handoff'; from: string; fromName: string; to: string; toName: string; note: string }
 /** Trace's own line ("Quill is paused and did not see this."); `botId`: the bot it is about. */
@@ -54,7 +54,7 @@ export type RoomMessage = RoomPerson | RoomHandoff | RoomNote | RoomWork;
  * room is this team's is not known: it shows no messages, and nothing can be sent until the records are started again on
  * the Bots page (as `BotData.teamsUnread` says there); Stop still works.
  */
-export interface BotRoomView { team: { id: string | null; directory: string; lead: string | null }; messages: RoomMessage[];
+export interface BotRoomView { daily?: import('./bots').DailyPanel; team: { id: string | null; directory: string; lead: string | null }; messages: RoomMessage[];
   working: { botId: string; runId: string; work: string; state: 'waiting' | 'working' }[]; unreadable?: true; teamsUnread?: true;
   /** `bot-room-stop`'s answer only: whether a turn under way was stopped, and how many waiting requests were taken off the bot's list (both nothing: it had ended already). */ stopped?: { running: boolean; waiting: number } }
 /** The requests (through `bot-` routing). `directory` names the team as stage 2's requests do; the host checks it is a team's. */

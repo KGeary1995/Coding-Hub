@@ -196,7 +196,7 @@ const WorkBlock = memo(function WorkBlock({ work, team, request, thread, stoppab
 /** The person's message, with the bots it named picked out. */
 function PersonLine({ message, team }: { message: RoomPerson; team: BotTeam<BotView> }) {
   const named = roomMentions(message.text, team.bots); const lead = named && 'bots' in named && message.text.endsWith(named.rest) ? message.text.slice(0, message.text.length - named.rest.length) : '';
-  return <div className="chat-message user bot-room-you" data-room-item={message.id}><span className="tr-sr-only">You said:</span>
+  return <div className="chat-message user bot-room-you" data-room-item={message.id}>{message.dailyId ? <b>Scheduled review</b> : <span className="tr-sr-only">You said:</span>}
     <p className="chat-user-text">{lead && <b className="bot-room-at">{lead}</b>}{lead ? message.text.slice(lead.length) : message.text}</p>
     <span className="bot-room-time" title={when(message.at)}>{timeOf(message.at)}</span></div>;
 }
@@ -221,7 +221,8 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
   const reads = useMemo(() => !watching && !held && view && !view.unreadable ? matchingReads(view, team, threads) : [], [watching, held, view, team, threads]);
   const namedNow = roomMentions(draft.text, team.bots); const named = new Set(namedNow && 'bots' in namedNow ? namedNow.bots.map((bot) => bot.id) : []);
   const question = /^\/panel\s/i.test(draft.text.trimStart()) ? draft.text : namedNow && 'bots' in namedNow ? namedNow.rest : '';
-  const sources = /^\/panel\s/i.test(question.trimStart()) ? [...panelFiles(question).keys()] : [];
+  const dailyDraft = /^\/daily\s+\d\d:\d\d\s/i.test(draft.text.trimStart());
+  const sources = dailyDraft ? [...panelFiles(draft.text).keys()] : /^\/panel\s/i.test(question.trimStart()) ? [...panelFiles(question).keys()] : [];
   let day = '';
   return <section className="bot-main" aria-label="Team room">
     <header className="bot-main-head"><TeamMark size="large" /><div className="bot-main-title"><h2 tabIndex={-1} data-bot-fallback>Team room</h2><p>{roomLine(team, pausedAll)}</p></div>
@@ -285,7 +286,17 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
             }}>Panel review</button>
           <span>Independent reviews at Ask, then one summary from the lead.</span>
         </div>}
-        {sources.length > 0 && <p className="ui-hint">Reviewers and the lead may receive committed excerpts from {sources.join(', ')}. Add --no-evidence to skip sharing.</p>}
+        {view?.daily && <div className="bot-room-picks">
+          <details><summary>Daily read-only review at {view.daily.time} local time - {view.daily.to.map((id) => team.bots.find((bot) => bot.id === id)?.name ?? 'Missing reviewer').join(', ')}</summary><p>{view.daily.ask}</p></details>
+          <button className="bot-room-pick" type="button" disabled={busy || draft.sending} onClick={() => actions.ask('/daily off')}>Turn off daily review</button>
+        </div>}
+        {!view?.daily && namedNow && 'bots' in namedNow && named.size >= 2 && team.lead && !named.has(team.lead) &&
+          <div className="bot-room-picks"><button type="button" className="bot-room-pick" disabled={Boolean(held)} onClick={() => {
+            actions.write('/daily 09:00 ' + draft.text.replace(/\s+\/panel\s+/i, ' ')); input?.current?.focus();
+          }}>Schedule daily review</button></div>}
+        {dailyDraft && <p className="ui-hint">Sending schedules a daily read-only review at the local time shown. Trace must be open. Include a source path and line.</p>}
+        {dailyDraft && sources.length > 0 && <p className="ui-hint">Reviewers and the lead will receive committed excerpts from {sources.join(', ')} each day.</p>}
+        {!dailyDraft && sources.length > 0 && <p className="ui-hint">Reviewers and the lead may receive committed excerpts from {sources.join(', ')}. Add --no-evidence to skip sharing.</p>}
         <div className="chat-input-row">
           <textarea ref={input} rows={1} value={draft.text} maxLength={MAX_ROOM_TEXT} disabled={Boolean(held)} placeholder={held ?? (count === 1 ? `Message ${team.bots[0].name} (Enter to send, Shift+Enter for a new line)` : 'Message the team (Enter to send, Shift+Enter for a new line)')} aria-label="Message to the team" onChange={(event) => actions.write(event.target.value)} onKeyDown={onKeyDown} />
           <button type="button" className="chat-icon send" aria-label="Send" disabled={Boolean(held) || !draft.text.trim()} {...whileBusy(draft.sending)} onClick={actions.send}><Send size={16} /></button>

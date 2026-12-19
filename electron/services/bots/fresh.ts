@@ -4,6 +4,16 @@ import { HubError } from '../cli/engine-adapter';
 import { rateLimited } from '../../../shared/routine-clock';
 import { withClaudeOwn, withCodexOwn } from './isolate';
 
+/** Scheduled reviews run in an empty temporary folder. No chat, tools from the bot, or workspace permissions. */
+export function dailyArgs(engine: 'claude' | 'codex', model: string) {
+  if (engine === 'claude') return ['-p', '--output-format', 'json', '--no-session-persistence', '--permission-mode', 'dontAsk',
+    '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--settings', JSON.stringify({ disableAllHooks: true }),
+    ...(model ? ['--model', model] : [])];
+  return ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--sandbox', 'read-only',
+    ...['apps', 'plugins', 'hooks', 'shell_tool', 'unified_exec', 'multi_agent'].flatMap((feature) => ['--disable', feature]),
+    '-c', 'web_search="disabled"', ...(model ? ['-m', model] : []), '-'];
+}
+
 /**
  * A routine's fresh run (docs/bots.md, section 4.1): a one-shot run of the bot's CLI in its folder, at the routine level,
  * with the bot's system prompt and no conversation. The message goes on stdin, which is then closed (a pipe left open

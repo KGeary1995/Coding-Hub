@@ -2623,6 +2623,28 @@ The shared button grants no future permission. Requests for added privileges sta
 Reviewers are asked to use supplied evidence first and avoid redundant Git checks. The lead is asked to
 summarize without tools. These instructions do not change permission enforcement. The panel expires when its request falls out of the room's 500-message log.
 
+#### Daily read-only reviews
+
+Each team starts with no schedule. In the Team room, type the reviewers and question, choose
+**Schedule daily review**, edit the local time and send. For example, send
+`/daily 09:00 @Vera @Tess Check the heading in README.md:1`. Choose two to six specialists
+and a separate lead. Each must use Claude Code or Codex with both permission levels set to Ask.
+Use **Turn off daily review** or send `/daily off` to cancel pending and running daily work
+and remove the schedule. Turn it off before changing the question or roster.
+
+Trace must be running and ready during the scheduled minute. It records the local date before
+dispatch so reopening Trace or repeating an hour cannot start a second review. Missed slots
+are skipped. Pauses, a busy room, budget limits and unavailable reviewers can prevent a run.
+The schedule is stored with the team on this computer. It uses each bot's configured account.
+
+Only schedule material suitable for sending to all selected models. At each run Trace pins the
+current clean tracked commit and requires screened excerpts for the selected files. Each reviewer
+receives the question and numbered excerpts in a fresh CLI process in an empty temporary directory.
+The lead also receives the validated reports. Daily runs exclude normal chat history and bot tools.
+A citation must refer to a supplied line. Missing reports hold the summary. The same panel recovery
+limits apply, including the optional single restart retry. Disabling a schedule prevents recovery
+of its previous panels. No review authorizes changes, merges or deployments.
+
 #### Ordinary messages
 
 - **@names** at the start of the message (`roomMentions`: as `leadingMentions` reads a Round Table's, only the start;

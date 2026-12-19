@@ -20,7 +20,11 @@ import { load, save } from '../workbench/local-store';
 const FILE = 'bot-teams.json'; const TRASH = 'bot-removed.json';
 /** Every bot could be a team of its own, and as many more with no bots yet. */
 export const MAX_TEAMS = MAX_BOTS * 2;
-const teamSchema = z.object({ id: z.uuid(), directory: z.string().min(1).max(4096), paused: z.boolean(), lead: z.uuid().nullable(), createdAt: z.iso.datetime() }).strip();
+const daily = z.object({
+  id: z.uuid(), time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/), lead: z.uuid(), to: z.array(z.uuid()).min(2).max(6),
+  ask: z.string().min(1).max(3600), lastDay: z.string().regex(/^\d{4}-\d\d-\d\d$/).optional(),
+}).strict();
+const teamSchema = z.object({ daily: daily.optional(), id: z.uuid(), directory: z.string().min(1).max(4096), paused: z.boolean(), lead: z.uuid().nullable(), createdAt: z.iso.datetime() }).strip();
 /** `was`: the title a bot had before it became its team's lead, given back when it no longer leads. */
 const memberSchema = z.object({ role: z.string().max(40), was: z.string().max(120).optional() }).strip();
 /** Keys a later Trace adds are dropped on read, not a reason to refuse the file (as bots-extra.json). */
