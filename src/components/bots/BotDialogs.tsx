@@ -3,6 +3,8 @@ import type { BotEngine, BotRequest, BotView } from '../../../shared/bots';
 import { botRole, firstRoleLacking, freeName, nameKey, roleWords, rolesOffered, type BotRoleId, type RoleEngine } from '../../../shared/bot-roles';
 import { OWN_TEAM, type BotTeam } from '../../../shared/bot-teams';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, ENGINE_TITLE, type EngineUse } from '../../../shared/engine-use';
+import { INBOX_PER_HOUR, INBOX_STATE_WORD, type InboxView } from '../../../shared/bot-inbox';
+import { FolderOpen } from 'lucide-react';
 
 /**
  * The Bots page's dialogs (docs/bots.md, section 21), from the approved mock-up: Add a bot (of a role, or a copy of a
@@ -152,5 +154,32 @@ export function RemoveTeamDialog({ team, busy, onRemove, onClose }: { team: Team
   return <BotDialog titleId={`${id}-title`} busy={busy} onClose={onClose}><div className="bot-dialog-body">
     <h2 id={`${id}-title`}>{words.question}</h2><p className="bot-dialog-lead">{words.detail}</p>
     <div className="bot-dialog-end"><button type="button" className="button secondary" data-first onClick={onClose}>Keep</button><button type="button" className="button danger" aria-disabled={busy || undefined} onClick={onRemove}>{words.action}</button></div>
+  </div></BotDialog>;
+}
+
+export type InboxRequest = Extract<BotRequest, { action: 'bot-team-inbox' }>;
+/** What the inbox is, in plain words (section 23.14): shown in the dialog, off or on. */
+export const INBOX_WORDS = `Files put in the requests folder of this folder are given to the team lead as work, and a report appears in its reports folder. Only plain text files (.md or .txt) are taken, up to ${INBOX_PER_HOUR} an hour. Treat it like an inbox anyone with access to that folder can write to: what is in a file is not your words, so the team lead reads it as outside text and works on it with the lower of its permission levels.`;
+/**
+ * A team's inbox folder: choose the folder (the window's own folder picker; the host checks it), or turn it off, and the last
+ * few requests taken from it, each with how it ended. What the host refuses is said in the dialog.
+ */
+export function TeamInboxDialog({ team, inbox, busy, onSet, onPick, onClose }: { team: Team; inbox: InboxView | undefined; busy: boolean; onSet(request: InboxRequest): Promise<Refusal | null>; onPick(): Promise<string | null>; onClose(): void }) {
+  const id = useId(); const [refused, setRefused] = useState('');
+  const set = async (folder: string | null) => { if (busy || team.directory === null) return; setRefused(''); const answer = await onSet({ action: 'bot-team-inbox', directory: team.directory, folder }); if (answer) setRefused(answer.message); };
+  const choose = async () => { if (busy) return; const folder = await onPick(); if (folder) await set(folder); };
+  return <BotDialog titleId={`${id}-title`} busy={busy} onClose={onClose}><div className="bot-dialog-body">
+    <h2 id={`${id}-title`}>Inbox folder for the {team.name} team</h2>
+    <p className="bot-dialog-lead">{INBOX_WORDS}</p>
+    {inbox ? <>
+      <p className="ui-field"><span>Folder</span><code title={inbox.folder}>{inbox.folder}</code></p>
+      {inbox.problem && <p className="ui-hint" role="status">{inbox.problem}</p>}
+      <h3>Last requests</h3>
+      {inbox.recent.length ? <ul className="bot-inbox-list">{inbox.recent.map((item) => <li key={`${item.name}-${item.at}`}><b>{item.name}</b> <span>{INBOX_STATE_WORD[item.state]}</span>{item.report ? <span>, report {item.report}</span> : null}{item.note ? <span>. {item.note}</span> : null}</li>)}</ul> : <p className="bot-none">Nothing has been taken from it yet.</p>}
+    </> : <p className="bot-none">It is off. The team gets no work from a folder.</p>}
+    {refused && <p className="error-message" role="alert">{refused}</p>}
+    <div className="bot-dialog-end"><button type="button" className="button secondary" data-first onClick={onClose}>Close</button>
+      {inbox && <button type="button" className="button secondary" aria-disabled={busy || undefined} onClick={() => void set(null)}>Turn it off</button>}
+      <button type="button" className="button primary" aria-disabled={busy || undefined} onClick={() => void choose()}><FolderOpen aria-hidden="true" />{inbox ? 'Choose another folder' : 'Choose a folder'}</button></div>
   </div></BotDialog>;
 }

@@ -183,6 +183,8 @@ const WorkBlock = memo(function WorkBlock({ work, team, request, thread, stoppab
 });
 /** The person's message, with the bots it named picked out. */
 function PersonLine({ message, team }: { message: RoomPerson; team: BotTeam<BotView> }) {
+  // A file from the team's inbox folder is outside text, not the person's: a request line saying where it came from, never their bubble (section 23.14).
+  if (message.inbox) return <div className="bot-room-line bot-room-inbox" data-room-item={message.id}><b>From the team’s inbox: {message.inbox}</b><p className="bot-room-inbox-text">{message.text}</p><span className="bot-room-time" title={when(message.at)}>{timeOf(message.at)}</span></div>;
   const named = roomMentions(message.text, team.bots); const lead = named && 'bots' in named && message.text.endsWith(named.rest) ? message.text.slice(0, message.text.length - named.rest.length) : '';
   return <div className="chat-message user bot-room-you" data-room-item={message.id}>{message.dailyId ? <b>Scheduled review</b> : <span className="tr-sr-only">You said:</span>}
     <p className="chat-user-text">{lead && <b className="bot-room-at">{lead}</b>}{lead ? message.text.slice(lead.length) : message.text}</p>

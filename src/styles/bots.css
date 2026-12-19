@@ -106,6 +106,9 @@ button.bot-fact:hover, button.bot-item:hover { border-color: var(--tr-line); bac
 .bot-room-row, .bot-turn-plain { display: contents; }
 .bot-room-day { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-faint); text-align: center; }
 .bot-room-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; min-width: 0; margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); text-align: center; overflow-wrap: anywhere; }
+.bot-room-inbox { flex-direction: column; align-items: stretch; gap: 4px; padding: 8px 12px; border: 1px dashed var(--tr-line-strong); border-radius: var(--tr-radius-md, 8px); text-align: left; }
+.bot-room-inbox-text { margin: 0; white-space: pre-wrap; color: var(--tr-fg); }
+.bot-inbox-list { margin: 4px 0 0; padding-left: 18px; font: var(--tr-t-small); }
 .bot-room-line .bot-face, .bot-room-msg > .bot-face { --ring: var(--tr-bg); }
 .bot-room-you { gap: 4px; } .bot-room-time, .bot-room-by > span { font: var(--tr-t-small); color: var(--tr-fg-faint); }
 .bot-room-at { color: var(--tr-accent); font-weight: 600; }
