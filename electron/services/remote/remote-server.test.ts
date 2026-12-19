@@ -1492,7 +1492,7 @@ describe('the phone app from another of the person’s computers', () => {
 
 describe('requests only one kind of device may make', () => {
   const call = (server: RemoteServer, token: string, pathname: string, body: unknown) => fetch(base(server) + pathname, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  it('pastes images only from a linked computer, and only PNG or JPEG', async () => {
+  it('pastes images only from a linked computer or a phone that may start agents, and only PNG or JPEG', async () => {
     const { server } = await remote(); await server.setEnabled(true); const phone = await paired(server); const linked = await computer(server);
     const text = Buffer.from('plain text, not a picture').toString('base64');
     expect((await call(server, phone, '/api/paste-image', { sessionId: 's1', runId: 'r1', image: text })).status).toBe(403);
@@ -1501,5 +1501,118 @@ describe('requests only one kind of device may make', () => {
   it('gives keys to the person’s other computers only to a phone', async () => {
     const { server } = await remote(); await server.setEnabled(true); const linked = await computer(server);
     expect((await call(server, linked, '/api/computer-key', { id: '11111111-1111-4111-8111-111111111111' })).status).toBe(403);
+  });
+});
+
+describe('what a phone that may start agents can do like the computer\'s own window', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]).toString('base64');
+  const TASK = '0f8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d'; const SESSION = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e';
+  const call = (server: RemoteServer, token: string, pathname: string, body: unknown) => fetch(base(server) + pathname, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const read = (server: RemoteServer, token: string, pathname: string) => fetch(base(server) + pathname, { headers: { Authorization: `Bearer ${token}` } });
+
+  it('pastes a picture for a phone that may start agents into its own terminal channels only, and puts nothing on the clipboard otherwise', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host; const pasted: { reference: RunReference; size: number }[] = [];
+    host.pasteImage = async (reference, image) => { pasted.push({ reference, size: image.length }); };
+    host.sessions = () => [{ id: 's1', title: 'One', engine: 'claude' }, { id: 's2', title: 'Chat', engine: 'claude', chat: true }, { id: 'seat', title: 'Seat', engine: 'codex', chat: true, seatedAt: 's2' }];
+    await server.setEnabled(true); const token = await paired(server); const body = { sessionId: 's1', runId: 'r1', image: PNG };
+    // Watch only: refused by the computer, before the picture is read and after.
+    const refused = await call(server, token, '/api/paste-image', body); expect(refused.status).toBe(403); expect((await refused.json() as { error: string }).error).toMatch(/Can start and stop agents/); expect(pasted).toEqual([]);
+    server.setCanRun(server.status().devices[0].id, true);
+    expect((await call(server, token, '/api/paste-image', body)).status).toBe(200); expect(pasted).toEqual([{ reference: { sessionId: 's1', runId: 'r1' }, size: 24 }]);
+    // A chat, a seat, a channel of another computer, and anything that is not a PNG or JPEG are refused; so is a picture past 15 MB.
+    expect((await call(server, token, '/api/paste-image', { ...body, sessionId: 's2' })).status).toBe(400); expect((await call(server, token, '/api/paste-image', { ...body, sessionId: 'seat' })).status).toBe(400); expect((await call(server, token, '/api/paste-image', { ...body, sessionId: 'elsewhere' })).status).toBe(400);
+    expect((await call(server, token, '/api/paste-image', { ...body, image: Buffer.from('plain text, not a picture').toString('base64') })).status).toBe(400);
+    expect((await call(server, token, '/api/paste-image', { ...body, image: 'A'.repeat(Math.ceil(15 * 1024 * 1024 / 3) * 4 + 4) })).status).toBe(400);
+    expect(pasted).toHaveLength(1);
+    // Taken away while the picture arrives (a phone that is removed meanwhile gets 401, one made watch-only 403).
+    const slow = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/paste-image', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }); const done = new Promise<number>((resolve) => slow.on('response', (response) => { response.resume(); resolve(response.statusCode!); }));
+    const json = JSON.stringify(body); slow.write(json.slice(0, 10)); await new Promise((resolve) => setTimeout(resolve, 50)); server.setCanRun(server.status().devices[0].id, false); slow.end(json.slice(10));
+    expect(await done).toBe(403); expect(pasted).toHaveLength(1);
+  });
+
+  it('shows a channel\'s folder and model, and its usage facts apart from the list', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host;
+    host.sessions = () => [{ id: 's1', title: 'One', engine: 'claude', directory: '/work/app', model: 'claude-opus-5-5' }, { id: 's2', title: 'Two', engine: 'codex' }];
+    host.channelFacts = () => ({ s1: { model: 'claude-opus-5-5', context: { used: 45000, limit: 0 }, tokens: 1200, cost: 0.5 }, s2: { tokens: 0, cost: null } });
+    await server.setEnabled(true); const token = await paired(server);
+    const list = await (await read(server, token, '/api/channels')).json() as { sessionId: string; directory?: string; model?: string }[];
+    expect(list[0]).toMatchObject({ sessionId: 's1', directory: '/work/app', model: 'claude-opus-5-5' }); expect(list[1]).not.toHaveProperty('directory'); expect(list[1]).not.toHaveProperty('model');
+    // Any paired phone reads the facts; a Claude window is never guessed (limit 0 stays 0).
+    expect(await (await read(server, token, '/api/channel-usage')).json()).toEqual({ s1: { model: 'claude-opus-5-5', context: { used: 45000, limit: 0 }, tokens: 1200, cost: 0.5 }, s2: { tokens: 0, cost: null } });
+    expect((await fetch(base(server) + '/api/channel-usage')).status).toBe(401);
+    delete host.channelFacts; expect((await read(server, token, '/api/channel-usage')).status).toBe(409);
+  });
+
+  it('gives the 7, 14 and 30 day windows to any paired phone, and refuses any other length', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host; const asked: number[] = [];
+    host.usagePeriod = (days) => { asked.push(days); return { days, tokens: { claude: 10, codex: 5 }, cost: 1, sessions: 0, overContext: 0, rows: [], more: 0 }; };
+    await server.setEnabled(true); const token = await paired(server);
+    for (const days of [7, 14, 30]) expect(await (await read(server, token, `/api/usage-period?days=${days}`)).json()).toMatchObject({ days });
+    for (const bad of ['', '1', '8', '31', '7.5', '-7', 'x', '7;8']) expect((await read(server, token, `/api/usage-period?days=${encodeURIComponent(bad)}`)).status, bad).toBe(400);
+    expect(asked).toEqual([7, 14, 30]); expect((await fetch(base(server) + '/api/usage-period?days=7')).status).toBe(401);
+  });
+
+  describe('tasks', () => {
+    async function board() {
+      const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host; const calls: unknown[] = [];
+      host.tasks = () => [{ id: TASK, title: 'Fix login', details: 'Look at the form.', directory: '/work/app', sessionId: SESSION, scope: ['src/**'], status: 'active', notes: 'Careful', verificationId: null, createdAt: '2026-11-01T10:00:00.000Z', sentAt: '2026-11-02T10:00:00.000Z', outcome: 'blocked', outcomeNote: 'Which file?', pullRequest: 'https://github.com/o/r/pull/3' }];
+      host.sessions = () => [{ id: SESSION, title: 'One', engine: 'claude' }, { id: 'seat', title: 'Seat', engine: 'codex', chat: true, seatedAt: SESSION }];
+      host.projects = () => [{ directory: '/work/app', name: 'app', open: true }];
+      host.taskSave = async (save) => { calls.push(['save', save]); }; host.taskSend = async (id) => { calls.push(['send', id]); }; host.taskRemove = async (id) => { calls.push(['remove', id]); };
+      host.taskDetail = async () => ({ branch: 'feat/login', head: 'abc1234' });
+      await server.setEnabled(true); return { server, host, calls, token: await paired(server) };
+    }
+    it('lists every field a task has, the whole folder only for a phone that may start agents, and its branch when asked', async () => {
+      const { server, token } = await board();
+      const [watch] = await (await read(server, token, '/api/tasks')).json() as Record<string, unknown>[];
+      expect(watch).toMatchObject({ details: 'Look at the form.', notes: 'Careful', blocked: 'Which file?', pullRequest: 'https://github.com/o/r/pull/3', folder: 'app' }); expect(watch).not.toHaveProperty('directory');
+      server.setCanRun(server.status().devices[0].id, true);
+      expect(((await (await read(server, token, '/api/tasks')).json()) as Record<string, unknown>[])[0]).toMatchObject({ directory: '/work/app' });
+      expect(await (await read(server, token, `/api/task-detail?id=${TASK}`)).json()).toEqual({ branch: 'feat/login', head: 'abc1234' });
+      expect((await read(server, token, '/api/task-detail?id=nope')).status).toBe(400); expect((await read(server, token, `/api/task-detail?id=${SESSION}`)).status).toBe(400);
+    });
+    it('refuses a watch-only phone and a linked computer everything that changes a task, before and after the body, and saves nothing', async () => {
+      const { server, calls, token } = await board(); const linked = await computer(server);
+      const save = { title: 'New', directory: '/work/app', sessionId: null };
+      for (const [path, body] of [['/api/task-save', save], ['/api/task-send', { id: TASK }], ['/api/task-remove', { id: TASK }]] as const) {
+        const refused = await call(server, token, path, body); expect(refused.status, path).toBe(403); expect((await refused.json() as { error: string }).error).toMatch(/Can start and stop agents/);
+        expect((await call(server, linked, path, body)).status, `${path} (linked)`).toBe(403);
+      }
+      // Allowed while the request arrives, taken away before it is read in full.
+      server.setCanRun(server.status().devices[0].id, true);
+      const slow = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/task-remove', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }); const done = new Promise<number>((resolve) => slow.on('response', (response) => { response.resume(); resolve(response.statusCode!); }));
+      const json = JSON.stringify({ id: TASK }); slow.write(json.slice(0, 5)); await new Promise((resolve) => setTimeout(resolve, 50)); server.setCanRun(server.status().devices[0].id, false); slow.end(json.slice(5));
+      expect(await done).toBe(403); expect(calls).toEqual([]);
+    });
+    it('saves, sends and removes for a phone that may start agents, taking a folder only from the computer\'s projects and a channel only from its own', async () => {
+      const { server, calls, token } = await board(); server.setCanRun(server.status().devices[0].id, true);
+      expect((await call(server, token, '/api/task-save', { title: 'New', details: 'Do it', directory: '/work/app', sessionId: SESSION })).status).toBe(200);
+      expect((await call(server, token, '/api/task-save', { id: TASK, title: 'Edited', notes: 'n', directory: '/work/app', sessionId: null })).status).toBe(200);
+      expect((await call(server, token, '/api/task-send', { id: TASK })).status).toBe(200); expect((await call(server, token, '/api/task-remove', { id: TASK })).status).toBe(200);
+      expect(calls).toEqual([['save', { title: 'New', details: 'Do it', directory: '/work/app', sessionId: SESSION }], ['save', { id: TASK, title: 'Edited', notes: 'n', directory: '/work/app', sessionId: null }], ['send', TASK], ['remove', TASK]]);
+      const before = calls.length;
+      // A folder the computer does not list, a relative or ".." one, an unknown channel, a Round Table seat, an unknown task, and bad text.
+      for (const bad of [{ directory: '/etc' }, { directory: '../work/app' }, { directory: 'work/app' }, { directory: '/work/app/../../etc' }, { directory: '/work/app\0' }, { sessionId: 'elsewhere' }, { sessionId: 'seat' }, { id: '3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f' }, { title: '   ' }, { title: 'x'.repeat(151) }, { details: 'x'.repeat(2001) }, { notes: 'x'.repeat(2001) }, { status: 'done' }, { scope: ['**'] }, { verificationId: SESSION }])
+        expect((await call(server, token, '/api/task-save', { title: 'T', directory: '/work/app', sessionId: null, ...bad })).status, JSON.stringify(bad)).toBe(400);
+      for (const path of ['/api/task-send', '/api/task-remove']) for (const bad of [{ id: '3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f' }, { id: 'x' }, {}, { id: TASK, extra: 1 }]) expect((await call(server, token, path, bad)).status, `${path} ${JSON.stringify(bad)}`).toBe(400);
+      expect(calls).toHaveLength(before);
+      // The computer says why it could not send (a stopped channel, a Round Table), and the phone shows that.
+      (server as unknown as { host: RemoteHost }).host.taskSend = async () => { throw new HubError('TASK_CHANNEL', 'Start that channel first, then send the task.'); };
+      expect(await (await call(server, token, '/api/task-send', { id: TASK })).json()).toEqual({ error: 'Start that channel first, then send the task.' });
+    });
+  });
+
+  it('closes a channel and duplicates one through the routes the computer already has, for a phone that may start agents', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host; const controls: unknown[] = []; const adds: unknown[][] = [];
+    host.control = async (sessionId, control) => { controls.push([sessionId, control]); }; host.add = async (...args) => { adds.push(args); };
+    await server.setEnabled(true); const token = await paired(server);
+    expect((await call(server, token, '/api/control', { sessionId: 's1', control: 'close' })).status).toBe(403); expect((await call(server, token, '/api/channel-add', { engine: 'claude', like: 's1' })).status).toBe(403);
+    server.setCanRun(server.status().devices[0].id, true);
+    expect((await call(server, token, '/api/control', { sessionId: 's1', control: 'close' })).status).toBe(200); expect(controls).toEqual([['s1', 'close']]);
+    expect((await call(server, token, '/api/channel-add', { engine: 'claude', chat: true, like: 's1' })).status).toBe(200); expect(adds).toEqual([['claude', true, 's1', undefined, undefined]]);
+    expect((await call(server, token, '/api/channel-add', { engine: 'claude', like: 'not-a-channel' })).status).toBe(400);
+    // The computer keeps at least one channel: its window says so, and the phone shows it.
+    host.control = async () => { throw new HubError('REMOTE_CONTROL', 'This is the only channel on this computer, so it was stopped but not closed.'); };
+    expect(await (await call(server, token, '/api/control', { sessionId: 's1', control: 'close' })).json()).toEqual({ error: 'This is the only channel on this computer, so it was stopped but not closed.' });
   });
 });

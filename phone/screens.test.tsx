@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { botAct, BotLearned, RoomLog, TeamRoomScreen, botGroups, botNameWords, botPausedNote, BotsList, botStateWords, LeaveHandoff, LimitNote, LoadError, replyWords, SettingResults, settingNumber, teamLine, waitWords, withNextStep } from './screens';
+import { PHONE_SETTINGS } from '../shared/phone-settings';
+import { botAct, BotLearned, QuietRow, TaskFormView, RoomLog, TeamRoomScreen, botGroups, botNameWords, botPausedNote, BotsList, botStateWords, LeaveHandoff, LimitNote, LoadError, replyWords, SettingResults, settingNumber, teamLine, waitWords, withNextStep } from './screens';
 import { unreadReplies } from './state';
 import type { RemoteBots, RemoteRoom } from '../shared/remote';
 import type { RemoteBotChat } from '../shared/bot-chat';
@@ -212,5 +213,20 @@ describe('a team’s room on the phone (docs/bots.md, section 23.9)', () => {
     const html = renderToStaticMarkup(<BotsList data={bots} chats={null} seen={{}} canRun={false} act={() => {}} openChannel={() => {}} openRoom={() => {}} />);
     expect(html.match(/>Team room</g)).toHaveLength(1); expect(html).toContain('aria-label="Open the Coding-Hub team room"'); expect(html).not.toContain('Open the Empty-Site team room'); expect(html).not.toContain('Open the Not in a project team room');
     expect(renderToStaticMarkup(<BotsList data={bots} chats={null} seen={{}} canRun={false} act={() => {}} openChannel={() => {}} />)).not.toContain('Team room');
+  });
+});
+
+describe('a task on the phone', () => {
+  const projects = [{ directory: '/work/app', name: 'app', open: true }, { directory: '/work/api', name: 'api', open: false }];
+  const form = { title: 'Fix', details: 'd', notes: 'n', directory: '/work/app', sessionId: '' };
+  it('chooses its folder only among the computer\'s projects and its channel among the computer\'s channels', () => {
+    const html = renderToStaticMarkup(<TaskFormView form={form} projects={projects} channels={[{ sessionId: 's1', label: 'CH1 · One' }]} busy={false} error="" onChange={() => {}} onSave={() => {}} onCancel={() => {}} />);
+    expect(html).toContain('New task'); expect(html).toContain('app · /work/app (open project)'); expect(html).toContain('api · /work/api'); expect(html).toContain('CH1 · One'); expect(html).not.toContain('type="text" value="/work');
+    expect(renderToStaticMarkup(<TaskFormView form={{ ...form, id: 't' }} projects={projects} channels={[]} busy error="That folder is not one of this computer’s projects." onChange={() => {}} onSave={() => {}} onCancel={() => {}} />)).toMatch(/Edit task.*role="alert".*disabled/s);
+  });
+  it('shows the bots\' quiet hours as a switch and two times, only while on', () => {
+    const setting = PHONE_SETTINGS.find((item) => item.field === 'quietHours')!;
+    const html = (value: { from: string; to: string } | null) => renderToStaticMarkup(<QuietRow setting={setting} value={value} disabled={false} onSave={() => {}} onRefuse={() => {}} />);
+    expect(html(null)).toContain('Quiet hours for bots'); expect(html(null)).not.toContain('type="time"'); expect(html({ from: '22:00', to: '07:00' })).toContain('value="22:00"'); expect(html({ from: '22:00', to: '07:00' })).toContain('value="07:00"');
   });
 });
