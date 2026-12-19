@@ -92,6 +92,7 @@ import { Plugins, type PluginContext } from './services/plugins/plugins';
 import { PluginApi } from './services/plugins/plugin-api';
 import type { PluginEventName } from '../shared/plugins';
 import { gpuCrashWindows, HostHealth, mainStalls, pruneCrashDumps, timed } from './services/storage/host-health';
+import { warmProcessList } from './services/cli/windows-tree';
 import { chatImage, chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, submitSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
 import { DOWNLOADS_URL } from '../shared/updates';
 import { RepositoryFiles } from './services/repository/filesystem';
@@ -1586,6 +1587,8 @@ else app.whenReady().then(() => {
   mainStalls.start((ms, job) => hostHealth?.stall('main', 'main-stall', ms, job));
   powerMonitor.on('suspend', () => mainStalls.skip()); powerMonitor.on('resume', () => { mainStalls.skip(); linked?.resumed(); });
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu()));
+  // The kept process lister starts a few seconds in, so the first Stop does not wait for PowerShell to start (windows-tree.ts).
+  setTimeout(() => warmProcessList(), 5000).unref?.();
   try { const dumps = path.join(storageRoot, 'crash-dumps'); fs.mkdirSync(dumps, { recursive: true, mode: 0o700 }); app.setPath('crashDumps', dumps); crashReporter.start({ uploadToServer: false, ignoreSystemCrashHandler: false }); void pruneCrashDumps(dumps).catch(() => {}); }
   catch { hostHealth.record('crash-dump-setup-unavailable'); }
   try { storage = new WorkspaceStorage(storageRoot, reportStorageError); }
