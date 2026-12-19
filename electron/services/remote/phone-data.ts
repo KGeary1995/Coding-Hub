@@ -1,9 +1,9 @@
-import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
+import { freshInput, newTokens, todayTotals, type DayUsage, type HubPreferences, type MemoryNote, type UsageRecord } from '../../../shared/hub';
 import { createHmac, randomBytes } from 'node:crypto';
 import { botDoing, botLabels, botProblem, botTeams, OWN_TEAM, OWN_TEAM_NAME, pausedWorkWords, teamLabel, teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import type { NativeConversation, Task } from '../../../shared/workbench';
-import type { RemoteBot, RemoteBotAction, RemoteBots, RemoteBotTeam, RemoteBotWaiting, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteTaskStatus, RemoteUsage } from '../../../shared/remote';
+import type { RemoteBot, RemoteBotAction, RemoteBots, RemoteBotTeam, RemoteBotWaiting, RemoteChannelFactsMap, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteTaskSave, RemoteTaskStatus, RemoteUsage, RemoteUsagePeriod } from '../../../shared/remote';
 import { botHasChat, type BotData, type BotRequest, type BotView } from '../../../shared/bots';
 import type { LearnedItem } from '../../../shared/bot-learning';
 import { describeCron } from '../../../shared/cron';
@@ -25,11 +25,53 @@ export function remoteUsage(today: DayUsage, limits: PlanLimits[], budget: Pick<
   return { day: today.day, tokens: { claude: today.claude, codex: today.codex, ...(today.gemini ? { gemini: today.gemini } : {}), ...(today.hermes ? { hermes: today.hermes } : {}) }, cost: today.cost, complete: today.complete, ...(today.others?.length ? { others: today.others.map(({ machine, tokens, cost }) => ({ machine, tokens, cost })) } : {}), limits,
     budget: set ? { tokens: budget.dailyTokens || null, dollars: budget.dailyCost || null, warnAt: (budget.limitWarning ?? DEFAULT_WARNING) / 100 } : null };
 }
-/** Newest change first; `channel` from the channel's place in this computer's workspace. */
-export function remoteTasks(tasks: Task[], sessionIds: string[]): RemoteTask[] {
+/**
+ * Newest change first; `channel` from the channel's place in this computer's workspace. `folders`: the whole folder too, for a
+ * phone that may start and stop agents (it is offered the computer's projects then; a watch-only phone is told the last part).
+ */
+export function remoteTasks(tasks: Task[], sessionIds: string[], folders = false): RemoteTask[] {
   return tasks.map((task): RemoteTask => { const index = task.sessionId ? sessionIds.indexOf(task.sessionId) : -1;
-    return { id: task.id, title: task.title, status: TO_PHONE[task.status], sessionId: task.sessionId, channel: index >= 0 ? index + 1 : null, files: task.scope, updatedAt: task.sentAt ?? task.createdAt, ...(task.outcome ? { outcome: task.outcome } : {}) }; })
+    return { id: task.id, title: task.title, status: TO_PHONE[task.status], sessionId: task.sessionId, channel: index >= 0 ? index + 1 : null, files: task.scope, updatedAt: task.sentAt ?? task.createdAt, ...(task.outcome ? { outcome: task.outcome } : {}),
+      ...(task.details ? { details: task.details } : {}), ...(task.notes ? { notes: task.notes } : {}), ...(task.outcome === 'blocked' && task.outcomeNote ? { blocked: task.outcomeNote } : {}), ...(task.pullRequest ? { pullRequest: task.pullRequest } : {}),
+      folder: lastSegment(task.directory), ...(folders ? { directory: task.directory } : {}) }; })
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+/**
+ * What task-save is given for a phone's new or edited task. A new one is To do with the whole project (`**`) and no check; an
+ * edited one keeps its status, files, check (unless its folder changed: a check belongs to one folder), notes (unless the phone sent
+ * them) and everything the host keeps. `directory` is already one of the computer's own projects (the route checked it).
+ */
+export function phoneTaskFields(save: RemoteTaskSave, existing: Task | undefined) {
+  const details = save.details?.trim();
+  return { ...(existing ? { id: existing.id } : {}), title: save.title.trim(), ...(details ? { details } : {}), directory: save.directory, sessionId: save.sessionId,
+    scope: existing?.scope ?? ['**'], status: existing?.status ?? 'queued' as const, notes: save.notes ?? existing?.notes ?? '', verificationId: existing && existing.directory === save.directory ? existing.verificationId : null };
+}
+/** Each channel's usage facts, from the computer's own usage records (`channels`: each channel's id and its current run). */
+export function remoteChannelFacts(records: UsageRecord[], channels: { id: string; runId: string | null }[], now = new Date()): RemoteChannelFactsMap {
+  const facts: RemoteChannelFactsMap = {};
+  for (const { id, runId } of channels) {
+    const run = runId ? records.find((record) => record.runId === runId) : undefined; const today = todayTotals(records.filter((record) => record.sessionId === id), now);
+    facts[id] = { ...(run?.model ? { model: run.model } : {}), ...(run?.context ? { context: { used: run.context.used, limit: run.context.limit } } : {}), tokens: today.tokens, cost: today.cost };
+  }
+  return facts;
+}
+/** The sessions the Usage page lists at most, newest first: the rest are counted (`more`). */
+export const USAGE_ROWS = 100;
+/** The first moment of a window of `days` local days ending today (the computer's own: usage-summary.ts windowStart). */
+const windowStart = (days: number, now: Date) => { const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()); start.setDate(start.getDate() - (days - 1)); return start; };
+/** This computer's sessions that started in the last `days` days, as the Usage page totals and lists them (a custom agent's own sessions are listed, not counted: it reports no tokens of Trace's). */
+export function remoteUsagePeriod(records: UsageRecord[], days: 7 | 14 | 30, channelOf: (sessionId: string) => number | null, now = new Date()): RemoteUsagePeriod {
+  const from = windowStart(days, now).getTime();
+  const inside = records.filter((record) => !record.machine && Date.parse(record.timestamp) >= from).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  const tokens = { claude: 0, codex: 0, gemini: 0, hermes: 0 }; let cost: number | null = null; let overContext = 0;
+  for (const record of inside) {
+    if (record.context && record.context.limit > 0 && record.context.used / record.context.limit >= 0.8) overContext++;
+    if (record.engine === 'custom') continue;
+    tokens[record.engine] += newTokens(record); if (record.cost !== null) cost = (cost ?? 0) + record.cost;
+  }
+  return { days, tokens: { claude: tokens.claude, codex: tokens.codex, ...(tokens.gemini ? { gemini: tokens.gemini } : {}), ...(tokens.hermes ? { hermes: tokens.hermes } : {}) }, cost, sessions: inside.length, overContext,
+    rows: inside.slice(0, USAGE_ROWS).map((record) => ({ at: record.timestamp, engine: record.engine, model: record.model, channel: channelOf(record.sessionId), folder: lastSegment(record.cwd), input: freshInput(record), output: record.output, cached: record.cached, context: record.context ? { used: record.context.used, limit: record.context.limit } : null, cost: record.cost })),
+    more: Math.max(0, inside.length - USAGE_ROWS) };
 }
 /** What a phone shows of a bot's learning: the newest 20, a lesson's text at most 600 characters. */
 export const LEARNED_ON_PHONE = 20;

@@ -3,15 +3,15 @@ import { createRoot } from 'react-dom/client';
 import { PLAN_NAME, readingTime, type PlanLimits } from '../shared/plan-limits';
 import { elsewhereTotal } from '../shared/hub';
 import { botTone } from '../shared/bots';
-import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteRoom, RemoteRoomMessage, RemoteTask, RemoteUsage } from '../shared/remote';
+import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteRoom, RemoteRoomMessage, RemoteTask, RemoteTaskDetail, RemoteUsage, RemoteUsagePeriod } from '../shared/remote';
 import { ROOM_STATE_WORD, stopWords, tooLong, workTitle } from '../shared/bot-room';
 import type { RemoteBotChat } from '../shared/bot-chat';
-import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
+import { PHONE_SETTINGS, validQuietHours, type PhoneQuietHours, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
 import { LevelMeter } from '../src/components/LevelMeter';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
-import { BOT_CHATS_EVENT, repliesSeen, resetText, taskFlag, unreadReplies, type BotReplies } from './state';
+import { BOT_CHATS_EVENT, compactTokens, contextOf, filterHistory, repliesSeen, resetText, REVIEW_NOTE, taskFlag, taskForm, taskMoves, taskRequest, unreadReplies, type BotReplies, type TaskForm } from './state';
 import { ENGINE_ICON, iconSvg } from './icons';
 
 /**
@@ -53,7 +53,41 @@ export function LoadError({ message, onRetry, next }: { message: string; onRetry
   return <div className="load-error" role="alert"><p className="error">{message}{next ? ` ${next}` : ''}</p><button type="button" className="small" onClick={onRetry}>Retry</button></div>;
 }
 
+/** Today, or the last 7, 14 or 30 days with the sessions in them, as the computer's Usage page has them. */
+const USAGE_WINDOWS = [{ days: 1, label: 'Today' }, { days: 7, label: '7 days' }, { days: 14, label: '14 days' }, { days: 30, label: '30 days' }] as const;
 function UsageScreen() {
+  const [days, setDays] = useState<1 | 7 | 14 | 30>(1);
+  return <>
+    <div className="row usage-windows" role="group" aria-label="Period">{USAGE_WINDOWS.map((window) => <button key={window.days} type="button" className={`small${window.days === days ? ' primary' : ''}`} aria-pressed={window.days === days} onClick={() => setDays(window.days)}>{window.label}</button>)}</div>
+    {days === 1 ? <UsageToday /> : <UsagePeriodView days={days} />}
+  </>;
+}
+/** One window's totals and its sessions, newest first (this computer's own sessions that started in it). */
+export function UsagePeriodView({ days }: { days: 7 | 14 | 30 }) {
+  const [period, error, reload] = useRoute<RemoteUsagePeriod>(`/api/usage-period?days=${days}`);
+  if (error) return <LoadError message={error} onRetry={reload} />;
+  if (!period) return <p className="dim">Loading…</p>;
+  const gemini = period.tokens.gemini ?? 0; const hermes = period.tokens.hermes ?? 0; const total = period.tokens.claude + period.tokens.codex + gemini + hermes;
+  return <>
+    <Section title={`Last ${days} days`}>
+      <div className="metrics"><p className="metric">{compactTokens(total)} <small>tokens</small></p>{period.cost !== null && <span className="metric-side">${period.cost.toFixed(2)}</span>}</div>
+      <p className="split"><span className="claude"><i />Claude {compactTokens(period.tokens.claude)}</span><span className="codex"><i />Codex {compactTokens(period.tokens.codex)}</span>{gemini > 0 && <span className="gemini"><i />Gemini {compactTokens(gemini)}</span>}{hermes > 0 && <span className="hermes"><i />Hermes {compactTokens(hermes)}</span>}</p>
+      <p className="meta">{period.sessions} {period.sessions === 1 ? 'session' : 'sessions'} · {period.overContext} nearly full (80% or more). From this computer’s own sessions, by the day each started; the agents’ other records are not in it.</p>
+    </Section>
+    <Section title="Sessions" count={period.sessions}>
+      {!period.rows.length && <Empty title="No sessions in this window">Usage appears once an agent records a session.</Empty>}
+      <div className="rows">{period.rows.map((row, index) => { const context = contextOf(row.context); return <article key={`${row.at}-${index}`} className="task usage-session"><div>
+        <strong>{row.channel ? `CH${row.channel} · ` : ''}{row.engine === 'custom' ? 'Agent' : row.engine === 'claude' ? 'Claude Code' : row.engine === 'codex' ? 'Codex' : row.engine === 'gemini' ? 'Gemini' : 'Hermes'}{row.model ? ` · ${row.model}` : ''}</strong>
+        <p className="meta">{when(row.at)}{row.folder ? ` · ${row.folder}` : ''}</p>
+        <p className="meta">In {compactTokens(row.input)} · Out {compactTokens(row.output)} · Cache {compactTokens(row.cached)}{context ? ` · ${context.text}` : ''}{row.cost !== null ? ` · $${row.cost.toFixed(2)}` : ''}</p>
+        {context?.ratio != null && <Meter ratio={context.ratio} label={`${context.text} of the window`} />}
+      </div></article>; })}</div>
+      {period.more > 0 && <p className="dim">And {period.more} earlier {period.more === 1 ? 'session' : 'sessions'}.</p>}
+      <div className="card-actions"><button type="button" className="quiet" onClick={reload}>Refresh</button></div>
+    </Section>
+  </>;
+}
+function UsageToday() {
   const [usage, error, reload] = useRoute<RemoteUsage>('/api/usage');
   if (error) return <LoadError message={error} onRetry={reload} />;
   if (!usage) return <p className="dim">Loading…</p>;
@@ -83,35 +117,92 @@ function UsageScreen() {
 }
 
 const COLUMNS: { status: RemoteTask['status']; label: string }[] = [{ status: 'todo', label: 'To do' }, { status: 'working', label: 'Working' }, { status: 'review', label: 'Ready for review' }, { status: 'done', label: 'Done' }];
-function TasksScreen({ canRun, openChannel, hasChannel }: { canRun: boolean; openChannel: (sessionId: string) => void; hasChannel: (sessionId: string) => boolean }) {
-  const [tasks, error, reload] = useRoute<RemoteTask[]>('/api/tasks'); const [note, setNote] = useState('');
-  const move = async (task: RemoteTask, status: RemoteTask['status']) => { setNote(''); try { await post('/api/task-status', { id: task.id, status }); reload(); } catch (e) { setNote((e as Error).message); } };
+/** A channel a task may be given to: its place and name on this computer. */
+export interface ChannelChoice { sessionId: string; label: string }
+/**
+ * A task made or changed on the phone. Its folder is chosen only from the computer's own projects and its channel from the computer's
+ * own channels; the computer checks both again, and keeps the files and check it has for the task.
+ */
+export function TaskFormView({ form, projects, channels, busy, error, onChange, onSave, onCancel }: { form: TaskForm; projects: readonly RemoteProject[]; channels: readonly ChannelChoice[]; busy: boolean; error: string; onChange: (form: TaskForm) => void; onSave: () => void; onCancel: () => void }) {
+  const set = (change: Partial<TaskForm>) => onChange({ ...form, ...change });
+  return <form className="phone-card task-form" onSubmit={(event) => { event.preventDefault(); onSave(); }}>
+    <h2>{form.id ? 'Edit task' : 'New task'}</h2>
+    <label className="field">Title<input value={form.title} maxLength={150} onChange={(event) => set({ title: event.target.value })} /></label>
+    <label className="field">What the agent should do<textarea rows={4} value={form.details} maxLength={2000} onChange={(event) => set({ details: event.target.value })} /></label>
+    <label className="field">Notes<textarea rows={2} value={form.notes} maxLength={2000} onChange={(event) => set({ notes: event.target.value })} /></label>
+    <label className="field">Project<select value={form.directory} onChange={(event) => set({ directory: event.target.value })}>{!projects.some((project) => project.directory === form.directory) && <option value={form.directory}>{form.directory || 'Choose a project'}</option>}{projects.map((project) => <option key={project.directory} value={project.directory}>{project.name} · {project.directory}{project.open ? ' (open project)' : ''}</option>)}</select></label>
+    <label className="field">Channel<select value={form.sessionId} onChange={(event) => set({ sessionId: event.target.value })}><option value="">None yet</option>{channels.map((channel) => <option key={channel.sessionId} value={channel.sessionId}>{channel.label}</option>)}</select></label>
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="row"><button type="submit" className="primary small" disabled={busy}>Save task</button><button type="button" className="small" disabled={busy} onClick={onCancel}>Cancel</button></div>
+  </form>;
+}
+/** A card's fuller account, read when it is opened: what was asked, the notes, what a blocked agent needs, its pull request, folder and branch. */
+function TaskMore({ task, canRun }: { task: RemoteTask; canRun: boolean }) {
+  const [detail, setDetail] = useState<RemoteTaskDetail | null>(null); const [problem, setProblem] = useState(''); const [opened, setOpened] = useState(false);
+  useEffect(() => { if (!opened) return; let active = true; api(`/api/task-detail?id=${encodeURIComponent(task.id)}`).then((response) => response.json() as Promise<RemoteTaskDetail>).then((value) => { if (active) setDetail(value); }).catch((e) => { if (active) setProblem((e as Error).message); }); return () => { active = false; }; }, [opened, task.id]);
+  return <details className="task-more" onToggle={(event) => { if ((event.currentTarget as HTMLDetailsElement).open) setOpened(true); }}><summary>Details</summary>
+    {task.details && <p className="note-body">{task.details}</p>}
+    {task.notes && <p className="meta"><b>Notes</b> {task.notes}</p>}
+    {task.blocked && <p className="task-flag">The agent says it needs: {task.blocked}</p>}
+    {task.pullRequest && <p className="meta"><a href={task.pullRequest} target="_blank" rel="noopener noreferrer">Pull request</a> {task.pullRequest.replace('https://github.com/', '')}</p>}
+    <p className="meta"><b>Folder</b> <span className="mono">{canRun && task.directory ? task.directory : task.folder}</span></p>
+    {task.files.length > 0 && <p className="meta"><b>Files</b> {task.files.join(', ')}</p>}
+    {detail && <p className="meta"><b>Branch</b> <span className="mono">{detail.branch ?? 'none (not a Git folder, or no branch)'}</span>{detail.head ? <> · <span className="mono">{detail.head}</span></> : null}</p>}
+    {problem && <p className="dim">{problem}</p>}
+  </details>;
+}
+export function TasksScreen({ canRun, openChannel, hasChannel, channelChoices = () => [] }: { canRun: boolean; openChannel: (sessionId: string) => void; hasChannel: (sessionId: string) => boolean; channelChoices?: () => ChannelChoice[] }) {
+  const [tasks, error, reload] = useRoute<RemoteTask[]>('/api/tasks'); const [note, setNote] = useState(''); const [form, setForm] = useState<TaskForm | null>(null); const [formError, setFormError] = useState(''); const [busy, setBusy] = useState(false);
+  // The computer's own projects, which a task's folder is chosen from (a phone that may not start agents is not offered them, and cannot make tasks).
+  const [projects, setProjects] = useState<RemoteProject[]>([]);
+  useEffect(() => { if (canRun) void api('/api/projects').then((response) => response.json() as Promise<{ projects?: RemoteProject[] }>).then((body) => setProjects(Array.isArray(body.projects) ? body.projects : [])).catch(() => {}); }, [canRun]);
+  const act = async (path: string, body: unknown, done = '') => { setNote(''); try { await post(path, body); setNote(done); } catch (e) { setNote((e as Error).message); } reload(); };
+  const move = (task: RemoteTask, status: RemoteTask['status']) => { if (status === 'review' && !window.confirm(REVIEW_NOTE)) return; void act('/api/task-status', { id: task.id, status }); };
+  const remove = (task: RemoteTask) => { if (window.confirm(`Remove “${task.title}” from the Tasks board? This can’t be undone.`)) void act('/api/task-remove', { id: task.id }, 'Task removed.'); };
+  const save = async () => {
+    if (!form) return; const request = taskRequest(form, projects); if (typeof request === 'string') { setFormError(request); return; }
+    setBusy(true); setFormError(''); try { await post('/api/task-save', request); setForm(null); reload(); } catch (e) { setFormError((e as Error).message); } finally { setBusy(false); }
+  };
   if (error) return <LoadError message={error} onRetry={reload} />;
   if (!tasks) return <p className="dim">Loading…</p>;
+  const choices = channelChoices(); const open = (task: RemoteTask) => task.sessionId && hasChannel(task.sessionId) ? task.sessionId : null;
+  const edit = (task: RemoteTask) => { setFormError(''); setForm(taskForm(task, projects[0]?.directory)); };
   return <>
-    {note && <p className="error" role="alert">{note}</p>}
-    {!tasks.length && <Empty title="No tasks">Give a channel a task on the computer (Task on its tile).</Empty>}
+    {note && <p className="dim" role="status">{note}</p>}
+    {canRun && !form && <div className="row"><button type="button" className="primary small" disabled={!projects.length} onClick={() => { setFormError(''); setForm(taskForm(undefined, projects.find((project) => project.open)?.directory ?? projects[0]?.directory ?? '')); }}>New task</button>{!projects.length && <span className="dim">This computer lists no projects yet; make tasks on the computer.</span>}</div>}
+    {form && <TaskFormView form={form} projects={projects} channels={choices} busy={busy} error={formError} onChange={setForm} onSave={() => void save()} onCancel={() => setForm(null)} />}
+    {!tasks.length && <Empty title="No tasks">{canRun ? 'Make one with New task, or give a channel a task on the computer (Task on its tile).' : 'Give a channel a task on the computer (Task on its tile).'}</Empty>}
     {COLUMNS.map((column) => { const list = tasks.filter((task) => task.status === column.status); return list.length ? <Section key={column.status} title={column.label} count={list.length}>
-      <div className="rows">{list.map((task) => { const flag = column.status === 'working' ? taskFlag(task) : null; const open = task.sessionId && hasChannel(task.sessionId) ? task.sessionId : null; return <article key={task.id} className={`task${flag ? ` flagged ${task.outcome ?? ''}` : ''}`}><div>
+      <div className="rows">{list.map((task) => { const flag = column.status === 'working' ? taskFlag(task) : null; const channel = open(task); return <article key={task.id} className={`task${flag ? ` flagged ${task.outcome ?? ''}` : ''}`}><div>
         <strong>{task.title}</strong>
-        <p className="meta">{task.channel ? `CH${task.channel} · ` : ''}{when(task.updatedAt)}{task.files.length ? ` · ${task.files.length} file${task.files.length === 1 ? '' : 's'}` : ''}</p>
+        <p className="meta">{task.channel ? `CH${task.channel} · ` : ''}{when(task.updatedAt)}{task.folder ? ` · ${task.folder}` : ''}{task.files.length ? ` · ${task.files.length} file${task.files.length === 1 ? '' : 's'}` : ''}</p>
         {/* Why Trace flagged it, as Needs you says it: the card no longer looks fine while the list says otherwise. */}
         {flag && <p className="task-flag">{flag[0].toUpperCase() + flag.slice(1)}</p>}
-        {((canRun && (column.status === 'review' || column.status === 'todo')) || (open && task.channel)) && <div className="row">{canRun && column.status === 'review' && <button type="button" className="primary small" onClick={() => void move(task, 'done')}>Mark done</button>}{canRun && column.status === 'todo' && <button type="button" className="small" onClick={() => void move(task, 'working')}>Start working</button>}{open && task.channel && <button type="button" className="small" onClick={() => openChannel(open)}>Open CH{task.channel}</button>}</div>}
+        <TaskMore task={task} canRun={canRun} />
+        <div className="row">{channel && task.channel && <button type="button" className="small" onClick={() => openChannel(channel)}>Open CH{task.channel}</button>}
+          {canRun && task.sessionId && column.status !== 'done' && <button type="button" className="primary small" onClick={() => void act('/api/task-send', { id: task.id }, 'Sent to its channel.')}>Send to channel</button>}
+          {canRun && <button type="button" className="small" onClick={() => edit(task)}>Edit</button>}</div>
+        {/* Every move the board has: the computer takes any of them. */}
+        {canRun && <div className="row task-moves" role="group" aria-label={`Move ${task.title}`}>{taskMoves(task.status).map((move_) => <button key={move_.status} type="button" className="small" onClick={() => move(task, move_.status)}>{move_.status === 'done' ? 'Mark done' : `Move to ${move_.label}`}</button>)}<button type="button" className="small stop" onClick={() => remove(task)}>Remove</button></div>}
       </div></article>; })}</div>
     </Section> : null; })}
+    {!canRun && tasks.length > 0 && <p className="dim">{needsRun('Changing tasks')}</p>}
   </>;
 }
 
 function HistoryScreen({ canRun }: { canRun: boolean }) {
-  const [items, error, reload] = useRoute<RemoteHistoryItem[]>('/api/history'); const [note, setNote] = useState('');
+  const [items, error, reload] = useRoute<RemoteHistoryItem[]>('/api/history'); const [note, setNote] = useState(''); const [query, setQuery] = useState('');
   const resume = async (item: RemoteHistoryItem) => { setNote(''); try { await post('/api/history-resume', { key: item.key }); setNote(`Resumed in a new channel. Open it from Channels to start it.`); } catch (e) { setNote((e as Error).message); } };
   if (error) return <LoadError message={error} onRetry={reload} />;
   if (!items) return <p className="dim">Loading…</p>;
+  const shown = filterHistory(items, query);
   return <>
     {note && <p className="dim" role="status">{note}</p>}
     {!items.length && <Empty title="No conversations yet">Claude Code, Codex and Gemini conversations on this computer show here.</Empty>}
-    {items.length > 0 && <ul className="history rows">{items.map((item) => <li key={item.key} className={`history-item engine-${item.engine}`}>
+    {items.length > 0 && <label className="settings-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg><input type="search" aria-label="Find a conversation" placeholder="Find a conversation" value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
+    {items.length > 0 && query.trim() && <p className="dim" role="status">{shown.length} of {items.length} {items.length === 1 ? 'conversation' : 'conversations'}</p>}
+    {items.length > 0 && !shown.length && <Empty title="No conversation found">Try a word from its title or its folder.</Empty>}
+    {shown.length > 0 && <ul className="history rows">{shown.map((item) => <li key={item.key} className={`history-item engine-${item.engine}`}>
       <EngineMark engine={item.engine} />
       <div><strong>{item.title || 'Untitled conversation'}</strong><p className="meta">{({ claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' } as const)[item.engine]} · <span className="mono">{item.folder}</span> · {when(item.modified)}</p></div>
       {canRun && <button type="button" className="small" onClick={() => void resume(item)}>Resume</button>}
@@ -158,6 +249,16 @@ function SettingNumber({ setting, value, onSave, onRefuse, disabled = false }: {
   const commit = () => { const next = settingNumber(setting.kind, text); if (next === undefined) { onRefuse(); return; } if (next !== value) onSave(next); };
   return <input type="number" disabled={disabled} inputMode={setting.kind === 'dollars' ? 'decimal' : 'numeric'} aria-label={setting.name} value={text} placeholder={setting.kind === 'percent' ? '80' : 'None'} onChange={(event) => setText(event.target.value)} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
 }
+/** Bots' quiet hours: a switch, then the two times (saved when one is left, if they are two different clock times). Not shown while the computer cannot say (its bots are unavailable). */
+export function QuietRow({ setting, value, disabled, onSave, onRefuse }: { setting: PhoneSetting; value: PhoneQuietHours | null; disabled: boolean; onSave: (value: PhoneQuietHours | null) => void; onRefuse: () => void }) {
+  const [times, setTimes] = useState({ from: value?.from ?? '', to: value?.to ?? '' });
+  const commit = () => { if (!value || (times.from === value.from && times.to === value.to)) return; if (!validQuietHours(times)) { onRefuse(); return; } onSave(times); };
+  const field = (which: 'from' | 'to', label: string) => <input type="time" aria-label={label} disabled={disabled} value={times[which]} onChange={(event) => setTimes({ ...times, [which]: event.target.value })} onBlur={commit} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }} />;
+  return <>
+    <label id={`setting-${setting.field}`} className="setting-row"><span><strong>{setting.name}</strong><small>{setting.note}</small></span><input type="checkbox" role="switch" checked={value !== null} disabled={disabled} onChange={(event) => onSave(event.target.checked ? { from: '22:00', to: '07:00' } : null)} /></label>
+    {value && <div className="setting-row quiet-times" role="group" aria-label="Quiet from and to"><span><strong>Quiet from and to</strong><small>On the computer’s clock, past midnight too.</small></span><span className="row">{field('from', 'Quiet hours start')}<span>to</span>{field('to', 'Quiet hours end')}</span></div>}
+  </>;
+}
 /**
  * What Find a setting lists on the phone: the same matching as the computer's (shared/settings-index.ts). A setting the
  * phone has is a button that goes to it; any other says where it is changed, and is not hidden.
@@ -194,8 +295,10 @@ function SettingsScreen({ canRun, openAlerts }: { canRun: boolean; openAlerts: (
     {values && !canRun && <p className="dim setting-locked">{WATCH_ONLY}</p>}
     {values && SETTINGS_SECTIONS.map((section) => { const settings = PHONE_SETTINGS.filter((setting) => setting.section === section.id); return settings.length ? <Section key={section.id} title={section.title}>
 
-      {settings.map((setting) => { const value = values[setting.field]; return <label key={setting.field} id={`setting-${setting.field}`} className="setting-row"><span><strong>{setting.name}</strong><small>{setting.note}</small>{said(setting.field)}</span>
-        {setting.kind === 'switch' ? <input type="checkbox" role="switch" checked={value === true} disabled={!canRun} onChange={(event) => void save(setting.field, { [setting.field]: event.target.checked })} />
+      {settings.map((setting) => { const value = values[setting.field];
+        if (setting.kind === 'quiet') return values.quietHours === undefined ? null : <div key={setting.field}><QuietRow key={JSON.stringify(values.quietHours)} setting={setting} value={values.quietHours} disabled={!canRun} onSave={(next) => void save(setting.field, { quietHours: next })} onRefuse={() => setRow({ field: setting.field, text: 'Choose two different times, such as 22:00 and 07:00.', error: true })} />{said(setting.field)}</div>;
+        return <label key={setting.field} id={`setting-${setting.field}`} className="setting-row"><span><strong>{setting.name}</strong><small>{setting.note}</small>{said(setting.field)}</span>
+        {setting.kind === 'switch' ? <input type="checkbox" role="switch" checked={value === true} disabled={!canRun || (setting.field === 'suggestRepliesOthers' && !values.suggestReplies)} onChange={(event) => void save(setting.field, { [setting.field]: event.target.checked })} />
           : <SettingNumber key={String(value)} setting={setting} disabled={!canRun} value={value as number | null} onSave={(next) => void save(setting.field, { [setting.field]: next })} onRefuse={() => setRow({ field: setting.field, text: `${setting.kind === 'tokens' ? 'A whole number of 1 or more' : setting.kind === 'dollars' ? 'An amount of 0.01 or more' : 'A whole number from 50 to 99'}, or empty for none.`, error: true })} />}
       </label>; })}
       {/* The computer's notifications and this phone's own alerts are two things; this one is switched on the Channels page. */}
@@ -392,9 +495,9 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
 export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'bots' | 'settings';
 /** Shows one of the phone's screens in `container`; returns the function that removes it. `openChannel`: a bot's chat. */
 /** `links`: whether a channel is there to open (a task's, a bot's chat), and the Channels page's Alerts card. */
-export interface ScreenLinks { hasChannel: (sessionId: string) => boolean; openAlerts: () => void }
+export interface ScreenLinks { hasChannel: (sessionId: string) => boolean; openAlerts: () => void; /** This computer's own channels, for giving a task one. */ channelChoices?: () => ChannelChoice[] }
 export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}, focusBot: string | null = null, links: ScreenLinks = { hasChannel: () => false, openAlerts: () => {} }, openBotChat?: (botId: string, name: string) => void) {
   const root = createRoot(container);
-  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} openChannel={openChannel} hasChannel={links.hasChannel} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} openAlerts={links.openAlerts} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} focus={focusBot} hasChannel={links.hasChannel} {...(openBotChat ? { openBotChat } : {})} /> : <MemoryScreen canRun={canRun} />);
+  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} openChannel={openChannel} hasChannel={links.hasChannel} {...(links.channelChoices ? { channelChoices: links.channelChoices } : {})} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} openAlerts={links.openAlerts} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} focus={focusBot} hasChannel={links.hasChannel} {...(openBotChat ? { openBotChat } : {})} /> : <MemoryScreen canRun={canRun} />);
   return () => root.unmount();
 }

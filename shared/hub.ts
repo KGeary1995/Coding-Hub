@@ -132,6 +132,20 @@ export const freshInput = (usage: Pick<UsageRecord, 'engine' | 'input' | 'cached
 /** A computer's local calendar day, as `days` keys it: 2026-10-26. */
 export const localDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 export const newTokens = (usage: Pick<UsageRecord, 'engine' | 'input' | 'cached' | 'output'> & { cacheWrite?: number }) => freshInput(usage) + usage.output;
+/** This computer's reported input + output tokens today (cache excluded) and cost, by local date. Cost is null when nothing is priced. */
+export function todayTotals(records: UsageRecord[], now = new Date()) {
+  const today = localDay(now); let tokens = 0; let cost: number | null = null;
+  for (const record of records) {
+    if (record.machine) continue;
+    // Usage by day, where the run reports it; older records count on the day the run started.
+    const started = new Date(record.timestamp);
+    const day = record.days ? record.days[today] : !Number.isNaN(started.getTime()) && localDay(started) === today ? { tokens: newTokens(record), cost: record.cost } : undefined;
+    if (!day) continue;
+    tokens += day.tokens;
+    if (day.cost !== null) cost = (cost ?? 0) + day.cost;
+  }
+  return { tokens, cost };
+}
 /** Today's new tokens on this computer from the CLIs' own logs, in Trace or not; `complete` is false while a long day is still being read. */
 /** `gemini`: from 1.28, read from Gemini CLI's own conversation files (absent from an older Trace). `hermes`: Hermes Agent's, from its state.db (docs/hermes.md). */
 export interface DayUsage { day: string; claude: number; codex: number; gemini?: number; hermes?: number; cost: number | null; complete: boolean;

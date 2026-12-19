@@ -12,8 +12,8 @@ import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
-import type { MemoryNote, DayUsage as DayUsageTotals } from '../shared/hub';
-import { remoteBots, runBotAction, runBotRoom } from './services/remote/phone-data';
+import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
+import { phoneTaskFields, remoteBots, remoteChannelFacts, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
 import { MAX_ROOM_TEXT } from '../shared/bot-room';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
@@ -41,7 +41,7 @@ import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from
 import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteProject, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
 import type { BotChatRequest, BotData } from '../shared/bots';
 import { CLAUDE_MODELS, modelChoices } from '../shared/model-name';
-import type { NativeResume, Task } from '../shared/workbench';
+import type { NativeResume, Task, TaskDetail, TaskSent } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
 import { AccountLoginManager } from './services/cli/account-login-manager';
 import { autoUpdater as squirrel, app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, safeStorage, Notification, screen, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
@@ -774,7 +774,7 @@ function workspaceChannels() {
   // A Round Table's hidden seats (every seat but the lead's, as the window hides them) are marked, not listed as channels.
   const seats = new Map<string, string>(); for (const session of saved?.sessions ?? []) for (const seat of session.roundTable ? hiddenSeatIds(session.roundTable, session.id) : []) if (saved!.sessions.some((item) => item.id === seat)) seats.set(seat, session.id);
   return (saved?.sessions ?? []).map((session) => ({ id: session.id, engine: session.config.engine, ...(isChatRun(session.config) ? { chat: true as const } : {}), ...(seats.has(session.id) ? { seatedAt: seats.get(session.id)! } : {}),
-    ...(channelAccount(session.config) ? { account: channelAccount(session.config)! } : {}), ...(session.config.engine === 'custom' && customAgents?.look(session.config.agentId) ? { agent: customAgents.look(session.config.agentId)! } : {}), title: channelName({ engine: session.config.engine, title: session.title, cwd: running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null) }, saved?.rootDirectory ?? null) }));
+    ...(channelAccount(session.config) ? { account: channelAccount(session.config)! } : {}), ...(session.config.engine === 'custom' && customAgents?.look(session.config.agentId) ? { agent: customAgents.look(session.config.agentId)! } : {}), ...(running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory) ? { directory: (running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory))! } : {}), ...(isAgentConfig(session.config) && session.config.model ? { model: session.config.model } : {}), title: channelName({ engine: session.config.engine, title: session.title, cwd: running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null) }, saved?.rootDirectory ?? null) }));
 }
 /** A channel's folder: where it runs, else where it would start (Undo last turn works on a stopped channel too). */
 function channelFolder(sessionId: string) { const saved = storage?.load(); const session = saved?.sessions.find((item) => item.id === sessionId); return manager.running().find((run) => run.sessionId === sessionId)?.cwd ?? (!session ? null : session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null); }
@@ -1910,8 +1910,11 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     channelSettings, changeChannel: (change) => askWindow({ settings: change }),
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
     // every other preference kept; the window then reads them again, so its Settings does not save an older copy over them.
-    settings: () => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot show its settings right now.'); return phoneSettings(hub.preferences()); },
-    changeSettings: (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), change) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); },
+    settings: () => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot show its settings right now.'); const base = phoneSettings(hub.preferences()); if (!bots) return base; const quiet = bots.extra.quiet(); return { ...base, quietHours: quiet ? { from: quiet.from, to: quiet.to } : null }; },
+    // Bots' quiet hours are kept with the bots (bot-quiet-hours), in the zone already saved or this computer's own; every other field is a preference.
+    changeSettings: async (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); const { quietHours, ...preferences } = change;
+      if (quietHours !== undefined) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); await bots.execute({ action: 'bot-quiet-hours', quiet: quietHours && { from: quietHours.from, to: quietHours.to, timezone: bots.extra.quiet()?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } }); }
+      if (Object.values(preferences).some((value) => value !== undefined)) { hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), preferences) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); } },
     add: (engine, chat, like, agent, directory) => { if (directory && !remoteProjects().some((project) => folderKey(project.directory) === folderKey(directory))) return Promise.reject(new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects. Open it as a project in Trace on the computer first.')); return addChannel(engine, chat, like, agent, directory); }, projects: () => remoteProjects(), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
     chat: (request) => turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on
@@ -1966,6 +1969,13 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     botChatSay: async (botId, text, images) => { if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images); },
     botChatName: (sessionId) => botChats?.nameOf(sessionId) ?? null,
     taskStatus: async (id, status) => { await setTaskStatus({ action: 'task-status', id, status }); },
+    // A phone's task work (remote-server.ts): through the same Tasks service as the board, with the same checks; the window reads the board again.
+    taskSave: async (save) => { refuseDataWrite(); await tasks.execute({ action: 'task-save', ...phoneTaskFields(save, save.id ? tasks.list().find((task) => task.id === save.id) : undefined) }); tasksChanged(); },
+    taskRemove: async (id) => { refuseDataWrite(); await tasks.execute({ action: 'task-remove', id }); tasksChanged(); },
+    taskDetail: async (id) => await tasks.execute({ action: 'task-detail', id }) as TaskDetail,
+    taskSend: (id) => sendTaskFromPhone(id),
+    channelFacts: () => { const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); return remoteChannelFacts(usageRecords(), workspaceChannels().filter((session) => !session.seatedAt).map((session) => ({ id: session.id, runId: running.get(session.id) ?? null }))); },
+    usagePeriod: (days) => { const numbers = new Map(workspaceChannels().filter((session) => !session.seatedAt).map((session, index) => [session.id, index + 1])); return remoteUsagePeriod(usageRecords(), days, (sessionId) => numbers.get(sessionId) ?? null); },
     history: async () => { const labels = workflows?.labels() ?? []; return (await nativeSessions.list()).map((item) => { const label = labels.find((entry) => entry.key === item.key)?.name; return label ? { ...item, label } : item; }); },
     resume: (key) => resumeConversation(key),
     memoryProjects: () => channelProjects(),
@@ -2210,6 +2220,30 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     return found;
   };
   // The run history is a database read of up to 2000 runs: its folders are kept for half a minute (a page asks for a dozen).
+  /** The usage records phones read (a channel's facts, Usage's longer windows): the database read is kept 15 seconds, as the channel list and a Usage page ask often. */
+  let usageKept: { at: number; list: UsageRecord[] } | null = null;
+  const usageRecords = (): UsageRecord[] => {
+    if (!usageKept || Date.now() - usageKept.at > 15_000) { let list: UsageRecord[] = []; try { list = hub?.telemetry?.list() ?? []; } catch { hostHealth?.record('telemetry-read-failed'); } usageKept = { at: Date.now(), list }; }
+    return usageKept.list;
+  };
+  /**
+   * A phone sends a task to its channel, as Send on the Tasks board does (state/task-store.ts sendTask): the channel must run here, be an
+   * agent's (not a terminal of no agent), not wait on an approval in its terminal and not lead a Round Table (its steps are the computer's to
+   * take). The task is marked sent, its prompt typed in, and put back in To do when it cannot be (or is dropped while held).
+   */
+  const sendTaskFromPhone = async (id: string) => {
+    refuseDuringScriptUpdate(); refuseDataWrite();
+    const task = tasks.list().find((item) => item.id === id); const sessionId = task?.sessionId; if (!sessionId) throw new HubError('TASK_CHANNEL', 'Choose the channel to give this task to first.');
+    const channels = workspaceChannels(); const channel = channels.find((item) => item.id === sessionId);
+    if (!channel || channel.seatedAt) throw new HubError('TASK_CHANNEL', 'That channel is no longer on this computer.');
+    if (!manager.running().some((run) => run.sessionId === sessionId)) throw new HubError('TASK_CHANNEL', 'Start that channel first, then send the task.');
+    if (channel.engine === 'shell') throw new HubError('TASK_CHANNEL', 'Give tasks to an agent’s channel (Claude Code, Codex, Gemini or one you added), not a terminal.');
+    if (channels.some((item) => item.seatedAt === sessionId)) throw new HubError('TASK_CHANNEL', 'That channel leads a Round Table. Send this task from the computer.');
+    if (!channel.chat && channelTools.waitingOf(sessionId)) throw new HubError('TASK_CHANNEL', 'That channel is waiting for you. Answer what it asks first, then send the task.');
+    const { prompt } = await tasks.execute({ action: 'task-send', id }) as TaskSent; tasksChanged();
+    const back = () => { void tasks.execute({ action: 'task-status', id, status: 'queued' }).then(tasksChanged, () => {}); };
+    try { await sendToChannel(sessionId, prompt, back); } catch { back(); throw new HubError('TASK_SEND', 'The task could not be typed into that channel. It is back in To do.'); }
+  };
   let runFolders: { at: number; keys: Set<string> } | null = null;
   const ranIn = (key: string) => {
     if (!runFolders || Date.now() - runFolders.at > 30_000) runFolders = { at: Date.now(), keys: new Set((hub?.telemetry?.list() ?? []).flatMap((record) => !record.machine && record.cwd ? [folderKey(record.cwd)] : [])) };

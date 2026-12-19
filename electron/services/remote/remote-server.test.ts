@@ -409,7 +409,7 @@ describe('phone remote', () => {
     // No key, no settings.
     expect((await fetch(base(server) + '/api/settings')).status).toBe(401); expect((await change({ alerts: false }, { Authorization: 'Bearer wrong', 'Content-Type': 'application/json' })).status).toBe(401);
     // Any paired phone reads the ten, and nothing else of the preferences (no folder, no sync).
-    expect(await (await read()).json()).toEqual({ safeActions: true, taskPullRequests: true, watchPullRequests: true, autoCleanup: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: 500000, dailyCost: null, limitWarning: null });
+    expect(await (await read()).json()).toEqual({ useClaude: true, useCodex: true, useGemini: true, updateAgents: true, suggestReplies: true, suggestRepliesOthers: false, channelTools: false, automaticMemory: true, autoApplyRules: true, safeActions: true, taskPullRequests: true, watchPullRequests: true, autoCleanup: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: 500000, dailyCost: null, limitWarning: null });
     // A watch-only phone (no Can start and stop agents) changes nothing, alerts and budgets included (2026-12-13).
     const untouched = JSON.stringify(saved);
     for (const body of [{ alerts: false }, { dailyCost: 12.5 }, { limitWarning: 90 }, { safeActions: false }, { watchPullRequests: false }]) { const refused = await change(body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY }); }
@@ -418,17 +418,21 @@ describe('phone remote', () => {
     expect((await change({ alerts: false, dailyCost: 12.5, limitWarning: 90 })).status).toBe(200);
     const answer = await change({ safeActions: false, taskPullRequests: false }); expect(answer.status).toBe(200); expect(await answer.json()).toMatchObject({ safeActions: false, taskPullRequests: false, autoChecks: true, alerts: false, dailyCost: 12.5, limitWarning: 90 });
     expect(await (await change({ watchPullRequests: false, autoCleanup: false })).json()).toMatchObject({ watchPullRequests: false, autoCleanup: false }); expect(saved).toMatchObject({ watchPullRequests: false, autoCleanup: false });
+    // The everyday switches the computer's Settings has (engines, updates, suggestions, channel tools, memory, rules) and bots' quiet hours (two clock times; its zone is the computer's).
+    expect((await change({ useCodex: false, updateAgents: false, suggestReplies: false, channelTools: true, automaticMemory: false, autoApplyRules: false })).status).toBe(200);
+    expect(saved).toMatchObject({ useCodex: false, updateAgents: false, suggestReplies: false, channelTools: true, automaticMemory: false, autoApplyRules: false });
+    expect((await change({ quietHours: { from: '22:00', to: '07:00' } })).status).toBe(200); expect((await change({ quietHours: null })).status).toBe(200); expect(changes.slice(-2)).toEqual([{ quietHours: { from: '22:00', to: '07:00' } }, { quietHours: null }]);
     // null clears a budget and puts the warning share back to its default.
     expect((await change({ dailyTokens: null, limitWarning: null })).status).toBe(200); expect(saved.dailyTokens).toBeNull(); expect('limitWarning' in saved).toBe(false);
     // The computer's other preferences are as they were.
     expect(saved).toMatchObject({ driveDirectory: 'D:\\Drive', syncDevices: true, folderId: DEFAULT_PREFERENCES.folderId, terminalFontSize: 13 });
     // A computer-only field is refused, alone or beside an allowed one, and nothing of that request is saved.
     const before = JSON.stringify(saved); const count = changes.length;
-    for (const bad of [{ driveDirectory: 'C:\\Elsewhere' }, { syncDevices: false }, { folderId: 'abc' }, { alerts: true, driveDirectory: 'C:\\Elsewhere' }, { alerts: true, syncDevices: false }, { channelTools: true }, { automaticMemory: false }, { advancedTools: true },
+    for (const bad of [{ driveDirectory: 'C:\\Elsewhere' }, { syncDevices: false }, { folderId: 'abc' }, { alerts: true, driveDirectory: 'C:\\Elsewhere' }, { alerts: true, syncDevices: false }, { advancedTools: true },
       { openAtLogin: false }, { closeToTray: false }, { quitWarning: false }, { backgroundRunner: false }, { resumeOnStart: false }, { terminalFontSize: 22 }, { terminalWebGL: true }, { prices: [] }, { recentProjects: ['C:\\x'] }, { tablePresets: [] },
       { canRun: true }, { enabled: true }, { hooks: [{ program: 'C:\\x.exe' }] }, { preferences: { driveDirectory: 'C:\\x' } }, { __proto__: { driveDirectory: 'C:\\x' }, constructor: {} },
       // In range and of its kind, as the computer's own Settings keeps them; and never nothing at all.
-      { dailyTokens: 0 }, { dailyTokens: 1.5 }, { dailyCost: 0 }, { dailyCost: -1 }, { limitWarning: 49 }, { limitWarning: 100 }, { alerts: 'yes' }, { safeActions: 1 }, { watchPullRequests: 'no' }, { autoCleanup: 0 }, { worktreeSetup: false }, {}, [], 'alerts', null]) expect((await change(bad)).status, JSON.stringify(bad)).toBe(400);
+      { useClaude: 'no' }, { quietHours: { from: '25:00', to: '07:00' } }, { quietHours: { from: '22:00', to: '22:00' } }, { quietHours: { from: '22:00', to: '07:00', timezone: 'Asia/Tokyo' } }, { quietHours: '22:00' }, { dailyTokens: 0 }, { dailyTokens: 1.5 }, { dailyCost: 0 }, { dailyCost: -1 }, { limitWarning: 49 }, { limitWarning: 100 }, { alerts: 'yes' }, { safeActions: 1 }, { watchPullRequests: 'no' }, { autoCleanup: 0 }, { worktreeSetup: false }, {}, [], 'alerts', null]) expect((await change(bad)).status, JSON.stringify(bad)).toBe(400);
     expect(JSON.stringify(saved)).toBe(before); expect(changes).toHaveLength(count);
     // A linked computer has its own Settings: it neither reads nor changes this computer's through the phone's route.
     const laptop = await computer(server); const linked = { Authorization: `Bearer ${laptop}`, 'Content-Type': 'application/json' };
@@ -1321,8 +1325,8 @@ describe('usage, tasks, history and memory for phones', () => {
     const { status, body } = await get(server, token, '/api/tasks');
     expect(status).toBe(200);
     expect(body).toEqual([
-      { id: OTHER, title: 'Docs', status: 'todo', sessionId: 'gone', channel: null, files: ['**'], updatedAt: '2026-11-03T10:00:00.000Z' },
-      { id: TASK, title: 'Fix login', status: 'working', sessionId: 's2', channel: 2, files: ['src/**'], updatedAt: '2026-11-02T10:00:00.000Z' },
+      { id: OTHER, title: 'Docs', status: 'todo', sessionId: 'gone', channel: null, files: ['**'], updatedAt: '2026-11-03T10:00:00.000Z', folder: 'app' },
+      { id: TASK, title: 'Fix login', status: 'working', sessionId: 's2', channel: 2, files: ['src/**'], updatedAt: '2026-11-02T10:00:00.000Z', folder: 'app' },
     ]);
     expect(JSON.stringify(body)).not.toMatch(/secret/);
     // A Round Table seat added before s2 has no channel number of its own, so s2 is still channel 2, as the channel list says.

@@ -1,6 +1,9 @@
-import type { RemoteChannel, RemoteProject } from '../shared/remote';
+import type { RemoteChannel, RemoteChannelFacts, RemoteHistoryItem, RemoteProject, RemoteTask, RemoteTaskSave, RemoteTaskStatus } from '../shared/remote';
+import { modelLabel } from '../shared/model-name';
 import { remoteChannelState, STATE_WORDS, type RemoteChannelState } from '../shared/channel-state';
 import { approvalKeys } from '../shared/terminal-approval';
+import type { PermissionLevel, SeatEngine } from '../shared/types';
+import { permissionHelp } from '../shared/permission-help';
 
 /**
  * A channel's state on the phone: the computer's tiles' own state and words (shared/channel-state.ts), so a phone, a
@@ -86,3 +89,54 @@ export const repliesSeen = {
 export const folderOptions = (projects: readonly RemoteProject[]) => projects.map((project) => ({ value: project.directory, label: `${project.name} · ${project.directory}${project.open ? ' (open project)' : ''}` }));
 /** The folder to send for a new channel: none while the open project is chosen, so the computer opens it as it always did. */
 export const chosenFolder = (projects: readonly RemoteProject[], value: string) => value && !projects.some((project) => project.open && project.directory === value) ? value : undefined;
+
+/** Full access asks once more, as the computer's chat does (FullAccessConfirm): only when a channel is switched to it, not when it already has it. */
+export const needsFullAccessConfirm = (chosen: PermissionLevel | undefined, current: PermissionLevel | undefined) => chosen === 'full' && current !== 'full';
+/** What the question says: the computer's own words for what Full access lets this agent do. */
+export const fullAccessWords = (engine: SeatEngine, chat: boolean, agent?: string) => permissionHelp(engine, 'full', chat, agent);
+
+/** Tokens as the tiles say them: 840, 12k, 1.20M. */
+export const compactTokens = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(2)}M` : value >= 1e3 ? `${Math.round(value / 1e3)}k` : String(value);
+/**
+ * A channel's context as its tile says it: a share only where the agent reports a window (`limit` above 0, Codex's), else
+ * the amount in use (Claude's: its window is never guessed). Null when there is none. `ratio`: the meter's fill, only with a window.
+ */
+export function contextOf(context: RemoteChannelFacts['context'] | null | undefined): { text: string; ratio: number | null } | null {
+  if (!context || !(context.used > 0)) return null;
+  return context.limit > 0 ? { text: `Context ${Math.min(999, Math.round(context.used / context.limit * 100))}%`, ratio: Math.min(1, context.used / context.limit) } : { text: `Context ${compactTokens(context.used)}`, ratio: null };
+}
+/** What a channel's card says beyond its name: the model in use, the context, and today's tokens and cost (what the computer knows of it; nothing for none). */
+export function factWords(channel: Pick<RemoteChannel, 'model'>, facts: RemoteChannelFacts | undefined): string[] {
+  const model = facts?.model || channel.model; const context = contextOf(facts?.context);
+  return [model ? modelLabel(model) : '', context?.text ?? '', facts && facts.tokens > 0 ? `${compactTokens(facts.tokens)} tok today` : '', facts && facts.cost !== null && facts.cost > 0 ? `$${facts.cost.toFixed(2)}` : ''].filter(Boolean);
+}
+/** A picture from the phone goes into a terminal channel of Claude Code or Codex on this computer that is running, for a phone that may start and stop agents. */
+export const pastesPicture = (channel: Pick<RemoteChannel, 'engine' | 'chat' | 'running' | 'computer'>, phone: { canRun?: boolean; computer?: string | null } | null) =>
+  Boolean(phone?.canRun && channel.running && !channel.chat && (channel.engine === 'claude' || channel.engine === 'codex') && (!channel.computer || channel.computer.id === phone.computer));
+/** The most the computer takes of a pasted picture, and its types (remote-server.ts IMAGE_LIMIT). */
+export const PICTURE_LIMIT = 15 * 1024 * 1024;
+export const pictureProblem = (type: string, size: number) => type !== 'image/png' && type !== 'image/jpeg' ? 'Only PNG and JPEG pictures can be pasted.' : size > PICTURE_LIMIT ? 'That picture is larger than 15 MB.' : size === 0 ? 'That picture is empty.' : null;
+/** A channel may be duplicated when the computer can add a channel of its kind: a custom agent's by its id. */
+export const duplicates = (channel: Pick<RemoteChannel, 'engine' | 'agent' | 'computer'>, phone: { canRun?: boolean; computer?: string | null } | null) =>
+  Boolean(phone?.canRun && (!channel.computer || channel.computer.id === phone.computer) && (channel.engine !== 'custom' || channel.agent?.id));
+
+/** The conversations whose title, folder or agent holds every word typed (any case); all of them for none. */
+export function filterHistory(items: readonly RemoteHistoryItem[], query: string): RemoteHistoryItem[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean); if (!words.length) return [...items];
+  return items.filter((item) => { const text = `${item.title} ${item.folder} ${item.engine === 'claude' ? 'Claude Code' : item.engine}`.toLowerCase(); return words.every((word) => text.includes(word)); });
+}
+
+/** The board's columns in the person's words, and the moves a task has from where it is: every other column (the route takes all four). */
+export const TASK_COLUMNS: { status: RemoteTaskStatus; label: string }[] = [{ status: 'todo', label: 'To do' }, { status: 'working', label: 'Working' }, { status: 'review', label: 'Ready for review' }, { status: 'done', label: 'Done' }];
+export const taskMoves = (status: RemoteTaskStatus) => TASK_COLUMNS.filter((column) => column.status !== status);
+/** Moving a task to Ready for review pushes a branch and opens a pull request when that setting is on: said before it is done. */
+export const REVIEW_NOTE = 'Ready for review pushes a branch and opens a pull request on GitHub if Open a pull request when a task is ready for review is on (Settings). Move it?';
+/** What a task's form holds, and the request it makes, or why it cannot be made yet. */
+export interface TaskForm { id?: string; title: string; details: string; notes: string; directory: string; sessionId: string }
+export const taskForm = (task?: Pick<RemoteTask, 'id' | 'title' | 'details' | 'notes' | 'directory' | 'sessionId'>, fallbackFolder = ''): TaskForm => ({ ...(task ? { id: task.id } : {}), title: task?.title ?? '', details: task?.details ?? '', notes: task?.notes ?? '', directory: task?.directory ?? fallbackFolder, sessionId: task?.sessionId ?? '' });
+export function taskRequest(form: TaskForm, projects: readonly RemoteProject[]): RemoteTaskSave | string {
+  const title = form.title.trim(); if (!title) return 'Give the task a title.'; if (title.length > 150) return 'A title can be at most 150 characters.';
+  if (form.details.length > 2000 || form.notes.length > 2000) return 'Details and notes can be at most 2,000 characters each.';
+  if (!projects.some((project) => project.directory === form.directory)) return 'Choose one of the computer’s projects for the task.';
+  return { ...(form.id ? { id: form.id } : {}), title, ...(form.details.trim() ? { details: form.details.trim() } : {}), notes: form.notes.trim(), directory: form.directory, sessionId: form.sessionId || null };
+}
