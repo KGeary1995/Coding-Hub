@@ -464,7 +464,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Tess, Tester, Ready');
     // Pause the team, from Team actions: every bot says it is paused with the team, Run now is off, and the bot's header offers to resume the whole team.
     const teamMenu = page.getByRole('button', { name: 'Team actions', exact: true }); await teamMenu.focus(); await page.keyboard.press('Enter');
-    assert.deepEqual(await page.getByRole('menu', { name: 'Team actions', exact: true }).getByRole('menuitem').allTextContents(), ['Pause the team', 'Remove this team']); await shoot('team-menu'); await page.keyboard.press('Enter');
+    assert.deepEqual(await page.getByRole('menu', { name: 'Team actions', exact: true }).getByRole('menuitem').allTextContents(), ['Pause the team', 'Inbox folder…', 'Remove this team']); await shoot('team-menu'); await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('.bot-team-head p')?.textContent === 'The team is paused, 3 bots'); await said('The Other-Project team is paused. Nothing runs until you resume it.');
     assert.deepEqual(await labelsNow(), ['Team room, 3 bots, paused', 'Scout, Team lead, Paused with the team', 'Quill, Writer, Paused with the team', 'Tess, Tester, Paused with the team']);
     await show(scoutId, 'Scout'); assert.ok(await page.locator('.bot-main').getByRole('button', { name: 'Run now, Morning briefing', exact: true }).isDisabled()); await shoot('team-paused');
