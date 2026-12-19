@@ -74,7 +74,7 @@ Before you call a change done, run `typecheck`, `test` and the smoke test neares
    Installs, synced computers and project configs depend on them.
 6. **Memory notes are immutable.** They live in `memory/<key>/<uuid>.json` and are written to a temp file and renamed. The key comes from `projectMemoryKey()` (based on the Git origin), and sync is additive.
 7. **Context:** Codex reports a window (`limit > 0`). Claude reports only the tokens in use (`limit: 0`). Never guess a Claude window, and keep every ratio behind `limit > 0`.
-8. **Platforms:** Windows `kill()` takes no signal. Stop process trees with `stop-process.ts`. Never signal PID 0.
+8. **Platforms:** Windows `kill()` takes no signal. Stop process trees with `stop-process.ts`. Never signal PID 0. Never use `taskkill /T`: it reads the tree from parent IDs alone and can end Trace itself (`electron/services/cli/windows-tree.ts`).
 9. **Long-running jobs** must block updates and backups (`hasSessions`, `readyForBackup` in `main.ts`).
 10. **Match the code style:** dense lines, short `/** … */` comments that explain why, named exports, plain-sentence UI text ("Trace", "channels").
 

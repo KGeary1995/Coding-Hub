@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, execFile, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { VerificationData, VerificationFreshness, VerificationProfile, VerificationResult, VerificationTool } from '../../../shared/workbench';
@@ -9,6 +9,7 @@ import { hostEnvironment, nodeScriptCommand } from '../cli/discovery';
 import { HubError } from '../cli/engine-adapter';
 import { repositoryState } from './repository-state';
 import { onChildEnd } from '../repository/process-tree';
+import { killWindowsTree } from '../cli/windows-tree';
 const step = z.object({ label: z.string().trim().min(1).max(60), tool: z.enum(['npm', 'pnpm', 'yarn', 'python', 'cargo', 'go', 'dotnet']), args: z.array(z.string().max(500).refine((s) => !s.includes('\0'))).min(1).max(30) }).strict();
 const profile = z.object({ id: z.uuid(), name: z.string().trim().min(1).max(100), directory: z.string().max(4096), steps: z.array(step).min(1).max(8), timeoutSeconds: z.number().int().min(5).max(300), createdAt: z.iso.datetime() }).strict();
 const result = z.object({ id: z.uuid(), profileId: z.uuid(), directory: z.string(), profileName: z.string(), startedAt: z.iso.datetime(), endedAt: z.iso.datetime(), passed: z.boolean(), cancelled: z.boolean(), steps: z.array(z.object({ label: z.string(), exitCode: z.number().int().nullable(), output: z.string().max(512000), timedOut: z.boolean(), truncated: z.boolean() }).strict()).max(8), tested: z.object({ state: z.string().max(64), changedDuring: z.boolean() }).strict().optional() }).strict();
@@ -114,6 +115,6 @@ export class Verification {
       const current = this.data(); return this.persist(current.profiles, [completed, ...current.results].slice(0, 50))[0];
     } finally { this.busy = false; }
   }
-  private kill() { if (!this.child?.pid) return; if (process.platform === 'win32') execFile(path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/taskkill.exe'), ['/PID', String(this.child.pid), '/T', '/F'], { windowsHide: true }, () => {}); else try { process.kill(-this.child.pid, 'SIGKILL'); } catch { this.child.kill(); } }
+  private kill() { if (!this.child?.pid) return; if (process.platform === 'win32') void killWindowsTree(this.child.pid).catch(() => {}); else try { process.kill(-this.child.pid, 'SIGKILL'); } catch { this.child.kill(); } }
   cancel() { this.cancelled = true; this.kill(); }
 }
