@@ -162,17 +162,22 @@ async function botRoomSmoke({ restart = false, approvals = restart } = {}) {
     await say('handoff Tess check the build');
     await page.locator('.bot-room .bot-room-line').getByText('Scout handed this to Tess', { exact: true }).waitFor({ timeout: 60000 });
     await until(async () => (await stateOf(tess)) === 'done', 'Tess’s result in the room', 60000);
-    assert.equal(await stateOf(scout), 'done'); assert.match(await block(scout).locator('.bot-room-result').textContent(), /^Tess should take this\.$/);
+    // Tess's answer goes back to the lead by itself, which checks it (1.84.0): the lead's second card, after its first.
+    const leads = async () => (await works()).filter((work) => work.botId === scout.id).slice(-2);
+    await until(async () => { const [, check] = await leads(); return Boolean(check?.review) && check.state === 'done'; }, 'the lead’s check of Tess’s work', 60000);
+    const [routed, checked] = await leads(); assert.equal(routed.state, 'done'); assert.equal(routed.text, 'Tess should take this.'); assert.equal(checked.review, (await works()).filter((work) => work.botId === tess.id).at(-1).id);
+    assert.match(await block(scout).locator('.bot-room-result').textContent(), /^Reply \d+ to: \[Team room · request/);
+    assert.match((await botChatLog(log)).filter((entry) => entry.type === 'recv').at(-1).text, /The person asked the team:\s+handoff Tess check the build[\s\S]+You handed this to Tess\. It has finished\./);
     assert.match(await block(tess).locator('.bot-room-result').textContent(), /^Reply 1 to: \[Team room · request/); assert.match(await block(tess).locator('.bot-room-from').textContent(), /^Scout handed it on: check the build$/);
-    const kinds = (await room()).messages.slice(-4).map((message) => message.kind); assert.deepEqual(kinds, ['person', 'work', 'handoff', 'work']);
-    const handed = (await botChatLog(log)).filter((entry) => entry.type === 'recv').at(-1).text; assert.match(handed, /The person asks the team:\s+handoff Tess check the build/); assert.match(handed, /Scout, the team lead, handed you this request\./);
+    const kinds = (await room()).messages.slice(-5).map((message) => message.kind); assert.deepEqual(kinds, ['person', 'work', 'handoff', 'work', 'work']);
+    const handed = (await botChatLog(log)).filter((entry) => entry.type === 'recv' && /handed you this request/.test(entry.text) && !/You handed this to Tess/.test(entry.text)).at(-1).text; assert.match(handed, /The person asks the team:\s+handoff Tess check the build/); assert.match(handed, /Scout, the team lead, handed you this request\./);
     assert.equal(await page.locator('.session-tile').count(), 0);
     await shoot('handed-on');
 
     // A busy bot: its second request waits (the room's note, and a waiting block), then runs when the first is done.
     await say('@Vera the first (hold:first)'); await until(async () => (await stateOf(vera)) === 'working', 'Vera at work on the first');
     await say('@Vera then the second');
-    await page.locator('.bot-room .bot-room-line').getByText('Vera is in the middle of “the first (hold:first)”. It will do this as soon as that is done.', { exact: true }).waitFor();
+    await page.locator('.bot-room .bot-room-line').getByText('Vera is in the middle of “the first (hold:first)”. It will do this as soon as that is done.', { exact: true }).waitFor().catch(async (error) => { console.log('DEBUG room', JSON.stringify((await room()).messages.slice(-8).map((m) => [m.kind, m.name ?? '', m.state ?? '', (m.text ?? '').slice(0, 140)])), 'box', JSON.stringify(await box().inputValue()), 'lines', JSON.stringify(await page.locator('.bot-room .bot-room-line').allTextContents())); throw error; });
     await until(async () => (await stateOf(vera)) === 'waiting', 'the second request waiting'); assert.equal(await block(vera).locator('.ui-badge').textContent(), 'Waiting');
     assert.equal(await block(vera).getByRole('button', { name: 'Stop Vera', exact: true }).count(), 1);
     await shoot('waiting');
