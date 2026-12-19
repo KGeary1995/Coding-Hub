@@ -980,7 +980,7 @@ async function macScriptUpdate(from: string): Promise<{ current: boolean; versio
   // Only new jobs are refused while the script downloads: Settings, usage and the status bar keep working.
   scriptUpdate = true; let script: unknown;
   // Noted first: the script quits Trace once the new version is in place. One that gives up leaves the note to age out.
-  remoteInstalling(from, version);
+  remoteInstalling(from, version); hostHealth?.record('update-installing', `${version} asked by linked computer ${from}, by the install script`.slice(0, 120));
   try { script = startMacUpdate(storageRoot, version, REMOTE_PORT, release.sha512); } catch (error) { scriptUpdate = false; dropControlNote(storageRoot); throw error; }
   // A script that gives up (download or checksum failed) leaves Trace running: jobs can start again once it exits, or
   // after 15 minutes when Trace cannot see it exit.
@@ -2242,6 +2242,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     hasSessions: () => busyJobs(),
     ...(process.platform === 'darwin' ? { stage: stageMacUpdate } : {}),
     installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); },
+    // Who or what started an update, for the stability record (a later look says why Trace restarted).
+    record: (event, reason) => hostHealth?.record(event, reason.slice(0, 120)),
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
       const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}${unsavedNote()}` });
