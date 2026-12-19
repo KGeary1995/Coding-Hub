@@ -1580,7 +1580,14 @@ describe('what a phone that may start agents can do like the computer\'s own win
     host.channelFacts = () => ({ s1: { model: 'claude-opus-5-5', context: { used: 45000, limit: 0 }, tokens: 1200, cost: 0.5 }, s2: { tokens: 0, cost: null } });
     await server.setEnabled(true); const token = await paired(server);
     const list = await (await read(server, token, '/api/channels')).json() as { sessionId: string; directory?: string; model?: string }[];
-    expect(list[0]).toMatchObject({ sessionId: 's1', directory: '/work/app', model: 'claude-opus-5-5' }); expect(list[1]).not.toHaveProperty('directory'); expect(list[1]).not.toHaveProperty('model');
+    // A watch-only phone is told the folder's last part, not where it is on this computer; one that may start and stop agents gets the whole folder.
+    expect(list[0]).toMatchObject({ sessionId: 's1', folder: 'app', model: 'claude-opus-5-5' }); expect(list[0]).not.toHaveProperty('directory'); expect(JSON.stringify(list)).not.toContain('/work/app'); expect(list[1]).not.toHaveProperty('directory'); expect(list[1]).not.toHaveProperty('model');
+    server.setCanRun(server.status().devices[0].id, true);
+    const run = await (await read(server, token, '/api/channels')).json() as { sessionId: string; directory?: string; folder?: string }[];
+    expect(run[0]).toMatchObject({ sessionId: 's1', directory: '/work/app' }); expect(run[0]).not.toHaveProperty('folder');
+    server.setCanRun(server.status().devices[0].id, false);
+    const opened = await new Promise<string>((resolve) => { const request = http.get({ host: '127.0.0.1', port: server.address!, path: '/api/stream', headers: { Authorization: `Bearer ${token}` } }, (response) => { let text = ''; response.on('data', (chunk: Buffer) => { text += chunk.toString(); if (text.includes('event: channels') && text.includes('\n\n', text.indexOf('event: channels'))) { request.destroy(); resolve(text); } }); }); });
+    expect(opened).toContain('"folder":"app"'); expect(opened).not.toContain('/work/app');
     // Any paired phone reads the facts; a Claude window is never guessed (limit 0 stays 0).
     expect(await (await read(server, token, '/api/channel-usage')).json()).toEqual({ s1: { model: 'claude-opus-5-5', context: { used: 45000, limit: 0 }, tokens: 1200, cost: 0.5 }, s2: { tokens: 0, cost: null } });
     expect((await fetch(base(server) + '/api/channel-usage')).status).toBe(401);

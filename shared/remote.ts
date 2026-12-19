@@ -46,8 +46,8 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   account?: AccountLabel;
   /** The address of the app (a dev server) the running channel printed, which GET /api/preview pictures (from 1.39.0). */
   preview?: string;
-  /** The full folder it works in (where it runs, else where it would start) and the model chosen for it (absent: the CLI's own); this computer's own channels. The owner allows folders on a paired phone (2026-12-19). */
-  directory?: string; model?: string }
+  /** The full folder it works in (where it runs, else where it would start) and the model chosen for it (absent: the CLI's own); this computer's own channels. The full folder goes only to a device that may start and stop agents (a computer, or a phone with Can start and stop agents); a watch-only phone gets `folder`, its last part. */
+  directory?: string; folder?: string; model?: string }
 /**
  * A channel's usage facts as its tile shows them (GET /api/channel-usage, by session id): the model of its current run, the
  * context in use (`limit` 0 when the agent reports no window, Claude's: never guess one, so only a `limit` above 0 is a share),

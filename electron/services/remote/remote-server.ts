@@ -33,7 +33,7 @@ import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import { ANSWERED, type AttentionKind } from '../../../shared/terminal-approval';
 import type { NativeConversation, Task } from '../../../shared/workbench';
-import { SKILL_ON_COMPUTER, FROM_PHONE, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
+import { SKILL_ON_COMPUTER, FROM_PHONE, lastSegment, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
 import { validQuietHours, type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
 import { CLOCK_TIME } from '../../../shared/bot-notify';
 import { OTHER_COMPUTERS_PLACE, PHONE_ACCESS_PLACE, WATCH_ONLY } from '../../../shared/settings-index';
@@ -831,7 +831,7 @@ export class RemoteServer {
    * This computer's channels, and for phones also those of linked computers. A linked computer is never given channels
    * this one passes on, so two linked computers cannot echo each other's channels back and forth.
    */
-  channels(kind: RemoteDeviceKind = 'phone'): RemoteChannel[] {
+  channels(kind: RemoteDeviceKind = 'phone', canRun = true): RemoteChannel[] {
     const running = new Map(this.host.running().map((run) => [run.sessionId, run]));
     // A Round Table is one channel: its other seats are left out, and an approval any of them waits for shows on the lead.
     const sessions = this.host.sessions();
@@ -843,15 +843,21 @@ export class RemoteServer {
       const topic = run?.title ? sessionTopic(run.title, session.engine, session.title) : null;
       return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && waiting === own && own?.kind ? { waitingFor: own.kind } : {}), ...(run && waiting === own && own ? { attentionId: own.id } : {}), ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}), ...(session.directory ? { directory: session.directory } : {}), ...(session.model ? { model: session.model } : {}) };
     });
-    if (kind !== 'phone') return local;
+    // A device that may only watch is told each channel's folder by its last part, as it is for tasks, not where on this computer it is.
+    const shown = (channels: RemoteChannel[]) => canRun ? channels : channels.map(({ directory, ...channel }) => directory ? { ...channel, folder: lastSegment(directory) } : channel);
+    if (kind !== 'phone') return shown(local);
     // Phones are told which computer each channel is on, so one app can switch between them.
     const own = this.identity ? local.map((channel) => ({ ...channel, computer: this.identity! })) : local;
-    return this.relay ? [...own, ...this.relay.channels()] : own;
+    return shown(this.relay ? [...own, ...this.relay.channels()] : own);
   }
+  /** Whether this device may start and stop agents now (a device taken off the list may not). */
+  private runs(id: string, devices = this.devices()) { const device = devices.find((item) => item.id === id); return Boolean(device) && this.me(device!).canRun; }
   private broadcastChannels() {
     if (!this.streams.size) return;
     const phone = JSON.stringify(this.channels('phone')); const computer = JSON.stringify(this.channels('computer')); this.sentChannels = phone;
-    for (const stream of this.streams) this.write(stream, `event: channels\ndata: ${stream.kind === 'computer' ? computer : phone}\n\n`);
+    // Each stream gets the channels its device may see: a watch-only phone's list has no folders (channels()).
+    const devices = this.devices(); let watching: string | null = null;
+    for (const stream of this.streams) this.write(stream, `event: channels\ndata: ${stream.kind === 'computer' ? computer : this.runs(stream.device, devices) ? phone : watching ??= JSON.stringify(this.channels('phone', false))}\n\n`);
   }
 
   /** Linked computers' channels are passed on to phones through this. */
@@ -1082,7 +1088,7 @@ export class RemoteServer {
     if (!url.pathname.startsWith('/api/')) return this.send(response, 404, { error: 'Not found.' });
     const device = this.device(request); if (!device) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
     const kind: RemoteDeviceKind = device.kind ?? 'phone';
-    if (request.method === 'GET' && url.pathname === '/api/channels') return this.send(response, 200, this.channels(kind));
+    if (request.method === 'GET' && url.pathname === '/api/channels') return this.send(response, 200, this.channels(kind, this.me(device).canRun));
     if (request.method === 'GET' && url.pathname === '/api/me') return this.send(response, 200, this.me(device));
     if (request.method === 'POST' && url.pathname === '/api/chat') {
       // Every chat request writes to a chat (a message, an answer, a stop, a table's step): not from a watch-only phone.
@@ -1114,7 +1120,7 @@ export class RemoteServer {
       // What was last broadcast is no longer what every stream has: the next change is sent even if it matches that.
       this.sentChannels = '';
       if (this.version && kind === 'phone') this.opening(stream, `event: version\ndata: ${eventJSON(this.version)}\n\n`);
-      this.opening(stream, `event: channels\ndata: ${eventJSON(this.channels(kind))}\n\n`);
+      this.opening(stream, `event: channels\ndata: ${eventJSON(this.channels(kind, this.me(device).canRun))}\n\n`);
       // A chat's recent thread, ahead of its live events (written now, before any screen replay holds the stream back).
       for (const replay of all ? this.chats.sessionIds().filter((id) => this.local(id)).map((id) => this.chats.take(id)) : sessionId ? [this.chatReplay(sessionId, kind)] : [])
         if (replay?.runId) this.opening(stream, `event: chat-replay\ndata: ${eventJSON(replay)}\n\n`);
