@@ -187,13 +187,45 @@ export interface RemoteBotWaiting { kind: 'lesson' | 'skill'; id: string; routin
  * has no pause). `lead`: the id of the bot that leads it.
  */
 export interface RemoteBotTeam { key: string; name: string; paused: boolean; lead: string | null; own?: true }
-export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean; /** Every team, in the computer's order; absent from a computer before teams reached the phone. */ teams?: RemoteBotTeam[] }
+export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean; /** Quiet hours for bots' alerts (a bots setting), or none. */ quiet?: { from: string; to: string; timezone: string } | null;/** Every team, in the computer's order; absent from a computer before teams reached the phone. */ teams?: RemoteBotTeam[] }
 /** POST /api/bot-action: needs Can start and stop agents. `team`: a `RemoteBotTeam.key`. A lesson or a skill by its `RemoteBotWaiting.id`. */
 export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' }
   | { action: 'team-pause' | 'team-resume'; team: string }
   | { action: 'lesson-approve' | 'lesson-dismiss' | 'lesson-undismiss'; botId: string; id: string }
   /** An offered skill is only set aside from a phone: its text is instructions and is not sent, so it is read and saved on the computer. */
   | { action: 'skill-dismiss'; botId: string; routineId: string };
+/**
+ * A bot's settings as a phone or a linked computer reads and changes them (GET /api/bot-settings, POST /api/bot-manage;
+ * docs/bots.md, section 24.9). Never sent: its skills' text (instructions, saved on the computer only), its picture's
+ * data, its folder, its apps, a web address or a webhook's secret.
+ */
+export type RemoteLevel = 'ask' | 'edits' | 'full';
+export type RemoteRoutineTrigger = { kind: 'schedule'; cron: string; timezone: string } | { kind: 'github'; repos: string[]; events: import('./bots').GitHubEvent[] } | { kind: 'webhook' };
+export interface RemoteRoutineSettings { id: string; name: string; instruction: string; trigger: RemoteRoutineTrigger; target: 'chat' | 'fresh' | 'task'; paused: boolean; notify: 'important' | 'always' | 'never';
+  /** Its webhook secret is kept but cannot be read on the computer: made again there. */ secretLost?: true }
+export interface RemoteBotSettings { id: string; name: string; title: string; role?: string; lead?: true; engine: 'claude' | 'codex' | 'gemini' | 'custom'; agent: string; model: string; permissions: RemoteLevel; routineLevel: RemoteLevel; runsPerDay: number; minutesPerRun: number;
+  instructions: string; facts: string[]; /** Names only. */ skills: string[]; routines: RemoteRoutineSettings[]; /** Whether it learns from its runs. */ learning: boolean; teamKey: string }
+/** One run of a routine as a phone is told it: how it ended, in the computer's words. Never its event details or its channel. */
+export interface RemoteBotRun { id: string; routineId: string; trigger: string; at: string; startedAt?: string; endedAt?: string; where?: 'chat' | 'fresh' | 'runner' | 'task'; result: string; note: string; summary?: string }
+/**
+ * POST /api/bot-manage: needs Can start and stop agents. A team by its `RemoteBotTeam.key`, a new team's folder only from GET /api/projects
+ * (the computer refuses any other). Each is a fixed request the computer makes of its bots, under every rule of the Bots page.
+ */
+export type RemoteBotManage =
+  | { action: 'bot-update'; botId: string; name?: string; title?: string; engine?: 'claude' | 'codex' | 'gemini'; model?: string; permissions?: RemoteLevel; routineLevel?: RemoteLevel; runsPerDay?: number; minutesPerRun?: number; instructions?: string; facts?: string[]; /** Sent when the person confirmed Full access: the computer refuses a rise to it without. */ confirmFull?: true }
+  | { action: 'routine-save'; botId: string; routineId?: string; name: string; instruction: string; trigger: Exclude<RemoteRoutineTrigger, { kind: 'webhook' }>; target: 'chat' | 'fresh' | 'task'; notify?: 'important' | 'always' | 'never' }
+  | { action: 'routine-pause'; botId: string; routineId: string; paused: boolean }
+  | { action: 'routine-delete'; botId: string; routineId: string }
+  | { action: 'learning'; botId: string; on: boolean }
+  | { action: 'quiet-hours'; quiet: { from: string; to: string; timezone: string } | null }
+  | { action: 'team-add'; directory: string; start: 'lead' | 'empty' | { like: string }; engine?: 'claude' | 'codex' | 'gemini' }
+  | { action: 'team-lead'; team: string; botId: string | null }
+  | { action: 'team-remove'; team: string }
+  | { action: 'bot-add'; team: string; name: string; role?: string; engine?: 'claude' | 'codex' | 'gemini'; copyOf?: string }
+  | { action: 'bot-remove'; botId: string; lead?: string | null }
+  | { action: 'undo'; id: string };
+/** What POST /api/bot-manage answers: never the bots (read them again), a removal's Undo, and what the computer wants said. */
+export interface RemoteBotManaged { ok: true; removal?: { id: string; until: string; bots: number }; warning?: string }
 /**
  * A Claude Code or Codex conversation on this computer (GET /api/history), newest first. `folder` is only the last part
  * of its project folder's path ('' when the CLI did not record one); `key` is what POST /api/history-resume takes.

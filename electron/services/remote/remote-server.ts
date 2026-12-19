@@ -19,6 +19,7 @@ import { exitNotice, isPersonInput } from '../../../shared/terminal-input';
 import { sessionTopic } from '../../../shared/channel-name';
 import { HubError } from '../cli/engine-adapter';
 import { listedFolder } from './project-folders';
+import { botManageSchema } from './bot-manage';
 import { screenProblem } from './screen-sharing';
 import { load, save } from '../workbench/local-store';
 import { phoneFile } from './phone-files';
@@ -114,6 +115,10 @@ export interface RemoteHost {
   bots?(): import('../../../shared/remote').RemoteBots;
   /** What to say back, when the computer words it (a pause: phone-data.ts `runBotAction`). */
   botAction?(action: import('../../../shared/remote').RemoteBotAction): Promise<string | void>;
+  /** A bot's settings, its runs, and what a device may change of its bots (GET /api/bot-settings, GET /api/bot-runs, POST /api/bot-manage; docs/bots.md, section 24.9). */
+  botSettings?(botId: string): import('../../../shared/remote').RemoteBotSettings;
+  botRuns?(botId: string): Promise<import('../../../shared/remote').RemoteBotRun[]>;
+  botManage?(action: import('../../../shared/remote').RemoteBotManage): Promise<import('../../../shared/remote').RemoteBotManaged>;
   /** A team's room for a phone or a linked computer (GET /api/bot-room, POST /api/bot-room-send and -stop; docs/bots.md, section 23.9): the team by its key, checked by the computer. */
   botRoom?(request: import('../../../shared/remote').RemoteRoomRequest): Promise<import('../../../shared/remote').RemoteRoom>;
   /** A signed webhook for a bot routine (docs/bots.md, section 5.3), checked before any device key; its answer's status. */
@@ -1349,6 +1354,23 @@ export class RemoteServer {
       if (!this.host.botAction) return this.send(response, 409, { error: 'This computer cannot change its bots right now.' });
       let said: string | void; try { said = await this.host.botAction(parsed.data); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be changed.' }); }
       return this.send(response, 200, { ok: true, ...(typeof said === 'string' ? { said } : {}) });
+    }
+    // A bot's settings and runs (docs/bots.md, section 24.9): read by every paired device, as /api/bots is; changing anything takes Can start and stop agents, refused here (403) before and after the body is read.
+    if (request.method === 'GET' && (url.pathname === '/api/bot-settings' || url.pathname === '/api/bot-runs')) {
+      const botId = z.uuid().safeParse(url.searchParams.get('botId')); if (!botId.success) return this.send(response, 400, { error: 'Unknown bot.' });
+      const settings = url.pathname === '/api/bot-settings'; if (!(settings ? this.host.botSettings : this.host.botRuns)) return this.send(response, 409, { error: 'This computer cannot show its bots’ settings right now.' });
+      try { return this.send(response, 200, settings ? this.host.botSettings!(botId.data) : await this.host.botRuns!(botId.data)); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be read.' }); }
+    }
+    if (request.method === 'POST' && url.pathname === '/api/bot-manage') {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      const parsed = botManageSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.botManage) return this.send(response, 409, { error: 'This computer cannot change its bots right now.' });
+      // A new team's folder is taken only as this computer lists it (project-folders.ts): never a path it does not already know.
+      let asked = parsed.data as import('../../../shared/remote').RemoteBotManage;
+      if (asked.action === 'team-add') { const listed = listedFolder(asked.directory, this.host.projects?.() ?? []); if ('refusal' in listed) return this.send(response, 400, { error: listed.refusal }); asked = { ...asked, directory: listed.directory }; }
+      try { return this.send(response, 200, await this.host.botManage(asked)); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be changed.' }); }
     }
     // Bots' chats (docs/bots.md, section 22): reading them is open to every paired device, as /api/bots is; writing to one is a chat
     // request, refused to a watch-only phone as /api/chat refuses it. A running one is then followed, written to and answered
