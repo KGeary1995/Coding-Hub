@@ -298,7 +298,7 @@ export class PtyManager {
 
   constructor(
     private emit: (owner: number, event: SessionEvent) => void,
-    private dependencies: { onEventError?: () => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
+    private dependencies: { onEventError?: () => void; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
       /**
        * Work an agent launch waits for before prepareLaunch (a project's shared memory brought up to date), started with
        * discovery. Its errors are ignored, and a launch waits at most `beforeLaunchMilliseconds` (default 3 s) for it.
@@ -1395,6 +1395,7 @@ export class PtyManager {
       try { run.pty.write('\x03'); } catch { /* Stopped below anyway. */ }
       await this.within(run, new Promise<boolean>(() => {}), this.dependencies.turnEndMilliseconds ?? TERMINAL_INTERRUPT_MS);
     }
+    try { this.dependencies.onStopping?.(run.session.engine); } catch { /* A note only. */ }
     try { if (await stopProcess(run.pty, run.exit, jobs ? { ...this.dependencies.stopDependencies, endJob: (pid) => jobs.kill(pid) } : this.dependencies.stopDependencies)) this.finish(run, 130); }
     catch (error) { run.stopping = null; throw error; }
     finally { if (jobs && run.finished) void jobs.drop(run.pty.pid); }

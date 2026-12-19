@@ -1,5 +1,10 @@
 ## What's new
 
+1.83.1 makes stopping a channel safer on Windows.
+
+- **Trace closing by itself when you stop a channel.** Trace sometimes ended at once, with no error, as a channel was stopped. The likely cause: Windows could mistake Trace for something the channel's program had started, most often after an update, and end it along with the channel. Trace now works out for itself exactly what a channel started, and can never include itself. The same safer stop is used for checks and commands that run over their time limit.
+- **If it still happens,** Trace now notes each stop before it begins, so **Settings → Running application → Application stability & crash diagnostics** shows whether it ended mid-stop.
+
 1.83.0 adds opt-in daily Team room reviews and improves Claude usage readings.
 
 - **Schedule a read-only review.** Mention two to six specialists and a file such as `README.md:1`, choose Schedule daily review, then check the local time and send. Trace must be open and ready at that time. Claude and Codex participants need both permission levels set to Ask. Each day the reviewers and lead receive excerpts from the current clean commit in fresh sessions. Choose only files suitable for sharing. Turn off daily review cancels the schedule and its outstanding work.

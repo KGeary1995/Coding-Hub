@@ -35,6 +35,19 @@ Something failed while Trace was starting (`app.whenReady` in `electron/main.ts`
 
 `telemetry/usage.db` runs in WAL mode with `PRAGMA synchronous=NORMAL` (`TelemetryService`, `electron/services/hub/telemetry.ts`), so a power cut can lose its last few records. Nothing needs doing: the next start reads them again from the CLIs' own logs.
 
+### Trace closes by itself when a channel is stopped (Windows, up to 1.83.0)
+
+Trace ended at once, with no crash report in `~/.coding-hub/crash-dumps`, nothing in Windows' Application log, and no
+`host-stop` or `cli-exited` in `host-health.json` before the next `host-start`. Up to 1.83.0 a stop ran
+`taskkill /PID <pid> /T /F`, which builds the tree from parent IDs alone. A process keeps its parent's ID after the
+parent ends, and Windows gives a freed ID to a later program: after an update Trace's parent is the installer, long
+gone, and a channel's program given that ID made `taskkill /T` take Trace for its child. This is the likely cause, not
+a proven one (it was not reproduced on demand). From 1.83.1 Trace lists the processes itself and counts a child only
+when it started no earlier than its parent, never itself or what it descends from (`electron/services/cli/windows-tree.ts`;
+also for stopped checks and commands), and each stop is noted first as `cli-stopping` in `host-health.json`
+(**Settings → Running application → Application stability & crash diagnostics**). If Trace still ends by itself, a
+`cli-stopping` with no `cli-exited` after it says it was mid-stop; report those entries.
+
 ### `~/.coding-hub/crash-dumps` fills up
 
 Crash dumps stay on this computer and are never uploaded. From this version Trace removes those older than 14 days at each start (`pruneCrashDumps`, `electron/services/storage/host-health.ts`), and programs started in channels no longer inherit Trace's crash handler (`CHROME_CRASHPAD_PIPE_NAME` is removed from their environment), so an Electron or Chromium program run there no longer leaves its dumps here. Dumps from before that may belong to such programs, or to the GPU crash smoke test, and can be deleted.

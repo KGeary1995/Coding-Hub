@@ -1,14 +1,11 @@
-import { execFile } from 'node:child_process';
-import path from 'node:path';
 import type { IPty } from 'node-pty';
 import { HubError } from './engine-adapter';
 import { closeStoppedPty } from './native-pty';
+import { killWindowsTree } from './windows-tree';
 export interface StopDependencies { platform?: NodeJS.Platform; killTree?: (pid: number) => Promise<void>; isAlive?: (pid: number) => boolean; signalGroup?: (pid: number, signal: NodeJS.Signals) => void; waitMilliseconds?: number; /** Windows: ends the run's job object (runner/jobs.ts) once its tree is stopped, so a child that left the tree ends too. */ endJob?: (pid: number) => Promise<unknown> }
 export function processAlive(pid: number): boolean { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; } }
-function windowsTree(pid: number): Promise<void> {
-  const executable = path.win32.join(process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows', 'System32', 'taskkill.exe');
-  return new Promise((resolve, reject) => execFile(executable, ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 6000, maxBuffer: 65536 }, (error) => error ? reject(new Error('Windows process-tree termination failed.')) : resolve()));
-}
+/** Not `taskkill /T`: it can take Trace itself for the program's child and end it (windows-tree.ts). */
+const windowsTree = (pid: number) => killWindowsTree(pid);
 /** Returns true only when the root was verified gone but the PTY failed to report its exit. */
 export async function stopProcess(pty: IPty, exit: Promise<void>, dependencies: StopDependencies = {}): Promise<boolean> {
   if (!Number.isSafeInteger(pty.pid) || pty.pid <= 1 || pty.pid === process.pid) throw new HubError('STOP_FAILED', 'The channel’s process ID is invalid. No process was terminated.');
