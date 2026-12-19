@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 
 /** A running process as Windows lists it: its ID, its parent's ID, and when it started (milliseconds; 0 when Windows does not say). */
@@ -72,9 +73,21 @@ class Lister {
 }
 const lister = new Lister();
 /** Starts the kept PowerShell ahead of the first stop (main.ts, once Trace is up), so that one does not wait for it. */
-export function warmProcessList() { if (process.platform === 'win32') void lister.ask(15000).catch(() => {}); }
-/** Every running process: from the kept PowerShell, else from one started for it. */
-export async function listProcesses(): Promise<ProcessRow[]> { return await lister.ask(4000) ?? listOnce(); }
+export function warmProcessList() { if (process.platform === 'win32' && !nativeLister()) void lister.ask(15000).catch(() => {}); }
+/**
+ * Trace's own lister (native/trace-procs.c, built into dist-electron/native and shipped with the app): a few
+ * milliseconds, where starting PowerShell takes from half a second to many. Beside the compiled code, or under the
+ * repository's dist-electron when run from source. Null when it is not there (a source run without C++ build tools).
+ */
+const nativeLister = (() => { let found: string | null | undefined; return () => found !== undefined ? found : found = [path.resolve(__dirname, '..', '..', '..', 'native', 'trace-procs.exe'), path.resolve(__dirname, '..', '..', '..', 'dist-electron', 'native', 'trace-procs.exe')].find((file) => { try { return fs.statSync(file).isFile(); } catch { return false; } }) ?? null; })();
+function listNative(file: string): Promise<ProcessRow[] | null> {
+  return new Promise((resolve) => execFile(file, [], { windowsHide: true, timeout: 5000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => { const rows = error ? [] : parseRows(String(stdout)); resolve(rows.length ? rows : null); }));
+}
+/** Every running process: from Trace's own lister, else the kept PowerShell, else a PowerShell started for it. */
+export async function listProcesses(): Promise<ProcessRow[]> {
+  const file = nativeLister(); const rows = file ? await listNative(file) : null;
+  return rows ?? await lister.ask(4000) ?? listOnce();
+}
 
 export interface TreeDependencies { list?: () => Promise<ProcessRow[]>; kill?: (pid: number) => void; self?: number }
 /**

@@ -69,8 +69,8 @@ describe.runIf(process.platform === 'win32')('on this Windows computer', () => {
   }, 60_000);
 });
 
-describe.runIf(process.platform === 'win32')('the kept process lister', () => {
-  it('answers a second list far faster than starting PowerShell again, and both lists hold this test', async () => {
+describe.runIf(process.platform === 'win32')('the process list', () => {
+  it('comes quickly the second time (Trace’s own lister, or the kept PowerShell), and both lists hold this test', async () => {
     const first = await listProcesses(); const started = Date.now(); const second = await listProcesses(); const took = Date.now() - started;
     for (const rows of [first, second]) expect(rows.some((item) => item.pid === process.pid)).toBe(true);
     // A fresh PowerShell takes about half a second at best; the kept one answers from the process it already has.
