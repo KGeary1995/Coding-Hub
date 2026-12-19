@@ -1,5 +1,10 @@
 ## What's new
 
+1.85.0 lets a team start work by itself.
+
+- **A team lead's routine goes to the team.** Give your team lead a routine on a schedule, such as "every weekday at 8:00, work through the open items". When it runs, Trace puts it in the Team room as a request. The lead hands the jobs out, checks each answer and passes on the next step, as it does when you ask yourself. Before, a routine ran only in the lead's own chat and could not use the team.
+- **What stays the same.** Routines of other bots, and routines started by GitHub or a webhook, run in the bot's own chat as before. Trace has to be open for a team routine to run.
+
 1.84.1 lets a bot you name in the Team room see the conversation, and lets a request run longer.
 
 - **A named bot sees the room.** When you wrote to one bot with @, it got only your message, so "@Scout review" had nothing to review. Every bot now gets the recent room messages with its request, as the team lead already did. The same goes for a bot the lead gives a job to.

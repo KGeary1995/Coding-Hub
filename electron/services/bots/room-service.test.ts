@@ -1003,3 +1003,39 @@ describe('Stop on one card, and a message too long', () => {
     await env.send('x'.repeat(4000)); expect((await env.read()).messages.length).toBeGreaterThan(before);
   });
 });
+
+describe('a team lead’s routine is asked of its team (1.85.0)', () => {
+  const flush = async () => { for (let n = 0; n < 6; n++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+  it('puts the lead’s scheduled routine in the Team room as a request, where its jobs go out and come back to be checked', async () => {
+    const env = setup(); const { Scout, Vera } = await env.team();
+    const routine = (await env.ask({ action: 'bot-routine-save', botId: Scout.id, routine: routineInput({ name: 'Morning', instruction: 'Work through the open items.' }) })).bots.find((bot) => bot.id === Scout.id)!.routines[0];
+    await env.ask({ action: 'bot-run-now', botId: Scout.id, routineId: routine.id }); await flush();
+    // The routine's own run ended, counted as a start; the work is the room's.
+    const run = env.service.store.runs(Scout.id).find((item) => item.routineId === routine.id)!;
+    expect(run).toMatchObject({ result: 'done', note: 'Asked of the team in its Team room, where the work and its result are.' }); expect(run.startedAt).toBeDefined();
+    const room = (await env.read()).messages; expect(room.map((message) => message.kind)).toEqual(['note', 'person', 'work']);
+    expect(room[0]).toMatchObject({ kind: 'note', text: expect.stringMatching(/^Scout’s routine “Morning” asks the team \(.+\):$/) }); expect(room[1]).toMatchObject({ kind: 'person', ask: 'Work through the open items.', to: [] }); expect(room[2]).toMatchObject({ kind: 'work', name: 'Scout', routing: true });
+    // The lead got it as the team's request, with its teammates and the hand-off line, not as a routine message.
+    const asked = env.to(Scout.chatSessionId); expect(asked).toHaveLength(1);
+    expect(asked[0].message).toContain('The person asks the team:\nWork through the open items.'); expect(asked[0].message).toContain('You lead this team.'); expect(asked[0].message).toContain('`Handoff: <bot name>: <the job>`');
+    await env.reply(Scout.chatSessionId, 'Vera checks the first.\nHandoff: Vera: check item one');
+    expect(env.to(Vera.chatSessionId)).toHaveLength(1); await env.reply(Vera.chatSessionId, 'Item one is fine.');
+    expect(env.to(Scout.chatSessionId)).toHaveLength(2); expect(env.to(Scout.chatSessionId)[1].message).toContain('You handed this to Vera. It has finished.');
+  });
+  it('leaves a routine in its bot’s own chat when the bot leads no team, the team is paused, or the routine is an event’s', async () => {
+    const env = setup(); const { Scout, Vera } = await env.team();
+    // Vera is not the lead: her routine is her own.
+    const hers = (await env.ask({ action: 'bot-routine-save', botId: Vera.id, routine: routineInput({ name: 'Hers' }) })).bots.find((bot) => bot.id === Vera.id)!.routines[0];
+    await env.ask({ action: 'bot-run-now', botId: Vera.id, routineId: hers.id }); await flush();
+    expect(env.to(Vera.chatSessionId)[0].message).toMatch(/^\[Routine "Hers"/); expect((await env.read()).messages).toEqual([]); await env.reply(Vera.chatSessionId, 'Done.');
+    // The lead's webhook routine carries outside text: never asked of the team as the person's words.
+    const hook = (await env.ask({ action: 'bot-routine-save', botId: Scout.id, routine: routineInput({ name: 'Deploys', trigger: { kind: 'webhook' } }) })).bots.find((bot) => bot.id === Scout.id)!.routines[0];
+    env.service.fire(Scout.id, hook.id, 'webhook', '{"deploy":"failed"}'); await flush();
+    expect(env.to(Scout.chatSessionId)[0].message).toMatch(/^\[Routine "Deploys"/); expect((await env.read()).messages).toEqual([]); await env.reply(Scout.chatSessionId, 'Seen.');
+    // The team paused: nothing of it runs, in the room or in the lead's chat.
+    const morning = (await env.ask({ action: 'bot-routine-save', botId: Scout.id, routine: routineInput({ name: 'Morning' }) })).bots.find((bot) => bot.id === Scout.id)!.routines.find((item) => item.name === 'Morning')!;
+    await env.ask({ action: 'bot-team-pause', directory: env.app, paused: true });
+    await env.ask({ action: 'bot-run-now', botId: Scout.id, routineId: morning.id }).catch(() => undefined); await flush();
+    expect(env.to(Scout.chatSessionId)).toHaveLength(1); expect((await env.read()).messages.filter((message) => message.kind === 'person')).toEqual([]);
+  });
+});
