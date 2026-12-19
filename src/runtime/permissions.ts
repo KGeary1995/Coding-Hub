@@ -23,7 +23,7 @@ export function permissionHelp(engine: SeatEngine, level: PermissionLevel, chat 
   // Claude Code's auto mode (checked with 2.1.335: a command and a new file ran without asking). Other agents never reach here at Auto (levelFor).
   if (level === 'auto') return 'Claude decides: it does routine work without asking and asks you about anything risky (Claude Code’s own Auto mode). If Claude’s settings turn Auto off, it asks as usual.';
   if (level === 'edits') return (engine === 'claude' ? 'Claude edits files and runs safe commands (looking at the project, its tests and build) without asking; it asks before anything else.' : 'Codex edits and runs commands in the project without asking; it asks before anything outside it.') + when;
-  return (engine === 'claude' ? 'Claude never asks: any command, any file. Use it only for work you trust.' : 'Codex never asks and runs without a sandbox: any command, any file. Use it only for work you trust.') + when;
+  return engine === 'claude' ? 'Claude never asks: any command, any file. Use it only for work you trust.' : 'Codex never asks and runs without a sandbox: any command, any file. Use it only for work you trust. In a running chat Trace allows what Codex asks at once; its own sandbox goes from its next reply.';
 }
 
 /** The config with this level, always written out: no setting means the default (Allow edits), not Ask. */

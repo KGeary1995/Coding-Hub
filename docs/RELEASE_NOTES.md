@@ -1,5 +1,9 @@
 ## What's new
 
+1.85.1 makes Full access take effect at once in a Codex chat.
+
+- **Codex kept asking after you chose Full access.** If a Codex chat started on Ask and you switched it to Full access while it was working, it went on asking for approval until that reply ended, even for messages you sent afterwards. Trace now allows what Codex asks straight away, including anything it was already waiting on.
+
 1.85.0 lets a team start work by itself.
 
 - **A team lead's routine goes to the team.** Give your team lead a routine on a schedule, such as "every weekday at 8:00, work through the open items". When it runs, Trace puts it in the Team room as a request. The lead hands the jobs out, checks each answer and passes on the next step, as it does when you ask yourself. Before, a routine ran only in the lead's own chat and could not use the team.

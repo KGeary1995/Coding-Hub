@@ -79,7 +79,20 @@ export class CodexStream implements ChatStream {
   setReadOnly(readOnly: boolean) { if (readOnly !== this.readOnly) { this.readOnly = readOnly; this.policyChanged = true; } }
   permissions() { return this.level; }
   awaiting() { return this.approvals.size > 0; }
-  setPermissions(next: PermissionLevel) { const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; } }
+  setPermissions(next: PermissionLevel) {
+    const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; }
+    // Raised to Full access while a turn runs: what Codex is already waiting to be allowed is allowed now (allowsAll).
+    if (this.allowsAll()) for (const requestId of [...this.approvals.keys()]) this.answer(requestId, true);
+  }
+  /**
+   * Full access never asks. Codex takes its approval policy and sandbox only as a turn starts (turn/start), and a message
+   * sent while it works joins the turn under way (turn/steer), which carries neither: so a chat started at Ask and
+   * raised to Full access mid-turn kept asking until that turn ended, however many messages were sent (seen 2026-12-19;
+   * codex-cli 0.179 does take the new level with the next turn). Until then Trace answers what Codex asks itself, as it
+   * does for a Gemini or custom chat at Full access. Never for a capped or strict turn (their level is not Full), a
+   * Round Table's read-only reviewer, or a side chat's copy.
+   */
+  private allowsAll() { return this.level === 'full' && !this.strict && !this.readOnly && !this.options.forkOf; }
   private strict = false;
   /** A capped review must not inherit a permissive Codex profile, even if the level already says Ask. */
   strictAsk(on: boolean) { this.strict = on; this.policyChanged = true; }
@@ -241,6 +254,7 @@ export class CodexStream implements ChatStream {
         const meta = record(params._meta); this.approvals.set(requestId, { id: message.id as number | string, method });
         this.emit({ type: 'permission', requestId, toolName: text(meta.tool_name) || 'MCP tool', description: text(params.message), input: record(meta.tool_params), canAllowEdits: false });
       } else this.line({ id: message.id, error: { code: -32601, message: `Trace does not handle ${method}.` } });
+      if (this.allowsAll() && this.approvals.has(requestId)) this.answer(requestId, true);
       return;
     }
     if (method === 'turn/started') { this.active = true; this.turning = true; const id = text(record(params.turn).id); if (id) this.started(id); return; }
