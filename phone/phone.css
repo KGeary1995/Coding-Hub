@@ -553,3 +553,10 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
 .room-person { justify-self: end; max-width: 90%; padding: 8px 12px; border-radius: 12px; background: var(--tr-hover); } .room-person p, .room-result { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .room-line { text-align: center; } .room-line p { margin: 0; overflow-wrap: anywhere; }
 .room-box { display: grid; gap: 8px; } .room-box textarea { width: 100%; box-sizing: border-box; font: inherit; }
+/* Changing bots from the phone (phone/bot-manage.tsx; docs/bots.md, section 24.9). */
+.bot-form { margin: 0; padding: 0; border: 0; min-width: 0; } .bot-form[disabled] { opacity: .7; }
+.bot-settings h3, .bot-quiet h3 { margin: 16px 0 4px; } .bot-settings .plain, .bot-quiet .plain { margin: 0 0 8px; padding: 0; list-style: none; display: grid; gap: 8px; }
+.bot-confirm { display: grid; gap: 8px; margin: 8px 0; padding: 12px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); } .bot-confirm p { margin: 0; overflow-wrap: anywhere; }
+.team-tools { margin: 0 0 8px; } .team-tools .row { flex-wrap: wrap; align-items: center; } .field.inline { margin: 0; grid-auto-flow: column; align-items: center; }
+.routine-form fieldset { margin: 0 0 12px; padding: 0; border: 0; } .routine-form .check { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.routine-runs { margin: 8px 0 0; } .routine-runs .run-failed { color: var(--tr-danger, #e05a4f); }
