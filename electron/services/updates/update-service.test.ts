@@ -18,9 +18,9 @@ function fixture(enabled = true, platform = 'win32') {
   const directory = mkdtempSync(path.join(tmpdir(), 'hub-updates-')); directories.push(directory);
   const updater = new FakeUpdater();
   const publish = vi.fn(); const hasSessions = vi.fn(() => false); const prepareRestart = vi.fn(async () => true);
-  const dependencies = { installationFailed: vi.fn(), version: '1.2.0', enabled, disabledReason: 'Installed Windows edition required.', storageDirectory: directory, platform, updater, publish, hasSessions, prepareRestart };
+  const record = vi.fn(); const dependencies = { installationFailed: vi.fn(), record, version: '1.2.0', enabled, disabledReason: 'Installed Windows edition required.', storageDirectory: directory, platform, updater, publish, hasSessions, prepareRestart };
   const service = new UpdateService(dependencies);
-  return { service, updater, publish, hasSessions, prepareRestart, directory, dependencies };
+  return { service, updater, publish, hasSessions, prepareRestart, directory, dependencies, record };
 }
 afterEach(() => { vi.useRealTimers(); directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true })); });
 describe('Windows update lifecycle', () => {
@@ -388,5 +388,38 @@ describe('a Mac update gets ready before Trace refuses new channels (2026-12-12)
     const installing = service.execute({ action: 'install' });
     await vi.waitFor(() => expect(stage).toHaveBeenCalledOnce()); expect(prepareRestart).not.toHaveBeenCalled();
     finish(); await installing; expect(prepareRestart).toHaveBeenCalledOnce(); expect(updater.quitAndInstall).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the stability record says who started an update (2026-12-19)', () => {
+  const events = (record: ReturnType<typeof vi.fn>) => record.mock.calls.map(([event, reason]) => `${event}: ${reason}`);
+  it('Restart and install here is noted as the person here, after the download', async () => {
+    const { service, record } = fixture(); await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); await service.execute({ action: 'install' });
+    expect(events(record)).toEqual(['update-downloaded: 1.3.0 by an automatic or manual check', 'update-installing: 1.3.0 by Restart and install here']);
+  });
+  it('an update a linked computer asked for is noted with that computer, at the download and at the install', async () => {
+    vi.useFakeTimers(); const { service, updater, record } = fixture();
+    expect(await service.remoteUpdate(() => null, false, 'Laptop')).toMatchObject({ state: 'downloading' }); await vi.advanceTimersByTimeAsync(0);
+    expect(events(record)).toEqual(['update-downloaded: 1.3.0 asked by Laptop']); await vi.advanceTimersByTimeAsync(1500);
+    expect(events(record)).toEqual(['update-downloaded: 1.3.0 asked by Laptop', 'update-installing: 1.3.0 asked by linked computer Laptop']); expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
+  });
+  it('Restart and install asked for by a linked computer (the older route) is noted with that computer', async () => {
+    vi.useFakeTimers(); const { service, record } = fixture(); await service.remoteInstall('Laptop'); await vi.advanceTimersByTimeAsync(1500);
+    expect(events(record)).toContain('update-installing: 1.3.0 asked by linked computer Laptop');
+  });
+  it('an update that installs when Trace quits is noted as the quit, and nothing is noted when it does not install', async () => {
+    const { service, record } = fixture(); await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); record.mockClear();
+    service.quitting({ safe: false, kept: false }); expect(record).not.toHaveBeenCalled();
+    service.quitting({ safe: true, kept: false }); expect(events(record)).toEqual(['update-installing: 1.3.0 on quit']);
+    // With the screen service wanted, Trace starts again hidden: said so.
+    record.mockClear(); service.quitting({ safe: true, kept: false, relaunch: true }); expect(events(record)).toEqual(['update-installing: 1.3.0 on quit (starts again hidden)']);
+  });
+  it('an update that is only downloaded by an automatic check installs nothing and notes no install', async () => {
+    vi.useFakeTimers(); const { service, updater, record } = fixture(); service.start(); await vi.advanceTimersByTimeAsync(30_000);
+    expect(service.status().phase).toBe('ready'); expect(updater.quitAndInstall).not.toHaveBeenCalled(); expect(events(record)).toEqual(['update-downloaded: 1.3.0 by an automatic or manual check']); service.close();
+  });
+  it('a record that cannot be written never stops the install', async () => {
+    const { service, updater, record } = fixture(); record.mockImplementation(() => { throw new Error('disk full'); });
+    await service.execute({ action: 'check' }); await service.execute({ action: 'download' }); await service.execute({ action: 'install' }); expect(updater.quitAndInstall).toHaveBeenCalledOnce();
   });
 });
