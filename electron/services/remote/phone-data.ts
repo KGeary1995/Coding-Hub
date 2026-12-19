@@ -143,7 +143,8 @@ export function remoteMemory(project: { project: string; directory: string }, no
  */
 export function remoteRoom(view: BotRoomView, team: { key: string; name: string; paused: boolean }): RemoteRoom {
   return { team: { key: team.key, name: team.name, paused: team.paused, lead: view.team.lead },
-    messages: view.messages.map((message): RemoteRoom['messages'][number] => message.kind === 'person' ? { kind: 'person', id: message.id, at: message.at, text: message.text, ask: message.ask }
+    messages: view.messages.map((message): RemoteRoom['messages'][number] => message.kind === 'person' && message.inbox ? { kind: 'note', id: message.id, at: message.at, text: `From the team’s inbox: ${message.inbox}. ${message.text}`.slice(0, 4000) }
+      : message.kind === 'person' ? { kind: 'person', id: message.id, at: message.at, text: message.text, ask: message.ask }
       : message.kind === 'handoff' ? { kind: 'handoff', id: message.id, at: message.at, fromName: message.fromName, toName: message.toName, note: message.note }
       : message.kind === 'note' ? { kind: 'note', id: message.id, at: message.at, text: message.text }
       : { kind: 'work', id: message.id, at: message.at, botId: message.botId, name: message.name, request: message.request, state: message.state, ...(message.text ? { text: message.text } : {}), ...(message.routing ? { routing: true as const } : {}), ...(message.review ? { review: message.review } : {}), ...(message.from ? { from: { name: message.from.name } } : {}) }),

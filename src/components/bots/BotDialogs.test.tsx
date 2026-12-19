@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { BotView } from '../../../shared/bots';
 import { botTeams } from '../../../shared/bot-teams';
-import { AddBotDialog, AddTeamDialog, COPY_NOTE, copyLabel, copySources, CopyToTeamDialog, GEMINI_NOTE, nameProblem, projectLabel, RemoveTeamDialog, removeTeamWords, roleEngine, teamRoles } from './BotDialogs';
+import { AddBotDialog, AddTeamDialog, COPY_NOTE, copyLabel, copySources, CopyToTeamDialog, GEMINI_NOTE, nameProblem, projectLabel, RemoveTeamDialog, removeTeamWords, roleEngine, teamRoles, TeamInboxDialog } from './BotDialogs';
 import { BotEditor, botForm } from '../BotsPanel';
 import { RemoveBotQuestion } from './BotDesk';
 import { BotsPage, pageShows, RECORDS_WORDS, RecordsRepair, teamlessProjects } from './BotsPage';
@@ -143,5 +143,19 @@ describe('the page with teams that have no bots', () => {
     expect(css).toContain('@media (max-width: 600px) { .bot-roles, .bot-dialog-two { grid-template-columns: minmax(0, 1fr); } }');
     // The chosen role is marked by more than its colour, and a wrong name by more than its border: its words.
     expect(css).toMatch(/\.bot-role:has\(input:checked\)::after \{/); expect(css).toContain('.bot-field-error:empty { display: none; }');
+  });
+});
+
+describe('A team’s inbox folder', () => {
+  const draw = (inbox: Parameters<typeof TeamInboxDialog>[0]['inbox']) => renderToStaticMarkup(<TeamInboxDialog team={app} inbox={inbox} busy={false} onSet={nothing} onPick={async () => null} onClose={() => {}} />);
+  it('says what it is, that the file is outside text, and offers to choose a folder when it is off', () => {
+    const html = draw(undefined);
+    expect(html).toContain('Inbox folder for the App team'); expect(html).toContain('given to the team lead as work'); expect(html).toContain('anyone with access to that folder can write to'); expect(html).toContain('It is off.');
+    expect(html).toContain('Choose a folder'); expect(html).not.toContain('Turn it off');
+  });
+  it('shows the folder, its problem and the last requests with how they ended, and offers to turn it off', () => {
+    const html = draw({ team: 't1', folder: 'G:\\Inbox', problem: 'Scout is paused, so requests wait in the folder.', recent: [{ name: 'a.md', at: '2026-12-15T12:00:00.000Z', state: 'done', report: 'a.md' }, { name: 'b.txt', at: '2026-12-15T12:05:00.000Z', state: 'taken' }] });
+    expect(html).toContain('G:\\Inbox'); expect(html).toContain('Scout is paused'); expect(html).toContain('<b>a.md</b> <span>Done</span><span>, report a.md</span>'); expect(html).toContain('<b>b.txt</b> <span>Working</span>');
+    expect(html).toContain('Turn it off'); expect(html).toContain('Choose another folder');
   });
 });

@@ -25,7 +25,7 @@ import { BotDesk, BotFace, TeamDesk, TeamMark, TeamSections, whileBusy, type Bot
  * widths are its own box's (container queries in styles/bots.css), since it stands inside Trace's top and status bars.
  */
 /** The sheets the page keeps from before (BotsPage.tsx): a bot's settings, a routine, its runs, a skill offered, and a webhook's secret shown once. */
-export interface BotSheets { /** The dialogs of section 21 (Remove this team asks first, saying how many bots go), and the wizard of ready-made routines. */ addTeam(): void; addBot(team: BotTeam<BotView>): void; copyToTeam(bot: BotView): void; removeTeam(team: BotTeam<BotView>): void; newBot(): void; settings(bot: BotView): void; editRoutine(bot: BotView, routine: Routine): void; newRoutine(bot: BotView): void; history(bot: BotView): void; openChat(bot: BotView): void;
+export interface BotSheets { /** The dialogs of section 21 (Remove this team asks first, saying how many bots go), and the wizard of ready-made routines. */ addTeam(): void; addBot(team: BotTeam<BotView>): void; copyToTeam(bot: BotView): void; removeTeam(team: BotTeam<BotView>): void; inboxTeam(team: BotTeam<BotView>): void; newBot(): void; settings(bot: BotView): void; editRoutine(bot: BotView, routine: Routine): void; newRoutine(bot: BotView): void; history(bot: BotView): void; openChat(bot: BotView): void;
   review(bot: Pick<BotView, 'id' | 'name'>, routineId: string, routine: string, skill: BotSkill): void; setSecret(secret: NonNullable<BotSaved['secret']>): void }
 
 /** While a bot's details lie over the page, what is under them is out of reach of Tab, the pointer and a screen reader (React 18 passes `inert` through as written). */
@@ -78,7 +78,7 @@ function TeamRoster({ team, bot, data, actions, covered, chats = {}, unread = {}
   return <nav className="bot-roster" aria-label={`The ${team.name} team`} {...under(covered)}>
     <div className="bot-team-head"><div className="bot-team-title"><h2 title={team.directory ?? team.name}>{team.name}</h2><p>{data.pausedAll ? 'Every bot is paused' : team.paused ? `The team is paused, ${countWords(count, 'bot')}` : words}</p></div>
       {project && <MenuButton className="bot-team-menu" buttonClassName="icon-button" ariaLabel="Team actions" title="Team actions" label={<Ellipsis aria-hidden="true" />} items={[
-        { label: team.paused ? 'Resume the team' : 'Pause the team', onSelect: () => actions.pauseTeam(team, !team.paused) }, { label: 'Remove this team', onSelect: () => actions.removeTeam(team) }]} />}</div>
+        { label: team.paused ? 'Resume the team' : 'Pause the team', onSelect: () => actions.pauseTeam(team, !team.paused) }, { label: 'Inbox folder…', onSelect: () => actions.inboxTeam(team) }, { label: 'Remove this team', onSelect: () => actions.removeTeam(team) }]} />}</div>
     <div className="bot-roster-list">
       <button type="button" className="bot-member" data-member={TEAM_OVERVIEW} aria-current={bot ? undefined : 'true'} aria-label={firstLabel} title={firstLabel} onClick={() => actions.go(TEAM_OVERVIEW)}>
         <TeamMark size="large" /><span className="bot-member-who"><b>{first}</b><span className="bot-member-doing">{project ? 'Everyone, in one conversation' : 'Everyone, at a glance'}</span></span><span className="bot-member-short">{project ? 'Room' : 'Team'}</span>
@@ -257,7 +257,7 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
     addTeam: sheets.addTeam, addBot: sheets.addBot, newBot: sheets.newBot, copyToTeam: sheets.copyToTeam,
     // Paused: said from the answer, which comes once the background runner said whether it stopped the team's runs (docs/bots.md, section 21.5).
     pauseTeam: (item, paused) => { if (item.directory === null) return; void botAct({ action: 'bot-team-pause', directory: item.directory, paused }).then((value) => { if (value) showNotice(paused ? teamPausedWords({ name: item.name, bots: value.bots.filter((view) => teamKey(view.folder) === item.key) }, true) : `The ${item.name} team is back at work.`); settle(); }); },
-    removeTeam: sheets.removeTeam,
+    removeTeam: sheets.removeTeam, inboxTeam: sheets.inboxTeam,
     setLead: (view, leads) => { if (view.folder.kind === 'project') void botAct({ action: 'bot-team-lead', directory: view.folder.directory, botId: leads ? view.id : null }).then(said); },
     // From the Team room, when a message found no lead: whether it was done, so the room can say the message may be sent again.
     makeLead: async (view) => view.folder.kind === 'project' ? Boolean(said(await botAct({ action: 'bot-team-lead', directory: view.folder.directory, botId: view.id }))) : false,

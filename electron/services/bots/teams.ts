@@ -24,7 +24,8 @@ const daily = z.object({
   id: z.uuid(), time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/), lead: z.uuid(), to: z.array(z.uuid()).min(2).max(6),
   ask: z.string().min(1).max(3600), lastDay: z.string().regex(/^\d{4}-\d\d-\d\d$/).optional(),
 }).strict();
-const teamSchema = z.object({ daily: daily.optional(), id: z.uuid(), directory: z.string().min(1).max(4096), paused: z.boolean(), lead: z.uuid().nullable(), createdAt: z.iso.datetime() }).strip();
+/** `inbox`: the folder the person chose for this team's inbox (section 23.14), an absolute path; none: off. */
+const teamSchema = z.object({ daily: daily.optional(), inbox: z.string().min(1).max(4096).optional(), id: z.uuid(), directory: z.string().min(1).max(4096), paused: z.boolean(), lead: z.uuid().nullable(), createdAt: z.iso.datetime() }).strip();
 /** `was`: the title a bot had before it became its team's lead, given back when it no longer leads. */
 const memberSchema = z.object({ role: z.string().max(40), was: z.string().max(120).optional() }).strip();
 /** Keys a later Trace adds are dropped on read, not a reason to refuse the file (as bots-extra.json). */

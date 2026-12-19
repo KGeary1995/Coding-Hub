@@ -16,7 +16,7 @@ export const REMOVE_UNDO_MS = 8000;
  * still each bot's `folder`; the record adds a team with no bots yet, the team's pause and its lead.
  */
 export interface DailyPanel { id: string; time: string; lead: string; to: string[]; ask: string; lastDay?: string }
-export interface BotTeamRecord { daily?: DailyPanel; id: string; directory: string; paused: boolean; /** The bot that leads it, or none. */ lead: string | null; createdAt: string }
+export interface BotTeamRecord { daily?: DailyPanel; /** The team's inbox folder (docs/bots.md, section 23.14), chosen on this computer; none: off. */ inbox?: string; id: string; directory: string; paused: boolean; /** The bot that leads it, or none. */ lead: string | null; createdAt: string }
 export type BotAvatar = { kind: 'initial'; color: string } | { kind: 'image'; data: string };
 /**
  * The colours a bot's initial can take, as saved (`avatar.color`). They are identifiers: each is drawn by its token,
@@ -117,6 +117,8 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;
   /** The teams' records (docs/bots.md, section 21); a team with none is still worked out from its bots' folder. `teamsUnread`: bot-teams.json cannot be read, so teams show without their pauses, leads and roles. */
   teams?: BotTeamRecord[]; teamsUnread?: true;
+  /** Each team's inbox (section 23.14): its folder, why it cannot be used now, and the last requests taken from it. */
+  inboxes?: import('./bot-inbox').InboxView[];
   /** bot-removed.json cannot be read: nothing can be removed with Undo until it is started again (`bot-records-reset`). */
   removedUnread?: true;
   /** Quiet hours for bots' alerts (Settings → Alerts and budget), or none. */
@@ -160,6 +162,8 @@ export type BotRequest =
   | { action: 'bot-team-pause'; directory: string; paused: boolean }
   | { action: 'bot-team-lead'; directory: string; /** The bot that leads it, null for none. */ botId: string | null }
   | { action: 'bot-team-remove'; directory: string }
+  /** The team's inbox folder (section 23.14): an absolute folder that exists, chosen in the window and checked here; null turns it off. */
+  | { action: 'bot-team-inbox'; directory: string; folder: string | null }
   /** A new bot in a team: of a role, or (`copyOf`) a copy of another bot, which brings its job, skills, levels, agent, model and approved lessons. `engine`: its agent; a copy keeps its source's when absent. */
   | { action: 'bot-add'; directory: string; name: string; role?: import('./bot-roles').BotRoleId; engine?: import('./bot-roles').RoleEngine; copyOf?: string }
   /** Removes a bot, with Undo for a few seconds (`removal` in the answer). `lead`: who leads its team next, when it led it. */
