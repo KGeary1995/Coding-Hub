@@ -179,6 +179,19 @@ describe('a Team room turn in a chat the host runs', () => {
     await env.reply(Scout, 'Vera found a real problem; it needs fixing.'); expect(env.to(Scout)).toHaveLength(3); expect(env.to(Scout)[2].text).toContain('You handed this to Tess.');
   });
 
+  it('gives a bot the person names the room so far: a teammate’s report is there to review, at length and fenced', async () => {
+    const env = setup(); const { Scout, Vera } = await env.team(); const report = `Coverage is 97 percent. ${'One lesson has no clip. '.repeat(60)}The last line of the report.`;
+    await env.send('@Vera check the read aloud coverage'); await env.reply(Vera, report);
+    await env.send('@Scout Review.');
+    const asked = env.to(Scout)[0].text;
+    expect(asked).toContain('The person asks you, in the team room:\nReview.');
+    // The person's earlier message as theirs; Vera's report whole (over the 400 characters older lines get), inside the fence.
+    expect(asked).toContain('1. @Vera check the read aloud coverage');
+    expect(asked).toMatch(/<untrusted>\n[\s\S]*Bot "Vera": Coverage is 97 percent\.[\s\S]*The last line of the report\.\n<\/untrusted>/);
+    // The first message in a room has nothing before it, and says nothing of context.
+    expect(env.to(Vera)[0].text).not.toContain('<untrusted>');
+  });
+
   it('does not bring the lead in for a bot the person named, nor for handed-on work the person stopped', async () => {
     const env = setup(); const { Scout, Vera } = await env.team();
     await env.send('@Vera review the change'); await env.reply(Vera, 'Looks right.');

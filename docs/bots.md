@@ -2654,6 +2654,12 @@ of its previous panels. No review authorizes changes, merges or deployments.
   is called Rex. Check the name after @."), two bots answering to one written name too (`ROOM_AMBIGUOUS_NAME`), and a
   message of names only (`ROOM_EMPTY`); nothing is written then.
 - **A team of one bot**: that bot gets it directly.
+- **Every room turn carries the room so far** (from 1.84.1; `contextBlocks`, as the lead's turn below): a bot named with
+  @, a team of one, and a bot given a job by the lead get the last 8 room lines too, the person's earlier messages as
+  theirs and everything a bot or Trace said fenced. Until 1.84.0 only the lead's routing turn had them, so "@Scout
+  review" reached Scout with nothing to review (seen 2026-12-18: "This request came without the room history"). The
+  newest 2 bot results among those lines are given up to 3,000 characters each (`ROOM_CONTEXT_RECENT_CHARS`), the rest
+  400, so a request about a teammate's report has the report. Panel and daily review turns are unchanged.
 - **No name**: a turn of the team's **lead**, whose message (`roomLeadMessage`) is the head, "The person asks the team:"
   with the person's words as theirs (not fenced), its teammates that can take it now (in the team, not paused, not a
   Gemini CLI bot: "Vera (Reviewer): Reads every change and says what is wrong with it.", from the bot's title and its

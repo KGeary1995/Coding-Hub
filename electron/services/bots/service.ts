@@ -1375,7 +1375,8 @@ export class BotService {
   private roomMessage(bot: Bot, room: RoomContext, head: string, preamble: string | undefined, chain: Chain): string {
     if (room.panel) return this.panelMessage(bot, room, head, preamble);
     const lesson = this.learning.closing(bot.id);
-    if (!room.routing) return room.from ? roomHandedMessage(head, room.ask, room.from.name, room.from.note, preamble, lesson) : roomDirectMessage(head, room.ask, preamble, lesson);
+    // Every room turn has the room so far: a bot named with @, or given a job, can read what its teammates said.
+    if (!room.routing) return room.from ? roomHandedMessage(head, room.ask, room.from.name, room.from.note, preamble, lesson, this.roomContext(room)) : roomDirectMessage(head, room.ask, preamble, lesson, this.roomContext(room));
     const mates = chain.step < MAX_CHAIN_STEPS ? this.roomMates(bot, room.teamId) : []; const teams = this.teams.read();
     const listed: RoomMate[] = mates.map((mate) => ({ name: mate.name, title: mate.title, role: this.teams.role(mate.id, teams), instructions: mate.instructions }));
     if (room.review) return roomReviewMessage(head, room.ask, room.review.name, room.review.failed, room.review.text, listed, preamble, [lesson, mates.length ? leadReviewInstruction(mates.map((mate) => mate.name)) : undefined].filter(Boolean).join('\n\n') || undefined);
