@@ -57,3 +57,21 @@ export function acpCommands(list: unknown): ChatCommand[] {
   }
   return [...found.values()];
 }
+
+const SOURCES: ReadonlySet<unknown> = new Set<ChatCommandSource>(['claude', 'user', 'project', 'skill', 'plugin', 'mcp', 'agent']);
+/**
+ * A command list from another computer (a linked computer or the computer a phone follows, which may run another Trace):
+ * only well-formed commands are kept, each cut to the limits above, so a malformed list cannot break the box that lists them.
+ */
+export function knownCommands(list: unknown): ChatCommand[] {
+  if (!Array.isArray(list)) return [];
+  const found: ChatCommand[] = [];
+  for (const raw of list) {
+    if (found.length >= MAX_COMMANDS) break;
+    const item = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    if (typeof item.name !== 'string' || !NAME.test(item.name) || !SOURCES.has(item.source) || found.some((command) => command.name === item.name)) continue;
+    const hint = oneLine(text(item.hint), HINT); const aliases = (Array.isArray(item.aliases) ? item.aliases : []).filter((alias): alias is string => typeof alias === 'string' && NAME.test(alias) && alias !== item.name).slice(0, 5);
+    found.push({ name: item.name, description: oneLine(text(item.description)), source: item.source as ChatCommandSource, ...(hint ? { hint } : {}), ...(aliases.length ? { aliases } : {}) });
+  }
+  return found;
+}

@@ -79,7 +79,20 @@ export class CodexStream implements ChatStream {
   setReadOnly(readOnly: boolean) { if (readOnly !== this.readOnly) { this.readOnly = readOnly; this.policyChanged = true; } }
   permissions() { return this.level; }
   awaiting() { return this.approvals.size > 0; }
-  setPermissions(next: PermissionLevel) { const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; } }
+  setPermissions(next: PermissionLevel) {
+    const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; }
+    // Raised to Full access while a turn runs: what Codex is already waiting to be allowed is allowed now (allowsAll).
+    if (this.allowsAll()) for (const requestId of [...this.approvals.keys()]) this.answer(requestId, true);
+  }
+  /**
+   * Full access never asks. Codex takes its approval policy and sandbox only as a turn starts (turn/start), and a message
+   * sent while it works joins the turn under way (turn/steer), which carries neither: so a chat started at Ask and
+   * raised to Full access mid-turn kept asking until that turn ended, however many messages were sent (seen 2026-12-19;
+   * codex-cli 0.179 does take the new level with the next turn). Until then Trace answers what Codex asks itself, as it
+   * does for a Gemini or custom chat at Full access. Never for a capped or strict turn (their level is not Full), a
+   * Round Table's read-only reviewer, or a side chat's copy.
+   */
+  private allowsAll() { return this.level === 'full' && !this.strict && !this.readOnly && !this.options.forkOf; }
   private strict = false;
   /** A capped review must not inherit a permissive Codex profile, even if the level already says Ask. */
   strictAsk(on: boolean) { this.strict = on; this.policyChanged = true; }
@@ -185,15 +198,18 @@ export class CodexStream implements ChatStream {
     if (this.interruptWanted) { this.interruptWanted = false; this.interrupt(this.stopAsked ?? 'you'); }
     else this.steer();
   }
+  /** While set, an answer closes no card: none was shown for a request Trace answers itself (allowsAll). */
+  private quiet = false;
   answer(requestId: string, allow: boolean, allowEdits = false) {
+    const quiet = this.quiet;
     const approval = this.approvals.get(requestId); if (!approval) return false;
     this.approvals.delete(requestId);
     // Current requests take accept / acceptForSession / decline; the older ones approved / approved_for_session / denied.
-    if (approval.method === 'mcpServer/elicitation/request') { this.line({ id: approval.id, result: allow ? { action: 'accept', content: {} } : { action: 'decline', content: null } }); this.emit({ type: 'permission-done', requestId }); return true; }
+    if (approval.method === 'mcpServer/elicitation/request') { this.line({ id: approval.id, result: allow ? { action: 'accept', content: {} } : { action: 'decline', content: null } }); if (!quiet) this.emit({ type: 'permission-done', requestId }); return true; }
     const legacy = approval.method === 'execCommandApproval' || approval.method === 'applyPatchApproval';
     const decision = allow ? (allowEdits ? (legacy ? 'approved_for_session' : 'acceptForSession') : (legacy ? 'approved' : 'accept')) : (legacy ? 'denied' : 'decline');
     this.line({ id: approval.id, result: { decision } });
-    this.emit({ type: 'permission-done', requestId });
+    if (!quiet) this.emit({ type: 'permission-done', requestId });
     return true;
   }
   interrupt(by: StopBy = 'you') {
@@ -219,6 +235,8 @@ export class CodexStream implements ChatStream {
     if (method && message.id !== undefined) {
       // A resumed chat retains earlier cards, but a new app server starts its RPC IDs over.
       // Keep the original wire ID for answers and the old card format for pre-scope tapes.
+      // At Full access Trace answers it itself, with no card and no alert for the person (allowsAll).
+      const auto = this.allowsAll();
       const requestId = this.options.approvalScope ? `codex-${this.options.approvalScope}-${++this.approvalNumber}` : `codex-${String(message.id)}`;
       if (method === 'item/commandExecution/requestApproval' || method === 'execCommandApproval') {
         const command = text(params.command) || (Array.isArray(params.command) ? (params.command as unknown[]).map(text).join(' ') : '');
@@ -231,16 +249,17 @@ export class CodexStream implements ChatStream {
           (params.availableDecisions == null || (Array.isArray(params.availableDecisions) && params.availableDecisions.includes('accept'))) &&
           Object.entries(params).every(([key, value]) => value == null || ['threadId', 'turnId', 'itemId', 'command', 'cwd', 'reason', 'commandActions', 'approvalId',
             'kind', 'startedAtMs', 'environmentId', 'availableDecisions', 'proposedExecpolicyAmendment'].includes(key)) && panelRead(command);
-        this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true });
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true });
       } else if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') {
         this.approvals.set(requestId, { id: message.id as number | string, method });
         const files = Object.keys(record(params.fileChanges ?? params.changes));
-        this.emit({ type: 'permission', requestId, toolName: 'File changes', description: text(params.reason) || (files.length ? files.map((file) => file.split(/[\\/]/).pop()).join(', ') : 'Edit files in this project'), input: { files }, canAllowEdits: true });
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'File changes', description: text(params.reason) || (files.length ? files.map((file) => file.split(/[\\/]/).pop()).join(', ') : 'Edit files in this project'), input: { files }, canAllowEdits: true });
       } else if (method === 'mcpServer/elicitation/request' && record(params._meta).codex_approval_kind === 'mcp_tool_call') {
         // An MCP tool call to approve (Codex 0.172): answered as an elicitation. Declining it with an error read as "user rejected".
         const meta = record(params._meta); this.approvals.set(requestId, { id: message.id as number | string, method });
-        this.emit({ type: 'permission', requestId, toolName: text(meta.tool_name) || 'MCP tool', description: text(params.message), input: record(meta.tool_params), canAllowEdits: false });
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: text(meta.tool_name) || 'MCP tool', description: text(params.message), input: record(meta.tool_params), canAllowEdits: false });
       } else this.line({ id: message.id, error: { code: -32601, message: `Trace does not handle ${method}.` } });
+      if (auto && this.approvals.has(requestId)) { this.quiet = true; try { this.answer(requestId, true); } finally { this.quiet = false; } }
       return;
     }
     if (method === 'turn/started') { this.active = true; this.turning = true; const id = text(record(params.turn).id); if (id) this.started(id); return; }

@@ -35,6 +35,11 @@ interface Dependencies {
   prepareRestart: (remote?: boolean, stopKept?: boolean) => Promise<boolean>;
   installationFailed?: () => void;
   /**
+   * The stability record (hostHealth): `update-downloaded` and `update-installing`, each with who or what asked, so a later
+   * look at it says why Trace restarted. Never throws into an install.
+   */
+  record?: (event: string, reason: string) => void;
+  /**
    * An update another computer asked for is about to install (`from`: its name, `version`: the one installing): main.ts
    * notes it for the Trace that starts after (trace-control-note.ts). Called just before the installer starts.
    */
@@ -97,12 +102,15 @@ export class UpdateService {
       if (this.state.phase === 'downloading') this.set({ progress: Number.isFinite(info.percent) ? Math.max(0, Math.min(100, info.percent)) : null });
     });
     updater.on('update-downloaded', (info: { version: string }) => {
+      this.logged('update-downloaded', `${info.version}${this.asked ? ` asked by ${this.asked.from}` : this.installs ? ' for an install being started' : ' by an automatic or manual check'}`);
       this.recoveryPhase = 'ready';
       this.set({ phase: 'ready', availableVersion: info.version, progress: 100, message: this.readyMessage() });
     });
     // While a check that was given up on is out, an error is held until it ends: its own is not heard, any other is.
     updater.on('error', (error: unknown) => { if (this.late) this.unheard.push(error); else this.fail(); });
   }
+  /** One line in the stability record (`record`); a failure to write it never stops an update. */
+  private logged(event: string, reason: string) { try { this.dependencies.record?.(event, reason); } catch { /* The record is for diagnosis only. */ } }
   private get windows() { return (this.dependencies.platform ?? process.platform) === 'win32'; }
   private readyMessage() { return this.state.installOnQuit ? 'Update downloaded. It installs when you quit Trace, or restart now to install it.' : 'Update downloaded. Stop all channels, then restart to install.'; }
   status(): UpdateStatus { return { ...this.state }; }
@@ -129,6 +137,7 @@ export class UpdateService {
    * screen service it stopped cannot reach it. `--force-run` starts Trace once done; a Mac ignores both arguments.
    */
   private remoteQuitAndInstall(from: string, version: string | null) {
+    this.logged('update-installing', `${version ?? 'update'} asked by linked computer ${from}`);
     this.dependencies.remoteInstalling?.(from, version); this.dependencies.updater.autoRunAppAfterInstall = true; this.dependencies.updater.quitAndInstall(true, true);
   }
   /** A Mac's installer is taking the update in for an install another computer asked for (stage). */
@@ -204,8 +213,9 @@ export class UpdateService {
    */
   quitting({ safe, kept, giveUp, relaunch = false }: { safe: boolean; kept: boolean; giveUp?: () => void; relaunch?: boolean }): boolean {
     const install = this.dependencies.enabled && this.state.installOnQuit && this.recoveryPhase === 'ready' && this.state.phase !== 'installing' && safe;
+    const onQuit = () => this.logged('update-installing', `${this.state.availableVersion ?? 'update'} on quit${this.windows && relaunch ? ' (starts again hidden)' : ''}`);
     if (this.windows) {
-      const updater = this.dependencies.updater; updater.autoInstallOnAppQuit = install && !relaunch; if (!install || !relaunch) return false;
+      const updater = this.dependencies.updater; updater.autoInstallOnAppQuit = install && !relaunch; if (install) onQuit(); if (!install || !relaunch) return false;
       // Silent with --force-run: the installer starts Trace once done. It passes only --updated, so a note says to start hidden.
       // Quiet: the person quit Trace; it comes back only for the start service, so nothing starts again unattended.
       try { noteHiddenStart(this.dependencies.storageDirectory, this.state.availableVersion, Date.now(), true); updater.quitAndInstall(true, true); }
@@ -213,7 +223,7 @@ export class UpdateService {
       return false;
     }
     if (!install || kept) return false;
-    this.giveUp = giveUp;
+    onQuit(); this.giveUp = giveUp;
     try { this.dependencies.updater.autoRunAppAfterInstall = false; this.dependencies.updater.quitAndInstall(); return true; } catch { this.giveUp = undefined; return false; }
   }
   /** Trace was opened again while a Mac quits to install: it opens again, on the new version, once installed. */
@@ -333,6 +343,7 @@ export class UpdateService {
         if (this.dependencies.stage) { this.set({ message: 'Getting the update ready to install…' }); await this.dependencies.stage().catch(() => false); this.set({ message: this.readyMessage() }); }
         if (!await this.dependencies.prepareRestart()) return this.status();
         this.set({ phase: 'installing', message: 'Restarting to install the update…' });
+        this.logged('update-installing', `${this.state.availableVersion ?? 'update'} by Restart and install here`);
         this.dependencies.updater.quitAndInstall(false, true);
       }
     } catch (error) {

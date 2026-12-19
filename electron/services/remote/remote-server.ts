@@ -8,15 +8,20 @@ import type { ChannelEngine, CLIEngine } from '../../../shared/types';
 import type { AgentLook } from '../../../shared/agent-look';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
-import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState } from '../../../shared/remote';
+import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
-import { chatImage, chatRequestSchema, modelValue, permissionLevelSchema } from '../../../shared/schemas';
+import { botSkillSchema, chatImage, chatRequestSchema, modelValue, permissionLevelSchema } from '../../../shared/schemas';
 import { MAX_SEATS } from '../../../shared/table-seats';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
 import { exitReason } from '../../../shared/bot-chat';
+import { MAX_ROOM_TEXT } from '../../../shared/bot-room';
 import { exitNotice, isPersonInput } from '../../../shared/terminal-input';
 import { sessionTopic } from '../../../shared/channel-name';
 import { HubError } from '../cli/engine-adapter';
+import { listedFolder } from './project-folders';
+import { botManageSchema } from './bot-manage';
+import { REMOTE_WORK_ROUTE, type RemoteWorkFamily } from '../../../shared/remote-repository';
+import { BAD_REQUEST_CODES, REMOTE_BUSY, REMOTE_REFUSED } from './remote-work';
 import { screenProblem } from './screen-sharing';
 import { load, save } from '../workbench/local-store';
 import { phoneFile } from './phone-files';
@@ -28,8 +33,10 @@ import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import { ANSWERED, type AttentionKind } from '../../../shared/terminal-approval';
 import type { NativeConversation, Task } from '../../../shared/workbench';
-import { SKILL_ON_COMPUTER, FROM_PHONE, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
-import { type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
+import { taskSendable } from '../../../shared/task-send';
+import { FROM_PHONE, lastSegment, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
+import { validQuietHours, type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
+import { CLOCK_TIME } from '../../../shared/bot-notify';
 import { OTHER_COMPUTERS_PLACE, PHONE_ACCESS_PLACE, WATCH_ONLY } from '../../../shared/settings-index';
 
 /** What the remote needs from the rest of the app: the saved channels, the running CLIs, and a way to type into one. */
@@ -39,7 +46,7 @@ const coached = (tip: import('../../../shared/coaching').LiveTip | null) => tip 
 export type RemoteUsageSource = { today: DayUsage; limits: PlanLimits[]; budget: Pick<HubPreferences, 'dailyTokens' | 'dailyCost' | 'limitWarning'> | null };
 export interface RemoteHost {
   /** `seatedAt`: a Round Table's partner, which has no channel of its own; the lead it sits with carries the table. */
-  sessions(): { id: string; title: string; engine: ChannelEngine; chat?: true; account?: AccountLabel; seatedAt?: string; agent?: AgentLook }[];
+  sessions(): { id: string; title: string; engine: ChannelEngine; chat?: true; account?: AccountLabel; seatedAt?: string; agent?: AgentLook; /** The folder it works in and its chosen model (the channel list shows them). */ directory?: string; model?: string }[];
   running(): (RunningSession & { cols?: number; rows?: number; title?: string })[];
   /** A promise when the input waits for its turn's snapshot (main.ts turnGate): it rejects if it then cannot go in. */
   write(reference: RunReference, data: string): void | Promise<void>;
@@ -47,7 +54,15 @@ export interface RemoteHost {
   control?(sessionId: string, control: ChannelControl): Promise<void>;
   /** Adds a channel to this computer's workspace (a linked computer's + Channel); `chat` makes it a chat channel. */
   /** `like`: a channel on this computer whose folder the new one works in (a Round Table's partner). */
-  add?(engine: ChannelEngine, chat?: boolean, like?: string, agent?: string): Promise<void>;
+  /** `directory`: one of `projects()` (checked before the call); the channel works there. */
+  add?(engine: ChannelEngine, chat?: boolean, like?: string, agent?: string, directory?: string): Promise<void>;
+  /** The projects and folders a new channel here may work in, the open project first (bounded; GET /api/projects). A Trace without it lists none: a channel opens in the open project. */
+  projects?(): RemoteProject[];
+  /**
+   * A project's repository, its checks and this computer's backups for a phone or a linked computer (remote-work.ts; POST /api/repository,
+   * /api/checks and /api/backups): reads, and writes that go through a confirmation shown on the device. It checks the folder and `who.canRun` itself.
+   */
+  work?(family: RemoteWorkFamily, who: { device: string; canRun: boolean }, body: unknown): Promise<unknown>;
   /** The custom agents turned on here, for a phone's + Channel (1.40.0). */
   agents?(): AgentLook[];
   /** The built-in engines used on this computer (Settings → Agents): a phone offers only these. */
@@ -87,6 +102,8 @@ export interface RemoteHost {
   screenLocked?(): boolean | null | Promise<boolean | null>;
   /** A channel's conversation from its CLI's transcript, across restarts. */
   transcript?(sessionId: string): ChannelTranscript;
+  /** A running chat's context size and last reply, by its run (the telemetry's reading). */
+  runContext?(runId: string): RunContext;
   /**
    * This computer's clipboard text, for a linked computer showing its screen straight from macOS Screen Sharing, which
    * sends what is copied here only to Apple's own viewer (GET /api/screen-clipboard).
@@ -109,6 +126,12 @@ export interface RemoteHost {
   bots?(): import('../../../shared/remote').RemoteBots;
   /** What to say back, when the computer words it (a pause: phone-data.ts `runBotAction`). */
   botAction?(action: import('../../../shared/remote').RemoteBotAction): Promise<string | void>;
+  /** A bot's settings, its runs, and what a device may change of its bots (GET /api/bot-settings, GET /api/bot-runs, POST /api/bot-manage; docs/bots.md, section 24.9). */
+  botSettings?(botId: string): import('../../../shared/remote').RemoteBotSettings;
+  botRuns?(botId: string): Promise<import('../../../shared/remote').RemoteBotRun[]>;
+  botManage?(action: import('../../../shared/remote').RemoteBotManage): Promise<import('../../../shared/remote').RemoteBotManaged>;
+  /** A team's room for a phone or a linked computer (GET /api/bot-room, POST /api/bot-room-send and -stop; docs/bots.md, section 23.9): the team by its key, checked by the computer. */
+  botRoom?(request: import('../../../shared/remote').RemoteRoomRequest): Promise<import('../../../shared/remote').RemoteRoom>;
   /** A signed webhook for a bot routine (docs/bots.md, section 5.3), checked before any device key; its answer's status. */
   botHook?(routineId: string, timestamp: string | undefined, signature: string | undefined, body: Buffer): { status: 200; duplicate: boolean } | { status: 401 | 429 };
   /**
@@ -121,6 +144,17 @@ export interface RemoteHost {
   botChatSay?(botId: string, text: string, images: import('../../../shared/chat').ChatImage[]): Promise<{ queued?: true }>;
   botChatName?(sessionId: string): { botId: string; name: string } | null;
   taskStatus?(id: string, status: Task['status']): Promise<void>;
+  /**
+   * A phone's task work (shared/remote.ts RemoteTaskSave): making or changing one (the folder is already one of `projects()`, the channel
+   * one of `sessions()`), sending it to its channel as Send on the board does (a HubError says why not), removing it, and its branch and commit.
+   */
+  taskSave?(save: RemoteTaskSave): Promise<void>;
+  taskSend?(id: string): Promise<void>;
+  taskRemove?(id: string): Promise<void>;
+  taskDetail?(id: string): Promise<RemoteTaskDetail>;
+  /** Each channel's model, context, and tokens and cost today (GET /api/channel-usage), and the last `days` days' sessions (GET /api/usage-period); the host keeps what it reads for a few seconds. */
+  channelFacts?(): RemoteChannelFactsMap;
+  usagePeriod?(days: 7 | 14 | 30): RemoteUsagePeriod;
   /** Session history's CLI conversations, newest first, each with the name the person gave it there. */
   history?(): Promise<(NativeConversation & { label?: string })[]>;
   /** Resumes one in a new channel here, through the window, as Session history's Resume does. */
@@ -154,6 +188,8 @@ export interface RemoteRelay {
   size(sessionId: string, runId: string, size: { cols: number; rows: number } | null, force?: boolean): Promise<{ held?: boolean } | void>;
   /** A linked computer's channel's conversation, for a phone of this computer. */
   relayTranscript?(sessionId: string): Promise<ChannelTranscript>;
+  /** A linked computer's chat's context size and last reply, for a phone of this computer. */
+  relayRunContext?(sessionId: string): Promise<RunContext>;
   /** A chat request from a phone of this computer for a chat on a linked computer. */
   relayChat?(request: ChatRequest): Promise<void>;
   /** A linked computer's chat's recent events, as this computer received them; null when none of them runs it. */
@@ -165,6 +201,8 @@ export interface RemoteRelay {
  * `held` collects what is sent while a phone waits for its channel's screen, so nothing arrives ahead of it. A linked
  * computer's stream (`all`) carries every channel's output; phones follow one channel at a time.
  */
+/** How long a task's branch and commit are kept, and how many tasks' are read at once (GET /api/task-detail). */
+const TASK_DETAIL_MS = 5000; const TASK_DETAILS_AT_ONCE = 2;
 interface Stream { device: string; kind: RemoteDeviceKind; response: http.ServerResponse; sessionId: string | null; all?: boolean; held?: string[];
   /** Its channel's output is held back until it catches up, when it gets the screen as it is then (`repaint`). */
   behind?: boolean;
@@ -217,7 +255,7 @@ const seenSchema = z.object({ sessionId: z.string().min(1).max(100) }).strict();
 export const eventJSON = (value: unknown) => JSON.stringify(value).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 const sizeSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), cols: z.number().int().min(20).max(300), rows: z.number().int().min(6).max(200), force: z.boolean().optional() }).strict();
 const releaseSchema = z.object({ sessionId: z.string().min(1).max(100) }).strict();
-const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), like: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(), agent: z.string().regex(AGENT_ID).optional() }).strict().refine((value) => !(value.chat && value.engine === 'shell'), 'A terminal can’t be a chat.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.');
+const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), like: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => !(value.directory && value.like), 'A channel takes its folder from one choice.').refine((value) => !(value.chat && value.engine === 'shell'), 'A terminal can’t be a chat.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.');
 /** A chat message may carry 10 images of up to 14 MB of base64 each (chatRequestSchema). */
 const CHAT_BODY = 10 * 14 * 1024 * 1024 + 256 * 1024;
 /**
@@ -237,30 +275,49 @@ const CHAT_BUSY = 'This device is still sending earlier messages. Wait for them 
 const DROP_MAX = 64 * 1024 * 1024;
 /** A Windows computer's screen (Trace's screen service) asks no password of its own, so a phone needs the same setting as starting agents. */
 const SCREEN_REFUSED = `This phone can’t see or control this computer’s screen. On the computer, turn on ${PHONE_ACCESS_PLACE} → Can start and stop agents for it.`;
+const PASTE_REFUSED = `This phone can’t paste pictures. On the computer, turn on ${PHONE_ACCESS_PLACE} → Can start and stop agents for it.`;
 const SETTINGS_REFUSED = `This phone can’t change channel settings. On the computer, turn on ${PHONE_ACCESS_PLACE} → Can start and stop agents for it.`;
 const RUN_REFUSED = `This phone can’t start or stop agents. On the computer, turn on ${PHONE_ACCESS_PLACE} → Can start and stop agents for it.`;
 /** A handoff is read by the next agent and synced to every computer, so it steers agents as much as starting one does. */
 const HANDOFF_REFUSED = `This phone can’t leave handoffs for the agents. On the computer, turn on ${PHONE_ACCESS_PLACE} → Can start and stop agents for it.`;
+/** A request for the repository, checks or backups: a pull request's text can be 10000 characters. */
+const WORK_BODY = 64 * 1024;
+/** A body that may hold a bot's skill (POST /api/bot-action, /api/bot-manage): 20,000 characters of text, up to 6 bytes each once JSON-escaped, with the 40,000 of a bot's instructions it may also carry. These routes only; the right is checked before the body is read. */
+const BOT_SKILL_BODY = 256 * 1024;
 /** A bot routine's webhook body, at most (webhook.ts WEBHOOK_BODY). */
 const BOT_HOOK_BODY = 64 * 1024;
 /** A phone's message for a bot's chat (POST /api/bot-chat), as /api/chat takes a message's text and images. */
 const botChatSchema = z.object({ botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).default([]) }).strict();
-const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict(),
+export const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict(),
   // A team by the key /api/bots gave it (a hash, or the own-folder group's), never by a folder; a waiting lesson by its id, an offered skill by its routine (docs/bots.md, section 24).
-  z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.literal('skill-dismiss'), botId: z.uuid(), routineId: z.uuid() }).strict()]);
+  z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.literal('skill-dismiss'), botId: z.uuid(), routineId: z.uuid() }).strict(),
+  // An offered skill, as read in the bot's settings and as the person may have edited it: the Bots page's own limits (botSkillSchema). Its body may be as long as a skill (BOT_SKILL_BODY).
+  z.object({ action: z.literal('skill-approve'), botId: z.uuid(), routineId: z.uuid(), skill: botSkillSchema }).strict()]);
+/** A team's room (docs/bots.md, section 23.9): the team by a key /api/bots gave it, never a folder; a message as long as the room takes (the computer words a longer one), and a card's Stop by its bot and work. */
+const roomTeam = z.string().regex(/^t[0-9a-f]{20}$/);
+const roomSendSchema = z.object({ team: roomTeam, text: z.string().max(MAX_ROOM_TEXT * 2) }).strict();
+const roomStopSchema = z.object({ team: roomTeam, botId: z.uuid(), work: z.uuid().optional() }).strict();
+/** A task a phone makes or changes: its folder only as the computer lists it (checked in the route), its channel by id, every text bounded as the board's own are (tasks.ts). */
+const taskSaveSchema = z.object({ id: z.uuid().optional(), title: z.string().trim().min(1).max(150), details: z.string().max(2000).optional(), notes: z.string().max(2000).optional(), directory: z.string().min(1).max(1000), sessionId: z.string().min(1).max(100).nullable() }).strict();
+const taskIdSchema = z.object({ id: z.uuid() }).strict();
+const usagePeriodSchema = z.object({ days: z.enum(['7', '14', '30']).transform((value) => Number(value) as 7 | 14 | 30) });
 const taskStatusSchema = z.object({ id: z.uuid(), status: z.enum(['todo', 'working', 'review', 'done']) }).strict();
 const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
 /** The same limits as the desktop's Memory (memory-write); a project must be one of this computer's channels'. */
 const handoffSchema = z.object({ project: z.string().min(1).max(80), title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000) }).strict();
 /** The limits the window's own fields have (a name of 100 characters, a model ID of 160 in its characters, its four levels: Auto is Ask for any agent but Claude, levelFor). */
 export const channelChangeSchema = z.object({ sessionId: z.string().min(1).max(100), title: z.string().trim().min(1).max(100).optional(), permissions: permissionLevelSchema.optional(),
-  model: z.string().max(160).refine((value) => modelValue(value) !== null).optional(), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable().optional() }).strict();
+  model: z.string().max(160).refine((value) => modelValue(value) !== null).optional(), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable().optional(), directory: z.string().min(1).max(1000).optional(), confirmFull: z.literal(true).optional() }).strict();
 /**
- * A phone's change to this computer's everyday settings: only the ten fields of shared/phone-settings.ts, in the ranges
- * the computer's own Settings keeps, and at least one of them. Strict, so any other preference (a folder, sync, phone
- * access, hooks, an update or screen setting) makes the whole request invalid: nothing of it is saved.
+ * A phone's change to this computer's everyday settings: only the fields of shared/phone-settings.ts (switches, three
+ * numbers in the ranges the computer's own Settings keeps, and bots' quiet hours as two clock times), and at least one of
+ * them. Strict, so any other preference (a folder, sync, phone access, hooks, an update or screen setting) makes the
+ * whole request invalid: nothing of it is saved.
  */
-export const phoneSettingsSchema = z.object({ safeActions: z.boolean().optional(), taskPullRequests: z.boolean().optional(), watchPullRequests: z.boolean().optional(), autoCleanup: z.boolean().optional(), autoChecks: z.boolean().optional(), taskTools: z.boolean().optional(), alerts: z.boolean().optional(),
+const quietHoursInput = z.object({ from: z.string().regex(CLOCK_TIME), to: z.string().regex(CLOCK_TIME) }).strict().refine(validQuietHours, 'Choose two different times.');
+export const phoneSettingsSchema = z.object({ useClaude: z.boolean().optional(), useCodex: z.boolean().optional(), useGemini: z.boolean().optional(), updateAgents: z.boolean().optional(), suggestReplies: z.boolean().optional(), suggestRepliesOthers: z.boolean().optional(), channelTools: z.boolean().optional(), automaticMemory: z.boolean().optional(), autoApplyRules: z.boolean().optional(),
+  safeActions: z.boolean().optional(), taskPullRequests: z.boolean().optional(), watchPullRequests: z.boolean().optional(), autoCleanup: z.boolean().optional(), autoChecks: z.boolean().optional(), taskTools: z.boolean().optional(), alerts: z.boolean().optional(),
+  quietHours: quietHoursInput.nullable().optional(),
   dailyTokens: z.number().int().min(1).max(1e12).nullable().optional(), dailyCost: z.number().finite().min(0.01).max(1e6).nullable().optional(), limitWarning: z.number().int().min(50).max(99).nullable().optional() }).strict()
   .refine((change) => Object.values(change).some((value) => value !== undefined));
 const controlSchema = z.object({ sessionId: z.string().min(1).max(100), control: z.enum(['start', 'stop', 'restart', 'close']) }).strict();
@@ -355,6 +412,7 @@ export class RemoteServer {
     try { return await work(); } finally { const left = (places.get(id) ?? 1) - 1; if (left > 0) places.set(id, left); else places.delete(id); }
   }
   private heartbeat: ReturnType<typeof setInterval> | null = null;
+  private detailKept = new Map<string, { at: number; answer: Promise<unknown> }>(); private detailReading = 0;
   private channelsTimer: ReturnType<typeof setTimeout> | null = null; private sentChannels = '';
   tailscale: TailscaleState = { installed: false, running: false, host: null, serving: false, funnel: false, error: null };
   /** The last failed `tailscale serve`, and the Tailscale page that fixes it; both clear once HTTPS works. */
@@ -772,6 +830,18 @@ export class RemoteServer {
   /** Whether a live stream of that device still follows the channel (a phone that reconnected has a newer one). */
   private follows(device: string, sessionId: string) { return [...this.streams].some((stream) => stream.device === device && (stream.all || stream.sessionId === sessionId)); }
   /** One of this computer's phones left a linked computer's channel: gives it back there only if that phone sized it. */
+  /**
+   * A task's branch and commit (host.taskDetail runs about four Git commands): the answer is kept for TASK_DETAIL_MS and shared by
+   * requests that come while it is read, and no more than TASK_DETAILS_AT_ONCE tasks are read at once, whoever asks.
+   */
+  private async taskDetail(id: string): Promise<unknown> {
+    const kept = this.detailKept.get(id); if (kept && Date.now() - kept.at < TASK_DETAIL_MS) return kept.answer;
+    if (this.detailReading >= TASK_DETAILS_AT_ONCE) throw new HubError(REMOTE_BUSY, 'This computer is busy reading other tasks. Try again in a moment.');
+    this.detailReading++;
+    const answer = this.host.taskDetail!(id); this.detailKept.set(id, { at: Date.now(), answer });
+    if (this.detailKept.size > 200) for (const [key, item] of this.detailKept) if (Date.now() - item.at >= TASK_DETAIL_MS) this.detailKept.delete(key);
+    try { return await answer; } catch (error) { if (this.detailKept.get(id)?.answer === answer) this.detailKept.delete(id); throw error; } finally { this.detailReading--; }
+  }
   private async relayRelease(sessionId: string, device: string) {
     if (!this.relay || this.relaySizes.get(sessionId)?.device !== device) return;
     this.relaySizes.delete(sessionId); await this.relay.size(sessionId, '', null);
@@ -781,7 +851,7 @@ export class RemoteServer {
    * This computer's channels, and for phones also those of linked computers. A linked computer is never given channels
    * this one passes on, so two linked computers cannot echo each other's channels back and forth.
    */
-  channels(kind: RemoteDeviceKind = 'phone'): RemoteChannel[] {
+  channels(kind: RemoteDeviceKind = 'phone', canRun = true): RemoteChannel[] {
     const running = new Map(this.host.running().map((run) => [run.sessionId, run]));
     // A Round Table is one channel: its other seats are left out, and an approval any of them waits for shows on the lead.
     const sessions = this.host.sessions();
@@ -791,17 +861,23 @@ export class RemoteServer {
       const seatRun = seat ? running.get(seat.id) : undefined; const seatWaiting = seat ? this.attention.get(seat.id) : undefined;
       const waiting = run && own?.runId === run.runId ? own : seat && seatRun && seatWaiting?.runId === seatRun.runId ? { runId: run?.runId ?? '', message: `${seat.engine === 'codex' ? 'Codex' : seat.engine === 'gemini' ? 'Gemini' : 'Claude'}: ${seatWaiting.message}` } : undefined;
       const topic = run?.title ? sessionTopic(run.title, session.engine, session.title) : null;
-      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && waiting === own && own?.kind ? { waitingFor: own.kind } : {}), ...(run && waiting === own && own ? { attentionId: own.id } : {}), ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}) };
+      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && waiting === own && own?.kind ? { waitingFor: own.kind } : {}), ...(run && waiting === own && own ? { attentionId: own.id } : {}), ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}), ...(session.directory ? { directory: session.directory } : {}), ...(session.model ? { model: session.model } : {}) };
     });
-    if (kind !== 'phone') return local;
+    // A device that may only watch is told each channel's folder by its last part, as it is for tasks, not where on this computer it is.
+    const shown = (channels: RemoteChannel[]) => canRun ? channels : channels.map(({ directory, ...channel }) => directory ? { ...channel, folder: lastSegment(directory) } : channel);
+    if (kind !== 'phone') return shown(local);
     // Phones are told which computer each channel is on, so one app can switch between them.
     const own = this.identity ? local.map((channel) => ({ ...channel, computer: this.identity! })) : local;
-    return this.relay ? [...own, ...this.relay.channels()] : own;
+    return shown(this.relay ? [...own, ...this.relay.channels()] : own);
   }
+  /** Whether this device may start and stop agents now (a device taken off the list may not). */
+  private runs(id: string, devices = this.devices()) { const device = devices.find((item) => item.id === id); return Boolean(device) && this.me(device!).canRun; }
   private broadcastChannels() {
     if (!this.streams.size) return;
     const phone = JSON.stringify(this.channels('phone')); const computer = JSON.stringify(this.channels('computer')); this.sentChannels = phone;
-    for (const stream of this.streams) this.write(stream, `event: channels\ndata: ${stream.kind === 'computer' ? computer : phone}\n\n`);
+    // Each stream gets the channels its device may see: a watch-only phone's list has no folders (channels()).
+    const devices = this.devices(); let watching: string | null = null;
+    for (const stream of this.streams) this.write(stream, `event: channels\ndata: ${stream.kind === 'computer' ? computer : this.runs(stream.device, devices) ? phone : watching ??= JSON.stringify(this.channels('phone', false))}\n\n`);
   }
 
   /** Linked computers' channels are passed on to phones through this. */
@@ -1032,7 +1108,7 @@ export class RemoteServer {
     if (!url.pathname.startsWith('/api/')) return this.send(response, 404, { error: 'Not found.' });
     const device = this.device(request); if (!device) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
     const kind: RemoteDeviceKind = device.kind ?? 'phone';
-    if (request.method === 'GET' && url.pathname === '/api/channels') return this.send(response, 200, this.channels(kind));
+    if (request.method === 'GET' && url.pathname === '/api/channels') return this.send(response, 200, this.channels(kind, this.me(device).canRun));
     if (request.method === 'GET' && url.pathname === '/api/me') return this.send(response, 200, this.me(device));
     if (request.method === 'POST' && url.pathname === '/api/chat') {
       // Every chat request writes to a chat (a message, an answer, a stop, a table's step): not from a watch-only phone.
@@ -1064,7 +1140,7 @@ export class RemoteServer {
       // What was last broadcast is no longer what every stream has: the next change is sent even if it matches that.
       this.sentChannels = '';
       if (this.version && kind === 'phone') this.opening(stream, `event: version\ndata: ${eventJSON(this.version)}\n\n`);
-      this.opening(stream, `event: channels\ndata: ${eventJSON(this.channels(kind))}\n\n`);
+      this.opening(stream, `event: channels\ndata: ${eventJSON(this.channels(kind, this.me(device).canRun))}\n\n`);
       // A chat's recent thread, ahead of its live events (written now, before any screen replay holds the stream back).
       for (const replay of all ? this.chats.sessionIds().filter((id) => this.local(id)).map((id) => this.chats.take(id)) : sessionId ? [this.chatReplay(sessionId, kind)] : [])
         if (replay?.runId) this.opening(stream, `event: chat-replay\ndata: ${eventJSON(replay)}\n\n`);
@@ -1169,6 +1245,16 @@ export class RemoteServer {
       }
       return this.send(response, 400, { error: 'Unknown channel.' });
     }
+    // How full a chat's context is and when it last replied, for the idle compact offer. Read-only, like the transcript.
+    if (request.method === 'GET' && url.pathname === '/api/run-context') {
+      const sessionId = url.searchParams.get('sessionId') ?? '';
+      if (this.local(sessionId)) { const runId = this.host.running().find((item) => item.sessionId === sessionId)?.runId; return this.send(response, 200, { context: (runId && this.host.runContext?.(runId)) || null }); }
+      if (kind === 'phone' && this.relay?.relayRunContext) {
+        try { return this.send(response, 200, { context: await this.relay.relayRunContext(sessionId) }); }
+        catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'That chat could not be read.' }); }
+      }
+      return this.send(response, 400, { error: 'Unknown channel.' });
+    }
     // A picture of the app a channel of this computer runs (1.39.0), as a data URL: the phone's page allows data: images only.
     if (request.method === 'GET' && url.pathname === '/api/preview') {
       const sessionId = url.searchParams.get('sessionId') ?? '';
@@ -1219,6 +1305,26 @@ export class RemoteServer {
       } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The channel could not be resized.' }); }
       return this.send(response, 200, { ok: true });
     }
+    // The projects a new channel may work in here, with their full folders (the owner's choice of 2026-12-19: the setup is the
+    // same wherever it is made, so a phone and a linked computer are told them); only a device that may start agents, as for adding.
+    if (request.method === 'GET' && url.pathname === '/api/projects') {
+      if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      return this.send(response, 200, { projects: this.host.projects?.() ?? [] });
+    }
+    // A project's repository, its checks and the backups (remote-work.ts): reading and writing both take Can start and stop agents (a folder is named by its full path, as /api/projects lists them); a write that the computer confirms in a pop-up is asked on the device first, and refused here (403) for a watch-only phone whatever it shows.
+    const family = (Object.keys(REMOTE_WORK_ROUTE) as RemoteWorkFamily[]).find((name) => url.pathname === `/${REMOTE_WORK_ROUTE[name]}`);
+    if (request.method === 'POST' && family) {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      let asked: unknown; try { asked = await this.body(request, WORK_BODY); } catch (error) { return this.send(response, error instanceof HubError && error.code === 'REMOTE_BODY' ? 413 : 400, { error: error instanceof HubError ? error.message : 'Invalid request.' }); }
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.work) return this.send(response, 409, { error: 'This computer cannot show or change its projects right now.' });
+      try { return this.send(response, 200, await this.host.work(family, { device: device.id, canRun: this.me(now).canRun }, asked)); }
+      catch (error) {
+        if (!(error instanceof HubError)) return this.send(response, 409, { error: 'That could not be done.' });
+        return this.send(response, error.code === REMOTE_REFUSED ? 403 : error.code === REMOTE_BUSY ? 429 : BAD_REQUEST_CODES.has(error.code) ? 400 : 409, { error: error.message, code: error.code });
+      }
+    }
     if (request.method === 'POST' && url.pathname === '/api/channel-add') {
       if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       const parsed = addSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid channel.' });
@@ -1230,21 +1336,34 @@ export class RemoteServer {
       if (parsed.data.agent && !agent) return this.send(response, 400, { error: 'That agent is not turned on on this computer.' });
       // A custom agent is a chat only when its definition starts it as an ACP server (custom agents, phase 2).
       if (agent && parsed.data.chat && !agent.chat) return this.send(response, 400, { error: `${agent.name} has no chat: its definition has no acp arguments.` });
-      try { await this.host.add(parsed.data.engine, parsed.data.chat === true, parsed.data.like, parsed.data.agent); }
+      // A folder is taken only as this computer lists it (project-folders.ts): never a path it does not already know.
+      let directory: string | undefined;
+      if (parsed.data.directory) { const listed = listedFolder(parsed.data.directory, this.host.projects?.() ?? []); if ('refusal' in listed) return this.send(response, 400, { error: listed.refusal }); directory = listed.directory; }
+      try { await this.host.add(parsed.data.engine, parsed.data.chat === true, parsed.data.like, parsed.data.agent, directory); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The channel could not be added.' }); }
       return this.send(response, 200, { ok: true });
     }
+    // A picture for a terminal channel (Claude Code or Codex): put on THIS computer's clipboard, replacing what is there, then pasted with
+    // the CLI's image key. From a linked computer, or a phone that may start and stop agents (the phone says so before it sends), and
+    // only for this computer's own terminal channels. A phone's request holds a place for chat requests while it is read (CHAT_AT_ONCE).
     if (request.method === 'POST' && url.pathname === '/api/paste-image') {
-      if (kind !== 'computer') return this.send(response, 403, { error: 'Only a linked computer can paste images.' });
-      const parsed = pasteSchema.safeParse(await this.body(request, Math.ceil(IMAGE_LIMIT / 3) * 4 + 1024)); if (!parsed.success) return this.send(response, 400, { error: 'That image is too large or not an image (PNG or JPEG, up to 15 MB).' });
-      if (!this.devices().some((item) => item.id === device.id)) return this.send(response, 401, { error: 'This computer is no longer linked.' });
-      const image = Buffer.from(parsed.data.image, 'base64');
-      const png = image.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])); const jpeg = image[0] === 0xff && image[1] === 0xd8;
-      if (!png && !jpeg) return this.send(response, 400, { error: 'Only PNG and JPEG images can be pasted.' });
-      if (!this.host.pasteImage) return this.send(response, 409, { error: 'This computer cannot take pasted images right now.' });
-      try { await this.host.pasteImage({ sessionId: parsed.data.sessionId, runId: parsed.data.runId }, image); }
-      catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The image could not be pasted.' }); }
-      return this.send(response, 200, { ok: true });
+      if (kind === 'phone' && !this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: PASTE_REFUSED }); }
+      if (kind === 'phone' && (this.chatting.get(device.id) ?? 0) >= CHAT_AT_ONCE) { request.resume(); return this.send(response, 429, { error: CHAT_BUSY }); }
+      const paste = async () => {
+        const parsed = pasteSchema.safeParse(await this.body(request, Math.ceil(IMAGE_LIMIT / 3) * 4 + 1024)); if (!parsed.success) return this.send(response, 400, { error: 'That image is too large or not an image (PNG or JPEG, up to 15 MB).' });
+        const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+        // Taken away while the picture arrived.
+        if (kind === 'phone' && !this.me(now).canRun) return this.send(response, 403, { error: PASTE_REFUSED });
+        if (kind === 'phone') { const own = this.host.sessions().find((session) => session.id === parsed.data.sessionId); if (!own || own.seatedAt) return this.send(response, 400, { error: 'Unknown channel.' }); if (own.chat) return this.send(response, 400, { error: 'Pictures paste into a terminal channel. A chat takes them with its message.' }); }
+        const image = Buffer.from(parsed.data.image, 'base64');
+        const png = image.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])); const jpeg = image[0] === 0xff && image[1] === 0xd8;
+        if (!png && !jpeg) return this.send(response, 400, { error: 'Only PNG and JPEG images can be pasted.' });
+        if (!this.host.pasteImage) return this.send(response, 409, { error: 'This computer cannot take pasted images right now.' });
+        try { await this.host.pasteImage({ sessionId: parsed.data.sessionId, runId: parsed.data.runId }, image); }
+        catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The image could not be pasted.' }); }
+        return this.send(response, 200, { ok: true });
+      };
+      return kind === 'phone' ? this.counted(this.chatting, device.id, paste) : paste();
     }
     if (request.method === 'POST' && url.pathname === '/api/control') {
       if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
@@ -1268,21 +1387,27 @@ export class RemoteServer {
       const parsed = channelChangeSchema.safeParse(await this.body(request)); if (!parsed.success || !this.local(parsed.data.sessionId)) return this.send(response, 400, { error: 'Those settings could not be read.' });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
       if (!this.me(now).canRun) return this.send(response, 403, { error: SETTINGS_REFUSED });
-      try { await this.host.changeChannel(parsed.data); }
+      // Full access never asks the agent again: the device asks the person first and says so (an older app that does not is told to update).
+      if (parsed.data.permissions === 'full' && parsed.data.confirmFull !== true) return this.send(response, 400, { error: 'Full access has to be confirmed on this device first. Update Trace on it to turn Full access on from here.' });
+      const { confirmFull: _confirmed, ...asked } = parsed.data; let change = asked;
+      if (change.directory) { const listed = listedFolder(change.directory, this.host.projects?.() ?? []); if ('refusal' in listed) return this.send(response, 400, { error: listed.refusal }); change = { ...change, directory: listed.directory }; }
+      try { await this.host.changeChannel(change); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The settings could not be changed.' }); }
       return this.send(response, 200, (await this.host.channelSettings(parsed.data.sessionId)) ?? { ok: true });
     }
-    // This computer's everyday settings, for its phones (shared/phone-settings.ts): any paired phone reads them,
-    // and only one that may start and stop agents changes them. A linked computer has its own Settings and its
-    // own preferences file, and sync between computers already carries settings between them: it is refused here, so
-    // linking a computer gives it no new way to change this one.
+    // This computer's everyday settings, for its phones and linked computers (shared/phone-settings.ts): any paired device
+    // reads them, and only one that may start and stop agents changes them (a linked computer always may). Settings from a
+    // linked computer were refused until the owner's decision of 2026-12-19, that using Trace from another computer offers
+    // what its own window does. The same ten settings only (nothing that takes a path, a program or a secret): everything
+    // else, sync and backups included, is changed on the computer itself, and phoneSettingsSchema is strict.
     if (url.pathname === '/api/settings' && (request.method === 'GET' || request.method === 'POST')) {
-      if (kind !== 'phone') return this.send(response, 403, { error: 'Only a paired phone can read or change these settings. Change them in Settings on this computer.' });
       if (!this.host.settings || !this.host.changeSettings) return this.send(response, 409, { error: 'This computer cannot show its settings right now.' });
       try {
         if (request.method === 'GET') return this.send(response, 200, this.host.settings());
-        const parsed = phoneSettingsSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'That setting can’t be changed from a phone. Change it in Settings on the computer.' });
-        const now = this.current(device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
+        // Before the body is read, as the other routes do: a device that may only watch is not made to send one.
+        if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: WATCH_ONLY }); }
+        const parsed = phoneSettingsSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: `That setting can’t be changed from ${kind === 'computer' ? 'another computer' : 'a phone'}. Change it in Settings on the computer.` });
+        const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
         // A watch-only phone changes no setting, alerts and budgets included (2026-12-13).
         if (!this.me(now).canRun) return this.send(response, 403, { error: WATCH_ONLY });
         await this.host.changeSettings(parsed.data); return this.send(response, 200, this.host.settings());
@@ -1297,7 +1422,52 @@ export class RemoteServer {
     if (request.method === 'GET' && url.pathname === '/api/tasks') {
       if (!this.host.tasks) return this.send(response, 409, { error: 'This computer cannot show its tasks right now.' });
       // Numbered as the channel list numbers them: a Round Table's seats have no channel of their own.
-      return this.send(response, 200, remoteTasks(this.host.tasks(), this.host.sessions().filter((session) => !session.seatedAt).map((session) => session.id)));
+      return this.send(response, 200, remoteTasks(this.host.tasks(), this.host.sessions().filter((session) => !session.seatedAt).map((session) => session.id), this.me(device).canRun));
+    }
+    // A task's branch and commit in its folder, read when its card is opened (it runs Git there, so the list does not): open to every paired device, as the board is.
+    if (request.method === 'GET' && url.pathname === '/api/task-detail') {
+      const id = taskIdSchema.safeParse({ id: url.searchParams.get('id') ?? '' }); if (!id.success) return this.send(response, 400, { error: 'Unknown task.' });
+      if (!this.host.tasks || !this.host.taskDetail) return this.send(response, 409, { error: 'This computer cannot show a task’s branch right now.' });
+      if (!this.host.tasks().some((task) => task.id === id.data.id)) return this.send(response, 400, { error: 'Unknown task.' });
+      try { return this.send(response, 200, await this.taskDetail(id.data.id)); } catch (error) { if (error instanceof HubError && error.code === REMOTE_BUSY) return this.send(response, 429, { error: error.message }); return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The task’s branch could not be read.' }); }
+    }
+    // Making, changing, sending and removing a task change the board and steer an agent: Can start and stop agents, refused here (403) before the body is read and again after it, whatever the phone shows.
+    if (request.method === 'POST' && (url.pathname === '/api/task-save' || url.pathname === '/api/task-send' || url.pathname === '/api/task-remove')) {
+      // A linked computer has its own board: it gets no new way to change this one (as for /api/settings).
+      if (kind !== 'phone') { request.resume(); return this.send(response, 403, { error: 'Only a paired phone can change tasks here. Change them on this computer’s own Tasks board.' }); }
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      const save = url.pathname === '/api/task-save'; const asked = await this.body(request);
+      const parsed = save ? taskSaveSchema.safeParse(asked) : taskIdSchema.safeParse(asked); if (!parsed.success) return this.send(response, 400, { error: save ? 'A task needs a title (up to 150 characters), a project of this computer and, if it has one, a channel of it.' : 'Unknown task.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.tasks || !(save ? this.host.taskSave : url.pathname === '/api/task-send' ? this.host.taskSend : this.host.taskRemove)) return this.send(response, 409, { error: 'This computer cannot change its tasks right now.' });
+      const board = this.host.tasks();
+      try {
+        if (save) {
+          const fields = parsed.data as z.infer<typeof taskSaveSchema>;
+          if (fields.id && !board.some((task) => task.id === fields.id)) return this.send(response, 400, { error: 'Unknown task.' });
+          // The folder only as this computer lists it, the channel only one of its own (a Round Table's seats are no channels).
+          const listed = listedFolder(fields.directory, this.host.projects?.() ?? []); if ('refusal' in listed) return this.send(response, 400, { error: listed.refusal });
+          if (fields.sessionId && !this.host.sessions().some((session) => session.id === fields.sessionId && !session.seatedAt)) return this.send(response, 400, { error: 'Unknown channel.' });
+          await this.host.taskSave!({ ...fields, directory: listed.directory });
+        } else {
+          const { id } = parsed.data as z.infer<typeof taskIdSchema>; const found = board.find((task) => task.id === id); if (!found) return this.send(response, 400, { error: 'Unknown task.' });
+          // What the window's Send does not offer is not done for a phone either: a task being worked on, or done, is not typed in a second time.
+          if (url.pathname === '/api/task-send' && !taskSendable(found)) return this.send(response, 409, { error: found.sessionId ? 'This task is already with its channel or done. Move it back to To do on the board to send it again.' : 'Choose the channel to give this task to first.' });
+          if (url.pathname === '/api/task-send') await this.host.taskSend!(id); else await this.host.taskRemove!(id);
+        }
+      } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : save ? 'The task could not be saved.' : url.pathname === '/api/task-send' ? 'The task could not be sent.' : 'The task could not be removed.' }); }
+      return this.send(response, 200, { ok: true });
+    }
+    // Each channel's model, context and tokens and cost today, and Usage's longer windows: this computer's own numbers, read by every paired device as Usage is.
+    if (request.method === 'GET' && url.pathname === '/api/channel-usage') {
+      if (!this.host.channelFacts) return this.send(response, 409, { error: 'This computer cannot show its channels’ usage right now.' });
+      try { return this.send(response, 200, this.host.channelFacts()); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The channels’ usage could not be read.' }); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/usage-period') {
+      const days = usagePeriodSchema.safeParse({ days: url.searchParams.get('days') ?? '' }); if (!days.success) return this.send(response, 400, { error: 'Choose 7, 14 or 30 days.' });
+      if (!this.host.usagePeriod) return this.send(response, 409, { error: 'This computer cannot show its usage right now.' });
+      try { return this.send(response, 200, this.host.usagePeriod(days.data.days)); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The usage could not be read.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/task-status') {
       // Reading the board is open to every paired device; moving a card takes the same permission as starting agents.
@@ -1317,16 +1487,30 @@ export class RemoteServer {
       try { return this.send(response, 200, this.host.bots()); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bots could not be read.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/bot-action') {
-      if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
-      const asked = await this.body(request);
-      // No device saves a skill, a linked computer neither (it may always start agents): its text is instructions and is never sent, so it is read and saved on the computer.
-      if ((asked as { action?: unknown } | null)?.action === 'skill-approve') return this.send(response, 403, { error: SKILL_ON_COMPUTER });
-      const parsed = botActionSchema.safeParse(asked); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      const parsed = botActionSchema.safeParse(await this.body(request, BOT_SKILL_BODY)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
       if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       if (!this.host.botAction) return this.send(response, 409, { error: 'This computer cannot change its bots right now.' });
       let said: string | void; try { said = await this.host.botAction(parsed.data); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be changed.' }); }
       return this.send(response, 200, { ok: true, ...(typeof said === 'string' ? { said } : {}) });
+    }
+    // A bot's settings and runs (docs/bots.md, section 24.9): read by every paired device, as /api/bots is (a watch-only phone reads its skills' text too, as it reads its instructions); changing anything takes Can start and stop agents, refused here (403) before and after the body is read.
+    if (request.method === 'GET' && (url.pathname === '/api/bot-settings' || url.pathname === '/api/bot-runs')) {
+      const botId = z.uuid().safeParse(url.searchParams.get('botId')); if (!botId.success) return this.send(response, 400, { error: 'Unknown bot.' });
+      const settings = url.pathname === '/api/bot-settings'; if (!(settings ? this.host.botSettings : this.host.botRuns)) return this.send(response, 409, { error: 'This computer cannot show its bots’ settings right now.' });
+      try { return this.send(response, 200, settings ? this.host.botSettings!(botId.data) : await this.host.botRuns!(botId.data)); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be read.' }); }
+    }
+    if (request.method === 'POST' && url.pathname === '/api/bot-manage') {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      const parsed = botManageSchema.safeParse(await this.body(request, BOT_SKILL_BODY)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid bot request.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.botManage) return this.send(response, 409, { error: 'This computer cannot change its bots right now.' });
+      // A new team's folder is taken only as this computer lists it (project-folders.ts): never a path it does not already know.
+      let asked = parsed.data as import('../../../shared/remote').RemoteBotManage;
+      if (asked.action === 'team-add') { const listed = listedFolder(asked.directory, this.host.projects?.() ?? []); if ('refusal' in listed) return this.send(response, 400, { error: listed.refusal }); asked = { ...asked, directory: listed.directory }; }
+      try { return this.send(response, 200, await this.host.botManage(asked)); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be changed.' }); }
     }
     // Bots' chats (docs/bots.md, section 22): reading them is open to every paired device, as /api/bots is; writing to one is a chat
     // request, refused to a watch-only phone as /api/chat refuses it. A running one is then followed, written to and answered
@@ -1346,6 +1530,21 @@ export class RemoteServer {
         if (!this.host.botChatSay) return this.send(response, 409, { error: 'This computer cannot take messages for its bots right now.' });
         try { return this.send(response, 200, { ok: true, ...await this.host.botChatSay(parsed.data.botId, parsed.data.text, parsed.data.images) }); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The message could not be delivered.' }); }
       });
+    }
+    // A team's room (docs/bots.md, section 23.9): reading is open to every paired device; writing to it and stopping a bot's work take Can start and stop agents, refused here (403) whatever the phone shows.
+    if (request.method === 'GET' && url.pathname === '/api/bot-room') {
+      const team = roomTeam.safeParse(url.searchParams.get('team')); if (!team.success) return this.send(response, 400, { error: 'Unknown team.' });
+      if (!this.host.botRoom) return this.send(response, 409, { error: 'This computer cannot show its team rooms right now.' });
+      try { return this.send(response, 200, await this.host.botRoom({ action: 'read', team: team.data })); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The team room could not be read.' }); }
+    }
+    if (request.method === 'POST' && (url.pathname === '/api/bot-room-send' || url.pathname === '/api/bot-room-stop')) {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      const send = url.pathname === '/api/bot-room-send'; const asked = await this.body(request);
+      const parsed = send ? roomSendSchema.safeParse(asked) : roomStopSchema.safeParse(asked); if (!parsed.success) return this.send(response, 400, { error: send ? 'Write a message for the team.' : 'Invalid team room request.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: unpaired });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.botRoom) return this.send(response, 409, { error: 'This computer cannot change its team rooms right now.' });
+      try { return this.send(response, 200, await this.host.botRoom(send ? { action: 'send', ...(parsed.data as z.infer<typeof roomSendSchema>) } : { action: 'stop', ...(parsed.data as z.infer<typeof roomStopSchema>) })); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : send ? 'The message could not be sent.' : 'The bot could not be stopped.' }); }
     }
     if (request.method === 'GET' && url.pathname === '/api/history') {
       if (!this.host.history) return this.send(response, 409, { error: 'This computer cannot show its CLI history right now.' });

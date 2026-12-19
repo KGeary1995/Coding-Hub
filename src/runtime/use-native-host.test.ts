@@ -6,7 +6,7 @@ const spy = vi.hoisted(() => ({ tasks: [] as string[], handoffs: [] as string[] 
 vi.mock('../state/task-store', async (original) => ({ ...(await original<typeof import('../state/task-store')>()), taskTurnDone: async (id: string) => { spy.tasks.push(id); } }));
 vi.mock('./auto-handoff', async (original) => ({ ...(await original<typeof import('./auto-handoff')>()), askForHandoff: async (id: string) => { spy.handoffs.push(id); } }));
 const { createSession, useWorkspaceStore } = await import('../state/workspace-store');
-const { chainTurnDone, hookTurnDone, remoteAdd, remoteResume, removeChannel } = await import('./use-native-host');
+const { chainTurnDone, hookTurnDone, remoteAdd, remoteResume, remoteSettings, removeChannel } = await import('./use-native-host');
 
 const running = (session: Session, chat = false): Session => ({ ...session, status: 'running', runId: 'r1', config: chat ? { ...session.config, chat: true } as Session['config'] : session.config });
 const unseen = () => useWorkspaceStore.getState().sessions.map((session) => Boolean(session.unseen));
@@ -71,5 +71,19 @@ describe('a phone’s or linked computer’s request for a channel', () => {
     expect(remoteAdd('claude')).toBeUndefined(); expect(remoteResume(resume)).toBeUndefined();
     expect(useWorkspaceStore.getState().sessions.map((session) => session.config.engine)).toEqual(['shell', 'claude', 'claude']);
     expect(useWorkspaceStore.getState().sessions[2]).toMatchObject({ title: 'Fix the build', config: { resumeId: resume.id } });
+  });
+});
+describe('a channel’s folder chosen from another computer or a phone', () => {
+  const folder = '/repos/app'; const bound = () => useWorkspaceStore.getState().sessions.map((session) => session.binding);
+  it('starts the new channel in the folder the host listed, and in the workspace as before when none is named', () => {
+    useWorkspaceStore.setState({ sessions: [createSession('shell')], persistenceReady: true, rootDirectory: '/project' });
+    expect(remoteAdd('claude', true, undefined, undefined, folder)).toBeUndefined(); expect(remoteAdd('codex')).toBeUndefined();
+    expect(bound().slice(1)).toEqual([{ mode: 'independent', cwd: folder }, { mode: 'workspace' }]);
+  });
+  it('moves a stopped channel to the folder, and keeps a running one where it is', async () => {
+    const stopped = createSession('claude'); const busy = running(createSession('claude'));
+    useWorkspaceStore.setState({ sessions: [stopped, busy], persistenceReady: true, rootDirectory: '/project' });
+    expect(await remoteSettings({ sessionId: stopped.id, directory: folder })).toBeUndefined(); expect(bound()[0]).toEqual({ mode: 'independent', cwd: folder });
+    expect(await remoteSettings({ sessionId: busy.id, directory: folder })).toMatch(/only while the channel is stopped/); expect(bound()[1]).toEqual({ mode: 'workspace' });
   });
 });

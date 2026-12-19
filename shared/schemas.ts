@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { hiddenSeatIds } from './table-seats';
 import { MAX_COMMAND, MAX_STEP, MAX_WAIT_SECONDS, MAX_WAIT_TEXT } from './start-order';
 import { AGENT_ID, AGENT_MODEL, AGENT_RESUME_ID, MAX_AGENT_PROMPT } from './agent-definition';
+import { SKILL_NAME_MAX, SKILL_TEXT_MAX, SKILL_USE_MAX } from './bots';
 import { MAX_ANSWER_TEXT, MAX_QUESTION_TEXT, MAX_QUESTIONS, MISSED_NOTE_LENGTH, MISSED_NOTES } from './chat';
 
 const identifier = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
@@ -31,6 +32,8 @@ export const levelFor = (engine: string | undefined, level: 'ask' | 'edits' | 'a
 export const permissionLevel = (config: { engine?: string; permissions?: 'ask' | 'edits' | 'auto' | 'full' }) => levelFor(config.engine, config.permissions ?? DEFAULT_PERMISSIONS);
 const permissions = permissionLevelSchema.optional();
 export const chatImage = z.object({ mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), data: z.string().min(1).max(14 * 1024 * 1024).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
+/** A bot's skill as the Bots page saves it, and as a phone or a linked computer may (docs/bots.md, section 24.9). */
+export const botSkillSchema = z.object({ name: z.string().trim().min(1).max(SKILL_NAME_MAX), description: z.string().max(SKILL_USE_MAX), instructions: z.string().trim().min(1).max(SKILL_TEXT_MAX) }).strict();
 /**
  * A Round Table finding as saved with its table and passed back when the table opens again (shared/findings.ts). The
  * fields Trace 1.20's Gemini seat wrote (source, gemini, geminiNote, duplicateOf) are still read, never written.

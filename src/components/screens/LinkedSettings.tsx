@@ -4,6 +4,9 @@ import type { LinkedComputer, RemoteChannel, RemoteChannelChange, RemoteChannelS
 import type { PermissionLevel } from '../../../shared/types';
 import { modelLabel } from '../../../shared/model-name';
 import { workbench } from '../../runtime/workbench';
+import { useLinkedStore } from '../../state/linked-store';
+import { FullAccessConfirm } from '../chat/ChatParts';
+import { permissionHelp } from '../../runtime/permissions';
 
 const PERMISSIONS: [PermissionLevel, string][] = [['ask', 'Ask'], ['edits', 'Allow edits'], ['auto', 'Auto'], ['full', 'Full access']];
 /** What a permission level lets the agent do, in a line (as on the phone). */
@@ -12,16 +15,19 @@ const ENGINE_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI
 /** Codex's usual levels, for a model that lists none. */
 const EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh'];
 
+/** Whether a change is held for the Full access question before anything is sent: only a change to that level (an unchanged level is not in the change). */
+export const asksFullAccess = (change: RemoteChannelChange) => change.permissions === 'full';
 /**
  * A linked computer's channel settings, as its phones that may start and stop agents have them: its name and, for an
  * agent, what it may do without asking, its model (by name, from what its CLI lists there) and Codex's reasoning effort.
  * That computer applies them as its own tile's settings would: permissions reach a running chat at once, a model waits
- * for the channel to be stopped. The account, folder and budgets are changed on that computer.
+ * for the channel to be stopped, as does its folder (one of that computer's projects). The account and budgets are changed on that computer.
  */
 export function LinkedSettings({ computer, channel, onDone }: { computer: LinkedComputer; channel: RemoteChannel; onDone: () => void }) {
-  const [now, setNow] = useState<RemoteChannelSettings | null>(null); const [problem, setProblem] = useState(''); const [saving, setSaving] = useState(false); const [saved, setSaved] = useState(false);
-  const [title, setTitle] = useState(''); const [permissions, setPermissions] = useState<PermissionLevel | ''>(''); const [model, setModel] = useState(''); const [effort, setEffort] = useState('');
-  const fill = (settings: RemoteChannelSettings) => { setNow(settings); setTitle(settings.title); setPermissions(settings.permissions ?? ''); setModel(settings.model ?? ''); setEffort(settings.effort ?? ''); };
+  const [now, setNow] = useState<RemoteChannelSettings | null>(null); const [problem, setProblem] = useState(''); const [saving, setSaving] = useState(false); const [saved, setSaved] = useState(false); const [pending, setPending] = useState<RemoteChannelChange | null>(null);
+  const [title, setTitle] = useState(''); const [permissions, setPermissions] = useState<PermissionLevel | ''>(''); const [model, setModel] = useState(''); const [effort, setEffort] = useState(''); const [folder, setFolder] = useState('');
+  const projects = useLinkedStore((state) => state.projects[computer.id]) ?? [];
+  const fill = (settings: RemoteChannelSettings) => { setNow(settings); setTitle(settings.title); setPermissions(settings.permissions ?? ''); setModel(settings.model ?? ''); setEffort(settings.effort ?? ''); setFolder(settings.directory ?? ''); };
   // Read again when the channel starts or stops there: whether the model may change depends on it.
   useEffect(() => {
     let current = true; setProblem('');
@@ -41,10 +47,16 @@ export function LinkedSettings({ computer, channel, onDone }: { computer: Linked
     if (title.trim() && title.trim() !== now.title) change.title = title.trim();
     if (agent && levels && permissions && permissions !== now.permissions) change.permissions = permissions;
     if (agent && takesModel && now.models.length && !now.running && model !== (now.model ?? '')) change.model = model;
+    if (projects.length && !now.running && folder && folder !== (now.directory ?? '')) change.directory = folder;
     if (now.engine === 'codex' && !now.running && (effort || null) !== (now.effort ?? null)) change.effort = effort || null;
     if (Object.keys(change).length === 1) { onDone(); return; }
-    setSaving(true);
-    try { fill(await workbench<RemoteChannelSettings>({ action: 'linked-change', id: computer.id, change })); setSaved(true); }
+    // Full access never asks the agent again: asked first, as on this computer's own channels (FullAccessConfirm), and nothing is sent until it is confirmed.
+    if (asksFullAccess(change)) { setPending(change); return; }
+    await apply(change);
+  }
+  async function apply(change: RemoteChannelChange) {
+    setPending(null); setSaving(true);
+    try { fill(await workbench<RemoteChannelSettings>({ action: 'linked-change', id: computer.id, change: asksFullAccess(change) ? { ...change, confirmFull: true } : change })); setSaved(true); }
     catch (error) { setProblem((error as Error).message); }
     finally { setSaving(false); }
   }
@@ -63,8 +75,15 @@ export function LinkedSettings({ computer, channel, onDone }: { computer: Linked
         <option value="">{cli}’s default</option>{efforts.map((level) => <option key={level} value={level}>{level}</option>)}
         {effort && !efforts.includes(effort) && <option value={effort}>{effort} · saved</option>}</select></label>}
       {agent && now.running && (levels || takesModel) && <p className="control-note">The model{now.engine === 'codex' ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.{now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}</p>}
-      <p className="control-note">The Claude account, folder and budgets are changed on {computer.name}.</p>
+      {now.directory && (projects.length
+        ? <label className="ui-field">Folder<select value={folder} disabled={now.running} onChange={(event) => setFolder(event.target.value)}>
+          {projects.map((project) => <option key={project.directory} value={project.directory}>{project.name} · {project.directory}</option>)}
+          {!projects.some((project) => project.directory === now.directory) && <option value={now.directory}>{now.directory}</option>}</select>
+          {now.running && <small className="muted">The folder changes only while the channel is stopped.</small>}</label>
+        : <p className="control-note">Folder: {now.directory}</p>)}
+      <p className="control-note">The Claude account and budgets are changed on {computer.name}.</p>
       {problem && <p className="error-message" role="alert">{problem}</p>}
+      {pending && now.engine !== 'shell' && <FullAccessConfirm text={permissionHelp(now.engine, 'full', now.chat, cli)} onConfirm={() => void apply(pending)} onCancel={() => { setPending(null); setPermissions(now.permissions ?? ''); }} />}
       <div className="linked-settings-actions"><button className="button primary" type="submit">{saving ? 'Saving…' : 'Save'}</button><button className="button secondary" type="button" onClick={onDone}>Done</button>{saved && <span className="muted" role="status">Saved on {computer.name}.</span>}</div>
     </fieldset>
   </form>;

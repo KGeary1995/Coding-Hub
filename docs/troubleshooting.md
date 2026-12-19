@@ -48,6 +48,8 @@ also for stopped checks and commands), and each stop is noted first as `cli-stop
 (**Settings → Running application → Application stability & crash diagnostics**). If Trace still ends by itself, a
 `cli-stopping` with no `cli-exited` after it says it was mid-stop; report those entries.
 
+Trace restarted and you did not expect it: `host-health.json` also has `update-downloaded` (a version, and whether a linked computer asked for it or a check found it) and `update-installing` (what started the install: "Restart and install here", "asked by linked computer <name>", or "on quit", which a window close with closing to the tray off, the tray's Quit and a Windows shutdown or sign-out all are). An install with none of these before the `host-stop` was not started by Trace's updater.
+
 ### `~/.coding-hub/crash-dumps` fills up
 
 Crash dumps stay on this computer and are never uploaded. From this version Trace removes those older than 14 days at each start (`pruneCrashDumps`, `electron/services/storage/host-health.ts`), and programs started in channels no longer inherit Trace's crash handler (`CHROME_CRASHPAD_PIPE_NAME` is removed from their environment), so an Electron or Chromium program run there no longer leaves its dumps here. Dumps from before that may belong to such programs, or to the GPU crash smoke test, and can be deleted.

@@ -1,5 +1,36 @@
 ## What's new
 
+1.86.0 brings the phone and your other computers much closer to what the computer itself can do, and fixes several problems in chats and stopping.
+
+**On your phone**
+- **Team room.** Each team has a Team room button: read it, write to it, and stop a bot's work.
+- **Choose the folder.** A new channel can start in any project or folder that computer already uses, shown with its full path, and a stopped channel's folder can be changed.
+- **Channels.** Close or duplicate a channel, paste a picture into a terminal channel, and see each channel's model and folder.
+- **Tasks.** Create, edit, send and remove tasks, move them to any column, and see their details, notes and pull request.
+- **Bots.** Change a bot's settings and instructions, create and edit its routines, add and remove bots and teams, choose the team lead, read, approve and edit a bot's skills.
+- **Project.** Read a project's changes, history and files; ship (stage, commit, push, pull request); run project checks; restore or delete a backup.
+- **More.** Usage for 7, 14 and 30 days, a search box in History, and more of the everyday settings.
+
+**From another computer**
+- Its tab now has Usage, Tasks, Memory, Bots (with each bot's chat and the Team room), Project and Settings, and can add chat channels, Gemini's too.
+
+**Chat on the phone and another computer**
+- The list of slash commands, compact, Send again, earlier messages, the whole conversation, a custom agent's chat, and starting a Round Table.
+
+**Confirming on the device you are using**
+- Actions the computer used to confirm in a pop-up of its own (ship, running checks, restoring or deleting a backup, Full access) are now confirmed on the phone or computer you are using. A phone that may start and stop agents can therefore do them without anyone at the computer.
+- A watch-only phone still only watches: the computer refuses everything else.
+- Sign-ins and keys never leave the computer. A folder that holds them cannot be browsed from another device, and files that look like secrets are listed by name only.
+
+**Team inbox folder**
+- A team can have an inbox folder. A text file put in its `requests` folder is given to the team lead as work, and a report appears in its `reports` folder. Put the folder in a synced drive and another app, such as Claude Duet, can hand your team work and read the result. Work that arrives this way is treated as coming from outside: it runs at the lead's routines' level, and what the bots learn from it waits for your approval.
+
+**Fixes**
+- **Codex kept asking after you chose Full access.** A Codex chat switched to Full access while it was working went on asking until that reply ended. Trace now allows what Codex asks straight away.
+- **Gemini could not take a message while it worked.** A message you write during a Gemini reply is now held above the box and sent when the reply ends.
+- **Stopping is faster and more reliable.** Ending a program and what it started now takes milliseconds. On a very busy computer the earlier way could take many seconds and leave programs running.
+- **Updates.** Trace now records when an update downloads and installs, and what asked for it.
+
 1.85.0 lets a team start work by itself.
 
 - **A team lead's routine goes to the team.** Give your team lead a routine on a schedule, such as "every weekday at 8:00, work through the open items". When it runs, Trace puts it in the Team room as a request. The lead hands the jobs out, checks each answer and passes on the next step, as it does when you ask yourself. Before, a routine ran only in the lead's own chat and could not use the team.

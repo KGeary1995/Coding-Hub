@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { RoundTableState } from '../../../shared/chat';
 // Server rendering reads a store's initial state, so the threads come from this stand-in.
 let threads: Record<string, unknown> = {};
-vi.mock('../../state/chat-store', async (actual) => ({ EMPTY_THREAD: null, useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads }), chatAnswered: () => {}, chatSuggestionUsed: () => {}, chatWorking: (await actual<typeof import('../../state/chat-store')>()).chatWorking }));
+vi.mock('../../state/chat-store', async (actual) => ({ ...(await actual<typeof import('../../state/chat-store')>()), EMPTY_THREAD: null, useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads }), chatAnswered: () => {}, chatSuggestionUsed: () => {} }));
 const { RemoteChat } = await import('./RemoteChat'); const { listenInto } = await import('../../runtime/dictation');
 const { tableSeatIds } = await import('./seat-view');
 const { joinsReply } = await import('./ChatParts');

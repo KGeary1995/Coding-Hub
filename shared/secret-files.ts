@@ -1,0 +1,2 @@
+/** Files that usually hold keys or passwords (a path with `/`): never added to a task's pull request by Trace, nor shown to a phone (.env.example and the like are fine). */
+export const looksSecret = (file: string) => { const name = file.slice(file.lastIndexOf('/') + 1).toLowerCase(); return (/^\.env(\..+)?$/.test(name) && !/\.(example|sample|template|dist)$/.test(name)) || /\.(pem|key|p12|pfx|ppk|jks|keystore|asc|gpg)$/.test(name) || /^id_(rsa|dsa|ecdsa|ed25519)$/.test(name) || /^(\.netrc|\.npmrc|\.pypirc|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/.test(name); };

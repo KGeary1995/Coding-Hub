@@ -1,5 +1,5 @@
 import { isChatRun, type Session } from '../../shared/types';
-import { freshInput, localDay, newTokens, type UsageRecord } from '../../shared/hub';
+import { freshInput, newTokens, todayTotals, type UsageRecord } from '../../shared/hub';
 import { seatNames } from '../../shared/table-seats';
 import { channelsOf, hiddenSeats, leadOf, seatsOf, useWorkspaceStore } from './workspace-store';
 import { chatWorking, useChatStore, type ChatThread } from './chat-store';
@@ -128,20 +128,7 @@ export function channelAlerts(sessions: Session[], records: UsageRecord[]): Chan
  */
 export { freshInput };
 
-/** This computer's reported input + output tokens today (cache excluded) and cost, by local date. Cost is null when nothing is priced. */
-export function todayTotals(records: UsageRecord[], now = new Date()) {
-  const today = localDay(now); let tokens = 0; let cost: number | null = null;
-  for (const record of records) {
-    if (record.machine) continue;
-    // Usage by day, where the run reports it; older records count on the day the run started.
-    const started = new Date(record.timestamp);
-    const day = record.days ? record.days[today] : !Number.isNaN(started.getTime()) && localDay(started) === today ? { tokens: newTokens(record), cost: record.cost } : undefined;
-    if (!day) continue;
-    tokens += day.tokens;
-    if (day.cost !== null) cost = (cost ?? 0) + day.cost;
-  }
-  return { tokens, cost };
-}
+export { todayTotals };
 /**
  * One channel's tokens today on this computer, over all its runs: a channel that restarts (or Trace that restarts)
  * starts a new run, often resuming the same conversation, and the day's count carries on.

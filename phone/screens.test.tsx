@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { botAct, BotLearned, botGroups, botNameWords, botPausedNote, BotsList, botStateWords, LeaveHandoff, LimitNote, LoadError, replyWords, SettingResults, settingNumber, teamLine, waitWords, withNextStep } from './screens';
+import { PHONE_SETTINGS } from '../shared/phone-settings';
+import { botAct, BotLearned, QuietRow, TaskFormView, RoomLog, TeamRoomScreen, botGroups, botNameWords, botPausedNote, BotsList, botStateWords, LeaveHandoff, LimitNote, LoadError, replyWords, SettingResults, settingNumber, teamLine, waitWords, withNextStep } from './screens';
 import { unreadReplies } from './state';
-import type { RemoteBots } from '../shared/remote';
+import type { RemoteBots, RemoteRoom } from '../shared/remote';
 import type { RemoteBotChat } from '../shared/bot-chat';
 
 describe('what a bot learned, on the phone', () => {
@@ -129,7 +130,7 @@ describe('the phone’s Bots screen, by team (docs/bots.md, section 24)', () => 
     expect(watch).toContain('2 bots, 1 working, 4 things wait for you'); expect(watch).toContain('Approving and dismissing needs Can start and stop agents'); expect(watch).toContain('>Open chat<');
   });
 
-  it('gathers a team’s Needs you in one place, every thing its heading counts: an approval in a chat, what is wrong with a bot, each lesson (Approve, Dismiss) and each skill (Dismiss only)', () => {
+  it('gathers a team’s Needs you in one place, every thing its heading counts: an approval in a chat, what is wrong with a bot, each lesson (Approve, Dismiss) and each skill (Read skill, Dismiss; its text is read and approved in the bot’s settings)', () => {
     const html = draw(true);
     // The card lists as many things as the heading's number says, and the same number: nothing is counted that is not a line here.
     expect(html.match(/<div class="phone-card team-needs">/g)).toHaveLength(1); expect(html).toContain('<h3>Needs you<span class="count waiting">4</span></h3>'); expect(html).toContain('>Coding-Hub<span class="count waiting" aria-hidden="true">4</span></h2>');
@@ -137,11 +138,15 @@ describe('the phone’s Bots screen, by team (docs/bots.md, section 24)', () => 
     // What is wrong with a bot: said, with where it is put right.
     expect(html).toContain('<strong>Vera: A routine needs a new secret</strong>'); expect(html).toContain('Put this right on the computer: open Bots there and choose Vera.');
     expect(html).toContain('Scout asks in its chat'); expect(html).toContain('Approve Write: notes.txt'); expect(html).toContain('aria-label="Open Scout’s chat to answer"');
-    // A lesson is shown whole and as text (never as markup); a skill's text is instructions and is not on the phone.
-    expect(html).toContain('Vera wants to keep a lesson'); expect(html).toContain('&lt;i&gt;Use the branch name.&lt;/i&gt;\nTag after the build.'); expect(html).toContain('<strong>Vera offers a skill for Morning check</strong>'); expect(html).toContain('Read and save it on the computer.');
+    // A lesson is shown whole and as text (never as markup); a skill's text is not in the polled list: it is read in the bot's settings.
+    expect(html).toContain('Vera wants to keep a lesson'); expect(html).toContain('&lt;i&gt;Use the branch name.&lt;/i&gt;\nTag after the build.'); expect(html).toContain('<strong>Vera offers a skill for Morning check</strong>'); expect(html).toContain('Its text is in Vera’s settings.');
     expect(html).toContain('aria-label="Approve Vera’s lesson from Deploy hook"'); expect(html).toContain('aria-label="Dismiss Vera’s lesson from Deploy hook"'); expect(html).toContain('aria-label="Dismiss Vera’s skill from Morning check"');
-    // A skill is never approved from a phone: there is one Approve, the lesson's.
+    // A skill is approved in the bot's settings, where its text is read: the card has one Approve, the lesson's.
     expect(html).not.toContain('Approve Vera’s skill'); expect(html.match(/>Approve</g)).toHaveLength(1); expect(html.match(/>Dismiss</g)).toHaveLength(2);
+  });
+  it('offers Read skill beside an offered skill to every phone, a watch-only one too (it opens the bot’s settings, where the text is read)', () => {
+    const tools = { manage: async () => true, openSettings: () => {}, adding: null, setAdding: () => {} };
+    for (const canRun of [true, false]) { const html = renderToStaticMarkup(<BotsList data={data} chats={chats} seen={{}} canRun={canRun} act={() => {}} openChannel={() => {}} openBotChat={() => {}} tools={tools} />); expect(html).toContain('aria-label="Read Vera’s skill from Morning check"'); expect(html).toContain('>Read skill</button>'); }
   });
 
   it('keeps the flat list for a computer that sends no teams, and counts unread replies from what this phone has read', () => {
@@ -175,5 +180,57 @@ describe('a bot action from the phone (docs/bots.md, section 24)', () => {
     await botAct(async () => ({ ok: true, said: 'Tess paused: the run it started while Trace was closed is still being stopped.' }), 'Tess paused.', undefined, (note) => said.push(note), () => {});
     await botAct(async () => ({ ok: true }), 'Tess paused.', undefined, (note) => said.push(note), () => {});
     expect(said.map((note) => note.text)).toEqual(['Tess paused: the run it started while Trace was closed is still being stopped.', 'Tess paused.']);
+  });
+});
+
+describe('a team’s room on the phone (docs/bots.md, section 23.9)', () => {
+  const room: RemoteRoom = { team: { key: 'thub', name: 'Coding-Hub', paused: false, lead: 'scout' }, working: [{ botId: 'vera', work: 'w2', state: 'working' }], messages: [
+    { kind: 'person', id: 'p1', at: '2026-12-15T09:00:00.000Z', text: '<b>Review the latest change</b>', ask: 'Review the latest change' },
+    { kind: 'work', id: 'w1', at: '2026-12-15T09:00:01.000Z', botId: 'scout', name: 'Scout', request: 'p1', state: 'done', routing: true, text: 'I will ask Vera.' },
+    { kind: 'handoff', id: 'h1', at: '2026-12-15T09:00:02.000Z', fromName: 'Scout', toName: 'Vera', note: 'Read the diff.' },
+    { kind: 'work', id: 'w2', at: '2026-12-15T09:00:03.000Z', botId: 'vera', name: 'Vera', request: 'p1', state: 'working', from: { name: 'Scout' } },
+    { kind: 'work', id: 'w3', at: '2026-12-15T09:00:04.000Z', botId: 'tess', name: 'Tess', request: 'p1', state: 'failed', text: 'The tests did not start.' },
+    { kind: 'note', id: 'n1', at: '2026-12-15T09:00:05.000Z', text: 'Quill is paused and did not see this.' }] };
+  const draw = (canRun: boolean, from: RemoteRoom = room) => renderToStaticMarkup(<RoomLog room={from} canRun={canRun} busy={false} onStop={() => {}} />);
+  it('draws the person’s message as text, a hand-off line, the computer’s note and each bot’s card with its state and result', () => {
+    const html = draw(true);
+    expect(html).toContain('&lt;b&gt;Review the latest change&lt;/b&gt;'); expect(html).not.toContain('<b>');
+    expect(html).toContain('Scout handed this to Vera'); expect(html).toContain('Read the diff.'); expect(html).toContain('Quill is paused and did not see this.');
+    expect(html).toContain('<strong>Scout</strong><span class="dim">Done</span>'); expect(html).toContain('I will ask Vera.'); expect(html).toContain('<strong>Vera</strong><span class="dim">Working</span>');
+    expect(html).toContain('<p class="room-result run-failed">The tests did not start.</p>'); expect(html).toContain('<span class="dim">Failed</span>');
+    // The card's title is the request in a few words, as the computer's room has it.
+    expect(html).toContain('Review the latest change</p>');
+  });
+  it('offers Stop only on a card that is waiting or working, and only to a phone that may start and stop agents', () => {
+    const html = draw(true); expect(html.match(/>Stop</g)).toHaveLength(1); expect(html).toContain('aria-label="Stop Vera’s work on this request"');
+    expect(draw(false)).not.toContain('>Stop<');
+    expect(draw(true, { ...room, messages: [{ ...(room.messages[3] as Extract<RemoteRoom['messages'][number], { kind: 'work' }>), state: 'waiting' }] })).toContain('>Stop<');
+  });
+  it('says so when nothing has been asked', () => { expect(draw(true, { ...room, messages: [], working: [] })).toBe('<p class="dim">Nothing has been asked of this team yet.</p>'); });
+  it('draws its heading and the way back before the room is read, with no message box yet (static markup runs no effects; the 403 for a watch-only phone is the computer’s, tested on the route)', () => {
+    const html = renderToStaticMarkup(<TeamRoomScreen team={{ key: 'thub', name: 'Coding-Hub' }} canRun={false} onBack={() => {}} />);
+    expect(html).toContain('Coding-Hub team room'); expect(html).toContain('Back to Bots'); expect(html).not.toContain('<textarea');
+  });
+  it('opens from a team’s heading in the Bots list, for a team with bots, never for the bots with their own folder', () => {
+    const bots: RemoteBots = { pausedAll: false, teams: [{ key: 'thub', name: 'Coding-Hub', paused: false, lead: null }, { key: 'tempty', name: 'Empty-Site', paused: false, lead: null }, { key: 'own', name: 'Not in a project', paused: false, lead: null, own: true }],
+      bots: [{ id: 'vera', name: 'Vera', title: '', avatar: { initial: 'V', color: '#4f8cff' }, agent: 'Claude Code', state: 'idle', paused: false, lastRun: null, nextAt: null, chatSessionId: 'c1', routines: [], teamKey: 'thub' }, { id: 'solo', name: 'Solo', title: '', avatar: { initial: 'S', color: '#4f8cff' }, agent: 'Claude Code', state: 'idle', paused: false, lastRun: null, nextAt: null, chatSessionId: 'c2', routines: [], teamKey: 'own' }] };
+    const html = renderToStaticMarkup(<BotsList data={bots} chats={null} seen={{}} canRun={false} act={() => {}} openChannel={() => {}} openRoom={() => {}} />);
+    expect(html.match(/>Team room</g)).toHaveLength(1); expect(html).toContain('aria-label="Open the Coding-Hub team room"'); expect(html).not.toContain('Open the Empty-Site team room'); expect(html).not.toContain('Open the Not in a project team room');
+    expect(renderToStaticMarkup(<BotsList data={bots} chats={null} seen={{}} canRun={false} act={() => {}} openChannel={() => {}} />)).not.toContain('Team room');
+  });
+});
+
+describe('a task on the phone', () => {
+  const projects = [{ directory: '/work/app', name: 'app', open: true }, { directory: '/work/api', name: 'api', open: false }];
+  const form = { title: 'Fix', details: 'd', notes: 'n', directory: '/work/app', sessionId: '' };
+  it('chooses its folder only among the computer\'s projects and its channel among the computer\'s channels', () => {
+    const html = renderToStaticMarkup(<TaskFormView form={form} projects={projects} channels={[{ sessionId: 's1', label: 'CH1 · One' }]} busy={false} error="" onChange={() => {}} onSave={() => {}} onCancel={() => {}} />);
+    expect(html).toContain('New task'); expect(html).toContain('app · /work/app (open project)'); expect(html).toContain('api · /work/api'); expect(html).toContain('CH1 · One'); expect(html).not.toContain('type="text" value="/work');
+    expect(renderToStaticMarkup(<TaskFormView form={{ ...form, id: 't' }} projects={projects} channels={[]} busy error="That folder is not one of this computer’s projects." onChange={() => {}} onSave={() => {}} onCancel={() => {}} />)).toMatch(/Edit task.*role="alert".*disabled/s);
+  });
+  it('shows the bots\' quiet hours as a switch and two times, only while on', () => {
+    const setting = PHONE_SETTINGS.find((item) => item.field === 'quietHours')!;
+    const html = (value: { from: string; to: string } | null) => renderToStaticMarkup(<QuietRow setting={setting} value={value} disabled={false} onSave={() => {}} onRefuse={() => {}} />);
+    expect(html(null)).toContain('Quiet hours for bots'); expect(html(null)).not.toContain('type="time"'); expect(html({ from: '22:00', to: '07:00' })).toContain('value="22:00"'); expect(html({ from: '22:00', to: '07:00' })).toContain('value="07:00"');
   });
 });

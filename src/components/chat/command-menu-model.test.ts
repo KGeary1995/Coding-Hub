@@ -97,3 +97,21 @@ describe('sending a message that starts with a command', () => {
     expect(commandStep('/compact keep the plan', list, false)).toEqual({ kind: 'send' });
   });
 });
+
+describe('the commands on a phone or in another computer’s tab', () => {
+  const remote = (engine: 'claude' | 'codex' | 'gemini', reported?: ChatCommand[]) => chatCommands({ engine, agent: engine === 'gemini' ? 'Gemini' : 'Claude', reported, aside: false, remote: true });
+  it('lists /clear greyed with why instead of running it: the computer refuses it from anywhere but its own chat', () => {
+    const clear = remote('claude', CLAUDE).find((command) => command.name === 'clear');
+    expect(clear).toMatchObject({ use: 'terminal', from: 'On the computer', aliases: ['new', 'reset'] }); expect(clear?.note).toContain('only from this chat on the computer it runs on');
+    for (const typed of ['/clear', '/new', '/reset']) expect(commandStep(typed, remote('claude', CLAUDE), false)).toEqual({ kind: 'refuse', why: clear!.note });
+    expect(commandStep('/clear', remote('codex'), false)).toMatchObject({ kind: 'refuse' });
+  });
+  it('still lists the agent’s own commands, and Codex’s /compact is Trace’s, sent as a compact request', () => {
+    expect(remote('claude', CLAUDE).find((command) => command.name === 'context')).toMatchObject({ use: 'send' });
+    expect(commandStep('/compact', remote('codex'), false)).toEqual({ kind: 'compact' });
+    expect(commandStep('/compact', remote('codex'), true)).toMatchObject({ kind: 'refuse' });
+  });
+  it('leaves Gemini’s and Hermes’ own /reset and /new as the agent listed them, which the computer sends as written', () => {
+    const list = remote('gemini', [{ name: 'reset', description: 'Reset', source: 'agent' }]); expect(list.map((command) => [command.name, command.use])).toEqual([['reset', 'send']]);
+  });
+});

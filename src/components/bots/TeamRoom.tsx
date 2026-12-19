@@ -2,7 +2,7 @@ import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown, Check, CircleAlert, Clock, Play, Plus, RotateCcw, Send, Square } from 'lucide-react';
 import type { BotView } from '../../../shared/bots';
-import { panelFiles, roomMentions, roomTurnHead, MAX_ROOM_TEXT, type BotRoomView, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
+import { panelFiles, roomMentions, roomTurnHead, MAX_ROOM_TEXT, ROOM_STATE_WORD as STATE_WORD, stopWords, tooLong, workTitle, type BotRoomView, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
 import { botHasChat } from '../../../shared/bots';
 import { teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
 import { useChatStore, type ChatItem, type ChatThread } from '../../state/chat-store';
@@ -26,8 +26,9 @@ import { BotFace, TeamMark, whileBusy } from './BotDesk';
  * uses (ThreadItems): the room has no chat renderer of its own.
  */
 /** The questions offered above an empty box, each sent as it is pressed (the approved mock-up's). */
+/** The pure words below moved to shared/bot-room.ts, so the phone says them too; kept exported from here for what imports them. */
+export { stopWords, tooLong, workTitle };
 export const TEAM_ASKS = ['What needs me today?', 'Review the latest change', 'Run every check', 'Draft the release note'] as const;
-const STATE_WORD: Record<RoomWorkState, string> = { waiting: 'Waiting', working: 'Working', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const STATE_TONE: Record<RoomWorkState, string> = { waiting: 'warning', working: 'accent', done: 'success', failed: 'danger', stopped: 'neutral' };
 
 /** The room's heading line: who answers a message that names nobody. */
@@ -61,13 +62,6 @@ export function withoutMention(text: string, bot: Pick<BotView, 'id' | 'name'>, 
   const named = roomMentions(text, bots); if (!named || !('bots' in named) || !named.bots.some((item) => item.id === bot.id)) return text;
   return [...named.bots.filter((item) => item.id !== bot.id).map((item) => `@${item.name.trim()}`), named.rest].filter(Boolean).join(' ');
 }
-/** Why a message cannot be sent as it is (a bot's name put before it took it past what a room message holds), or ''. */
-export const tooLong = (text: string) => { const over = text.trim().length - MAX_ROOM_TEXT; return over > 0 ? `This message is ${over.toLocaleString('en')} ${over === 1 ? 'character' : 'characters'} too long to send (${MAX_ROOM_TEXT.toLocaleString('en')} at most, a bot’s name before it counted). Shorten it by ${over.toLocaleString('en')} and send it again.` : ''; };
-/** What Stop did, said as it was: a turn stopped, a request taken off the bot's list, or nothing left to stop. */
-export function stopWords(name: string, stopped: { running: boolean; waiting: number }): string {
-  if (stopped.running) return `${name} stopped.`;
-  return stopped.waiting ? `Taken off ${name}’s list: it will not start that.` : `Nothing was stopped: ${name} had already finished that.`;
-}
 /** Whether a key in the message box sends: Enter alone, never Shift+Enter (a new line) and never while an IME is composing. */
 export const sendsOn = (event: { key: string; shiftKey: boolean; isComposing?: boolean }) => event.key === 'Enter' && !event.shiftKey && !event.isComposing;
 /** What the room shows, as one value that changes when a message is added or a work message's state or result changes in place: what "New messages" goes by. */
@@ -83,13 +77,6 @@ export function dayLabel(iso: string, now = new Date()): string {
 const dayKey = (iso: string) => { const at = new Date(iso); return `${at.getFullYear()}-${at.getMonth()}-${at.getDate()}`; };
 /** A time of day in the computer's own time and form ("7:02 AM", "07:02"). */
 export const timeOf = (iso: string) => { const at = new Date(iso); return Number.isNaN(at.getTime()) ? '' : at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
-/** What a work block is called: the request in a few words, or that the lead is deciding who does it. */
-export function workTitle(work: Pick<RoomWork, 'routing' | 'state' | 'review'>, request: Pick<RoomPerson, 'ask'> | undefined): string {
-  const ask = (request?.ask ?? '').replace(/\s+/g, ' ').trim(); const short = ask.length > 60 ? `${ask.slice(0, 59).trimEnd()}…` : ask;
-  if (work.review) return 'Checking the work';
-  if (work.routing && (work.state === 'waiting' || work.state === 'working')) return 'Deciding who does this';
-  return short || 'A team room request';
-}
 /**
  * A room turn as the bot's own chat has it: what came after the message that carries the work's marker, up to the next
  * message sent there. Null when this window does not have that turn (the chat stopped before this window opened, another
@@ -196,6 +183,8 @@ const WorkBlock = memo(function WorkBlock({ work, team, request, thread, stoppab
 });
 /** The person's message, with the bots it named picked out. */
 function PersonLine({ message, team }: { message: RoomPerson; team: BotTeam<BotView> }) {
+  // A file from the team's inbox folder is outside text, not the person's: a request line saying where it came from, never their bubble (section 23.14).
+  if (message.inbox) return <div className="bot-room-line bot-room-inbox" data-room-item={message.id}><b>From the team’s inbox: {message.inbox}</b><p className="bot-room-inbox-text">{message.text}</p><span className="bot-room-time" title={when(message.at)}>{timeOf(message.at)}</span></div>;
   const named = roomMentions(message.text, team.bots); const lead = named && 'bots' in named && message.text.endsWith(named.rest) ? message.text.slice(0, message.text.length - named.rest.length) : '';
   return <div className="chat-message user bot-room-you" data-room-item={message.id}>{message.dailyId ? <b>Scheduled review</b> : <span className="tr-sr-only">You said:</span>}
     <p className="chat-user-text">{lead && <b className="bot-room-at">{lead}</b>}{lead ? message.text.slice(lead.length) : message.text}</p>

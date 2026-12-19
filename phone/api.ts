@@ -1,4 +1,4 @@
-import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteMe } from '../shared/remote';
+import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteMe, RemoteProject } from '../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../shared/chat';
 import type { ChannelEngine } from '../shared/types';
 
@@ -169,7 +169,9 @@ export const control = async (sessionId: string, value: ChannelControl) => { awa
 export const channelSettings = async (sessionId: string) => await (await api(`/api/channel-settings?sessionId=${encodeURIComponent(sessionId)}`)).json() as RemoteChannelSettings;
 export const changeChannel = async (change: RemoteChannelChange) => await (await api('/api/channel-settings', { method: 'POST', body: JSON.stringify(change) })).json() as RemoteChannelSettings;
 /** Adds a channel on this computer: a terminal channel, or Claude chat / Codex chat with `chat`. */
-export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}) }) }); };
+export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string, directory?: string) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}), ...(directory ? { directory } : {}) }) }); };
+/** The projects the computer lists for a new channel (full folders); none from a Trace that has no such list (it answers 404), where a channel opens as it always did. */
+export const projects = async (): Promise<RemoteProject[]> => { try { const body = await (await api('/api/projects')).json() as { projects?: RemoteProject[] }; return Array.isArray(body.projects) ? body.projects.filter((item) => typeof item?.directory === 'string' && typeof item.name === 'string') : []; } catch { return []; } };
 
 /** An open event stream: when it last heard from its computer, which one that is, and how to replace it. */
 interface OpenStream { heard: number; restart: () => void; target: Target }

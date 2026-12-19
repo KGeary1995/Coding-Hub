@@ -17,7 +17,7 @@ import { openSettings } from '../../state/settings-section';
 import { BOT_KEY_OVERLAYS, botForm, BotEditor, botSave, BotSheet, ENGINE_NAMES, learnedSkillChange, LearnedList, NEW_BOT, NEW_ROUTINE, newBotKey, pausedNote, reveal, RoutineEditor, routineForm, routineSave, RunsList, SkillOfferEditor, useLostBotWarning } from '../BotsPanel';
 import { useProjectCards } from '../ProjectsPanel';
 import { ConfirmStep } from '../ConfirmStep';
-import { AddBotDialog, AddTeamDialog, CopyToTeamDialog, RemoveTeamDialog, type TeamProject } from './BotDialogs';
+import { AddBotDialog, AddTeamDialog, CopyToTeamDialog, RemoveTeamDialog, TeamInboxDialog, type TeamProject } from './BotDialogs';
 import { removeWithUndo } from '../../runtime/bot-remove';
 import { BotWizard } from '../BotWizard';
 import { DISCORD_STATE } from '../DiscordSetup';
@@ -74,7 +74,7 @@ export function BotsPage() {
   /** The bot whose runs are open in the sheet, and Delete bot's question in the settings sheet. */
   const [runsOf, setRunsOf] = useState<string | null>(null); const [removing, setRemoving] = useState(false);
   /** The dialogs of section 21: Add a bot (to the team with that key), Add a team, Copy to a team (the bot with that id). */
-  const [dialog, setDialog] = useState<{ kind: 'bot' | 'remove'; team: string } | { kind: 'team' } | { kind: 'copy'; bot: string } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'bot' | 'remove' | 'inbox'; team: string } | { kind: 'team' } | { kind: 'copy'; bot: string } | null>(null);
   /** Which unreadable record file the person is being asked about, before it is started again. */
   const [repairing, setRepairing] = useState<'teams' | 'removed' | null>(null);
   const use = useEngineUse(); const cards = useProjectCards(); const teams = useMemo(() => botTeams(data.bots, data.teams), [data.bots, data.teams]);
@@ -120,7 +120,7 @@ export function BotsPage() {
   const founded = (value: BotData & Partial<BotSaved>) => { const had = new Set((data.teams ?? []).map((item) => item.id)); const made = (value.teams ?? []).find((item) => !had.has(item.id)); setDialog(null); if (made) { selectTeam(teamKey({ kind: 'project', directory: made.directory })); showNotice(`${botTeams(value.bots, value.teams).find((item) => item.directory !== null && sameFolder(item.directory, made.directory))?.name ?? 'The project'} has a team.`); } if (value.warning) setError(value.warning); };
   // The sheets the teams open, the same functions on every draw: the teams are drawn again only when what they show changes, not with each key typed in a sheet's form.
   const sheets = useMemo<BotSheets>(() => ({
-    addTeam: () => { setError(''); setDialog({ kind: 'team' }); }, addBot: (team) => { setError(''); setDialog({ kind: 'bot', team: team.key }); }, removeTeam: (team) => { setError(''); setDialog({ kind: 'remove', team: team.key }); }, copyToTeam: (view) => { setError(''); setDialog({ kind: 'copy', bot: view.id }); }, newBot: () => { setError(''); setDialog(null); setWizard(true); },
+    addTeam: () => { setError(''); setDialog({ kind: 'team' }); }, addBot: (team) => { setError(''); setDialog({ kind: 'bot', team: team.key }); }, removeTeam: (team) => { setError(''); setDialog({ kind: 'remove', team: team.key }); }, inboxTeam: (team) => { setError(''); setDialog({ kind: 'inbox', team: team.key }); }, copyToTeam: (view) => { setError(''); setDialog({ kind: 'copy', bot: view.id }); }, newBot: () => { setError(''); setDialog(null); setWizard(true); },
     // A bot's chat is on this page (docs/bots.md, section 22), unless it is still a channel in the workspace, which opens.
     openChat: (view) => { setError(''); if (useWorkspaceStore.getState().sessions.some((session) => session.id === view.chatSessionId)) { jumpToChannel(view.chatSessionId); return; } setRunsOf(null); selectBot(view); focusSoon(() => document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); },
     history: (view) => { setError(''); void loadBotRuns(view.id).then((list) => { if (list) setRunsOf(view.id); }); },
@@ -144,7 +144,7 @@ export function BotsPage() {
   const runsBot = runsOf ? data.bots.find((item) => item.id === runsOf) : undefined;
   // A sheet that is really open: a bot deleted elsewhere while its runs were open closes that sheet, and the page says its errors again.
   const sheet = Boolean(bot || routine || runsBot || wizard || offer); const shows = pageShows(loaded, Boolean(error), data.bots.length, data.teams?.length ?? 0);
-  const dialogTeam = dialog?.kind === 'bot' ? teams.find((item) => item.key === dialog.team) : undefined; const leaving = dialog?.kind === 'remove' ? teams.find((item) => item.key === dialog.team) : undefined;
+  const dialogTeam = dialog?.kind === 'bot' ? teams.find((item) => item.key === dialog.team) : undefined; const leaving = dialog?.kind === 'remove' ? teams.find((item) => item.key === dialog.team) : undefined; const inboxOf = dialog?.kind === 'inbox' ? teams.find((item) => item.key === dialog.team) : undefined;
   /** Remove this team, once the question is answered: the team and its bots go at once, with Undo for a few seconds; the page shows what is left, its heading taking focus. */
   const removeTeam = (team: BotTeam<BotView>) => { setDialog(null); if (team.directory === null) return; const count = team.bots.length;
     void removeWithUndo({ action: 'bot-team-remove', directory: team.directory }, `The ${team.name} team was removed${count ? `, with its ${count} ${count === 1 ? 'bot' : 'bots'}` : ''}.`, team.bots.map((member) => member.chatSessionId), () => selectTeam(team.key)).then(() => focusSoon(() => document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]'))); }; const dialogBot = dialog?.kind === 'copy' ? data.bots.find((item) => item.id === dialog.bot) : undefined; const routineBot = routine ? data.bots.find((item) => item.id === routine.botId) : undefined;
@@ -174,6 +174,7 @@ export function BotsPage() {
         <div className="ui-actions"><button type="button" className="button secondary small" onClick={() => void navigator.clipboard?.writeText(sendSecret.secret)}>Copy secret</button><button type="button" className="quiet-button small" onClick={() => setSendSecret(null)}>I have copied it</button></div></div>}
     </div>}
     {dialogTeam && dialogTeam.directory !== null && <AddBotDialog team={dialogTeam} teams={teams} use={use} busy={busy} agentName={agentName} onAdd={(request) => botAsk(request, joined(dialogTeam.name))} onWizard={newBot} onClose={() => setDialog(null)} />}
+    {inboxOf && inboxOf.directory !== null && <TeamInboxDialog team={inboxOf} inbox={data.inboxes?.find((item) => item.team === data.teams?.find((record) => sameFolder(record.directory, inboxOf.directory!))?.id)} busy={busy} onSet={(request) => botAsk(request)} onPick={async () => (await window.codingHub?.pickDirectory()) ?? null} onClose={() => setDialog(null)} />}
     {leaving && <RemoveTeamDialog team={leaving} busy={busy} onRemove={() => removeTeam(leaving)} onClose={() => setDialog(null)} />}
     {dialog?.kind === 'team' && <AddTeamDialog projects={teamlessProjects(cards, teams)} teams={teams} use={use} busy={busy} onAdd={(request) => botAsk(request, founded)} onClose={() => setDialog(null)} />}
     {dialogBot && <CopyToTeamDialog bot={dialogBot} teams={teams} busy={busy} onAdd={(request) => botAsk(request, joined(teams.find((item) => item.directory !== null && sameFolder(item.directory, request.directory))?.name ?? 'project'))} onClose={() => setDialog(null)} />}

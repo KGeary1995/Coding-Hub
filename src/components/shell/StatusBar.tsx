@@ -19,9 +19,8 @@ import { channelProject, folderName, inActiveProject, useAllProjects, useWorktre
 import { BUILT_IN_ENGINES, type EngineUse } from '../../../shared/engine-use';
 import { useEngineUse } from '../../state/engine-use';
 
-/** Compact token counts for status cells: 812, 48.2k, 1.3M. */
-const COMPACT = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-export const compact = (value: number) => COMPACT.format(value).toLowerCase();
+import { compact } from './compact';
+export { compact };
 
 /**
  * A channel's tile in the workspace's grid, or null where it is not drawn: another project's, behind a maximised one, or

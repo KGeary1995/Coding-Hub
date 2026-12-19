@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelState, pruneAnswered, resetText, STATE_WORD, stateTone, tabOutdated, taskFlag, waitingAnswer, watchesOnly } from './state';
+import { channelState, chosenFolder, contextOf, duplicates, factWords, filterHistory, folderOptions, fullAccessWords, needsFullAccessConfirm, pastesPicture, PICTURE_LIMIT, pictureProblem, pruneAnswered, REVIEW_NOTE, taskForm, taskMoves, taskRequest, resetText, STATE_WORD, stateTone, tabOutdated, taskFlag, waitingAnswer, watchesOnly } from './state';
 import { approvalKeys } from '../shared/terminal-approval';
 import { sessionTopic } from '../shared/channel-name';
 import { PHONE_ACCESS_PLACE, OTHER_COMPUTERS_PLACE, SETTINGS_SECTIONS, settingsPlace, WATCH_ONLY } from '../shared/settings-index';
@@ -137,5 +137,76 @@ describe('what this phone has read of a bot’s chat (docs/bots.md, section 24)'
       expect([...kept.keys()]).toEqual(['trace-bot-replies-seen']); expect(kept.get('trace-bot-replies-seen')).toBe('{"b1":{"since":"A","count":2},"b2":{"since":"A","count":1}}');
       kept.set('trace-bot-replies-seen', 'not json'); expect(repliesSeen.all()).toEqual({}); kept.set('trace-bot-replies-seen', '[1]'); expect(repliesSeen.all()).toEqual({});
     } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe('the folder picker on the phone', () => {
+  const projects = [{ directory: '/repos/app', name: 'app', open: true }, { directory: '/repos/site', name: 'site', open: false }];
+  it('names each project with its full folder and marks the open one', () => {
+    expect(folderOptions(projects)).toEqual([{ value: '/repos/app', label: 'app · /repos/app (open project)' }, { value: '/repos/site', label: 'site · /repos/site' }]);
+  });
+  it('sends no folder while the open project is chosen, so an older flow and an older Trace behave as before', () => {
+    expect(chosenFolder(projects, '/repos/app')).toBeUndefined(); expect(chosenFolder(projects, '')).toBeUndefined(); expect(chosenFolder([], '/repos/app')).toBe('/repos/app');
+    expect(chosenFolder(projects, '/repos/site')).toBe('/repos/site');
+  });
+});
+
+describe('Full access on the phone asks first, as the computer does', () => {
+  it('asks when a channel is switched to Full access, and not when it already has it or is set to something else', () => {
+    expect(needsFullAccessConfirm('full', 'edits')).toBe(true); expect(needsFullAccessConfirm('full', 'ask')).toBe(true); expect(needsFullAccessConfirm('full', undefined)).toBe(true);
+    expect(needsFullAccessConfirm('full', 'full')).toBe(false); expect(needsFullAccessConfirm('edits', 'full')).toBe(false); expect(needsFullAccessConfirm('ask', 'edits')).toBe(false); expect(needsFullAccessConfirm(undefined, 'edits')).toBe(false);
+  });
+  it('says what Full access lets that agent do, in the computer\'s own words', () => {
+    expect(fullAccessWords('claude', false)).toContain('Claude never asks'); expect(fullAccessWords('codex', true)).toContain('Codex never asks and runs without a sandbox'); expect(fullAccessWords('gemini', false)).toContain('Gemini never asks'); expect(fullAccessWords('custom', true, 'Aider')).toContain('Aider never asks');
+  });
+});
+describe('a channel\'s facts on its card', () => {
+  it('shows the model, the context, and today\'s tokens and cost, and only what there is', () => {
+    expect(factWords({ model: 'claude-opus-5-5' }, { tokens: 1200000, cost: 2.5, context: { used: 80000, limit: 200000 } })).toEqual(['Opus 5.5', 'Context 40%', '1.20M tok today', '$2.50']);
+    expect(factWords({}, undefined)).toEqual([]); expect(factWords({}, { tokens: 0, cost: null })).toEqual([]); expect(factWords({ model: 'claude-opus-5-5' }, { model: 'gpt-6.1-sol', tokens: 840, cost: 0 })).toEqual(['GPT-6.1 Sol', '840 tok today']);
+  });
+  it('never guesses a Claude window: no window shows the amount and no meter', () => {
+    expect(contextOf({ used: 45000, limit: 0 })).toEqual({ text: 'Context 45k', ratio: null }); expect(contextOf({ used: 0, limit: 0 })).toBeNull(); expect(contextOf(null)).toBeNull(); expect(contextOf(undefined)).toBeNull();
+    expect(contextOf({ used: 50, limit: 100 })).toEqual({ text: 'Context 50%', ratio: 0.5 }); expect(contextOf({ used: 300, limit: 100 })?.ratio).toBe(1);
+  });
+});
+describe('what the phone offers for a picture and a duplicate', () => {
+  const here = { canRun: true, computer: 'me' };
+  it('pastes a picture only into a running Claude Code or Codex terminal of this computer, for a phone that may start agents', () => {
+    const terminal = { engine: 'claude' as const, running: true };
+    expect(pastesPicture(terminal, here)).toBe(true); expect(pastesPicture({ ...terminal, engine: 'codex' }, here)).toBe(true);
+    for (const no of [{ ...terminal, engine: 'gemini' as const }, { ...terminal, engine: 'shell' as const }, { ...terminal, engine: 'custom' as const }, { ...terminal, chat: true as const }, { ...terminal, running: false }, { ...terminal, computer: { id: 'other', name: 'Other' } }]) expect(pastesPicture(no, here)).toBe(false);
+    expect(pastesPicture(terminal, { canRun: false, computer: 'me' })).toBe(false); expect(pastesPicture(terminal, null)).toBe(false);
+  });
+  it('takes only PNG and JPEG pictures of up to 15 MB', () => {
+    expect(pictureProblem('image/png', 1000)).toBeNull(); expect(pictureProblem('image/jpeg', PICTURE_LIMIT)).toBeNull();
+    expect(pictureProblem('image/gif', 1000)).toMatch(/PNG and JPEG/); expect(pictureProblem('image/heic', 1000)).toMatch(/PNG and JPEG/); expect(pictureProblem('', 1000)).toMatch(/PNG and JPEG/); expect(pictureProblem('image/png', PICTURE_LIMIT + 1)).toMatch(/15 MB/); expect(pictureProblem('image/png', 0)).toMatch(/empty/);
+  });
+  it('duplicates a channel of this computer, a custom agent\'s only when its agent is known', () => {
+    expect(duplicates({ engine: 'claude' }, here)).toBe(true); expect(duplicates({ engine: 'custom', agent: { id: 'aider' } as never }, here)).toBe(true); expect(duplicates({ engine: 'custom' }, here)).toBe(false);
+    expect(duplicates({ engine: 'claude' }, { canRun: false, computer: 'me' })).toBe(false); expect(duplicates({ engine: 'claude', computer: { id: 'other', name: 'O' } }, here)).toBe(false);
+  });
+});
+describe('finding a conversation in History', () => {
+  const items = [{ key: 'a', engine: 'claude' as const, title: 'Fix the login form', folder: 'webapp', modified: '' }, { key: 'b', engine: 'codex' as const, title: 'Refactor billing', folder: 'api', modified: '' }, { key: 'c', engine: 'gemini' as const, title: 'Untitled', folder: 'webapp', modified: '' }];
+  it('keeps the conversations holding every word typed, in its title, folder or agent, in any case', () => {
+    expect(filterHistory(items, '').map((item) => item.key)).toEqual(['a', 'b', 'c']); expect(filterHistory(items, '   ')).toHaveLength(3);
+    expect(filterHistory(items, 'LOGIN').map((item) => item.key)).toEqual(['a']); expect(filterHistory(items, 'webapp').map((item) => item.key)).toEqual(['a', 'c']); expect(filterHistory(items, 'webapp gemini').map((item) => item.key)).toEqual(['c']);
+    expect(filterHistory(items, 'claude code').map((item) => item.key)).toEqual(['a']); expect(filterHistory(items, 'nothing like it')).toEqual([]);
+  });
+});
+describe('the moves and the form of a task on the phone', () => {
+  const projects = [{ directory: '/work/app', name: 'app', open: true }];
+  it('offers every other column, whatever column the task is in', () => {
+    for (const status of ['todo', 'working', 'review', 'done'] as const) { const moves = taskMoves(status).map((column) => column.status); expect(moves).toHaveLength(3); expect(moves).not.toContain(status); }
+    expect(taskMoves('review').map((column) => column.status)).toEqual(['todo', 'working', 'done']); expect(REVIEW_NOTE).toMatch(/pull request/);
+  });
+  it('makes a request only from a title and one of the computer\'s projects', () => {
+    const form = { title: ' Fix ', details: ' do it ', notes: '', directory: '/work/app', sessionId: '' };
+    expect(taskRequest(form, projects)).toEqual({ title: 'Fix', notes: '', details: 'do it', directory: '/work/app', sessionId: null });
+    expect(taskRequest({ ...form, id: 'x', sessionId: 's1' }, projects)).toMatchObject({ id: 'x', sessionId: 's1' });
+    expect(taskRequest({ ...form, title: '  ' }, projects)).toMatch(/title/); expect(taskRequest({ ...form, directory: '/etc' }, projects)).toMatch(/projects/); expect(taskRequest({ ...form, directory: '' }, projects)).toMatch(/projects/); expect(taskRequest(form, [])).toMatch(/projects/);
+    expect(taskRequest({ ...form, title: 'x'.repeat(151) }, projects)).toMatch(/150/); expect(taskRequest({ ...form, details: 'x'.repeat(2001) }, projects)).toMatch(/2,000/);
+    expect(taskForm({ id: 't', title: 'T', details: 'd', notes: 'n', directory: '/work/app', sessionId: 's1' })).toEqual({ id: 't', title: 'T', details: 'd', notes: 'n', directory: '/work/app', sessionId: 's1' }); expect(taskForm(undefined, '/work/app')).toEqual({ title: '', details: '', notes: '', directory: '/work/app', sessionId: '' });
   });
 });

@@ -39,6 +39,8 @@ export class ChatReplayBuffer {
     if (event.type === 'assistant') this.remove(entry, (kept) => kept.event.type === 'delta' && kept.event.messageId === event.messageId);
     // Only the latest Round Table state matters to a viewer that joins later.
     if (event.type === 'table') this.remove(entry, (kept) => kept.event.type === 'table');
+    // The same for the command list, which can be tens of kilobytes: each one replaces the last.
+    if (event.type === 'commands') this.remove(entry, (kept) => kept.event.type === 'commands');
     // A subagent's last steps only, and a third of the replay for all of them: hundreds would push the conversation itself out.
     if (event.type === 'subagent') {
       const steps = entry.events.filter((kept) => kept.event.type === 'subagent'); const own = steps.filter((kept) => kept.event.type === 'subagent' && kept.event.parentId === event.parentId);

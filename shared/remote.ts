@@ -45,7 +45,16 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   /** Whose Claude account the channel runs on (personal, work…), named and coloured as on its own computer. */
   account?: AccountLabel;
   /** The address of the app (a dev server) the running channel printed, which GET /api/preview pictures (from 1.39.0). */
-  preview?: string }
+  preview?: string;
+  /** The full folder it works in (where it runs, else where it would start) and the model chosen for it (absent: the CLI's own); this computer's own channels. The full folder goes only to a device that may start and stop agents (a computer, or a phone with Can start and stop agents); a watch-only phone gets `folder`, its last part. */
+  directory?: string; folder?: string; model?: string }
+/**
+ * A channel's usage facts as its tile shows them (GET /api/channel-usage, by session id): the model of its current run, the
+ * context in use (`limit` 0 when the agent reports no window, Claude's: never guess one, so only a `limit` above 0 is a share),
+ * its tokens today and their cost over all its runs. Read apart from the channel list, which is sent on every change.
+ */
+export interface RemoteChannelFacts { model?: string; context?: { used: number; limit: number }; tokens: number; cost: number | null }
+export type RemoteChannelFactsMap = Record<string, RemoteChannelFacts>;
 /** `notifications` is whether the phone turned on alerts (Web Push) for channels that need the person. */
 /** `kind` is `computer` for another Trace linked to this one, which may also start and stop channels. */
 /** `canRun`: the phone may start, stop, restart and add channels (off unless turned on for it); always true for a computer. */
@@ -67,21 +76,28 @@ export type ChannelControl = 'start' | 'stop' | 'restart' | 'close';
 /** What a linked computer asks this window to do: start, stop or restart a channel, or add a new one. */
 /** `chat` asks for a chat channel (Claude Code or Codex) rather than a terminal one. */
 /** `settings` changes a channel's name, permissions, model or effort (a phone's channel settings). */
-export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true };
+export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string; /** The full folder the channel works in (a project this computer lists: RemoteProject). */ directory?: string } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true };
 /**
  * One of this computer's channels' settings, as a phone that may start and stop agents sees them (GET
  * /api/channel-settings): its name and, for an agent, what it may do without asking, its model and (Codex) its
  * reasoning effort. `models` are the ones to choose from, by name: Claude Code's current ones, or what Codex or Gemini
  * CLI lists for the signed-in account (empty when that CLI could not list them; the model then stays as it is).
- * `efforts`: the levels the chosen Codex model lists. The account, folder and budgets are changed on the computer.
+ * `efforts`: the levels the chosen Codex model lists. `directory`: the folder the channel works in, which changes only while it is
+ * stopped and only to a project the computer lists (GET /api/projects). The account and budgets are changed on the computer.
  */
-export interface RemoteChannelSettings { sessionId: string; title: string; engine: RemoteEngine; chat: boolean; running: boolean;
+export interface RemoteChannelSettings { sessionId: string; title: string; engine: RemoteEngine; chat: boolean; running: boolean; directory?: string;
   permissions?: import('./types').PermissionLevel; model?: string; effort?: string | null;
   models: { id: string; name: string; efforts?: string[] }[];
   /** A custom agent's channel: its name, and whether its definition takes a model and maps the permission levels. */
   agent?: { name: string; models: boolean; permissions: boolean } }
 /** What a phone changes (POST /api/channel-settings); a field left out stays as it is. `model` '' and `effort` null are the CLI's own default. */
-export interface RemoteChannelChange { sessionId: string; title?: string; permissions?: import('./types').PermissionLevel; model?: string; effort?: string | null }
+export interface RemoteChannelChange { sessionId: string; /** Sent with `permissions: 'full'` once the person confirmed it on this device: the computer refuses Full access without it, and does not pass it on. */ confirmFull?: true; title?: string; permissions?: import('./types').PermissionLevel; model?: string; effort?: string | null; /** A full folder from the computer's own projects (RemoteProject.directory); only while the channel is stopped. */ directory?: string }
+/**
+ * A folder a new channel may work in on a computer (GET /api/projects), as that computer lists its projects: the full path
+ * (a person picks by it, and sends it back as `directory`), the folder's name, and whether it is the project open there.
+ * Its channel's shared memory follows the folder, as for a channel added on the computer itself.
+ */
+export interface RemoteProject { directory: string; name: string; open: boolean }
 export interface TailscaleState {
   /** The tailscale CLI was found. */
   installed: boolean;
@@ -142,7 +158,23 @@ export interface RemoteUsage { day: string; tokens: { claude: number; codex: num
  * whole project). `updatedAt` is when it was last sent to its channel, else when it was made: the board keeps no time
  * for other moves.
  */
-export interface RemoteTask { id: string; title: string; status: RemoteTaskStatus; sessionId: string | null; channel: number | null; files: string[]; updatedAt: string; /** Why Trace flagged it (from 1.17): stopped, failed or quiet tasks need the person. */ outcome?: import('./workbench').TaskOutcome }
+export interface RemoteTask { id: string; title: string; status: RemoteTaskStatus; sessionId: string | null; channel: number | null; files: string[]; updatedAt: string; /** Why Trace flagged it (from 1.17): stopped, failed or quiet tasks need the person. */ outcome?: import('./workbench').TaskOutcome;
+  /** What the person wrote for the agent, and their own notes on it (from 1.86). */
+  details?: string; notes?: string;
+  /** What a blocked agent said it needs (TASK BLOCKED: …), with `outcome` blocked. */
+  blocked?: string;
+  /** The pull request Trace opened for it (a github.com address). */
+  pullRequest?: string;
+  /** Its folder's last part, and (only for a phone that may start and stop agents, which sees the computer's folders) the whole folder. */
+  folder?: string; directory?: string }
+/** A task's branch and commit in its folder, as Git has them now (GET /api/task-detail): read when its card is opened. */
+export interface RemoteTaskDetail { branch: string | null; head: string | null }
+/**
+ * What a phone says to make or change a task (POST /api/task-save). `directory` is one of the computer's projects
+ * (RemoteProject.directory), never a path the phone made up; `sessionId` one of its channels, or null. A new task is made in To do
+ * with the whole project as its files; an edited one keeps its status, files and notes the phone does not send.
+ */
+export interface RemoteTaskSave { id?: string; title: string; details?: string; notes?: string; directory: string; sessionId: string | null }
 export type RemoteTaskStatus = 'todo' | 'working' | 'review' | 'done';
 /**
  * A bot on this computer (GET /api/bots, docs/bots.md section 8): what the Bots page shows, never its settings or a
@@ -157,7 +189,7 @@ export interface RemoteBot {
   team?: string;
   /** Its team is paused, and so is it (its `state` is paused while its own `paused` is not). */
   teamPaused?: true;
-  /** What it learned, newest first, to read only (docs/bots.md, section 12): approving, dismissing and undoing are on the computer. `text`: a lesson's only (a skill's is instructions). */
+  /** What it learned, newest first, to read only (docs/bots.md, section 12): undoing is on the computer. `text`: a lesson's only (a skill's text is read in `RemoteBotSettings`). */
   learned?: { kind: 'lesson' | 'skill'; status: 'saved' | 'pending' | 'offered' | 'undone'; routine: string; at: string; text?: string }[];
   /** Posts to Discord (docs/bots.md, section 18): whether its channel is made, and the channel's name. Nothing else of Discord reaches a phone. */
   discord?: { linked: boolean; channel: string | null };
@@ -167,7 +199,7 @@ export interface RemoteBot {
   doing?: string;
   /** How many things of it wait for the person, each of which the phone is also sent: the lessons and skills in `waiting`, and one for `problem`. Absent for none. */
   needs?: number;
-  /** The lessons that wait for the person, to approve or dismiss, and the skills offered, to dismiss (POST /api/bot-action). A skill's text is instructions, so only its routine is told, and it is saved on the computer. */
+  /** The lessons that wait for the person, to approve or dismiss, and the skills offered, to dismiss or approve (POST /api/bot-action). An offered skill's text is not in this list (it is polled): it is read in `RemoteBotSettings.offered`. */
   waiting?: RemoteBotWaiting[];
   /** What is wrong with it that only the person can put right, in a few words (shared/bot-teams.ts `botProblem`); put right on the computer. Counted in `needs`. */
   problem?: string;
@@ -180,18 +212,62 @@ export interface RemoteBotWaiting { kind: 'lesson' | 'skill'; id: string; routin
  * has no pause). `lead`: the id of the bot that leads it.
  */
 export interface RemoteBotTeam { key: string; name: string; paused: boolean; lead: string | null; own?: true }
-export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean; /** Every team, in the computer's order; absent from a computer before teams reached the phone. */ teams?: RemoteBotTeam[] }
+export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean; /** Quiet hours for bots' alerts (a bots setting), or none. */ quiet?: { from: string; to: string; timezone: string } | null;/** Every team, in the computer's order; absent from a computer before teams reached the phone. */ teams?: RemoteBotTeam[] }
 /** POST /api/bot-action: needs Can start and stop agents. `team`: a `RemoteBotTeam.key`. A lesson or a skill by its `RemoteBotWaiting.id`. */
 export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' }
   | { action: 'team-pause' | 'team-resume'; team: string }
   | { action: 'lesson-approve' | 'lesson-dismiss' | 'lesson-undismiss'; botId: string; id: string }
-  /** An offered skill is only set aside from a phone: its text is instructions and is not sent, so it is read and saved on the computer. */
-  | { action: 'skill-dismiss'; botId: string; routineId: string };
+  | { action: 'skill-dismiss'; botId: string; routineId: string }
+  /** An offered skill saved, as read in `RemoteBotSettings.offered` and as the person may have edited it (docs/bots.md, section 24.9); the computer screens it as the Bots page does. */
+  | { action: 'skill-approve'; botId: string; routineId: string; skill: RemoteSkill };
+/**
+ * A bot's settings as a phone or a linked computer reads and changes them (GET /api/bot-settings, POST /api/bot-manage;
+ * docs/bots.md, section 24.9). Its skills come with their text (the owner's decision of 2026-12-19). Never sent: its picture's
+ * data, its folder, its apps, a web address or a webhook's secret.
+ */
+export interface RemoteSkill { name: string; description: string; instructions: string }
+/** A skill its runs offer (`routineId`: the routine it was drafted from), in full, to read before it is approved (POST /api/bot-action `skill-approve`). */
+export interface RemoteSkillOffer { routineId: string; routine: string; skill: RemoteSkill }
+export type RemoteLevel = 'ask' | 'edits' | 'full';
+export type RemoteRoutineTrigger = { kind: 'schedule'; cron: string; timezone: string } | { kind: 'github'; repos: string[]; events: import('./bots').GitHubEvent[] } | { kind: 'webhook' };
+export interface RemoteRoutineSettings { id: string; name: string; instruction: string; trigger: RemoteRoutineTrigger; target: 'chat' | 'fresh' | 'task'; paused: boolean; notify: 'important' | 'always' | 'never';
+  /** Its webhook secret is kept but cannot be read on the computer: made again there. */ secretLost?: true }
+export interface RemoteBotSettings { id: string; name: string; title: string; role?: string; lead?: true; engine: 'claude' | 'codex' | 'gemini' | 'custom'; agent: string; model: string; permissions: RemoteLevel; routineLevel: RemoteLevel; runsPerDay: number; minutesPerRun: number;
+  instructions: string; facts: string[]; skills: RemoteSkill[]; /** Absent for none. */ offered?: RemoteSkillOffer[]; routines: RemoteRoutineSettings[]; /** Whether it learns from its runs. */ learning: boolean; teamKey: string }
+/** One run of a routine as a phone is told it: how it ended, in the computer's words. Never its event details or its channel. */
+export interface RemoteBotRun { id: string; routineId: string; trigger: string; at: string; startedAt?: string; endedAt?: string; where?: 'chat' | 'fresh' | 'runner' | 'task'; result: string; note: string; summary?: string }
+/**
+ * POST /api/bot-manage: needs Can start and stop agents. A team by its `RemoteBotTeam.key`, a new team's folder only from GET /api/projects
+ * (the computer refuses any other). Each is a fixed request the computer makes of its bots, under every rule of the Bots page.
+ */
+export type RemoteBotManage =
+  | { action: 'bot-update'; botId: string; name?: string; title?: string; engine?: 'claude' | 'codex' | 'gemini'; model?: string; permissions?: RemoteLevel; routineLevel?: RemoteLevel; runsPerDay?: number; minutesPerRun?: number; instructions?: string; facts?: string[]; /** Sent when the person confirmed Full access: the computer refuses a rise to it without. */ confirmFull?: true }
+  | { action: 'routine-save'; botId: string; routineId?: string; name: string; instruction: string; trigger: Exclude<RemoteRoutineTrigger, { kind: 'webhook' }>; target: 'chat' | 'fresh' | 'task'; notify?: 'important' | 'always' | 'never' }
+  | { action: 'routine-pause'; botId: string; routineId: string; paused: boolean }
+  | { action: 'routine-delete'; botId: string; routineId: string }
+  | { action: 'learning'; botId: string; on: boolean }
+  | { action: 'quiet-hours'; quiet: { from: string; to: string; timezone: string } | null }
+  | { action: 'team-add'; directory: string; start: 'lead' | 'empty' | { like: string }; engine?: 'claude' | 'codex' | 'gemini'; /** Sent when the person confirmed it: a copy of a bot at Full access is made at Full access, which the computer refuses without it. */ confirmFull?: true }
+  | { action: 'team-lead'; team: string; botId: string | null }
+  | { action: 'team-remove'; team: string }
+  | { action: 'bot-add'; team: string; name: string; role?: string; engine?: 'claude' | 'codex' | 'gemini'; copyOf?: string; /** As for `team-add`. */ confirmFull?: true }
+  | { action: 'bot-remove'; botId: string; lead?: string | null }
+  | { action: 'undo'; id: string }
+  /** Add (no `replaces`) or edit a skill (`replaces`: its name now, so it may be renamed), or remove one by name: limits as the Bots page's (20 skills, 20,000 characters of text each). */
+  | { action: 'skill-save'; botId: string; skill: RemoteSkill; replaces?: string }
+  | { action: 'skill-remove'; botId: string; name: string };
+/** The part of `RemoteBotManage` a linked computer's tab makes (linked-bot-manage). */
+export type RemoteSkillManage = Extract<RemoteBotManage, { action: 'skill-save' | 'skill-remove' }>;
+/** What POST /api/bot-manage answers: never the bots (read them again), a removal's Undo, and what the computer wants said. */
+export interface RemoteBotManaged { ok: true; removal?: { id: string; until: string; bots: number }; warning?: string }
 /**
  * A Claude Code or Codex conversation on this computer (GET /api/history), newest first. `folder` is only the last part
  * of its project folder's path ('' when the CLI did not record one); `key` is what POST /api/history-resume takes.
  */
 export interface RemoteHistoryItem { key: string; engine: 'claude' | 'codex' | 'gemini'; title: string; folder: string; modified: string }
+/** The 7, 14 or 30 days Usage adds to Today (GET /api/usage-period): this computer's own sessions started in the window, as the computer's Sessions table lists them. */
+export interface RemoteUsageSession { at: string; engine: 'claude' | 'codex' | 'gemini' | 'hermes' | 'custom'; model: string; channel: number | null; folder: string; input: number; output: number; cached: number; context: { used: number; limit: number } | null; cost: number | null }
+export interface RemoteUsagePeriod { days: 7 | 14 | 30; tokens: { claude: number; codex: number; gemini?: number; hermes?: number }; cost: number | null; sessions: number; overContext: number; rows: RemoteUsageSession[]; more: number }
 /** A project of this computer's channels and its newest handoff notes (GET /api/memory); `name` is its folder's last part. */
 export interface RemoteMemory { project: string; name: string; notes: { id: string; title: string; author: 'claude' | 'codex' | 'gemini' | 'human'; createdAt: string; content: string }[] }
 /**
@@ -225,6 +301,12 @@ export interface LinkedComputer {
  * resumes the same conversation. Null for terminals and channels that have not run yet.
  */
 export type ChannelTranscript = Extract<ChatEvent, { type: 'history' }> | null;
+/**
+ * How full a Claude Code chat's context is and when it last replied (GET /api/run-context), for the idle compact offer a
+ * phone or another computer's tab makes as the computer's own window does (IdleCompact). Null when the computer has no
+ * reading of that run (a run with no reply yet, or another agent).
+ */
+export type RunContext = { used: number; lastReply: string } | null;
 /** `locked` is null when that computer cannot say: Trace there is closed or older, or its system does not report it. */
 export interface LinkedScreenState { locked: boolean | null }
 /**
@@ -259,9 +341,13 @@ export type LinkedComputerRequest =
   | { action: 'linked-watch'; id: string }
   | { action: 'linked-unwatch'; id: string }
   /** Adds a channel on that computer, in its own workspace. */
-  | { action: 'linked-add'; id: string; engine: ChannelEngine; /** With engine 'custom': which of that computer's agents. */ agent?: string }
+  | { action: 'linked-add'; id: string; engine: ChannelEngine; /** A chat channel (Claude Code, Codex or Gemini) rather than a terminal. */ chat?: boolean; /** A chat channel in the same folder as this channel of that computer (a Round Table's other agent). */ like?: string; /** With engine 'custom': which of that computer's agents. */ agent?: string; /** One of that computer's projects (RemoteProject.directory): the folder the channel works in. */ directory?: string }
+  /** The projects that computer lists for a new channel (RemoteProject[]); none from a Trace that has no such list. */
+  | { action: 'linked-projects'; id: string }
   /** The custom agents turned on there (AgentLook[]), for + Channel on its tab. */
   | { action: 'linked-agents'; id: string }
+  /** Its project's repository, checks or backups (remote-repository.ts): the request of that family, the answer it gives; a write asks first and acts with the token of the ask. */
+  | { action: 'linked-work'; id: string; family: import('./remote-repository').RemoteWorkFamily; request: import('./remote-repository').RepositoryRequest | import('./remote-repository').ChecksRequest | import('./remote-repository').BackupsRequest }
   /** An image pasted here (PNG or JPEG, base64) for a channel there; that computer attaches it as if pasted there. */
   | { action: 'linked-paste-image'; id: string; sessionId: string; runId: string; image: string }
   /** Whether that computer's screen is locked, which its screen shows here as black (a Mac). */
@@ -272,6 +358,8 @@ export type LinkedComputerRequest =
   | { action: 'linked-fit'; id: string; sessionId: string; runId: string; cols?: number; rows?: number }
   /** That channel's whole conversation (ChannelTranscript). */
   | { action: 'linked-transcript'; id: string; sessionId: string }
+  /** That chat channel's context size and last reply (RunContext). */
+  | { action: 'linked-run-context'; id: string; sessionId: string }
   /** A chat channel there: send, answer, interrupt, or a Round Table request (ChatRequest). */
   | { action: 'linked-chat'; id: string; request: ChatRequest }
   /** That chat channel's recent events (ChatReplay). */
@@ -282,6 +370,32 @@ export type LinkedComputerRequest =
   | { action: 'linked-history-resume'; id: string; key: string }
   /** Its bots' chats that run now (LinkedBots), to say on its tab: they are no channels there (docs/bots.md, section 24). */
   | { action: 'linked-bot-chats'; id: string }
+  /** Its bots by team (LinkedBotTeams), read when the tab's Bots view opens. */
+  | { action: 'linked-bot-teams'; id: string }
+  /** A team's room there, by the key linked-bot-teams gave: read it, write to it, stop a bot's work in it (RemoteRoom). */
+  | { action: 'linked-bot-room'; id: string; request: RemoteRoomRequest }
+  /** That computer's usage today, plan limits and budget (RemoteUsage), as its phones' Usage shows them. */
+  | { action: 'linked-usage'; id: string }
+  /** Its tasks board (RemoteTask[]), and moving a card (a column, as its phones may). */
+  | { action: 'linked-tasks'; id: string }
+  | { action: 'linked-task-move'; id: string; taskId: string; status: RemoteTaskStatus }
+  /** Its projects' handoff notes (RemoteMemory[]), and a handoff left for its agents. */
+  | { action: 'linked-memory'; id: string }
+  | { action: 'linked-handoff'; id: string; project: string; title: string; content: string }
+  /** Run a routine now, pause or resume a bot, a team or all, approve or dismiss a lesson or a skill there ({ said? }). */
+  | { action: 'linked-bot-action'; id: string; request: RemoteBotAction }
+  /** A bot's skills there with their text, and the skills it offers (LinkedBotSkills), and adding, editing or removing a skill (RemoteBotManaged); approving an offered one is a linked-bot-action. */
+  | { action: 'linked-bot-skills'; id: string; botId: string }
+  | { action: 'linked-bot-manage'; id: string; request: RemoteSkillManage }
+  /** A bot's chat there, found by its bot (LinkedBotChatOpen): what it is now, and its saved conversation while it is stopped. */
+  | { action: 'linked-bot-chat-open'; id: string; botId: string; /** false: only what it is now, without its saved conversation. */ saved?: boolean }
+  /** A message for a bot's chat there that is not running: it starts, then takes the message ({ queued? }). */
+  | { action: 'linked-bot-chat-say'; id: string; botId: string; text: string; images?: import('./chat').ChatImage[] }
+  /** A picture of the app a channel there serves (LinkedPreview). */
+  | { action: 'linked-preview'; id: string; sessionId: string }
+  /** That computer's everyday settings (PhoneSettings, shared/phone-settings.ts), and changing some of them. */
+  | { action: 'linked-prefs'; id: string }
+  | { action: 'linked-prefs-change'; id: string; change: import('./phone-settings').PhoneSettingsChange }
   /** Starts Trace there when it is closed, through its start service (Let my other computers start Trace here). */
   | { action: 'linked-open-trace'; id: string }
   /** Its version, update and channels (LinkedTraceStatus), or null from a Trace there that cannot say (1.63.1 or earlier). */
@@ -307,3 +421,39 @@ export type LinkedComputerEvent =
  * takes one for terminal output): each live event, and a chat's recent events when the tab opens or the link connects.
  */
 export type LinkedChatEvent = { type: 'chat'; id: string; envelope: ChatEnvelope } | { type: 'chat-replay'; id: string; replay: ChatReplay };
+
+/**
+ * A team's Team room as a phone or a linked computer reads it (docs/bots.md, section 23.9; GET /api/bot-room): the room's
+ * log as the window shows it, less what only the computer needs (a turn's run, session and marker, a review's panel).
+ * The team is named by its `RemoteBotTeam.key`, never by its folder. `work` messages carry the bot's `name` and `botId`
+ * (Stop names both), `request` is the person's message it answers, and `text` the result or why it failed or stopped.
+ */
+export type RemoteRoomMessage =
+  | { kind: 'person'; id: string; at: string; text: string; ask: string }
+  | { kind: 'handoff'; id: string; at: string; fromName: string; toName: string; note: string }
+  | { kind: 'note'; id: string; at: string; text: string }
+  | { kind: 'work'; id: string; at: string; botId: string; name: string; request: string; state: import('./bot-room').RoomWorkState; text?: string; routing?: true; review?: string; from?: { name: string } };
+export interface RemoteRoom {
+  team: { key: string; name: string; paused: boolean; lead: string | null };
+  messages: RemoteRoomMessage[]; working: { botId: string; work: string; state: 'waiting' | 'working' }[];
+  /** The room's log, or the teams' records, could not be read (the same words as BotRoomView). */
+  unreadable?: true; teamsUnread?: true;
+  /** POST /api/bot-room-stop's answer only. */
+  stopped?: { running: boolean; waiting: number };
+}
+/**
+ * A bot as a linked computer's tab shows it (the phone's Bots list, less its picture and its agent's settings): what it is
+ * doing, its last and next run, its routines, what it learned and what waits for the person. `chat: false`: a bot with no chat to open.
+ */
+export interface LinkedBot { id: string; name: string; title: string; agent: string; state: RemoteBot['state']; doing?: string; needs?: number; paused: boolean; teamPaused?: true; chat?: false;
+  lastRun: RemoteBot['lastRun']; nextAt: string | null; routines: RemoteBot['routines']; learned?: RemoteBot['learned']; waiting?: RemoteBotWaiting[]; problem?: string }
+/** A linked computer's bots by team, for its tab (docs/bots.md, section 24.5): the teams in its order (`own`: the bots with their own folder, which has no room), each with its bots and what each is doing. */
+export interface LinkedBotTeams { pausedAll: boolean; teams: (RemoteBotTeam & { bots: LinkedBot[] })[] }
+/** A bot's skills on another computer as its tab reads them (that computer's GET /api/bot-settings, less all else): each with its text, and the skills its runs offer. */
+export interface LinkedBotSkills { id: string; name: string; skills: RemoteSkill[]; offered: RemoteSkillOffer[] }
+/** A bot's chat there as the tab opens it: `workspace` is a chat that is a channel there (it is among its channels); `saved` is its conversation while it is stopped. */
+export interface LinkedBotChatOpen { sessionId: string; runId: string | null; engine: 'claude' | 'codex' | 'custom'; running: boolean; workspace: boolean; agentName?: string; saved: ChannelTranscript }
+/** A channel's app as a picture (a JPEG data URL, as the phone shows it) and the address it was taken from. */
+export interface LinkedPreview { image: string; url: string | null }
+/** What a device asks of a team's room: read it, write to it, stop a bot's work in it (the last two need Can start and stop agents). */
+export type RemoteRoomRequest = { action: 'read'; team: string } | { action: 'send'; team: string; text: string } | { action: 'stop'; team: string; botId: string; work?: string };

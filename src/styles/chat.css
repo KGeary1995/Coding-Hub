@@ -151,6 +151,9 @@
 /* Send again, under a reply that ended in an error. */
 .chat-retry { display: flex; justify-content: center; margin-top: -8px; }
 .chat-retry .quiet-button { gap: 4px; }
+/* A phone's or another computer's chat: the whole conversation, above the thread. */
+.chat-tools { display: flex; flex: none; justify-content: flex-end; padding: 2px 8px; }
+.chat-tools .quiet-button { gap: 4px; }
 .chat-dots { display: inline-flex; gap: 4px; }
 .chat-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--tr-accent); animation: chat-pulse 1.2s infinite; }
 .chat-dots i:nth-child(2) { animation-delay: .2s; }

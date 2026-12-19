@@ -378,3 +378,26 @@ describe('Codex side chat (thread/fork)', () => {
     expect(events).toEqual([{ type: 'done', isError: true, error: 'Codex could not copy the conversation.' }]);
   });
 });
+
+describe('a chat started at Ask and raised to Full access while Codex works (1.85.1)', () => {
+  const started = () => { const run = codex(); run.stream.start(); run.reply(1, {}); run.reply(2, { thread: { id: 't' }, approvalPolicy: 'on-request', sandbox: { type: 'workspaceWrite' } }); run.stream.send('go', []); run.reply(Number(run.sent.at(-1)!.id), { turn: { id: 'u' } }); return run; };
+  const ask = (run: ReturnType<typeof codex>, id: number, method = 'item/commandExecution/requestApproval', params: Record<string, unknown> = { threadId: 't', turnId: 'u', itemId: `c${id}`, command: 'npm test', reason: null }) => run.stream.push(JSON.stringify({ id, method, params }) + '\n');
+  it('allows what Codex is already waiting on, and what it asks for the rest of that turn, with no card left open', () => {
+    const run = started(); ask(run, 60);
+    expect(run.events.filter((event) => event.type === 'permission')).toHaveLength(1); expect(run.stream.awaiting()).toBe(true);
+    run.stream.setPermissions('full');
+    expect(run.sent.at(-1)).toEqual({ id: 60, result: { decision: 'accept' } }); expect(run.stream.awaiting()).toBe(false);
+    // A message sent now joins the turn under way (turn/steer), which carries no level: Codex still asks, and Trace answers.
+    run.stream.send('and the docs', []); expect(run.sent.at(-1)).toMatchObject({ method: 'turn/steer' });
+    ask(run, 61); ask(run, 62, 'item/fileChange/requestApproval', { threadId: 't', turnId: 'u', itemId: 'f', reason: 'Write notes' });
+    expect(run.sent.filter((line) => line.id === 61 || line.id === 62)).toEqual([{ id: 61, result: { decision: 'accept' } }, { id: 62, result: { decision: 'accept' } }]);
+    expect(run.stream.awaiting()).toBe(false);
+    // The one card shown before the level was raised is closed; what Trace answered itself never showed a card or raised an alert.
+    expect(run.events.filter((event) => event.type === 'permission')).toHaveLength(1); expect(run.events.filter((event) => event.type === 'permission-done')).toHaveLength(1);
+  });
+  it('still asks at Allow edits, on a strict turn, and for a read-only reviewer', () => {
+    const edits = started(); edits.stream.setPermissions('edits'); ask(edits, 70); expect(edits.stream.awaiting()).toBe(true);
+    const strict = started(); strict.stream.setPermissions('full'); strict.stream.strictAsk(true); ask(strict, 71); expect(strict.stream.awaiting()).toBe(true);
+    const reviewer = started(); reviewer.stream.setPermissions('full'); reviewer.stream.setReadOnly(true); ask(reviewer, 72); expect(reviewer.stream.awaiting()).toBe(true);
+  });
+});

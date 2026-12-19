@@ -15,18 +15,19 @@ import { measureLikeTheCLIs } from '../shared/terminal-width';
 import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME } from '../src/runtime/terminal-theme';
 import { unlockKeys, type KeyStroke } from '../src/runtime/screen-channel';
 import type RFB from '@novnc/novnc';
-import type { ChannelEngine } from '../shared/types';
+import type { ChannelEngine, SeatEngine } from '../shared/types';
 import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
-import { PAIRING_PREFIX, type ChannelTranscript, type RemoteChannel, type RemoteChannelChange, type RemoteMe, type RemoteTask } from '../shared/remote';
+import { PAIRING_PREFIX, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
 import { modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
-import { BOT_CHATS_EVENT, channelState, pruneAnswered, repliesSeen, waitingAnswer, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
+import { BOT_CHATS_EVENT, chosenFolder, folderOptions, channelState, pruneAnswered, repliesSeen, waitingAnswer, needsFullAccessConfirm, fullAccessWords, contextOf, duplicates, factWords, pastesPicture, pictureProblem, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
 import { dictationSupported, listenInto, withSpoken } from '../src/runtime/dictation';
+import { openSimpleTable } from '../src/runtime/remote-table';
 
 /** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
 const moreContrast = matchMedia('(prefers-contrast: more)');
@@ -120,8 +121,8 @@ function tabBar(active: Tab) {
   }));
 }
 /** More holds three pages, Memory, Bots (docs/bots.md) and Settings: the one shown is pressed. */
-type MorePage = 'memory' | 'bots' | 'settings';
-const MORE_PAGES: { id: MorePage; label: string }[] = [{ id: 'memory', label: 'Memory' }, { id: 'bots', label: 'Bots' }, { id: 'settings', label: 'Settings' }];
+type MorePage = 'memory' | 'bots' | 'project' | 'settings';
+const MORE_PAGES: { id: MorePage; label: string }[] = [{ id: 'memory', label: 'Memory' }, { id: 'bots', label: 'Bots' }, { id: 'project', label: 'Project' }, { id: 'settings', label: 'Settings' }];
 function morePages(shown: MorePage) {
   // Underlined tabs, as the computer's (Midnight, section 3), not three outlined buttons.
   const page = (item: { id: MorePage; label: string }) => h('button', { type: 'button', className: item.id === shown ? 'active' : '', aria: { current: item.id === shown ? 'page' : 'false' }, onclick: () => { if (item.id !== shown) showTab('more', item.id); } }, item.label);
@@ -140,7 +141,7 @@ function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory', bot: 
   app.replaceChildren(header(), main, tabBar(tab));
   // A bot's chat opens as any channel does, once the channel list has it.
   const which: PhoneScreen = tab !== 'more' ? tab : page;
-  const links: ScreenLinks = { hasChannel: (sessionId) => channels.some((channel) => channel.sessionId === sessionId), openAlerts: () => { showList(); requestAnimationFrame(() => document.getElementById('alerts-title')?.scrollIntoView({ block: 'center' })); } };
+  const links: ScreenLinks = { hasChannel: (sessionId) => channels.some((channel) => channel.sessionId === sessionId), channelChoices: () => channels.filter((channel) => !channel.computer || channel.computer.id === me?.computer).map((channel) => ({ sessionId: channel.sessionId, label: `CH${channel.channel} · ${channel.title}` })), openAlerts: () => { showList(); requestAnimationFrame(() => document.getElementById('alerts-title')?.scrollIntoView({ block: 'center' })); } };
   const mount = (module: ScreensModule) => {
     const canRun = me?.canRun ?? false;
     unmountScreen = module.mountScreen(screen, which, canRun, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); }, bot, links, (botId, name) => void showBotChat(botId, name));
@@ -329,19 +330,19 @@ function channelControls(channel: RemoteChannel): Node[] {
  * Restart or Stop, asked once more in place: the first press says what will happen and offers the action and Keep
  * running, so a mis-tap costs nothing. `done` closes the sheet once the computer has it.
  */
-function guardedControl(channel: RemoteChannel, value: 'restart' | 'stop', done: () => void) {
-  const label = value === 'stop' ? 'Stop' : 'Restart';
+function guardedControl(channel: RemoteChannel, value: 'restart' | 'stop' | 'close', done: () => void) {
+  const label = value === 'stop' ? 'Stop' : value === 'close' ? 'Close' : 'Restart';
   const box = h('div', { className: 'guarded' });
   const ask = () => {
-    const go = h('button', { className: value === 'stop' ? 'stop' : 'primary', type: 'button', onclick: async () => {
+    const go = h('button', { className: value === 'restart' ? 'primary' : 'stop', type: 'button', onclick: async () => {
       go.disabled = true; try { await control(channel.sessionId, value); done(); } catch (e) { line.textContent = (e as Error).message; go.disabled = false; }
-    } }, value === 'stop' ? 'Stop now' : 'Restart now');
+    } }, value === 'stop' ? 'Stop now' : value === 'close' ? 'Close now' : 'Restart now');
     const line = h('p', { className: 'error', aria: { role: 'alert' } });
-    box.replaceChildren(h('p', { className: 'guard-note' }, value === 'stop' ? `Stop CH${channel.channel}? Its agent stops at once, and whatever it is doing is cut off.` : `Restart CH${channel.channel}? Its agent stops what it is doing and starts again.`),
-      h('div', { className: 'row' }, go, h('button', { type: 'button', onclick: idle }, 'Keep running')), line);
+    box.replaceChildren(h('p', { className: 'guard-note' }, value === 'stop' ? `Stop CH${channel.channel}? Its agent stops at once, and whatever it is doing is cut off.` : value === 'close' ? `Close CH${channel.channel}? It stops if it is running, and it is removed from the computer. The computer keeps at least one channel.` : `Restart CH${channel.channel}? Its agent stops what it is doing and starts again.`),
+      h('div', { className: 'row' }, go, h('button', { type: 'button', onclick: idle }, value === 'close' ? 'Keep it' : 'Keep running')), line);
     go.focus();
   };
-  const idle = () => box.replaceChildren(h('button', { className: value === 'stop' ? 'stop' : '', type: 'button', onclick: ask, aria: { label: `${label} CH${channel.channel}` } }, label));
+  const idle = () => box.replaceChildren(h('button', { className: value === 'restart' ? '' : 'stop', type: 'button', onclick: ask, aria: { label: `${label} CH${channel.channel}` } }, label));
   idle(); return box;
 }
 
@@ -363,7 +364,10 @@ async function showSettings(channel: RemoteChannel) {
   const sheet = h('div', { className: 'copy-sheet settings-sheet', aria: { role: 'dialog', modal: 'true', label: 'Channel settings' } },
     h('div', { className: 'copy-bar' }, h('strong', {}, `CH${channel.channel} · ${channel.title}`), status, h('button', { className: 'icon small', type: 'button', onclick: leave }, 'Close')), actions, body);
   close = openSheet(sheet, undefined, leave);
-  if (channel.running) actions.replaceChildren(h('h2', {}, 'Run'), h('div', { className: 'row' }, guardedControl(channel, 'restart', () => close()), guardedControl(channel, 'stop', () => close())));
+  // Duplicate: a new channel of the same kind in the same folder (the computer's `like`), its name, model and permissions the defaults. Close asks once more.
+  const duplicate = async (button: HTMLButtonElement) => { button.disabled = true; try { await addChannel(channel.engine, channel.chat === true, channel.sessionId, channel.agent?.id); alertText(`CH${channel.channel} duplicated. Start the new channel from its page.`); close(); } catch (e) { status.textContent = (e as Error).message; button.disabled = false; } };
+  const more = h('div', { className: 'row' }, ...(duplicates(channel, me) ? [h('button', { type: 'button', title: 'A new channel of the same kind, in the same folder', onclick: (event: Event) => void duplicate(event.currentTarget as HTMLButtonElement) }, 'Duplicate')] : []), guardedControl(channel, 'close', () => close()));
+  actions.replaceChildren(...(channel.running ? [h('h2', {}, 'Run'), h('div', { className: 'row' }, guardedControl(channel, 'restart', () => close()), guardedControl(channel, 'stop', () => close()))] : []), h('h2', {}, 'Channel'), more);
   try {
     const now = await channelSettings(channel.sessionId); status.textContent = '';
     const name = h('input', { value: now.title, maxLength: 100, autocomplete: 'off', aria: { label: 'Channel name' } });
@@ -391,6 +395,10 @@ async function showSettings(channel: RemoteChannel) {
       if (now.engine === 'codex') { fillEfforts(); fields.push(h('label', { className: 'field' }, 'Reasoning effort', effort)); }
       if (now.running && (levels || takesModel)) fields.push(h('p', { className: 'dim' }, `The model${now.engine === 'codex' ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.${now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}`));
     }
+    // The folder it works in, changed only while it is stopped and only to a project the computer lists (a Trace that lists none shows it, unchanged).
+    const places = now.directory ? await projects() : []; const folder = h('select', { aria: { label: 'Folder' }, disabled: now.running },
+      ...folderOptions(places).map((item) => h('option', { value: item.value, selected: item.value === now.directory }, item.label)), places.some((item) => item.directory === now.directory) ? null : h('option', { value: now.directory ?? '', selected: true }, now.directory ?? ''));
+    if (now.directory) fields.push(places.length ? h('label', { className: 'field' }, 'Folder', folder, now.running ? h('small', { className: 'dim' }, 'The folder changes only while the channel is stopped.') : null) : h('p', { className: 'dim' }, `Folder: ${now.directory}`));
     const problem = h('p', { className: 'error', aria: { role: 'alert' } }); const save = h('button', { className: 'primary', type: 'submit' }, 'Save');
     body.replaceChildren(h('h2', {}, 'Settings'), ...fields, problem, save);
     // Only what was changed is sent, so a setting changed on the computer meanwhile is not put back.
@@ -400,42 +408,32 @@ async function showSettings(channel: RemoteChannel) {
       if (agent && levels && permissions.value !== now.permissions) change.permissions = permissions.value as RemoteChannelChange['permissions'];
       if (agent && takesModel && now.models.length && !now.running && model.value !== (now.model ?? '')) change.model = model.value;
       if (now.engine === 'codex' && !now.running && (effort.value || null) !== (now.effort ?? null)) change.effort = effort.value || null;
+      if (places.length && !now.running && folder.value && folder.value !== (now.directory ?? '')) change.directory = folder.value;
       return change;
     };
     pending = () => Object.keys(changed()).length - 1;
+    let asked = false;
     body.onsubmit = async (event) => {
       event.preventDefault(); problem.textContent = '';
       const change = changed();
       if (Object.keys(change).length === 1) { close(); return; }
+      // Full access asks once more, in the computer's words, before it is sent (the host takes it as it is).
+      if (needsFullAccessConfirm(change.permissions, now.permissions) && !asked) {
+        body.querySelector('[role="alertdialog"]')?.remove();
+        const yes = h('button', { className: 'danger', type: 'button', onclick: () => { asked = true; ask.remove(); body.requestSubmit(); } }, 'Turn on Full access');
+        const no = h('button', { type: 'button', onclick: () => { ask.remove(); permissions.value = now.permissions ?? 'edits'; note.textContent = PERMISSION_NOTE[permissions.value as keyof typeof PERMISSION_NOTE]; save.focus(); } }, 'Cancel');
+        const ask = h('div', { className: 'guard-note', aria: { role: 'alertdialog', label: 'Turn on Full access?' }, onkeydown: (key: KeyboardEvent) => { if (key.key === 'Escape') { key.preventDefault(); key.stopPropagation(); no.click(); } } },
+          h('p', {}, h('strong', {}, 'Turn on Full access? '), fullAccessWords(now.engine as SeatEngine, now.chat, now.agent?.name)), h('div', { className: 'row' }, yes, no));
+        body.insertBefore(ask, problem); no.focus(); return;
+      }
       save.disabled = true; status.textContent = 'Saving…';
-      try { await changeChannel(change); pending = () => 0; status.textContent = 'Saved.'; setTimeout(close, 600); }
-      catch (error) { status.textContent = ''; problem.textContent = (error as Error).message; save.disabled = false; }
+      try { await changeChannel(asked && change.permissions === 'full' ? { ...change, confirmFull: true } : change); pending = () => 0; status.textContent = 'Saved.'; setTimeout(close, 600); }
+      catch (error) { status.textContent = ''; problem.textContent = (error as Error).message; save.disabled = false; asked = false; }
     };
   } catch (error) { status.textContent = ''; body.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, (error as Error).message)); }
 }
-/** Waits until `find` returns something from the channel list as the computer updates it; null after `ms`. */
-async function channelWhere<T>(find: () => T | undefined | null, ms: number): Promise<T | null> {
-  for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 300))) { const found = find(); if (found) return found; }
-  return null;
-}
-/**
- * Round Table from the phone: the other agent as a chat channel in the same folder on this computer, started, then
- * seated at this chat's table (this chat's agent drives first, two rounds), as the desktop's people button does.
- */
-async function openTableHere(channel: RemoteChannel): Promise<string | null> {
-  if ((channel.engine !== 'claude' && channel.engine !== 'codex') || !channel.runId) return 'This chat is not running.';
-  const other = channel.engine === 'claude' ? 'codex' : 'claude'; const before = new Set(channels.map((item) => item.sessionId));
-  try {
-    await addChannel(other, true, channel.sessionId);
-    const added = await channelWhere(() => channels.find((item) => !before.has(item.sessionId) && item.engine === other && item.chat), 15000);
-    if (!added) return 'The other agent’s channel did not appear. Check the computer.';
-    await control(added.sessionId, 'start');
-    const partner = await channelWhere(() => { const item = channels.find((candidate) => candidate.sessionId === added.sessionId); return item?.running && item.runId ? item : null; }, 60000);
-    if (!partner?.runId) return `${other === 'codex' ? 'Codex' : 'Claude Code'} did not start. Check its channel.`;
-    await chat({ action: 'table-open', sessionId: channel.sessionId, runId: channel.runId, partner: { sessionId: partner.sessionId, runId: partner.runId }, driver: channel.engine, rounds: 2 });
-    return null;
-  } catch (e) { return (e as Error).message; }
-}
+/** Round Table from the phone (src/runtime/remote-table.ts): the other agent as a chat channel in the same folder, seated at this chat's table. */
+const openTableHere = (channel: RemoteChannel) => openSimpleTable(channel, { channels: () => channels, add: async (engine, like) => { await addChannel(engine, true, like); }, start: (sessionId) => control(sessionId, 'start'), open: chat });
 /** A short message in the page's live region (the phone has no toast); inside a channel, in that channel's own error line. */
 function alertText(text: string) {
   const line = document.getElementById('phone-alert') ?? document.getElementById('send-error') ?? document.getElementById('control-error'); if (!line) return;
@@ -458,10 +456,13 @@ function addMenu() {
     ...(me?.agents ?? []).map((agent) => ({ label: agent.chatOnly ? `${agent.name} chat` : agent.name, ways: [...(agent.chat ? [{ label: `${agent.name} chat`, engine: 'custom' as const, chat: true, agent: agent.id }] : []), ...(agent.chatOnly ? [] : [{ label: agent.name, engine: 'custom' as const, chat: false, agent: agent.id }])] }))];
   let unwire: (() => void) | null = null;
   const hide = () => { menu.hidden = true; button.setAttribute('aria-expanded', 'false'); unwire?.(); unwire = null; };
-  const add = (kind: Kind) => async () => { hide(); try { await addChannel(kind.engine, kind.chat, undefined, kind.agent); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { alertText((e as Error).message); } };
+  // The folder the new channel works in, listed from the computer's own projects (its full folders); hidden when that Trace lists none, or only the open project.
+  let places: RemoteProject[] = [];
+  const add = (kind: Kind) => async () => { const directory = chosenFolder(places, folder.value); hide(); try { await addChannel(kind.engine, kind.chat, undefined, kind.agent, directory); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { alertText((e as Error).message); } };
   // Plain words first (2026-12 critique: "CLI" meant nothing to someone who does not use one): Chat, then Terminal, with a line on each.
+  const folder = h('select', { aria: { label: 'Folder' } }); const folderField = h('label', { className: 'field add-folder', hidden: true }, 'Folder', folder);
   const menu = h('div', { className: 'add-menu', hidden: true, aria: { role: 'menu', label: 'New channel' } },
-    h('p', { className: 'add-hint' }, 'Chat: messages and approval cards. Terminal: the agent’s own screen.'),
+    h('p', { className: 'add-hint' }, 'Chat: messages and approval cards. Terminal: the agent’s own screen.'), folderField,
     // Every row is its name and its ways as outlined buttons, the plain terminal too (it was a bare word that did not
     // look pressable). Each button's name holds its word (Claude Code chat, Claude Code terminal), as WCAG 2.5.3 asks.
     ...rows.map((row) => h('div', { className: 'add-row', aria: { role: 'group', label: row.label } }, h('span', {}, row.label),
@@ -470,6 +471,7 @@ function addMenu() {
     if (!menu.hidden) { hide(); return; }
     // As every menu: focus on its first choice, the arrow keys, Escape back to +, a press outside closes it (audit A3).
     menu.hidden = false; button.setAttribute('aria-expanded', 'true'); unwire = wireMenu(menu, button, hide);
+    void projects().then((listed) => { places = listed; const kept = folder.value; folder.replaceChildren(...folderOptions(listed).map((item) => h('option', { value: item.value }, item.label))); folder.value = listed.some((item) => item.directory === kept) ? kept : listed.find((item) => item.open)?.directory ?? listed[0]?.directory ?? ''; folderField.hidden = listed.length < 2; });
   } }, '+');
   return h('div', { id: 'add-wrap', className: 'add-wrap', hidden: !me?.canRun }, menu, button);
 }
@@ -614,6 +616,17 @@ function computerSwitcher() {
 /** Whose Claude account a channel runs on (personal, work…), in that account's colour, as on the computer's tiles. */
 const tone = (channel: RemoteChannel): Record<string, string> => channel.account ? { account: String(channel.account.tone % 4) } : {};
 const account = (channel: RemoteChannel) => channel.account ? h('span', { className: 'account', dataset: tone(channel) }, channel.account.name) : '';
+/** Each channel's model, context and tokens today, read at most every 30 s while the list is shown (apart from the channel list, which is sent on every change). */
+let channelFacts: RemoteChannelFactsMap = {}; let factsRead = 0;
+function readFacts() {
+  if (Date.now() - factsRead < 30000) return; factsRead = Date.now();
+  void api('/api/channel-usage').then((response) => response.json()).then((value: RemoteChannelFactsMap) => { if (value && typeof value === 'object' && !Array.isArray(value)) { channelFacts = value; renderList(); } }).catch(() => { /* Shown without them. */ });
+}
+/** What a card says beyond its name (model, context with its meter where a window is reported, tokens and cost today) and the folder it works in. */
+function factsLines(channel: RemoteChannel): Node[] {
+  const facts = channelFacts[channel.sessionId]; const words = factWords(channel, facts); const context = contextOf(facts?.context);
+  return [words.length || context?.ratio != null ? h('span', { className: 'facts' }, h('small', {}, words.join(' · ')), context?.ratio != null ? h('span', { className: 'ctx-meter', aria: { role: 'img', label: `${context.text} of the window` } }, h('i', { style: `width:${Math.round(context.ratio * 100)}%` })) : null) : null, channel.directory ? h('span', { className: 'folder mono', title: channel.directory }, channel.directory) : null].filter((node): node is HTMLElement => node !== null);
+}
 /** The tasks of the computer shown, read at most every 30 s for Needs you. */
 let phoneTasks: RemoteTask[] = []; let tasksRead = 0;
 function readTasks() {
@@ -645,7 +658,7 @@ const meta = (channel: RemoteChannel, several: boolean) => [channel.engine === '
 function showEmpty() { const empty = document.getElementById('empty'); if (empty) empty.hidden = channels.length > 0 || !connected; }
 function renderList() {
   const list = document.getElementById('channel-list'); if (!list) return;
-  renderNeeds(); readTasks();
+  renderNeeds(); readTasks(); readFacts();
   computerSwitcher();
   const shown = channels.filter((channel) => !shownComputer || channel.computer?.id === shownComputer);
   const several = new Set(channels.map((channel) => channel.computer?.id)).size > 1;
@@ -656,6 +669,7 @@ function renderList() {
       avatar(channel.engine, channel.agent),
       h('span', { className: 'main' }, h('span', { className: 'line' }, h('span', { className: 'chip', dataset: { engine: channel.engine } }, `CH${channel.channel}`), h('strong', {}, channel.title)), (meta(channel, several) || channel.account) && h('span', { className: 'line' }, meta(channel, several) && h('small', {}, meta(channel, several)), account(channel))),
       badge(channel, 'tag'),
+      ...factsLines(channel),
       channel.topic && h('span', { className: 'topic' }, channel.topic),
       // An approval is listed once, in Needs you above (with its exact request); the card keeps its colour and word.
       !channel.attention && !channel.running && channel.failed && h('span', { className: 'ask failed' }, channel.failed))) })));
@@ -785,6 +799,9 @@ function showChannel(sessionId: string) {
     frame(header(showList, h('h1', { className: 'title', id: 'channel-title' }), switcherButton(), controlsBox(channel)), offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
     unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
       ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
+      // The whole conversation from inside the chat (a custom agent's chat has no transcript on the computer).
+      ...(channel.engine !== 'custom' ? { transcript: () => readTranscript(sessionId) } : {}),
+      ...(channel.engine === 'claude' ? { context: () => readContext(sessionId) } : {}),
       follow: (id) => follow(id, (event) => { if (event.type === 'chat') chatModule?.receiveChat(event.data); else if (event.type === 'chat-replay') chatModule?.receiveReplay(event.data); }, () => {}, () => {}, false) });
     renderChannel(); listen(sessionId);
     return;
@@ -818,6 +835,7 @@ function showChannel(sessionId: string) {
   // The channel's tools sit with the keys, under the thumb, leaving the header room for the channel's name.
   const tools = h('div', { className: 'tools', hidden: localStorage.getItem(MORE_KEY) !== 'open', aria: { role: 'toolbar', label: 'Channel' } }, h('button', { type: 'button', onclick: () => showCopy(), aria: { label: 'Copy text from the channel' } }, 'Copy'),
     channel && (channel.engine === 'claude' || channel.engine === 'codex' || channel.engine === 'gemini') ? h('button', { type: 'button', onclick: () => void showConversation(sessionId), title: 'The whole conversation, including what was said before restarts' }, 'Conversation') : null,
+    pictureButton(sessionId),
     h('button', { type: 'button', onclick: () => resizeText(-1), aria: { label: 'A− smaller text' } }, 'A−'), h('button', { type: 'button', onclick: () => resizeText(1), aria: { label: 'A+ larger text' } }, 'A+'));
   // Touching anything in the channel (the screen, the keys, the message box) is using it.
   const selected = h('div', { className: 'select-bar', hidden: true, aria: { role: 'toolbar', label: 'Selected text' } });
@@ -961,6 +979,10 @@ function showCopy() {
  * A Claude Code, Codex or Gemini channel's whole conversation, from its CLI's transcript on the computer: the screen shows only
  * the current run, so this is where what was said before a restart can be read again.
  */
+/** A channel's whole conversation from its CLI's transcript on its computer (null when there is none). */
+async function readTranscript(sessionId: string) { return (await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript }).transcript; }
+/** How full a chat's context is and when it last replied (null from a computer that cannot say), for the idle compact offer. */
+async function readContext(sessionId: string) { return (await (await api(`/api/run-context?sessionId=${encodeURIComponent(sessionId)}`)).json() as { context: RunContext }).context; }
 async function showConversation(sessionId: string) {
   const status = h('span', { className: 'dim', aria: { live: 'polite' } }, 'Reading…');
   const body = h('div', { className: 'copy-text conversation', tabIndex: 0 });
@@ -968,7 +990,7 @@ async function showConversation(sessionId: string) {
     h('div', { className: 'copy-bar' }, h('strong', {}, 'Conversation'), status, h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')), body);
   const close = openSheet(sheet);
   try {
-    const { transcript } = await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript };
+    const transcript = await readTranscript(sessionId);
     if (!transcript?.messages.length) { status.textContent = ''; body.append(h('p', { className: 'dim' }, 'No saved conversation yet. It appears once the agent has answered in this channel.')); return; }
     status.textContent = transcript.messages.length === 200 ? 'Latest 200 messages' : '';
     for (const message of transcript.messages) {
@@ -1041,6 +1063,7 @@ function renderStopped(channel: RemoteChannel) {
   // A watch-only phone gets no keys and no message box, only the line saying how to allow it (More keeps Copy and the text size).
   const watching = watchesOnly(me); const note = document.getElementById('watch-only'); if (note) note.hidden = !watching;
   for (const control of view.querySelectorAll<HTMLElement>('.keys button:not(.more), .compose')) control.hidden = watching;
+  const picture = document.getElementById('paste-picture'); if (picture) picture.hidden = !pastesPicture(channel, me);
 }
 
 /**
@@ -1071,6 +1094,28 @@ async function type(data: string, attention?: string, answered?: () => void) {
   catch (e) { if (answered && (e as { status?: number }).status === 409 && (e as Error).message === ANSWERED) answered();
     else if (e instanceof Unpaired && e.home) showPair(e.message); else if (problem) problem.textContent = e instanceof Unpaired ? `That computer no longer accepts this phone. Remove and add it again under ${PHONE_ACCESS_PLACE} there.` : (e as Error).message; return false; }
   finally { clearTimeout(slow); const line = document.getElementById('sending'); if (!--sending && line) line.hidden = true; }
+}
+/**
+ * A picture from this phone for the channel shown (a Claude Code or Codex terminal on this computer): the computer puts it on ITS clipboard,
+ * replacing what was copied there, and pastes it with the CLI's image key. Asked first, as that side effect is the computer's person's too.
+ */
+function pictureButton(sessionId: string) {
+  const input = h('input', { type: 'file', accept: 'image/png,image/jpeg', hidden: true, aria: { label: 'Choose a picture' } });
+  const button = h('button', { type: 'button', id: 'paste-picture', hidden: true, title: 'Paste a picture into this channel through the computer’s clipboard', onclick: () => input.click() }, 'Picture');
+  input.onchange = async () => {
+    const file = input.files?.[0]; input.value = ''; const line = document.getElementById('send-error'); if (!file || !line) return; line.textContent = '';
+    const refused = pictureProblem(file.type, file.size); if (refused) { line.textContent = refused; return; }
+    const channel = channels.find((item) => item.sessionId === sessionId);
+    if (!channel?.runId || channel.runId !== run) { line.textContent = 'This channel is not running. Start it in Trace on your computer.'; return; }
+    if (!confirm(`Paste this picture into CH${channel.channel}? It is put on the computer’s clipboard, replacing whatever was copied there, and pasted into the channel.`)) return;
+    button.disabled = true; line.textContent = '';
+    try {
+      const image = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] ?? ''); reader.onerror = () => reject(new Error('That picture could not be read.')); reader.readAsDataURL(file); });
+      await api('/api/paste-image', { method: 'POST', body: JSON.stringify({ sessionId, runId: channel.runId, image }) });
+    } catch (e) { if (e instanceof Unpaired && e.home) showPair(e.message); else line.textContent = (e as Error).message; }
+    finally { button.disabled = false; }
+  };
+  return h('span', {}, button, input);
 }
 /** Stops the dictation that is listening, if any (leaving the channel stops it). */
 const dictation: { current: (() => void) | null } = { current: null };

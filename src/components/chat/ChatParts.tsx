@@ -1,5 +1,5 @@
 import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, Settings2, Sparkle, Square, TerminalSquare, TriangleAlert, User, X } from 'lucide-react';
+import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, RotateCcw, Settings2, Sparkle, Square, TerminalSquare, TriangleAlert, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
 import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, toolSummary, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState, type SubagentStep } from '../../../shared/chat';
 import type { ChatItem, ChatSuggestion, ChatThread, SubagentActivity, ToolResult } from '../../state/chat-store';
@@ -195,7 +195,7 @@ export function Permission({ item, agent, engine, answer, quiet = false }: { ite
  * Whether a message can be sent while the agent replies: Claude Code takes it into the reply under way (1.56.0,
  * ClaudeStream.waiting), Codex into its running turn (turn/steer, CodexStream.steered), Hermes Agent (`agentId`) into its
  * running turn too (`/steer`, AcpStream.joining). Gemini and other custom agents answer one message at a time, so theirs
- * waits in the box.
+ * is held by the window above the box and sent once the reply has ended (ChatView `waiting`, chatWaiting).
  */
 export const joinsReply = (engine: SeatEngine, agentId?: string) => engine === 'claude' || engine === 'codex' || (engine === 'custom' && agentId === HERMES_ID);
 /** Whether a message written while the agent waits for an approval declines it and says why: Claude alone takes a reason (`answer`'s `reason`). */
@@ -415,6 +415,17 @@ export function SuggestedReply({ suggestion, onUse }: { suggestion: ChatSuggesti
   return <button type="button" className="chat-suggestion" title={`${source} Press Tab or click to put it in the message box.`} aria-label={`Suggested message: ${suggestion.text}. Put it in the message box.`} onClick={onUse}>
     <span className="chat-suggestion-label">Suggested</span><span className="chat-suggestion-text">{suggestion.text}</span><kbd aria-hidden="true">Tab</kbd>
   </button>;
+}
+/**
+ * A message written during the reply of an agent that answers one message at a time (chatWaiting), shown above the box
+ * with what takes it back. Shared by the desktop's chat and RemoteChat (a phone, another computer's tab).
+ */
+export function WaitingMessage({ agent, waiting, onTakeBack }: { agent: string; waiting: { text: string; images: ChatImage[] }; onTakeBack: () => void }) {
+  return <p className="chat-notice" role="status">{`Waiting to send once ${agent} has replied: ${waiting.text.slice(0, 80)}${waiting.text.length > 80 ? '…' : ''}${waiting.images.length ? ` (${waiting.images.length === 1 ? '1 image' : `${waiting.images.length} images`})` : ''} `}<button type="button" className="quiet-button small" onClick={onTakeBack}>Take back</button></p>;
+}
+/** Send again (retryMessage, retryRemote): the message a reply that failed answered, sent once more. */
+export function SendAgain({ retry, onSend }: { retry: { text: string; images: ChatImage[] }; onSend: () => void }) {
+  return <div className="chat-retry"><button type="button" className="quiet-button small" title={`Send your last message again: ${retry.text.slice(0, 120)}${retry.images.length ? ` (${retry.images.length === 1 ? 'with its image' : `with its ${retry.images.length} images`})` : ''}`} onClick={onSend}><RotateCcw size={13} aria-hidden="true" />Send again</button></div>;
 }
 /** Whether Tab in the message box should take the suggestion: the box is empty and one is shown. */
 /**

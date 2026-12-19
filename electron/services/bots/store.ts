@@ -2,10 +2,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { GITHUB_EVENTS, githubRepo, LEVEL_ORDER, MAX_BOTS, MAX_ROUTINES, MAX_RUNS, routineTargets, type Bot, type BotInput, type BotLevel, type BotRun, type Routine, type RoutineInput } from '../../../shared/bots';
+import { GITHUB_EVENTS, githubRepo, LEVEL_ORDER, MAX_BOT_SKILLS, MAX_BOTS, MAX_ROUTINES, MAX_RUNS, routineTargets, type Bot, type BotInput, type BotLevel, type BotRun, type Routine, type RoutineInput } from '../../../shared/bots';
 import { parseCron, validZone } from '../../../shared/cron';
 import { AGENT_ID } from '../../../shared/agent-definition';
-import { MAX_MODEL_LENGTH } from '../../../shared/schemas';
+import { botSkillSchema, MAX_MODEL_LENGTH } from '../../../shared/schemas';
 import { botModelRule, validBotModel } from '../../../shared/bot-pickers';
 import { HubError } from '../cli/engine-adapter';
 import { directory, load, save } from '../workbench/local-store';
@@ -42,9 +42,9 @@ const engine = z.discriminatedUnion('engine', [
   z.object({ engine: z.literal('custom'), agent: z.string().regex(AGENT_ID), model: text(200) }).strict(),
 ]);
 const folder = z.discriminatedUnion('kind', [z.object({ kind: z.literal('project'), directory: z.string().min(1).max(4096) }).strict(), z.object({ kind: z.literal('own') }).strict()]);
-const skill = z.object({ name, description: text(500), instructions: z.string().trim().min(1).max(20_000) }).strict();
-/** A skill as saved, for skills a bot learns (learning.ts). */
-export const botSkillSchema = skill;
+/** A skill as saved, for skills a bot learns (learning.ts): the one schema (shared/schemas.ts) the Bots page, a phone and a linked computer keep to. */
+export { botSkillSchema };
+const skill = botSkillSchema;
 const app = z.object({ name, url: z.url({ protocol: /^https$/ }).max(500) }).strict();
 const budgets = z.object({ runsPerDay: z.number().int().min(1).max(200), minutesPerRun: z.number().int().min(1).max(120) }).strict();
 /** Saved names keep the older, looser rule, so bots.json saved before still reads; a new save takes GitHub's (githubRepo), and the watch skips any other. */
@@ -57,7 +57,7 @@ const triggerOf = (repos: z.ZodType<string>) => z.discriminatedUnion('kind', [
 ]);
 const routineFields = { name, instruction: z.string().trim().min(1).max(4000), trigger: triggerOf(savedRepo), target: z.enum(['chat', 'fresh', 'task']), paused: z.boolean() };
 const routine = z.object({ id: z.uuid(), ...routineFields, checkedAt: z.iso.datetime(), pausedUntil: z.iso.datetime().optional(), active: z.object({ taskId: z.uuid(), sessionId: z.uuid() }).strict().optional() }).strict();
-const botFields = { name, title: text(120), avatar, engine, folder, instructions: text(20_000), facts: z.array(z.string().trim().min(1).max(500)).max(50), skills: z.array(skill).max(20), apps: z.array(app).max(10), permissions: level, routineLevel: level, budgets };
+const botFields = { name, title: text(120), avatar, engine, folder, instructions: text(20_000), facts: z.array(z.string().trim().min(1).max(500)).max(50), skills: z.array(skill).max(MAX_BOT_SKILLS), apps: z.array(app).max(10), permissions: level, routineLevel: level, budgets };
 const bot = z.object({ id: z.uuid(), ...botFields, chatSessionId: z.uuid(), paused: z.boolean(), routines: z.array(routine).max(MAX_ROUTINES), createdAt: z.iso.datetime() }).strict();
 const dataSchema = z.object({ pausedAll: z.boolean(), bots: z.array(bot).max(MAX_BOTS) }).strict();
 const run = z.object({ id: z.uuid(), botId: z.uuid(), routineId: z.uuid(), trigger: text(500), at: z.iso.datetime(), startedAt: z.iso.datetime().optional(), endedAt: z.iso.datetime().optional(), where: z.enum(['chat', 'fresh', 'runner', 'task']).optional(), taskId: z.uuid().optional(), sessionId: z.uuid().optional(), result: z.enum(['queued', 'running', 'done', 'failed', 'skipped', 'missed', 'held', 'limited']), note: text(1000), summary: text(4000).optional(), usage: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative(), costUsd: z.number().nonnegative().optional() }).strict().optional(), details: z.string().max(8000).optional(), folderMark: z.string().regex(/^[0-9a-f]{32}$/).optional() }).strict();

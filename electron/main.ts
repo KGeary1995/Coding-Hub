@@ -12,8 +12,10 @@ import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
-import type { MemoryNote, DayUsage as DayUsageTotals } from '../shared/hub';
-import { remoteBots, runBotAction } from './services/remote/phone-data';
+import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
+import { phoneTaskFields, remoteBots, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
+import { remoteBotRuns, remoteBotSettings, runBotManage, skillManageSchema } from './services/remote/bot-manage';
+import { MAX_ROOM_TEXT } from '../shared/bot-room';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
 import { spawnChatProcess } from './services/chat/chat-process';
@@ -24,9 +26,9 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import { Diagnostics } from './services/workbench/diagnostics';
 import { NativeSessions } from './services/workbench/native-sessions';
-import { Backups, activateRestore, resolveStorageRoot } from './services/workbench/backups';
+import { Backups, DELETE_DETAIL, RESTORE_DETAIL, activateRestore, resolveStorageRoot } from './services/workbench/backups';
 import { HUB_READS, workbenchWrite } from './services/workbench/backup-gate';
-import { Verification } from './services/workbench/verification';
+import { Verification, verificationDetail } from './services/workbench/verification';
 import { Tasks } from './services/workbench/tasks';
 import { migrateScheduledJobs } from './services/bots/jobs-migration';
 import { Experiments } from './services/workbench/experiments';
@@ -37,10 +39,10 @@ import { HandoffImport } from './services/design/handoff';
 import type { AccountLabel, AccountLabels } from '../shared/accounts';
 import type { ChannelConfig, ChannelEngine, CustomChannelConfig } from '../shared/types';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
-import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
+import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteProject, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
 import type { BotChatRequest, BotData } from '../shared/bots';
 import { CLAUDE_MODELS, modelChoices } from '../shared/model-name';
-import type { NativeResume, Task } from '../shared/workbench';
+import type { NativeResume, Task, TaskDetail, TaskSent } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
 import { AccountLoginManager } from './services/cli/account-login-manager';
 import { autoUpdater as squirrel, app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, safeStorage, Notification, screen, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
@@ -91,12 +93,16 @@ import { Plugins, type PluginContext } from './services/plugins/plugins';
 import { PluginApi } from './services/plugins/plugin-api';
 import type { PluginEventName } from '../shared/plugins';
 import { gpuCrashWindows, HostHealth, mainStalls, pruneCrashDumps, timed } from './services/storage/host-health';
-import { chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, submitSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
+import { warmProcessList } from './services/cli/windows-tree';
+import { chatImage, chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, submitSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
 import { DOWNLOADS_URL } from '../shared/updates';
 import { RepositoryFiles } from './services/repository/filesystem';
 import { RepositoryGit } from './services/repository/git';
 import { HubService } from './services/hub/service';
-import { channelChangeSchema, RemoteServer } from './services/remote/remote-server';
+import { botActionSchema, channelChangeSchema, phoneSettingsSchema, RemoteServer } from './services/remote/remote-server';
+import { folderKey, MAX_REMOTE_PROJECTS } from './services/remote/project-folders';
+import { remoteGuard } from './services/remote/remote-guard';
+import { RemoteWork, parseWork } from './services/remote/remote-work';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
 import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from './services/remote/screen-sharing';
@@ -548,8 +554,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (envelope.event.type === 'assistant') try { bots?.chatEvent(envelope.sessionId, 'assistant', false, envelope.event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n')); } catch { hostHealth?.record('bots-event-failed'); }
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');
   // Phones and linked computers following the channel get it too.
-  // Not the command list: only this computer's message box lists commands, and it can be tens of kilobytes.
-  if (envelope.event.type !== 'commands') try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
+  // The command list too (from 1.86: a phone's and a linked computer's message box list them); the replay keeps only the latest (ChatReplayBuffer).
+  try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
 }, onReplay: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner)); }, geminiConversation: (cwd, since, known) => geminiConversationSince(cwd, since, known), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id) => claudeProfiles.environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   onStopping: (engine) => hostHealth?.record('cli-stopping', engine),
@@ -772,7 +778,7 @@ function workspaceChannels() {
   // A Round Table's hidden seats (every seat but the lead's, as the window hides them) are marked, not listed as channels.
   const seats = new Map<string, string>(); for (const session of saved?.sessions ?? []) for (const seat of session.roundTable ? hiddenSeatIds(session.roundTable, session.id) : []) if (saved!.sessions.some((item) => item.id === seat)) seats.set(seat, session.id);
   return (saved?.sessions ?? []).map((session) => ({ id: session.id, engine: session.config.engine, ...(isChatRun(session.config) ? { chat: true as const } : {}), ...(seats.has(session.id) ? { seatedAt: seats.get(session.id)! } : {}),
-    ...(channelAccount(session.config) ? { account: channelAccount(session.config)! } : {}), ...(session.config.engine === 'custom' && customAgents?.look(session.config.agentId) ? { agent: customAgents.look(session.config.agentId)! } : {}), title: channelName({ engine: session.config.engine, title: session.title, cwd: running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null) }, saved?.rootDirectory ?? null) }));
+    ...(channelAccount(session.config) ? { account: channelAccount(session.config)! } : {}), ...(session.config.engine === 'custom' && customAgents?.look(session.config.agentId) ? { agent: customAgents.look(session.config.agentId)! } : {}), ...(running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory) ? { directory: (running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory))! } : {}), ...(isAgentConfig(session.config) && session.config.model ? { model: session.config.model } : {}), title: channelName({ engine: session.config.engine, title: session.title, cwd: running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null) }, saved?.rootDirectory ?? null) }));
 }
 /** A channel's folder: where it runs, else where it would start (Undo last turn works on a stopped channel too). */
 function channelFolder(sessionId: string) { const saved = storage?.load(); const session = saved?.sessions.find((item) => item.id === sessionId); return manager.running().find((run) => run.sessionId === sessionId)?.cwd ?? (!session ? null : session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null); }
@@ -859,19 +865,38 @@ async function offerToRemoveOldApp() {
   fs.writeFileSync(asked, new Date().toISOString());
   if (response === 1) await shell.trashItem(old);
 }
+/** A team's key as a linked computer's /api/bots gave it (docs/bots.md, section 23.9): never a folder. */
+const roomTeamKey = z.string().regex(/^t[0-9a-f]{20}$/);
 const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-status') }).strict(),
   z.object({ action: z.literal('linked-link'), id: z.uuid(), code: z.string().min(1).max(40) }).strict(),
   z.object({ action: z.literal('linked-unlink'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-input'), id: z.uuid(), sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), data: z.string().min(1).max(4096) }).strict(),
   z.object({ action: z.literal('linked-control'), id: z.uuid(), sessionId: z.string().min(1).max(100), control: z.enum(['start', 'stop', 'restart', 'close']) }).strict(),
-  z.object({ action: z.literal('linked-add'), id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), agent: z.string().regex(AGENT_ID).optional() }).strict().refine((value) => !(value.chat && (value.engine === 'shell' || value.engine === 'gemini' || value.engine === 'custom')), 'Only Claude Code and Codex channels can be chats.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.'),
+  z.object({ action: z.literal('linked-add'), id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), like: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => !(value.chat && (value.engine === 'shell' || value.engine === 'custom')), 'Only Claude Code, Codex and Gemini channels can be chats.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.'),
   z.object({ action: z.literal('linked-agents'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-projects'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-chat'), id: z.uuid(), request: chatRequestSchema }).strict(),
   z.object({ action: z.literal('linked-chat-history'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('linked-history'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-work'), id: z.uuid(), family: z.enum(['repository', 'checks', 'backups']), request: z.record(z.string(), z.unknown()) }).strict(),
   z.object({ action: z.literal('linked-history-resume'), id: z.uuid(), key: z.string().min(1).max(200) }).strict(),
   z.object({ action: z.literal('linked-bot-chats'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-bot-teams'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-usage'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-tasks'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-task-move'), id: z.uuid(), taskId: z.uuid(), status: z.enum(['todo', 'working', 'review', 'done']) }).strict(),
+  z.object({ action: z.literal('linked-memory'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-handoff'), id: z.uuid(), project: z.string().min(1).max(80), title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000) }).strict(),
+  z.object({ action: z.literal('linked-bot-action'), id: z.uuid(), request: botActionSchema }).strict(),
+  z.object({ action: z.literal('linked-bot-skills'), id: z.uuid(), botId: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-bot-manage'), id: z.uuid(), request: skillManageSchema }).strict(),
+  z.object({ action: z.literal('linked-bot-chat-open'), id: z.uuid(), botId: z.uuid(), saved: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal('linked-bot-chat-say'), id: z.uuid(), botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).optional() }).strict(),
+  z.object({ action: z.literal('linked-preview'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
+  z.object({ action: z.literal('linked-prefs'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-prefs-change'), id: z.uuid(), change: phoneSettingsSchema }).strict(),
+  z.object({ action: z.literal('linked-bot-room'), id: z.uuid(), request: z.discriminatedUnion('action', [z.object({ action: z.literal('read'), team: roomTeamKey }).strict(), z.object({ action: z.literal('send'), team: roomTeamKey, text: z.string().max(MAX_ROOM_TEXT * 2) }).strict(), z.object({ action: z.literal('stop'), team: roomTeamKey, botId: z.uuid(), work: z.uuid().optional() }).strict()]) }).strict(),
   z.object({ action: z.literal('linked-open-trace'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-trace-status'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-restart'), id: z.uuid() }).strict(),
@@ -882,6 +907,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-screen-state'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-screen-clipboard'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-transcript'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
+  z.object({ action: z.literal('linked-run-context'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('linked-settings'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('linked-change'), id: z.uuid(), change: channelChangeSchema }).strict(),
   z.object({ action: z.literal('linked-fit'), id: z.uuid(), sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), cols: z.number().int().min(20).max(300).optional(), rows: z.number().int().min(6).max(200).optional() }).strict(),
@@ -980,7 +1006,7 @@ async function macScriptUpdate(from: string): Promise<{ current: boolean; versio
   // Only new jobs are refused while the script downloads: Settings, usage and the status bar keep working.
   scriptUpdate = true; let script: unknown;
   // Noted first: the script quits Trace once the new version is in place. One that gives up leaves the note to age out.
-  remoteInstalling(from, version);
+  remoteInstalling(from, version); hostHealth?.record('update-installing', `${version} asked by linked computer ${from}, by the install script`.slice(0, 120));
   try { script = startMacUpdate(storageRoot, version, REMOTE_PORT, release.sha512); } catch (error) { scriptUpdate = false; dropControlNote(storageRoot); throw error; }
   // A script that gives up (download or checksum failed) leaves Trace running: jobs can start again once it exits, or
   // after 15 minutes when Trace cannot see it exit.
@@ -1068,12 +1094,29 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-unlink') return linked.unlink(request.id);
   if (request.action === 'linked-input') { await linked.input(request.id, request.sessionId, request.runId, request.data, AbortSignal.timeout(INPUT_TIMEOUT)); return null; }
   if (request.action === 'linked-control') { await linked.control(request.id, request.sessionId, request.control); return null; }
-  if (request.action === 'linked-add') { await linked.add(request.id, request.engine, request.chat === true && (request.engine === 'claude' || request.engine === 'codex'), request.agent); return null; }
+  if (request.action === 'linked-add') { await linked.add(request.id, request.engine, request.chat === true && (request.engine === 'claude' || request.engine === 'codex' || request.engine === 'gemini'), request.agent, request.directory, request.like); return null; }
   if (request.action === 'linked-agents') return linked.agents(request.id);
+  if (request.action === 'linked-projects') return linked.projects(request.id);
   if (request.action === 'linked-chat') { await linked.chat(request.id, request.request); return null; }
   if (request.action === 'linked-chat-history') return linked.chatHistory(request.id, request.sessionId);
   if (request.action === 'linked-history') return linked.history(request.id);
+  if (request.action === 'linked-work') return linked.work(request.id, request.family, parseWork(request.family, request.request));
   if (request.action === 'linked-bot-chats') return linked.botChats(request.id);
+  if (request.action === 'linked-bot-teams') return linked.botTeams(request.id);
+  if (request.action === 'linked-bot-room') return linked.botRoom(request.id, request.request);
+  if (request.action === 'linked-usage') return linked.usage(request.id);
+  if (request.action === 'linked-tasks') return linked.tasks(request.id);
+  if (request.action === 'linked-task-move') { await linked.moveTask(request.id, request.taskId, request.status); return null; }
+  if (request.action === 'linked-memory') return linked.memory(request.id);
+  if (request.action === 'linked-handoff') { await linked.handoff(request.id, request.project, request.title, request.content); return null; }
+  if (request.action === 'linked-bot-action') return linked.botAction(request.id, request.request);
+  if (request.action === 'linked-bot-skills') return linked.botSkills(request.id, request.botId);
+  if (request.action === 'linked-bot-manage') return linked.botManage(request.id, request.request);
+  if (request.action === 'linked-bot-chat-open') return linked.botChatOpen(request.id, request.botId, request.saved !== false);
+  if (request.action === 'linked-bot-chat-say') return linked.botChatSay(request.id, request.botId, request.text, request.images);
+  if (request.action === 'linked-preview') return linked.preview(request.id, request.sessionId);
+  if (request.action === 'linked-prefs') return linked.prefs(request.id);
+  if (request.action === 'linked-prefs-change') return linked.changePrefs(request.id, request.change);
   if (request.action === 'linked-history-resume') { await linked.resumeHistory(request.id, request.key); return null; }
   if (request.action === 'linked-open-trace') { await linked.openTrace(request.id); return null; }
   if (request.action === 'linked-trace-status') return linked.traceStatus(request.id);
@@ -1084,6 +1127,7 @@ async function linkedRequest(payload: unknown) {
   // Written here, so the text never passes through the page: only whether something was copied goes back.
   if (request.action === 'linked-screen-clipboard') { const text = await linked.screenClipboard(request.id); if (text) await clipboard.writeText(text); return { copied: Boolean(text) }; }
   if (request.action === 'linked-transcript') return linked.transcript(request.id, request.sessionId);
+  if (request.action === 'linked-run-context') return linked.runContext(request.id, request.sessionId);
   if (request.action === 'linked-settings') return linked.settings(request.id, request.sessionId);
   if (request.action === 'linked-change') return linked.changeSettings(request.id, request.change);
   if (request.action === 'linked-watch') { linked.watch(request.id); return null; }
@@ -1119,7 +1163,9 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   const saved = storage?.load(); const session = saved?.sessions.find((item) => item.id === sessionId); if (!saved || !session) return null;
   const config = session.config; const running = manager.running().find((run) => run.sessionId === sessionId);
   const title = workspaceChannels().find((channel) => channel.id === sessionId)?.title ?? session.title;
-  const base = { sessionId, title, engine: config.engine, chat: isChatRun(config), running: Boolean(running) };
+  // The folder it works in (the open project's, for a channel that follows the workspace), shown so the phone can choose another while it is stopped.
+  const folder = running?.cwd ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved.rootDirectory);
+  const base = { sessionId, title, engine: config.engine, chat: isChatRun(config), running: Boolean(running), ...(folder ? { directory: folder } : {}) };
   if (!isAgentConfig(config)) return { ...base, models: [] };
   const within = <T>(work: Promise<T>): Promise<T | null> => Promise.race([work.catch(() => null), new Promise<null>((resolve) => { setTimeout(() => resolve(null), 8000).unref(); })]);
   let models: RemoteChannelSettings['models'] = [];
@@ -1136,10 +1182,10 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : {}), models, ...(agent ? { agent } : {}) };
 }
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */
-function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string): Promise<void> {
+function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string): Promise<void> {
   // A phone, a linked computer or a plugin can't add a channel of an engine switched off here (Settings → Agents).
   const off = engineOffRefusal(engineUse(), engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
-  return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}) }); }
+  return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}) }); }
 /**
  * A phone resumes a conversation from Session history here: the window adds the channel, as Resume there does. The key
  * must be one the history lists, and the conversation's own folder is used (a phone cannot choose another).
@@ -1152,7 +1198,7 @@ async function resumeConversation(key: string): Promise<void> {
   const label = workflows?.labels().find((item) => item.key === conversation.key)?.name;
   return askWindow({ engine: conversation.engine, id: conversation.id, ...(conversation.profileId ? { profileId: conversation.profileId } : {}), directory, title: label || `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[conversation.engine]} · resumed` }, IPC_CHANNELS.remoteResume);
 }
-function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string } | { settings: RemoteChannelChange } | { preferences: true } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
+function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string } | { settings: RemoteChannelChange } | { preferences: true } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
   return askWindowFor(request, channel).then(() => undefined);
 }
 /** As askWindow; the window may answer `held` (a bot routine's message waits: docs/bots.md, section 4.3). */
@@ -1552,6 +1598,8 @@ else app.whenReady().then(() => {
   mainStalls.start((ms, job) => hostHealth?.stall('main', 'main-stall', ms, job));
   powerMonitor.on('suspend', () => mainStalls.skip()); powerMonitor.on('resume', () => { mainStalls.skip(); linked?.resumed(); });
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu()));
+  // The kept process lister starts a few seconds in, so the first Stop does not wait for PowerShell to start (windows-tree.ts).
+  setTimeout(() => warmProcessList(), 5000).unref?.();
   try { const dumps = path.join(storageRoot, 'crash-dumps'); fs.mkdirSync(dumps, { recursive: true, mode: 0o700 }); app.setPath('crashDumps', dumps); crashReporter.start({ uploadToServer: false, ignoreSystemCrashHandler: false }); void pruneCrashDumps(dumps).catch(() => {}); }
   catch { hostHealth.record('crash-dump-setup-unavailable'); }
   try { storage = new WorkspaceStorage(storageRoot, reportStorageError); }
@@ -1627,7 +1675,7 @@ else app.whenReady().then(() => {
   const coaching = hub ? new CoachingService(storageRoot, hub.rules, directoryInUse, liveCoach) : null;
   handle(IPC_CHANNELS.coaching, (_owner, payload) => { if (!coaching) throw new HubError('COACHING_STORAGE', 'Local coaching storage is unavailable.'); if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); return coaching.execute(payload); });
   const diagnostics = new Diagnostics(claudeProfiles);
-  verification = new Verification(storageRoot, async (profile) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run verification', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run trusted project commands', message: `${profile.name} — ${profile.directory}`, detail: profile.steps.map((step) => `${step.label}: ${step.tool} ${JSON.stringify(step.args)}`).join('\n') + `\nCommands and package hooks run with your local permissions. Timeout: ${profile.timeoutSeconds}s per step.` })).response === 0 && !updateRestart);
+  verification = new Verification(storageRoot, async (profile) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run verification', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run trusted project commands', message: `${profile.name} — ${profile.directory}`, detail: verificationDetail(profile) })).response === 0 && !updateRestart);
   // A task is sent and delivered only where its channel works (bindingProblem): channelFolder, as Undo reads it.
   const tasks = new Tasks(storageRoot, verification, channelFolder);
   /** The board changed outside the window (an agent's task tools, a plugin): it reads it again at once, not at its next 30 s look. */
@@ -1870,9 +1918,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   backups = new Backups(storageBase, storageRoot, profileRoot, app.getVersion(), { ready: readyForBackup,
     exportFile: async () => (await dialog.showSaveDialog(window!, { title: 'Export local backup', defaultPath: `Trace-${app.getVersion()}.hub-backup.gz`, filters: [{ name: 'Trace backup', extensions: ['gz'] }] })).filePath ?? null,
     importFile: async () => { const selected = await dialog.showOpenDialog(window!, { title: 'Import local backup', properties: ['openFile'], filters: [{ name: 'Trace backup', extensions: ['gz'] }] }); return selected.canceled ? null : selected.filePaths[0] ?? null; },
-    confirmRestore: async (record) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Activate restored copy on restart', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Review verified restore', message: `${record.files} files · ${record.bytes} bytes · version ${record.appVersion}`, detail: 'The backup was checked and copied into a new local restore folder. Current data and project files remain intact. Credentials are excluded, so named profiles may need login again. This computer’s identity, paired phones and linked computers are kept as they are now. After the restart, sync between computers compares rules and settings with your other computers and asks you to choose where both sides changed. Restart to activate the restored copy.' })).response === 0 && !updateRestart,
+    confirmRestore: async (record) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Activate restored copy on restart', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Review verified restore', message: `${record.files} files · ${record.bytes} bytes · version ${record.appVersion}`, detail: RESTORE_DETAIL })).response === 0 && !updateRestart,
     // The host asks, never the window: deleting a backup cannot be undone.
-    confirmDelete: async (record) => (await dialog.showMessageBox(window!, { type: 'warning', buttons: ['Delete backup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Delete local backup', message: `${new Date(record.createdAt).toLocaleString()} · ${record.files} files`, detail: 'The backup file is removed from this computer. Exported copies are not affected.' })).response === 0,
+    confirmDelete: async (record) => (await dialog.showMessageBox(window!, { type: 'warning', buttons: ['Delete backup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Delete local backup', message: `${new Date(record.createdAt).toLocaleString()} · ${record.files} files`, detail: DELETE_DETAIL })).response === 0,
   });
   const confirmWorkflow = async (title: string, detail: string) => (await dialog.showMessageBox(window!, { type: 'question', title, message: title, detail, buttons: ['Confirm reviewed action', 'Cancel'], defaultId: 1, cancelId: 1 })).response === 0 && !updateRestart && !backups?.busy;
   const workflowReady = () => { if (manager.hasSessions || projectChecks?.running || verification?.running || workflows?.running || updateRestart || scriptUpdate || backups?.busy) throw new HubError('WORKFLOW_BUSY', 'Stop running channels and verification before changing repositories or applying templates.'); };
@@ -1888,6 +1936,17 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   workflows = hub && storage ? new Workflows(storageRoot, nativeSessions, verification, hub.rules, storage, confirmWorkflow) : null;
   // CODING_HUB_TEST_SCREEN_SERVICE_PORT (source runs only): the phone Screen smoke test's own screen service, so it never reaches an installed Trace's.
   const testServicePort = !app.isPackaged && process.env.CODING_HUB_TEST_SCREEN_SERVICE_PORT ? Number(process.env.CODING_HUB_TEST_SCREEN_SERVICE_PORT) : null;
+  // A phone's and a linked computer's repository, checks and backups (remote-work.ts), with views of its own (never a window's) and the same refusals as the window's requests.
+  const remoteFiles = new RepositoryFiles();
+  const channelFactsOf = channelFactsMemo();
+  const remoteWork = new RemoteWork({ projects: () => remoteProjects(), files: remoteFiles, git: new RepositoryGit(remoteFiles), delivery: () => delivery, verification: () => verification, backups: () => backups,
+    // Never browsed from a phone: Trace's storage and the Electron profile, and the agents' and tools' sign-ins in the home folder (remote-guard.ts).
+    guard: remoteGuard(() => [storageRoot, storageBase, profileRoot, ...['.claude', '.codex', '.ssh', '.aws', '.gnupg', path.join('.config', 'gh')].map((name) => path.join(homedir(), name)), ...[process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter((folder): folder is string => Boolean(folder))], [path.basename(storageRoot), path.basename(storageBase), path.basename(profileRoot)]),
+    hold: (kind) => {
+      if (kind !== 'ship') { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); }
+      if (kind !== 'backup' && backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');
+      if (kind === 'checks' && (delivery?.running || workflows?.running)) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before starting another job.');
+    } });
   // Phone remote: off until turned on in Settings. It listens on loopback only; Tailscale carries it to the phone.
   remote = new RemoteServer(storageRoot, {
     // Channels still called by their engine's name are named after their folder, as on the desktop.
@@ -1895,12 +1954,16 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     running: () => manager.running(),
     write: (reference, data) => { const held = heldInput(turnGate.deliver(reference.sessionId, data.includes('\r'), () => manager.writeRemote(reference, data))); drafts.input(reference.sessionId, data); return held; },
     control: (sessionId, control) => controlChannel(sessionId, control),
+    work: (family, who, body) => remoteWork.handle(family, who, body),
     channelSettings, changeChannel: (change) => askWindow({ settings: change }),
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
     // every other preference kept; the window then reads them again, so its Settings does not save an older copy over them.
-    settings: () => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot show its settings right now.'); return phoneSettings(hub.preferences()); },
-    changeSettings: (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), change) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); },
-    add: (engine, chat, like, agent) => addChannel(engine, chat, like, agent), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
+    settings: () => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot show its settings right now.'); const base = phoneSettings(hub.preferences()); if (!bots) return base; const quiet = bots.extra.quiet(); return { ...base, quietHours: quiet ? { from: quiet.from, to: quiet.to } : null }; },
+    // Bots' quiet hours are kept with the bots (bot-quiet-hours), in the zone already saved or this computer's own; every other field is a preference.
+    changeSettings: async (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); const { quietHours, ...preferences } = change;
+      if (quietHours !== undefined) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); await bots.execute({ action: 'bot-quiet-hours', quiet: quietHours && { from: quietHours.from, to: quietHours.to, timezone: bots.extra.quiet()?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } }); }
+      if (Object.values(preferences).some((value) => value !== undefined)) { hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), preferences) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); } },
+    add: (engine, chat, like, agent, directory) => { if (directory && !remoteProjects().some((project) => folderKey(project.directory) === folderKey(directory))) return Promise.reject(new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects. Open it as a project in Trace on the computer first.')); return addChannel(engine, chat, like, agent, directory); }, projects: () => remoteProjects(), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
     chat: (request) => turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on
     // Windows, Ctrl+V on a Mac), so the pasted image is put there first, as a paste here would.
@@ -1922,6 +1985,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // CODING_HUB_TEST_DESKTOP_IDLE (test-only): smoke tests say how long the computer has been idle; CI machines never are.
     // A Mac asks the system: Electron's idle state says active when Trace started while the Mac was already locked.
     transcript: channelTranscript,
+    runContext: (runId) => { const usage = hub?.telemetry?.runUsage(runId); return usage?.context && usage.lastReply ? { used: usage.context.used, lastReply: usage.lastReply } : null; },
     // A phone's Screen reaches this Mac's own Screen Sharing on loopback, or, on Windows, Trace's screen service (when
     // Share this screen is on), signed in with Trace's own key and named as the phone.
     ...(process.platform === 'darwin' ? { screenTarget: () => ({ host: '127.0.0.1', port: 5900 }), screenClipboard: () => clipboard.readText() } : {}),
@@ -1943,6 +2007,12 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
       // A team by the key the device was given; no skill is saved from a phone or a linked computer (docs/bots.md, section 24): phone-data.ts.
       return await runBotAction(bots, request); },
+    // A bot's settings, its runs and what a device may change of its bots (docs/bots.md, section 24.9): bot-manage.ts. The route says who may change.
+    botSettings: (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotSettings(bots.data(), botId, (id) => customAgents?.look(id)?.name ?? id, (() => { try { return bots!.learning.summary(bots!.store.bot(botId)).offers; } catch { return []; } })()); },
+    botRuns: async (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotRuns(await bots.execute({ action: 'bot-runs', botId }) as never); },
+    botManage: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return await runBotManage(bots, request); },
+    // A team's room for a phone or a linked computer, the team by its key (docs/bots.md, section 23.9): phone-data.ts. The route says who may send or stop.
+    botRoom: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (request.action !== 'read' && backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return await runBotRoom(bots, request); },
     botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },
     // Bots' chats (docs/bots.md, section 22): every bot's that can chat, whether the host runs it or it is a channel in the workspace.
     botChats: () => botChats?.sessions() ?? [],
@@ -1952,6 +2022,13 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     botChatSay: async (botId, text, images) => { if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images); },
     botChatName: (sessionId) => botChats?.nameOf(sessionId) ?? null,
     taskStatus: async (id, status) => { await setTaskStatus({ action: 'task-status', id, status }); },
+    // A phone's task work (remote-server.ts): through the same Tasks service as the board, with the same checks; the window reads the board again.
+    taskSave: async (save) => { refuseDataWrite(); await tasks.execute({ action: 'task-save', ...phoneTaskFields(save, save.id ? tasks.list().find((task) => task.id === save.id) : undefined) }); tasksChanged(); },
+    taskRemove: async (id) => { refuseDataWrite(); await tasks.execute({ action: 'task-remove', id }); tasksChanged(); },
+    taskDetail: async (id) => await tasks.execute({ action: 'task-detail', id }) as TaskDetail,
+    taskSend: (id) => sendTaskFromPhone(id),
+    channelFacts: () => { const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); return channelFactsOf(usageRecords(), workspaceChannels().filter((session) => !session.seatedAt).map((session) => ({ id: session.id, runId: running.get(session.id) ?? null }))); },
+    usagePeriod: (days) => { const numbers = new Map(workspaceChannels().filter((session) => !session.seatedAt).map((session, index) => [session.id, index + 1])); return remoteUsagePeriod(usageRecords(), days, (sessionId) => numbers.get(sessionId) ?? null); },
     history: async () => { const labels = workflows?.labels() ?? []; return (await nativeSessions.list()).map((item) => { const label = labels.find((entry) => entry.key === item.key)?.name; return label ? { ...item, label } : item; }); },
     resume: (key) => resumeConversation(key),
     memoryProjects: () => channelProjects(),
@@ -2173,14 +2250,57 @@ It runs without a shell. Save it only if you trust this program.` })).response =
    * worktree or its repository, a task's folder, or one this computer's recorded runs worked in: the Projects page lists
    * only these, so the window may have Git read or the file manager show no other folder. Run records are read last.
    */
-  const folderKey = (value: string) => { const resolved = path.resolve(value).replace(/[\\/]+$/, ''); return process.platform === 'win32' ? resolved.toLowerCase() : resolved; };
-  const knownProject = (directory: string) => {
-    const key = folderKey(directory); const saved = storage?.load(); let recent: string[] = []; try { recent = hub?.preferences().recentProjects ?? []; } catch { /* Unreadable preferences: the other places still count. */ }
+  /** The folders known without reading the run history: the open project first, then recent projects, channels' folders, managed worktrees and tasks'. */
+  const cheapFolders = () => {
+    const saved = storage?.load(); let recent: string[] = []; try { recent = hub?.preferences().recentProjects ?? []; } catch { /* Unreadable preferences: the other places still count. */ }
     let trees: string[] = []; try { trees = (worktrees?.list() ?? []).flatMap((tree) => [tree.repository, tree.directory]); } catch { /* Unreadable worktree records. */ }
-    const cheap = [...recent, saved?.rootDirectory ?? '', ...(saved?.sessions ?? []).map((session) => session.binding.mode === 'independent' ? session.binding.cwd : ''), ...manager.running().map((run) => run.cwd), ...trees, ...tasks.list().map((task) => task.directory)];
-    return cheap.some((item) => item && folderKey(item) === key) || ranIn(key);
+    return [saved?.rootDirectory ?? '', ...recent, ...(saved?.sessions ?? []).map((session) => session.binding.mode === 'independent' ? session.binding.cwd : ''), ...manager.running().map((run) => run.cwd), ...trees, ...tasks.list().map((task) => task.directory)];
+  };
+  const knownProject = (directory: string) => { const key = folderKey(directory); return cheapFolders().some((item) => item && folderKey(item) === key) || ranIn(key); };
+  /**
+   * The folders a phone or a linked computer may start a new channel in (GET /api/projects): this computer's own projects and the
+   * folders its channels work in, each as knownProject counts it (the run history's old folders are left out), that still exist,
+   * the open project first. The remote server accepts a named folder only if it is on this list (project-folders.ts).
+   */
+  // Kept for a few seconds: each folder is looked at on disk, and one on a network drive that is away can take long to
+  // answer, which a phone asking again and again must not be able to make Trace wait for each time.
+  let listedProjects: { at: number; list: RemoteProject[] } | null = null;
+  const remoteProjects = (): RemoteProject[] => {
+    if (listedProjects && Date.now() - listedProjects.at < 5000) return listedProjects.list;
+    const open = storage?.load()?.rootDirectory ?? null; const seen = new Set<string>(); const found: RemoteProject[] = [];
+    for (const directory of cheapFolders()) {
+      if (!directory || !path.isAbsolute(directory) || found.length >= MAX_REMOTE_PROJECTS) continue;
+      const key = folderKey(directory); if (seen.has(key)) continue; seen.add(key);
+      try { if (!fs.statSync(directory).isDirectory()) continue; } catch { continue; }
+      found.push({ directory, name: path.basename(directory) || directory, open: Boolean(open) && key === folderKey(open!) });
+    }
+    listedProjects = { at: Date.now(), list: found }; return found;
   };
   // The run history is a database read of up to 2000 runs: its folders are kept for half a minute (a page asks for a dozen).
+  /** The usage records phones read (a channel's facts, Usage's longer windows): the database read is kept 15 seconds, as the channel list and a Usage page ask often. */
+  let usageKept: { at: number; list: UsageRecord[] } | null = null;
+  const usageRecords = (): UsageRecord[] => {
+    if (!usageKept || Date.now() - usageKept.at > 15_000) { let list: UsageRecord[] = []; try { list = hub?.telemetry?.list() ?? []; } catch { hostHealth?.record('telemetry-read-failed'); } usageKept = { at: Date.now(), list }; }
+    return usageKept.list;
+  };
+  /**
+   * A phone sends a task to its channel, as Send on the Tasks board does (state/task-store.ts sendTask): the channel must run here, be an
+   * agent's (not a terminal of no agent), not wait on an approval in its terminal and not lead a Round Table (its steps are the computer's to
+   * take). The task is marked sent, its prompt typed in, and put back in To do when it cannot be (or is dropped while held).
+   */
+  const sendTaskFromPhone = async (id: string) => {
+    refuseDuringScriptUpdate(); refuseDataWrite();
+    const task = tasks.list().find((item) => item.id === id); const sessionId = task?.sessionId; if (!sessionId) throw new HubError('TASK_CHANNEL', 'Choose the channel to give this task to first.');
+    const channels = workspaceChannels(); const channel = channels.find((item) => item.id === sessionId);
+    if (!channel || channel.seatedAt) throw new HubError('TASK_CHANNEL', 'That channel is no longer on this computer.');
+    if (!manager.running().some((run) => run.sessionId === sessionId)) throw new HubError('TASK_CHANNEL', 'Start that channel first, then send the task.');
+    if (channel.engine === 'shell') throw new HubError('TASK_CHANNEL', 'Give tasks to an agent’s channel (Claude Code, Codex, Gemini or one you added), not a terminal.');
+    if (channels.some((item) => item.seatedAt === sessionId)) throw new HubError('TASK_CHANNEL', 'That channel leads a Round Table. Send this task from the computer.');
+    if (!channel.chat && channelTools.waitingOf(sessionId)) throw new HubError('TASK_CHANNEL', 'That channel is waiting for you. Answer what it asks first, then send the task.');
+    const { prompt } = await tasks.execute({ action: 'task-send', id }) as TaskSent; tasksChanged();
+    const back = () => { void tasks.execute({ action: 'task-status', id, status: 'queued' }).then(tasksChanged, () => {}); };
+    try { await sendToChannel(sessionId, prompt, back); } catch { back(); throw new HubError('TASK_SEND', 'The task could not be typed into that channel. It is back in To do.'); }
+  };
   let runFolders: { at: number; keys: Set<string> } | null = null;
   const ranIn = (key: string) => {
     if (!runFolders || Date.now() - runFolders.at > 30_000) runFolders = { at: Date.now(), keys: new Set((hub?.telemetry?.list() ?? []).flatMap((record) => !record.machine && record.cwd ? [folderKey(record.cwd)] : [])) };
@@ -2242,6 +2362,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     hasSessions: () => busyJobs(),
     ...(process.platform === 'darwin' ? { stage: stageMacUpdate } : {}),
     installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); },
+    // Who or what started an update, for the stability record (a later look says why Trace restarted).
+    record: (event, reason) => hostHealth?.record(event, reason.slice(0, 120)),
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
       const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}${unsavedNote()}` });

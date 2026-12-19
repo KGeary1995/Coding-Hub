@@ -1,5 +1,6 @@
-// Builds native/trace-jobs.c (the background runner's Windows job-object helper) and native/trace-input.c (screen
-// sharing's administrator side, which Settings copies into Program Files) into dist-electron/native, which the
+// Builds native/trace-jobs.c (the background runner's Windows job-object helper), native/trace-input.c (screen
+// sharing's administrator side, which Settings copies into Program Files) and native/trace-procs.c (the process list a
+// stop reads: windows-tree.ts) into dist-electron/native, which the
 // packaged app ships. Windows only, with Visual Studio's C++ build tools (found with vswhere). Without them a source run
 // still works: the runner stops channels by process tree instead. A release build (TRACE_REQUIRE_JOBS_HELPER=1, set by
 // build-windows.cjs) fails instead, so an installed Trace always has it.
@@ -9,7 +10,7 @@ const path = require('node:path');
 
 if (process.platform !== 'win32') process.exit(0);
 const root = path.join(__dirname, '..'); const out = path.join(root, 'dist-electron', 'native');
-const helpers = ['trace-jobs', 'trace-input'];
+const helpers = ['trace-jobs', 'trace-input', 'trace-procs'];
 const required = process.env.TRACE_REQUIRE_JOBS_HELPER === '1';
 const fail = (message) => { if (required) { console.error(message); process.exit(1); } console.warn(`${message} Channels in the background runner are stopped by process tree instead.`); process.exit(0); };
 // Built again when its source or this script (its build flags) is newer.

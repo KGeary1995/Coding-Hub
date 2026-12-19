@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { looksSecret } from '../../../shared/secret-files';
 import type { Task } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
 import { noHookGitOptions } from '../repository/git-safety';
@@ -41,8 +42,7 @@ const onGitHub = (url: string) => /(^|[@/])github\.com[/:]/i.test(url.trim());
 export const branchName = (title: string) => `trace/${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'task'}`;
 /** A branch Trace made for this task: its name from the title, or that name with the number added when it was taken. */
 const ownBranch = (title: string, branch: string) => branch === branchName(title) || (branch.startsWith(`${branchName(title)}-`) && /^\d+$/.test(branch.slice(branchName(title).length + 1)));
-/** New files that usually hold keys or passwords: never added by Trace (.env.example and the like are fine). */
-export const looksSecret = (file: string) => { const name = file.slice(file.lastIndexOf('/') + 1).toLowerCase(); return (/^\.env(\..+)?$/.test(name) && !/\.(example|sample|template|dist)$/.test(name)) || /\.(pem|key|p12|pfx|ppk|jks|keystore|asc|gpg)$/.test(name) || /^id_(rsa|dsa|ecdsa|ed25519)$/.test(name) || /^(\.netrc|\.npmrc|\.pypirc|credentials(\.json)?|secrets?\.(json|ya?ml|toml))$/.test(name); };
+export { looksSecret };
 /** Up to five names, then how many more. */
 const some = (names: string[]) => `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`;
 /** The task's notes with Trace's note in place of its last one, on one line, within the 2000 characters notes hold. */

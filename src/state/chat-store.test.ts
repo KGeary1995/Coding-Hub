@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { type ChatThread, applyChatEvent, chatAnswered, chatSuggestionUsed, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, retryMessage, seatOwner, STOPPED, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
+import { type ChatThread, applyChatEvent, chatAnswered, chatSuggestionUsed, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, chatWaiting, holdMessage, retryMessage, retryRemote, seatOwner, STOPPED, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
 import { workingText } from '../components/chat/ChatParts';
 
 const items = () => useChatStore.getState().threads.s.items;
@@ -308,5 +308,43 @@ describe('the 1.72 audit fixes in the thread store', () => {
     expect(seatOwner(threads, 'codex1')).toBe('lead'); expect(seatOwner(threads, 'tests')).toBe('lead'); expect(seatOwner(threads, 'codex2')).toBe('other');
     // The lead is not seated at its own table, and a chat at no table is at none.
     expect(seatOwner(threads, 'lead')).toBeNull(); expect(seatOwner(threads, 'alone')).toBeNull();
+  });
+});
+
+describe('a message written while Gemini or a custom agent replies (2026-12-19)', () => {
+  const image = { mediaType: 'image/png', data: 'AA==' } as never;
+  it('is held with the ones written before it, in order, with every image', () => {
+    const first = holdMessage(null, 'First', []); expect(first).toEqual({ text: 'First', images: [] });
+    expect(holdMessage(first, 'Second', [image])).toEqual({ text: 'First\n\nSecond', images: [image] });
+    expect(holdMessage(undefined, '', [image])).toEqual({ text: '', images: [image] });
+  });
+  it('goes with the channel when it leaves the workspace', () => {
+    chatWaiting.set('gone', holdMessage(null, 'x', [])); chatWaiting.set('kept', holdMessage(null, 'y', []));
+    forgetChatsExcept(['kept']); expect([...chatWaiting.keys()]).toEqual(['kept']); chatWaiting.clear();
+  });
+});
+
+describe('Send again on a phone or in another computer’s tab', () => {
+  const sent = { text: 'look', images: [{ mediaType: 'image/png' as const, data: 'AAAA' }] };
+  const said = (text: string, images: string[] = []) => ({ kind: 'user' as const, id: 'u', text, images, at: '' }); const failed = { kind: 'notice' as const, id: 'n', text: 'failed', error: true };
+  it('sends again what this device last sent when the thread ends in that error, though it holds only thumbnails of the images', () => {
+    expect(retryRemote([said('look', ['data:image/jpeg;base64,QQ==']), failed], sent)).toBe(sent);
+    expect(retryRemote([said('look\n[1 image]'), failed], sent)).toBe(sent);
+    const plain = { text: 'again', images: [] }; expect(retryRemote([said('again'), failed], plain)).toBe(plain);
+  });
+  it('offers nothing for a message from another device, with nothing sent from this one, or when the thread does not end in the error', () => {
+    expect(retryRemote([said('someone else'), failed], sent)).toBeNull(); expect(retryRemote([said('look\n[1 image]'), failed], null)).toBeNull();
+    expect(retryRemote([said('look\n[1 image]'), failed, said('look\n[1 image]')], sent)).toBeNull();
+    expect(retryRemote([said('look\n[1 image]'), { ...failed, withdrawn: true as const }], sent)).toBeNull(); expect(retryRemote([said('look\n[1 image]'), { ...failed, error: false }], sent)).toBeNull();
+  });
+});
+
+describe('the command list from another computer', () => {
+  beforeEach(() => { useChatStore.setState({ threads: {} }); });
+  it('keeps only well-formed commands, so a malformed list from a newer Trace cannot break the box', () => {
+    chatStarted('pc:s', 'r', false);
+    applyChatEvent({ sessionId: 'pc:s', runId: 'r', event: { type: 'commands', commands: [{ name: 'context', description: 'Show usage', source: 'claude' }, { name: 5, description: 'x', source: 'claude' }, { name: 'odd', description: 'x', source: 'elsewhere' }, null, 'text'] as never } });
+    expect(useChatStore.getState().threads['pc:s'].commands).toEqual([{ name: 'context', description: 'Show usage', source: 'claude' }]);
+    applyChatEvent({ sessionId: 'pc:s', runId: 'r', event: { type: 'commands', commands: 'nope' as never } }); expect(useChatStore.getState().threads['pc:s'].commands).toEqual([]);
   });
 });
