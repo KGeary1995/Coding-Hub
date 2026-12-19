@@ -14,6 +14,7 @@ import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
 import type { MemoryNote, DayUsage as DayUsageTotals } from '../shared/hub';
 import { remoteBots, runBotAction, runBotRoom } from './services/remote/phone-data';
+import { remoteBotRuns, remoteBotSettings, runBotManage } from './services/remote/bot-manage';
 import { MAX_ROOM_TEXT } from '../shared/bot-room';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
@@ -1980,6 +1981,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
       // A team by the key the device was given; no skill is saved from a phone or a linked computer (docs/bots.md, section 24): phone-data.ts.
       return await runBotAction(bots, request); },
+    // A bot's settings, its runs and what a device may change of its bots (docs/bots.md, section 24.9): bot-manage.ts. The route says who may change.
+    botSettings: (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotSettings(bots.data(), botId, (id) => customAgents?.look(id)?.name ?? id); },
+    botRuns: async (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotRuns(await bots.execute({ action: 'bot-runs', botId }) as never); },
+    botManage: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return await runBotManage(bots, request); },
     // A team's room for a phone or a linked computer, the team by its key (docs/bots.md, section 23.9): phone-data.ts. The route says who may send or stop.
     botRoom: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (request.action !== 'read' && backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return await runBotRoom(bots, request); },
     botHook: (routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 },

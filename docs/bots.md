@@ -519,7 +519,7 @@ paused and resumed on the computer; the phone says when a bot is paused with its
 Bots screen lists them with those buttons; **Open chat** opens the bot's chat (from bot teams' stage 3 by its bot,
 whether it runs or not: section 22.8; before, and still for a bot whose chat is a channel in the computer's workspace, as
 the phone opens any channel, when it runs), and is not shown for a bot whose `chat` is `false` (a Gemini CLI bot).
-Webhook secrets and settings are not on the phone.
+Webhook secrets are never on the phone; its settings and the changes it may make are in section 24.9.
 A bot's `learned` list (section 12) is shown to read under **What <bot> learned**: each item's kind, routine, time and
 status, and a lesson's text (a waiting one too). A skill's text is instructions, so the phone gets none.
 From bot teams' stage 5 (section 24) the screen is grouped by team, a team is paused and resumed from the phone, and a
@@ -3485,3 +3485,61 @@ client's teams and rooms, a message of an unknown kind, an answer that is no roo
 `phone/screens.test.tsx` (the log, Stop and who sees it, the button on the team's heading) and
 `src/components/screens/LinkedBots.test.tsx`. Not tried: a real phone or a second real computer; the room's live refresh
 against a real bot turn; `scripts/remote-smoke.cjs` and `scripts/phone-screen-smoke.cjs` were not extended.
+
+### 24.9 Changing bots from the phone and a linked computer (after 1.85.0)
+
+The owner decided (2026-12-19) that a phone, and another computer's tab, may do what the computer's own Bots page does.
+**This section is the phone and the host routes**; a linked computer's tab is built on the same routes and says its own part.
+Kept from the owner's earlier answers: **secrets never leave the computer** (a webhook routine's secret, the Discord token,
+`bot-secrets.json`, `discord-secret.json`), **Discord setup stays on the computer**, and **a skill's text is never sent or saved
+from a device** (24.2, 24.6; the owner has not been asked about this one specifically, so it is still refused).
+
+| Route | Who | What |
+|---|---|---|
+| `GET /api/bot-settings?botId=<id>` | every paired device (as `/api/bots` is) | `RemoteBotSettings` (`shared/remote.ts`): name, title, agent and model, the two levels, `runsPerDay`, `minutesPerRun`, instructions, facts, **skill names only**, each routine (name, instruction, trigger, where it runs, paused, Tell me, `secretLost`), whether it learns, its `teamKey` |
+| `GET /api/bot-runs?botId=<id>` | every paired device | The newest 30 runs as `RemoteBotRun`: id, routine id, trigger, times, where, result, note, summary. **Not sent:** an event's `details`, the `folderMark`, a task's or run's `taskId` and `sessionId`, usage |
+| `POST /api/bot-manage` `RemoteBotManage` | **Can start and stop agents** (403 from a watch-only phone before the body is read, and again after `current(device.id)` is re-read), and a linked computer's key | One of the fixed actions below. Answers `{ ok: true, removal?: { id, until, bots }, warning? }`; **never the bots** (read `/api/bots` and `/api/bot-settings` again), so no secret or skill text can ride on an answer |
+| `GET /api/bots` | every paired device | now also `quiet` (quiet hours), when set |
+
+`runBotManage` (`electron/services/remote/bot-manage.ts`) turns each action into the bots' own request and runs it through
+`BotService.execute`, so every rule and every zod schema of the Bots page holds (a backup under way refuses it:
+`main.ts`). The list is the allowlist (`botManageSchema`, strict; anything else, a skill save, `bot-save`, `bot-delete`,
+`bot-routine-secret`, `bot-webhook-secret`, `bot-webhook-test`, `bot-records-reset`, `bot-stop`, a folder or a web address on an
+allowed action, is 400):
+
+| Action | Becomes | Why it is safe to expose |
+|---|---|---|
+| `bot-update` `{ botId, name?, title?, engine?, model?, permissions?, routineLevel?, runsPerDay?, minutesPerRun?, instructions?, facts?, confirmFull? }` | `bot-save` of the stored bot with only those fields changed | The host merges onto the **stored** bot, so its skills' text, picture, folder and apps are kept as they are and no device has to send them. A level raised **to Full access** is refused (409) unless `confirmFull: true` came with it (the device asks first). The store still refuses a routine level above the bot's, a model that is none, a blank or taken name |
+| `routine-save` `{ botId, routineId?, name, instruction, trigger: schedule or github, target, notify? }` | `bot-routine-save` | The trigger cannot be a webhook (400), and an **existing webhook routine cannot be edited** (409: "changed on the computer"), so a secret is never made for a device. The routine's web address is not sent, so it is left as it was. The store validates cron, time zone, repositories and where it runs |
+| `routine-pause` `{ botId, routineId, paused }` | `bot-routine-save` of the stored routine with `paused` changed | Allowed for a webhook routine (its secret is kept); refused (409) when its secret is lost, since a save would make a new one nobody sees |
+| `routine-delete` `{ botId, routineId }` | `bot-routine-remove` | Answers `removal`; the secret is kept until the removal is for good, so Undo brings it back whole |
+| `learning` `{ botId, on }` | `bot-learning-switch` | A switch |
+| `quiet-hours` `{ quiet \| null }` | `bot-quiet-hours` | A bots setting; the schema checks the times and the zone |
+| `team-add` `{ directory, start, engine? }` | `bot-team-add` | **The folder is taken only from the computer's own list** (`GET /api/projects`, `listedFolder`: 400 for any other path, a relative one or a `..`), and `BotService` checks it again (`knownProject`). `start` is `lead`, `empty` or `{ like: <team key> }`, a team found by its key |
+| `team-lead` `{ team, botId \| null }`, `team-remove` `{ team }`, `bot-add` `{ team, name, role?, engine?, copyOf? }` | `bot-team-lead`, `bot-team-remove`, `bot-add` | A team is its **key** from `/api/bots` (a folder is never taken: 400; a key that is none: 409 "This team is no longer on the computer."; the own-folder group: 409). Removal answers an Undo |
+| `bot-remove` `{ botId, lead? }` | `bot-remove` | Answers an Undo |
+| `undo` `{ id }` | `bot-undo` | The id is the one a removal gave, valid for `REMOVE_UNDO_MS` |
+
+Team pause and resume, run now, pause and resume of a bot or all, and a lesson's approval or dismissal are `POST
+/api/bot-action` (24.2), unchanged. A skill is still read and saved on the computer only.
+
+**The phone** (`phone/bot-manage.tsx`, opened from `phone/screens.tsx`'s Bots screen):
+
+- Each bot has **Settings** (a watch-only phone too, read-only: its fields are disabled and it is told where to change that) and, for a phone that may start and stop agents, **Remove** (asked first, then an **Undo** in the note, as the computer's page gives). Settings holds the fields above; saving sends only what changed; **raising a level to Full access asks "Give Vera Full access? Full access means the bot never asks…"** first and sends `confirmFull`. Skills are listed by name with "read, added and saved on the computer, never here". **Turn learning on or off**. Each routine: its words, **Edit**, **Turn off** / **Turn on**, **Delete** (asked first, Undo), and **Runs**, its five newest with **Run again** (`run` through `/api/bot-action`). **Add a routine**: name, what it should do, where it runs (only the places that bot's agent can: `routineTargets`), when (every day, weekdays, every hour, every few minutes, a cron, or GitHub with repositories and events), time zone (the phone's own to begin with), and Tell me. A webhook routine says it is changed on the computer, and may be turned off or deleted.
+- A team's heading, for a phone that may start and stop agents: **Add a bot** (by role, with Team lead offered only while the team has none, or as a copy of one of its bots; the agent), **Lead** (a choice of the team's bots, or nobody), **Remove the team** (asked first, Undo). Under the list: **Add a team for a project**, the project chosen from the computer's list (never typed), starting with a team lead, nobody, or the same roles as another team. **Quiet hours** (from, to, time zone, or off).
+- Wording is the computer's own where it speaks: each refusal reaches the phone as the computer's sentence and the list is read again.
+
+**For a linked computer's tab:** it uses the same three routes with its device key (`/api/bot-settings`, `/api/bot-runs`,
+`/api/bot-manage`), is answered as a phone that may start and stop agents, and takes the team keys from its `/api/bots`
+read. The key of a team changes whenever Trace starts again (24.1).
+
+**Where this departs from the brief, and why**
+
+- *One route with an allowlist of 12 named actions*, not raw `bot-*` requests: `bot-save` takes the whole bot, so a phone would have to send back what it must never be sent (a skill's text, a picture, a folder); the host merges instead.
+- *Instructions and facts are sent to every paired device*, a watch-only phone too, as the Bots page's other reading is. They were not sent before. The owner asked to read and edit them; if a watch-only phone should not read them, `GET /api/bot-settings` is the place to refuse.
+- *The Full access confirmation is the phone's own wording* (the one its channel Permissions use). The computer's bot editor, as far as I could find, shows no separate confirmation when a level is set to Full access, so there was none to copy; the computer also refuses a rise to Full without `confirmFull`.
+- *A device cannot change a bot's agent to a custom agent*; a custom agent's bot keeps it and may change its model.
+- *Skills can be read by name only*, and not removed from a device either (a removal is a save of the skill list; left to the computer with the rest of skills, pending the owner's answer).
+- *Not on the phone:* a bot's picture, its apps, its folder, Claude.ai connectors, its account, Jobs from other bots, its web address and Discord choices, webhook routines (made or edited), the Team daily panel.
+
+**Tests:** `electron/services/remote/bot-manage.test.ts` (through to the real `BotService` over HTTP: 403 on every write for a watch-only phone, well formed or not, with nothing changed; each allowed action; Full access refused unconfirmed; a folder not on the list, a path, a key in place of a folder and a team that is gone refused; webhook routines refused to make or edit and allowed to pause and delete; an action off the list, and an extra field on an allowed one, refused; a phone made watch-only meanwhile; a linked computer's key; no secret, skill text, folder, picture or `data:image` in any answer, `/api/bots` included), `phone/bot-manage.test.tsx` (what changed is what is sent; the levels and Full access; each schedule to its cron and back; GitHub; who sees Run again, Remove and the team's tools). Not tried: a real phone or a second computer; the sheets' look at real screen sizes (`scripts/phone-screen-smoke.cjs` was only run, not extended); the add-a-team project list in a browser (its folder rule is tested at the route).
