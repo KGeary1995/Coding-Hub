@@ -1,5 +1,15 @@
 ## What's new
 
+1.84.0 fixes the team lead's hand-offs, and makes it check its team's work by itself.
+
+- **Jobs the lead hands out no longer go missing.** When the lead wrote a job over several lines, such as a list of steps, Trace did not read it as a hand-off: nothing was sent, the room said nothing, and the lead just seemed to keep answering you. Jobs of any shape are now read and sent.
+- **Several jobs at once.** The lead can give up to six bots a job in one reply, and they work at the same time. Before, it could hand out one job per reply, so you had to keep telling it to proceed.
+- **The lead follows up on what it hands out.** When a bot finishes a job the team lead gave it, Trace now takes the answer back to the lead straight away. The lead checks it against what you asked, then either tells you it is done in a few sentences, or hands what is still missing, or the next step, to whichever bot fits and checks again. You no longer have to ask the lead to look. Before, the lead was never told the bot had answered.
+- **It cannot run away.** A request ends after four hand-offs, as before, and the lead's check runs at its routines' permission level because it is reading another bot's words.
+- **What does not change.** A bot you name yourself with @ answers you directly, with no check by the lead. Work you stop is left for you to take further.
+
+Each job the lead hands out now uses one more turn of the lead. Up to four bots' chats run at once; further jobs wait their turn.
+
 1.83.1 makes stopping a channel safer on Windows.
 
 - **Trace closing by itself when you stop a channel.** Trace sometimes ended at once, with no error, as a channel was stopped. The likely cause: Windows could mistake Trace for something the channel's program had started, most often after an update, and end it along with the channel. Trace now works out for itself exactly what a channel started, and can never include itself. The same safer stop is used for checks and commands that run over their time limit.

@@ -1,4 +1,4 @@
-import { closingBlock } from './bot-learning';
+import { closingBlock, HANDOFF_LINE, LESSON_LINE, NOTIFY_LINE } from './bot-learning';
 import { fenced } from './bots';
 
 /**
@@ -7,6 +7,8 @@ import { fenced } from './bots';
  * and BotService. Hermes' `message_agent` guards: at most 4 steps a chain, 20 hand-offs a bot in 300 s, then 600 s off.
  */
 export const HANDOFF_PREFIX = 'Handoff:'; export const MAX_JOB_CHARS = 2000; export const MAX_CHAIN_STEPS = 4;
+/** How many bots a lead's one Team room reply may give a job (section 23.4). */
+export const MAX_LEAD_HANDOFFS = 6;
 export const HANDOFF_WINDOW_MS = 300_000; export const HANDOFF_BURST = 20; export const HANDOFF_COOLDOWN_MS = 600_000;
 export const MAX_HANDOFF_INSTRUCTION = 4000; export const MAX_HANDOFF_LOG = 500;
 /** What a hand-off run's record and the "What it learned" list call the receiver's jobs (its stable virtual routine). */
@@ -28,6 +30,12 @@ export const NO_HANDOFF = (): HandoffSettings => ({ acceptsFrom: [], instruction
  */
 export function parseHandoff(reply: string | null | undefined, names: readonly string[] = []): { to: string; job: string } | null {
   const line = closingBlock(reply).filter((item) => item.kind === 'handoff' && item.text).at(-1)?.text; if (!line) return null;
+  const known = knownName(line, names); if (known) return known;
+  const at = line.indexOf(':'); if (at < 1) return null;
+  return { to: line.slice(0, at).replace(/^["“`*]+|["”`*]+$/g, '').trim(), job: line.slice(at + 1).trim() };
+}
+/** `<name>: <job>` when it starts with one of `names` (the longest that fits, quotes around it allowed). */
+function knownName(line: string, names: readonly string[]): { to: string; job: string } | null {
   const lower = line.toLowerCase();
   for (const name of [...names].filter(Boolean).sort((a, b) => b.length - a.length)) {
     for (const [open, close] of [['', ''], ['"', '"'], ['“', '”'], ['`', '`'], ['**', '**']]) {
@@ -35,8 +43,26 @@ export function parseHandoff(reply: string | null | undefined, names: readonly s
       const rest = line.slice(head.length).match(/^\s*:\s*(.*)$/); if (rest) return { to: name, job: rest[1].trim() };
     }
   }
-  const at = line.indexOf(':'); if (at < 1) return null;
-  return { to: line.slice(0, at).replace(/^["“`*]+|["”`*]+$/g, '').trim(), job: line.slice(at + 1).trim() };
+  return null;
+}
+/**
+ * A team lead's jobs from its Team room reply (docs/bots.md, section 23.4). Every line that starts `Handoff:` and names
+ * one of `names` (the lead's teammates) starts a job, which runs to the next such line or to the reply's end (the
+ * `Lesson:` and `Notify:` lines that close it aside). So a job written as a list or over several paragraphs is whole,
+ * and one reply can give several bots a job. Before 1.84.0 only a single last line was read (parseHandoff), and a lead
+ * that wrote its job over several lines handed nothing on, with no word of it in the room. `body`: the reply before the
+ * first job. Null when no line names a teammate: parseHandoff's reading (and its refusal of an unknown name) then holds.
+ * Only for a lead's own room turn; any other run's line stays parseHandoff's, which a line quoted mid-reply never is.
+ */
+export function parseLeadHandoffs(reply: string | null | undefined, names: readonly string[]): { body: string; jobs: { to: string; job: string }[] } | null {
+  if (!reply) return null;
+  const lines = reply.split(/\r?\n/); let end = lines.length;
+  while (end > 0 && (!lines[end - 1].trim() || LESSON_LINE.test(lines[end - 1].trim()) || NOTIFY_LINE.test(lines[end - 1].trim()))) end--;
+  const starts: { at: number; to: string; first: string }[] = [];
+  for (let at = 0; at < end; at++) { const hit = HANDOFF_LINE.exec(lines[at].trim()); const known = hit && knownName(hit[1].trim(), names); if (known) starts.push({ at, to: known.to, first: known.job }); }
+  if (!starts.length) return null;
+  const jobs = starts.map((start, index) => ({ to: start.to, job: [start.first, ...lines.slice(start.at + 1, starts[index + 1]?.at ?? end)].join('\n').replace(/\n{3,}/g, '\n\n').trim() }));
+  return { body: lines.slice(0, starts[0].at).join('\n').trim(), jobs };
 }
 
 /** The closing instruction a routine message carries when its bot has someone to hand work to, naming them. */
@@ -50,7 +76,17 @@ export function handoffInstruction(names: readonly string[]): string {
  * (branch spike/bot-handoff): 30 of 30 correct, where handoffInstruction's wording was 12 of 18. Same line, same names.
  */
 export function leadHandoffInstruction(names: readonly string[]): string {
-  return `If this is another bot's job, hand it over at once and do none of the work yourself: say in one short sentence who gets it and why, then end with one line \`${HANDOFF_PREFIX} <bot name>: <the job, one paragraph, under ${MAX_JOB_CHARS.toLocaleString('en')} characters>\`. You may hand work only to ${names.map((name) => `"${name}"`).join(', ')}. Trace gives that bot the job; you will not see its answer. If it is your own job, or no bot fits, answer it yourself and write no ${HANDOFF_PREFIX} line.`;
+  return `If this is another bot's job, hand it over at once and do none of the work yourself: say in one short sentence who gets it and why, then end your reply with \`${HANDOFF_PREFIX} <bot name>: <the job>\`. ${LEAD_JOB_RULES} You may hand work only to ${names.map((name) => `"${name}"`).join(', ')}. Trace gives each bot its job, and brings you its answer to check when it is done. If it is your own job, or no bot fits, answer it yourself and write no ${HANDOFF_PREFIX} line.`;
+}
+/** How a lead writes its jobs (parseLeadHandoffs reads them so): a job may be several lines, and one reply may hold several. */
+const LEAD_JOB_RULES = `Everything from that line to the end of your reply is the job (under ${MAX_JOB_CHARS.toLocaleString('en')} characters; a list or several lines are fine), so write nothing after it that is not for that bot. To give several bots work at once, write one such ${HANDOFF_PREFIX} block for each, one after another (at most ${MAX_LEAD_HANDOFFS}).`;
+/**
+ * The closing instruction of a lead's turn that checks work it handed on (docs/bots.md, section 23.4): the same line,
+ * for what is still to do, or for the next step another teammate should take. Not measured with real runs as
+ * leadHandoffInstruction's first wording was.
+ */
+export function leadReviewInstruction(names: readonly string[]): string {
+  return `If something is still missing or wrong, or the request now needs a next step from a teammate (a fix that needs testing, a draft that needs review), do not do it yourself: say what in one short sentence, then end your reply with \`${HANDOFF_PREFIX} <bot name>: <what is to do>\`, to whichever teammate fits that work. ${LEAD_JOB_RULES} You may hand work only to ${names.map((name) => `"${name}"`).join(', ')}. Trace gives each bot its job, and brings you its answer to check again. If the work is done, write no ${HANDOFF_PREFIX} line.`;
 }
 
 /** A hand-off run's first line, which tells the receiver (and Trace, capping that turn's level) that another bot sent it. */

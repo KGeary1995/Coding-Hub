@@ -39,3 +39,23 @@ describe('a run’s Handoff line', () => {
     expect(handoffMessage(head, '', 'x'.repeat(3000), 'Ops', false)).toContain(`<untrusted>\n${'x'.repeat(2000)}\n</untrusted>`);
   });
 });
+
+describe('a team lead’s jobs from its Team room reply (parseLeadHandoffs)', () => {
+  const mates = ['Learning', 'Records', 'Code Reviewer'];
+  it('reads a job written over several lines whole, as a lead wrote it on 2026-12-18 (a single last line read nothing)', async () => {
+    const { parseLeadHandoffs } = await import('./bot-handoff');
+    const reply = 'Next, Learning turns this into an email.\n\nHandoff: Learning: Turn the packet into a send-ready email. Leave out:\n- anything already answered;\n- the gain-order question, which is settled.\nKeep the questions as a numbered list.\n\nLesson: A handoff that gets through shows in the room.';
+    expect(parseHandoff(reply, mates)).toBeNull();
+    expect(parseLeadHandoffs(reply, mates)).toEqual({ body: 'Next, Learning turns this into an email.', jobs: [{ to: 'Learning', job: 'Turn the packet into a send-ready email. Leave out:\n- anything already answered;\n- the gain-order question, which is settled.\nKeep the questions as a numbered list.' }] });
+  });
+  it('reads several jobs from one reply, each to the next Handoff line, names with spaces and quotes included', async () => {
+    const { parseLeadHandoffs } = await import('./bot-handoff');
+    const reply = 'Two jobs go out now.\nHandoff: Records: close item 8a2e\nand refile the two others.\n**Handoff:** "Code Reviewer": read the change\nNotify: two jobs are out';
+    expect(parseLeadHandoffs(reply, mates)?.jobs).toEqual([{ to: 'Records', job: 'close item 8a2e\nand refile the two others.' }, { to: 'Code Reviewer', job: 'read the change' }]);
+  });
+  it('starts a job only at a line that names a teammate: other Handoff lines are text, and none at all leaves the old reading', async () => {
+    const { parseLeadHandoffs } = await import('./bot-handoff');
+    expect(parseLeadHandoffs('Handoff: Records: tell the next bot\nHandoff: Rex: is not on this team', mates)?.jobs).toEqual([{ to: 'Records', job: 'tell the next bot\nHandoff: Rex: is not on this team' }]);
+    expect(parseLeadHandoffs('I will answer it.\nHandoff: Rex: do it', mates)).toBeNull(); expect(parseLeadHandoffs('Just an answer.', mates)).toBeNull(); expect(parseLeadHandoffs(null, mates)).toBeNull();
+  });
+});
