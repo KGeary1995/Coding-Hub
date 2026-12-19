@@ -51,18 +51,22 @@ const CODEX_TERMINAL: { name: string; description: string; note?: string }[] = [
 
 /** What Trace's /clear says it does, for an agent. */
 const clearText = (agent: string) => `Start a new conversation in this channel; the old one stays in ${agent}’s history`;
+/** Why /clear (/new, /reset) is not run from a phone or another computer's tab: the host refuses it too (`clearRefused` in pty-manager.ts). */
+const CLEAR_ON_COMPUTER = '/clear starts a new conversation only from this chat on the computer it runs on, sent on its own. Open the chat there, then send it.';
 
 /**
  * The list for a chat. `reported`: what its agent listed (undefined until it does); `agent`: its name; `aside`: whether a
  * side question can be asked here (/btw). Claude's /clear becomes Trace's; Codex gets Trace's /compact and /clear, and
- * its common terminal commands greyed; an ACP agent's (Gemini, Hermes) are its own, as it listed them.
+ * its common terminal commands greyed; an ACP agent's (Gemini, Hermes) are its own, as it listed them. `remote`: the list of a
+ * phone or another computer's tab, where /clear is greyed with why (Trace starts a new conversation only from the chat on its own computer).
  */
-export function chatCommands({ engine, agent, reported, aside }: { engine: SeatEngine; agent: string; reported: ChatCommand[] | undefined; aside: boolean }): MenuCommand[] {
+export function chatCommands({ engine, agent, reported, aside, remote = false }: { engine: SeatEngine; agent: string; reported: ChatCommand[] | undefined; aside: boolean; remote?: boolean }): MenuCommand[] {
   const list: MenuCommand[] = []; const cli = engine === 'claude' ? 'Claude Code' : agent;
+  const clear = (name: string, aliases: string[]): MenuCommand => remote ? { name: 'clear', description: clearText(name), source: 'terminal', from: 'On the computer', use: 'terminal', aliases, note: CLEAR_ON_COMPUTER } : { name: 'clear', description: clearText(name), source: 'trace', from: 'Trace', use: 'trace', aliases };
   const terminal = (name: string, description: string, note?: string): MenuCommand => ({ name, description, source: 'terminal', from: 'Terminal only', use: 'terminal', note: `/${name} works only in ${cli}’s terminal.${note ? ` ${note}` : ''}` });
   if (aside) list.push({ name: 'btw', description: 'Ask a side question about this conversation without adding it', source: 'trace', from: 'Trace', use: 'trace', hint: '<question>' });
   if (engine === 'claude') {
-    list.push({ name: 'clear', description: clearText('Claude Code'), source: 'trace', from: 'Trace', use: 'trace', aliases: ['new', 'reset'] });
+    list.push(clear('Claude Code', ['new', 'reset']));
     for (const command of reported ?? CLAUDE_BUILT_IN) {
       if (CLAUDE_CLEAR.has(command.name) || command.name === 'btw') continue;
       const aliases = command.aliases?.filter((alias) => !CLAUDE_CLEAR.has(alias));
@@ -71,7 +75,7 @@ export function chatCommands({ engine, agent, reported, aside }: { engine: SeatE
     }
   } else if (engine === 'codex') {
     list.push({ name: 'compact', description: 'Free up context by summarizing the conversation so far', source: 'trace', from: 'Trace', use: 'trace' });
-    list.push({ name: 'clear', description: clearText('Codex'), source: 'trace', from: 'Trace', use: 'trace', aliases: ['new'] });
+    list.push(clear('Codex', ['new']));
     for (const command of CODEX_TERMINAL) list.push(terminal(command.name, command.description, command.note));
   } else for (const command of reported ?? []) if (command.name !== 'btw' || !aside) list.push({ name: command.name, description: command.description, source: 'agent', from: agent, use: 'send', ...(command.hint ? { hint: command.hint } : {}) });
   return list;

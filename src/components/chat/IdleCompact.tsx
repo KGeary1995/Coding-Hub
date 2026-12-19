@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Minimize2 } from 'lucide-react';
 import type { UsageRecord } from '../../../shared/hub';
-import { compact as short } from '../shell/StatusBar';
+import { compact as short } from '../shell/compact';
 import { chatFailed, chatSent } from '../../state/chat-store';
 
 /**
@@ -24,13 +24,18 @@ export function idleCompactDue(usage: Pick<UsageRecord, 'lastReply' | 'context'>
 /** Keep, by channel: outside the component, so maximising the tile or opening another page (a new ChatView) keeps it, like chatDrafts. */
 export const idleCompactKept = new Map<string, string>();
 
-/** Above the message box: Compact (Claude's /compact, as one turn) or Keep (until the conversation moves on). */
-export function IdleCompact({ sessionId, runId, usage }: { sessionId: string; runId: string; usage: UsageRecord | undefined }) {
+/**
+ * Above the message box: Compact (Claude's /compact, as one turn) or Keep (until the conversation moves on).
+ * `onCompact`: how a phone or another computer's tab compacts, through its computer (the thread shows the host's `/compact` line);
+ * the desktop's own sends the request itself. `usage`: from the run's usage record, or on a phone what the computer reported (RunContext).
+ */
+export function IdleCompact({ sessionId, runId, usage, onCompact }: { sessionId: string; runId: string; usage: Pick<UsageRecord, 'lastReply' | 'context'> | undefined; onCompact?: () => Promise<unknown> }) {
   const [now, setNow] = useState(() => Date.now()); const [, setKept] = useState(0);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(timer); }, []);
   // Keep holds for this reply only: a new reply may be offered again an hour later.
   if (!idleCompactDue(usage, now) || idleCompactKept.get(sessionId) === `${runId}:${usage!.lastReply}`) return null;
   const compact = async () => {
+    if (onCompact) { await onCompact(); return; }
     if (!window.codingHub) return;
     chatSent(sessionId, '/compact', []);
     const result = await window.codingHub.chat({ action: 'compact', sessionId, runId }).catch(() => null);

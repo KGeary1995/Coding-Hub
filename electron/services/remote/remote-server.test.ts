@@ -1113,6 +1113,35 @@ describe('phone permissions and chat channels', () => {
     const linked = await computer(server); expect((await post(server, linked, '/api/input', { ...ref, data: 'n' })).status).toBe(200);
     expect(writes).toEqual(['y', 'n']);
   });
+  it('keeps a watch-only phone from compacting a chat or sending its slash commands, and takes them from an allowed one and a linked computer', async () => {
+    const { server, chats } = await chatRemote(); const token = await paired(server); const ref = { sessionId: 's1', runId: RUN };
+    for (const body of [{ action: 'compact', ...ref }, { action: 'send', ...ref, text: '/compact', images: [] }, { action: 'send', ...ref, text: '/clear', images: [] }]) {
+      const refused = await post(server, token, '/api/chat', body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY });
+    }
+    expect(chats).toEqual([]); server.setCanRun(server.status().devices[0].id, true);
+    expect((await post(server, token, '/api/chat', { action: 'compact', ...ref })).status).toBe(200); expect((await post(server, await computer(server), '/api/chat', { action: 'compact', ...ref })).status).toBe(200);
+    expect(chats).toEqual([{ action: 'compact', ...ref }, { action: 'compact', ...ref }]);
+  });
+  it('opens a Round Table for a linked computer on that computer’s own channels, and for a phone only with the permission to start agents', async () => {
+    const { server, chats } = await chatRemote(); const open = { action: 'table-open', sessionId: 's1', runId: RUN, partner: { sessionId: 's2', runId: RUN }, driver: 'claude', rounds: 2 };
+    expect((await post(server, await paired(server), '/api/chat', open)).status).toBe(403); expect(chats).toEqual([]);
+    expect((await post(server, await computer(server), '/api/chat', open)).status).toBe(200); expect(chats).toEqual([open]);
+    // A seat that is not this computer's channel is unknown.
+    expect((await post(server, await computer(server), '/api/chat', { ...open, partner: { sessionId: 'elsewhere', runId: RUN } })).status).toBe(400);
+  });
+  it('adds the other agent’s chat beside an open one (like) only for a channel of this computer, to an allowed phone or a linked computer', async () => {
+    const { server, adds } = await chatRemote(); const token = await paired(server);
+    expect((await post(server, token, '/api/channel-add', { engine: 'codex', chat: true, like: 's1' })).status).toBe(403);
+    expect((await post(server, await computer(server), '/api/channel-add', { engine: 'codex', chat: true, like: 's1' })).status).toBe(200); expect(adds).toEqual([{ engine: 'codex', chat: true }]);
+    expect((await post(server, await computer(server), '/api/channel-add', { engine: 'codex', chat: true, like: 'elsewhere' })).status).toBe(400);
+  });
+  it('gives a device a running chat’s context size and last reply for the idle compact offer, and nothing for another agent’s run or an unknown channel', async () => {
+    const { server } = await chatRemote({ runContext: (runId) => runId === RUN ? { used: 250000, lastReply: '2026-12-19T08:00:00.000Z' } : null });
+    const token = await paired(server); const read = (sessionId: string, as = token) => get(server, as, `/api/run-context?sessionId=${sessionId}`);
+    expect(await read('s1')).toEqual({ status: 200, body: { context: { used: 250000, lastReply: '2026-12-19T08:00:00.000Z' } } });
+    expect(await read('s1', await computer(server))).toMatchObject({ status: 200 }); expect(await read('s2')).toEqual({ status: 200, body: { context: null } });
+    expect((await read('nope')).status).toBe(400); expect((await fetch(base(server) + '/api/run-context?sessionId=s1')).status).toBe(401);
+  });
   it('keeps a phone from starting, stopping or adding channels until it is allowed, and says where to allow it', async () => {
     const { root, server, controls, adds, chats } = await chatRemote(); const token = await paired(server);
     const phone = server.status().devices[0]; expect(phone).toMatchObject({ kind: 'phone', canRun: false });
@@ -1249,6 +1278,17 @@ describe('phone permissions and chat channels', () => {
     server.setCanRun(server.status().devices[0].id, false); expect((await post(server, token, '/api/chat', seats)).status).toBe(403);
   });
 
+  it('sends the slash commands an agent lists to phones and linked computers too, and keeps only the latest for one that opens the chat later', async () => {
+    const { server } = await chatRemote(); const token = await paired(server); const laptop = await computer(server);
+    const listed = (name: string) => ({ sessionId: 's1', runId: RUN, event: { type: 'commands' as const, commands: [{ name, description: 'Shows it', source: 'claude' as const }] } });
+    server.onChat(listed('context')); server.onChat(listed('usage'));
+    const kept = (server as unknown as { chatReplay(sessionId: string, kind: 'phone'): { events: unknown[] } }).chatReplay('s1', 'phone'); expect(kept.events).toEqual([listed('usage').event]);
+    const phone = stream(server, token, '?sessionId=s1', 4); const linked = stream(server, laptop, '?all=1', 4);
+    await new Promise((resolve) => setTimeout(resolve, 300)); server.onChat(listed('model'));
+    const [mine, computers] = (await Promise.all([phone, linked])).map((seen) => seen.filter((event) => event.type !== 'replay'));
+    expect(mine.map((event) => event.type)).toEqual(['channels', 'chat-replay', 'chat']); expect(mine[1].data).toEqual({ sessionId: 's1', runId: RUN, events: [listed('usage').event] }); expect(mine[2].data).toEqual(listed('model'));
+    expect(computers.map((event) => event.type)).toEqual(['channels', 'chat-replay', 'chat']); expect(computers[2].data).toEqual(listed('model'));
+  });
   it('streams chat events to phones following the chat and to linked computers, after its recent thread', async () => {
     const { server } = await chatRemote(); const token = await paired(server); const laptop = await computer(server);
     server.onChat({ sessionId: 's1', runId: RUN, event: { type: 'user', text: 'hello', images: 2 } });

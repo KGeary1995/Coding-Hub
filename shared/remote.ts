@@ -232,6 +232,12 @@ export interface LinkedComputer {
  * resumes the same conversation. Null for terminals and channels that have not run yet.
  */
 export type ChannelTranscript = Extract<ChatEvent, { type: 'history' }> | null;
+/**
+ * How full a Claude Code chat's context is and when it last replied (GET /api/run-context), for the idle compact offer a
+ * phone or another computer's tab makes as the computer's own window does (IdleCompact). Null when the computer has no
+ * reading of that run (a run with no reply yet, or another agent).
+ */
+export type RunContext = { used: number; lastReply: string } | null;
 /** `locked` is null when that computer cannot say: Trace there is closed or older, or its system does not report it. */
 export interface LinkedScreenState { locked: boolean | null }
 /**
@@ -266,7 +272,7 @@ export type LinkedComputerRequest =
   | { action: 'linked-watch'; id: string }
   | { action: 'linked-unwatch'; id: string }
   /** Adds a channel on that computer, in its own workspace. */
-  | { action: 'linked-add'; id: string; engine: ChannelEngine; /** With engine 'custom': which of that computer's agents. */ agent?: string; /** One of that computer's projects (RemoteProject.directory): the folder the channel works in. */ directory?: string }
+  | { action: 'linked-add'; id: string; engine: ChannelEngine; /** A chat channel (Claude Code or Codex only). */ chat?: boolean; /** A chat channel in the same folder as this channel of that computer (a Round Table's other agent). */ like?: string; /** With engine 'custom': which of that computer's agents. */ agent?: string; /** One of that computer's projects (RemoteProject.directory): the folder the channel works in. */ directory?: string }
   /** The projects that computer lists for a new channel (RemoteProject[]); none from a Trace that has no such list. */
   | { action: 'linked-projects'; id: string }
   /** The custom agents turned on there (AgentLook[]), for + Channel on its tab. */
@@ -281,6 +287,8 @@ export type LinkedComputerRequest =
   | { action: 'linked-fit'; id: string; sessionId: string; runId: string; cols?: number; rows?: number }
   /** That channel's whole conversation (ChannelTranscript). */
   | { action: 'linked-transcript'; id: string; sessionId: string }
+  /** That chat channel's context size and last reply (RunContext). */
+  | { action: 'linked-run-context'; id: string; sessionId: string }
   /** A chat channel there: send, answer, interrupt, or a Round Table request (ChatRequest). */
   | { action: 'linked-chat'; id: string; request: ChatRequest }
   /** That chat channel's recent events (ChatReplay). */

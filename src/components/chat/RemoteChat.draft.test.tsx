@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatImage } from '../../../shared/chat';
 // Server rendering reads a store's initial state, so the threads come from this stand-in.
-vi.mock('../../state/chat-store', async (actual) => ({ useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads: {} }), chatAnswered: () => {}, chatSuggestionUsed: () => {}, chatWorking: (await actual<typeof import('../../state/chat-store')>()).chatWorking }));
+vi.mock('../../state/chat-store', async (actual) => ({ ...(await actual<typeof import('../../state/chat-store')>()), useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads: {} }), chatAnswered: () => {}, chatSuggestionUsed: () => {} }));
 const { RemoteChat, changeDraft, chatDraft, draftSent, hasChatDrafts, linkedChatKey } = await import('./RemoteChat');
 
 const image = (data: string): ChatImage => ({ mediaType: 'image/png', data });

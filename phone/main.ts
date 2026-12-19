@@ -17,7 +17,7 @@ import { unlockKeys, type KeyStroke } from '../src/runtime/screen-channel';
 import type RFB from '@novnc/novnc';
 import type { ChannelEngine } from '../shared/types';
 import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
-import { PAIRING_PREFIX, type ChannelTranscript, type RemoteChannel, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask } from '../shared/remote';
+import { PAIRING_PREFIX, type ChannelTranscript, type RunContext, type RemoteChannel, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask } from '../shared/remote';
 import { modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
 import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
@@ -27,6 +27,7 @@ import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
 import { BOT_CHATS_EVENT, chosenFolder, folderOptions, channelState, pruneAnswered, repliesSeen, waitingAnswer, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
 import { dictationSupported, listenInto, withSpoken } from '../src/runtime/dictation';
+import { openSimpleTable } from '../src/runtime/remote-table';
 
 /** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
 const moreContrast = matchMedia('(prefers-contrast: more)');
@@ -418,29 +419,8 @@ async function showSettings(channel: RemoteChannel) {
     };
   } catch (error) { status.textContent = ''; body.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, (error as Error).message)); }
 }
-/** Waits until `find` returns something from the channel list as the computer updates it; null after `ms`. */
-async function channelWhere<T>(find: () => T | undefined | null, ms: number): Promise<T | null> {
-  for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 300))) { const found = find(); if (found) return found; }
-  return null;
-}
-/**
- * Round Table from the phone: the other agent as a chat channel in the same folder on this computer, started, then
- * seated at this chat's table (this chat's agent drives first, two rounds), as the desktop's people button does.
- */
-async function openTableHere(channel: RemoteChannel): Promise<string | null> {
-  if ((channel.engine !== 'claude' && channel.engine !== 'codex') || !channel.runId) return 'This chat is not running.';
-  const other = channel.engine === 'claude' ? 'codex' : 'claude'; const before = new Set(channels.map((item) => item.sessionId));
-  try {
-    await addChannel(other, true, channel.sessionId);
-    const added = await channelWhere(() => channels.find((item) => !before.has(item.sessionId) && item.engine === other && item.chat), 15000);
-    if (!added) return 'The other agent’s channel did not appear. Check the computer.';
-    await control(added.sessionId, 'start');
-    const partner = await channelWhere(() => { const item = channels.find((candidate) => candidate.sessionId === added.sessionId); return item?.running && item.runId ? item : null; }, 60000);
-    if (!partner?.runId) return `${other === 'codex' ? 'Codex' : 'Claude Code'} did not start. Check its channel.`;
-    await chat({ action: 'table-open', sessionId: channel.sessionId, runId: channel.runId, partner: { sessionId: partner.sessionId, runId: partner.runId }, driver: channel.engine, rounds: 2 });
-    return null;
-  } catch (e) { return (e as Error).message; }
-}
+/** Round Table from the phone (src/runtime/remote-table.ts): the other agent as a chat channel in the same folder, seated at this chat's table. */
+const openTableHere = (channel: RemoteChannel) => openSimpleTable(channel, { channels: () => channels, add: async (engine, like) => { await addChannel(engine, true, like); }, start: (sessionId) => control(sessionId, 'start'), open: chat });
 /** A short message in the page's live region (the phone has no toast); inside a channel, in that channel's own error line. */
 function alertText(text: string) {
   const line = document.getElementById('phone-alert') ?? document.getElementById('send-error') ?? document.getElementById('control-error'); if (!line) return;
@@ -794,6 +774,9 @@ function showChannel(sessionId: string) {
     frame(header(showList, h('h1', { className: 'title', id: 'channel-title' }), switcherButton(), controlsBox(channel)), offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
     unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
       ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
+      // The whole conversation from inside the chat (a custom agent's chat has no transcript on the computer).
+      ...(channel.engine !== 'custom' ? { transcript: () => readTranscript(sessionId) } : {}),
+      ...(channel.engine === 'claude' ? { context: () => readContext(sessionId) } : {}),
       follow: (id) => follow(id, (event) => { if (event.type === 'chat') chatModule?.receiveChat(event.data); else if (event.type === 'chat-replay') chatModule?.receiveReplay(event.data); }, () => {}, () => {}, false) });
     renderChannel(); listen(sessionId);
     return;
@@ -970,6 +953,10 @@ function showCopy() {
  * A Claude Code, Codex or Gemini channel's whole conversation, from its CLI's transcript on the computer: the screen shows only
  * the current run, so this is where what was said before a restart can be read again.
  */
+/** A channel's whole conversation from its CLI's transcript on its computer (null when there is none). */
+async function readTranscript(sessionId: string) { return (await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript }).transcript; }
+/** How full a chat's context is and when it last replied (null from a computer that cannot say), for the idle compact offer. */
+async function readContext(sessionId: string) { return (await (await api(`/api/run-context?sessionId=${encodeURIComponent(sessionId)}`)).json() as { context: RunContext }).context; }
 async function showConversation(sessionId: string) {
   const status = h('span', { className: 'dim', aria: { live: 'polite' } }, 'Reading…');
   const body = h('div', { className: 'copy-text conversation', tabIndex: 0 });
@@ -977,7 +964,7 @@ async function showConversation(sessionId: string) {
     h('div', { className: 'copy-bar' }, h('strong', {}, 'Conversation'), status, h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')), body);
   const close = openSheet(sheet);
   try {
-    const { transcript } = await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript };
+    const transcript = await readTranscript(sessionId);
     if (!transcript?.messages.length) { status.textContent = ''; body.append(h('p', { className: 'dim' }, 'No saved conversation yet. It appears once the agent has answered in this channel.')); return; }
     status.textContent = transcript.messages.length === 200 ? 'Latest 200 messages' : '';
     for (const message of transcript.messages) {

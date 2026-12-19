@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteProject } from '../../../shared/remote';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteProject, RunContext } from '../../../shared/remote';
 import { isThumbnail, MAX_THUMBNAILS, type ChatEnvelope, type ChatEvent, type ChatRequest } from '../../../shared/chat';
 import { ChatReplayBuffer, CHAT_REPLAY_EVENTS } from './chat-replay';
 import type { ChannelEngine } from '../../../shared/types';
@@ -351,9 +351,9 @@ export class LinkedComputers implements RemoteRelay {
    */
   async input(id: string, sessionId: string, runId: string, data: string, signal?: AbortSignal) { await this.request(this.linked(id), 'api/input', { method: 'POST', body: JSON.stringify({ sessionId, runId, data }), ...(signal ? { signal } : {}) }); }
   /** Adds a channel on that computer, in its own workspace; `agent` names one of its custom agents. A Trace before 1.11.9 there answers 404. */
-  async add(id: string, engine: ChannelEngine, chat = false, agent?: string, directory?: string) {
+  async add(id: string, engine: ChannelEngine, chat = false, agent?: string, directory?: string, like?: string) {
     const link = this.linked(id);
-    try { await this.request(link, 'api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chat ? { chat } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}) }), signal: AbortSignal.timeout(30000) }); }
+    try { await this.request(link, 'api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chat ? { chat } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}) }), signal: AbortSignal.timeout(30000) }); }
     catch (error) {
       if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to add channels there from here.`);
       // Its Trace takes no folder when it has no project list: it answers the folder as an invalid channel (400).
@@ -625,6 +625,18 @@ export class LinkedComputers implements RemoteRelay {
       const mirror = connection.mirrors.get(sessionId); if (mirror) { mirror.snapshot((screen) => callback({ runId: mirror.runId, ...screen })); return true; }
     }
     return false;
+  }
+  /** A chat channel's context size and last reply there (/api/run-context, from 1.86); null from a Trace before it has the route, or with no reading. */
+  async runContext(id: string, sessionId: string): Promise<RunContext> {
+    const link = this.linked(id);
+    try { const { context } = await (await this.request(link, `api/run-context?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(10000) })).json() as { context?: RunContext }; return context && Number.isFinite(context.used) && typeof context.lastReply === 'string' ? { used: context.used, lastReply: context.lastReply } : null; }
+    catch (error) { if (isOldTrace(error)) return null; throw error; }
+  }
+  /** For a phone of this computer: the context size of a chat on whichever linked computer runs it. */
+  async relayRunContext(sessionId: string) {
+    const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId));
+    if (!connection) throw new HubError('LINK_CHANNEL', 'That channel’s computer is not connected.');
+    return this.runContext(connection.link.id, sessionId);
   }
   /** For a phone of this computer: the conversation of a channel on whichever linked computer runs it. */
   async relayTranscript(sessionId: string) {

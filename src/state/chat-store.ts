@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { answersOf, isSideChat, STOP_SAID, STOPPED, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type StopBy, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
-import type { ChatCommand } from '../../shared/chat-commands';
+import { knownCommands, type ChatCommand } from '../../shared/chat-commands';
 import { undoNoteSent } from './undo-store';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
@@ -213,6 +213,16 @@ export function retryMessage(items: readonly ChatItem[]): { text: string; images
   if (images.some((image) => !image) || (!said.text.trim() && !images.length)) return null;
   return { text: said.text, images: images as ChatImage[] };
 }
+/**
+ * Send again on a phone or in a linked computer's tab, whose thread holds the host's thumbnails of images, never the images
+ * (retryMessage cannot know them): what this device last sent (`sent`), when the thread ends in such an error and the
+ * last message in it is that one, seen as the host passed it back.
+ */
+export function retryRemote(items: readonly ChatItem[], sent: { text: string; images: ChatImage[] } | null | undefined): { text: string; images: ChatImage[] } | null {
+  const last = items.at(-1); if (!sent || last?.kind !== 'notice' || !last.error || last.withdrawn) return null;
+  const said = [...items].reverse().find((item): item is Extract<ChatItem, { kind: 'user' }> => item.kind === 'user');
+  return said && said.text === withImageCount(sent.text, sent.images.length, said.images.length) && (sent.text.trim() || sent.images.length) ? sent : null;
+}
 
 /**
  * The person's message as another device or the agent's transcript has it: the host's thumbnails of its images (only
@@ -241,7 +251,8 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       // Kept only while the chat rests: one that comes as a new turn starts is already out of date.
       case 'suggestion': return current.busy ? current : { ...current, suggestion: { text: event.text, ...(event.by ? { by: event.by } : {}) } };
       case 'table': return { ...current, table: event.table };
-      case 'commands': return { ...current, commands: event.commands };
+      // From another computer it may be a newer Trace's: only well-formed commands are kept.
+      case 'commands': return { ...current, commands: knownCommands(event.commands) };
       // The channel's setting, not the thread (handled where chat events arrive).
       case 'permissions': case 'context-window': case 'agent-usage': return current;
       case 'assistant': {

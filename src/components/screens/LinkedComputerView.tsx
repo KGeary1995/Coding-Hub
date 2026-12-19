@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import GridLayout, { type Layout } from 'react-grid-layout';
 import { arrangeLinked, loadPlaces, ROW_HEIGHT, savePlaces } from '../../state/linked-layout';
 import { Bot, CircleAlert, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, Settings2, Square, X } from 'lucide-react';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBots, LinkedComputer, RemoteChannel } from '../../../shared/remote';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBots, LinkedComputer, RemoteChannel, RunContext } from '../../../shared/remote';
 import type { ChatRequest } from '../../../shared/chat';
 import { TranscriptView } from '../chat/TranscriptView';
 import { linkedChatKey, RemoteChat, receiveReplay } from '../chat/RemoteChat';
+import { openSimpleTable } from '../../runtime/remote-table';
 import { linkedTerminal } from '../../runtime/linked-terminals';
 import { workbench } from '../../runtime/workbench';
 import { useLinkedStore } from '../../state/linked-store';
@@ -44,11 +45,17 @@ const ENGINE_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', c
  * A chat channel on another computer: its conversation, written to and answered from here. Its recent events are read
  * once as it opens (and for each new run); after that they arrive with the computer's other events.
  */
-function LinkedChat({ computer, channel, engine }: { computer: LinkedComputer; channel: RemoteChannel; engine: 'claude' | 'codex' | 'gemini' }) {
+function LinkedChat({ computer, channel, engine }: { computer: LinkedComputer; channel: RemoteChannel; engine: 'claude' | 'codex' | 'gemini' | 'custom' }) {
   const keyOf = linkedChatKey(computer.id);
+  const send = async (request: ChatRequest) => { await workbench({ action: 'linked-chat', id: computer.id, request }); };
+  /** Round Table from here, as the phone's (a simple Claude Code and Codex table; the seats and duties editor stays on that computer). */
+  const openTable = () => openSimpleTable(channel, { channels: () => useLinkedStore.getState().computers.find((item) => item.id === computer.id)?.channels ?? [], add: async (other, like) => { await workbench({ action: 'linked-add', id: computer.id, engine: other, chat: true, like }); }, start: async (sessionId) => { await workbench({ action: 'linked-control', id: computer.id, sessionId, control: 'start' }); }, open: send });
   useEffect(() => { void workbench<ChatReplay>({ action: 'linked-chat-history', id: computer.id, sessionId: channel.sessionId }).then((replay) => receiveReplay(replay, keyOf)).catch(() => {}); }, [computer.id, channel.sessionId, channel.runId]);
-  return <RemoteChat sessionId={channel.sessionId} runId={channel.runId} engine={engine} running={channel.running} keyOf={keyOf} className="linked-chat"
-    send={async (request: ChatRequest) => { await workbench({ action: 'linked-chat', id: computer.id, request }); }} />;
+  // The whole conversation reads from the CLI's transcript there: a custom agent's chat has none.
+  return <RemoteChat sessionId={channel.sessionId} runId={channel.runId} engine={engine} running={channel.running} keyOf={keyOf} className="linked-chat" send={send}
+    {...(engine === 'custom' ? { agentName: channel.agent?.name, agentId: channel.agent?.id } : { transcript: () => workbench<ChannelTranscript>({ action: 'linked-transcript', id: computer.id, sessionId: channel.sessionId }) })}
+    {...(engine === 'claude' ? { context: () => workbench<RunContext>({ action: 'linked-run-context', id: computer.id, sessionId: channel.sessionId }) } : {})}
+    {...((engine === 'claude' || engine === 'codex') && computer.connected ? { openTable } : {})} />;
 }
 /** One channel on a linked computer: its live terminal at that CLI's size; start, stop, restart and interrupt; and its settings there. */
 export function LinkedTile({ computer, channel }: { computer: LinkedComputer; channel: RemoteChannel }) {
@@ -120,11 +127,8 @@ export function LinkedTile({ computer, channel }: { computer: LinkedComputer; ch
     {channel.attention && <div className="session-attention" role="alert"><span aria-hidden="true">◆</span><span>{channel.attention}</span></div>}
     {state === 'failed' && <div className="session-error failure" role="alert"><CircleAlert size={14} aria-hidden="true" /><span>{channel.failed}</span></div>}
     {error && <div className="session-error" role="alert"><span>{error}</span></div>}
-    {channel.chat && channel.engine !== 'shell' && channel.engine !== 'custom'
+    {channel.chat && channel.engine !== 'shell'
       ? <LinkedChat computer={computer} channel={channel} engine={channel.engine} />
-      // A custom agent's chat (Hermes Agent's) has no terminal, and this tab does not draw it as a chat yet: where it
-      // is, in the place of an empty frame named "Agent terminal".
-      : channel.chat && channel.engine === 'custom' ? <div className="chat-view linked-chat"><div className="chat-thread"><div className="chat-empty" role="note"><MessagesSquare aria-hidden="true" /><strong>{channel.agent?.name ?? 'This agent'}’s chat is on {computer.name}</strong><p>This tab does not show a custom agent’s chat yet. Write to it on {computer.name}, or from a phone linked to it.</p></div></div></div>
       : <div className="terminal-frame linked-frame"><div ref={container} className="terminal-viewport linked-viewport" role="region" aria-label={`${ENGINE_NAME[channel.engine]} terminal on ${computer.name}`} />
         {conversation && <div className="transcript-overlay"><TranscriptView agent={ENGINE_NAME[channel.engine]} where={computer.name} load={() => workbench<ChannelTranscript>({ action: 'linked-transcript', id: computer.id, sessionId: channel.sessionId })} /></div>}</div>}
   </article>;

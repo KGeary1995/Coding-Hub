@@ -8,7 +8,7 @@ import type { ChannelEngine, CLIEngine } from '../../../shared/types';
 import type { AgentLook } from '../../../shared/agent-look';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
-import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteProject, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState } from '../../../shared/remote';
+import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteProject, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type RunContext, type ServeProblem, type TailscaleState } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
 import { chatImage, chatRequestSchema, modelValue, permissionLevelSchema } from '../../../shared/schemas';
 import { MAX_SEATS } from '../../../shared/table-seats';
@@ -92,6 +92,8 @@ export interface RemoteHost {
   screenLocked?(): boolean | null | Promise<boolean | null>;
   /** A channel's conversation from its CLI's transcript, across restarts. */
   transcript?(sessionId: string): ChannelTranscript;
+  /** A running chat's context size and last reply, by its run (the telemetry's reading). */
+  runContext?(runId: string): RunContext;
   /**
    * This computer's clipboard text, for a linked computer showing its screen straight from macOS Screen Sharing, which
    * sends what is copied here only to Apple's own viewer (GET /api/screen-clipboard).
@@ -161,6 +163,8 @@ export interface RemoteRelay {
   size(sessionId: string, runId: string, size: { cols: number; rows: number } | null, force?: boolean): Promise<{ held?: boolean } | void>;
   /** A linked computer's channel's conversation, for a phone of this computer. */
   relayTranscript?(sessionId: string): Promise<ChannelTranscript>;
+  /** A linked computer's chat's context size and last reply, for a phone of this computer. */
+  relayRunContext?(sessionId: string): Promise<RunContext>;
   /** A chat request from a phone of this computer for a chat on a linked computer. */
   relayChat?(request: ChatRequest): Promise<void>;
   /** A linked computer's chat's recent events, as this computer received them; null when none of them runs it. */
@@ -1177,6 +1181,16 @@ export class RemoteServer {
       if (kind === 'phone' && this.relay?.relayTranscript) {
         try { return this.send(response, 200, { transcript: await this.relay.relayTranscript(sessionId) }); }
         catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'That conversation could not be read.' }); }
+      }
+      return this.send(response, 400, { error: 'Unknown channel.' });
+    }
+    // How full a chat's context is and when it last replied, for the idle compact offer. Read-only, like the transcript.
+    if (request.method === 'GET' && url.pathname === '/api/run-context') {
+      const sessionId = url.searchParams.get('sessionId') ?? '';
+      if (this.local(sessionId)) { const runId = this.host.running().find((item) => item.sessionId === sessionId)?.runId; return this.send(response, 200, { context: (runId && this.host.runContext?.(runId)) || null }); }
+      if (kind === 'phone' && this.relay?.relayRunContext) {
+        try { return this.send(response, 200, { context: await this.relay.relayRunContext(sessionId) }); }
+        catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'That chat could not be read.' }); }
       }
       return this.send(response, 400, { error: 'Unknown channel.' });
     }

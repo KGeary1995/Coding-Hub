@@ -30,7 +30,8 @@ async function computer(id: string, name: string, sessionId: string, idle?: { se
     resize: (_reference, cols, rows) => { Object.assign(size, { cols, rows }); sizes.push(`${cols}x${rows}`); },
     write: (reference, data) => { writes.push({ reference, data }); },
     control: async (target, control) => { controls.push({ sessionId: target, control }); },
-    add: async (engine, _chat, _like, agent) => { adds.push(agent ? `${engine}:${agent}` : engine); },
+    add: async (engine, _chat, like, agent) => { adds.push(`${agent ? `${engine}:${agent}` : engine}${like ? `@${like}` : ''}`); },
+    runContext: (runId) => runId === 'run-' + sessionId ? { used: 300000, lastReply: '2026-12-19T07:00:00.000Z' } : null,
     pasteImage: async (reference, image) => { images.push({ reference, image }); },
     ...(idle ? { idleSeconds: () => idle.seconds } : {}),
     ...(screen ? { screenLocked: () => screen.locked } : {}),
@@ -228,6 +229,9 @@ describe('linked computers', () => {
     expect(pc.controls).toEqual([{ sessionId: 'pc-1', control: 'restart' }]);
     // + Channel on the PC's tab adds the channel on the PC, in its own workspace.
     await mac.add(PC, 'codex'); expect(pc.adds).toEqual(['codex']);
+    // A Round Table's other agent opens in the same folder as the chat it joins (`like`), and a chat's context size is read from there.
+    await mac.add(PC, 'codex', true, undefined, undefined, 'pc-1'); expect(pc.adds).toEqual(['codex', 'codex@pc-1']);
+    expect(await mac.runContext(PC, 'pc-1')).toEqual({ used: 300000, lastReply: '2026-12-19T07:00:00.000Z' }); await expect(mac.runContext(PC, 'not-a-channel')).rejects.toMatchObject({ code: 'LINK_FAILED' });
     await expect(mac.control(PC, 'not-a-channel', 'stop')).rejects.toMatchObject({ code: 'LINK_FAILED' });
 
     // The desktop opening the tab gets the screen as it is now.
