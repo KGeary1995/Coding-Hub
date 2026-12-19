@@ -126,7 +126,7 @@ export function LinkedBotChat({ computer, bot, onBack }: { computer: LinkedCompu
  * team or all, open a team's room or a bot's chat. Every change is made there and worded there when refused. Read when it opens.
  */
 export function LinkedBotTeamsView({ computer, onChannels }: { computer: LinkedComputer; onChannels: () => void }) {
-  const [data, setData] = useState<LinkedBotTeams | null>(null); const [error, setError] = useState(''); const [open, setOpen] = useState<string | null>(null); const [chat, setChat] = useState<Pick<LinkedBot, 'id' | 'name'> | null>(null); const [note, setNote] = useState<{ text: string; undo?: { action: RemoteBotAction; done: string } } | null>(null);
+  const [data, setData] = useState<LinkedBotTeams | null>(null); const [error, setError] = useState(''); const [open, setOpen] = useState<string | null>(null); const [chat, setChat] = useState<Pick<LinkedBot, 'id' | 'name'> | null>(null); const [note, setNote] = useState<{ text: string; undo?: { action: RemoteBotAction; done: string } | { undoId: string; done: string } } | null>(null);
   const refresh = () => workbench<LinkedBotTeams>({ action: 'linked-bot-teams', id: computer.id }).then((answer) => { setData(answer); setError(''); }).catch((reason: Error) => setError(reason.message));
   const load = () => { setError(''); setData(null); void refresh(); };
   useEffect(() => { setOpen(null); setChat(null); load(); }, [computer.id]);
@@ -139,7 +139,7 @@ export function LinkedBotTeamsView({ computer, onChannels }: { computer: LinkedC
       {data && data.teams.some((item) => item.bots.length) && <button className="tr-detail-button" disabled={!computer.connected} onClick={() => act({ action: data.pausedAll ? 'resume-all' : 'pause-all' }, data.pausedAll ? 'Bots resumed.' : 'Every bot is paused.')}><span className="tr-detail-label">{data.pausedAll ? 'Resume all' : 'Pause all'}</span></button>}
       <button className="tr-detail-button" title="Read the list again" disabled={data === null && !error} onClick={load}><RotateCcw size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Refresh</span></button></div>
     {error && <div className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{error}</span></div>}
-    {note && <p className="muted" role="status">{note.text}{note.undo && <> <button className="button secondary small" onClick={() => act(note.undo!.action, note.undo!.done)}>Undo</button></>}</p>}
+    {note && <p className="muted" role="status">{note.text}{note.undo && 'action' in note.undo && (() => { const undo = note.undo; return <> <button className="button secondary small" onClick={() => act(undo.action, undo.done)}>Undo</button></>; })()}</p>}
     {!error && data === null && <div className="ui-empty linked-empty" role="status"><LoaderCircle className="spin" aria-hidden="true" /><h3>Reading {computer.name}’s bots…</h3></div>}
     {data && !data.teams.some((item) => item.bots.length || !item.own) && <div className="ui-empty linked-empty"><Bot aria-hidden="true" /><h3>No bots on {computer.name}</h3><p>Bots are made on its Bots page.</p></div>}
     {data?.teams.map((item) => <div key={item.key} className="linked-bot-team"><div className="linked-bot-team-head"><h3>{item.name}</h3>
