@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowDown, ImagePlus, MessageCircleQuestion, MessagesSquare, RotateCcw, Send, Settings2, ShieldCheck, Square, Users, X } from 'lucide-react';
+import { ArrowDown, ImagePlus, MessageCircleQuestion, MessagesSquare, Send, Settings2, ShieldCheck, Square, Users, X } from 'lucide-react';
 import { sideQuestion, type ChatImage } from '../../../shared/chat';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
@@ -22,7 +22,7 @@ import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, approvesPlan, type BarSeat, ChainBar, ChannelHistory, CloseTable, currentStep, emptyThread, followOnResize, followsBottom, FullAccessConfirm, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, refocus, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SuggestedReply, TableBar, takesSuggestion, ThreadItems, type ThreadEntry, useHint, useMergedThread, useSeatAnswers, waitsForAnswer, workingText } from './ChatParts';
+import { AGENT, approvesPlan, type BarSeat, ChainBar, ChannelHistory, CloseTable, currentStep, emptyThread, followOnResize, followsBottom, FullAccessConfirm, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, refocus, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SendAgain, SuggestedReply, TableBar, takesSuggestion, ThreadItems, type ThreadEntry, useHint, useMergedThread, useSeatAnswers, WaitingMessage, waitsForAnswer, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, withShades, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
@@ -361,7 +361,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
       {bot?.fold ? bot.fold(entries, (part) => <ThreadItems entries={part} table={false} answerFor={answerSeat} view={setViewing} tileAnnounces />)
         : <ChannelHistory key={shown ?? session.id} entries={entries} away={away} onEarlier={() => { pinned.current = false; setAway(true); }} table={table !== null || Boolean(shownSeat?.session && shownView)} answerFor={answerSeat} view={setViewing} tileAnnounces />}
       {planReview && <div className="chain-plan-actions" role="group" aria-label="The plan waits for you"><button className="button primary small" title="Approve the plan, and the builder starts (Ctrl+Enter in the empty message box)" onClick={approvePlan}>Approve plan</button><span>or say what to change in the message box</span></div>}
-      {retry && <div className="chat-retry"><button className="quiet-button small" title={`Send your last message again: ${retry.text.slice(0, 120)}${retry.images.length ? ` (${retry.images.length === 1 ? 'with its image' : `with its ${retry.images.length} images`})` : ''}`} onClick={() => void send(retry)}><RotateCcw size={13} aria-hidden="true" />Send again</button></div>}
+      {retry && <SendAgain retry={retry} onSend={() => void send(retry)} />}
       {busy && <p className={`chat-working${waitingAnswer ? ' waiting' : ''}`} aria-live="polite">{!waitingAnswer && <span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>}{workingText(waitingAnswer ? waitingSeats : workers, step, Boolean(table), waitingAnswer)}</p>}
       {/* Scrolled up to read: one press back to the newest message, where new content follows again (1.31.2). */}
       {/* A bot's chat on its page says when something arrived below (the approved mock-up's New messages). */}
@@ -374,7 +374,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
       {bot?.held && <p className="chat-notice bot-held" role="status">{bot.held.reason}{bot.held.action}</p>}
       {note && <p className="chat-notice" role="status">{note}</p>}
       {commandNote && <p className="chat-notice" role="status">{commandNote}</p>}
-      {waiting && <p className="chat-notice" role="status">{`Waiting to send once ${agent} has replied: ${waiting.text.slice(0, 80)}${waiting.text.length > 80 ? '…' : ''}${waiting.images.length ? ` (${waiting.images.length === 1 ? '1 image' : `${waiting.images.length} images`})` : ''} `}<button className="quiet-button small" onClick={() => { setText((current) => [waiting.text, current].filter(Boolean).join('\n\n')); setImages((current) => [...waiting.images, ...current]); hold(null); }}>Take back</button></p>}
+      {waiting && <WaitingMessage agent={agent} waiting={waiting} onTakeBack={() => { setText((current) => [waiting.text, current].filter(Boolean).join('\n\n')); setImages((current) => [...waiting.images, ...current]); hold(null); }} />}
       {/* A long Claude chat left idle is offered a compact first (T3 Code's idle compaction). */}
       {engine === 'claude' && running && session.runId && !chat.busy && !table && !seatedAt && <IdleCompact sessionId={session.id} runId={session.runId} usage={idleUsage} />}
       {confirmFull && <FullAccessConfirm text={`${permissionHelp(engine, 'full', true, agent)}${tableNote}`} onConfirm={() => choose('full', true)} onCancel={() => { setConfirmFull(false); backToLevel(); }} />}

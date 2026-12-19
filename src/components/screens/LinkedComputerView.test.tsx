@@ -12,16 +12,23 @@ const computer = (channels: RemoteChannel[]): LinkedComputer => ({ id: 'c1', nam
 const tile = (item: RemoteChannel) => renderToStaticMarkup(<LinkedTile computer={computer([item])} channel={item} />);
 
 describe('a channel on another computer’s tab', () => {
-  it('says where a custom agent’s chat is, in the place of an empty tile named a terminal', () => {
+  it('draws a custom agent’s chat as a chat, named by the agent, with no terminal and no whole-conversation button (it has no transcript)', () => {
     const html = tile(channel({ engine: 'custom', chat: true, agent: { id: 'hermes', name: 'Hermes Agent', color: '#888888', initials: 'HA', chat: true } }));
-    expect(html).toContain('<strong>Hermes Agent’s chat is on MacBook</strong>'); expect(html).toContain('This tab does not show a custom agent’s chat yet. Write to it on MacBook, or from a phone linked to it.');
-    expect(html).not.toContain('terminal-viewport'); expect(html).not.toContain('Agent terminal on MacBook');
+    expect(html).toContain('linked-chat'); expect(html).toContain('aria-label="Message to Hermes Agent"'); expect(html).toContain('Ask Hermes Agent anything.'); expect(html).not.toContain('This tab does not show');
+    expect(html).not.toContain('Whole conversation'); expect(html).not.toContain('terminal-viewport'); expect(html).not.toContain('Agent terminal on MacBook');
     // Its channel can still be stopped and restarted from here.
     expect(html).toContain('>Stop</span>'); expect(html).toContain('>Restart</span>');
   });
   it('still draws a custom agent’s terminal, and a built-in agent’s chat as a chat', () => {
     expect(tile(channel({ engine: 'custom' }))).toContain('aria-label="Agent terminal on MacBook"');
     const chat = tile(channel({ chat: true })); expect(chat).toContain('linked-chat'); expect(chat).not.toContain('chat is on MacBook');
+  });
+  it('offers the whole conversation and a Round Table inside a Claude Code or Codex chat, and the conversation inside a Gemini chat', () => {
+    const claude = tile(channel({ chat: true })); expect(claude).toContain('Whole conversation'); expect(claude).toContain('aria-label="Round Table: add Codex"');
+    expect(tile(channel({ chat: true, engine: 'codex' }))).toContain('aria-label="Round Table: add Claude"');
+    const gemini = tile(channel({ chat: true, engine: 'gemini' })); expect(gemini).toContain('Whole conversation'); expect(gemini).not.toContain('Round Table: add');
+    // Not while the computer is out of reach: the table needs it to add and start the other agent.
+    expect(renderToStaticMarkup(<LinkedTile computer={{ ...computer([channel({ chat: true })]), connected: false }} channel={channel({ chat: true })} />)).not.toContain('Round Table: add');
   });
 });
 

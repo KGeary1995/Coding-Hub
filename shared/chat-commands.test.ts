@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acpCommands, claudeCommands, COMMAND_DESCRIPTION, MAX_COMMANDS, oneLine } from './chat-commands';
+import { acpCommands, claudeCommands, COMMAND_DESCRIPTION, knownCommands, MAX_COMMANDS, oneLine } from './chat-commands';
 
 /** Entries as Claude Code 2.1.339 listed them in its `initialize` answer (2026-12-09), descriptions shortened. */
 const CLAUDE = [
@@ -44,5 +44,17 @@ describe('an ACP agent’s command list', () => {
     expect(acpCommands([{ name: 'compress', description: 'Compress conversation context' }, { name: 'steer', description: 'Inject guidance into the currently running agent turn', input: { hint: 'guidance for the active turn' } }, { name: 'steer' }, { description: 'no name' }]))
       .toEqual([{ name: 'compress', description: 'Compress conversation context', source: 'agent' }, { name: 'steer', description: 'Inject guidance into the currently running agent turn', source: 'agent', hint: 'guidance for the active turn' }]);
     expect(acpCommands(undefined)).toEqual([]);
+  });
+});
+
+describe('a command list from another computer', () => {
+  it('keeps well-formed commands with their hints and aliases, cut to the limits', () => {
+    const long = 'x'.repeat(500);
+    expect(knownCommands([{ name: 'usage', description: long, source: 'claude', hint: 'h', aliases: ['cost', 7, 'usage'] }, { name: 'usage', description: 'again', source: 'claude' }])).toEqual([{ name: 'usage', description: oneLine(long), source: 'claude', hint: 'h', aliases: ['cost'] }]);
+  });
+  it('leaves out what is not a command, and gives none for anything but a list', () => {
+    expect(knownCommands([{ name: '../etc', description: 'x', source: 'claude' }, { name: 'ok', source: 'plugin' }, { name: 'bad', description: 'x', source: 'unknown' }, 3])).toEqual([{ name: 'ok', description: '', source: 'plugin' }]);
+    expect(knownCommands({ length: 1 })).toEqual([]); expect(knownCommands(undefined)).toEqual([]);
+    expect(knownCommands(Array.from({ length: MAX_COMMANDS + 20 }, (_, index) => ({ name: `c${index}`, description: '', source: 'agent' })))).toHaveLength(MAX_COMMANDS);
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 // Server rendering reads a store's initial state, so the threads come from this stand-in.
-vi.mock('../../state/chat-store', async (actual) => ({ useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads: {} }), chatAnswered: () => {}, chatSuggestionUsed: () => {}, chatWorking: (await actual<typeof import('../../state/chat-store')>()).chatWorking }));
+vi.mock('../../state/chat-store', async (actual) => ({ ...(await actual<typeof import('../../state/chat-store')>()), useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads: {} }), chatAnswered: () => {}, chatSuggestionUsed: () => {} }));
 const { RemoteChat } = await import('./RemoteChat');
 
 describe('a bot’s chat on the phone (docs/bots.md, section 22)', () => {

@@ -109,10 +109,10 @@ describe('a linked computer’s tab reads and changes what its phones’ screens
 
   it('reads and changes its everyday settings, and an older Trace that refuses a computer says to update', async () => {
     const { host, mac, answer } = await linked();
-    let now: PhoneSettings = { safeActions: true, taskPullRequests: true, watchPullRequests: true, autoCleanup: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: null, dailyCost: null, limitWarning: null };
+    let now: PhoneSettings = { useClaude: true, useCodex: true, useGemini: true, updateAgents: true, suggestReplies: true, suggestRepliesOthers: false, channelTools: true, automaticMemory: true, autoApplyRules: true, safeActions: true, taskPullRequests: true, watchPullRequests: true, autoCleanup: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: null, dailyCost: null, limitWarning: null };
     host.settings = () => now; host.changeSettings = (change) => { now = { ...now, ...change } as PhoneSettings; };
     expect(await mac.prefs(PC)).toEqual(now); expect(await mac.changePrefs(PC, { alerts: false, dailyCost: 12.5 })).toMatchObject({ alerts: false, dailyCost: 12.5 });
-    // Only the ten: a field that takes a path is refused by that computer, in its words, and changes nothing.
+    // Only the everyday ones: a field that takes a path is refused by that computer, in its words, and changes nothing.
     await expect(mac.changePrefs(PC, { driveDirectory: 'C:\\x' } as never)).rejects.toMatchObject({ message: 'That setting can’t be changed from another computer. Change it in Settings on the computer.' }); expect(now.alerts).toBe(false);
     answer(403, { error: 'Only a paired phone can read or change these settings. Change them in Settings on this computer.' }); await expect(mac.prefs(PC)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to change its settings from here.' });
     answer(200, { alerts: 'yes' }); await expect(mac.prefs(PC)).rejects.toMatchObject({ code: 'LINK_FAILED', message: 'Obsidian-Halo sent its settings Trace could not read.' });

@@ -39,10 +39,10 @@ describe('another computer’s views on its tab', () => {
     expect(html).toContain('Hand &lt;i&gt;over&lt;/i&gt;'); expect(html).toContain('Read the diff.'); expect(html).toContain('Leave a handoff'); expect(html).toContain('Save handoff');
     expect(renderToStaticMarkup(<MemoryView computer={computer} projects={[]} reload={() => {}} />)).toContain('No projects on MacBook yet');
   });
-  it('lists the ten everyday settings by their sections, and says where everything else is changed', () => {
-    const values: PhoneSettings = { safeActions: true, taskPullRequests: false, watchPullRequests: true, autoCleanup: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: 5000, dailyCost: null, limitWarning: null };
+  it('lists the everyday settings by their sections, bots’ quiet hours included, and says where everything else is changed', () => {
+    const values: PhoneSettings = { useClaude: true, useCodex: true, useGemini: false, updateAgents: true, safeActions: true, suggestReplies: true, suggestRepliesOthers: false, taskTools: true, channelTools: true, automaticMemory: true, autoApplyRules: false, taskPullRequests: false, watchPullRequests: true, autoCleanup: true, autoChecks: true, alerts: true, quietHours: { from: '22:00', to: '07:00' }, dailyTokens: 5000, dailyCost: null, limitWarning: null };
     const html = renderToStaticMarkup(<PrefsView computer={computer} values={values} save={() => {}} refuse={() => {}} />);
-    expect(html.match(/role="switch"/g)).toHaveLength(7); expect(html).toContain('value="5000"'); expect(html).toContain('Daily token budget'); expect(html).toContain('Everything else in Settings is changed on MacBook');
+    expect(html.match(/role="switch"/g)).toHaveLength(17); expect(html).toContain('value="22:00"'); expect(html).toContain('value="5000"'); expect(html).toContain('Daily token budget'); expect(html).toContain('Everything else in Settings is changed on MacBook');
     expect(html).not.toContain('Drive'); expect(renderToStaticMarkup(<PrefsView computer={{ ...computer, connected: false }} values={values} save={() => {}} refuse={() => {}} />)).toContain('disabled=""');
   });
   const more = { agent: 'Claude Code', state: 'idle' as const, lastRun: { at: '2026-12-19T08:00:00.000Z', result: 'failed', note: '' }, nextAt: null, paused: false };

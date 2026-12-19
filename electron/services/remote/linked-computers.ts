@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBotChatOpen, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedPreview, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteBotAction, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteTask, RemoteTaskStatus, RemoteUsage } from '../../../shared/remote';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBotChatOpen, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedPreview, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteBotAction, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteTask, RemoteTaskStatus, RemoteUsage, RunContext } from '../../../shared/remote';
 import type { ChatImage } from '../../../shared/chat';
 import type { PhoneSettings, PhoneSettingsChange } from '../../../shared/phone-settings';
 import { isThumbnail, MAX_THUMBNAILS, type ChatEnvelope, type ChatEvent, type ChatRequest } from '../../../shared/chat';
@@ -111,7 +111,8 @@ const MEMORY_SCHEMA = z.array(z.object({ project: z.string().min(1).max(80), nam
   notes: z.array(z.object({ id: z.string().min(1).max(100), title: cut(300), author: z.enum(['claude', 'codex', 'gemini', 'human']).catch('human'), createdAt: stamp, content: z.string().max(100000).transform((text) => text.slice(0, 20000)) })).max(30).catch([]) })).max(100);
 const BOT_CHAT_FULL_SCHEMA = z.array(z.object({ botId: z.string().min(1).max(100), sessionId: z.string().min(1).max(100), running: z.boolean(), runId: z.string().max(100).nullable().catch(null), workspace: z.boolean().catch(false), engine: z.enum(['claude', 'codex', 'custom']).catch('claude'), agentName: cut(80).optional().catch(undefined) })).max(200);
 const PREVIEW_SCHEMA = z.object({ image: z.string().max(12 * 1024 * 1024).startsWith('data:image/jpeg;base64,').regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/), url: z.string().max(300).nullable().catch(null) });
-const PREFS_SCHEMA = z.object({ safeActions: z.boolean(), taskPullRequests: z.boolean(), watchPullRequests: z.boolean(), autoCleanup: z.boolean(), autoChecks: z.boolean(), taskTools: z.boolean(), alerts: z.boolean(), dailyTokens: z.number().min(0).max(1e15).nullable().catch(null), dailyCost: z.number().min(0).max(1e9).nullable().catch(null), limitWarning: z.number().min(0).max(100).nullable().catch(null) });
+/** That computer's everyday settings (shared/phone-settings.ts): the switches, the three budgets, and bots' quiet hours when it could read its bots. */
+const PREFS_SCHEMA = z.object({ useClaude: z.boolean(), useCodex: z.boolean(), useGemini: z.boolean(), updateAgents: z.boolean(), safeActions: z.boolean(), suggestReplies: z.boolean(), suggestRepliesOthers: z.boolean(), taskTools: z.boolean(), channelTools: z.boolean(), automaticMemory: z.boolean(), autoApplyRules: z.boolean(), taskPullRequests: z.boolean(), watchPullRequests: z.boolean(), autoCleanup: z.boolean(), autoChecks: z.boolean(), alerts: z.boolean(), quietHours: z.object({ from: z.string().max(5), to: z.string().max(5) }).nullable().optional().catch(undefined), dailyTokens: z.number().min(0).max(1e15).nullable().catch(null), dailyCost: z.number().min(0).max(1e9).nullable().catch(null), limitWarning: z.number().min(0).max(100).nullable().catch(null) });
 /** The most bot chats this computer's tab keeps events of beyond its channels (the host runs 4 at once). */
 const BOT_SESSIONS = 20;
 const RETRY_MAX = 30000;
@@ -382,9 +383,9 @@ export class LinkedComputers implements RemoteRelay {
    */
   async input(id: string, sessionId: string, runId: string, data: string, signal?: AbortSignal) { await this.request(this.linked(id), 'api/input', { method: 'POST', body: JSON.stringify({ sessionId, runId, data }), ...(signal ? { signal } : {}) }); }
   /** Adds a channel on that computer, in its own workspace; `agent` names one of its custom agents. A Trace before 1.11.9 there answers 404. */
-  async add(id: string, engine: ChannelEngine, chat = false, agent?: string, directory?: string) {
+  async add(id: string, engine: ChannelEngine, chat = false, agent?: string, directory?: string, like?: string) {
     const link = this.linked(id);
-    try { await this.request(link, 'api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chat ? { chat } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}) }), signal: AbortSignal.timeout(30000) }); }
+    try { await this.request(link, 'api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chat ? { chat } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}) }), signal: AbortSignal.timeout(30000) }); }
     catch (error) {
       if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to add channels there from here.`);
       // Its Trace takes no folder when it has no project list: it answers the folder as an invalid channel (400).
@@ -720,6 +721,18 @@ export class LinkedComputers implements RemoteRelay {
       const mirror = connection.mirrors.get(sessionId); if (mirror) { mirror.snapshot((screen) => callback({ runId: mirror.runId, ...screen })); return true; }
     }
     return false;
+  }
+  /** A chat channel's context size and last reply there (/api/run-context, from 1.86); null from a Trace before it has the route, or with no reading. */
+  async runContext(id: string, sessionId: string): Promise<RunContext> {
+    const link = this.linked(id);
+    try { const { context } = await (await this.request(link, `api/run-context?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(10000) })).json() as { context?: RunContext }; return context && Number.isFinite(context.used) && typeof context.lastReply === 'string' ? { used: context.used, lastReply: context.lastReply } : null; }
+    catch (error) { if (isOldTrace(error)) return null; throw error; }
+  }
+  /** For a phone of this computer: the context size of a chat on whichever linked computer runs it. */
+  async relayRunContext(sessionId: string) {
+    const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId));
+    if (!connection) throw new HubError('LINK_CHANNEL', 'That channel’s computer is not connected.');
+    return this.runContext(connection.link.id, sessionId);
   }
   /** For a phone of this computer: the conversation of a channel on whichever linked computer runs it. */
   async relayTranscript(sessionId: string) {

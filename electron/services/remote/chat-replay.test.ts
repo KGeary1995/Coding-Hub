@@ -96,3 +96,11 @@ describe('chat replay', () => {
     const phone = { ...own, event: { ...own.event, remote: true as const } }; expect(forWindow(phone)).toBe(phone);
   });
 });
+
+describe('the command list in the replay', () => {
+  it('keeps only the latest one, which can be tens of kilobytes, among the events a phone is sent when it opens a chat', () => {
+    const buffer = new ChatReplayBuffer(); const commands = (name: string) => ({ sessionId: 's', runId: 'r', event: { type: 'commands' as const, commands: [{ name, description: 'x', source: 'claude' as const }] } });
+    buffer.record(commands('first')); buffer.record({ sessionId: 's', runId: 'r', event: { type: 'notice', text: 'hello' } }); buffer.record(commands('second'));
+    const events = buffer.take('s').events; expect(events.filter((event) => event.type === 'commands')).toEqual([commands('second').event]); expect(events.at(-1)).toEqual(commands('second').event); expect(events).toHaveLength(2);
+  });
+});

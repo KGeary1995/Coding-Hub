@@ -115,8 +115,8 @@ export type ChatEvent =
   | { type: 'suggestion'; text: string; by?: { model: string; tokens: number } }
   /**
    * The slash commands the agent runs, as it lists them (shared/chat-commands.ts): Claude Code's when it starts and when
-   * they change, an ACP agent's `available_commands_update`. For the list under this computer's message box only: not
-   * sent to phones or linked computers. A Trace that does not know it leaves the thread as it is.
+   * they change, an ACP agent's `available_commands_update`. For the list under the message box: sent on to phones and
+   * linked computers too (from 1.86), which keep only the latest (ChatReplayBuffer). A Trace that does not know it leaves the thread as it is.
    */
   | { type: 'commands'; commands: ChatCommand[] }
   /**
