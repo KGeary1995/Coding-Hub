@@ -13,7 +13,8 @@ export const REMOTE_WORK_ROUTE: Record<RemoteWorkFamily, string> = { repository:
 
 /** What Ship takes, as its steps: stage and unstage name paths, commit a message, push a remote, a pull request its words. */
 export type ShipStep =
-  | { step: 'stage' | 'unstage'; paths: string[] }
+  | { step: 'stage'; paths: string[] }
+  | { step: 'unstage'; paths: string[] }
   | { step: 'commit'; message: string }
   | { step: 'push'; remote: string }
   | { step: 'pr'; title: string; body: string; base: string; draft: boolean };

@@ -69,3 +69,5 @@
 .linked-room-line { display: flex; flex-direction: column; align-items: center; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
 .linked-room-work { padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-radius-md, 8px); } .linked-room-work-head { display: flex; align-items: center; gap: 8px; min-width: 0; } .linked-room-result.failed { color: var(--tr-danger); }
 .linked-room-box { display: flex; align-items: flex-end; gap: 8px; } .linked-room-box textarea { flex: 1; min-width: 0; resize: vertical; }
+/* A linked computer's projects (LinkedProject): it scrolls in itself, as the screen does. */
+.linked-project { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 2px 12px; }
