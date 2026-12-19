@@ -15,7 +15,8 @@ export const REMOVE_UNDO_MS = 8000;
  * A team's record (bot-teams.json; docs/bots.md, section 21): what the bots' folders cannot say. Who is in a team is
  * still each bot's `folder`; the record adds a team with no bots yet, the team's pause and its lead.
  */
-export interface BotTeamRecord { id: string; directory: string; paused: boolean; /** The bot that leads it, or none. */ lead: string | null; createdAt: string }
+export interface DailyPanel { id: string; time: string; lead: string; to: string[]; ask: string; lastDay?: string }
+export interface BotTeamRecord { daily?: DailyPanel; id: string; directory: string; paused: boolean; /** The bot that leads it, or none. */ lead: string | null; createdAt: string }
 export type BotAvatar = { kind: 'initial'; color: string } | { kind: 'image'; data: string };
 /**
  * The colours a bot's initial can take, as saved (`avatar.color`). They are identifiers: each is drawn by its token,

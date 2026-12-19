@@ -70,6 +70,87 @@ function setup(start = '2026-12-15T12:00:00Z') {
 }
 const routineInput = (change: Partial<RoutineInput> = {}): RoutineInput => ({ name: 'Morning check', instruction: 'Check the board.', trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'UTC' }, target: 'chat', paused: false, ...change });
 
+describe('scheduled read-only panels', () => {
+  const command = '/daily 09:00 @Vera @Tess check study.md:1';
+  async function scheduled() {
+    const env = setup(); const team = await env.team();
+    for (const bot of Object.values(team)) await env.set(bot.id, { permissions: 'ask', routineLevel: 'ask' });
+    env.clock.now = new Date(2026, 11, 15, 9, 0);
+    return env;
+  }
+  function commit(env: ReturnType<typeof setup>) {
+    const git = (...args: string[]) => execFileSync('git', ['-C', env.app, ...args], { windowsHide: true, stdio: 'pipe' }).toString().trim();
+    git('init'); fs.writeFileSync(path.join(env.app, 'study.md'), 'original evidence\n');
+    git('add', 'study.md'); git('-c', 'commit.gpgSign=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'fixture');
+    const sha = git('rev-parse', 'HEAD'); env.host.panelRevision = async () => sha;
+  }
+
+  it('runs two isolated reviews and one summary once per local day across restart', async () => {
+    const env = await scheduled(); commit(env);
+    const calls: Parameters<BotHost['run']>[0][] = [];
+    env.host.run = (spawn) => {
+      calls.push(spawn);
+      const result = spawn.stdin.includes('Compare these independent reports') ? 'SUMMARY: Both verified the heading.' : 'REPORT: study.md:1 | verified the first line';
+      return { done: Promise.resolve({ output: JSON.stringify({ type: 'result', result }), exitCode: 0, timedOut: false, stderr: '' }), stop: vi.fn() };
+    };
+    await env.send(command);
+    env.clock.now.setMinutes(1); await env.service.tick(); expect(calls).toHaveLength(0);
+    env.clock.now.setMinutes(0); await env.service.tick();
+    await vi.waitFor(async () => expect((await env.works()).filter((work) => work.state === 'done')).toHaveLength(3), { timeout: 4000 });
+    await new BotService(env.storage, env.host, () => env.clock.now).tick();
+    expect(calls).toHaveLength(3); expect(env.delivered).toHaveLength(0);
+    for (const call of calls) {
+      expect(call.cwd).not.toBe(env.app); expect(call.stdin).toContain('1 | original evidence');
+      expect(call.args).toContain('--strict-mcp-config'); expect(call.args[call.args.indexOf('--tools') + 1]).toBe('');
+    }
+  });
+
+  it('rejects missing evidence and stops both active reviewers on opt-out', async () => {
+    const env = await scheduled(); commit(env);
+    await expect(env.send('/daily 09:00 @Vera @Tess check')).rejects.toThrow(/source file/);
+    const stop = vi.fn();
+    env.host.run = () => ({ done: new Promise(() => {}), stop });
+    await env.send(command); await env.service.tick();
+    await vi.waitFor(async () => expect((await env.read()).working.filter((w) => w.state === 'working')).toHaveLength(2));
+    await env.send('/daily off');
+    expect(stop).toHaveBeenCalledTimes(2); expect((await env.read()).daily).toBeUndefined();
+    env.clock.now.setDate(16); await env.service.tick(); expect((await env.read()).working).toEqual([]);
+    expect(env.delivered).toHaveLength(0);
+  });
+
+  it('refuses changed permission levels and allows opt-out while paused', async () => {
+    const env = await scheduled(); const run = vi.spyOn(env.host, 'run');
+    await env.send(command);
+    const reviewer = env.service.store.bots().find((bot) => bot.name === 'Vera')!;
+    await env.set(reviewer.id, { permissions: 'full' }); await env.service.tick();
+    expect((await env.notes()).join(' ')).toContain('at Ask');
+    await env.ask({ action: 'bot-pause-all', paused: true });
+    expect((await env.send('/daily off')).daily).toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('does not synthesize citations outside the supplied lines or recover a disabled schedule', async () => {
+    const env = await scheduled(); commit(env);
+    const run = vi.spyOn(env.host, 'run').mockImplementation(() => ({
+      done: Promise.resolve({ output: JSON.stringify({ type: 'result', result: 'REPORT: study.md:42 | invented line' }), exitCode: 0, timedOut: false, stderr: '' }), stop: vi.fn(),
+    }));
+    await env.send(command); await env.service.tick();
+    await vi.waitFor(async () => expect((await env.works()).filter((work) => work.state === 'failed')).toHaveLength(2));
+    const panel = (await env.read()).messages.find((message) => message.kind === 'person')!;
+    await env.send('/daily off');
+    await expect(env.send('/recover ' + panel.id.slice(0, 12))).rejects.toThrow(/disabled/);
+    expect(run).toHaveBeenCalledTimes(2); expect(env.delivered).toHaveLength(0);
+  });
+
+  it('holds a dirty checkout without contacting any participant', async () => {
+    const env = await scheduled(); env.host.panelRevision = async () => null;
+    const run = vi.spyOn(env.host, 'run');
+    await env.send(command); await env.service.tick();
+    expect((await env.notes()).join(' ')).toContain('clean tracked checkout');
+    expect(run).not.toHaveBeenCalled(); expect(env.delivered).toHaveLength(0);
+  });
+});
+
 describe('explicit room panels', () => {
   const request = '/panel @Vera @Tess review the change';
   const recovery = async (env: ReturnType<typeof setup>) => '/recover ' + (await env.read()).messages[0].id.slice(0, 12);

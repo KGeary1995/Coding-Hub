@@ -26,6 +26,18 @@ const work = (id: string, bot: BotView, state: RoomWork['state'], change: Partia
 const room = (messages: RoomMessage[], change: Partial<BotRoomView> = {}): RoomState => ({ loaded: true, error: '', view: { team: { id: 'team-1', directory: 'C:\\Work\\App', lead: 'a' }, messages, working: messages.flatMap((message) => message.kind === 'work' && (message.state === 'waiting' || message.state === 'working') ? [{ botId: message.botId, runId: message.runId, work: message.id, state: message.state }] : []), ...change } });
 const draw = (change: Partial<TeamRoomViewProps> = {}) => renderToStaticMarkup(<TeamRoomView team={teamOf([scout, vera, tess])} pausedAll={false} room={room([])} threads={{}} draft={EMPTY_DRAFT} busy={false} now={NOW} actions={actions} {...change} />);
 const draft = (change: Partial<RoomDraft>): RoomDraft => ({ ...EMPTY_DRAFT, ...change });
+it('shows the daily opt-in, evidence preview and active schedule controls', () => {
+  expect(draw({ draft: draft({ text: '@Vera @Tess review study.md:1' }) })).toContain('Schedule daily review');
+  const preview = draw({ draft: draft({ text: '/daily 09:00 @Vera @Tess review study.md:1' }) });
+  expect(preview).toContain('Sending schedules');
+  expect(preview).toContain('study.md each day');
+  expect(preview).not.toContain('--no-evidence');
+  const active = draw({ room: room([], { daily: { id: 'plan', lead: 'a', to: ['b', 'c'], time: '09:00', ask: 'review study.md:1' } }) });
+  expect(active).toContain('09:00 local time - Vera, Tess');
+  expect(active).toContain('review study.md:1');
+  expect(active).toContain('Turn off daily review');
+});
+
 it('offers panel review only for multiple named specialists without the lead', () => {
   const render = (text: string) => draw({ draft: draft({ text }) });
   expect(render('@Vera @Tess review')).toContain('Panel review');

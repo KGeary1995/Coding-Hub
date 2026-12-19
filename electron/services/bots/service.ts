@@ -1,8 +1,10 @@
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ChatImage, StopBy } from '../../../shared/chat';
-import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_BOTS, MAX_RUN_EXTRA, REMOVE_UNDO_MS, routineHead, routineMessage, type Bot, type BotInput, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotTeamRecord, type BotView, type Routine } from '../../../shared/bots';
+import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_BOTS, MAX_RUN_EXTRA, REMOVE_UNDO_MS, routineHead, routineMessage, type Bot, type BotInput, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type DailyPanel, type BotTeamRecord, type BotView, type Routine } from '../../../shared/bots';
 import { BOT_ROLE_IDS, botRole, DEFAULT_ROLE, freeColor, LEAD_ROLE, nameKey, roleBot, type BotRoleId, type RoleEngine } from '../../../shared/bot-roles';
 import { botLabels, teamKey, teamLabel } from '../../../shared/bot-teams';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
@@ -19,7 +21,7 @@ import type { Task } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
 import type { SpawnRequest } from '../runner/protocol';
 import type { FiredRun, RoutineStop, RunnerRoutine } from '../runner/routines';
-import { freshArgs, readFresh, type FreshResult, type OwnOnly } from './fresh';
+import { dailyArgs, freshArgs, readFresh, type FreshResult, type OwnOnly } from './fresh';
 import { claudeOwnSettings, codexOwnConfig } from './isolate';
 import { botInputSchema, botSkillSchema, BotStore, routineInputSchema } from './store';
 import { WebhookGate, type WebhookVerdict } from './webhook';
@@ -41,7 +43,7 @@ import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, leadH
 import { chainOf, handoffRoutineId, HandoffLog, jobHash, roomRoutineId, type HandoffEntry, type HandoffRefusal } from './handoff';
 import { panelEvidence, panelRevision } from './panel-revision';
 import { citationOf, isPanel, panelKey, panelState, panelInstructions, synthesis, PANEL_LIMIT, type Panel } from './panel';
-import { busyNote, MAX_ROOM_TEXT, ROOM_CONTEXT_LINES, ROOM_ROUTINE, roomDirectMessage, roomHandedMessage, roomHead, roomLeadMessage, roomMentions, type BotRoomView, type RoomMate, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
+import { panelFiles, busyNote, MAX_ROOM_TEXT, ROOM_CONTEXT_LINES, ROOM_ROUTINE, roomDirectMessage, roomHandedMessage, roomHead, roomLeadMessage, roomMentions, type BotRoomView, type RoomMate, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
 import { BotRooms, clip, type NewRoomMessage } from './room';
 
 export interface SealedSpawn { file: string; args: string[]; cwd: string; env: Record<string, string>; stdin: string }
@@ -225,7 +227,7 @@ interface Queued { id: string; botId: string; routineId: string; at: Date; fired
  * `roomLevel`'s: the bot's own for a request the person sent it, lower for one a lead handed on, whose run also counts
  * as outside input (`enqueue`): the lead's note is a bot's.
  */
-interface RoomContext { evidence?: string; panel?: 'review' | 'summary'; teamId: string; work: string; request: string; ask: string; routing?: true; from?: { botId: string; name: string; note: string }; chain?: Chain }
+interface RoomContext { dailyId?: string; evidence?: string; panel?: 'review' | 'summary'; teamId: string; work: string; request: string; ask: string; routing?: true; from?: { botId: string; name: string; note: string }; chain?: Chain }
 /** The routine as one run asks it: a Run now's `extra` after its instruction. */
 const asked = (routine: Routine, extra?: string): Routine => extra ? { ...routine, instruction: `${routine.instruction.trim()}\n\n${extra}` } : routine;
 /** `untrusted`: the run carried outside input (its lessons wait for the person); `reply` and `denied`: a chat run's last answer and whether an approval was declined in it. */
@@ -408,7 +410,7 @@ export class BotService {
     if (this.queue.length) void this.pump().catch(() => {});
   }
   /** Trace is quitting: the clock stops and a fresh run Trace started itself is stopped (the runner's go on: they are its). */
-  close() { this.stop(); for (const active of this.active.values()) active.stop?.(); }
+  close() { this.stop(); this.halted = true; for (const active of this.active.values()) active.stop?.(); }
   /**
    * Trace is about to let go of the runner (an ordinary quit; main.ts, before it closes the connection): the clock stops
    * and the runner gets the table as the store has it now, every checkedAt this Trace advanced included, so it never runs
@@ -1042,7 +1044,7 @@ export class BotService {
     const read = record ? this.rooms.read(record.id) : { messages: [] as RoomMessage[] }; const mine = (room: RoomContext | undefined, botId: string) => Boolean(room && (record ? room.teamId === record.id : teamsUnread && ids.has(botId)));
     const working = [...[...this.active].flatMap(([botId, active]) => mine(active.room, botId) ? [{ botId, runId: active.runId, work: active.room!.work, state: 'working' as const }] : []),
       ...this.queue.flatMap((item) => mine(item.room, item.botId) ? [{ botId: item.botId, runId: item.id, work: item.room!.work, state: 'waiting' as const }] : [])];
-    return { team: { id: record?.id ?? null, directory: team.directory, lead }, messages: read.messages, working, ...('unreadable' in read && read.unreadable ? { unreadable: true as const } : {}), ...(teamsUnread ? { teamsUnread: true as const } : {}) };
+    return { ...(record?.daily ? { daily: record.daily } : {}), team: { id: record?.id ?? null, directory: team.directory, lead }, messages: read.messages, working, ...('unreadable' in read && read.unreadable ? { unreadable: true as const } : {}), ...(teamsUnread ? { teamsUnread: true as const } : {}) };
   }
   /** Whether a bot can take a room request: in its chat, which a Gemini CLI bot does not have in Trace. */
   private roomTakes(bot: Pick<Bot, 'engine'>) { return bot.engine.engine !== 'gemini'; }
@@ -1058,8 +1060,69 @@ export class BotService {
       throw new HubError('PANEL_BUDGET', bot.name + ' has reached the daily run limit. No further panel work today.');
   }
 
-  /** Only a person's explicit /panel command can start a review. No model output selects recipients. */
-  private async startPanel(directory: string, text: string, ask: string, targets: Bot[], lead?: string) {
+  /** One local-time opt-in per team, bound to IDs rather than names. Never parse a model's output here. */
+  private dailyCommand(directory: string, text: string) {
+    const team = this.teamAt(directory); const record = team.record;
+    if (!record || this.teams.unreadable()) throw new HubError('PANEL_TEAM', 'Choose a team lead first.');
+    if (text.toLowerCase() === '/daily off') {
+      this.teams.change(directory, ({ daily: _old, ...rest }) => rest);
+      if (record.daily) {
+        const matches = (room?: RoomContext) => room?.dailyId === record.daily!.id;
+        this.dropQueued((item) => matches(item.room), 'Stopped: daily review turned off.');
+        for (const [id, active] of this.active) if (matches(active.room)) this.roomStop(directory, id, active.room!.work);
+      }
+      this.roomPost(record.id, { kind: 'note', text: 'Daily reviews are off.' });
+    } else {
+      const match = /^\/daily\s+((?:[01]\d|2[0-3]):[0-5]\d)\s+(.+)$/is.exec(text);
+      const named = match && roomMentions(match[2], team.bots);
+      if (!match || !named || !('bots' in named) || !record.lead || !panelFiles(named.rest).size || named.rest.length > 3600)
+        throw new HubError('PANEL_SCHEDULE', 'Use /daily 09:00 @Name @Name followed by a question naming a source file, such as README.md:1.');
+      if (record.daily) throw new HubError('PANEL_SCHEDULE', 'Turn off the current review with /daily off before replacing it.');
+      const plan: DailyPanel = { id: randomUUID(), time: match[1], lead: record.lead, to: named.bots.map((bot) => bot.id), ask: named.rest };
+      this.panelMembers(record.id, { kind: 'person', id: plan.id, at: this.now().toISOString(), to: plan.to, panelLead: plan.lead, text, ask: plan.ask });
+      this.dailyRoster(plan, team.bots);
+      this.teams.change(directory, (current) => ({ ...current, daily: plan }));
+      this.roomPost(record.id, { kind: 'note', text: 'Scheduled a daily read-only review at ' + plan.time + ' local time with ' + named.bots.map((bot) => bot.name).join(', ') + '. Send /daily off to stop.' });
+    }
+    this.host.changed(); return this.roomView(this.teamAt(directory));
+  }
+
+  private dailyRoster(plan: DailyPanel, bots: Bot[]) {
+    return [...plan.to, plan.lead].map((id) => {
+      const bot = bots.find((member) => member.id === id);
+      if (!bot || !['claude', 'codex'].includes(bot.engine.engine) || bot.permissions !== 'ask' || bot.routineLevel !== 'ask')
+        throw new HubError('PANEL_TEAM', 'Daily reviews require the original Claude or Codex reviewers and lead at Ask for both chats and routines.');
+      return bot;
+    });
+  }
+
+  /** Claim the local calendar slot before any async operation. No catch-up burst, including across DST or restart. */
+  private async dailyTick() {
+    const now = this.now(); const pad = (n: number) => String(n).padStart(2, '0');
+    const day = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-');
+    const time = pad(now.getHours()) + ':' + pad(now.getMinutes());
+    for (const saved of this.teams.read().teams) {
+      const plan = saved.daily;
+      if (!plan || plan.time !== time || (plan.lastDay && plan.lastDay >= day)) continue;
+      try {
+        const team = this.teamAt(saved.directory);
+        if (team.record?.daily?.id !== plan.id || team.record.daily.lastDay !== plan.lastDay) continue;
+        this.teams.change(saved.directory, (record) => ({ ...record, daily: { ...plan, lastDay: day } }));
+        if (team.record.paused || this.store.data().pausedAll) continue;
+        if (this.roomView(team).working.length || this.host.held() || this.halted)
+          throw new HubError('PANEL_BUSY', 'The room or Trace is busy.');
+        const members = this.dailyRoster(plan, team.bots);
+        const targets = members.slice(0, -1);
+        await this.startPanel(saved.directory, 'Daily review ' + time + ' - ' + plan.ask, plan.ask, targets, plan.lead, plan.id);
+      } catch (error) {
+        this.roomPost(saved.id, { kind: 'note', text: 'Daily review held. ' + (error instanceof HubError ? error.message : 'Unable to verify the schedule or save its run.') });
+        this.host.changed();
+      }
+    }
+  }
+
+  /** Only explicit panels and a person's saved daily schedule can select recipients. */
+  private async startPanel(directory: string, text: string, ask: string, targets: Bot[], lead?: string, dailyId?: string) {
     if (!lead || targets.length < 2 || targets.length > PANEL_LIMIT || targets.some((bot) => bot.id === lead))
       throw new HubError('PANEL_NAMES', `Choose a team lead, then use /panel @Name @Name followed by a question. Name 2 to ${PANEL_LIMIT} different specialists, excluding the lead.`);
     const team = this.teamAt(directory);
@@ -1067,8 +1130,10 @@ export class BotService {
     this.host.verifyPanelRules?.(team.directory);
     const revision = await (this.host.panelRevision ?? panelRevision)(team.directory);
     if (!revision) throw new HubError('PANEL_REVISION', 'A panel needs a Git commit and a clean tracked checkout. Untracked files are outside its scope.');
-    const panel: Panel = { revision, id: randomUUID(), at: this.now().toISOString(), kind: 'person', text, ask, to: targets.map((bot) => bot.id), panelLead: lead };
+    const panel: Panel = { ...(dailyId ? { dailyId } : {}), revision, id: randomUUID(), at: this.now().toISOString(), kind: 'person', text, ask, to: targets.map((bot) => bot.id), panelLead: lead };
     const evidence = await panelEvidence(team.directory, revision, ask);
+    if (dailyId && (!evidence || [...panelFiles(ask).keys()].some((file) => !evidence.includes('\n' + file + '\n'))))
+      throw new HubError('PANEL_EVIDENCE', 'The committed excerpts are incomplete. Check the selected files, lines and screening rules.');
     if (evidence) panel.evidenceHash = evidenceHash(panel, evidence);
     const members = this.panelMembers(team.record.id, panel);
     this.checkPanelBudget(members, [...panel.to, lead]);
@@ -1085,13 +1150,23 @@ export class BotService {
         panel.to.length < 2 || panel.to.length > PANEL_LIMIT || new Set(ids).size !== ids.length ||
         ids.some((id) => !members.some((bot) => bot.id === id && !this.pausedBot(bot, teams) && this.roomTakes(bot) && !this.atTable(bot))))
       throw new HubError('PANEL_TEAM', 'The original lead and specialists must still be on this team and available. Check pauses and Round Tables.');
+    // A version that does not know schedules can strip the ID while rewriting an older room.
+    if (!panel.dailyId && panel.text.startsWith('Daily review '))
+      throw new HubError('PANEL_SCHEDULE', 'The original schedule is unavailable.');
+    if (panel.dailyId) {
+      const plan = team.daily;
+      if (!plan || plan.id !== panel.dailyId || plan.lead !== panel.panelLead || plan.ask !== panel.ask ||
+          plan.to.join() !== panel.to.join() || !panel.evidenceHash)
+        throw new HubError('PANEL_SCHEDULE', 'This daily review has changed or was disabled.');
+      this.dailyRoster(plan, members);
+    }
     return members;
   }
 
   private dispatchPanel(teamId: string, panel: Panel, members: Bot[], ids: string[], evidence = '') {
     for (const id of ids) {
       const bot = members.find((member) => member.id === id)!;
-      this.roomAsk(teamId, bot, panel.id, panel.ask, { panel: id === panel.panelLead ? 'summary' : 'review', evidence });
+      this.roomAsk(teamId, bot, panel.id, panel.ask, { panel: id === panel.panelLead ? 'summary' : 'review', evidence, dailyId: panel.dailyId });
     }
     this.host.changed(); void this.pump().catch(() => {});
   }
@@ -1179,6 +1254,11 @@ export class BotService {
       if (!panel) throw new HubError('PANEL_MISSING', 'Panel record unavailable.');
       const citation = room.panel === 'review' ? citationOf(replyBody(reply)) : undefined;
       if (citation === null) throw new HubError('PANEL_REPORT', 'Expected REPORT: path:line | finding. ' + reply.slice(0, 300));
+      if (room.dailyId && citation) {
+        const lines = room.evidence?.split('\n' + citation.file + '\n')[1]?.split('\n\n')[0].split('\n');
+        if (!lines?.some((line) => line.startsWith(citation.line + ' | ')))
+          throw new HubError('PANEL_REPORT', 'Daily review cited a line outside its supplied evidence.');
+      }
       await this.checkPanel(panel, room.teamId, citation);
       this.panelMembers(room.teamId, panel);
     } catch (e) { error = e instanceof HubError ? e.message : 'Panel verification failed.'; }
@@ -1211,6 +1291,7 @@ export class BotService {
    * only names. A named bot that is paused, or cannot take requests here, is told nothing, and the room says so.
    */
   private async roomSend(directory: string, text: string): Promise<BotRoomView> {
+    if (/^\/daily(?:\s|$)/i.test(text)) return this.dailyCommand(directory, text);
     if (this.store.data().pausedAll) throw new HubError('BOTS_PAUSED', 'Every bot is paused, so nobody would see this. Turn bots back on first.');
     const team = this.teamAt(directory);
     if (this.teams.unreadable()) throw new HubError('ROOM_RECORDS', 'The teams’ records cannot be read, so the team room cannot be used until they are started again on the Bots page.');
@@ -1247,7 +1328,7 @@ export class BotService {
     return this.roomView(this.teamAt(team.directory));
   }
   /** One bot's part of a request: queued as its room run (its work message comes with its record), or a note why it is not. */
-  private roomAsk(teamId: string, bot: Bot, request: string, ask: string, extra: Pick<RoomContext, 'evidence' | 'panel' | 'routing' | 'from' | 'chain'>): Queued | undefined {
+  private roomAsk(teamId: string, bot: Bot, request: string, ask: string, extra: Pick<RoomContext, 'dailyId' | 'evidence' | 'panel' | 'routing' | 'from' | 'chain'>): Queued | undefined {
     if (this.pausedBot(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: `${bot.name} is paused and did not see this.` }); return undefined; }
     if (!this.roomTakes(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: `${bot.name} is a Gemini CLI bot, which has no chat in Trace, so it cannot take requests here.` }); return undefined; }
     if (this.atTable(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: tableNote(bot.name) }); return undefined; }
@@ -1399,7 +1480,7 @@ export class BotService {
       if (active.timer) clearTimeout(active.timer); this.active.delete(bot.id);
       const run = this.store.runs(bot.id).find((item) => item.id === active.runId);
       if (run) this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, room: active.room }, { result: 'failed', endedAt: this.now().toISOString(), note });
-      this.stopRoomTurn(bot, active.runId);
+      if (active.where === 'fresh') active.stop?.(); else this.stopRoomTurn(bot, active.runId);
     }
     this.dropQueued((item) => item.botId === bot.id && Boolean(item.room) && (!work || item.room!.work === work), note);
     setTimeout(() => void this.pump().catch(() => {}), 0);
@@ -1494,7 +1575,7 @@ export class BotService {
       await this.serial(() => this.collectFired());
       // A paused bot's run the runner still has going (not reached at the pause, or not answered): asked to stop again.
       await this.serial(() => this.cancelInRunner(this.pausedInRunner()));
-      const due = this.host.ready() && !this.host.held(); if (due) this.queueDue();
+      const due = this.host.ready() && !this.host.held(); if (due) { this.queueDue(); await this.dailyTick(); }
       await this.serial(() => this.sendTable());
       if (due) await this.pump();
     } finally { this.ticking = false; }
@@ -1527,17 +1608,58 @@ export class BotService {
       // A bot whose run is being started (another pump awaits its chat or its CLI) is not started twice.
       if (this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item) || this.runnerGoing(item.botId)) continue;
       if (this.host.held()) return;
+      if (item.room?.dailyId && this.starting.size + [...this.active.values()].filter((run) => run.room?.dailyId).length >= BOT_CHAT_LIMIT) continue;
       this.starting.add(item.botId);
-      try { await this.begin(item).catch((error: unknown) => { const at = this.queue.indexOf(item); if (at >= 0) this.queue.splice(at, 1); this.finish(item, { result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}` }); }); }
+      try { await this.begin(item).catch((error: unknown) => { const at = this.queue.indexOf(item); if (at < 0 && item.room?.dailyId) return; if (at >= 0) this.queue.splice(at, 1); this.finish(item, { result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}` }); }); }
       finally { this.starting.delete(item.botId); }
     }
+  }
+
+  /** Daily turns never enter a persistent chat or the ordinary fresh routine's handoff/learning path. */
+  private async dailyTurn(item: Queued, bot: Bot, message: string) {
+    const room = item.room!;
+    const engine = bot.engine.engine;
+    if (engine !== 'claude' && engine !== 'codex') throw new HubError('PANEL_TEAM', 'Unsupported daily review engine.');
+    const input = ['You are ' + bot.name + '. ' + bot.instructions, message,
+      'Scheduled read-only review. Use only the supplied data. No tools, file access, handoffs or external actions. Cite a visible numbered line. If evidence is missing, report the gap.'].join('\n\n');
+    const spawn = await this.host.prepare(bot, () => dailyArgs(engine, bot.engine.model), input);
+    if (!this.queue.includes(item)) return;
+    const panel = this.rooms.read(room.teamId).messages.find((m): m is Panel => isPanel(m) && m.id === room.request);
+    if (!panel || !room.dailyId || panel.dailyId !== room.dailyId) throw new HubError('PANEL_SCHEDULE', 'Daily review unavailable.');
+    const directory = await this.checkPanel(panel, room.teamId);
+    if (!this.queue.includes(item)) return;
+    const current = this.panelMembers(room.teamId, panel).find((member) => member.id === bot.id);
+    if (!current || current.chatSessionId !== bot.chatSessionId || JSON.stringify(current.engine) !== JSON.stringify(bot.engine) ||
+        !this.host.ready() || this.host.held() || this.movedFrom(current, item) || !room.evidence || evidenceHash(panel, room.evidence) !== panel.evidenceHash)
+      throw new HubError('PANEL_STALE', 'The daily review changed before delivery.');
+    this.host.verifyPanelRules?.(directory);
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-readonly-'));
+    const cleanup = () => { try { fs.rmdirSync(cwd); } catch { /* Never recursively delete unexpected files. */ } };
+    let child: ReturnType<BotHost['run']>;
+    try { child = this.host.run({ ...spawn, cwd }, current.budgets.minutesPerRun); }
+    catch (error) { cleanup(); throw error; }
+    this.queue.splice(this.queue.indexOf(item), 1);
+    const active: Active = { runId: item.id, where: 'fresh', room, stop: child.stop, untrusted: true };
+    this.active.set(bot.id, active);
+    this.record(item, { result: 'running', where: 'fresh', startedAt: this.now().toISOString(), note: 'Reviewing committed excerpts in isolation.' });
+    this.host.changed();
+    void child.done.then(async ({ output, stderr, exitCode, timedOut }) => {
+      if (this.active.get(bot.id) !== active) return;
+      const result = readFresh(engine, output, stderr, exitCode);
+      const run = this.store.runs(bot.id).find((entry) => entry.id === item.id);
+      if (!run || timedOut || exitCode !== 0 || result.error || result.denied || !result.text || result.text.length >= MAX_ROOM_TEXT) {
+        this.finish(item, { result: 'failed', note: timedOut ? 'Daily review timed out.' : 'Daily review failed or returned incomplete evidence.' }, false);
+      } else await this.validatePanelReply(bot.id, active, run, result.text);
+    }).catch(() => {
+      if (this.active.get(bot.id) === active) this.finish(item, { result: 'failed', note: 'Daily review could not be verified.' }, false);
+    }).finally(cleanup);
   }
 
   private async begin(item: Queued) {
     if (item.room?.panel) {
       const room = item.room;
       const panel = this.rooms.read(room.teamId).messages.find((m): m is Panel => isPanel(m) && m.id === room.request);
-      if (!panel) throw new HubError('PANEL_MISSING', 'Panel record missing. Ask again.');
+      if (!panel || panel.dailyId !== room.dailyId) throw new HubError('PANEL_MISSING', 'Panel record missing. Ask again.');
       await this.checkPanel(panel, room.teamId);
       if (!this.queue.includes(item)) return;
       // A normal chat start may sync instruction files. An audit must never trigger that write.
@@ -1575,6 +1697,7 @@ export class BotService {
       this.store.countStart(bot.id, item.id, this.now().toISOString());
       if (!this.store.startsToday(bot.id).has(item.id)) throw new HubError('PANEL_ACCOUNTING', 'Unable to record the daily panel budget. Nothing was sent.');
     }
+    if (item.room?.dailyId) return this.dailyTurn(item, bot, message);
     if (where === 'chat') {
       this.delivering++;
       let answer: 'sent' | 'held' | 'full';
