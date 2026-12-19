@@ -14,6 +14,7 @@ import { LevelMeter } from '../src/components/LevelMeter';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
 import { BOT_CHATS_EVENT, compactTokens, contextOf, filterHistory, repliesSeen, resetText, REVIEW_NOTE, taskFlag, taskForm, taskMoves, taskRequest, unreadReplies, type BotReplies, type TaskForm } from './state';
 import { ENGINE_ICON, iconSvg } from './icons';
+import { ProjectScreen } from './project';
 
 /**
  * The phone's other screens (Usage, Tasks, History, More's Memory and Settings), in React on the desktop's tokens. Each reads this computer's
@@ -502,12 +503,12 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
   </>;
 }
 
-export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'bots' | 'settings';
+export type PhoneScreen = 'usage' | 'tasks' | 'history' | 'memory' | 'bots' | 'settings' | 'project';
 /** Shows one of the phone's screens in `container`; returns the function that removes it. `openChannel`: a bot's chat. */
 /** `links`: whether a channel is there to open (a task's, a bot's chat), and the Channels page's Alerts card. */
 export interface ScreenLinks { hasChannel: (sessionId: string) => boolean; openAlerts: () => void; /** This computer's own channels, for giving a task one. */ channelChoices?: () => ChannelChoice[] }
 export function mountScreen(container: HTMLElement, screen: PhoneScreen, canRun: boolean, openChannel: (sessionId: string) => void = () => {}, focusBot: string | null = null, links: ScreenLinks = { hasChannel: () => false, openAlerts: () => {} }, openBotChat?: (botId: string, name: string) => void) {
   const root = createRoot(container);
-  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} openChannel={openChannel} hasChannel={links.hasChannel} {...(links.channelChoices ? { channelChoices: links.channelChoices } : {})} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} openAlerts={links.openAlerts} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} focus={focusBot} hasChannel={links.hasChannel} {...(openBotChat ? { openBotChat } : {})} /> : <MemoryScreen canRun={canRun} />);
+  root.render(screen === 'usage' ? <UsageScreen /> : screen === 'tasks' ? <TasksScreen canRun={canRun} openChannel={openChannel} hasChannel={links.hasChannel} {...(links.channelChoices ? { channelChoices: links.channelChoices } : {})} /> : screen === 'history' ? <HistoryScreen canRun={canRun} /> : screen === 'settings' ? <SettingsScreen canRun={canRun} openAlerts={links.openAlerts} /> : screen === 'project' ? <ProjectScreen canRun={canRun} /> : screen === 'bots' ? <BotsScreen canRun={canRun} openChannel={openChannel} focus={focusBot} hasChannel={links.hasChannel} {...(openBotChat ? { openBotChat } : {})} /> : <MemoryScreen canRun={canRun} />);
   return () => root.unmount();
 }

@@ -26,9 +26,9 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import { Diagnostics } from './services/workbench/diagnostics';
 import { NativeSessions } from './services/workbench/native-sessions';
-import { Backups, activateRestore, resolveStorageRoot } from './services/workbench/backups';
+import { Backups, DELETE_DETAIL, RESTORE_DETAIL, activateRestore, resolveStorageRoot } from './services/workbench/backups';
 import { HUB_READS, workbenchWrite } from './services/workbench/backup-gate';
-import { Verification } from './services/workbench/verification';
+import { Verification, verificationDetail } from './services/workbench/verification';
 import { Tasks } from './services/workbench/tasks';
 import { migrateScheduledJobs } from './services/bots/jobs-migration';
 import { Experiments } from './services/workbench/experiments';
@@ -101,6 +101,7 @@ import { RepositoryGit } from './services/repository/git';
 import { HubService } from './services/hub/service';
 import { botActionSchema, channelChangeSchema, phoneSettingsSchema, RemoteServer } from './services/remote/remote-server';
 import { folderKey, MAX_REMOTE_PROJECTS } from './services/remote/project-folders';
+import { RemoteWork, parseWork } from './services/remote/remote-work';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
 import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from './services/remote/screen-sharing';
@@ -877,6 +878,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-chat'), id: z.uuid(), request: chatRequestSchema }).strict(),
   z.object({ action: z.literal('linked-chat-history'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('linked-history'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-work'), id: z.uuid(), family: z.enum(['repository', 'checks', 'backups']), request: z.record(z.string(), z.unknown()) }).strict(),
   z.object({ action: z.literal('linked-history-resume'), id: z.uuid(), key: z.string().min(1).max(200) }).strict(),
   z.object({ action: z.literal('linked-bot-chats'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-bot-teams'), id: z.uuid() }).strict(),
@@ -1095,6 +1097,7 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-chat') { await linked.chat(request.id, request.request); return null; }
   if (request.action === 'linked-chat-history') return linked.chatHistory(request.id, request.sessionId);
   if (request.action === 'linked-history') return linked.history(request.id);
+  if (request.action === 'linked-work') return linked.work(request.id, request.family, parseWork(request.family, request.request));
   if (request.action === 'linked-bot-chats') return linked.botChats(request.id);
   if (request.action === 'linked-bot-teams') return linked.botTeams(request.id);
   if (request.action === 'linked-bot-room') return linked.botRoom(request.id, request.request);
@@ -1667,7 +1670,7 @@ else app.whenReady().then(() => {
   const coaching = hub ? new CoachingService(storageRoot, hub.rules, directoryInUse, liveCoach) : null;
   handle(IPC_CHANNELS.coaching, (_owner, payload) => { if (!coaching) throw new HubError('COACHING_STORAGE', 'Local coaching storage is unavailable.'); if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); return coaching.execute(payload); });
   const diagnostics = new Diagnostics(claudeProfiles);
-  verification = new Verification(storageRoot, async (profile) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run verification', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run trusted project commands', message: `${profile.name} — ${profile.directory}`, detail: profile.steps.map((step) => `${step.label}: ${step.tool} ${JSON.stringify(step.args)}`).join('\n') + `\nCommands and package hooks run with your local permissions. Timeout: ${profile.timeoutSeconds}s per step.` })).response === 0 && !updateRestart);
+  verification = new Verification(storageRoot, async (profile) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run verification', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run trusted project commands', message: `${profile.name} — ${profile.directory}`, detail: verificationDetail(profile) })).response === 0 && !updateRestart);
   // A task is sent and delivered only where its channel works (bindingProblem): channelFolder, as Undo reads it.
   const tasks = new Tasks(storageRoot, verification, channelFolder);
   /** The board changed outside the window (an agent's task tools, a plugin): it reads it again at once, not at its next 30 s look. */
@@ -1910,9 +1913,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   backups = new Backups(storageBase, storageRoot, profileRoot, app.getVersion(), { ready: readyForBackup,
     exportFile: async () => (await dialog.showSaveDialog(window!, { title: 'Export local backup', defaultPath: `Trace-${app.getVersion()}.hub-backup.gz`, filters: [{ name: 'Trace backup', extensions: ['gz'] }] })).filePath ?? null,
     importFile: async () => { const selected = await dialog.showOpenDialog(window!, { title: 'Import local backup', properties: ['openFile'], filters: [{ name: 'Trace backup', extensions: ['gz'] }] }); return selected.canceled ? null : selected.filePaths[0] ?? null; },
-    confirmRestore: async (record) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Activate restored copy on restart', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Review verified restore', message: `${record.files} files · ${record.bytes} bytes · version ${record.appVersion}`, detail: 'The backup was checked and copied into a new local restore folder. Current data and project files remain intact. Credentials are excluded, so named profiles may need login again. This computer’s identity, paired phones and linked computers are kept as they are now. After the restart, sync between computers compares rules and settings with your other computers and asks you to choose where both sides changed. Restart to activate the restored copy.' })).response === 0 && !updateRestart,
+    confirmRestore: async (record) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Activate restored copy on restart', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Review verified restore', message: `${record.files} files · ${record.bytes} bytes · version ${record.appVersion}`, detail: RESTORE_DETAIL })).response === 0 && !updateRestart,
     // The host asks, never the window: deleting a backup cannot be undone.
-    confirmDelete: async (record) => (await dialog.showMessageBox(window!, { type: 'warning', buttons: ['Delete backup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Delete local backup', message: `${new Date(record.createdAt).toLocaleString()} · ${record.files} files`, detail: 'The backup file is removed from this computer. Exported copies are not affected.' })).response === 0,
+    confirmDelete: async (record) => (await dialog.showMessageBox(window!, { type: 'warning', buttons: ['Delete backup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Delete local backup', message: `${new Date(record.createdAt).toLocaleString()} · ${record.files} files`, detail: DELETE_DETAIL })).response === 0,
   });
   const confirmWorkflow = async (title: string, detail: string) => (await dialog.showMessageBox(window!, { type: 'question', title, message: title, detail, buttons: ['Confirm reviewed action', 'Cancel'], defaultId: 1, cancelId: 1 })).response === 0 && !updateRestart && !backups?.busy;
   const workflowReady = () => { if (manager.hasSessions || projectChecks?.running || verification?.running || workflows?.running || updateRestart || scriptUpdate || backups?.busy) throw new HubError('WORKFLOW_BUSY', 'Stop running channels and verification before changing repositories or applying templates.'); };
@@ -1928,6 +1931,14 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   workflows = hub && storage ? new Workflows(storageRoot, nativeSessions, verification, hub.rules, storage, confirmWorkflow) : null;
   // CODING_HUB_TEST_SCREEN_SERVICE_PORT (source runs only): the phone Screen smoke test's own screen service, so it never reaches an installed Trace's.
   const testServicePort = !app.isPackaged && process.env.CODING_HUB_TEST_SCREEN_SERVICE_PORT ? Number(process.env.CODING_HUB_TEST_SCREEN_SERVICE_PORT) : null;
+  // A phone's and a linked computer's repository, checks and backups (remote-work.ts), with views of its own (never a window's) and the same refusals as the window's requests.
+  const remoteFiles = new RepositoryFiles();
+  const remoteWork = new RemoteWork({ projects: () => remoteProjects(), files: remoteFiles, git: new RepositoryGit(remoteFiles), delivery: () => delivery, verification: () => verification, backups: () => backups,
+    hold: (kind) => {
+      if (kind !== 'ship') { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); }
+      if (kind !== 'backup' && backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');
+      if (kind === 'checks' && (delivery?.running || workflows?.running)) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before starting another job.');
+    } });
   // Phone remote: off until turned on in Settings. It listens on loopback only; Tailscale carries it to the phone.
   remote = new RemoteServer(storageRoot, {
     // Channels still called by their engine's name are named after their folder, as on the desktop.
@@ -1935,6 +1946,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     running: () => manager.running(),
     write: (reference, data) => { const held = heldInput(turnGate.deliver(reference.sessionId, data.includes('\r'), () => manager.writeRemote(reference, data))); drafts.input(reference.sessionId, data); return held; },
     control: (sessionId, control) => controlChannel(sessionId, control),
+    work: (family, who, body) => remoteWork.handle(family, who, body),
     channelSettings, changeChannel: (change) => askWindow({ settings: change }),
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
     // every other preference kept; the window then reads them again, so its Settings does not save an older copy over them.

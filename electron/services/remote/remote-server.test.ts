@@ -1660,3 +1660,53 @@ describe('what a phone that may start agents can do like the computer\'s own win
     expect(await (await call(server, token, '/api/control', { sessionId: 's1', control: 'close' })).json()).toEqual({ error: 'This is the only channel on this computer, so it was stopped but not closed.' });
   });
 });
+
+describe('the repository, checks and backups routes', () => {
+  /** The route hands each request to the host's `work` with the device that asked: what it does with it is remote-work.test.ts. */
+  async function workRemote(answer: (family: string, who: { device: string; canRun: boolean }, body: unknown) => unknown = () => ({ ok: true })) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    const calls: { family: string; who: { device: string; canRun: boolean }; body: unknown }[] = [];
+    const host: RemoteHost = { sessions: () => [], running: () => [], write: () => {}, work: async (family, who, body) => { calls.push({ family, who, body }); return answer(family, who, body); } };
+    const server = new RemoteServer(root, host, 0); cleanup.push(() => server.stop()); await server.setEnabled(true);
+    return { server, calls };
+  }
+  const send = (server: RemoteServer, token: string, route: string, body: unknown) => fetch(base(server) + route, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const ROUTES = [['/api/repository', 'repository'], ['/api/checks', 'checks'], ['/api/backups', 'backups']] as const;
+  it('hands a request to the computer for a device that may start agents, with the device’s id', async () => {
+    const { server, calls } = await workRemote(); const token = await runner(server); const id = server.status().devices[0].id;
+    for (const [route, family] of ROUTES) { const response = await send(server, token, route, { action: 'list' }); expect(response.status, route).toBe(200); expect(await response.json()).toEqual({ ok: true }); expect(calls.at(-1)).toEqual({ family, who: { device: id, canRun: true }, body: { action: 'list' } }); }
+    // A linked computer's key may start agents as well.
+    const linked = await computer(server); expect((await send(server, linked, '/api/repository', { action: 'log', directory: '/p' })).status).toBe(200);
+  });
+  it('refuses a watch-only phone with 403 before the computer is asked, for reading as for changing', async () => {
+    const { server, calls } = await workRemote(); const token = await paired(server);
+    for (const [route] of ROUTES) { const response = await send(server, token, route, { action: 'list' }); expect(response.status, route).toBe(403); expect((await response.json() as { error: string }).error).toMatch(/Can start and stop agents/); }
+    expect(calls).toEqual([]);
+  });
+  it('takes the right back at once: a phone changed to watch-only gets 403 on its next request', async () => {
+    const { server, calls } = await workRemote(); const token = await runner(server); const id = server.status().devices[0].id;
+    expect((await send(server, token, '/api/checks', { action: 'list' })).status).toBe(200); server.setCanRun(id, false);
+    expect((await send(server, token, '/api/checks', { action: 'list' })).status).toBe(403); expect(calls).toHaveLength(1);
+  });
+  it('refuses a key it does not know, and answers an older host that has no such routes as unavailable', async () => {
+    const { server } = await workRemote(); expect((await send(server, 'nope', '/api/repository', { action: 'list' })).status).toBe(401);
+    const old = await remote(); await old.server.setEnabled(true); const token = await runner(old.server);
+    expect((await send(old.server, token, '/api/repository', { action: 'status', directory: '/p' })).status).toBe(409);
+  });
+  it('words the computer’s refusals: a wrong request is 400, a refused watcher 403, anything else 409, each with its code', async () => {
+    const { HubError: Refusal } = await import('../cli/engine-adapter'); let code = 'FOLDER_REFUSED';
+    const { server } = await workRemote(() => { throw new Refusal(code, 'Words for a person.'); }); const token = await runner(server);
+    for (const [expected, name] of [[400, 'FOLDER_REFUSED'], [400, 'INVALID_REQUEST'], [403, 'REMOTE_REFUSED'], [409, 'DELIVERY_STALE'], [409, 'CONFIRM_UNKNOWN']] as const) {
+      code = name; const response = await send(server, token, '/api/repository', { action: 'status', directory: '/p' }); expect(response.status, name).toBe(expected); expect(await response.json()).toEqual({ error: 'Words for a person.', code: name });
+    }
+  });
+  it('does not show a host’s own error text to the device', async () => {
+    const { server } = await workRemote(() => { throw new Error('ENOENT: C:\\Users\\someone\\secret'); }); const token = await runner(server);
+    const response = await send(server, token, '/api/repository', { action: 'status', directory: '/p' }); expect(response.status).toBe(409); expect(JSON.stringify(await response.json())).not.toContain('someone');
+  });
+  it('takes only POST, and refuses an oversized body', async () => {
+    const { server } = await workRemote(); const token = await runner(server);
+    expect((await fetch(base(server) + '/api/repository', { headers: { Authorization: `Bearer ${token}` } })).status).toBe(404);
+    expect((await send(server, token, '/api/repository', { action: 'ship-ask', body: 'x'.repeat(70 * 1024) })).status).toBe(413);
+  });
+});

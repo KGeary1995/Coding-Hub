@@ -337,6 +337,8 @@ export type LinkedComputerRequest =
   | { action: 'linked-projects'; id: string }
   /** The custom agents turned on there (AgentLook[]), for + Channel on its tab. */
   | { action: 'linked-agents'; id: string }
+  /** Its project's repository, checks or backups (remote-repository.ts): the request of that family, the answer it gives; a write asks first and acts with the token of the ask. */
+  | { action: 'linked-work'; id: string; family: import('./remote-repository').RemoteWorkFamily; request: import('./remote-repository').RepositoryRequest | import('./remote-repository').ChecksRequest | import('./remote-repository').BackupsRequest }
   /** An image pasted here (PNG or JPEG, base64) for a channel there; that computer attaches it as if pasted there. */
   | { action: 'linked-paste-image'; id: string; sessionId: string; runId: string; image: string }
   /** Whether that computer's screen is locked, which its screen shows here as black (a Mac). */

@@ -92,6 +92,9 @@ function withoutProfileResumes(workspace: unknown): unknown {
   });
   return { ...(workspace as object), sessions };
 }
+/** The words of the questions before a restore and a delete: the computer's pop-up, and what a phone shows before it asks to go ahead. */
+export const RESTORE_DETAIL = 'The backup was checked and copied into a new local restore folder. Current data and project files remain intact. Credentials are excluded, so named profiles may need login again. This computer’s identity, paired phones and linked computers are kept as they are now. After the restart, sync between computers compares rules and settings with your other computers and asks you to choose where both sides changed. Restart to activate the restored copy.';
+export const DELETE_DETAIL = 'The backup file is removed from this computer. Exported copies are not affected.';
 export class Backups {
   restartRequired = false;
   busy = false;
@@ -127,12 +130,13 @@ export class Backups {
       } finally { db.close(); }
     }
   }
-  async execute(input: unknown): Promise<BackupRecord[] | BackupResult | null> {
-    if (input && typeof input === 'object' && 'action' in input && input.action === 'backup-list') return this.operation(input);
+  /** `confirmed`: a restore or delete the person already confirmed on the device they use (a phone or a linked computer), so this computer does not ask again. */
+  async execute(input: unknown, confirmed = false): Promise<BackupRecord[] | BackupResult | null> {
+    if (input && typeof input === 'object' && 'action' in input && input.action === 'backup-list') return this.operation(input, confirmed);
     if (this.busy) throw new HubError('BACKUP_BUSY', 'Another backup operation is running.'); this.busy = true;
-    try { return await this.operation(input); } finally { this.busy = false; }
+    try { return await this.operation(input, confirmed); } finally { this.busy = false; }
   }
-  private async operation(input: unknown): Promise<BackupRecord[] | BackupResult | null> {
+  private async operation(input: unknown, confirmed: boolean): Promise<BackupRecord[] | BackupResult | null> {
     const request = z.discriminatedUnion('action', [z.object({ action: z.literal('backup-list') }).strict(), z.object({ action: z.literal('backup-create'), includeLogs: z.boolean() }).strict(), z.object({ action: z.literal('backup-export'), id: z.uuid() }).strict(), z.object({ action: z.literal('backup-restore'), id: z.uuid() }).strict(), z.object({ action: z.literal('backup-import') }).strict(), z.object({ action: z.literal('backup-delete'), id: z.uuid() }).strict()]).parse(input);
     if (request.action === 'backup-list') return this.list();
     if (request.action === 'backup-create') {
@@ -183,8 +187,10 @@ export class Backups {
     if (request.action === 'backup-delete') {
       const existing = this.list(); const record = existing.find((item) => item.id === request.id); if (!record) throw new HubError('BACKUP_MISSING', 'That backup is no longer in the list. Refresh it.');
       // The window is not trusted to delete on its own: without the host's own confirmation nothing is deleted.
-      if (!this.callbacks.confirmDelete) throw new HubError('BACKUP_DELETE_UNAVAILABLE', 'Trace cannot ask to confirm deleting a backup here, so nothing was deleted.');
-      if (!await this.callbacks.confirmDelete(record)) return null;
+      if (!confirmed) {
+        if (!this.callbacks.confirmDelete) throw new HubError('BACKUP_DELETE_UNAVAILABLE', 'Trace cannot ask to confirm deleting a backup here, so nothing was deleted.');
+        if (!await this.callbacks.confirmDelete(record)) return null;
+      }
       // The index goes first: a file left behind is harmless, an index entry with no file is a backup that cannot restore.
       save(this.root, 'index.json', existing.filter((item) => item.id !== request.id)); fs.rmSync(path.join(this.root, request.id + '.hub-backup.gz'), { force: true }); return this.list();
     }
@@ -206,7 +212,7 @@ export class Backups {
       // Rules from a backup made before the approval record (rules.ts): nothing says where they came from, so they wait for
       // one approval (fails closed) rather than counting as made here, as an update's own rules do.
       if (fs.existsSync(path.join(restored, 'shared-rules.json')) && !fs.existsSync(path.join(restored, APPROVED_FILE))) save(restored, APPROVED_FILE, UNAPPROVED_RECORD);
-      if (!await this.callbacks.confirmRestore(manifest.record)) { fs.rmSync(restored, { recursive: true, force: true }); return null; }
+      if (!confirmed && !await this.callbacks.confirmRestore(manifest.record)) { fs.rmSync(restored, { recursive: true, force: true }); return null; }
       // This computer stays itself after the restore: same sync identity, paired phones and linked computers. Not copied
       // now: Trace keeps using this folder until it restarts, and activateRestore takes them as they are then.
       save(this.profile, POINTER, { base: this.base, directory: restored, machineFrom: this.active }); this.restartRequired = true; return { record: manifest.record, restoredPath: restored, restartRequired: true };

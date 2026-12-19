@@ -30,6 +30,8 @@ export function findTool(tool: VerificationTool | 'bun'): { file: string; args: 
   return null;
 }
 const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('verification-list') }).strict(), z.object({ action: z.literal('verification-save'), id: z.uuid().optional(), name: profile.shape.name, directory: profile.shape.directory, steps: profile.shape.steps, timeoutSeconds: profile.shape.timeoutSeconds }).strict(), z.object({ action: z.literal('verification-run'), id: z.uuid() }).strict(), z.object({ action: z.literal('verification-delete'), id: z.uuid() }).strict(), z.object({ action: z.literal('verification-cancel') }).strict(), z.object({ action: z.literal('verification-fresh') }).strict()]);
+/** What a run of this profile executes, as the confirmation words it (the computer's pop-up, and what a phone shows before it asks to go ahead). */
+export const verificationDetail = (profile: VerificationProfile) => profile.steps.map((step) => `${step.label}: ${step.tool} ${JSON.stringify(step.args)}`).join('\n') + `\nCommands and package hooks run with your local permissions. Timeout: ${profile.timeoutSeconds}s per step.`;
 export class Verification {
   private child: ChildProcess | null = null;
   private busy = false; private cancelled = false;
@@ -66,7 +68,8 @@ export class Verification {
     }
     return out;
   }
-  async execute(input: unknown): Promise<VerificationFreshness | VerificationData | VerificationProfile | VerificationResult | null> {
+  /** `confirmed`: the person said yes on the device they use (a phone or a linked computer), so this computer does not ask again. */
+  async execute(input: unknown, confirmed = false): Promise<VerificationFreshness | VerificationData | VerificationProfile | VerificationResult | null> {
     const request = schema.parse(input); const data = this.data();
     if (request.action === 'verification-list') return data;
     if (request.action === 'verification-fresh') return this.freshness();
@@ -90,7 +93,7 @@ export class Verification {
     this.busy = true; this.cancelled = false;
     const completed: VerificationResult = { id: randomUUID(), profileId: selected.id, directory: cwd, profileName: selected.name, startedAt: new Date().toISOString(), endedAt: '', passed: false, cancelled: false, steps: [] };
     try {
-      if (!await this.confirm(selected)) { completed.cancelled = true; return null; }
+      if (!confirmed && !await this.confirm(selected)) { completed.cancelled = true; return null; }
       if (this.cancelled) return null;
       if (JSON.stringify(this.data().profiles.find((p) => p.id === selected.id)) !== JSON.stringify(selected)) throw new HubError('CHECK_CHANGED', 'The profile changed after review. Run it again.');
       // The files the checks see, before and after: a pass describes these files only, and an edit during the run (by an

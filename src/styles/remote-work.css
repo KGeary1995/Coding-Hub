@@ -1,0 +1,42 @@
+/* A project's changes, history, files, Ship, checks and backups on another computer (src/remote-work/ProjectWork.tsx), on a phone and on a linked computer's tab: one set of rules on the shared tokens. */
+.rw { display: flex; flex-direction: column; gap: 12px; min-width: 0; color: var(--tr-fg); font: var(--tr-t-small, 13px/20px var(--tr-font-ui)); }
+.rw-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.rw h3 { margin: 4px 0 0; color: var(--tr-fg-strong); font: 600 13px/20px var(--tr-font-ui); }
+.rw-count { margin-left: 8px; color: var(--tr-fg-dim); font-weight: 400; }
+.rw-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--tr-line-faint); }
+.rw-tabs button { min-height: 32px; padding: 4px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--tr-fg-dim); font: inherit; cursor: pointer; }
+.rw-tabs button.active { border-bottom-color: var(--tr-accent); color: var(--tr-fg-strong); }
+.rw-field { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; border: 0; color: var(--tr-fg-dim); }
+.rw-field :is(input:not([type="checkbox"]), select, textarea) { min-height: 32px; padding: 6px 8px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: inherit; }
+.rw-check { display: flex; align-items: flex-start; gap: 8px; color: var(--tr-fg); overflow-wrap: anywhere; }
+.rw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rw-button { min-height: 32px; padding: 4px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-surface-2); color: var(--tr-fg); font: inherit; cursor: pointer; }
+.rw-button.primary { border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); color: var(--tr-on-accent); }
+.rw-button.danger { color: var(--tr-danger); }
+.rw-button:disabled { opacity: .5; cursor: default; }
+.rw-link { padding: 0; border: 0; background: none; color: var(--tr-accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.rw-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.rw-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px 10px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-small); background: var(--tr-card); color: var(--tr-fg); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.rw-item.selected { border-color: var(--tr-accent-line); background: var(--tr-accent-soft); }
+.rw-item:disabled { opacity: .6; cursor: default; }
+.rw-item small, .rw-card small { color: var(--tr-fg-dim); overflow-wrap: anywhere; }
+.rw-card { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-small); background: var(--tr-card); }
+.rw-card > .rw-item { padding: 0; border: 0; background: none; }
+.rw-meta, .rw-dim { margin: 0; color: var(--tr-fg-dim); overflow-wrap: anywhere; }
+.rw-path { overflow-wrap: anywhere; }
+.rw-mono, .rw-detail, .rw-diff pre, .rw-file { font-family: var(--tr-font-mono); }
+.rw-note { margin: 0; padding: 8px 10px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-small); background: var(--tr-well); color: var(--tr-fg-dim); }
+.rw-error, .rw-problem p { margin: 0; color: var(--tr-danger); overflow-wrap: anywhere; }
+.rw-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.rw-confirm, .rw-result { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--tr-accent-line); border-radius: var(--tr-r-panel); background: var(--tr-card); }
+.rw-detail, .rw-file { margin: 0; padding: 8px; max-height: 40vh; overflow: auto; border-radius: var(--tr-r-small); background: var(--tr-well); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rw-file { white-space: pre; overflow-wrap: normal; }
+.rw-diff { overflow: auto; max-height: 60vh; border: 1px solid var(--tr-well-line); border-radius: var(--tr-r-small); background: var(--tr-well); }
+.rw-diff pre { margin: 0; padding: 8px 0; font-size: 12px; line-height: 18px; }
+.rw-line { display: block; padding: 0 8px; white-space: pre; }
+.rw-line.addition { background: var(--tr-add-bg); color: var(--tr-add); }
+.rw-line.deletion { background: var(--tr-del-bg); color: var(--tr-del); }
+.rw-line.hunk, .rw-line.notice { color: var(--tr-fg-dim); }
+.rw-counts { margin: 0; padding: 6px 8px 0; }
+.rw-counts .add, .rw-pass { color: var(--tr-add); }
+.rw-counts .del, .rw-fail { color: var(--tr-del); }

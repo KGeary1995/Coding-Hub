@@ -2,23 +2,14 @@ import { Fragment, useEffect, useMemo, useState, type KeyboardEvent } from 'reac
 import { ArrowRight, CircleAlert, CircleCheck, FileBox, GitBranch, GitCompareArrows, Info, LoaderCircle, Minus, Plus, Search, TriangleAlert } from 'lucide-react';
 import type { Delivery } from './GitDeliveryPanel';
 import { readableRows, splitRows } from '../../shared/diff-parser';
-import type { DiffArea, GitChange, GitFileDiff, GitStatus, RepositoryContext } from '../../shared/types';
+import type { DiffArea, GitFileDiff, GitStatus, RepositoryContext } from '../../shared/types';
+import { groups, includes, statusLabel } from '../../shared/change-groups';
 import { parseDiff, type DiffRow } from '../../shared/diff-parser';
 import type { ReviewComment } from '../state/review-comments';
 import { CommentButton, CommentForm, CommentNote, ReviewBar } from './ReviewComments';
 
 interface Selection { path: string; area: DiffArea }
-/**
- * The three groups in plain words (the owner's choice of 2026-12-12), each with Git's own term in its tooltip, and the
- * short word a file's row and the diff's badge use.
- */
-export const groups: { area: DiffArea; title: string; git: string; short: string }[] = [{ area: 'working', title: 'Not included yet', git: 'Unstaged', short: 'Not included' }, { area: 'staged', title: 'Included in the commit', git: 'Staged', short: 'Included' }, { area: 'untracked', title: 'New files', git: 'Untracked', short: 'New file' }];
-function includes(change: GitChange, area: DiffArea) { return area === 'untracked' ? change.untracked : !change.untracked && (area === 'staged' ? change.indexStatus : change.worktreeStatus) !== ' '; }
-function statusLabel(change: GitChange, area: DiffArea) {
-  if (change.conflicted) return 'Conflict';
-  const letter = area === 'staged' ? change.indexStatus : change.worktreeStatus;
-  return ({ M: 'Modified', A: 'Added', D: 'Deleted', R: 'Renamed', C: 'Copied', T: 'Type changed', '?': 'New file' } as Record<string, string>)[letter] ?? letter;
-}
+export { groups };
 /** The same folder, whatever the separators, case or trailing slash: the Git root line shows only when it differs. */
 const folderKey = (value: string) => value.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
 const samePath = (a: string, b: string) => folderKey(a) === folderKey(b);

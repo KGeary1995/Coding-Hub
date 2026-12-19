@@ -17,6 +17,7 @@ import { agentLook, type AgentLook } from '../../../shared/agent-look';
 import { SCREEN_CLIPBOARD_LIMIT } from '../../../shared/screen';
 import { MAX_ROOM_TEXT } from '../../../shared/bot-room';
 import type { LinkedBotTeams, RemoteRoom, RemoteRoomRequest } from '../../../shared/remote';
+import { REMOTE_WORK_ROUTE, updateTrace, type LinkedWorkAnswer, type RemoteWorkFamily } from '../../../shared/remote-repository';
 
 /** A computer found through the Drive sync folder: its sync identity, and its remote's address when it has one. */
 export interface AdvertisedComputer { id: string; name: string; url: string | null }
@@ -391,6 +392,18 @@ export class LinkedComputers implements RemoteRelay {
       // Its Trace takes no folder when it has no project list: it answers the folder as an invalid channel (400).
       if (directory && error instanceof LinkFailed && error.status === 400 && /^Invalid channel/.test(error.message)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to choose its folder from here.`);
       throw error; }
+  }
+  /**
+   * A project's repository, its checks or its backups on that computer (its POST /api/repository, /api/checks, /api/backups; remote-work.ts), the
+   * request already checked by the caller. A write goes in two requests there (an ask, then the same request with its token): this passes
+   * each on as it is and decides nothing; the computer there checks the folder and this link's right. A Trace there before these routes answers 404.
+   */
+  async work(id: string, family: RemoteWorkFamily, request: unknown): Promise<LinkedWorkAnswer> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, REMOTE_WORK_ROUTE[family], { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(family === 'backups' ? 180000 : 90000) })).json(); }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', updateTrace(link.name, `use its ${family === 'repository' ? 'repository' : family === 'checks' ? 'project checks' : 'backups'}`)); throw error; }
+    if (!body || typeof body !== 'object') throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
+    return body as LinkedWorkAnswer;
   }
   /**
    * The projects and folders that computer lists for a new channel (its /api/projects), checked here, for the folder choice on its tab.

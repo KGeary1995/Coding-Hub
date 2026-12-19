@@ -20,6 +20,8 @@ import { sessionTopic } from '../../../shared/channel-name';
 import { HubError } from '../cli/engine-adapter';
 import { listedFolder } from './project-folders';
 import { botManageSchema } from './bot-manage';
+import { REMOTE_WORK_ROUTE, type RemoteWorkFamily } from '../../../shared/remote-repository';
+import { BAD_REQUEST_CODES, REMOTE_REFUSED } from './remote-work';
 import { screenProblem } from './screen-sharing';
 import { load, save } from '../workbench/local-store';
 import { phoneFile } from './phone-files';
@@ -55,6 +57,11 @@ export interface RemoteHost {
   add?(engine: ChannelEngine, chat?: boolean, like?: string, agent?: string, directory?: string): Promise<void>;
   /** The projects and folders a new channel here may work in, the open project first (bounded; GET /api/projects). A Trace without it lists none: a channel opens in the open project. */
   projects?(): RemoteProject[];
+  /**
+   * A project's repository, its checks and this computer's backups for a phone or a linked computer (remote-work.ts; POST /api/repository,
+   * /api/checks and /api/backups): reads, and writes that go through a confirmation shown on the device. It checks the folder and `who.canRun` itself.
+   */
+  work?(family: RemoteWorkFamily, who: { device: string; canRun: boolean }, body: unknown): Promise<unknown>;
   /** The custom agents turned on here, for a phone's + Channel (1.40.0). */
   agents?(): AgentLook[];
   /** The built-in engines used on this computer (Settings → Agents): a phone offers only these. */
@@ -270,6 +277,8 @@ const SETTINGS_REFUSED = `This phone can’t change channel settings. On the com
 const RUN_REFUSED = `This phone can’t start or stop agents. On the computer, turn on ${PHONE_ACCESS_PLACE} → Can start and stop agents for it.`;
 /** A handoff is read by the next agent and synced to every computer, so it steers agents as much as starting one does. */
 const HANDOFF_REFUSED = `This phone can’t leave handoffs for the agents. On the computer, turn on ${PHONE_ACCESS_PLACE} → Can start and stop agents for it.`;
+/** A request for the repository, checks or backups: a pull request's text can be 10000 characters. */
+const WORK_BODY = 64 * 1024;
 /** A bot routine's webhook body, at most (webhook.ts WEBHOOK_BODY). */
 const BOT_HOOK_BODY = 64 * 1024;
 /** A phone's message for a bot's chat (POST /api/bot-chat), as /api/chat takes a message's text and images. */
@@ -1275,6 +1284,20 @@ export class RemoteServer {
     if (request.method === 'GET' && url.pathname === '/api/projects') {
       if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       return this.send(response, 200, { projects: this.host.projects?.() ?? [] });
+    }
+    // A project's repository, its checks and the backups (remote-work.ts): reading and writing both take Can start and stop agents (a folder is named by its full path, as /api/projects lists them); a write that the computer confirms in a pop-up is asked on the device first, and refused here (403) for a watch-only phone whatever it shows.
+    const family = (Object.keys(REMOTE_WORK_ROUTE) as RemoteWorkFamily[]).find((name) => url.pathname === `/${REMOTE_WORK_ROUTE[name]}`);
+    if (request.method === 'POST' && family) {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      let asked: unknown; try { asked = await this.body(request, WORK_BODY); } catch (error) { return this.send(response, error instanceof HubError && error.code === 'REMOTE_BODY' ? 413 : 400, { error: error instanceof HubError ? error.message : 'Invalid request.' }); }
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.work) return this.send(response, 409, { error: 'This computer cannot show or change its projects right now.' });
+      try { return this.send(response, 200, await this.host.work(family, { device: device.id, canRun: this.me(now).canRun }, asked)); }
+      catch (error) {
+        if (!(error instanceof HubError)) return this.send(response, 409, { error: 'That could not be done.' });
+        return this.send(response, error.code === REMOTE_REFUSED ? 403 : BAD_REQUEST_CODES.has(error.code) ? 400 : 409, { error: error.message, code: error.code });
+      }
     }
     if (request.method === 'POST' && url.pathname === '/api/channel-add') {
       if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });

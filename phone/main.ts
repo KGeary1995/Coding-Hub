@@ -121,8 +121,8 @@ function tabBar(active: Tab) {
   }));
 }
 /** More holds three pages, Memory, Bots (docs/bots.md) and Settings: the one shown is pressed. */
-type MorePage = 'memory' | 'bots' | 'settings';
-const MORE_PAGES: { id: MorePage; label: string }[] = [{ id: 'memory', label: 'Memory' }, { id: 'bots', label: 'Bots' }, { id: 'settings', label: 'Settings' }];
+type MorePage = 'memory' | 'bots' | 'project' | 'settings';
+const MORE_PAGES: { id: MorePage; label: string }[] = [{ id: 'memory', label: 'Memory' }, { id: 'bots', label: 'Bots' }, { id: 'project', label: 'Project' }, { id: 'settings', label: 'Settings' }];
 function morePages(shown: MorePage) {
   // Underlined tabs, as the computer's (Midnight, section 3), not three outlined buttons.
   const page = (item: { id: MorePage; label: string }) => h('button', { type: 'button', className: item.id === shown ? 'active' : '', aria: { current: item.id === shown ? 'page' : 'false' }, onclick: () => { if (item.id !== shown) showTab('more', item.id); } }, item.label);

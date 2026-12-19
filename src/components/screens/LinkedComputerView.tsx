@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import GridLayout, { type Layout } from 'react-grid-layout';
 import { arrangeLinked, loadPlaces, ROW_HEIGHT, savePlaces } from '../../state/linked-layout';
-import { Bot, BookOpen, ChartColumn, CircleAlert, ClipboardList, Eye, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, SlidersHorizontal, Settings2, Square, X } from 'lucide-react';
+import { Bot, BookOpen, ChartColumn, CircleAlert, ClipboardList, Eye, GripVertical, History, LoaderCircle, MessagesSquare, Monitor, MonitorOff, MonitorPlay, OctagonPause, Play, RotateCcw, SlidersHorizontal, Settings2, Square, X, FolderGit2 } from 'lucide-react';
 import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBots, LinkedComputer, LinkedPreview, RemoteChannel, RunContext } from '../../../shared/remote';
 import type { ChatRequest } from '../../../shared/chat';
 import { TranscriptView } from '../chat/TranscriptView';
@@ -16,6 +16,7 @@ import { remoteChannelState } from '../../../shared/channel-state';
 import { LinkedScreen } from './LinkedScreen';
 import { LinkedHistory } from './LinkedHistory';
 import { LinkedBotTeamsView } from './LinkedBots';
+import { LinkedProject } from './LinkedProject';
 import { LinkedSettings } from './LinkedSettings';
 import { LinkedUsage } from './LinkedUsage';
 import { LinkedTasks } from './LinkedTasks';
@@ -182,12 +183,14 @@ function LinkedBotChats({ computer }: { computer: LinkedComputer }) {
   useEffect(() => { setBots(null); if (!computer.connected) return; return watchLinkedBots(() => workbench<LinkedBots>({ action: 'linked-bot-chats', id: computer.id }), setBots); }, [computer.id, computer.connected]);
   return <LinkedBotChatsLine name={computer.name} bots={bots} />;
 }
-type Panel = 'screen' | 'history' | 'bots' | 'usage' | 'tasks' | 'memory' | 'settings';
+type Panel = 'screen' | 'history' | 'bots' | 'project' | 'usage' | 'tasks' | 'memory' | 'settings';
 /** The header's buttons that open one view of that computer: pressed shows the view, pressed again goes back (audit F10; it read "Channels, pressed"). */
 const PANELS: { view: Panel; label: string; icon: typeof Bot; title: (name: string) => string }[] = [
   { view: 'usage', label: 'Usage', icon: ChartColumn, title: (name) => `${name}'s usage today and its plan limits` }, { view: 'tasks', label: 'Tasks', icon: ClipboardList, title: (name) => `${name}'s tasks board` },
   { view: 'memory', label: 'Memory', icon: BookOpen, title: (name) => `${name}'s handoff notes, and leave one` }, { view: 'history', label: 'History', icon: History, title: (name) => `${name}'s Claude Code, Codex and Gemini conversations, to resume there` },
-  { view: 'bots', label: 'Bots', icon: Bot, title: (name) => `${name}'s bots and their team rooms` }, { view: 'settings', label: 'Settings', icon: SlidersHorizontal, title: (name) => `${name}'s everyday settings` }];
+  { view: 'bots', label: 'Bots', icon: Bot, title: (name) => `${name}'s bots and their team rooms` },
+  // Its projects: changes, history, files, Ship, checks and backups; what it would ask in a pop-up is asked here (docs/reference.md).
+  { view: 'project', label: 'Project', icon: FolderGit2, title: (name) => `${name}'s projects: changes, history, files, Ship, checks and backups` }, { view: 'settings', label: 'Settings', icon: SlidersHorizontal, title: (name) => `${name}'s everyday settings` }];
 /** The channels running on one linked computer, live. */
 export function LinkedComputerView() {
   const computerId = useWorkspaceStore((state) => state.computerId);
@@ -215,7 +218,7 @@ export function LinkedComputerView() {
       <button className="tr-detail-button" aria-pressed={view === 'screen'} title={view === 'screen' ? `Back to ${computer.name}'s channels` : `Show and control ${computer.name}'s screen (macOS Screen Sharing)`} onClick={() => toggle('screen')}><MonitorPlay size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Screen</span></button></header>
     {trace.line}
     {addError && <div className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{addError}</span><button className="icon-button small" aria-label="Dismiss this notice" onClick={() => useLinkedStore.setState({ addError: '' })}><X  aria-hidden="true" /></button></div>}
-    {view === 'screen' ? <LinkedScreen key={computer.id} computer={computer} onClose={() => setPanel(null)} /> : view === 'history' ? <LinkedHistory key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'bots' ? <LinkedBotTeamsView key={computer.id} computer={computer} onChannels={() => setPanel(null)} />
+    {view === 'screen' ? <LinkedScreen key={computer.id} computer={computer} onClose={() => setPanel(null)} /> : view === 'history' ? <LinkedHistory key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'project' ? <LinkedProject key={computer.id} computer={computer} /> : view === 'bots' ? <LinkedBotTeamsView key={computer.id} computer={computer} onChannels={() => setPanel(null)} />
       : view === 'usage' ? <LinkedUsage key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'tasks' ? <LinkedTasks key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'memory' ? <LinkedMemory key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'settings' ? <LinkedComputerSettings key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : <>
       <LinkedBotChats key={computer.id} computer={computer} />
       {computer.connected && !computer.channels.length && <div className="ui-empty linked-empty"><Monitor aria-hidden="true" /><h2>No channels on {computer.name}</h2><p>Add one with + Channel.</p></div>}
