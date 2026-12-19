@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { LEVEL_ORDER, type BotData, type BotInput, type BotLevel, type BotRequest, type BotRun, type BotSaved, type BotView, type RoutineInput } from '../../../shared/bots';
+import { LEVEL_ORDER, MAX_BOT_SKILLS, type BotData, type BotInput, type BotLevel, type BotRequest, type BotRun, type BotSaved, type BotView, type RoutineInput } from '../../../shared/bots';
+import { botSkillSchema } from '../../../shared/schemas';
 import { BOT_ROLE_IDS } from '../../../shared/bot-roles';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES } from '../../../shared/bot-notify';
-import type { RemoteBotManage, RemoteBotManaged, RemoteBotRun, RemoteBotSettings, RemoteRoutineSettings } from '../../../shared/remote';
+import type { RemoteBotManage, RemoteBotManaged, RemoteBotRun, RemoteBotSettings, RemoteRoutineSettings, RemoteSkillOffer } from '../../../shared/remote';
 import { GITHUB_EVENTS } from '../../../shared/bots';
 import { HubError } from '../cli/engine-adapter';
 import { phoneTeams } from './phone-data';
@@ -10,11 +11,15 @@ import { phoneTeams } from './phone-data';
 /**
  * What a phone or a linked computer may change of its bots, beyond running, pausing and learning (docs/bots.md, section
  * 24.9). One narrow route takes a fixed list of named actions; each becomes the bots' own request (`BotService.execute`),
- * so the Bots page's schemas and rules hold, and what is answered is never the bots (secrets, skills' text and folders
- * stay out of every answer). A team is named by the key /api/bots gave it, a new team's folder only as the computer lists it.
+ * so the Bots page's schemas and rules hold, and what is answered is never the bots (secrets and folders stay out of
+ * every answer; a bot's skills, text and all, are read by `remoteBotSettings` and saved by `skill-save`: the owner's decision of 2026-12-19, section 24.9). A team is named by the key /api/bots gave it, a new team's folder only as the computer lists it.
  */
 const key = z.string().regex(/^t[0-9a-f]{20}$/); const level = z.enum(['ask', 'edits', 'full']); const agent = z.enum(['claude', 'codex', 'gemini']);
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+/** A bot's skill added, edited (`replaces`: its name now) or removed from a device: the text is validated as the Bots page's save validates it (`botSkillSchema`). Shared with the linked computer's bridge (main.ts). */
+export const skillManageSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('skill-save'), botId: z.uuid(), skill: botSkillSchema, replaces: z.string().min(1).max(200).optional() }).strict(),
+  z.object({ action: z.literal('skill-remove'), botId: z.uuid(), name: z.string().min(1).max(200) }).strict()]);
 /** The one list of what a device may ask: an action not here is refused (400) before anything is read. */
 export const botManageSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-update'), botId: z.uuid(), name: z.string().max(200).optional(), title: z.string().max(200).optional(), engine: agent.optional(), model: z.string().max(200).optional(), permissions: level.optional(), routineLevel: level.optional(),
@@ -32,17 +37,18 @@ export const botManageSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-add'), team: key, name: z.string().max(200), role: z.enum(BOT_ROLE_IDS).optional(), engine: agent.optional(), copyOf: z.uuid().optional(), confirmFull: z.literal(true).optional() }).strict(),
   z.object({ action: z.literal('bot-remove'), botId: z.uuid(), lead: z.uuid().nullable().optional() }).strict(),
   z.object({ action: z.literal('undo'), id: z.uuid() }).strict(),
+  ...skillManageSchema.options,
 ]);
 
-/** What a device is told of one bot's settings (GET /api/bot-settings): see `RemoteBotSettings` for what is left out. */
-export function remoteBotSettings(data: Pick<BotData, 'bots' | 'teams'>, botId: string, agentName: (id: string) => string): RemoteBotSettings {
+/** What a device is told of one bot's settings (GET /api/bot-settings): see `RemoteBotSettings` for what is left out. `offers`: the skills its runs offer, each read in full before it is approved. */
+export function remoteBotSettings(data: Pick<BotData, 'bots' | 'teams'>, botId: string, agentName: (id: string) => string, offers: RemoteSkillOffer[] = []): RemoteBotSettings {
   const bot = data.bots.find((item) => item.id === botId); if (!bot) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
   const teamKey = phoneTeams(data).find((item) => item.team.bots.some((member) => member.id === bot.id))?.key ?? 'own';
   const routines = bot.routines.map((routine): RemoteRoutineSettings => ({ id: routine.id, name: routine.name, instruction: routine.instruction, target: routine.target, paused: routine.paused, notify: bot.notify?.[routine.id] ?? DEFAULT_NOTIFY,
     trigger: routine.trigger.kind === 'schedule' ? { kind: 'schedule', cron: routine.trigger.cron, timezone: routine.trigger.timezone } : routine.trigger.kind === 'github' ? { kind: 'github', repos: routine.trigger.repos, events: routine.trigger.events } : { kind: 'webhook' },
     ...(bot.secretLost?.includes(routine.id) ? { secretLost: true as const } : {}) }));
   return { id: bot.id, name: bot.name, title: bot.title, ...(bot.role ? { role: bot.role } : {}), ...(bot.lead ? { lead: true as const } : {}), engine: bot.engine.engine, agent: bot.engine.engine === 'custom' ? agentName(bot.engine.agent) : bot.engine.engine === 'claude' ? 'Claude Code' : bot.engine.engine === 'gemini' ? 'Gemini CLI' : 'Codex',
-    model: bot.engine.model, permissions: bot.permissions, routineLevel: bot.routineLevel, runsPerDay: bot.budgets.runsPerDay, minutesPerRun: bot.budgets.minutesPerRun, instructions: bot.instructions, facts: bot.facts, skills: bot.skills.map((skill) => skill.name), routines, learning: bot.learning?.on === true, teamKey };
+    model: bot.engine.model, permissions: bot.permissions, routineLevel: bot.routineLevel, runsPerDay: bot.budgets.runsPerDay, minutesPerRun: bot.budgets.minutesPerRun, instructions: bot.instructions, facts: bot.facts, skills: bot.skills.map(({ name, description, instructions }) => ({ name, description, instructions })), ...(offers.length ? { offered: offers.map(({ routineId, routine, skill }) => ({ routineId, routine, skill: { name: skill.name, description: skill.description, instructions: skill.instructions } })) } : {}), routines, learning: bot.learning?.on === true, teamKey };
 }
 /** A bot's newest runs for a device (already newest first): how each ended, never an event's details, its folder mark or its channel. */
 export const REMOTE_RUNS = 30;
@@ -82,6 +88,18 @@ export async function runBotManage(host: Host, action: RemoteBotManage): Promise
     const raised = (now: BotLevel, was: BotLevel) => now === 'full' && LEVEL_ORDER[was] < LEVEL_ORDER.full;
     if ((raised(next.permissions, bot.permissions) || raised(next.routineLevel, bot.routineLevel)) && action.confirmFull !== true) throw new HubError('FULL_UNCONFIRMED', FULL_WORDS);
     return done({ action: 'bot-save', bot: next });
+  }
+  if (action.action === 'skill-save' || action.action === 'skill-remove') {
+    // Merged onto the stored bot, so nothing else of it is round-tripped; the Bots page's own save (`bot-save`) then checks the whole bot again (up to 20 skills).
+    const bot = botOf(host, action.botId); const skills = [...bot.skills]; const at = action.action === 'skill-remove' ? skills.findIndex((skill) => skill.name === action.name) : action.replaces === undefined ? -1 : skills.findIndex((skill) => skill.name === action.replaces);
+    if (action.action === 'skill-remove' || action.replaces !== undefined) { if (at < 0) throw new HubError('SKILL_MISSING', 'This skill is no longer here. Refresh the list.'); }
+    if (action.action === 'skill-remove') skills.splice(at, 1);
+    else {
+      if (skills.some((skill, index) => skill.name === action.skill.name && index !== at)) throw new HubError('SKILL_EXISTS', 'This bot already has a skill of that name. Edit that one, or choose another name.');
+      if (at < 0 && skills.length >= MAX_BOT_SKILLS) throw new HubError('SKILL_LIMIT', `A bot keeps up to ${MAX_BOT_SKILLS} skills. Remove one first.`);
+      if (at < 0) skills.push(action.skill); else skills[at] = action.skill;
+    }
+    return done({ action: 'bot-save', bot: { ...inputOf(bot), skills } });
   }
   if (action.action === 'routine-save') {
     const bot = botOf(host, action.botId); const was = action.routineId ? bot.routines.find((item) => item.id === action.routineId) : undefined;

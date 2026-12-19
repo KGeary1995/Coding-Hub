@@ -9,7 +9,7 @@ import type { RemoteBotChat } from '../shared/bot-chat';
 import { PHONE_SETTINGS, validQuietHours, type PhoneQuietHours, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
-import { AddTeamForm, BotSettingsScreen, BotTools, QuietHoursForm, TeamTools, manageBot, type Manage } from './bot-manage';
+import { AddTeamForm, BotSettingsScreen, BotTools, QuietHoursForm, TeamTools, manageBot, type Approve, type Manage } from './bot-manage';
 import { LevelMeter } from '../src/components/LevelMeter';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
 import { BOT_CHATS_EVENT, compactTokens, contextOf, filterHistory, repliesSeen, resetText, REVIEW_NOTE, taskFlag, taskForm, taskMoves, taskRequest, unreadReplies, type BotReplies, type TaskForm } from './state';
@@ -366,11 +366,11 @@ interface BotsListProps { data: RemoteBots; chats: RemoteBotChat[] | null; seen:
 /**
  * A team's Needs you, in one place (docs/bots.md, section 24), every thing its heading counts: each approval or question
  * in a bot's chat (answered in that chat), each lesson that waits, shown whole (Approve, Dismiss), each skill offered
- * (Dismiss only: its text is instructions and is not on the phone, so it is read and saved on the computer), and what is
+ * (Read it, which opens the bot's settings where its text is read in full and approved or edited; Dismiss here), and what is
  * wrong with a bot that only the person can put right (said, and put right on the computer). A watch-only phone reads
- * them; the computer refuses its Approve and Dismiss whatever this screen shows.
+ * them, a skill's text too; the computer refuses its Approve and Dismiss whatever this screen shows.
  */
-function TeamNeeds({ bots, chats, canRun, act, open }: { bots: PhoneBot[]; chats: RemoteBotChat[] | null; canRun: boolean; act: Act; open: (bot: PhoneBot) => (() => void) | null }) {
+function TeamNeeds({ bots, chats, canRun, act, open, readSkill }: { bots: PhoneBot[]; chats: RemoteBotChat[] | null; canRun: boolean; act: Act; open: (bot: PhoneBot) => (() => void) | null; readSkill?: (bot: PhoneBot) => void }) {
   const asks = bots.flatMap((bot) => { const waiting = chatOf(chats, bot.id)?.waiting; return waiting ? [{ bot, waiting }] : []; });
   const items = bots.flatMap((bot) => (bot.waiting ?? []).map((item) => ({ bot, item }))); const wrong = bots.filter((bot) => bot.problem); const count = asks.length + items.length + wrong.length;
   if (!count) return null;
@@ -380,7 +380,8 @@ function TeamNeeds({ bots, chats, canRun, act, open }: { bots: PhoneBot[]; chats
     {items.map(({ bot, item }) => <li key={`${item.kind}-${bot.id}-${item.id}`} className="task"><div>
       <strong>{item.kind === 'lesson' ? `${botNameWords(bot)} wants to keep a lesson` : `${botNameWords(bot)} offers a skill for ${item.routine}`}</strong>
       <p className="meta">{item.kind === 'lesson' ? `${item.routine} · ` : ''}{when(item.at)}</p>
-      {item.kind === 'lesson' ? <p className="need-text">{item.text}</p> : <p className="meta">Read and save it on the computer.</p>}
+      {item.kind === 'lesson' ? <p className="need-text">{item.text}</p> : <p className="meta">Its text is in {bot.name}’s settings.</p>}
+      {item.kind === 'skill' && readSkill && <div className="row"><button type="button" className="primary small" aria-label={`Read ${bot.name}’s skill from ${item.routine}`} onClick={() => readSkill(bot)}>Read skill</button></div>}
       {canRun && <div className="row">
         {item.kind === 'lesson' && <button type="button" className="primary small" aria-label={`Approve ${bot.name}’s lesson from ${item.routine}`} onClick={() => act({ action: 'lesson-approve', botId: bot.id, id: item.id }, `Approved: ${bot.name} keeps the lesson.`)}>Approve</button>}
         <button type="button" className="small" aria-label={`Dismiss ${bot.name}’s ${item.kind} from ${item.routine}`} onClick={() => item.kind === 'lesson' ? act({ action: 'lesson-dismiss', botId: bot.id, id: item.id }, 'Lesson dismissed.', { action: { action: 'lesson-undismiss', botId: bot.id, id: item.id }, done: 'The lesson waits for you again.' }) : act({ action: 'skill-dismiss', botId: bot.id, routineId: item.id }, 'Skill dismissed: it is not offered again until the routine changes.')}>Dismiss</button></div>}
@@ -423,7 +424,7 @@ export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = 
         {canRun && !team.own && <button type="button" className="small" aria-label={`${team.paused ? 'Resume' : 'Pause'} the team ${team.name}`} onClick={() => act({ action: team.paused ? 'team-resume' : 'team-pause', team: team.key }, team.paused ? `${team.name} resumed: its bots’ schedules go on from now.` : `${team.name} paused.`)}>{team.paused ? 'Resume the team' : 'Pause the team'}</button>}</div>
       <p className="meta bot-team-line">{teamLine(team, bots, needs, fresh)}{lead ? ` · Led by ${lead.name}` : ''}</p>
       {team.paused && <p className="meta bot-paused" role="status">This team is paused: its bots run nothing and take no messages until the team is resumed{canRun ? '.' : ' on the computer, or from a phone that may start and stop agents.'}</p>}
-      <TeamNeeds bots={bots} chats={chats} canRun={canRun} act={act} open={open} />
+      <TeamNeeds bots={bots} chats={chats} canRun={canRun} act={act} open={open} {...(tools ? { readSkill: tools.openSettings } : {})} />
       {tools && canRun && !team.own && <TeamTools team={team} bots={bots} manage={tools.manage} adding={tools.adding === team.key} setAdding={(on) => tools.setAdding(on ? team.key : null)} />}
       {bots.length ? <div className="rows">{bots.map(row)}</div> : <p className="dim">{tools && canRun ? 'No bots in this team yet. Add one above.' : 'No bots in this team yet. Add one on the computer (Bots).'}</p>}
     </section>; })}</>;
@@ -490,7 +491,9 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
   const manage: Manage = async (action, done) => { setNote(null); let ok = false; try { const answer = await manageBot(action); ok = true; setNote({ text: answer.warning ? `${done} ${answer.warning}` : done, ...(answer.removal ? { undo: { undoId: answer.removal.id, done: 'Brought back.' } } : {}) }); } catch (error) { setNote({ text: (error as Error).message }); } reload(); return ok; };
   if (error) return <LoadError message={error} onRetry={reload} />;
   if (!data) return <p className="dim">Loading…</p>;
-  if (settings) return <BotSettingsScreen botId={settings.id} canRun={canRun} manage={manage} onBack={() => { setSettings(null); reload(); }} onRun={(routineId) => act({ action: 'run', botId: settings.id, routineId }, 'The routine is running. It will show in its runs.')} locked={needsRun('Changing bots')} />;
+  // An offered skill approved (POST /api/bot-action `skill-approve`), said as a change is: done, or the computer's words.
+  const approve: Approve = async (action, done) => { setNote(null); let ok = false; try { await post('/api/bot-action', action); ok = true; setNote({ text: done }); } catch (error) { setNote({ text: (error as Error).message }); } reload(); return ok; };
+  if (settings) return <>{note && <p className="dim bots-note" role="status">{note.text}</p>}<BotSettingsScreen botId={settings.id} canRun={canRun} manage={manage} approve={approve} onBack={() => { setSettings(null); reload(); }} onRun={(routineId) => act({ action: 'run', botId: settings.id, routineId }, 'The routine is running. It will show in its runs.')} locked={needsRun('Changing bots')} /></>;
   if (room) return <TeamRoomScreen team={room} canRun={canRun} onBack={() => { setRoom(null); reload(); }} />;
   return <>
     {note && <p className="dim bots-note" role="status">{note.text}{note.undo && <> <button type="button" className="small" onClick={() => 'undoId' in note.undo! ? void manage({ action: 'undo', id: note.undo.undoId }, note.undo.done) : act(note.undo!.action, note.undo!.done)}>Undo</button></>}</p>}
@@ -500,7 +503,7 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
     <BotsList data={data} chats={chats} seen={seen} canRun={canRun} act={act} openChannel={openChannel} focus={focus} hasChannel={hasChannel} openRoom={setRoom} tools={{ manage, openSettings: (bot) => setSettings({ id: bot.id, name: bot.name }), adding, setAdding }} {...(openBotChat ? { openBotChat } : {})} />
     {canRun && (addingTeam ? <AddTeamForm teams={data.teams} manage={manage} close={() => setAddingTeam(false)} /> : <div className="row"><button type="button" className="small" onClick={() => setAddingTeam(true)}>Add a team for a project</button></div>)}
     {canRun && <QuietHoursForm key={JSON.stringify(data.quiet ?? null)} quiet={data.quiet ?? null} manage={manage} />}
-    <p className="dim">{canRun ? 'Discord, webhook routines and skills are set up on the computer.' : 'Bots and teams are made and changed on the computer, or from a phone that may start and stop agents.'}</p>
+    <p className="dim">{canRun ? 'Discord and webhook routines are set up on the computer.' : 'Bots and teams are made and changed on the computer, or from a phone that may start and stop agents.'}</p>
   </>;
 }
 

@@ -19,7 +19,8 @@ afterEach(async () => { vi.restoreAllMocks(); for (const item of cleanup.splice(
 beforeEach(() => { LinkedComputers.loopback = true; });
 const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true } as EngineInfo;
 const temporary = () => { const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bot-manage-'))); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true })); return root; };
-const SKILL_TEXT = 'SKILL-INSTRUCTIONS-NEVER-SENT';
+const SKILL_TEXT = 'SKILL-INSTRUCTIONS-READ-BY-DEVICES';
+const TRIAGE = { name: 'Triage', description: 'Sorts issues', instructions: SKILL_TEXT };
 const quiet = { from: '22:00', to: '07:00', timezone: 'Europe/London' };
 
 async function served() {
@@ -36,8 +37,8 @@ async function served() {
   const ask = async (request: Record<string, unknown>) => await service.execute(request) as BotData & Partial<BotSaved>;
   await ask({ action: 'bot-team-add', directory: app, start: 'lead', engine: 'claude' });
   const scout = service.store.bots()[0];
-  // A bot with a skill whose text must never be sent, a picture, and a webhook routine whose secret must never be sent.
-  const saved = await ask({ action: 'bot-save', bot: { name: 'Vera', title: 'Reviewer', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'project', directory: app }, instructions: 'Review changes.', facts: ['Uses pnpm'], skills: [{ name: 'Triage', description: 'Sorts issues', instructions: SKILL_TEXT }], apps: [], permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } } });
+  // A bot with a skill (a device reads its text), a picture, and a webhook routine whose secret must never be sent.
+  const saved = await ask({ action: 'bot-save', bot: { name: 'Vera', title: 'Reviewer', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'project', directory: app }, instructions: 'Review changes.', facts: ['Uses pnpm'], skills: [TRIAGE], apps: [], permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 } } });
   const vera = saved.bots.find((bot) => bot.name === 'Vera')!;
   const hooked = await ask({ action: 'bot-routine-save', botId: vera.id, routine: { name: 'Incoming', instruction: 'Look at it.', trigger: { kind: 'webhook' }, target: 'fresh', paused: false } });
   const secret = hooked.secret!.secret; const hookRoutine = hooked.secret!.routineId;
@@ -62,22 +63,22 @@ async function served() {
 describe('changing bots from a phone: GET /api/bot-settings, GET /api/bot-runs, POST /api/bot-manage', () => {
   it('lets a watch-only phone read a bot’s settings, and refuses every change (403, before the request is read) with nothing changed', async () => {
     const { vera, scout, device, view, service } = await served(); const phone = await device('phone'); const before = JSON.stringify(service.data().bots); const key = (await phone.bots()).teams![0].key;
-    const read = await phone.settings(vera.id); expect(read).toMatchObject({ status: 200, body: { name: 'Vera', title: 'Reviewer', permissions: 'edits', routineLevel: 'ask', runsPerDay: 24, minutesPerRun: 30, instructions: 'Review changes.', facts: ['Uses pnpm'], skills: ['Triage'] } });
+    const read = await phone.settings(vera.id); expect(read).toMatchObject({ status: 200, body: { name: 'Vera', title: 'Reviewer', permissions: 'edits', routineLevel: 'ask', runsPerDay: 24, minutesPerRun: 30, instructions: 'Review changes.', facts: ['Uses pnpm'], skills: [TRIAGE] } });
     const writes = [{ action: 'bot-update', botId: vera.id, name: 'Changed' }, { action: 'routine-save', botId: vera.id, name: 'x', instruction: 'y', target: 'fresh', trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'UTC' } }, { action: 'routine-pause', botId: vera.id, routineId: randomUUID(), paused: true },
-      { action: 'routine-delete', botId: vera.id, routineId: randomUUID() }, { action: 'learning', botId: vera.id, on: true }, { action: 'quiet-hours', quiet }, { action: 'team-add', directory: '/anything', start: 'empty' }, { action: 'team-lead', team: key, botId: scout.id },
+      { action: 'routine-delete', botId: vera.id, routineId: randomUUID() }, { action: 'learning', botId: vera.id, on: true }, { action: 'quiet-hours', quiet }, { action: 'skill-save', botId: vera.id, skill: { name: 'New', description: '', instructions: 'Steps.' } }, { action: 'skill-save', botId: vera.id, replaces: 'Triage', skill: { name: 'Triage', description: '', instructions: 'Changed.' } }, { action: 'skill-remove', botId: vera.id, name: 'Triage' }, { action: 'team-add', directory: '/anything', start: 'empty' }, { action: 'team-lead', team: key, botId: scout.id },
       { action: 'team-remove', team: key }, { action: 'bot-add', team: key, name: 'Nova' }, { action: 'bot-remove', botId: vera.id }, { action: 'undo', id: randomUUID() }, { action: 'bot-save', bot: {} }, 'nothing', { nonsense: true }];
     for (const body of writes) expect([JSON.stringify(body), (await phone.manage(body)).status]).toEqual([JSON.stringify(body), 403]);
     expect(JSON.stringify(service.data().bots)).toBe(before); expect(view(vera.id).name).toBe('Vera');
   });
 
-  it('does each allowed action for a phone that may start and stop agents, and keeps what a phone cannot see (skills, picture, folder, apps) as it was', async () => {
+  it('does each allowed action for a phone that may start and stop agents, and keeps what a phone cannot see (picture, folder, apps) and what it did not change (skills) as it was', async () => {
     const { vera, scout, device, view, allow, app, service } = await served(); const phone = await device('phone'); allow();
     const key = (await phone.bots()).teams!.find((team) => team.name === 'App')!.key;
-    // Settings: name, role, agent and model, the levels, the day's limits, instructions and facts. A skill's text, the folder and the picture stay.
+    // Settings: name, role, agent and model, the levels, the day's limits, instructions and facts. The skills, the folder and the picture stay.
     const updated = await phone.manage({ action: 'bot-update', botId: vera.id, name: 'Verity', title: 'Lead reviewer', engine: 'codex', model: 'gpt-5.4', routineLevel: 'edits', runsPerDay: 5, minutesPerRun: 10, instructions: 'Review carefully.', facts: ['Uses npm', '  ', 'Ships Fridays'] });
     expect(updated).toMatchObject({ status: 200, body: { ok: true } }); const bot = view(vera.id);
     expect(bot).toMatchObject({ name: 'Verity', title: 'Lead reviewer', engine: { engine: 'codex', model: 'gpt-5.4' }, permissions: 'edits', routineLevel: 'edits', budgets: { runsPerDay: 5, minutesPerRun: 10 }, instructions: 'Review carefully.', facts: ['Uses npm', 'Ships Fridays'] });
-    expect(bot.skills).toEqual([{ name: 'Triage', description: 'Sorts issues', instructions: SKILL_TEXT }]); expect(bot.folder).toEqual({ kind: 'project', directory: app }); expect(bot.avatar).toEqual({ kind: 'initial', color: '#4f8cff' });
+    expect(bot.skills).toEqual([TRIAGE]); expect(bot.folder).toEqual({ kind: 'project', directory: app }); expect(bot.avatar).toEqual({ kind: 'initial', color: '#4f8cff' });
     // The computer's own rules hold: a routine level above the bot's, a model that is none, a blank name.
     expect((await phone.manage({ action: 'bot-update', botId: vera.id, routineLevel: 'full', confirmFull: true })).body.error).toContain('Routines cannot run with more permission');
     expect((await phone.manage({ action: 'bot-update', botId: vera.id, model: 'not a model!' })).status).toBe(409); expect((await phone.manage({ action: 'bot-update', botId: vera.id, name: '   ' })).status).toBe(409);
@@ -117,6 +118,54 @@ describe('changing bots from a phone: GET /api/bot-settings, GET /api/bot-runs, 
     expect((await phone.manage({ action: 'undo', id: team.body.removal!.id })).status).toBe(200); expect(service.data().bots.filter((item) => item.folder.kind === 'project' && item.folder.directory === app).length).toBeGreaterThan(1);
   });
 
+  it('reads, adds, edits and removes a bot’s skills for a phone that may start and stop agents (and a linked computer’s key), as the Bots page’s save would, and refuses the rest', async () => {
+    const { vera, device, allow, view, app, secret, root } = await served(); const phone = await device('phone'); const computer = await device('computer'); allow();
+    const names = () => view(vera.id).skills.map((skill) => skill.name); const before = JSON.stringify(view(vera.id)); const save = (skill: unknown, replaces?: string, who = phone) => who.manage({ action: 'skill-save', botId: vera.id, skill, ...(replaces !== undefined ? { replaces } : {}) });
+    // Added: a new skill, as long as the 16 KB a request used to be (a 20,000-character skill), with the rest of the bot as it was.
+    const long = { name: 'Long', description: 'Long steps', instructions: 'a'.repeat(20_000) }; expect(await save(long)).toMatchObject({ status: 200, body: { ok: true } }); expect(names()).toEqual(['Triage', 'Long']);
+    const bot = view(vera.id); expect(bot.skills[1]).toEqual(long); expect(bot).toMatchObject({ name: 'Vera', instructions: 'Review changes.', facts: ['Uses pnpm'], permissions: 'edits', folder: { kind: 'project', directory: app }, avatar: { kind: 'initial', color: '#4f8cff' } }); expect(bot.routines).toHaveLength(1);
+    // Read, whole, by the phone and by a watch-only phone alike.
+    expect((await phone.settings(vera.id)).body.skills).toEqual([TRIAGE, long]);
+    // Edited in place, and renamed (its place kept); the name is trimmed as the Bots page trims it.
+    expect((await save({ name: ' Triage ', description: 'Sorts and labels', instructions: 'New steps.' }, 'Triage')).status).toBe(200); expect(view(vera.id).skills[0]).toEqual({ name: 'Triage', description: 'Sorts and labels', instructions: 'New steps.' });
+    expect((await save({ name: 'Sorting', description: '', instructions: 'Steps.' }, 'Triage')).status).toBe(200); expect(names()).toEqual(['Sorting', 'Long']);
+    // Refused in the computer's words: a name another skill has, a skill that is not there, and nothing changed by either.
+    expect(await save({ name: 'Long', description: '', instructions: 'x' })).toMatchObject({ status: 409, body: { error: expect.stringContaining('already has a skill of that name') } }); expect((await save({ name: 'Long', description: '', instructions: 'x' }, 'Sorting')).status).toBe(409);
+    expect(await save({ name: 'Ghost', description: '', instructions: 'x' }, 'Nobody')).toMatchObject({ status: 409, body: { error: expect.stringContaining('no longer here') } }); expect((await phone.manage({ action: 'skill-remove', botId: vera.id, name: 'Nobody' })).status).toBe(409); expect(names()).toEqual(['Sorting', 'Long']);
+    // The Bots page's limits: 20,000 characters of text, 500 of use, 80 of name, no field more (400 before anything is read of the bot).
+    for (const bad of [{ ...long, instructions: 'a'.repeat(20_001) }, { ...long, name: 'N', description: 'd'.repeat(501) }, { ...long, name: 'n'.repeat(81) }, { name: 'N', description: '', instructions: '   ' }, { name: '  ', description: '', instructions: 'x' }, { name: 'N', description: '', instructions: 'x', folder: '/x' }, { name: 'N', description: '' }, 'text'])
+      expect([JSON.stringify(bad).slice(0, 60), (await save(bad)).status]).toEqual([JSON.stringify(bad).slice(0, 60), 400]);
+    expect((await phone.manage({ action: 'skill-save', botId: vera.id, skill: TRIAGE, replaces: '' })).status).toBe(400); expect((await phone.manage({ action: 'skill-save', botId: vera.id, skill: TRIAGE, extra: 1 })).status).toBe(400); expect((await phone.manage({ action: 'skill-remove', botId: vera.id })).status).toBe(400);
+    // Up to 20 skills: the 20th is kept, the 21st refused, and an edit of one still goes through at 20.
+    for (let at = 3; at <= 20; at++) expect((await save({ name: `Skill ${at}`, description: '', instructions: `Steps ${at}.` })).status).toBe(200); expect(view(vera.id).skills).toHaveLength(20);
+    expect(await save({ name: 'One too many', description: '', instructions: 'x' })).toMatchObject({ status: 409, body: { error: expect.stringContaining('up to 20 skills') } }); expect(view(vera.id).skills).toHaveLength(20);
+    expect((await save({ name: 'Skill 20', description: 'edited', instructions: 'Steps.' }, 'Skill 20')).status).toBe(200);
+    // Removed by name, and the rest stays; a linked computer's key does the same.
+    expect((await phone.manage({ action: 'skill-remove', botId: vera.id, name: 'Long' })).status).toBe(200); expect(names()).not.toContain('Long'); expect(view(vera.id).skills).toHaveLength(19);
+    expect((await save({ name: 'From a computer', description: '', instructions: 'Steps.' }, undefined, computer)).status).toBe(200); expect((await computer.manage({ action: 'skill-remove', botId: vera.id, name: 'From a computer' })).status).toBe(200); expect((await computer.settings(vera.id)).body.skills).toHaveLength(19);
+    // Nothing else of the bot moved, and no secret, folder, picture or path is in anything a device was told of it.
+    expect(JSON.parse(before)).toMatchObject({ folder: { directory: app } }); expect(view(vera.id)).toMatchObject({ name: 'Vera', instructions: 'Review changes.', permissions: 'edits', folder: { kind: 'project', directory: app } }); expect(view(vera.id).routines).toHaveLength(1);
+    const told = (await phone.settings(vera.id)).text; for (const forbidden of [secret, app, root, 'data:image', 'bot-secrets', 'discord-secret']) expect(told).not.toContain(forbidden);
+  });
+
+  it('refuses a watch-only phone adding, editing or removing a skill (403, before the request is read), and lets it read the skills’ text', async () => {
+    const { vera, device, view, allow, server } = await served(); const phone = await device('phone'); const before = JSON.stringify(view(vera.id));
+    expect((await phone.settings(vera.id)).body.skills).toEqual([TRIAGE]);
+    const writes = [{ action: 'skill-save', botId: vera.id, skill: { name: 'New', description: '', instructions: 'Steps.' } }, { action: 'skill-save', botId: vera.id, replaces: 'Triage', skill: { name: 'Triage', description: '', instructions: 'Changed.' } }, { action: 'skill-remove', botId: vera.id, name: 'Triage' },
+      { action: 'skill-save', botId: vera.id, skill: { name: 'New', description: '', instructions: 'a'.repeat(30_000) } }, { action: 'skill-save' }];
+    for (const body of writes) expect([JSON.stringify(body).slice(0, 60), (await phone.manage(body)).status]).toEqual([JSON.stringify(body).slice(0, 60), 403]);
+    expect(JSON.stringify(view(vera.id))).toBe(before);
+    // Made watch-only after it could: the same.
+    allow(); expect((await phone.manage(writes[0])).status).toBe(200); server.setCanRun(server.status().devices.find((item) => item.name === 'phone')!.id, false); expect((await phone.manage(writes[2])).status).toBe(403); expect(view(vera.id).skills.map((skill) => skill.name)).toEqual(['Triage', 'New']);
+  });
+
+  it('tells a device the skills its bot offers, each in full, and nothing of one it has none of', () => {
+    const data = { bots: [{ id: '11111111-1111-4111-8111-111111111111', name: 'Vera', title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], skills: [TRIAGE], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, routines: [] }], teams: [] } as unknown as BotData;
+    const offer = { routineId: '22222222-2222-4222-8222-222222222222', routine: 'Morning check', skill: { name: 'Morning check', description: 'How ops does it.', instructions: 'Check the board.' } };
+    expect(remoteBotSettings(data, data.bots[0].id, (id) => id, [offer]).offered).toEqual([offer]); expect(remoteBotSettings(data, data.bots[0].id, (id) => id, [offer]).skills).toEqual([TRIAGE]);
+    expect(remoteBotSettings(data, data.bots[0].id, (id) => id)).not.toHaveProperty('offered');
+  });
+
   it('adds a team only for a folder from the computer’s own list (GET /api/projects), and a team “like” another by its key', async () => {
     const { device, allow, lab, hidden, app, root, service } = await served(); const phone = await device('phone'); allow(); const key = (await phone.bots()).teams!.find((team) => team.name === 'App')!.key;
     // Not on the list: a project the computer knows but does not list, a path it has never heard of, a relative path, a `..`, a key in place of a folder.
@@ -132,7 +181,7 @@ describe('changing bots from a phone: GET /api/bot-settings, GET /api/bot-runs, 
     expect((await phone.manage({ action: 'bot-add', team: 't00000000000000000000', name: 'X' })).body.error).toBe('This team is no longer on the computer. Refresh the list.'); expect((await phone.manage({ action: 'bot-add', team: 'own', name: 'X' })).status).toBe(400);
   });
 
-  it('leaves webhook routines to the computer, and never sends a secret, a skill’s text, a folder or a picture in anything it answers', async () => {
+  it('leaves webhook routines to the computer, and never sends a secret, a folder or a picture in anything it answers (a skill’s text is sent: the owner’s decision of 2026-12-19)', async () => {
     const { vera, device, allow, secret, hookRoutine, app, root, view, scout } = await served(); const phone = await device('phone'); allow();
     // A webhook routine cannot be made or edited from a phone (400 by the allowlist; 409 for the existing one), but it can be paused and deleted with Undo.
     expect((await phone.manage({ action: 'routine-save', botId: vera.id, name: 'Hook', instruction: 'x', target: 'fresh', trigger: { kind: 'webhook' } })).status).toBe(400);
@@ -141,14 +190,14 @@ describe('changing bots from a phone: GET /api/bot-settings, GET /api/bot-runs, 
     const everything: string[] = []; const read = async (promise: Promise<{ text?: string; body: unknown }>) => { const answer = await promise; everything.push(answer.text || JSON.stringify(answer.body)); return answer; };
     await read(phone.settings(vera.id)); await read(phone.runs(vera.id)); await read(phone.manage({ action: 'bot-update', botId: vera.id, facts: ['x'] })); await read(phone.manage({ action: 'learning', botId: vera.id, on: false })); everything.push(JSON.stringify(await phone.bots()));
     const removed = await read(phone.manage({ action: 'routine-delete', botId: vera.id, routineId: hookRoutine })); await read(phone.manage({ action: 'undo', id: (removed.body as RemoteBotManaged).removal!.id })); await read(phone.manage({ action: 'bot-remove', botId: scout.id })); await read(phone.manage({ action: 'bot-update', botId: 'nope' }));
-    const joined = everything.join('\n'); for (const forbidden of [secret, SKILL_TEXT, app, path.dirname(app), root, 'data:image', 'bot-secrets', 'discord-secret']) expect(joined).not.toContain(forbidden);
-    expect(JSON.parse(everything[0])).not.toHaveProperty('webhook'); expect(Object.keys(JSON.parse(everything[0]).skills)).toEqual(['0']);
+    const joined = everything.join('\n'); for (const forbidden of [secret, app, path.dirname(app), root, 'data:image', 'bot-secrets', 'discord-secret']) expect(joined).not.toContain(forbidden);
+    expect(JSON.parse(everything[0])).not.toHaveProperty('webhook'); expect(JSON.parse(everything[0]).skills).toEqual([TRIAGE]); expect(joined).toContain(SKILL_TEXT);
   });
 
   it('refuses an action that is not on the list, however well formed, for a device that may start agents', async () => {
     const { vera, device, allow, hookRoutine, view } = await served(); const phone = await device('phone'); allow(); const before = JSON.stringify(view(vera.id));
     const refused = [{ action: 'bot-save', bot: {} }, { action: 'bot-delete', id: vera.id }, { action: 'bot-routine-secret', botId: vera.id, routineId: hookRoutine }, { action: 'bot-webhook-secret', botId: vera.id }, { action: 'bot-webhook-test', botId: vera.id }, { action: 'bot-records-reset', file: 'teams' },
-      { action: 'bot-skill-save', botId: vera.id, routineId: hookRoutine, skill: { name: 'x', description: '', instructions: 'y' } }, { action: 'skill-approve', botId: vera.id, routineId: hookRoutine }, { action: 'bot-routine-save', botId: vera.id }, { action: 'bot-stop', id: vera.id }];
+      { action: 'bot-skill-save', botId: vera.id, routineId: hookRoutine, skill: { name: 'x', description: '', instructions: 'y' } }, { action: 'skill-approve', botId: vera.id, routineId: hookRoutine, skill: { name: 'x', description: '', instructions: 'y' } }, { action: 'bot-routine-save', botId: vera.id }, { action: 'bot-stop', id: vera.id }];
     for (const body of refused) expect([body.action, (await phone.manage(body)).status]).toEqual([body.action, 400]);
     // An extra field on an allowed one (a folder, a web address, a skill) is refused too: the schemas are strict.
     for (const extra of [{ directory: '/x' }, { webhook: { url: 'https://x.test' } }, { skills: [] }, { discord: null }, { avatar: { kind: 'image', data: 'x' } }]) expect((await phone.manage({ action: 'bot-update', botId: vera.id, ...extra })).status).toBe(400);

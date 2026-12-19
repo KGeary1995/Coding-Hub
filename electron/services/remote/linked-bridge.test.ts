@@ -80,6 +80,26 @@ describe('a linked computer’s tab reads and changes what its phones’ screens
     answer(403, { error: 'This needs Can start and stop agents.' }); await expect(mac.botAction(PC, { action: 'pause-all' })).rejects.toMatchObject({ message: 'This needs Can start and stop agents.' });
   });
 
+  it('reads a bot’s skills there with their text and what it offers, adds, edits, removes and approves them, and says an older Trace needs updating (docs/bots.md, section 24.9)', async () => {
+    const { host, mac, answer } = await linked(); const managed: unknown[] = []; const acted: unknown[] = [];
+    const settings = { id: BOT, name: 'Scout', title: 'Lead', permissions: 'edits', instructions: 'Never in the answer.', skills: [{ name: 'Triage', description: 'Sorts issues', instructions: 'Label each issue.' }, { name: 'Long', description: 'd'.repeat(900), instructions: 'a'.repeat(40_000) }], offered: [{ routineId: ROUTINE, routine: 'Morning', skill: { name: 'Morning', description: '', instructions: 'Check the board.' } }] };
+    host.botSettings = () => settings as never; host.botManage = async (request) => { managed.push(request); return { ok: true }; }; host.botAction = async (action) => { acted.push(action); };
+    const read = await mac.botSkills(PC, BOT); expect(read).toMatchObject({ id: BOT, name: 'Scout', offered: [{ routineId: ROUTINE, routine: 'Morning', skill: { instructions: 'Check the board.' } }] }); expect(read.skills[0]).toEqual({ name: 'Triage', description: 'Sorts issues', instructions: 'Label each issue.' });
+    // Bounded as the Bots page bounds a skill, and nothing else of the settings is kept.
+    expect(read.skills[1].instructions).toHaveLength(20_000); expect(read.skills[1].description).toHaveLength(500); expect(JSON.stringify(read)).not.toContain('Never in the answer'); expect(read).not.toHaveProperty('instructions');
+    const skill = { name: 'Nova', description: '', instructions: 'Steps.' };
+    expect(await mac.botManage(PC, { action: 'skill-save', botId: BOT, skill })).toEqual({ ok: true }); await mac.botManage(PC, { action: 'skill-save', botId: BOT, replaces: 'Nova', skill: { ...skill, instructions: 'More.' } }); await mac.botManage(PC, { action: 'skill-remove', botId: BOT, name: 'Nova' });
+    expect(managed.map((item) => (item as { action: string }).action)).toEqual(['skill-save', 'skill-save', 'skill-remove']);
+    await mac.botAction(PC, { action: 'skill-approve', botId: BOT, routineId: ROUTINE, skill: { name: 'Morning', description: '', instructions: 'a'.repeat(20_000) } }); expect(acted).toEqual([{ action: 'skill-approve', botId: BOT, routineId: ROUTINE, skill: { name: 'Morning', description: '', instructions: 'a'.repeat(20_000) } }]);
+    // The other computer's own words come back when it refuses; a Trace before 1.86.0 (names only, no route, or a request it does not know) is asked to update.
+    answer(409, { error: 'A bot keeps up to 20 skills. Remove one first.' }); await expect(mac.botManage(PC, { action: 'skill-save', botId: BOT, skill })).rejects.toMatchObject({ message: 'A bot keeps up to 20 skills. Remove one first.' });
+    answer(403, { error: 'This needs Can start and stop agents.' }); await expect(mac.botManage(PC, { action: 'skill-remove', botId: BOT, name: 'x' })).rejects.toMatchObject({ message: 'This needs Can start and stop agents.' });
+    answer(200, { ...settings, skills: ['Triage'] }); await expect(mac.botSkills(PC, BOT)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to read its bots’ skills from here.' });
+    answer(404, OLD); await expect(mac.botSkills(PC, BOT)).rejects.toMatchObject({ code: 'LINK_OLD' });
+    answer(400, { error: 'Invalid bot request.' }); await expect(mac.botManage(PC, { action: 'skill-save', botId: BOT, skill })).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to change its bots’ skills from here.' });
+    answer(200, { id: BOT, name: 'Scout', skills: [{ name: '', instructions: 1 }] }); await expect(mac.botSkills(PC, BOT)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+  });
+
   it('opens a bot’s chat there, with its saved conversation while it is stopped, and writes to it', async () => {
     const { host, mac, answer } = await linked(); const said: string[] = [];
     const chat = (fields: object) => ({ botId: BOT, sessionId: 'bot-chat-1', running: false, runId: null, busy: false, waiting: null, workspace: false, queued: 0, engine: 'claude', ...fields });

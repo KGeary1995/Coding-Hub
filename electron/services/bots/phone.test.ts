@@ -118,8 +118,9 @@ describe('bots on the phone', () => {
     expect(botActionRequest({ action: 'lesson-dismiss', botId, id }, data)).toEqual({ action: 'bot-learning-dismiss', botId, id });
     expect(botActionRequest({ action: 'lesson-undismiss', botId, id }, data)).toEqual({ action: 'bot-learning-undismiss', botId, id });
     expect(botActionRequest({ action: 'skill-dismiss', botId, routineId }, data)).toEqual({ action: 'bot-skill-dismiss', botId, routineId });
-    // No device saves a skill (its text is instructions, never sent): refused here whoever asks, with what to do.
-    expect(() => botActionRequest({ action: 'skill-approve', botId, routineId } as never, data)).toThrow('Read and save this skill on the computer.');
+    // An offered skill is saved as the Bots page saves one (the owner's decision of 2026-12-19): by `bot-skill-save`, which screens it and keeps to 20 skills.
+    const skill = { name: 'Morning check', description: 'How ops does it.', instructions: 'Check the board.' };
+    expect(botActionRequest({ action: 'skill-approve', botId, routineId, skill }, data)).toEqual({ action: 'bot-skill-save', botId, routineId, skill });
     // What the phone always could do is asked as before.
     expect(botActionRequest({ action: 'run', botId, routineId }, data)).toEqual({ action: 'bot-run-now', botId, routineId });
     expect(botActionRequest({ action: 'pause', botId }, data)).toEqual({ action: 'bot-pause', id: botId, paused: true });
@@ -155,7 +156,7 @@ describe('bots on the phone', () => {
     expect((await fetch(`${base}/api/bots`)).status).toBe(401);
   });
 
-  it('refuses a watch-only phone every write to bots on the computer (403), the team’s pause and the lessons and skills too, before its request is even read; a phone that may start agents does each, but never saves a skill (docs/bots.md, section 24)', async () => {
+  it('refuses a watch-only phone every write to bots on the computer (403), the team’s pause and the lessons and skills too, before its request is even read; a phone that may start agents does each, a skill’s approval too, as long as its text keeps to the Bots page’s limits (docs/bots.md, sections 24.6 and 24.9)', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-phone-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
     const actions: RemoteBotAction[] = []; const key = phoneTeamKey(teamKey(data.bots[0].folder)); const botId = data.bots[0].id; const routineId = data.bots[0].routines[0].id; const id = '10101010-1010-4101-8101-101010101010';
     const server = new RemoteServer(root, { sessions: () => [], running: () => [], write: () => {}, bots: () => remoteBots(data, (name) => name), botAction: async (action) => { actions.push(action); if (action.action === 'team-pause' && action.team !== key) throw new (await import('../cli/engine-adapter')).HubError('TEAM_MISSING', 'This team is no longer on the computer. Refresh the list.'); } }, 0, '', async () => 'sent');
@@ -164,16 +165,18 @@ describe('bots on the phone', () => {
     const { token } = await (await fetch(`${base}/api/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Phone' }) })).json() as { token: string };
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }; const send = (body: unknown) => fetch(`${base}/api/bot-action`, { method: 'POST', headers, body: JSON.stringify(body) });
     const writes: RemoteBotAction[] = [{ action: 'run', botId, routineId }, { action: 'pause', botId }, { action: 'resume', botId }, { action: 'pause-all' }, { action: 'resume-all' }, { action: 'team-pause', team: key }, { action: 'team-resume', team: key },
-      { action: 'lesson-approve', botId, id }, { action: 'lesson-dismiss', botId, id }, { action: 'lesson-undismiss', botId, id }, { action: 'skill-dismiss', botId, routineId }];
+      { action: 'lesson-approve', botId, id }, { action: 'lesson-dismiss', botId, id }, { action: 'lesson-undismiss', botId, id }, { action: 'skill-dismiss', botId, routineId }, { action: 'skill-approve', botId, routineId, skill: { name: 'Morning check', description: 'How ops does it.', instructions: 'x'.repeat(20_000) } }];
     // Watch-only: it reads the teams, and every write is refused by the computer before anything reaches the bots.
     const seen = await (await fetch(`${base}/api/bots`, { headers })).json() as RemoteBots; expect(seen.teams).toEqual([{ key, name: 'secret-project', paused: false, lead: null }]); expect(seen.bots[0].teamKey).toBe(key);
-    for (const write of [...writes, { action: 'skill-approve', botId, routineId }, { action: 'team-pause', team: 'C:\\not-a-key' }, 'not even an object']) { const refused = await send(write); expect([JSON.stringify(write), refused.status]).toEqual([JSON.stringify(write), 403]); expect((await refused.json() as { error: string }).error).toMatch(/Can start and stop agents/); }
+    for (const write of [...writes, { action: 'skill-approve', botId, routineId, skill: { name: 'x', description: 'y', instructions: 'z' } }, { action: 'team-pause', team: 'C:\\not-a-key' }, 'not even an object']) { const refused = await send(write); expect([JSON.stringify(write), refused.status]).toEqual([JSON.stringify(write), 403]); expect((await refused.json() as { error: string }).error).toMatch(/Can start and stop agents/); }
     expect(actions).toEqual([]);
     server.setCanRun(server.status().devices[0].id, true);
     for (const write of writes) expect([write.action, (await send(write)).status]).toEqual([write.action, 200]);
     expect(actions).toEqual(writes);
-    // Saving a skill is refused to every device, one that may start agents too, with what to do; a watch-only phone was told it may not act at all (above: it is refused before its request is read).
-    for (const body of [{ action: 'skill-approve', botId, routineId }, { action: 'skill-approve', botId, routineId, skill: { name: 'x', description: 'y', instructions: 'z' } }, { action: 'skill-approve' }]) { const refused = await send(body); expect(refused.status).toBe(403); expect((await refused.json() as { error: string }).error).toBe('Read and save this skill on the computer.'); }
+    // A skill keeps to the Bots page's schema (botSkillSchema): a name, up to 500 characters of use, up to 20,000 of text; no more fields; a skill is needed.
+    const skill = { name: 'Morning check', description: 'How ops does it.', instructions: 'Check the board.' };
+    for (const bad of [{ action: 'skill-approve', botId, routineId }, { action: 'skill-approve' }, { action: 'skill-approve', botId, routineId, skill: { ...skill, instructions: 'x'.repeat(20_001) } }, { action: 'skill-approve', botId, routineId, skill: { ...skill, description: 'y'.repeat(501) } }, { action: 'skill-approve', botId, routineId, skill: { ...skill, name: ' ' } }, { action: 'skill-approve', botId, routineId, skill: { ...skill, instructions: '  ' } }, { action: 'skill-approve', botId, routineId, skill: { ...skill, path: '/x' } }, { action: 'skill-approve', botId, routineId, skill, extra: 1 }])
+      expect([JSON.stringify(bad).slice(0, 80), (await send(bad)).status]).toEqual([JSON.stringify(bad).slice(0, 80), 400]);
     expect(actions).toEqual(writes);
     // Checked on the computer: a team is named only by a key (never a folder), ids are ids, nothing more is taken.
     for (const bad of [{ action: 'team-pause', team: 'C:\\Users\\me\\secret-project' }, { action: 'team-pause', team: 'project:c:/users/me/secret-project' }, { action: 'team-pause' }, { action: 'team-pause', team: key, directory: 'C:\\' }, { action: 'lesson-approve', botId, id: 'nope' }, { action: 'skill-dismiss', botId, routineId, skill: { name: 'x', description: 'y', instructions: 'z' } }, { action: 'team-remove', team: key }])

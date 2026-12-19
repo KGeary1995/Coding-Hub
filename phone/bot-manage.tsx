@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { rolesOffered } from '../shared/bot-roles';
 import { NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../shared/bot-notify';
-import { GITHUB_EVENTS, GITHUB_EVENT_NAMES, MAX_ROUTINES, routineTargets, type GitHubEvent, type RoutineTarget } from '../shared/bots';
+import { GITHUB_EVENTS, GITHUB_EVENT_NAMES, MAX_BOT_SKILLS, MAX_ROUTINES, routineTargets, skillProblem, SKILL_NAME_MAX, SKILL_TEXT_MAX, SKILL_USE_MAX, type GitHubEvent, type RoutineTarget } from '../shared/bots';
 import { cronOf, describeCron, localZone, pickOf, validZone, type CronPick } from '../shared/cron';
 import { PERMISSION_NAMES } from '../shared/agent-look';
-import type { RemoteBotManage, RemoteBotManaged, RemoteBotRun, RemoteBotSettings, RemoteBots, RemoteLevel, RemoteProject, RemoteRoutineSettings } from '../shared/remote';
+import type { RemoteBotAction, RemoteBotManage, RemoteBotManaged, RemoteBotRun, RemoteBotSettings, RemoteBots, RemoteLevel, RemoteProject, RemoteRoutineSettings, RemoteSkill, RemoteSkillOffer } from '../shared/remote';
 import { api } from './api';
 
 /**
@@ -17,6 +17,8 @@ const stamp = (iso: string) => { const date = new Date(iso); return Number.isNaN
 export const manageBot = async (action: RemoteBotManage) => await (await api('/api/bot-manage', { method: 'POST', body: JSON.stringify(action) })).json() as RemoteBotManaged;
 /** Sends a change and says it: `done` when it worked (with the Undo a removal offers), the computer's words when it did not. Answers whether it worked. */
 export type Manage = (action: RemoteBotManage, done: string) => Promise<boolean>;
+/** Approves an offered skill (POST /api/bot-action), said as `Manage` says what it did. */
+export type Approve = (action: Extract<RemoteBotAction, { action: 'skill-approve' }>, done: string) => Promise<boolean>;
 /** What is asked before a copy of a bot (or a team of copies) is made: a copy has the original's levels, Full access included, which the computer refuses unless it is confirmed. */
 export const COPY_NOTE = 'A copy has the same access as the original, and Full access if the original has it. Full access means the bot never asks: any command, any file. Make the copy?';
 export const FULL_NOTE = 'Full access means the bot never asks: any command, any file. Use it only for work you trust.';
@@ -43,6 +45,40 @@ export function settingsChange(was: RemoteBotSettings, form: SettingsForm, confi
   if (form.instructions !== was.instructions) change.instructions = form.instructions; if (JSON.stringify(facts) !== JSON.stringify(was.facts)) change.facts = facts;
   if (!Object.keys(change).length) return null;
   return { action: 'bot-update', botId: was.id, ...change, ...(confirmed && raisesToFull(was, form) ? { confirmFull: true as const } : {}) } as RemoteBotManage;
+}
+
+/** The request a skill form makes (a new skill, or `replaces`: the name of the one edited), or what to fix first: the Bots page's limits, which the computer checks again. */
+export function skillManage(botId: string, replaces: string | undefined, skill: RemoteSkill, skills: RemoteSkill[]): RemoteBotManage | { problem: string } {
+  const problem = skillProblem(skill, skills.filter((item) => item.name !== replaces).map((item) => item.name)) ?? (replaces === undefined && skills.length >= MAX_BOT_SKILLS ? `A bot keeps up to ${MAX_BOT_SKILLS} skills. Remove one first.` : null);
+  return problem ? { problem } : { action: 'skill-save', botId, skill: { name: skill.name.trim(), description: skill.description, instructions: skill.instructions }, ...(replaces !== undefined ? { replaces } : {}) };
+}
+/** One skill's form: its name, when to use it and its steps and rules. Controlled: the screen holds the form. */
+export function SkillEditor({ skill, set }: { skill: RemoteSkill; set: (next: RemoteSkill) => void }) {
+  return <div className="routine-form">
+    <label className="field">Name<input aria-label="Skill name" value={skill.name} maxLength={SKILL_NAME_MAX} onChange={(event) => set({ ...skill, name: event.target.value })} /></label>
+    <label className="field">When to use it<input aria-label="Skill use" value={skill.description} maxLength={SKILL_USE_MAX} onChange={(event) => set({ ...skill, description: event.target.value })} /></label>
+    <label className="field">The skill’s steps and rules<textarea aria-label="Skill text" rows={8} value={skill.instructions} maxLength={SKILL_TEXT_MAX} onChange={(event) => set({ ...skill, instructions: event.target.value })} /></label>
+  </div>;
+}
+/** A skill's text, to read: a skill is instructions the bot follows, shown as plain text. */
+export const SkillText = ({ skill }: { skill: RemoteSkill }) => <details className="skill-text"><summary>Read the skill</summary><p className="meta room-result">{skill.instructions}</p></details>;
+
+/** A bot's skills with their text to read, and Edit and Remove (asked first) for a phone that may start and stop agents. */
+export function SkillList({ skills, canRun, busy, removing, setRemoving, onEdit, onRemove }: { skills: RemoteSkill[]; canRun: boolean; busy: boolean; removing: string | null; setRemoving: (name: string | null) => void; onEdit: (skill: RemoteSkill) => void; onRemove: (skill: RemoteSkill) => void }) {
+  if (!skills.length) return <p className="meta">None yet.</p>;
+  return <ul className="plain bot-skills">{skills.map((skill) => <li key={skill.name} className="phone-card">
+    <strong>{skill.name}</strong>{skill.description && <p className="meta">{skill.description}</p>}<SkillText skill={skill} />
+    {canRun && (removing === skill.name ? <Confirm text={`Remove the skill ${skill.name}?`} yes="Remove" no="Keep it" onYes={() => onRemove(skill)} onNo={() => setRemoving(null)} />
+      : <div className="row"><button type="button" className="small" disabled={busy} aria-label={`Edit the skill ${skill.name}`} onClick={() => onEdit(skill)}>Edit</button><button type="button" className="small" disabled={busy} aria-label={`Remove the skill ${skill.name}`} onClick={() => setRemoving(skill.name)}>Remove</button></div>)}</li>)}</ul>;
+}
+/** The skills its runs offer, each in full: Approve (as it is) or Edit first, for a phone that may start and stop agents; any phone reads them. */
+export function OfferedSkills({ offered, canRun, busy, locked, onApprove, onEdit }: { offered: RemoteSkillOffer[]; canRun: boolean; busy: boolean; locked: string; onApprove: (offer: RemoteSkillOffer) => void; onEdit: (offer: RemoteSkillOffer) => void }) {
+  if (!offered.length) return null;
+  return <><h3>Skills it offers</h3><ul className="plain bot-skills">{offered.map((offer) => <li key={offer.routineId} className="phone-card" id={`offer-${offer.routineId}`}>
+    <strong>{offer.skill.name}</strong><p className="meta">Drafted from {offer.routine}.{offer.skill.description && ` ${offer.skill.description}`}</p><p className="meta room-result">{offer.skill.instructions}</p>
+    {canRun && <div className="row"><button type="button" className="primary small" disabled={busy} aria-label={`Approve the skill from ${offer.routine}`} onClick={() => onApprove(offer)}>Approve</button>
+      <button type="button" className="small" disabled={busy} aria-label={`Edit the skill from ${offer.routine} first`} onClick={() => onEdit(offer)}>Edit first</button></div>}</li>)}</ul>
+    {!canRun && <p className="dim setting-locked">{locked}</p>}</>;
 }
 
 /** A routine as the form holds it. `when`: the schedule's kind, or GitHub; a webhook routine has no form (it is changed on the computer). */
@@ -108,18 +144,21 @@ export function Confirm({ text, yes, no, onYes, onNo }: { text: string; yes: str
 
 /**
  * A bot's settings (docs/bots.md, section 24.9), read as the screen opens and after each change. A phone without Can start
- * and stop agents reads them and is told where to change that; the computer refuses every change from it anyway (403). A
- * skill's text, a webhook routine's secret and a bot's folder are never here: skills are listed by name, and are read and
- * saved on the computer.
+ * and stop agents reads them (its skills' text too) and is told where to change that; the computer refuses every change from
+ * it anyway (403). A webhook routine's secret and a bot's folder are never here. Skills are read, added, edited and removed
+ * here, and an offered skill is read in full and approved (the owner's decision of 2026-12-19).
  */
-export function BotSettingsScreen({ botId, canRun, manage, onBack, onRun, locked }: { botId: string; canRun: boolean; manage: Manage; onBack: () => void; onRun: (routineId: string) => void; locked: string }) {
+export function BotSettingsScreen({ botId, canRun, manage, approve, onBack, onRun, locked }: { botId: string; canRun: boolean; manage: Manage; approve: Approve; onBack: () => void; onRun: (routineId: string) => void; locked: string }) {
   const [bot, setBot] = useState<RemoteBotSettings | null>(null); const [runs, setRuns] = useState<RemoteBotRun[]>([]); const [error, setError] = useState('');
   const [form, setForm] = useState<SettingsForm | null>(null); const [asking, setAsking] = useState(false); const [problem, setProblem] = useState(''); const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<{ id?: string; form: RoutineForm } | null>(null); const [deleting, setDeleting] = useState<string | null>(null); const [showing, setShowing] = useState<string | null>(null);
+  /** The skill form: `replaces` a skill by its name, or `offer` an offered skill by its routine (saved as approved), or a new one. */
+  const [skillForm, setSkillForm] = useState<{ replaces?: string; offer?: string; skill: RemoteSkill } | null>(null); const [removingSkill, setRemovingSkill] = useState<string | null>(null);
   const read = (keep = false) => { api(`/api/bot-settings?botId=${encodeURIComponent(botId)}`).then((response) => response.json() as Promise<RemoteBotSettings>).then((answer) => { setBot(answer); if (!keep) setForm(settingsFormOf(answer)); setError(''); }).catch((reason) => setError((reason as Error).message));
     api(`/api/bot-runs?botId=${encodeURIComponent(botId)}`).then((response) => response.json() as Promise<RemoteBotRun[]>).then(setRuns).catch(() => {}); };
   useEffect(() => { read(); }, [botId]);
   const act = async (action: RemoteBotManage, done: string, keep = false) => { setBusy(true); const ok = await manage(action, done); setBusy(false); read(keep); return ok; };
+  const approveSkill = async (routineId: string, skill: RemoteSkill) => { setBusy(true); const ok = await approve({ action: 'skill-approve', botId, routineId, skill }, `${skill.name.trim()} is saved as one of ${bot?.name ?? 'the bot'}’s skills.`); setBusy(false); read(true); return ok; };
   if (error && !bot) return <section><button type="button" className="small" onClick={onBack}>Back to Bots</button><p className="error" role="alert">{error}</p></section>;
   if (!bot || !form) return <p className="dim">Loading…</p>;
   const set = (next: Partial<SettingsForm>) => setForm({ ...form, ...next });
@@ -148,8 +187,16 @@ export function BotSettingsScreen({ botId, canRun, manage, onBack, onRun, locked
         : <div className="row"><button type="button" className="primary small" onClick={() => void save(false)}>Save settings</button><button type="button" className="small" onClick={() => { setForm(settingsFormOf(bot)); setProblem(''); setAsking(false); }}>Undo my edits</button></div>}
     </fieldset>
     <h3>Skills</h3>
-    {bot.skills.length ? <ul className="plain">{bot.skills.map((skill) => <li key={skill}>{skill}</li>)}</ul> : <p className="meta">None yet.</p>}
-    <p className="meta">A skill’s text is instructions: it is read, added and saved on the computer, never here.</p>
+    <SkillList skills={bot.skills} canRun={canRun} busy={busy} removing={removingSkill} setRemoving={setRemovingSkill} onEdit={(skill) => { setProblem(''); setSkillForm({ replaces: skill.name, skill }); }} onRemove={(skill) => { setRemovingSkill(null); void act({ action: 'skill-remove', botId, name: skill.name }, `${skill.name} was removed.`, true); }} />
+    {canRun && !skillForm && bot.skills.length < MAX_BOT_SKILLS && <button type="button" className="small" disabled={busy} onClick={() => { setProblem(''); setSkillForm({ skill: { name: '', description: '', instructions: '' } }); }}>Add a skill</button>}
+    {skillForm && <div className="phone-card" role="group" aria-label="Skill"><h3>{skillForm.offer ? 'Review the offered skill' : skillForm.replaces !== undefined ? `Edit ${skillForm.replaces}` : 'New skill'}</h3>
+      <SkillEditor skill={skillForm.skill} set={(next) => setSkillForm({ ...skillForm, skill: next })} />
+      {problem && <p className="error" role="alert">{problem}</p>}
+      <div className="row"><button type="button" className="primary small" disabled={busy} onClick={() => {
+        if (skillForm.offer) { const found = skillProblem(skillForm.skill, []); if (found) { setProblem(found); return; } setProblem(''); void approveSkill(skillForm.offer, skillForm.skill).then((ok) => { if (ok) setSkillForm(null); }); return; }
+        const request = skillManage(botId, skillForm.replaces, skillForm.skill, bot.skills); if ('problem' in request) { setProblem(request.problem); return; } setProblem('');
+        void act(request, `${skillForm.skill.name.trim()} is saved.`, true).then((ok) => { if (ok) setSkillForm(null); }); }}>{skillForm.offer ? 'Approve skill' : 'Save skill'}</button><button type="button" className="small" onClick={() => { setSkillForm(null); setProblem(''); }}>Cancel</button></div></div>}
+    <OfferedSkills offered={bot.offered ?? []} canRun={canRun} busy={busy} locked={locked} onApprove={(offer) => void approveSkill(offer.routineId, offer.skill)} onEdit={(offer) => { setProblem(''); setSkillForm({ offer: offer.routineId, skill: offer.skill }); }} />
     <h3>Learning</h3>
     <p className="meta">{bot.learning ? `${bot.name} learns from its runs: lessons wait for you to approve them.` : `${bot.name} does not learn from its runs.`}</p>
     {canRun && <button type="button" className="small" disabled={busy} onClick={() => void act({ action: 'learning', botId, on: !bot.learning }, bot.learning ? `${bot.name} no longer learns from its runs.` : `${bot.name} now learns from its runs.`, true)}>{bot.learning ? 'Turn learning off' : 'Turn learning on'}</button>}

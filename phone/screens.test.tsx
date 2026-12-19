@@ -130,7 +130,7 @@ describe('the phone’s Bots screen, by team (docs/bots.md, section 24)', () => 
     expect(watch).toContain('2 bots, 1 working, 4 things wait for you'); expect(watch).toContain('Approving and dismissing needs Can start and stop agents'); expect(watch).toContain('>Open chat<');
   });
 
-  it('gathers a team’s Needs you in one place, every thing its heading counts: an approval in a chat, what is wrong with a bot, each lesson (Approve, Dismiss) and each skill (Dismiss only)', () => {
+  it('gathers a team’s Needs you in one place, every thing its heading counts: an approval in a chat, what is wrong with a bot, each lesson (Approve, Dismiss) and each skill (Read skill, Dismiss; its text is read and approved in the bot’s settings)', () => {
     const html = draw(true);
     // The card lists as many things as the heading's number says, and the same number: nothing is counted that is not a line here.
     expect(html.match(/<div class="phone-card team-needs">/g)).toHaveLength(1); expect(html).toContain('<h3>Needs you<span class="count waiting">4</span></h3>'); expect(html).toContain('>Coding-Hub<span class="count waiting" aria-hidden="true">4</span></h2>');
@@ -138,11 +138,15 @@ describe('the phone’s Bots screen, by team (docs/bots.md, section 24)', () => 
     // What is wrong with a bot: said, with where it is put right.
     expect(html).toContain('<strong>Vera: A routine needs a new secret</strong>'); expect(html).toContain('Put this right on the computer: open Bots there and choose Vera.');
     expect(html).toContain('Scout asks in its chat'); expect(html).toContain('Approve Write: notes.txt'); expect(html).toContain('aria-label="Open Scout’s chat to answer"');
-    // A lesson is shown whole and as text (never as markup); a skill's text is instructions and is not on the phone.
-    expect(html).toContain('Vera wants to keep a lesson'); expect(html).toContain('&lt;i&gt;Use the branch name.&lt;/i&gt;\nTag after the build.'); expect(html).toContain('<strong>Vera offers a skill for Morning check</strong>'); expect(html).toContain('Read and save it on the computer.');
+    // A lesson is shown whole and as text (never as markup); a skill's text is not in the polled list: it is read in the bot's settings.
+    expect(html).toContain('Vera wants to keep a lesson'); expect(html).toContain('&lt;i&gt;Use the branch name.&lt;/i&gt;\nTag after the build.'); expect(html).toContain('<strong>Vera offers a skill for Morning check</strong>'); expect(html).toContain('Its text is in Vera’s settings.');
     expect(html).toContain('aria-label="Approve Vera’s lesson from Deploy hook"'); expect(html).toContain('aria-label="Dismiss Vera’s lesson from Deploy hook"'); expect(html).toContain('aria-label="Dismiss Vera’s skill from Morning check"');
-    // A skill is never approved from a phone: there is one Approve, the lesson's.
+    // A skill is approved in the bot's settings, where its text is read: the card has one Approve, the lesson's.
     expect(html).not.toContain('Approve Vera’s skill'); expect(html.match(/>Approve</g)).toHaveLength(1); expect(html.match(/>Dismiss</g)).toHaveLength(2);
+  });
+  it('offers Read skill beside an offered skill to every phone, a watch-only one too (it opens the bot’s settings, where the text is read)', () => {
+    const tools = { manage: async () => true, openSettings: () => {}, adding: null, setAdding: () => {} };
+    for (const canRun of [true, false]) { const html = renderToStaticMarkup(<BotsList data={data} chats={chats} seen={{}} canRun={canRun} act={() => {}} openChannel={() => {}} openBotChat={() => {}} tools={tools} />); expect(html).toContain('aria-label="Read Vera’s skill from Morning check"'); expect(html).toContain('>Read skill</button>'); }
   });
 
   it('keeps the flat list for a computer that sends no teams, and counts unread replies from what this phone has read', () => {

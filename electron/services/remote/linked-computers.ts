@@ -16,7 +16,8 @@ import { AGENT_ID } from '../../../shared/agent-definition';
 import { agentLook, type AgentLook } from '../../../shared/agent-look';
 import { SCREEN_CLIPBOARD_LIMIT } from '../../../shared/screen';
 import { MAX_ROOM_TEXT } from '../../../shared/bot-room';
-import type { LinkedBotTeams, RemoteRoom, RemoteRoomRequest } from '../../../shared/remote';
+import type { LinkedBotSkills, LinkedBotTeams, RemoteBotManaged, RemoteRoom, RemoteRoomRequest, RemoteSkillManage } from '../../../shared/remote';
+import { MAX_BOT_SKILLS, SKILL_NAME_MAX, SKILL_TEXT_MAX, SKILL_USE_MAX } from '../../../shared/bots';
 import { REMOTE_WORK_ROUTE, updateTrace, type LinkedWorkAnswer, type RemoteWorkFamily } from '../../../shared/remote-repository';
 import { CLOCK_TIME } from '../../../shared/bot-notify';
 import { checkedWorkAnswer, WORK_BODY_LIMIT } from './linked-work-answers';
@@ -76,6 +77,12 @@ const LINK_BOTS_SCHEMA = z.object({ pausedAll: z.boolean().catch(false), teams: 
     learned: z.array(z.object({ kind: z.enum(['lesson', 'skill']), status: z.enum(['saved', 'pending', 'offered', 'undone']), routine: cut(120), at: z.string().max(40), text: cut(1000).optional().catch(undefined) })).max(20).optional().catch(undefined),
     waiting: z.array(z.object({ kind: z.enum(['lesson', 'skill']), id: z.string().min(1).max(100), routine: cut(120), at: z.string().max(40), text: cut(1000).optional().catch(undefined) })).max(50).optional().catch(undefined),
     problem: cut(200).optional().catch(undefined) })).max(500) });
+/**
+ * Another computer's bot settings (its GET /api/bot-settings), kept to what the Skills panel draws: each skill with its text (a Trace
+ * before 1.86.0 sends names only: asked to update) and the skills its runs offer, every one bounded as the Bots page bounds a skill.
+ */
+const linkedSkill = z.object({ name: z.string().min(1).max(SKILL_NAME_MAX * 4), description: z.string().max(SKILL_USE_MAX * 4).transform((text) => text.slice(0, SKILL_USE_MAX)), instructions: z.string().max(SKILL_TEXT_MAX * 2).transform((text) => text.slice(0, SKILL_TEXT_MAX)) });
+const BOT_SKILLS_SCHEMA = z.object({ id: z.string().min(1).max(100), name: cut(120), skills: z.array(linkedSkill).max(MAX_BOT_SKILLS), offered: z.array(z.object({ routineId: z.string().min(1).max(100), routine: cut(120), skill: linkedSkill })).max(50).optional().catch(undefined) });
 const roomText = z.string().max(MAX_ROOM_TEXT * 25).transform((text) => text.slice(0, MAX_ROOM_TEXT * 5)); const roomId = z.string().min(1).max(100); const roomAt = z.string().max(40);
 const ROOM_MESSAGE_SCHEMA = z.discriminatedUnion('kind', [z.object({ kind: z.literal('person'), id: roomId, at: roomAt, text: roomText, ask: roomText }), z.object({ kind: z.literal('handoff'), id: roomId, at: roomAt, fromName: cut(120), toName: cut(120), note: roomText }), z.object({ kind: z.literal('note'), id: roomId, at: roomAt, text: roomText }),
   z.object({ kind: z.literal('work'), id: roomId, at: roomAt, botId: roomId, name: cut(120), request: roomId, state: z.enum(['waiting', 'working', 'done', 'failed', 'stopped']), text: roomText.optional(), routing: z.literal(true).optional().catch(undefined), review: roomId.optional().catch(undefined), from: z.object({ name: cut(120) }).optional().catch(undefined) })]);
@@ -597,6 +604,22 @@ export class LinkedComputers implements RemoteRelay {
   async botAction(id: string, request: RemoteBotAction): Promise<{ said?: string }> {
     const answer = await this.checked(id, 'api/bot-action', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(60000) }, z.object({ said: cut(400).optional().catch(undefined) }), { old: 'change its bots from here', unreadable: 'an answer' });
     return answer.said ? { said: answer.said } : {};
+  }
+  /** A bot's skills there with their text, and those its runs offer (GET /api/bot-settings): the bot by its id there. A Trace there that sends names only is asked to update. */
+  async botSkills(id: string, botId: string): Promise<LinkedBotSkills> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, `api/bot-settings?botId=${encodeURIComponent(botId)}`, { signal: AbortSignal.timeout(20000) })).json(); }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to read its bots’ skills from here.`); throw error; }
+    if (Array.isArray((body as { skills?: unknown } | null)?.skills) && (body as { skills: unknown[] }).skills.some((skill) => typeof skill === 'string')) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to read its bots’ skills from here.`);
+    const read = BOT_SKILLS_SCHEMA.safeParse(body); if (!read.success) throw new HubError('LINK_FAILED', `${link.name} sent a bot’s settings Trace could not read.`);
+    return { id: read.data.id, name: read.data.name, skills: read.data.skills, offered: read.data.offered ?? [] };
+  }
+  /** Adds, edits or removes a skill there (POST /api/bot-manage); that computer checks the text and the limit again and words a refusal itself. A Trace there before 1.86.0 does not know these (400): asked to update. */
+  async botManage(id: string, request: RemoteSkillManage): Promise<RemoteBotManaged> {
+    const link = this.linked(id);
+    try { await this.checked(id, 'api/bot-manage', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(60000) }, z.unknown(), { old: 'change its bots’ skills from here', unreadable: 'an answer' }); }
+    catch (error) { if (error instanceof LinkFailed && error.status === 400) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to change its bots’ skills from here.`); throw error; }
+    return { ok: true };
   }
   /**
    * A bot's chat there, found by its bot (GET /api/bot-chats), for its tab to open: its events are kept from now on (a bot's

@@ -125,8 +125,8 @@ export function phoneTeams(data: Pick<BotData, 'bots' | 'teams'>): { team: BotTe
 }
 /**
  * The Bots page for a phone (docs/bots.md, sections 8 and 24): no settings, instructions or secrets. `learned`: a bot's
- * "What it learned" list (section 12); a skill's text is instructions (drafted from its routine's), so a phone gets only
- * its kind, status and routine. `teams`, and each bot's `teamKey`, `doing`, `needs`, `waiting` and `problem`, are what the phone
+ * "What it learned" list (section 12); this list is polled, so a skill's text is not in it (only its kind, status and
+ * routine): an offered skill is read in full in the bot's settings (`remoteBotSettings`, section 24.9). `teams`, and each bot's `teamKey`, `doing`, `needs`, `waiting` and `problem`, are what the phone
  * groups its list by: a team is named by its folder's last part and keyed by a hash, so no folder reaches a phone.
  */
 export function remoteBots(data: BotData, agentName: (id: string) => string, learned?: (botId: string) => LearnedItem[]): RemoteBots {
@@ -150,12 +150,10 @@ export function remoteBots(data: BotData, agentName: (id: string) => string, lea
 /**
  * What a phone's or a linked computer's bot action asks of the bots (POST /api/bot-action, after the computer checked
  * that the device may start and stop agents). A team is found by the key the device was given, never by a folder it
- * names. No device saves a skill: its text is instructions and is never sent, so it is read and saved on the computer
- * (the route refuses `skill-approve` itself; refused here too, whoever calls).
+ * names. A device approves an offered skill as the Bots page does (`bot-skill-save`: screened, within 20 skills): the
+ * owner's decision of 2026-12-19 (docs/bots.md, section 24.9). The route checks the right and the text's limits first.
  */
-export const SKILL_ON_COMPUTER = 'Read and save this skill on the computer.';
 export function botActionRequest(action: RemoteBotAction, data: Pick<BotData, 'bots' | 'teams'>): BotRequest {
-  if ((action as { action: string }).action === 'skill-approve') throw new HubError('SKILL_ON_COMPUTER', SKILL_ON_COMPUTER);
   if (action.action === 'run') return { action: 'bot-run-now', botId: action.botId, routineId: action.routineId };
   if (action.action === 'pause' || action.action === 'resume') return { action: 'bot-pause', id: action.botId, paused: action.action === 'pause' };
   if (action.action === 'pause-all' || action.action === 'resume-all') return { action: 'bot-pause-all', paused: action.action === 'pause-all' };
@@ -168,6 +166,7 @@ export function botActionRequest(action: RemoteBotAction, data: Pick<BotData, 'b
   if (action.action === 'lesson-approve') return { action: 'bot-learning-approve', botId: action.botId, id: action.id };
   if (action.action === 'lesson-dismiss') return { action: 'bot-learning-dismiss', botId: action.botId, id: action.id };
   if (action.action === 'lesson-undismiss') return { action: 'bot-learning-undismiss', botId: action.botId, id: action.id };
+  if (action.action === 'skill-approve') return { action: 'bot-skill-save', botId: action.botId, routineId: action.routineId, skill: { name: action.skill.name, description: action.skill.description, instructions: action.skill.instructions } };
   if (action.action === 'skill-dismiss') return { action: 'bot-skill-dismiss', botId: action.botId, routineId: action.routineId };
   throw new HubError('BOT_REQUEST', 'Trace on the computer does not know this bot request. Update Trace there.');
 }
