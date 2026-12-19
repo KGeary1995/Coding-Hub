@@ -127,3 +127,15 @@ describe('the report', () => {
     expect(inboxReport({ ...base, outcome: 'done', steps: [], summary: { kind: 'work', name: 'Scout', state: 'done', text: 'Fine.' } })).toContain('Scout answered it without handing anything on.');
   });
 });
+
+describe('settled files never hide a new request (review of 2026-12-19)', () => {
+  it('lists a new request though sixty refused files and their notes sort before it', async () => {
+    const os = await import('node:os'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-many-')); const { openInbox, listRequests } = await import('./inbox');
+    try {
+      const dirs = openInbox(dir);
+      for (let n = 0; n < 60; n++) { const name = `a${String(n).padStart(2, '0')}.gdoc`; fs.writeFileSync(path.join(dirs.requests, name), '{}'); fs.writeFileSync(path.join(dirs.requests, `${name}.refused.txt`), 'Save it as plain text.'); }
+      fs.writeFileSync(path.join(dirs.requests, 'zz-new.md'), 'Please check the build.');
+      expect(listRequests(dirs)[0].name).toBe('zz-new.md');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});

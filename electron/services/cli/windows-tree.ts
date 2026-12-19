@@ -50,7 +50,8 @@ class Lister {
   private child: ChildProcessWithoutNullStreams | null = null; private buffer = ''; private waiting: { mark: string; done: (rows: ProcessRow[] | null) => void }[] = [];
   private start() {
     const child = spawn(powershell(), ['-NoProfile', '-NonInteractive', '-NoLogo', '-Command', '-'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); this.child = child; this.buffer = '';
-    const gone = () => { if (this.child === child) this.child = null; for (const item of this.waiting.splice(0)) item.done(null); };
+    // Only while it is the one in use: an earlier child's late exit must not answer what was asked of the one started after it.
+    const gone = () => { if (this.child !== child) return; this.child = null; for (const item of this.waiting.splice(0)) item.done(null); };
     child.on('error', gone); child.on('exit', gone); child.stdin.on('error', () => {}); child.stderr.on('data', () => {});
     child.stdout.on('data', (chunk: Buffer) => {
       this.buffer += chunk.toString('utf8'); if (this.buffer.length > 8 * 1024 * 1024) { this.stop(); return; }

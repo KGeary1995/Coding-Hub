@@ -235,7 +235,9 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
     const sent = chatSent(session.id, message, attached, answering); if (again === undefined) { setText(''); setImages([]); } pinned.current = true;
     // A message that was not taken leaves the thread and goes back in the box (unless something new was written meanwhile), so nothing is lost or shown twice.
     // Kept by channel too, as the view may have closed meanwhile.
-    const restore = () => { const kept = chatDrafts.get(session.id); chatDrafts.set(session.id, { text: kept?.text || message, images: kept?.images.length ? kept.images : attached }); setText((current) => current || message); setImages((current) => current.length ? current : attached); };
+    // Something new written meanwhile is kept under it: neither is dropped (a held message is sent while the box usually has the next one in it).
+    const both = (now: string | undefined) => !now ? message : now.includes(message) ? now : [message, now].filter(Boolean).join('\n\n');
+    const restore = () => { const kept = chatDrafts.get(session.id); chatDrafts.set(session.id, { text: both(kept?.text), images: [...attached.filter((image) => !kept?.images.includes(image)), ...(kept?.images ?? [])] }); setText(both); setImages((current) => [...attached.filter((image) => !current.includes(image)), ...current]); };
     if (seating.length) { const why = await seatAgents(session.id, seating); if (why) { chatFailed(session.id, why, settles, sent); restore(); return; } }
     if (table || seating.length) { const failure = await tableRequest(session.id, { action: 'table-send', text: message, images: attached }); if (failure) { chatFailed(session.id, failure, settles, sent); restore(); } return; }
     // After Undo or Redo the agent is told first, with this message (withUndoNote); the thread shows what was written.

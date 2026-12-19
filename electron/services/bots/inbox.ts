@@ -79,15 +79,17 @@ export type Verdict = { kind: 'ignore' } | { kind: 'later' } | { kind: 'refuse';
 export interface Listed { name: string; file: string; size: number; mtimeMs: number; type: 'file' | 'link' | 'other'; links: number }
 /** The entries of `requests` (at most INBOX_SCAN_MAX files; folders are not looked at), each by its own lstat: a link is a link, never followed. */
 export function listRequests(dirs: InboxDirs): Listed[] {
-  const found: Listed[] = [];
-  for (const entry of fs.readdirSync(dirs.requests, { withFileTypes: true })) {
-    if (found.length >= INBOX_SCAN_MAX) break;
+  const found: (Listed & { rank: number })[] = []; const entries = fs.readdirSync(dirs.requests, { withFileTypes: true }).slice(0, INBOX_SCAN_MAX * 40); const names = new Set(entries.map((entry) => entry.name.toLowerCase()));
+  for (const entry of entries) {
     if (entry.isDirectory() && !entry.isSymbolicLink()) continue;
     const file = path.join(dirs.requests, entry.name); let stat: fs.Stats; try { stat = fs.lstatSync(file); } catch { continue; }
     if (stat.isDirectory() && !stat.isSymbolicLink()) continue;
-    found.push({ name: entry.name, file, size: stat.size, mtimeMs: stat.mtimeMs, type: stat.isSymbolicLink() ? 'link' : stat.isFile() ? 'file' : 'other', links: stat.nlink });
+    // New files first, then those already refused (their note is beside them), then what is ignored anyway: sixty settled
+    // files (thirty refused ones and their notes) would otherwise fill the list and hide every new request.
+    const lower = entry.name.toLowerCase(); const rank = inboxIgnored(entry.name) ? 2 : names.has(`${lower}.refused.txt`) ? 1 : 0;
+    found.push({ name: entry.name, file, size: stat.size, mtimeMs: stat.mtimeMs, type: stat.isSymbolicLink() ? 'link' : stat.isFile() ? 'file' : 'other', links: stat.nlink, rank });
   }
-  return found;
+  return found.sort((x, y) => x.rank - y.rank).slice(0, INBOX_SCAN_MAX).map(({ rank: _rank, ...item }) => item);
 }
 const decoder = new TextDecoder('utf-8', { fatal: true });
 /**
@@ -102,7 +104,8 @@ export function judge(item: Listed, now: number, canRead = true): Verdict {
   if (!/\.(?:md|txt)$/i.test(item.name)) return { kind: 'refuse', why: INBOX_REFUSED.type };
   if (!inboxNameOk(item.name) || item.name.length > 120) return { kind: 'refuse', why: INBOX_REFUSED.name };
   if (item.size > INBOX_MAX_BYTES) return { kind: 'refuse', why: INBOX_REFUSED.big };
-  if (!canRead || now - item.mtimeMs < INBOX_SETTLE_MS) return { kind: 'later' };
+  // Still being written: changed in the last few seconds. A time well in the future (a clock that was wrong) does not hold a file back for ever.
+  if (!canRead || (now - item.mtimeMs < INBOX_SETTLE_MS && item.mtimeMs - now < 60_000)) return { kind: 'later' };
   let bytes: Buffer;
   try {
     const fd = fs.openSync(item.file, 'r');

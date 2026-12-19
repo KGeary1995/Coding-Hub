@@ -61,7 +61,8 @@ const drafts = new Map<string, ChatDraft>(); const draftWatchers = new Set<() =>
 const watchDrafts = (watch: () => void) => { draftWatchers.add(watch); return () => { draftWatchers.delete(watch); }; };
 export const chatDraft = (key: string) => drafts.get(key) ?? NO_DRAFT;
 /** Whether any chat has an unsent message (the phone does not reload itself over one). */
-export const hasChatDrafts = () => drafts.size > 0;
+/** Something written here that is not sent yet: a draft in a box, or a message held until a reply ends (the phone does not reload itself over either). */
+export const hasChatDrafts = () => drafts.size > 0 || chatWaiting.size > 0;
 export function changeDraft(key: string, change: (draft: ChatDraft) => ChatDraft) {
   const next = change(chatDraft(key)); if (next.text || next.images.length) drafts.set(key, next); else drafts.delete(key);
   draftWatchers.forEach((watch) => watch());
@@ -167,7 +168,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
     if (step.kind === 'refuse') { setError(step.why); return false; }
     if (step.kind === 'compact') { setSending(true); pinned.current = true; const done = await act({ action: 'compact', sessionId, runId: runId! }); if (done) finish(); setSending(false); return done; }
     // Gemini and other custom agents answer one message at a time: one written during a reply is held, joined with any held before it, and sent once the reply has ended (below).
-    if (chat.busy && !table && !joinsReply(engine, agentId)) { hold(holdMessage(waiting, message, attached)); setError(''); finish(); return true; }
+    if (chat.busy && !table && !joinsReply(engine, agentId)) { hold(holdMessage(chatWaiting.get(draftKey) ?? null, message, attached)); setError(''); finish(); return true; }
     setSending(true); pinned.current = true;
     if (declining.length && !attached.length) {
       let sent = false; for (const requestId of declining) if (await act({ action: 'answer', sessionId, runId: runId!, requestId, allow: false, reason: message })) { sent = true; chatAnswered(keyOf(sessionId), requestId, false); }
