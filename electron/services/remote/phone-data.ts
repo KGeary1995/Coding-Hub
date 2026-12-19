@@ -9,6 +9,8 @@ import type { LearnedItem } from '../../../shared/bot-learning';
 import { describeCron } from '../../../shared/cron';
 import { DEFAULT_WARNING } from '../alerts';
 import { HubError } from '../cli/engine-adapter';
+import type { BotRoomView } from '../../../shared/bot-room';
+import type { RemoteRoom, RemoteRoomRequest } from '../../../shared/remote';
 
 /** What phones see of Usage, tasks, CLI history and memory: shaped here so no full path ever leaves this computer. */
 /** The last part of a folder's path, Windows or POSIX ('' for none): a phone is told a project's name, never where it is. */
@@ -130,4 +132,30 @@ export const MEMORY_NOTES = 30; export const MEMORY_CONTENT = 20000;
 export function remoteMemory(project: { project: string; directory: string }, notes: MemoryNote[]): RemoteMemory {
   return { project: project.project, name: lastSegment(project.directory),
     notes: [...notes].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, MEMORY_NOTES).map((note) => ({ id: note.id, title: note.title, author: note.author, createdAt: note.createdAt, content: note.content.slice(0, MEMORY_CONTENT) })) };
+}
+/**
+ * A team's room for a phone or a linked computer (docs/bots.md, section 23.9): the log's messages less what only this
+ * computer needs (a turn's run, session and marker, a panel's evidence), and the team by its key, never its folder.
+ */
+export function remoteRoom(view: BotRoomView, team: { key: string; name: string; paused: boolean }): RemoteRoom {
+  return { team: { key: team.key, name: team.name, paused: team.paused, lead: view.team.lead },
+    messages: view.messages.map((message): RemoteRoom['messages'][number] => message.kind === 'person' ? { kind: 'person', id: message.id, at: message.at, text: message.text, ask: message.ask }
+      : message.kind === 'handoff' ? { kind: 'handoff', id: message.id, at: message.at, fromName: message.fromName, toName: message.toName, note: message.note }
+      : message.kind === 'note' ? { kind: 'note', id: message.id, at: message.at, text: message.text }
+      : { kind: 'work', id: message.id, at: message.at, botId: message.botId, name: message.name, request: message.request, state: message.state, ...(message.text ? { text: message.text } : {}), ...(message.routing ? { routing: true as const } : {}), ...(message.review ? { review: message.review } : {}), ...(message.from ? { from: { name: message.from.name } } : {}) }),
+    working: view.working.map(({ botId, work, state }) => ({ botId, work, state })), ...(view.unreadable ? { unreadable: true as const } : {}), ...(view.teamsUnread ? { teamsUnread: true as const } : {}), ...(view.stopped ? { stopped: view.stopped } : {}) };
+}
+/**
+ * A device's request for a team's room, done: the team is found by the key /api/bots gave it among this computer's own
+ * (a folder is never taken from a device), then asked as the window asks (`bot-room`, `bot-room-send`, `bot-room-stop`),
+ * under every rule of the room. The group of bots with their own folder is no team and has no room. The route decides who may send or stop.
+ */
+export async function runBotRoom(bots: { data(): Pick<BotData, 'bots' | 'teams'>; execute(request: BotRequest): Promise<unknown> }, request: RemoteRoomRequest): Promise<RemoteRoom> {
+  const found = phoneTeams(bots.data()).find((item) => item.key === request.team);
+  if (!found) throw new HubError('TEAM_MISSING', 'This team is no longer on the computer. Refresh the list.');
+  const directory = found.team.directory; if (directory === null) throw new HubError('TEAM_OWN', 'Bots that are not in a project have no team room.');
+  const asked = await bots.execute(request.action === 'read' ? { action: 'bot-room', directory } : request.action === 'send' ? { action: 'bot-room-send', directory, text: request.text } : { action: 'bot-room-stop', directory, botId: request.botId, ...(request.work ? { work: request.work } : {}) }) as BotRoomView;
+  // A send or a stop may have changed the team (a pause, a lead): its name and pause are read again.
+  const now = phoneTeams(bots.data()).find((item) => item.key === request.team) ?? found;
+  return remoteRoom(asked, { key: now.key, name: now.name, paused: now.team.paused });
 }

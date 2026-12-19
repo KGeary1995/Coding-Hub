@@ -14,6 +14,7 @@ import { CHANNEL_STATES } from '../../state/channel-state';
 import { remoteChannelState } from '../../../shared/channel-state';
 import { LinkedScreen } from './LinkedScreen';
 import { LinkedHistory } from './LinkedHistory';
+import { LinkedBotTeamsView } from './LinkedBots';
 import { LinkedSettings } from './LinkedSettings';
 import { useTraceControls } from './LinkedTraceControls';
 import { ENGINE_ICONS } from '../tile/engine-icons';
@@ -161,9 +162,10 @@ export function LinkedComputerView() {
   const computerId = useWorkspaceStore((state) => state.computerId);
   const computer = useLinkedStore((state) => state.computers.find((item) => item.id === computerId));
   const addError = useLinkedStore((state) => state.addError);
-  // The tab shows its channels, its screen or its conversations (History), one at a time.
+  // The tab shows its channels, its screen, its conversations (History) or its bots and their team rooms, one at a time.
   const [screenOf, setScreenOf] = useState<string | null>(null); const showScreen = Boolean(computer && screenOf === computer.id);
   const [historyOf, setHistoryOf] = useState<string | null>(null); const showHistory = Boolean(computer && historyOf === computer.id) && !showScreen;
+  const [botsOf, setBotsOf] = useState<string | null>(null); const showBots = Boolean(computer && botsOf === computer.id) && !showScreen && !showHistory;
   // Every channel's current screen, whenever the tab opens, reconnects, or a channel starts a new run.
   const runs = computer?.channels.map((channel) => `${channel.sessionId}:${channel.runId}`).join() ?? '';
   useEffect(() => { if (computer?.connected) void workbench({ action: 'linked-watch', id: computer.id }).catch(() => {}); }, [computer?.id, computer?.connected, runs]);
@@ -178,12 +180,14 @@ export function LinkedComputerView() {
       <span className="tr-spacer" />
       {trace.buttons}
       {/* Toggles keep their names: pressed shows the view, pressed again goes back (audit F10; it read "Channels, pressed"). */}
-      <button className="tr-detail-button" aria-pressed={showHistory} disabled={!computer.connected && !showHistory} title={showHistory ? `Back to ${computer.name}'s channels` : `${computer.name}'s Claude Code, Codex and Gemini conversations, to resume there`} onClick={() => { setScreenOf(null); setHistoryOf(showHistory ? null : computer.id); }}><History size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">History</span></button>
+      <button className="tr-detail-button" aria-pressed={showHistory} disabled={!computer.connected && !showHistory} title={showHistory ? `Back to ${computer.name}'s channels` : `${computer.name}'s Claude Code, Codex and Gemini conversations, to resume there`} onClick={() => { setScreenOf(null); setBotsOf(null); setHistoryOf(showHistory ? null : computer.id); }}><History size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">History</span></button>
+      {/* Its bots by team, and each team's room (docs/bots.md, sections 23.9 and 24.5). */}
+      <button className="tr-detail-button" aria-pressed={showBots} disabled={!computer.connected && !showBots} title={showBots ? `Back to ${computer.name}'s channels` : `${computer.name}'s bots and their team rooms`} onClick={() => { setScreenOf(null); setHistoryOf(null); setBotsOf(showBots ? null : computer.id); }}><Bot size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Bots</span></button>
       {/* Its own screen-sharing server answers even while Trace there is closed. */}
-      <button className="tr-detail-button" aria-pressed={showScreen} title={showScreen ? `Back to ${computer.name}'s channels` : `Show and control ${computer.name}'s screen (macOS Screen Sharing)`} onClick={() => { setHistoryOf(null); setScreenOf(showScreen ? null : computer.id); }}><MonitorPlay size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Screen</span></button></header>
+      <button className="tr-detail-button" aria-pressed={showScreen} title={showScreen ? `Back to ${computer.name}'s channels` : `Show and control ${computer.name}'s screen (macOS Screen Sharing)`} onClick={() => { setHistoryOf(null); setBotsOf(null); setScreenOf(showScreen ? null : computer.id); }}><MonitorPlay size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Screen</span></button></header>
     {trace.line}
     {addError && <div className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{addError}</span><button className="icon-button small" aria-label="Dismiss this notice" onClick={() => useLinkedStore.setState({ addError: '' })}><X  aria-hidden="true" /></button></div>}
-    {showScreen ? <LinkedScreen key={computer.id} computer={computer} onClose={() => setScreenOf(null)} /> : showHistory ? <LinkedHistory key={computer.id} computer={computer} onChannels={() => setHistoryOf(null)} /> : <>
+    {showScreen ? <LinkedScreen key={computer.id} computer={computer} onClose={() => setScreenOf(null)} /> : showHistory ? <LinkedHistory key={computer.id} computer={computer} onChannels={() => setHistoryOf(null)} /> : showBots ? <LinkedBotTeamsView key={computer.id} computer={computer} onChannels={() => setBotsOf(null)} /> : <>
       <LinkedBotChats key={computer.id} computer={computer} />
       {computer.connected && !computer.channels.length && <div className="ui-empty linked-empty"><Monitor aria-hidden="true" /><h2>No channels on {computer.name}</h2><p>Add one with + Channel.</p></div>}
       {/* Not connected and no reason yet: still connecting, which is not a failure. */}

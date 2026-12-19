@@ -62,3 +62,10 @@
 .linked-history-head { display: flex; align-items: center; gap: 8px; }
 .linked-history-head .ui-input { flex: 1; min-width: 0; max-width: 420px; }
 .linked-history-list .ui-row { align-items: center; }
+.linked-bots, .linked-room { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow: auto; padding: 12px; }
+.linked-bot-team-head, .linked-room-head { display: flex; align-items: center; gap: 8px; } .linked-bot-team-head h3, .linked-room-head h2 { margin: 0; font: var(--tr-t-title); }
+.linked-room-log { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.linked-room-person { align-self: flex-end; max-width: min(560px, 100%); padding: 8px 12px; border-radius: var(--tr-radius-md, 8px); background: var(--tr-hover); } .linked-room-person p, .linked-room-result { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.linked-room-line { display: flex; flex-direction: column; align-items: center; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
+.linked-room-work { padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-radius-md, 8px); } .linked-room-work-head { display: flex; align-items: center; gap: 8px; min-width: 0; } .linked-room-result.failed { color: var(--tr-danger); }
+.linked-room-box { display: flex; align-items: flex-end; gap: 8px; } .linked-room-box textarea { flex: 1; min-width: 0; resize: vertical; }

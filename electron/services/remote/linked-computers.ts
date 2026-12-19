@@ -13,6 +13,8 @@ import { ScreenMirror } from './screen-mirror';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import { agentLook, type AgentLook } from '../../../shared/agent-look';
 import { SCREEN_CLIPBOARD_LIMIT } from '../../../shared/screen';
+import { MAX_ROOM_TEXT } from '../../../shared/bot-room';
+import type { LinkedBotTeams, RemoteRoom, RemoteRoomRequest } from '../../../shared/remote';
 
 /** A computer found through the Drive sync folder: its sync identity, and its remote's address when it has one. */
 export interface AdvertisedComputer { id: string; name: string; url: string | null }
@@ -55,6 +57,18 @@ const HISTORY_SCHEMA = z.array(z.object({ key: z.string().min(1).max(200), engin
 /** Another computer's bots' chats (its RemoteBotChat[]): only what its tab says of them, long texts cut, anything else dropped. */
 const cut = (max: number) => z.string().max(10000).transform((text) => text.slice(0, max));
 const BOT_CHATS_SCHEMA = z.array(z.object({ botId: z.string().min(1).max(100), name: cut(120).optional().catch(undefined), team: cut(120).optional().catch(undefined), running: z.boolean(), busy: z.boolean().catch(false), waiting: cut(300).nullable().catch(null), workspace: z.boolean().catch(false) })).max(200);
+/**
+ * Another computer's bots by team (its GET /api/bots) and a team's room (its GET /api/bot-room), checked here: names and
+ * words cut, the team a bot is in by its key, and what a newer Trace adds dropped. A message of a kind this Trace does
+ * not know is left out of the room, not the whole room.
+ */
+const LINK_BOTS_SCHEMA = z.object({ pausedAll: z.boolean().catch(false), teams: z.array(z.object({ key: z.string().regex(/^(own|t[0-9a-f]{20})$/), name: cut(120), paused: z.boolean().catch(false), lead: z.string().max(100).nullable().catch(null), own: z.literal(true).optional().catch(undefined) })).max(200).optional(),
+  bots: z.array(z.object({ id: z.string().min(1).max(100), name: cut(120), title: cut(120).catch(''), teamKey: z.string().max(40).optional().catch(undefined), doing: cut(200).optional().catch(undefined), needs: z.number().int().min(0).max(1000).optional().catch(undefined), paused: z.boolean().catch(false) })).max(500) });
+const roomText = z.string().max(MAX_ROOM_TEXT * 25).transform((text) => text.slice(0, MAX_ROOM_TEXT * 5)); const roomId = z.string().min(1).max(100); const roomAt = z.string().max(40);
+const ROOM_MESSAGE_SCHEMA = z.discriminatedUnion('kind', [z.object({ kind: z.literal('person'), id: roomId, at: roomAt, text: roomText, ask: roomText }), z.object({ kind: z.literal('handoff'), id: roomId, at: roomAt, fromName: cut(120), toName: cut(120), note: roomText }), z.object({ kind: z.literal('note'), id: roomId, at: roomAt, text: roomText }),
+  z.object({ kind: z.literal('work'), id: roomId, at: roomAt, botId: roomId, name: cut(120), request: roomId, state: z.enum(['waiting', 'working', 'done', 'failed', 'stopped']), text: roomText.optional(), routing: z.literal(true).optional().catch(undefined), review: roomId.optional().catch(undefined), from: z.object({ name: cut(120) }).optional().catch(undefined) })]);
+const ROOM_SCHEMA = z.object({ team: z.object({ key: z.string().regex(/^t[0-9a-f]{20}$/), name: cut(120), paused: z.boolean().catch(false), lead: roomId.nullable().catch(null) }), messages: z.array(z.unknown()).max(600), working: z.array(z.object({ botId: roomId, work: roomId, state: z.enum(['waiting', 'working']) })).max(200).catch([]),
+  unreadable: z.literal(true).optional().catch(undefined), teamsUnread: z.literal(true).optional().catch(undefined), stopped: z.object({ running: z.boolean(), waiting: z.number().int().min(0).max(10000) }).optional().catch(undefined) });
 /** Another computer's channel settings (its GET /api/channel-settings, from 1.27): fields it adds later are dropped, long lists cut. */
 const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean(), running: z.boolean(),
   permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(),
@@ -440,6 +454,34 @@ export class LinkedComputers implements RemoteRelay {
     // A Trace there that does not name each chat's bot (before this) cannot be said: nothing is, rather than chats with no names.
     const named = listed.data.filter((chat) => chat.name);
     return { bots: named.length, running: named.flatMap((chat): LinkedBotChat[] => !chat.running || chat.workspace ? [] : [{ botId: chat.botId, name: chat.name!, ...(chat.team ? { team: chat.team } : {}), busy: chat.busy, waiting: chat.waiting }]) };
+  }
+  /**
+   * Its bots by team (its GET /api/bots, which a linked computer reads as a phone does), checked and cut to what the tab
+   * shows. Read when the person asks, never in the background: that route carries every bot's picture. A Trace there from
+   * before bots had teams sends none, and is said to need updating, since a room is asked for by a team's key.
+   */
+  async botTeams(id: string): Promise<LinkedBotTeams> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, 'api/bots', { signal: AbortSignal.timeout(20000) })).json(); }
+    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to see its bots from here.`); throw error; }
+    const listed = LINK_BOTS_SCHEMA.safeParse(body); if (!listed.success) throw new HubError('LINK_FAILED', `${link.name} sent a list of bots Trace could not read.`);
+    if (!listed.data.teams) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to see its bot teams from here.`);
+    return { pausedAll: listed.data.pausedAll, teams: listed.data.teams.map((team) => ({ ...team, bots: listed.data.bots.filter((bot) => bot.teamKey === team.key).map(({ id: botId, name, title, doing, needs, paused }) => ({ id: botId, name, title, ...(doing ? { doing } : {}), ...(needs ? { needs } : {}), paused })) })) };
+  }
+  /**
+   * A team's room there (its GET /api/bot-room, POST /api/bot-room-send and -stop): read, written to or a bot's work
+   * stopped, the team by the key its /api/bots gave. This computer's link key may start and stop agents there, so it
+   * is not refused for that; the computer there decides all the same. A Trace there before team rooms reached phones answers 404.
+   */
+  async botRoom(id: string, request: RemoteRoomRequest): Promise<RemoteRoom> {
+    const link = this.linked(id); let body: unknown;
+    try {
+      const reply = request.action === 'read' ? await this.request(link, `api/bot-room?team=${encodeURIComponent(request.team)}`, { signal: AbortSignal.timeout(20000) })
+        : await this.request(link, request.action === 'send' ? 'api/bot-room-send' : 'api/bot-room-stop', { method: 'POST', body: JSON.stringify(request.action === 'send' ? { team: request.team, text: request.text } : { team: request.team, botId: request.botId, ...(request.work ? { work: request.work } : {}) }), signal: AbortSignal.timeout(60000) });
+      body = await reply.json();
+    } catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to use its team rooms from here.`); throw error; }
+    const room = ROOM_SCHEMA.safeParse(body); if (!room.success) throw new HubError('LINK_FAILED', `${link.name} sent a team room Trace could not read.`);
+    return { ...room.data, messages: room.data.messages.flatMap((message) => { const read = ROOM_MESSAGE_SCHEMA.safeParse(message); return read.success ? [read.data] : []; }) };
   }
   /** Resumes one of its conversations there, as a new channel in its own workspace (its window adds it, as its phones' Resume does). */
   async resumeHistory(id: string, key: string) {

@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { PLAN_NAME, readingTime, type PlanLimits } from '../shared/plan-limits';
 import { elsewhereTotal } from '../shared/hub';
 import { botTone } from '../shared/bots';
-import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteUsage } from '../shared/remote';
+import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteRoom, RemoteRoomMessage, RemoteTask, RemoteUsage } from '../shared/remote';
+import { ROOM_STATE_WORD, stopWords, tooLong, workTitle } from '../shared/bot-room';
 import type { RemoteBotChat } from '../shared/bot-chat';
 import { PHONE_SETTINGS, type PhoneSetting, type PhoneSettings } from '../shared/phone-settings';
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
@@ -254,7 +255,7 @@ export async function botAct(send: () => Promise<unknown>, done: string, undo: A
   try { const answer = await send() as { said?: unknown } | null | undefined; say({ text: typeof answer?.said === 'string' ? answer.said : done, ...(undo ? { undo } : {}) }); } catch (error) { say({ text: (error as Error).message }); }
   reload();
 }
-interface BotsListProps { data: RemoteBots; chats: RemoteBotChat[] | null; seen: Record<string, BotReplies>; canRun: boolean; act: Act; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean; openBotChat?: (botId: string, name: string) => void }
+interface BotsListProps { data: RemoteBots; chats: RemoteBotChat[] | null; seen: Record<string, BotReplies>; canRun: boolean; act: Act; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean; openBotChat?: (botId: string, name: string) => void; /** Opens a team's room (docs/bots.md, section 23.9). */ openRoom?: (team: PhoneTeam) => void }
 /**
  * A team's Needs you, in one place (docs/bots.md, section 24), every thing its heading counts: each approval or question
  * in a bot's chat (answered in that chat), each lesson that waits, shown whole (Approve, Dismiss), each skill offered
@@ -280,7 +281,7 @@ function TeamNeeds({ bots, chats, canRun, act, open }: { bots: PhoneBot[]; chats
     {!canRun && items.length > 0 && <p className="dim setting-locked">{needsRun('Approving and dismissing')}</p>}</div>;
 }
 /** The bots, a team at a time as the computer's Bots page has them (docs/bots.md, section 24): drawn from what was read, so it is checked as markup. */
-export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = null, hasChannel = () => true, openBotChat }: BotsListProps) {
+export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = null, hasChannel = () => true, openBotChat, openRoom }: BotsListProps) {
   // A chat that is still a channel on the computer is read as that channel (its own Replied), so it has no count here.
   const unread = (bot: PhoneBot) => { const chat = chatOf(chats, bot.id); return chat?.workspace ? 0 : unreadReplies(chat?.replies, seen[bot.id]); };
   // Its chat: on the computer's Bots page, opened here by its bot; or, while it is still a channel there, as that channel (when it runs).
@@ -308,6 +309,8 @@ export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = 
     const needs = bots.reduce((sum, bot) => sum + botNeeds(bot, chats), 0); const fresh = bots.reduce((sum, bot) => sum + unread(bot), 0); const lead = bots.find((bot) => bot.id === team.lead);
     return <section key={team.key} className="bot-team" aria-labelledby={`team-${team.key}`}>
       <div className="bot-team-head"><h2 id={`team-${team.key}`}>{team.name}{needs > 0 && <span className="count waiting" aria-hidden="true">{needs}</span>}</h2>
+        {/* The team's room: read by every paired phone, written to by one that may start and stop agents (the computer decides). The own-folder group has none. */}
+        {openRoom && !team.own && bots.length > 0 && <button type="button" className="small" aria-label={`Open the ${team.name} team room`} onClick={() => openRoom(team)}>Team room</button>}
         {/* A team is paused and resumed as a whole; the group of bots with their own folder is no team (Pause all, or each bot's own). */}
         {canRun && !team.own && <button type="button" className="small" aria-label={`${team.paused ? 'Resume' : 'Pause'} the team ${team.name}`} onClick={() => act({ action: team.paused ? 'team-resume' : 'team-pause', team: team.key }, team.paused ? `${team.name} resumed: its bots’ schedules go on from now.` : `${team.name} paused.`)}>{team.paused ? 'Resume the team' : 'Pause the team'}</button>}</div>
       <p className="meta bot-team-line">{teamLine(team, bots, needs, fresh)}{lead ? ` · Led by ${lead.name}` : ''}</p>
@@ -316,12 +319,55 @@ export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = 
       {bots.length ? <div className="rows">{bots.map(row)}</div> : <p className="dim">No bots in this team yet. Add one on the computer (Bots).</p>}
     </section>; })}</>;
 }
+/**
+ * A team's Team room as the phone shows it (docs/bots.md, section 23.9): the person's messages, "Scout handed this to
+ * Vera" lines, the computer's notes and each bot's work card with its state and result, drawn from what was read, so it is checked as markup. Stop is offered on a card that is waiting or working, to a phone that may start and stop agents.
+ */
+export function RoomLog({ room, canRun, busy, onStop }: { room: RemoteRoom; canRun: boolean; busy: boolean; onStop: (message: Extract<RemoteRoomMessage, { kind: 'work' }>) => void }) {
+  if (!room.messages.length) return <p className="dim">Nothing has been asked of this team yet.</p>;
+  return <ol className="room-log">{room.messages.map((message) => {
+    if (message.kind === 'person') return <li key={message.id} className="room-person"><p className="meta">You · {when(message.at)}</p><p>{message.text}</p></li>;
+    if (message.kind === 'handoff') return <li key={message.id} className="room-line"><p className="meta">{message.fromName} handed this to {message.toName}</p>{message.note && <p className="meta">{message.note}</p>}</li>;
+    if (message.kind === 'note') return <li key={message.id} className="room-line"><p className="meta">{message.text}</p></li>;
+    const request = room.messages.find((item): item is Extract<RemoteRoomMessage, { kind: 'person' }> => item.kind === 'person' && item.id === message.request); const live = message.state === 'waiting' || message.state === 'working';
+    return <li key={message.id} className={`phone-card room-work ${message.state}`}><div className="row"><strong>{message.name}</strong><span className="dim">{ROOM_STATE_WORD[message.state]}</span></div>
+      <p className="meta">{workTitle(message, request)}</p>
+      {message.text && <p className={message.state === 'failed' ? 'room-result run-failed' : 'room-result'}>{message.text}</p>}
+      {canRun && live && <div className="row"><button type="button" className="small" disabled={busy} aria-label={`Stop ${message.name}’s work on this request`} onClick={() => onStop(message)}>Stop</button></div>}</li>;
+  })}</ol>;
+}
+/**
+ * A team's room on this screen: read as it opens, when the computer says bots changed (the same event the Bots list
+ * reads its chats on) and after each message or Stop. A message and a Stop need Can start and stop agents; the computer
+ * refuses both (403) from a watch-only phone whatever this screen shows. Not a live mirror of a bot's turn: its card shows its state and result.
+ */
+export function TeamRoomScreen({ team, canRun, onBack }: { team: Pick<NonNullable<RemoteBots['teams']>[number], 'key' | 'name'>; canRun: boolean; onBack: () => void }) {
+  const [room, setRoom] = useState<RemoteRoom | null>(null); const [error, setError] = useState(''); const [note, setNote] = useState(''); const [text, setText] = useState(''); const [busy, setBusy] = useState(false);
+  const read = () => { api(`/api/bot-room?team=${encodeURIComponent(team.key)}`).then((response) => response.json() as Promise<RemoteRoom>).then((answer) => { setRoom(answer); setError(''); }).catch((reason) => setError((reason as Error).message)); };
+  useEffect(() => { read(); window.addEventListener(BOT_CHATS_EVENT, read); return () => window.removeEventListener(BOT_CHATS_EVENT, read); }, [team.key]);
+  async function act(path: string, body: unknown, after?: (answer: RemoteRoom) => void) { setBusy(true); setNote(''); setError(''); try { const answer = await (await post(path, body)).json() as RemoteRoom; setRoom(answer); after?.(answer); } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); } }
+  const send = () => { const message = text.trim(); const long = tooLong(message); if (long) { setError(long); return; } if (message) void act('/api/bot-room-send', { team: team.key, text: message }, () => setText('')); };
+  const held = room?.teamsUnread ? 'The computer cannot read its teams’ records, so this room cannot be used until they are started again there.' : room?.team.paused ? `The ${team.name} team is paused. Resume the team to ask it.` : '';
+  return <section className="team-room" aria-label={`${team.name} team room`}>
+    <div className="row"><button type="button" className="small" onClick={onBack}>Back to Bots</button><button type="button" className="small" disabled={busy} onClick={read}>Refresh</button></div>
+    <h2>{team.name} team room</h2>
+    {error && <p className="error" role="alert">{error}</p>}{note && <p className="dim" role="status">{note}</p>}
+    {!room && !error && <p className="dim">Loading…</p>}
+    {room?.unreadable && <p className="error" role="alert">This room’s log could not be read on the computer.</p>}
+    {room && <RoomLog room={room} canRun={canRun} busy={busy} onStop={(work) => void act('/api/bot-room-stop', { team: team.key, botId: work.botId, work: work.id }, (answer) => { if (answer.stopped) setNote(stopWords(work.name, answer.stopped)); })} />}
+    {room && (canRun
+      ? <div className="room-box"><textarea rows={3} aria-label={`Message for ${team.name}`} placeholder={`Ask ${team.name}. Start with @name to send it to one bot.`} value={text} disabled={busy} onChange={(event) => setText(event.target.value)} />
+        {held && <p className="dim" role="status">{held}</p>}
+        <div className="row"><button type="button" className="primary small" disabled={busy || !text.trim()} onClick={send}>Send</button></div></div>
+      : <p className="dim setting-locked">{needsRun('Writing to a team room and stopping a bot')}</p>)}
+  </section>;
+}
 /** Bots (docs/bots.md, sections 8 and 24): each team and its bots; run a routine now, pause a bot, a team or all, approve what waits, and open a bot's chat. */
 /** `focus`: the bot an alert was about (docs/bots.md, section 14), scrolled to and marked once the list is read. */
 /** `hasChannel`: whether a bot's chat is a channel the phone can open now (it is one only while it runs on the computer). */
 /** `openBotChat`: a bot's chat the computer runs on its Bots page, which is no channel (docs/bots.md, section 22). */
 export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () => true, openBotChat }: { canRun: boolean; openChannel: (sessionId: string) => void; focus?: string | null; hasChannel?: (sessionId: string) => boolean; openBotChat?: (botId: string, name: string) => void }) {
-  const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState<ActNote | null>(null);
+  const [data, error, reload] = useRoute<RemoteBots>('/api/bots'); const [note, setNote] = useState<ActNote | null>(null); const [room, setRoom] = useState<PhoneTeam | null>(null);
   // Each bot's chat: running, replying, waiting for an approval, or a channel in the computer's workspace (read apart: /api/bots keeps its shape).
   const [chats, , reloadChats] = useRoute<RemoteBotChat[]>('/api/bot-chats');
   // What this phone has read of each chat, as it was when the screen opened (opening a chat reads it: phone/main.ts).
@@ -332,12 +378,13 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
   const act: Act = (action, done, undo) => { setNote(null); void botAct(() => post('/api/bot-action', action), done, undo, setNote, reload); };
   if (error) return <LoadError message={error} onRetry={reload} />;
   if (!data) return <p className="dim">Loading…</p>;
+  if (room) return <TeamRoomScreen team={room} canRun={canRun} onBack={() => { setRoom(null); reload(); }} />;
   return <>
     {note && <p className="dim bots-note" role="status">{note.text}{note.undo && <> <button type="button" className="small" onClick={() => act(note.undo!.action, note.undo!.done)}>Undo</button></>}</p>}
     {!canRun && <p className="dim setting-locked">{needsRun('Running and pausing bots')}</p>}
     {canRun && data.bots.length > 0 && <div className="row bots-all"><button type="button" className="small" onClick={() => act({ action: data.pausedAll ? 'resume-all' : 'pause-all' }, data.pausedAll ? 'Bots resumed.' : 'Every bot is paused.')}>{data.pausedAll ? 'Resume all' : 'Pause all'}</button></div>}
     {!data.bots.length && !data.teams?.some((team) => !team.own) && <Empty title="No bots">Make a bot on the computer (Bots).</Empty>}
-    <BotsList data={data} chats={chats} seen={seen} canRun={canRun} act={act} openChannel={openChannel} focus={focus} hasChannel={hasChannel} {...(openBotChat ? { openBotChat } : {})} />
+    <BotsList data={data} chats={chats} seen={seen} canRun={canRun} act={act} openChannel={openChannel} focus={focus} hasChannel={hasChannel} openRoom={setRoom} {...(openBotChat ? { openBotChat } : {})} />
     <p className="dim">Bots and teams are made and changed on the computer.</p>
   </>;
 }
