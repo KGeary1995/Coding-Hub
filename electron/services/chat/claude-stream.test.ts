@@ -90,6 +90,18 @@ describe('Claude chat protocol', () => {
       const dones = () => events.filter((event) => event.type === 'done').length;
       return { events, stream, written, push, echo, lifecycle, result, send, dones };
     };
+    it('Claude Code 2.1.353 (recorded 2026-12-19): a message sent mid-reply is answered as a reply of its own, or joins a tool wait; one done each time', () => {
+      const a = setup(); const first = a.send('first'); a.lifecycle(first, 'queued'); a.lifecycle(first, 'started'); a.echo(first);
+      const second = a.send('second'); a.lifecycle(second, 'queued');
+      a.result({ user_message_uuids: [first] }); a.lifecycle(first, 'completed'); expect(a.dones()).toBe(0);
+      a.lifecycle(second, 'started'); a.push({ type: 'system', subtype: 'init' }); a.echo(second); a.result({ user_message_uuids: [second] }); a.lifecycle(second, 'completed');
+      expect(a.dones()).toBe(1);
+      // Sent during a tool call, it is echoed once the tool returns and one result answers both.
+      const b = setup(); const one = b.send('one'); b.lifecycle(one, 'started'); b.echo(one); b.push({ type: 'system', subtype: 'task_started' });
+      const two = b.send('two'); b.lifecycle(two, 'queued'); b.push({ type: 'system', subtype: 'task_notification' }); b.echo(two); b.lifecycle(two, 'started');
+      b.result({ user_message_uuids: [one, two] }); b.lifecycle(two, 'completed'); b.lifecycle(one, 'completed');
+      expect(b.dones()).toBe(1); expect(b.events.at(-1)).toMatchObject({ type: 'done', isError: false });
+    });
     it('counts a message Claude started (command_lifecycle) or answered (the result’s user_message_uuids) as taken in, but not one only queued', () => {
       const { echo, lifecycle, result, send, dones } = setup();
       const first = send('first'); echo(first); lifecycle(first, 'started');

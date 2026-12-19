@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { type ChatThread, applyChatEvent, chatAnswered, chatSuggestionUsed, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, retryMessage, seatOwner, STOPPED, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
+import { type ChatThread, applyChatEvent, chatAnswered, chatSuggestionUsed, chatEnded, chatFailed, chatNotice, chatSent, chatStarted, chatWithdrawn, chatWorking, chatDrafts, chatWaiting, holdMessage, retryMessage, seatOwner, STOPPED, flushChatDeltas, forgetChatsExcept, forgetLinkedChatsExcept, useChatStore } from './chat-store';
 import { workingText } from '../components/chat/ChatParts';
 
 const items = () => useChatStore.getState().threads.s.items;
@@ -308,5 +308,18 @@ describe('the 1.72 audit fixes in the thread store', () => {
     expect(seatOwner(threads, 'codex1')).toBe('lead'); expect(seatOwner(threads, 'tests')).toBe('lead'); expect(seatOwner(threads, 'codex2')).toBe('other');
     // The lead is not seated at its own table, and a chat at no table is at none.
     expect(seatOwner(threads, 'lead')).toBeNull(); expect(seatOwner(threads, 'alone')).toBeNull();
+  });
+});
+
+describe('a message written while Gemini or a custom agent replies (2026-12-19)', () => {
+  const image = { mediaType: 'image/png', data: 'AA==' } as never;
+  it('is held with the ones written before it, in order, with every image', () => {
+    const first = holdMessage(null, 'First', []); expect(first).toEqual({ text: 'First', images: [] });
+    expect(holdMessage(first, 'Second', [image])).toEqual({ text: 'First\n\nSecond', images: [image] });
+    expect(holdMessage(undefined, '', [image])).toEqual({ text: '', images: [image] });
+  });
+  it('goes with the channel when it leaves the workspace', () => {
+    chatWaiting.set('gone', holdMessage(null, 'x', [])); chatWaiting.set('kept', holdMessage(null, 'y', []));
+    forgetChatsExcept(['kept']); expect([...chatWaiting.keys()]).toEqual(['kept']); chatWaiting.clear();
   });
 });
