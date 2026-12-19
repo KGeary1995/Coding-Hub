@@ -1353,6 +1353,8 @@ export class BotService {
     try {
       if (item.room || item.handoff || item.details || routine.trigger.kind !== 'schedule' || this.teams.unreadable()) return false;
       const record = this.teams.recordOf(bot); if (!record || record.lead !== bot.id || record.paused) return false;
+      // A lead set up to hand jobs on the older way (bots that take its jobs, section 16, which may be in other teams) keeps that: its routine is not moved.
+      if (this.receiversOf(bot).length) return false;
       if (!this.roomTakes(bot) || this.atTable(bot) || !this.roomMates(bot, record.id).length) return false;
       const ask = clip(asked(routine, item.extra).instruction.trim());
       // Both lines in one write: the room never has the note without the request.

@@ -2760,7 +2760,8 @@ any request (its jobs, its checks, its limits). The routine's own run ends at on
 Team room, where the work and its result are.", counted in the lead's runs a day; it sends no alert of its own.
 
 Not an event's routine (GitHub, a webhook: outside text, never given as the person's words), not a job from another
-bot, not a task routine. When the bot leads no team, its team is paused or has nobody who can take work, its chat is at
+bot, not a task routine, and not a lead that some bot takes jobs from (**Jobs from other bots**, section 16: that
+lead's routine keeps handing on the older way, across teams too). When the bot leads no team, its team is paused or has nobody who can take work, its chat is at
 a Round Table, or the room cannot be written, the routine runs in the bot's own chat as before. It needs Trace running:
 the background runner does not run a chat routine.
 
