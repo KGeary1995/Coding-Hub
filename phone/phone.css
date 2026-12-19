@@ -175,6 +175,17 @@ main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .channel .main small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .channel .topic, .channel .ask { grid-column: 2 / -1; min-width: 0; font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
 .channel .topic { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-muted); }
+.channel .facts, .channel .folder { grid-column: 2 / -1; min-width: 0; display: flex; align-items: center; gap: 8px; color: var(--tr-fg-dim); }
+.channel .facts small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); }
+.channel .folder { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12 * var(--u)); direction: rtl; text-align: left; }
+.ctx-meter { flex: none; width: 48px; height: 6px; border-radius: 3px; background: var(--tr-line-faint); overflow: hidden; }
+.ctx-meter i { display: block; height: 100%; background: var(--tr-accent); }
+.usage-windows { margin-bottom: 12px; }
+.task-moves { flex-wrap: wrap; margin-top: 8px; }
+.task-more { margin: 6px 0; }
+.task-more > summary { cursor: pointer; color: var(--tr-fg-muted); }
+.task-form { display: grid; gap: 12px; }
+.quiet-times .row { display: flex; align-items: center; gap: 8px; }
 .channel .ask { color: var(--tr-st-waiting); overflow-wrap: anywhere; } .channel .ask.failed { color: var(--tr-danger); }
 .channel.running { --edge: var(--tr-ch-codex); }
 .channel.running[data-engine="claude"] { --edge: var(--tr-ch-claude); } .channel.running[data-engine="gemini"] { --edge: var(--tr-ch-gemini); }

@@ -45,7 +45,16 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   /** Whose Claude account the channel runs on (personal, work…), named and coloured as on its own computer. */
   account?: AccountLabel;
   /** The address of the app (a dev server) the running channel printed, which GET /api/preview pictures (from 1.39.0). */
-  preview?: string }
+  preview?: string;
+  /** The full folder it works in (where it runs, else where it would start) and the model chosen for it (absent: the CLI's own); this computer's own channels. The owner allows folders on a paired phone (2026-12-19). */
+  directory?: string; model?: string }
+/**
+ * A channel's usage facts as its tile shows them (GET /api/channel-usage, by session id): the model of its current run, the
+ * context in use (`limit` 0 when the agent reports no window, Claude's: never guess one, so only a `limit` above 0 is a share),
+ * its tokens today and their cost over all its runs. Read apart from the channel list, which is sent on every change.
+ */
+export interface RemoteChannelFacts { model?: string; context?: { used: number; limit: number }; tokens: number; cost: number | null }
+export type RemoteChannelFactsMap = Record<string, RemoteChannelFacts>;
 /** `notifications` is whether the phone turned on alerts (Web Push) for channels that need the person. */
 /** `kind` is `computer` for another Trace linked to this one, which may also start and stop channels. */
 /** `canRun`: the phone may start, stop, restart and add channels (off unless turned on for it); always true for a computer. */
@@ -149,7 +158,23 @@ export interface RemoteUsage { day: string; tokens: { claude: number; codex: num
  * whole project). `updatedAt` is when it was last sent to its channel, else when it was made: the board keeps no time
  * for other moves.
  */
-export interface RemoteTask { id: string; title: string; status: RemoteTaskStatus; sessionId: string | null; channel: number | null; files: string[]; updatedAt: string; /** Why Trace flagged it (from 1.17): stopped, failed or quiet tasks need the person. */ outcome?: import('./workbench').TaskOutcome }
+export interface RemoteTask { id: string; title: string; status: RemoteTaskStatus; sessionId: string | null; channel: number | null; files: string[]; updatedAt: string; /** Why Trace flagged it (from 1.17): stopped, failed or quiet tasks need the person. */ outcome?: import('./workbench').TaskOutcome;
+  /** What the person wrote for the agent, and their own notes on it (from 1.86). */
+  details?: string; notes?: string;
+  /** What a blocked agent said it needs (TASK BLOCKED: …), with `outcome` blocked. */
+  blocked?: string;
+  /** The pull request Trace opened for it (a github.com address). */
+  pullRequest?: string;
+  /** Its folder's last part, and (only for a phone that may start and stop agents, which sees the computer's folders) the whole folder. */
+  folder?: string; directory?: string }
+/** A task's branch and commit in its folder, as Git has them now (GET /api/task-detail): read when its card is opened. */
+export interface RemoteTaskDetail { branch: string | null; head: string | null }
+/**
+ * What a phone says to make or change a task (POST /api/task-save). `directory` is one of the computer's projects
+ * (RemoteProject.directory), never a path the phone made up; `sessionId` one of its channels, or null. A new task is made in To do
+ * with the whole project as its files; an edited one keeps its status, files and notes the phone does not send.
+ */
+export interface RemoteTaskSave { id?: string; title: string; details?: string; notes?: string; directory: string; sessionId: string | null }
 export type RemoteTaskStatus = 'todo' | 'working' | 'review' | 'done';
 /**
  * A bot on this computer (GET /api/bots, docs/bots.md section 8): what the Bots page shows, never its settings or a
@@ -231,6 +256,9 @@ export interface RemoteBotManaged { ok: true; removal?: { id: string; until: str
  * of its project folder's path ('' when the CLI did not record one); `key` is what POST /api/history-resume takes.
  */
 export interface RemoteHistoryItem { key: string; engine: 'claude' | 'codex' | 'gemini'; title: string; folder: string; modified: string }
+/** The 7, 14 or 30 days Usage adds to Today (GET /api/usage-period): this computer's own sessions started in the window, as the computer's Sessions table lists them. */
+export interface RemoteUsageSession { at: string; engine: 'claude' | 'codex' | 'gemini' | 'hermes' | 'custom'; model: string; channel: number | null; folder: string; input: number; output: number; cached: number; context: { used: number; limit: number } | null; cost: number | null }
+export interface RemoteUsagePeriod { days: 7 | 14 | 30; tokens: { claude: number; codex: number; gemini?: number; hermes?: number }; cost: number | null; sessions: number; overContext: number; rows: RemoteUsageSession[]; more: number }
 /** A project of this computer's channels and its newest handoff notes (GET /api/memory); `name` is its folder's last part. */
 export interface RemoteMemory { project: string; name: string; notes: { id: string; title: string; author: 'claude' | 'codex' | 'gemini' | 'human'; createdAt: string; content: string }[] }
 /**
