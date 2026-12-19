@@ -62,8 +62,8 @@ describe('the inbox folder', () => {
   it('moves a taken file to taken/, under another name when that one is there, and writes a report by rename, over an earlier one', () => {
     const dirs = openInbox(temp()); const now = Date.now(); put(dirs, 'a.md', 'one', now); expect(moveToTaken(dirs, 'a.md', new Date(now))).toBe('a.md');
     put(dirs, 'a.md', 'two', now); const again = moveToTaken(dirs, 'a.md', new Date(now)); expect(again).toMatch(/^a\.taken-\d{8}T\d{6}Z\.md$/); expect(fs.readdirSync(dirs.requests)).toEqual(['taken']);
-    expect(writeReport(dirs, 'a.md', 'first')).toBe('a.md'); expect(writeReport(dirs, 'a.md', 'second')).toBe('a.md'); expect(fs.readFileSync(path.join(dirs.reports, 'a.md'), 'utf8')).toBe('second');
-    expect(fs.readdirSync(dirs.reports)).toEqual(['a.md']); expect(inboxReportName('Plan.TXT')).toBe('Plan.md');
+    expect(writeReport(dirs, 'a.md', 'first')).toBe('a.md'); expect(writeReport(dirs, 'a.md', 'second')).toBe('a (2).md'); expect(writeReport(dirs, 'a.txt', 'third')).toBe('a (3).md'); expect(fs.readFileSync(path.join(dirs.reports, 'a (2).md'), 'utf8')).toBe('second'); expect(fs.readFileSync(path.join(dirs.reports, 'a.md'), 'utf8')).toBe('first');
+    expect(fs.readdirSync(dirs.reports).sort()).toEqual(['a (2).md', 'a (3).md', 'a.md']); expect(inboxReportName('Plan.TXT')).toBe('Plan.md');
     expect(() => writeInside(dirs.reports, '../x.md', 'x', true)).toThrow(); expect(() => writeReport(dirs, '../x.md', 'x')).toThrow();
   });
 

@@ -1465,6 +1465,8 @@ export class BotService {
    * alone, or handed it on and checked what came back, or it could not start or failed. Its report goes to `reports`, and the
    * record says how it ended. Held back while its inbox folder cannot be written; a request whose room has lost it ends as failed.
    */
+  /** How many times a finished request's report could not be written (inboxEnd). */
+  private inboxWrites = new Map<string, number>();
   private inboxEnd(entry: InboxEntry) {
     const record = this.teams.read().teams.find((team) => team.id === entry.team); if (!record) return;
     const live = this.queue.some((item) => item.room?.request === entry.request) || [...this.active.values()].some((item) => item.room?.request === entry.request);
@@ -1493,7 +1495,10 @@ export class BotService {
     else outcome = 'done';
     let dirs: InboxDirs; try { dirs = openInbox(record.inbox ?? ''); } catch { if (record.inbox && age < 3 * 24 * 3_600_000) return; this.inboxClose(entry, outcome, 'No report was written: the inbox is off or its folder cannot be used.'); return; }
     const report = inboxReport({ file: entry.name, asked: request?.ask ?? '(the request’s words are no longer in the team room)', at: this.now().toISOString(), outcome, ...(why ? { why } : {}), ...(lead ? { lead } : {}), steps, ...(last ? { summary: asWork(last) } : {}) });
-    let written: string; try { written = writeReport(dirs, entry.name, report); } catch { return; }
+    // Tried at each tick; a folder that still cannot be written after about ten minutes ends the request with why, so it is not left "Working" for ever.
+    let written: string;
+    try { written = writeReport(dirs, entry.name, report); this.inboxWrites.delete(entry.id); }
+    catch { const tries = (this.inboxWrites.get(entry.id) ?? 0) + 1; this.inboxWrites.set(entry.id, tries); if (tries >= 20) { this.inboxWrites.delete(entry.id); this.inboxClose(entry, outcome, 'Its report could not be written: check that the inbox’s reports folder can be written. The result is in the team room.'); } return; }
     this.inboxClose(entry, outcome, why, written);
   }
   private inboxClose(entry: InboxEntry, outcome: 'done' | 'failed' | 'stopped' | 'unstarted', note?: string, report?: string) {

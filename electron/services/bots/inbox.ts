@@ -152,9 +152,19 @@ export function moveToTaken(dirs: InboxDirs, name: string, now: Date): string | 
   } catch { /* Left in place. */ }
   return null;
 }
-/** Writes `reports/<name>.md`. Throws when it cannot (the caller keeps the request open and tries again). */
+/**
+ * Writes the request's report in `reports` and answers its name: `<name>.md`, or `<name> (2).md` and so on when a report
+ * of that name is there already, so two requests with one name (a.txt and a.md, or the same name used again) each keep
+ * their own. An earlier report is never written over. Throws when it cannot (the caller tries again, then gives up).
+ */
 export function writeReport(dirs: InboxDirs, name: string, text: string): string {
-  const report = inboxReportName(name); if (!inboxNameOk(name)) throw new HubError('INBOX_WRITE', 'The request’s name is not one Trace writes a report for.');
+  if (!inboxNameOk(name)) throw new HubError('INBOX_WRITE', 'The request’s name is not one Trace writes a report for.');
   if (fs.lstatSync(dirs.reports).isSymbolicLink()) throw new HubError('INBOX_WRITE', 'The reports folder is a link.');
-  writeInside(dirs.reports, report, text, true); return report;
+  const first = inboxReportName(name); const base = first.slice(0, -3);
+  for (let n = 1; n <= 200; n++) {
+    const report = n === 1 ? first : `${base} (${n}).md`;
+    if (fs.lstatSync(path.join(dirs.reports, report), { throwIfNoEntry: false })) continue;
+    writeInside(dirs.reports, report, text, false); return report;
+  }
+  throw new HubError('INBOX_WRITE', 'There are too many reports of this name. Move some out of the reports folder.');
 }

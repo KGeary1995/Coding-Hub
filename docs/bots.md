@@ -3189,7 +3189,7 @@ report), `electron/services/bots/inbox.ts` (the folder and the ledger), `BotServ
   requests/            what is put in: one request per .md or .txt file
     taken/             a taken request is moved here
     plan.gdoc.refused.txt   beside a file that was not taken, saying why
-  reports/             <same name>.md for each request that has ended
+  reports/             <same name>.md for each request that has ended ("<name> (2).md" when that name is taken)
 ```
 
 `requests`, `requests/taken` and `reports` are made when the inbox is chosen, and again if they are missing.
@@ -3252,7 +3252,7 @@ message ended. That is the lead's answer when it hands nothing on, or its final 
 or a failure or stop. It is found by `inboxEnd`, run a moment after any room run of the request ends (so after the
 lead's hand-offs are queued, since a run's record is written before its hand-offs) and on every tick. Trace then writes
 `reports/<same base name>.md`, to a temporary name and renamed, so a syncing client never sees half a file (a second
-request of the same name replaces the report of the first):
+request of the same name gets its own report, `<name> (2).md` and so on: an earlier report is never written over):
 
 ```
 # Report: review.md
