@@ -1163,6 +1163,48 @@ describe('phone permissions and chat channels', () => {
     expect(() => server.setCanRun(server.status().devices.find((device) => device.kind === 'computer')!.id, false)).toThrow(/linked computer/);
   });
 
+  describe('the folder of a new channel', () => {
+    const app = path.resolve(os.tmpdir(), 'trace-app'); const other = path.resolve(os.tmpdir(), 'trace-other');
+    const projects = [{ directory: app, name: 'trace-app', open: true }, { directory: other, name: 'trace-other', open: false }];
+    const folderRemote = (extra: Partial<RemoteHost> = {}) => { const added: unknown[] = []; const changes: unknown[] = [];
+      return chatRemote({ projects: () => projects, add: async (engine, chat, like, agent, directory) => { added.push({ engine, chat, directory }); }, channelSettings: async (sessionId) => ({ sessionId, title: 'Claude Code', engine: 'claude', chat: true, running: false, directory: app, models: [] }), changeChannel: async (change) => { changes.push(change); }, ...extra }).then((made) => ({ ...made, added, changes })); };
+    it('lists this computer’s projects with their full folders, for a phone that may start agents only', async () => {
+      const { server } = await folderRemote(); const token = await paired(server);
+      const refused = await get(server, token, '/api/projects'); expect(refused.status).toBe(403); expect(refused.body.error).toMatch(/Can start and stop agents/);
+      server.setCanRun(server.status().devices[0].id, true);
+      expect(await get(server, token, '/api/projects')).toEqual({ status: 200, body: { projects } });
+      const old = await chatRemote(); const oldToken = await paired(old.server); old.server.setCanRun(old.server.status().devices[0].id, true);
+      expect((await get(old.server, oldToken, '/api/projects')).body).toEqual({ projects: [] });
+    });
+    it('starts a channel in a project the computer lists, and in no other folder', async () => {
+      const { server, added } = await folderRemote(); const token = await paired(server); server.setCanRun(server.status().devices[0].id, true);
+      expect((await post(server, token, '/api/channel-add', { engine: 'claude', chat: true, directory: other })).status).toBe(200);
+      // A folder is taken as the computer spells it, not as the caller does.
+      expect((await post(server, token, '/api/channel-add', { engine: 'shell', directory: `${app}${path.sep}` })).status).toBe(200);
+      expect(added).toEqual([{ engine: 'claude', chat: true, directory: other }, { engine: 'shell', chat: false, directory: app }]);
+      for (const directory of [path.resolve(os.tmpdir(), 'elsewhere'), 'trace-app', `${app}${path.sep}..${path.sep}trace-other`, `${app}/../../etc`, path.parse(app).root, 'a\0b']) {
+        const refused = await post(server, token, '/api/channel-add', { engine: 'claude', directory }); expect(refused.status, directory).toBe(400); expect((await refused.json() as { error: string }).error).toMatch(/projects/);
+      }
+      expect((await post(server, token, '/api/channel-add', { engine: 'claude', like: 's1', directory: app })).status).toBe(400);
+      expect(added).toHaveLength(2);
+    });
+    it('refuses a folder from a watch-only phone, and from a computer that lists no projects', async () => {
+      const { server, added } = await folderRemote(); const token = await paired(server);
+      expect((await post(server, token, '/api/channel-add', { engine: 'claude', directory: app })).status).toBe(403);
+      const old = await chatRemote(); const oldToken = await paired(old.server); old.server.setCanRun(old.server.status().devices[0].id, true);
+      expect((await post(old.server, oldToken, '/api/channel-add', { engine: 'claude', directory: app })).status).toBe(400); expect(added).toEqual([]); expect(old.adds).toEqual([]);
+    });
+    it('shows a channel’s folder and changes it only to a listed project', async () => {
+      const { server, changes } = await folderRemote(); const token = await paired(server);
+      expect((await post(server, token, '/api/channel-settings', { sessionId: 's1', directory: other })).status).toBe(403);
+      server.setCanRun(server.status().devices[0].id, true);
+      expect((await get(server, token, '/api/channel-settings?sessionId=s1')).body).toMatchObject({ directory: app });
+      expect((await post(server, token, '/api/channel-settings', { sessionId: 's1', directory: other })).status).toBe(200);
+      for (const directory of [path.resolve(os.tmpdir(), 'elsewhere'), 'trace-other', `${other}${path.sep}..`]) expect((await post(server, token, '/api/channel-settings', { sessionId: 's1', directory })).status, directory).toBe(400);
+      expect(changes).toEqual([{ sessionId: 's1', directory: other }]);
+    });
+  });
+
   it('locks out a removed phone at once, even one allowed to start agents', async () => {
     const { server, controls, chats } = await chatRemote(); const token = await paired(server); const id = server.status().devices[0].id;
     server.setCanRun(id, true); server.revoke(id);

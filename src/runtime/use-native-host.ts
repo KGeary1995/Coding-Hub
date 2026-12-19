@@ -239,7 +239,7 @@ export function useNativeHost() {
     const unsubscribeBots = host.onBotRun((request) => { void botRun(request).catch(() => ({ error: 'The bot’s chat could not be opened.' })).then((result) => host.finishRemoteControl({ requestId: request.requestId, ...result })).catch(() => {}); });
     const unsubscribeScheduled = host.onScheduledRun((request) => { void scheduledRun(request).catch(() => 'The channel could not be opened.').then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {}); });
     const unsubscribeControl = host.onRemoteControl((request) => {
-      void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'add' in request ? Promise.resolve(remoteAdd(request.add, request.chat === true, request.like, request.agent)) : remoteControl(request.sessionId, request.control))
+      void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'add' in request ? Promise.resolve(remoteAdd(request.add, request.chat === true, request.like, request.agent, request.directory)) : remoteControl(request.sessionId, request.control))
         .then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {});
     });
     const unsubscribeFlush = host.onWorkspaceFlush((requestId) => {
@@ -464,6 +464,11 @@ export async function remoteSettings(change: RemoteChannelChange): Promise<strin
   const find = () => useWorkspaceStore.getState().sessions.find((item) => item.id === change.sessionId);
   const session = find(); if (!session) return 'That channel is no longer on this computer.';
   if (change.title !== undefined && change.title !== session.title) useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((item) => item.id === session.id ? { ...item, title: change.title! } : item) }));
+  // The folder, like the model, changes only while the channel is stopped (the host checked it is one of this computer's projects).
+  if (change.directory !== undefined && channelDirectory(session, useWorkspaceStore.getState().rootDirectory) !== change.directory) {
+    if (session.status === 'running' || session.status === 'starting') return 'The folder changes only while the channel is stopped. Stop it, then choose again.';
+    useWorkspaceStore.getState().updateBinding(session.id, { mode: 'independent', cwd: change.directory });
+  }
   const agentChange = change.permissions !== undefined || change.model !== undefined || change.effort !== undefined;
   if (!isAgentConfig(session.config)) return agentChange ? 'A terminal channel has no agent settings.' : undefined;
   if (change.permissions !== undefined && change.permissions !== permissionLevel(session.config)) { const error = await setPermissions(session.id, change.permissions); if (error) return error; }
@@ -483,7 +488,7 @@ function keepAcpSession(sessionId: string, runId: string, conversationId: string
   if (!validResumeId(conversationId) || !useWorkspaceStore.getState().sessions.some(fits)) return;
   useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => fits(session) && session.config.engine === 'custom' ? { ...session, config: { ...session.config, resumeId: conversationId } } : session) }));
 }
-export function remoteAdd(engine: ChannelEngine, chat = false, like?: string, agent?: string): string | undefined {
+export function remoteAdd(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string): string | undefined {
   if (!useWorkspaceStore.getState().persistenceReady) return NOT_LOADED;
   const before = useWorkspaceStore.getState().sessions.length;
   const full = channelsFullNote(useWorkspaceStore.getState().sessions); if (full) return full;
@@ -495,6 +500,9 @@ export function remoteAdd(engine: ChannelEngine, chat = false, like?: string, ag
   const source = like ? useWorkspaceStore.getState().sessions.find((session) => session.id === like) : undefined;
   if (source) { const cwd = channelDirectory(source, null); const added = useWorkspaceStore.getState().sessions.at(-1);
     if (added && added.id !== source.id) useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === added.id ? { ...session, binding: cwd ? { mode: 'independent', cwd } : { ...source.binding } } : session) })); }
+  // A folder the host checked as one of this computer's projects: the channel works there, as one added here and given its folder does.
+  if (directory && !source) { const added = useWorkspaceStore.getState().sessions.at(-1);
+    if (added && useWorkspaceStore.getState().sessions.length > before) useWorkspaceStore.getState().updateBinding(added.id, { mode: 'independent', cwd: directory }); }
   return useWorkspaceStore.getState().sessions.length > before ? undefined : 'The channel could not be added.';
 }
 export async function remoteControl(id: string, control: ChannelControl): Promise<string | undefined> {

@@ -17,15 +17,15 @@ import { unlockKeys, type KeyStroke } from '../src/runtime/screen-channel';
 import type RFB from '@novnc/novnc';
 import type { ChannelEngine } from '../shared/types';
 import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
-import { PAIRING_PREFIX, type ChannelTranscript, type RemoteChannel, type RemoteChannelChange, type RemoteMe, type RemoteTask } from '../shared/remote';
+import { PAIRING_PREFIX, type ChannelTranscript, type RemoteChannel, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask } from '../shared/remote';
 import { modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
-import { BOT_CHATS_EVENT, channelState, pruneAnswered, repliesSeen, waitingAnswer, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
+import { BOT_CHATS_EVENT, chosenFolder, folderOptions, channelState, pruneAnswered, repliesSeen, waitingAnswer, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
 import { dictationSupported, listenInto, withSpoken } from '../src/runtime/dictation';
 
 /** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
@@ -391,6 +391,10 @@ async function showSettings(channel: RemoteChannel) {
       if (now.engine === 'codex') { fillEfforts(); fields.push(h('label', { className: 'field' }, 'Reasoning effort', effort)); }
       if (now.running && (levels || takesModel)) fields.push(h('p', { className: 'dim' }, `The model${now.engine === 'codex' ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.${now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}`));
     }
+    // The folder it works in, changed only while it is stopped and only to a project the computer lists (a Trace that lists none shows it, unchanged).
+    const places = now.directory ? await projects() : []; const folder = h('select', { aria: { label: 'Folder' }, disabled: now.running },
+      ...folderOptions(places).map((item) => h('option', { value: item.value, selected: item.value === now.directory }, item.label)), places.some((item) => item.directory === now.directory) ? null : h('option', { value: now.directory ?? '', selected: true }, now.directory ?? ''));
+    if (now.directory) fields.push(places.length ? h('label', { className: 'field' }, 'Folder', folder, now.running ? h('small', { className: 'dim' }, 'The folder changes only while the channel is stopped.') : null) : h('p', { className: 'dim' }, `Folder: ${now.directory}`));
     const problem = h('p', { className: 'error', aria: { role: 'alert' } }); const save = h('button', { className: 'primary', type: 'submit' }, 'Save');
     body.replaceChildren(h('h2', {}, 'Settings'), ...fields, problem, save);
     // Only what was changed is sent, so a setting changed on the computer meanwhile is not put back.
@@ -400,6 +404,7 @@ async function showSettings(channel: RemoteChannel) {
       if (agent && levels && permissions.value !== now.permissions) change.permissions = permissions.value as RemoteChannelChange['permissions'];
       if (agent && takesModel && now.models.length && !now.running && model.value !== (now.model ?? '')) change.model = model.value;
       if (now.engine === 'codex' && !now.running && (effort.value || null) !== (now.effort ?? null)) change.effort = effort.value || null;
+      if (places.length && !now.running && folder.value && folder.value !== (now.directory ?? '')) change.directory = folder.value;
       return change;
     };
     pending = () => Object.keys(changed()).length - 1;
@@ -458,10 +463,13 @@ function addMenu() {
     ...(me?.agents ?? []).map((agent) => ({ label: agent.chatOnly ? `${agent.name} chat` : agent.name, ways: [...(agent.chat ? [{ label: `${agent.name} chat`, engine: 'custom' as const, chat: true, agent: agent.id }] : []), ...(agent.chatOnly ? [] : [{ label: agent.name, engine: 'custom' as const, chat: false, agent: agent.id }])] }))];
   let unwire: (() => void) | null = null;
   const hide = () => { menu.hidden = true; button.setAttribute('aria-expanded', 'false'); unwire?.(); unwire = null; };
-  const add = (kind: Kind) => async () => { hide(); try { await addChannel(kind.engine, kind.chat, undefined, kind.agent); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { alertText((e as Error).message); } };
+  // The folder the new channel works in, listed from the computer's own projects (its full folders); hidden when that Trace lists none, or only the open project.
+  let places: RemoteProject[] = [];
+  const add = (kind: Kind) => async () => { const directory = chosenFolder(places, folder.value); hide(); try { await addChannel(kind.engine, kind.chat, undefined, kind.agent, directory); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { alertText((e as Error).message); } };
   // Plain words first (2026-12 critique: "CLI" meant nothing to someone who does not use one): Chat, then Terminal, with a line on each.
+  const folder = h('select', { aria: { label: 'Folder' } }); const folderField = h('label', { className: 'field add-folder', hidden: true }, 'Folder', folder);
   const menu = h('div', { className: 'add-menu', hidden: true, aria: { role: 'menu', label: 'New channel' } },
-    h('p', { className: 'add-hint' }, 'Chat: messages and approval cards. Terminal: the agent’s own screen.'),
+    h('p', { className: 'add-hint' }, 'Chat: messages and approval cards. Terminal: the agent’s own screen.'), folderField,
     // Every row is its name and its ways as outlined buttons, the plain terminal too (it was a bare word that did not
     // look pressable). Each button's name holds its word (Claude Code chat, Claude Code terminal), as WCAG 2.5.3 asks.
     ...rows.map((row) => h('div', { className: 'add-row', aria: { role: 'group', label: row.label } }, h('span', {}, row.label),
@@ -470,6 +478,7 @@ function addMenu() {
     if (!menu.hidden) { hide(); return; }
     // As every menu: focus on its first choice, the arrow keys, Escape back to +, a press outside closes it (audit A3).
     menu.hidden = false; button.setAttribute('aria-expanded', 'true'); unwire = wireMenu(menu, button, hide);
+    void projects().then((listed) => { places = listed; const kept = folder.value; folder.replaceChildren(...folderOptions(listed).map((item) => h('option', { value: item.value }, item.label))); folder.value = listed.some((item) => item.directory === kept) ? kept : listed.find((item) => item.open)?.directory ?? listed[0]?.directory ?? ''; folderField.hidden = listed.length < 2; });
   } }, '+');
   return h('div', { id: 'add-wrap', className: 'add-wrap', hidden: !me?.canRun }, menu, button);
 }

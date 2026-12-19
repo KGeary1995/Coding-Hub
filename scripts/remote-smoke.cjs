@@ -348,6 +348,9 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('#add-channel').click(); await phone.locator('.add-menu').waitFor(); await phone.locator('main.list h1').click();
     assert.equal(await phone.locator('.add-menu').isVisible(), false, 'a press outside closes + Channel');
     assert.equal(await phone.evaluate(async () => (await fetch('/api/channel-add', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: 'claude', chat: true }) })).status), 200);
+    // The computer lists its projects with full folders for the folder choice, and refuses a folder it does not list.
+    const projectList = await phone.evaluate(async () => { const headers = { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }; const projects = await fetch('/api/projects', { headers }); const refused = await fetch('/api/channel-add', { method: 'POST', headers, body: JSON.stringify({ engine: 'shell', directory: 'not/a/full/path' }) }); return { status: projects.status, projects: (await projects.json()).projects, refused: refused.status }; });
+    assert.equal(projectList.status, 200); assert.ok(Array.isArray(projectList.projects)); assert.equal(projectList.refused, 400);
     await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).waitFor();
     await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).click();
     await phone.getByRole('button', { name: 'Start CH3', exact: true }).click();

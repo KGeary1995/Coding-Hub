@@ -230,6 +230,9 @@ footer { padding: 0 16px 16px; text-align: center; }
 .add-menu .add-row .add-way { flex: none; justify-content: center; min-width: 56px; border-color: var(--tr-line); }
 /* Room under the list for + Channel, so it never covers the last channel's state or the Alerts button. */
 #app:has(.add-wrap:not([hidden])) > footer { padding-bottom: 88px; }
+.add-folder { margin: 0; padding: 4px 12px; }
+.add-folder[hidden] { display: none; }
+.add-folder > select { width: 100%; min-height: 44px; }
 .add-hint { margin: 0; padding: 8px 12px 4px; color: var(--tr-fg-dim); font: var(--tr-t-small); }
 /* What the page has to say (a channel added, a control that failed): a notice in the page, under its title, so it covers
    nothing (fixed over the list, it hid the Alerts button and the last channel). */
