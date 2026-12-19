@@ -9,13 +9,14 @@ afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursiv
 
 it('ends the whole process tree when the time limit passes, not only the direct child', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-tree-')); roots.push(root); const marker = path.join(root, 'late');
-  // The direct child starts a grandchild (as git starts a hook, or gh starts git) that writes a mark after 2 s.
-  const grandchild = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran'), 2000)`;
+  // The direct child starts a grandchild (as git starts a hook, or gh starts git) that writes a mark after 6 s (on Windows Trace lists the
+  // processes before it ends the tree, windows-tree.ts, which takes a second or two on a busy computer).
+  const grandchild = `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'ran'), 6000)`;
   const child = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' }); setTimeout(() => {}, 10000)`;
   await expect(execFileTree(process.execPath, ['-e', child], { timeout: 500, windowsHide: true })).rejects.toMatchObject({ killed: true });
-  await new Promise((resolve) => setTimeout(resolve, 3000));
+  await new Promise((resolve) => setTimeout(resolve, 7000));
   expect(fs.existsSync(marker)).toBe(false);
-}, 15000);
+}, 30000);
 
 // A shell whose background job keeps the output pipe (Node's own children do not hand it on, on Windows): Git Bash there.
 const sh = process.platform === 'win32' ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map((root) => path.join(root!, 'Git', 'bin', 'sh.exe')).find((file) => fs.existsSync(file)) : 'sh';
