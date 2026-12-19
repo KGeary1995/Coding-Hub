@@ -11,6 +11,7 @@ import type { Delivery } from '../workbench/delivery';
 import { verificationDetail, type Verification } from '../workbench/verification';
 import { listedFolder } from './project-folders';
 import { RemoteConfirmations } from './remote-confirm';
+import { SECRET_FILE_NOTE, type RemoteGuard } from './remote-guard';
 
 /** Code of the refusal for a device that may only watch: the route answers it with 403. */
 export const REMOTE_REFUSED = 'REMOTE_REFUSED';
@@ -71,6 +72,8 @@ export interface RemoteWorkDeps {
   /** Refuses (HubError) while this computer cannot take that work now: an update installing, a backup running, a delivery in progress (the window's own refusals, main.ts). */
   hold(kind: 'ship' | 'checks' | 'backup'): void;
   confirmations?: RemoteConfirmations;
+  /** What no repository read may reach: folders of sign-ins and keys, and files that look like secrets (remote-guard.ts). */
+  guard: RemoteGuard;
 }
 const SHIP_LABEL: Record<ShipStep['step'], string> = { stage: 'Stage', unstage: 'Unstage', commit: 'Commit', push: 'Push', pr: 'Open pull request' };
 const unavailable = () => new HubError('WORK_UNAVAILABLE', 'This computer cannot do that right now.');
@@ -104,6 +107,7 @@ export class RemoteWork {
   private listed(named: string): string {
     const found = listedFolder(named, this.deps.projects());
     if ('refusal' in found) throw new HubError('FOLDER_REFUSED', found.refusal);
+    const secret = this.deps.guard.folderRefusal(found.directory); if (secret) throw new HubError('FOLDER_REFUSED', secret);
     return found.directory;
   }
   private async slot<T>(work: () => Promise<T>): Promise<T> {
@@ -120,15 +124,19 @@ export class RemoteWork {
   }
 
   private async repository(device: string, request: RepositoryRequest) {
-    const directory = this.listed(request.directory); const { git, files } = this.deps;
+    const directory = this.listed(request.directory); const { git, files, guard } = this.deps;
+    // A file that looks like a secret is listed by name but its content (preview, diff, a commit's file) is not sent.
     switch (request.action) {
       case 'status': return this.view(directory, (repositoryId) => git.status(HOST_OWNER, { repositoryId }));
-      case 'diff': return this.view(directory, (repositoryId) => git.diff(HOST_OWNER, { repositoryId, path: request.path, area: request.area }));
+      case 'diff': if (guard.secretPath(request.path)) return { path: request.path, area: request.area, patch: SECRET_FILE_NOTE, binary: false, truncated: false, conflicted: false };
+        return this.view(directory, (repositoryId) => git.diff(HOST_OWNER, { repositoryId, path: request.path, area: request.area }));
       case 'log': return this.view(directory, (repositoryId) => git.log(HOST_OWNER, { repositoryId }));
       case 'commit': return this.view(directory, (repositoryId) => git.commit(HOST_OWNER, { repositoryId, sha: request.sha }));
-      case 'commit-file': return this.view(directory, (repositoryId) => git.commitFile(HOST_OWNER, { repositoryId, sha: request.sha, path: request.path }));
+      case 'commit-file': if (guard.secretPath(request.path)) return { sha: request.sha, path: request.path, patch: SECRET_FILE_NOTE, binary: false };
+        return this.view(directory, (repositoryId) => git.commitFile(HOST_OWNER, { repositoryId, sha: request.sha, path: request.path }));
       case 'files': return this.view(directory, (repositoryId) => files.list(HOST_OWNER, { repositoryId, path: request.path }));
-      case 'file': return this.view(directory, (repositoryId) => files.read(HOST_OWNER, { repositoryId, path: request.path }));
+      case 'file': if (guard.secretPath(request.path)) return { path: request.path, text: SECRET_FILE_NOTE, encoding: 'utf-8', size: 0, truncated: false, binary: false };
+        return this.view(directory, (repositoryId) => files.read(HOST_OWNER, { repositoryId, path: request.path }));
     }
     const delivery = this.deps.delivery(); if (!delivery) throw unavailable();
     if (request.action === 'ship-status') return delivery.inspect(directory);

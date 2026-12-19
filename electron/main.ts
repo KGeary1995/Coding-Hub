@@ -101,6 +101,7 @@ import { RepositoryGit } from './services/repository/git';
 import { HubService } from './services/hub/service';
 import { botActionSchema, channelChangeSchema, phoneSettingsSchema, RemoteServer } from './services/remote/remote-server';
 import { folderKey, MAX_REMOTE_PROJECTS } from './services/remote/project-folders';
+import { remoteGuard } from './services/remote/remote-guard';
 import { RemoteWork, parseWork } from './services/remote/remote-work';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
@@ -1934,6 +1935,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // A phone's and a linked computer's repository, checks and backups (remote-work.ts), with views of its own (never a window's) and the same refusals as the window's requests.
   const remoteFiles = new RepositoryFiles();
   const remoteWork = new RemoteWork({ projects: () => remoteProjects(), files: remoteFiles, git: new RepositoryGit(remoteFiles), delivery: () => delivery, verification: () => verification, backups: () => backups,
+    // Never browsed from a phone: Trace's storage and the Electron profile, and the agents' and tools' sign-ins in the home folder (remote-guard.ts).
+    guard: remoteGuard(() => [storageRoot, storageBase, profileRoot, ...['.claude', '.codex', '.ssh', '.aws', '.gnupg', path.join('.config', 'gh')].map((name) => path.join(homedir(), name)), ...[process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter((folder): folder is string => Boolean(folder))], [path.basename(storageRoot), path.basename(storageBase), path.basename(profileRoot)]),
     hold: (kind) => {
       if (kind !== 'ship') { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); }
       if (kind !== 'backup' && backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');

@@ -8,6 +8,7 @@ import type { RemoteAsk, RemoteChecks } from '../../../shared/remote-repository'
 import { RepositoryFiles } from '../repository/filesystem';
 import { RepositoryGit } from '../repository/git';
 import { Delivery } from '../workbench/delivery';
+import { remoteGuard, SECRET_FILE_NOTE } from './remote-guard';
 import { RemoteWork, type RemoteWorkDeps } from './remote-work';
 
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
@@ -25,11 +26,11 @@ function fixture(extra: Partial<RemoteWorkDeps> = {}) {
   const cwd = root(); const remote = root(); git(remote, 'init', '--bare', '-b', 'main'); git(cwd, 'init', '-b', 'main'); git(cwd, 'remote', 'add', 'origin', remote);
   fs.writeFileSync(path.join(cwd, 'file.txt'), 'baseline\n'); git(cwd, 'add', '.'); git(cwd, 'commit', '-m', 'Baseline');
   const asked = vi.fn(async () => true); const files = new RepositoryFiles();
-  const projects: RemoteProject[] = [{ directory: cwd, name: 'app', open: true }];
+  const projects: RemoteProject[] = [{ directory: cwd, name: 'app', open: true }]; const protectedFolders: string[] = [];
   const delivery = new Delivery(asked, () => {});
-  const work = new RemoteWork({ projects: () => projects, git: new RepositoryGit(files), files, delivery: () => delivery, verification: () => null, backups: () => null, hold: () => {}, ...extra });
+  const work = new RemoteWork({ projects: () => projects, git: new RepositoryGit(files), files, delivery: () => delivery, verification: () => null, backups: () => null, hold: () => {}, guard: remoteGuard(() => protectedFolders, ['AI Coding Hub']), ...extra });
   const phone = { device: 'phone-1', canRun: true };
-  return { cwd, remote, work, asked, phone, projects, call: (body: unknown, who = phone, family: 'repository' | 'checks' | 'backups' = 'repository') => work.handle(family, who, body) };
+  return { cwd, remote, work, asked, phone, projects, protectedFolders, call: (body: unknown, who = phone, family: 'repository' | 'checks' | 'backups' = 'repository') => work.handle(family, who, body) };
 }
 
 describe('reading a project’s repository from a phone or linked computer', () => {
@@ -69,6 +70,32 @@ describe('reading a project’s repository from a phone or linked computer', () 
   it('holds no repository view open once a request is answered', async () => {
     const { cwd, call, work } = fixture(); await call({ action: 'status', directory: cwd });
     const files = (work as unknown as { deps: { files: { contexts: Map<string, unknown> } } }).deps.files; expect(files.contexts.size).toBe(0);
+  });
+});
+
+describe('what a phone or linked computer may not read', () => {
+  it('refuses a folder that is, or holds, a folder of sign-ins, for every action that names a folder', async () => {
+    const { cwd, call, protectedFolders } = fixture(); const store = path.join(cwd, 'storage'); fs.mkdirSync(store); protectedFolders.push(store);
+    const sha = '0'.repeat(40);
+    for (const request of [{ action: 'status' }, { action: 'log' }, { action: 'files', path: '' }, { action: 'file', path: 'file.txt' }, { action: 'diff', path: 'file.txt', area: 'untracked' }, { action: 'commit', sha }, { action: 'commit-file', sha, path: 'file.txt' }, { action: 'ship-status' }, { action: 'ship-ask', step: 'stage', paths: ['file.txt'] }]) {
+      await expect(call({ directory: cwd, ...request }), request.action).rejects.toMatchObject({ code: 'FOLDER_REFUSED', message: expect.stringContaining('sign-ins and keys') });
+    }
+    await expect(call({ action: 'status', directory: store })).rejects.toMatchObject({ code: 'FOLDER_REFUSED' });
+  });
+  it('still reads a folder beside the protected ones', async () => {
+    const { cwd, call, protectedFolders } = fixture(); protectedFolders.push(path.join(os.tmpdir(), 'hub-other-storage'));
+    expect(await call({ action: 'status', directory: cwd })).toMatchObject({ branch: 'main' });
+  });
+  it('lists a secret file by name but sends a note in place of its content, in a preview, a diff and a commit’s file', async () => {
+    const { cwd, call } = fixture(); fs.writeFileSync(path.join(cwd, '.env'), 'TOKEN=abc123\n'); fs.mkdirSync(path.join(cwd, '.ssh')); fs.writeFileSync(path.join(cwd, '.ssh', 'config'), 'Host secret-host\n');
+    git(cwd, 'add', '-f', '.env', '.ssh/config'); git(cwd, 'commit', '-m', 'Secrets');
+    fs.writeFileSync(path.join(cwd, 'id_ed25519'), 'PRIVATE'); fs.writeFileSync(path.join(cwd, '.env.local'), 'LOCAL=1');
+    expect((await call({ action: 'files', directory: cwd, path: '' }) as { entries: { name: string }[] }).entries.map((entry) => entry.name)).toEqual(expect.arrayContaining(['.env', '.ssh']));
+    for (const name of ['.env', '.ssh/config', 'id_ed25519']) expect(await call({ action: 'file', directory: cwd, path: name }), name).toMatchObject({ text: SECRET_FILE_NOTE });
+    expect(await call({ action: 'diff', directory: cwd, path: '.env.local', area: 'untracked' })).toMatchObject({ patch: SECRET_FILE_NOTE });
+    const sha = git(cwd, 'rev-parse', 'HEAD');
+    const shown = await call({ action: 'commit-file', directory: cwd, sha, path: '.env' }); expect(JSON.stringify(shown)).not.toContain('abc123'); expect(shown).toMatchObject({ patch: SECRET_FILE_NOTE });
+    expect(await call({ action: 'file', directory: cwd, path: 'file.txt' })).toMatchObject({ text: 'baseline\n' });
   });
 });
 
