@@ -1,5 +1,10 @@
 ## What's new
 
+1.83.0 adds opt-in daily Team room reviews and improves Claude usage readings.
+
+- **Schedule a read-only review.** Mention two to six specialists and a file such as `README.md:1`, choose Schedule daily review, then check the local time and send. Trace must be open and ready at that time. Claude and Codex participants need both permission levels set to Ask. Each day the reviewers and lead receive excerpts from the current clean commit in fresh sessions. Choose only files suitable for sharing. Turn off daily review cancels the schedule and its outstanding work.
+- **See available Claude limits.** If the default login has no reading, the status bar shows labelled readings from named accounts, prioritizing those in use. This does not switch accounts.
+
 1.82.0 helps Team room reviewers share evidence and resume interrupted work.
 
 - **Share source excerpts.** Name a file such as `src/save.ts:85` in a panel question. Trace can send the reviewers and lead the same numbered excerpts from up to three committed files. The composer previews eligible names. Add `--no-evidence` to skip sharing. Excerpts become part of the participants' chats, so leave confidential files out.
