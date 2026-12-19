@@ -61,6 +61,13 @@ let counter = 0; const nextId = () => `chat-${++counter}`;
  * and when the workspace is left for another page, and what the person was writing outlives it. In memory only.
  */
 export const chatDrafts = new Map<string, { text: string; images: ChatImage[] }>();
+/**
+ * Messages written during the reply of an agent that answers one message at a time (Gemini, custom agents), by channel: kept as
+ * written (joined by a blank line, with every image) and sent as the next message once that reply has ended. In memory only.
+ */
+export const chatWaiting = new Map<string, { text: string; images: ChatImage[] }>();
+/** What is held once `text` and `images` are written: the held message's, then these, joined by a blank line. */
+export const holdMessage = (held: { text: string; images: ChatImage[] } | null | undefined, text: string, images: ChatImage[]) => ({ text: [held?.text, text].filter(Boolean).join('\n\n'), images: [...(held?.images ?? []), ...images] });
 
 /** The index of a reply in a thread, looked up from the end (the reply being streamed is the newest), or -1. */
 function assistantAt(items: ChatItem[], id: string) { for (let index = items.length - 1; index >= 0; index--) { const item = items[index]; if (item.kind === 'assistant' && item.id === id) return index; } return -1; }
@@ -128,6 +135,7 @@ const isLinked = (key: string) => key.includes(':');
 function keepThreads(keep: (key: string) => boolean) {
   const threads = useChatStore.getState().threads; for (const key of pendingDeltas.keys()) if (!keep(key)) pendingDeltas.delete(key);
   for (const key of chatDrafts.keys()) if (!keep(key)) chatDrafts.delete(key);
+  for (const key of chatWaiting.keys()) if (!keep(key)) chatWaiting.delete(key);
   if (Object.keys(threads).every(keep)) return;
   useChatStore.setState({ threads: Object.fromEntries(Object.entries(threads).filter(([key]) => keep(key))) });
 }

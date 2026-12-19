@@ -195,7 +195,7 @@ export function Permission({ item, agent, engine, answer, quiet = false }: { ite
  * Whether a message can be sent while the agent replies: Claude Code takes it into the reply under way (1.56.0,
  * ClaudeStream.waiting), Codex into its running turn (turn/steer, CodexStream.steered), Hermes Agent (`agentId`) into its
  * running turn too (`/steer`, AcpStream.joining). Gemini and other custom agents answer one message at a time, so theirs
- * waits in the box.
+ * is held by the window above the box and sent once the reply has ended (ChatView `waiting`, chatWaiting).
  */
 export const joinsReply = (engine: SeatEngine, agentId?: string) => engine === 'claude' || engine === 'codex' || (engine === 'custom' && agentId === HERMES_ID);
 /** Whether a message written while the agent waits for an approval declines it and says why: Claude alone takes a reason (`answer`'s `reason`). */
