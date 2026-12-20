@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { STOPPED, TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage, type StopBy } from '../../../shared/chat';
 import type { ChatStream } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
+import { effortLabel } from '../../../shared/model-name';
 import { basicLevel } from '../../../shared/schemas';
 import { Lines, readLines } from './lines';
 
@@ -124,7 +125,8 @@ export class CodexStream implements ChatStream {
           this.queued.splice(0); return;
         }
         this.threadId = text(thread.id);
-        this.emit({ type: 'ready', conversationId: this.threadId, model: text(result.model) || null });
+        const effort = effortLabel(result.reasoningEffort);
+        this.emit({ type: 'ready', conversationId: this.threadId, model: text(result.model) || null, ...(effort ? { effort } : {}) });
         for (const run of this.queued.splice(0)) run();
       });
     });

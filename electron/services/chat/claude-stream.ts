@@ -1,3 +1,4 @@
+import { effortLabel } from '../../../shared/model-name';
 import { randomUUID } from 'node:crypto';
 import { answersOf, cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type StopBy, type SubagentStep, STOPPED } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
@@ -116,7 +117,7 @@ export class ClaudeStream implements ChatStream {
   /** Whether a start at Auto has been checked against the mode Claude names in its first init. */
   private autoSaid = false;
   /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). `timers`: its timer for a held reply's end, which a replay fires where the first run did (chat-tape.ts). */
-  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID, private readonly timers: ChatTimers = realTimers) {}
+  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID, private readonly timers: ChatTimers = realTimers, private readonly showEffort = false) {}
   /** Ask means the person's own mode, or Claude's default mode while strictAsk holds. */
   private strict = false;
   private mode() { return this.level === 'ask' ? this.strict ? 'default' : this.ownMode : CLAUDE_MODE[this.level]; }
@@ -152,6 +153,15 @@ export class ClaudeStream implements ChatStream {
   /** Says hello; Claude then sends approval requests here instead of refusing them, and answers with the commands it runs (`initialize`'s id kept for that). */
   start() { this.initialize = this.ids(); this.line({ type: 'control_request', request_id: this.initialize, request: { subtype: 'initialize', hooks: null } }); }
   private initialize = '';
+  private settings?: { id: string; conversationId: string };
+  /** Claude Code reports the applied effort separately. Never forward its settings to the renderer. */
+  private ready(message: Record<string, unknown>) {
+    const conversationId = text(message.session_id);
+    this.emit({ type: 'ready', conversationId, model: this.model || null });
+    if (!this.showEffort || !conversationId || typeof message.per_turn_effort_active !== 'boolean') return;
+    this.settings = { id: this.ids(), conversationId };
+    this.line({ type: 'control_request', request_id: this.settings.id, request: { subtype: 'get_settings' } });
+  }
   /** The slash commands Claude lists (shared/chat-commands.ts), for the window's list; none when it lists none. */
   private commands(list: unknown) { const commands = claudeCommands(list); if (commands.length) this.emit({ type: 'commands', commands }); }
   /**
@@ -267,8 +277,14 @@ export class ClaudeStream implements ChatStream {
     // subagent's steps, shown under that call's card. The Agent call and its result are the main agent's.
     if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) { this.subagent(text(message.parent_tool_use_id), message); return; }
     if (type === 'control_response') {
-      const response = message.response as { subtype?: string; request_id?: unknown; error?: unknown; response?: { commands?: unknown } } | undefined; const id = text(response?.request_id);
+      const response = message.response as { subtype?: string; request_id?: unknown; error?: unknown; response?: { commands?: unknown; applied?: { effort?: unknown } } } | undefined; const id = text(response?.request_id);
       if (id && id === this.initialize) { if (response?.subtype === 'success') this.commands(response.response?.commands); return; }
+      if (this.settings && id === this.settings.id) {
+        const { conversationId } = this.settings; this.settings = undefined;
+        const effort = response?.subtype === 'success' ? effortLabel(response.response?.applied?.effort) : '';
+        if (effort) this.emit({ type: 'ready', conversationId, model: this.model || null, effort });
+        return;
+      }
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
       if (response?.subtype !== 'error') return;
       // Refused while a turn from Discord needs it to ask: that turn does not go on at the person's own mode.
@@ -282,7 +298,7 @@ export class ClaudeStream implements ChatStream {
     // Started with the person's own settings (no mode flag): that mode is what Ask returns to.
     if (type === 'system' && message.subtype === 'init') { this.initSeen = true; this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
       // Started at Auto, Claude names the mode it took: its settings (or the model) can turn Auto off, and then it asks as usual.
-      if (this.launchLevel === 'auto' && !this.modeChanged && !this.autoSaid && text(message.permissionMode)) { this.autoSaid = true; if (text(message.permissionMode) !== 'auto') this.emit({ type: 'notice', text: `Claude did not start in Auto mode (it is in ${text(message.permissionMode)} mode): Claude’s own settings or this model leave Auto off, so it asks as usual.` }); } this.emit({ type: 'ready', conversationId: text(message.session_id), model: text(message.model) || null }); return; }
+      if (this.launchLevel === 'auto' && !this.modeChanged && !this.autoSaid && text(message.permissionMode)) { this.autoSaid = true; if (text(message.permissionMode) !== 'auto') this.emit({ type: 'notice', text: `Claude did not start in Auto mode (it is in ${text(message.permissionMode)} mode): Claude’s own settings or this model leave Auto off, so it asks as usual.` }); } this.ready(message); return; }
     // The whole list again once it changed (2.1.339: an MCP server's prompts arriving after the start).
     if (type === 'system' && message.subtype === 'commands_changed') { this.commands(message.commands); return; }
     // 2.1.339 says where each message is (`command_uuid`; state queued, started, completed, or cancelled by Stop). Started

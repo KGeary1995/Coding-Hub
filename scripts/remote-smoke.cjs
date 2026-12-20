@@ -361,6 +361,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'hello from the phone' }).waitFor();
     await openView(page, 'Workspace');
     await page.locator('[data-chat-session]').filter({ hasText: 'hello from the phone' }).filter({ hasText: 'You said: hello from the phone' }).waitFor();
+    await page.locator('.session-tile').filter({ has: page.locator('[data-chat-session]') }).locator('.tr-tile-head .tr-tile-model').filter({ hasText: 'fixture-model | High' }).waitFor({ state: 'attached' });
     // A message being written on the computer outlives its view: maximising the tile, restoring it, another page.
     const draft = page.getByRole('textbox', { name: 'Message to Claude', exact: true }); await draft.fill('kept while I look elsewhere');
     await (await tileControl(page, 'Isolate channel 3')).click(); assert.equal(await draft.inputValue(), 'kept while I look elsewhere', 'the draft is kept when the tile is maximised');

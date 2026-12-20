@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { modelChoices, modelLabel } from './model-name';
+import { chatModelLabel, effortLabel, modelChoices, modelLabel } from './model-name';
 import { MODEL_PATTERN } from './schemas';
 
 it('names models the way people say them', () => {
@@ -12,6 +12,15 @@ it('names models the way people say them', () => {
   expect(modelLabel('opus')).toBe('Opus');
   expect(modelLabel('opus[1m]')).toBe('Opus (1M)'); expect(modelLabel('Sonnet[1M]')).toBe('Sonnet (1M)'); expect(modelLabel('GPT-6.1-SOL')).toBe('GPT-6.1 Sol');
   expect(modelLabel('some-custom-model')).toBe('some-custom-model');
+});
+
+it('puts the reported effort next to the Chat model once and omits missing or malformed levels', () => {
+  expect(chatModelLabel('gpt-6.3-astra', effortLabel('high'), false)).toBe('GPT-6.3 Astra | High');
+  expect(chatModelLabel('claude-opus-5-5', effortLabel('xhigh'), false)).toBe('Opus 5.5 | Extra High');
+  expect(chatModelLabel('gemini-4-neon-high', '', true)).toBe('gemini-4-neon | High');
+  expect(chatModelLabel('custom-high', '', false)).toBe('custom-high');
+  expect(chatModelLabel('', effortLabel(null), false)).toBe('Default model');
+  expect(effortLabel('high\nlow')).toBe('');
 });
 
 it('lists each engine’s models by name, with IDs a channel and a bot both take', () => {

@@ -1,3 +1,4 @@
+import { effortLabel } from '../../../shared/model-name';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -165,8 +166,7 @@ export function statusLineText(input: Record<string, unknown>): string {
   const size = field(input.context_window, 'context_window_size'); const used = field(input.context_window, 'used_percentage');
   const window = typeof size === 'number' && Number.isInteger(size) && size > 0 ? (size >= 1_000_000 ? `${+(size / 1_000_000).toFixed(1)}M` : `${Math.round(size / 1000)}k`) : '';
   const context = window && typeof used === 'number' && Number.isFinite(used) && used >= 0 && used <= 100 ? `Context ${Math.round(used)}% of ${window}` : window ? `Context ${window}` : '';
-  /** A level is a short lowercase word (low … max), shown capitalized ("High", xhigh as "Extra High"); anything else is left out rather than printed. */
-  const level = field(input.effort, 'level'); const effort = level === 'xhigh' ? 'Extra High' : typeof level === 'string' && /^[a-z]{1,12}$/.test(level) ? level[0].toUpperCase() + level.slice(1) : '';
+  const effort = effortLabel(field(input.effort, 'level'));
   return [model, effort, context].filter(Boolean).join(' | ');
 }
 

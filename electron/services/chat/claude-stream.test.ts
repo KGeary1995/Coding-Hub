@@ -4,6 +4,21 @@ import { ClaudeStream, limitNotice, resetTime, STRICT_REFUSED } from './claude-s
 import { Lines, readLines } from './lines';
 
 describe('Claude chat protocol', () => {
+  it('reports only the applied effort, ignoring superseded settings and keeping them out of runner chats', () => {
+    const events: ChatEvent[] = []; const written: Record<string, unknown>[] = []; let id = 0;
+    const write = (line: string) => written.push(JSON.parse(line));
+    const emit = (event: ChatEvent) => events.push(event);
+    const stream = new ClaudeStream(write, emit, 'ask', 'ask', () => 'id-' + ++id, undefined, true);
+    const init = JSON.stringify({ type: 'system', subtype: 'init', session_id: 'session', model: 'claude-opus-5-5', per_turn_effort_active: true }) + '\n';
+    const settings = (request_id: string, effort: string) => stream.push(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id, response: { applied: { effort }, sources: ['private config'] } } }) + '\n');
+    stream.push(init); stream.push(init);
+    expect(written[0]).toMatchObject({ request: { subtype: 'get_settings' } });
+    settings('id-1', 'low'); expect(events).toHaveLength(2);
+    settings('id-2', 'high');
+    expect(events.at(-1)).toEqual({ type: 'ready', conversationId: 'session', model: 'claude-opus-5-5', effort: 'High' });
+    new ClaudeStream(write, emit).push(init);
+    expect(written).toHaveLength(2);
+  });
   it('skips lines that are not messages instead of throwing', () => {
     const events: ChatEvent[] = []; const stream = new ClaudeStream(() => {}, (event) => events.push(event));
     expect(() => stream.push('null\n[1]\n"text"\n{"type":"assistant","message":null}\n{"type":"control_request","request":null}\n')).not.toThrow();

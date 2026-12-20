@@ -11,6 +11,12 @@ function codex(options: import('./codex-stream').CodexThreadOptions = { cwd: '/p
   return { stream, sent, events, reply, notify };
 }
 
+it('reports the active Codex model and effort, including when the channel uses CLI defaults', () => {
+  const { stream, events, reply } = codex();
+  stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, model: 'gpt-6.3-astra', reasoningEffort: 'xhigh' });
+  expect(events[0]).toEqual({ type: 'ready', conversationId: 't', model: 'gpt-6.3-astra', effort: 'Extra High' });
+});
+
 it('forces read-only and untrusted approvals for strict turns, then restores the thread policy', () => {
   const { stream, sent, reply, notify } = codex();
   stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } });

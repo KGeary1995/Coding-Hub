@@ -46,8 +46,8 @@ export function withImageCount(text: string, images: unknown, shown = 0): string
   return `${text}${text ? '\n' : ''}[${shown ? `${missing} more` : missing} image${missing === 1 ? '' : 's'}]`;
 }
 export type ChatEvent =
-  /** The conversation (Claude's session id, kept for resuming) and the model answering. */
-  | { type: 'ready'; conversationId: string; model: string | null }
+  /** The conversation, model and display name of the applied reasoning effort when reported. */
+  | { type: 'ready'; conversationId: string; model: string | null; effort?: string }
   /** Text streaming into the reply being written (`messageId` groups the pieces). */
   | { type: 'delta'; messageId: string; text: string }
   /** A finished assistant message: its text and the tools it calls. Replaces the streamed text for that message. */

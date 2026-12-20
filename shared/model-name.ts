@@ -1,5 +1,17 @@
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
+/** Only short level names are safe to print in both a terminal and a Chat header. */
+export function effortLabel(level: unknown): string {
+  return level === 'xhigh' ? 'Extra High' : typeof level === 'string' && /^[a-z]{1,12}$/.test(level) ? capital(level) : '';
+}
+
+/** Gemini includes its thought level in the model ID. Display it only once. */
+export function chatModelLabel(model: string, effort: string, gemini: boolean): string {
+  const suffix = gemini && /^gemini-/.test(model) ? /-(low|medium|high|xhigh|max)$/.exec(model) : null;
+  const name = modelLabel(suffix ? model.slice(0, suffix.index) : model) || DEFAULT_MODEL;
+  return [name, effort || effortLabel(suffix?.[1])].filter(Boolean).join(' | ');
+}
+
 /** What a channel, a seat or a saved run with no model named runs on, in one wording everywhere (a tile, a table's seat, Session history, a template). */
 export const DEFAULT_MODEL = 'Default model';
 

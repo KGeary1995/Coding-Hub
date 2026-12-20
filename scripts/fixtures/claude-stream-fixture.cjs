@@ -29,6 +29,7 @@ const reply = (id, text) => {
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
   if (message.type === 'control_request' && message.request.subtype === 'initialize') { initialized = true; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { commands: COMMANDS } } }); return; }
+  if (message.type === 'control_request' && message.request.subtype === 'get_settings') { out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { applied: { effort: 'high' } } } }); return; }
   if (message.type === 'control_request' && message.request.subtype === 'interrupt') { clearTimeout(slow); slow = null; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } }); out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted by the person.' }); return; }
   if (message.type === 'control_response' && waiting) {
     const allowed = message.response.response.behavior === 'allow'; const id = waiting; waiting = null;
@@ -40,7 +41,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (message.type !== 'user') return;
   const content = message.message.content; const text = content.filter((block) => block.type === 'text').map((block) => block.text).join(' ');
   const images = content.filter((block) => block.type === 'image').length;
-  if (!count++) out({ type: 'system', subtype: 'init', session_id: session, model: 'fixture-model', cwd: process.cwd(), tools: [] });
+  if (!count++) out({ type: 'system', subtype: 'init', session_id: session, per_turn_effort_active: true, model: 'fixture-model', cwd: process.cwd(), tools: [] });
   if (/fail/.test(text)) { out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Fixture failure.' }); return; }
   if (/write/.test(text)) {
     const id = 'toolu_' + count; const messageId = 'msg-' + count;
