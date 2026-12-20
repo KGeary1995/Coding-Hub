@@ -270,11 +270,11 @@ export class TelemetryService {
   }
   private geminiWatches = new Map<string, GeminiWatch>();
   /** Where Gemini CLI keeps its data (null: nowhere, as in most tests), and how a terminal's new conversation is found; main sets both. */
-  geminiHome: () => string | null = () => null;
-  findGeminiConversation: (cwd: string, since: number, known: ReadonlySet<string>) => string | null = () => null;
+  geminiHome: (profile?: string) => string | null = () => null;
+  findGeminiConversation: (cwd: string, since: number, known: ReadonlySet<string>, profile?: string) => string | null = () => null;
   /** The conversations of a Gemini conversation's subagents, however deep (agy's summary list, geminiSubagents); main sets it. */
-  findGeminiSubagents: (conversation: string) => string[] = () => [];
-  private geminiFile(id: string) { const home = this.geminiHome(); return home && UUID.test(id) ? path.join(home, 'conversations', `${id.toLowerCase()}.db`) : null; }
+  findGeminiSubagents: (conversation: string, profile?: string) => string[] = () => [];
+  private geminiFile(id: string, profile?: string) { const home = this.geminiHome(profile); return home && UUID.test(id) ? path.join(home, 'conversations', `${id.toLowerCase()}.db`) : null; }
   /** A conversation file's size and times, with its write-ahead log's: a running agy writes there first, and the file itself can stay as it was for a while. */
   private geminiStamp(file: string) { return [file, file + '-wal'].map((name) => { try { const stat = fs.statSync(name); return `${stat.size}:${stat.mtimeMs}`; } catch { return '-'; } }).join('|'); }
   /**
@@ -282,7 +282,7 @@ export class TelemetryService {
    * conversation counts only the rows it gains from here.
    */
   startGemini(run: BuiltInRunningSession, config: CLIEngineConfig) {
-    const start = Date.now(); const home = this.geminiHome(); let names: string[] = []; try { if (home) names = fs.readdirSync(path.join(home, 'conversations')); } catch { /* No conversations yet. */ }
+    const start = Date.now(); const home = this.geminiHome(run.accountProfileId); let names: string[] = []; try { if (home) names = fs.readdirSync(path.join(home, 'conversations')); } catch { /* No conversations yet. */ }
     const known = new Set(names.filter((name) => name.endsWith('.db') && UUID.test(name.slice(0, -3))).map((name) => name.slice(0, -3).toLowerCase()));
     const watch: GeminiWatch = { run, config, start, stopped: false, conversation: null, baseline: 0, rows: 0, stamp: '', known, looked: 0, subagents: new Map(), subLooked: 0 };
     this.database.prepare('INSERT OR REPLACE INTO metadata(run,value) VALUES(?,?)').run(run.runId, JSON.stringify({ runId: run.runId, sessionId: run.sessionId, engine: 'gemini', model: config.model || 'Gemini CLI default', cwd: run.cwd, timestamp: new Date(start).toISOString() })); this.totals.delete(run.runId);
@@ -306,7 +306,7 @@ export class TelemetryService {
     const w = this.geminiWatches.get(runId); const id = conversationId.toLowerCase(); if (!w || !UUID.test(id) || w.conversation === id || this.closed) return;
     // What the conversation it leaves gained is read first.
     if (w.conversation) this.pollGemini(w, true);
-    const file = this.geminiFile(id); let baseline = 0;
+    const file = this.geminiFile(id, w.run.accountProfileId); let baseline = 0;
     if (file && w.known.has(id)) baseline = readGeminiRequests(file, Number.MAX_SAFE_INTEGER)?.rows ?? 0;
     w.conversation = id; w.baseline = baseline; w.rows = baseline; w.stamp = ''; w.subagents = new Map(); w.subLooked = 0;
     try { const record = this.database.prepare('SELECT value FROM metadata WHERE run=?').get(runId); if (record) { this.database.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify({ ...JSON.parse(String(record.value)), conversationId: id }), runId); this.totals.delete(runId); } } catch { /* Usage is still counted. */ }
@@ -329,7 +329,7 @@ export class TelemetryService {
         // A terminal's new conversation: the one Gemini CLI has made in this folder since the run started, when there is
         // exactly one (two Gemini channels in one folder are not told apart: neither is guessed at).
         const now = Date.now(); if (!force && now - w.looked < GEMINI_FIND_EVERY) return; w.looked = now;
-        const found = this.findGeminiConversation(w.run.cwd, w.start, w.known); if (!found) return;
+        const found = this.findGeminiConversation(w.run.cwd, w.start, w.known, w.run.accountProfileId); if (!found) return;
         if ([...this.geminiWatches.values()].some((other) => other !== w && other.conversation === found.toLowerCase())) return;
         this.setGeminiConversation(w.run.runId, found); return;
       }
@@ -337,8 +337,8 @@ export class TelemetryService {
       const now = Date.now();
       if (force || now - w.subLooked >= GEMINI_FIND_EVERY) {
         w.subLooked = now;
-        for (const id of this.findGeminiSubagents(w.conversation).map((item) => item.toLowerCase())) if (UUID.test(id) && !w.subagents.has(id)) {
-          const file = this.geminiFile(id); const baseline = file && w.known.has(id) ? readGeminiRequests(file, Number.MAX_SAFE_INTEGER)?.rows ?? 0 : 0;
+        for (const id of this.findGeminiSubagents(w.conversation, w.run.accountProfileId).map((item) => item.toLowerCase())) if (UUID.test(id) && !w.subagents.has(id)) {
+          const file = this.geminiFile(id, w.run.accountProfileId); const baseline = file && w.known.has(id) ? readGeminiRequests(file, Number.MAX_SAFE_INTEGER)?.rows ?? 0 : 0;
           w.subagents.set(id, { baseline, rows: baseline, stamp: '' });
         }
       }
@@ -348,7 +348,7 @@ export class TelemetryService {
   }
   /** Records what one of a Gemini run's conversation files gained since `state`; whether anything did. */
   private geminiRows(w: GeminiWatch, conversation: string, state: GeminiRows, force: boolean, sub: boolean): boolean {
-    const file = this.geminiFile(conversation); if (!file) return false;
+    const file = this.geminiFile(conversation, w.run.accountProfileId); if (!file) return false;
     const stamp = this.geminiStamp(file); if (!force && stamp === state.stamp) return false;
     const read = readGeminiRequests(file, Math.max(state.baseline, state.rows - 1)); if (!read) return false;
     let changed = false; const started = localDay(new Date(w.start));
@@ -481,8 +481,8 @@ export class TelemetryService {
     const folders = new Set<string>();
     for (let day = 0; day < 3; day++) {
       const date = new Date(w.start - day * 86400000);
-      folders.add(path.join(this.codexHome, 'sessions', String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')));
-      folders.add(path.join(this.codexHome, 'sessions', String(date.getUTCFullYear()), String(date.getUTCMonth() + 1).padStart(2, '0'), String(date.getUTCDate()).padStart(2, '0')));
+      folders.add(path.join(w.config.accountProfileId ? w.claudeHome : this.codexHome, 'sessions', String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')));
+      folders.add(path.join(w.config.accountProfileId ? w.claudeHome : this.codexHome, 'sessions', String(date.getUTCFullYear()), String(date.getUTCMonth() + 1).padStart(2, '0'), String(date.getUTCDate()).padStart(2, '0')));
     }
     for (const dir of folders) {
       // A running thread's rollout is a `.jsonl`: Codex compresses only older ones.

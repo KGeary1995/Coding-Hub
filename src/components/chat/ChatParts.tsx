@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, RotateCcw, Settings2, Sparkle, Square, TerminalSquare, TriangleAlert, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
@@ -133,23 +134,29 @@ export function answeredChoices(question: ChatQuestion, answer: string): string[
  */
 export function Questions({ item, questions, agent, answer, quiet = false }: { item: Extract<ChatItem, { kind: 'permission' }>; questions: ChatQuestion[]; agent: string; answer: Answer; quiet?: boolean }) {
   const watching = useContext(WatchOnly);
+  // Float inside this channel only. Later returns the same controls to their place in the thread.
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  const [later, setLater] = useDraft('question-later:' + item.id, false);
+  useLayoutEffect(() => { setHost(anchor.current?.closest<HTMLElement>('.chat-view') ?? null); }, [item.id]);
+  const floating = !watching && !item.answer && !later && host;
   // Kept by request (useDraft): the thread is drawn anew when its tile is maximised or another page opens, and the picks outlive it.
   const [draft, setDraft] = useDraft(`question:${item.id}`, { chosen: questions.map((): string[] => []), other: questions.map(() => '') }); const { chosen, other } = draft;
   const setChosen = (change: (current: string[][]) => string[][]) => setDraft((current) => ({ ...current, chosen: change(current.chosen) })); const setOther = (change: (current: string[]) => string[]) => setDraft((current) => ({ ...current, other: change(current.other) }));
   const pick = (index: number, label: string, many: boolean) => setChosen((current) => current.map((list, at) => at !== index ? list : many ? (list.includes(label) ? list.filter((item) => item !== label) : [...list, label]) : [label]));
-  const answers = questions.map((_question, index) => questionAnswer(chosen[index], other[index]));
+  const answers = questions.map((_question, index) => questionAnswer(_question.options.length ? chosen[index] : [OTHER], other[index]));
   const ready = answers.every(Boolean);
   const send = () => { if (ready) answer(true, false, Object.fromEntries(questions.map((question, index) => [question.question, answers[index]]))); };
   // Once answered: what was chosen, as the thread has it (from any window), or this window's own picks from a Trace that does not send them.
   const given = item.answer === 'allowed' ? questions.map((question, index) => item.answers ? item.answers[question.question] ?? '' : answers[index]) : null;
   const ticked = (index: number) => given && !chosen[index].length ? answeredChoices(questions[index], given[index]) : chosen[index];
-  return <div className={`chat-permission chat-questions ${item.answer ?? 'open'}`} role={item.answer || quiet ? undefined : 'alert'}>
+  const card = <div className={`chat-permission chat-questions ${item.answer ?? 'open'}`} role={item.answer || quiet ? undefined : 'alert'}>
     <p><strong>{agent} asks you {questions.length > 1 ? `${questions.length} questions` : 'a question'}</strong></p>
     {questions.map((question, index) => { const many = question.multiSelect; const name = `${item.id}-${index}`; return <fieldset key={index} className="chat-question" disabled={Boolean(item.answer) || Boolean(watching)}>
       <legend>{question.header && <span className="chat-question-header">{question.header}</span>}{question.question}</legend>
       {question.options.map((option) => <label key={option.label} className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={ticked(index).includes(option.label)} onChange={() => pick(index, option.label, many)} /><span><b>{option.label}</b>{option.description && <small>{option.description}</small>}</span></label>)}
-      <label className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={ticked(index).includes(OTHER)} onChange={() => pick(index, OTHER, many)} /><span><b>Other</b></span></label>
-      {chosen[index].includes(OTHER) && <input className="chat-question-other" aria-label={`Your answer to: ${question.question}`} placeholder="Type your answer" maxLength={MAX_ANSWER_TEXT} value={other[index]} onChange={(event) => { const value = event.target.value; setOther((current) => current.map((text, at) => at === index ? value : text)); }} onKeyDown={(event) => { if (event.key === 'Enter') send(); }} />}
+      {question.options.length > 0 && question.other !== false && <label className="chat-question-option"><input type={many ? 'checkbox' : 'radio'} name={name} checked={ticked(index).includes(OTHER)} onChange={() => pick(index, OTHER, many)} /><span><b>Other</b></span></label>}
+      {(!question.options.length || chosen[index].includes(OTHER)) && !item.answer && !watching && <input className="chat-question-other" aria-label={`Your answer to: ${question.question}`} placeholder="Type your answer" maxLength={MAX_ANSWER_TEXT} value={other[index]} onChange={(event) => { const value = event.target.value; setOther((current) => current.map((text, at) => at === index ? value : text)); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } }} />}
       {given?.[index] && <p className="chat-question-answer">Your answer: {given[index]}</p>}
     </fieldset>; })}
     {item.answer ? <p className="chat-permission-answer">{item.answer === 'allowed' ? 'Answered' : item.answer === 'denied' ? 'Skipped' : 'No longer waiting'}</p>
@@ -157,8 +164,10 @@ export function Questions({ item, questions, agent, answer, quiet = false }: { i
       : <div className="chat-permission-actions">
         <button className="button primary" disabled={!ready} title={ready ? undefined : 'Answer every question first'} onClick={send}>Send {questions.length > 1 ? 'answers' : 'answer'}</button>
         <button className="button secondary" title={`Tell ${agent} you won't answer`} onClick={() => answer(false)}>Skip</button>
+        {floating && <button type="button" className="quiet-button" title="Keep this question in the conversation" onClick={() => setLater(true)}>Later</button>}
       </div>}
   </div>;
+  return <><span ref={anchor} hidden />{floating ? createPortal(<section role="dialog" aria-label={agent + ' has a question'} className="chat-question-popup" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setLater(true); } }}>{card}</section>, floating) : card}</>;
 }
 
 /** `engine`: the seat's agent. A seat's name says it only by default (a seat may be named Reviewer, or Codex 2). */

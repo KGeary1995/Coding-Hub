@@ -111,6 +111,10 @@ describe('Claude’s plan cell with several accounts (the owner’s request of 2
     expect(rotatingReadings([missing, work, personal], new Set())).toEqual([work, personal]);
     expect(rotatingReadings([missing, claude('Other', 40, { engine: 'codex' })], new Set())).toEqual([]);
   });
+  it.each(['codex', 'gemini'] as const)('rotates the default and active %s account together', (engine) => {
+    const main = claude('Default', 12, { engine }); const work = claude('Work', 45, { engine });
+    expect(rotatingReadings([main, work], new Set(['Work']))).toEqual([main, work]);
+  });
   it('turns through the accounts that apply: the default login and each profile a channel runs on', () => {
     const all = [claude('Default', 23), claude('Personal', 10), claude('Work', 40)];
     expect(rotatingReadings(all, new Set(['Work'])).map((item) => item.account)).toEqual(['Default', 'Work']);

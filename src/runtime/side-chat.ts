@@ -41,9 +41,9 @@ export function conversationOf(session: Session): string | null {
 }
 /** The side chat's settings: the channel's account, model and memory, on a copy of its conversation, asking about anything it would do. */
 function sideConfig(config: ChatEngineConfig | CustomChannelConfig, conversation: string): ChatEngineConfig | CustomChannelConfig {
-  if (config.engine === 'custom') return { engine: 'custom', agentId: config.agentId, chat: true, forkOf: conversation, permissions: 'ask', model: config.model };
+  if (config.engine === 'custom') return { engine: 'custom', agentId: config.agentId, chat: true, forkOf: conversation, permissions: 'ask', model: config.model, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}) };
   const memory = config.memoryKey ? { memoryKey: config.memoryKey } : {};
-  if (config.engine === 'codex') return { engine: 'codex', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, reasoningEffort: config.reasoningEffort, ...memory };
+  if (config.engine === 'codex') return { engine: 'codex', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, reasoningEffort: config.reasoningEffort, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}), ...memory };
   return { engine: 'claude', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, thinking: config.thinking, tokenLimits: config.tokenLimits, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}), ...memory };
 }
 /** The agent's name, as the panel and its thread say it. */

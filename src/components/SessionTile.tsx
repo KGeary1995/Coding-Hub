@@ -63,11 +63,11 @@ export const CHANNEL_KEYS_ID = 'channel-keys';
 
 export const SessionTile = memo(function SessionTile({ session, index }: { session: Session; index: number }) {
   const profiles = useAccountStore((s) => s.profiles);
-  useEffect(() => { if (session.config.engine === 'claude') void refreshClaudeProfiles(); }, [session.config.engine]);
-  const profileId = session.config.engine === 'claude' ? session.config.accountProfileId : undefined;
+  useEffect(() => { if (session.config.engine !== 'shell') void refreshClaudeProfiles(); }, [session.config.engine]);
+  const profileId = session.config.engine !== 'shell' ? session.config.accountProfileId : undefined;
   // Whose account the channel runs on, named and coloured: its profile, or the account the default sign-in is.
   const labels = useAccountStore((s) => s.labels);
-  const account = session.config.engine !== 'claude' ? null : accountLabel(labels, profileId) ?? (profileId ? { name: profiles.find((p) => p.id === profileId)?.name ?? 'Saved profile', tone: -1 } : null);
+  const account = session.config.engine !== 'claude' && !profileId ? null : accountLabel(labels, profileId) ?? (profileId ? { name: profiles.find((p) => p.id === profileId)?.name ?? 'Saved profile', tone: -1 } : null);
   const tone = account && account.tone >= 0 ? String(account.tone % 4) : undefined;
   const { name, topic } = useChannelName(session);
   const [coachingSent, setCoachingSent] = useState(false);

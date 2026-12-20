@@ -34,7 +34,7 @@ export async function scheduledRun(request: ScheduledRunRequest): Promise<string
   if (request.permissions && session.config.engine !== 'shell') session.config = { ...session.config, permissions: request.permissions };
   if (request.model && session.config.engine !== 'shell') session.config = { ...session.config, model: request.model };
   // A Claude Code bot's account profile (docs/bots.md, section 15): its task channel signs in as the bot does.
-  if (request.profile && session.config.engine === 'claude') session.config = { ...session.config, accountProfileId: request.profile };
+  if (request.profile && session.config.engine !== 'shell') session.config = { ...session.config, accountProfileId: request.profile };
   // In the layout the desktop already uses: the person may be elsewhere.
   const sessions = [...state.sessions, session];
   useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, state.layoutMode) });

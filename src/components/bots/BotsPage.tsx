@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bot as BotIcon, MessagesSquare, Pause, Play, Plus, Users } from 'lucide-react';
+import { popOutBots, useBotWindow, botsWindow } from '../../state/bot-window';
+import { ExternalLink, PanelTopClose, Bot as BotIcon, MessagesSquare, Pause, Play, Plus, Users } from 'lucide-react';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
 import { BOT_HOOK_PORT, routineTargets, type BotData, type BotEngine, type BotSaved, type BotSkill, type BotView, type Routine } from '../../../shared/bots';
 import type { BotLearningRequest, LearnedItem } from '../../../shared/bot-learning';
@@ -61,6 +62,12 @@ export const movedTeam = (before: BotView['folder'] | undefined, after: BotView[
  * routine, its runs, New bot and a skill offered open in a side sheet (BotSheet), as they did on the page of cards.
  */
 export function BotsPage() {
+  const child = useBotWindow((state) => state.child);
+  const detach = () => {
+    const store = useWorkspaceStore.getState();
+    if (popOutBots(() => store.setView('bots'))) store.setView('workspace');
+    else useBotStore.setState({ error: 'Trace could not open the Bots window. Try again.' });
+  };
   const agents = useAgentStore((state) => state.agents);
   const data = useBotStore((state) => state.data); const loaded = useBotStore((state) => state.loaded); const busy = useBotStore((state) => state.busy); const error = useBotStore((state) => state.error);
   const learned = useBotStore((state) => state.learned); const allRuns = useBotStore((state) => state.runs);
@@ -105,8 +112,8 @@ export function BotsPage() {
     const done = (value: BotData & Partial<BotSaved>) => { setBot(null); if (value.sendSecret) setSendSecret(value.sendSecret); if (value.warning) setError(value.warning); if (!bot.id) { const made = value.bots.find((item) => !data.bots.some((had) => had.id === item.id)); if (made) selectBot(made); return; }
     // The bot shown, saved into another folder, is in another team now: the page goes there with it, and its heading takes focus (the button that opened its settings may be gone).
     const after = value.bots.find((item) => item.id === bot.id);
-    if (after && useBotStore.getState().member === bot.id && movedTeam(data.bots.find((item) => item.id === bot.id)?.folder, after.folder)) { selectBot(after); focusSoon(() => document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); } };
-    void botAsk(botSave(bot), (value) => { saved = value; }).then((refused) => { if (!refused) { if (saved) done(saved); return; } if (refused.code === 'BOT_NAME_TAKEN') { setNameError({ name: bot.name, text: refused.message }); focusSoon(() => document.querySelector<HTMLElement>('.bot-sheet [aria-label="Bot name"]')); } else setError(refused.message); }); };
+    if (after && useBotStore.getState().member === bot.id && movedTeam(data.bots.find((item) => item.id === bot.id)?.folder, after.folder)) { selectBot(after); focusSoon(() => botsWindow().document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); } };
+    void botAsk(botSave(bot), (value) => { saved = value; }).then((refused) => { if (!refused) { if (saved) done(saved); return; } if (refused.code === 'BOT_NAME_TAKEN') { setNameError({ name: bot.name, text: refused.message }); focusSoon(() => botsWindow().document.querySelector<HTMLElement>('.bot-sheet [aria-label="Bot name"]')); } else setError(refused.message); }); };
   /** Saves the routine, then (Save and run now) runs it once: a new routine is the bot's last after the save. */
   const saveRoutine = async (run = false) => {
     if (!routine) return; const { botId, form } = routine; const value = await botAct(routineSave(botId, form, routine.engine)); if (!value) return;
@@ -122,7 +129,7 @@ export function BotsPage() {
   const sheets = useMemo<BotSheets>(() => ({
     addTeam: () => { setError(''); setDialog({ kind: 'team' }); }, addBot: (team) => { setError(''); setDialog({ kind: 'bot', team: team.key }); }, removeTeam: (team) => { setError(''); setDialog({ kind: 'remove', team: team.key }); }, inboxTeam: (team) => { setError(''); setDialog({ kind: 'inbox', team: team.key }); }, copyToTeam: (view) => { setError(''); setDialog({ kind: 'copy', bot: view.id }); }, newBot: () => { setError(''); setDialog(null); setWizard(true); },
     // A bot's chat is on this page (docs/bots.md, section 22), unless it is still a channel in the workspace, which opens.
-    openChat: (view) => { setError(''); if (useWorkspaceStore.getState().sessions.some((session) => session.id === view.chatSessionId)) { jumpToChannel(view.chatSessionId); return; } setRunsOf(null); selectBot(view); focusSoon(() => document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); },
+    openChat: (view) => { setError(''); if (useWorkspaceStore.getState().sessions.some((session) => session.id === view.chatSessionId)) { jumpToChannel(view.chatSessionId); return; } setRunsOf(null); selectBot(view); focusSoon(() => botsWindow().document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); },
     history: (view) => { setError(''); void loadBotRuns(view.id).then((list) => { if (list) setRunsOf(view.id); }); },
     settings: (view) => { setError(''); setRemoving(false); setBot(botForm(view)); void loadBotLearned(view.id); },
     editRoutine: (view: BotView, item: Routine) => { setError(''); setRoutine({ botId: view.id, form: routineForm(item, view.notify?.[item.id], view.webhooks?.[item.id]), engine: view.engine.engine }); },
@@ -132,8 +139,8 @@ export function BotsPage() {
   }), []);
   const agentName = useMemo(() => (engine: BotEngine) => engine.engine === 'custom' ? agents.find((agent) => agent.id === engine.agent)?.look.name ?? 'Custom agent' : ENGINE_NAMES[engine.engine], [agents]);
   // N adds a bot (newBotKey), the page's one action by key as well (the 1.72 audit): to the project team shown, Add a bot; with no project team shown, the wizard.
-  useEffect(() => { const key = (event: KeyboardEvent) => { if (!newBotKey(event, event.target as HTMLElement | null, Boolean(document.querySelector(BOT_KEY_OVERLAYS)))) return; event.preventDefault(); setError('');
-    const state = useBotStore.getState(); const shown = shownBots(botTeams(state.data.bots, state.data.teams), state).team; if (shown && shown.key !== OWN_TEAM) setDialog({ kind: 'bot', team: shown.key }); else setWizard(true); }; window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key); }, []);
+  useEffect(() => { const key = (event: KeyboardEvent) => { if (!newBotKey(event, event.target as HTMLElement | null, Boolean(botsWindow().document.querySelector(BOT_KEY_OVERLAYS)))) return; event.preventDefault(); setError('');
+    const state = useBotStore.getState(); const shown = shownBots(botTeams(state.data.bots, state.data.teams), state).team; if (shown && shown.key !== OWN_TEAM) setDialog({ kind: 'bot', team: shown.key }); else setWizard(true); }; const host = child ?? window; host.addEventListener('keydown', key); return () => host.removeEventListener('keydown', key); }, [child]);
   const how = useMemo(() => <HowThisWorks><ul className="bot-how">
     <li>A team is every bot that works in one project folder. Bots with a folder of their own are under Not in a project.</li>
     <li>Each bot has one chat that stays, here on its page. Trace starts it when a message is for it, from you, a routine or Discord, and stops it after a few minutes with nothing to do; its conversation stays, and goes on next time. Up to {BOT_CHAT_LIMIT} bots’ chats run at once, beside your channels.</li>
@@ -147,12 +154,14 @@ export function BotsPage() {
   const dialogTeam = dialog?.kind === 'bot' ? teams.find((item) => item.key === dialog.team) : undefined; const leaving = dialog?.kind === 'remove' ? teams.find((item) => item.key === dialog.team) : undefined; const inboxOf = dialog?.kind === 'inbox' ? teams.find((item) => item.key === dialog.team) : undefined;
   /** Remove this team, once the question is answered: the team and its bots go at once, with Undo for a few seconds; the page shows what is left, its heading taking focus. */
   const removeTeam = (team: BotTeam<BotView>) => { setDialog(null); if (team.directory === null) return; const count = team.bots.length;
-    void removeWithUndo({ action: 'bot-team-remove', directory: team.directory }, `The ${team.name} team was removed${count ? `, with its ${count} ${count === 1 ? 'bot' : 'bots'}` : ''}.`, team.bots.map((member) => member.chatSessionId), () => selectTeam(team.key)).then(() => focusSoon(() => document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]'))); }; const dialogBot = dialog?.kind === 'copy' ? data.bots.find((item) => item.id === dialog.bot) : undefined; const routineBot = routine ? data.bots.find((item) => item.id === routine.botId) : undefined;
+    void removeWithUndo({ action: 'bot-team-remove', directory: team.directory }, `The ${team.name} team was removed${count ? `, with its ${count} ${count === 1 ? 'bot' : 'bots'}` : ''}.`, team.bots.map((member) => member.chatSessionId), () => selectTeam(team.key)).then(() => focusSoon(() => botsWindow().document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]'))); }; const dialogBot = dialog?.kind === 'copy' ? data.bots.find((item) => item.id === dialog.bot) : undefined; const routineBot = routine ? data.bots.find((item) => item.id === routine.botId) : undefined;
   const shownLearned = bot?.id ? learned[bot.id] : undefined;
 
   return <section className="bots-panel">
     <div className="bot-page-top"><header className="ui-page-head"><span className="ui-page-icon" aria-hidden="true"><BotIcon /></span><div><h1>Bots</h1><p>A team for each project. This page shows every team, whichever project your channels have open.</p></div>
       <div className="ui-page-actions">
+        {child ? <button className="button secondary" type="button" onClick={() => child.close()}><PanelTopClose aria-hidden="true" />Dock in Trace</button>
+          : <button className="button secondary" type="button" onClick={detach} title="Keep Bots open beside the workspace"><ExternalLink aria-hidden="true" />Pop out Bots</button>}
         {/* Discord (docs/bots.md, section 18): connect it from here; once connected, where it stands opens Settings → Discord. */}
         {data.discord && (data.discord.state === 'off' ? <button type="button" className="button secondary" onClick={() => openSettings('discord')}><MessagesSquare aria-hidden="true" />Connect Discord</button>
           : <button type="button" className="quiet-button" onClick={() => openSettings('discord')}><MessagesSquare aria-hidden="true" />Discord: {data.discord.state === 'connected' && data.discord.server ? data.discord.server : DISCORD_STATE[data.discord.state][0]}</button>)}

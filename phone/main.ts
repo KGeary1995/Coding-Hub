@@ -111,12 +111,30 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'history', label: 'History', icon: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>' },
   { id: 'more', label: 'More', icon: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>' },
 ];
+/** A bot may be waiting in a different team. Refresh on reconnect and on bot chat changes, including answers elsewhere. */
+let botWaits = 0; let botRead = 0;
+function showBotCount(node: HTMLElement) {
+  node.hidden = !botWaits; node.textContent = botWaits ? String(botWaits) : '';
+  node.parentElement?.setAttribute('title', botWaits ? (botWaits === 1 ? '1 bot needs you' : botWaits + ' bots need you') : '');
+  return node;
+}
+function botCount() { return showBotCount(h('span', { className: 'bot-attention-count', aria: { hidden: 'true' } })); }
+async function readBotAttention() {
+  const ticket = ++botRead;
+  try {
+    const list = await (await api('/api/bot-chats')).json() as RemoteBotChat[];
+    if (ticket !== botRead || !Array.isArray(list)) return;
+    botWaits = list.filter((chat) => chat.running && chat.waiting).length;
+  } catch { if (ticket !== botRead) return; botWaits = 0; }
+  document.querySelectorAll<HTMLElement>('.bot-attention-count').forEach(showBotCount);
+}
 function tabBar(active: Tab) {
   return h('nav', { className: 'tabbar', aria: { label: 'Sections' } }, ...TABS.map((tab) => {
     const button = h('button', { type: 'button', className: tab.id === active ? 'active' : '', aria: { current: tab.id === active ? 'page' : 'false' }, onclick: () => { if (tab.id === 'channels') showList(); else showTab(tab.id); } });
     // Fixed markup: the icon is ours, not data.
     button.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">${tab.icon}</svg>`;
     button.append(h('span', {}, tab.label));
+    if (tab.id === 'more') button.append(botCount());
     return button;
   }));
 }
@@ -125,7 +143,7 @@ type MorePage = 'memory' | 'bots' | 'project' | 'settings';
 const MORE_PAGES: { id: MorePage; label: string }[] = [{ id: 'memory', label: 'Memory' }, { id: 'bots', label: 'Bots' }, { id: 'project', label: 'Project' }, { id: 'settings', label: 'Settings' }];
 function morePages(shown: MorePage) {
   // Underlined tabs, as the computer's (Midnight, section 3), not three outlined buttons.
-  const page = (item: { id: MorePage; label: string }) => h('button', { type: 'button', className: item.id === shown ? 'active' : '', aria: { current: item.id === shown ? 'page' : 'false' }, onclick: () => { if (item.id !== shown) showTab('more', item.id); } }, item.label);
+  const page = (item: { id: MorePage; label: string }) => h('button', { type: 'button', className: item.id === shown ? 'active' : '', aria: { current: item.id === shown ? 'page' : 'false' }, onclick: () => { if (item.id !== shown) showTab('more', item.id); } }, item.label, item.id === 'bots' ? botCount() : null);
   return h('nav', { className: 'more-pages', aria: { label: 'More' } }, ...MORE_PAGES.map(page));
 }
 /** Usage, Tasks, History or More: a screen of this computer's state (phone/screens.tsx) above the tabs. */
@@ -254,7 +272,7 @@ const linkText = () => !connected ? 'Reconnecting…' : via ? `Live · ${via}` :
 function listen(sessionId: string | null) {
   stop?.();
   stop = follow(sessionId, onEvent, (value: boolean, target: Target, problem?: string) => {
-    connected = value; if (value) via = target.id ? target.name : null;
+    connected = value; if (value) { via = target.id ? target.name : null; void readBotAttention(); }
     // While no computer answers, the last screen stays, dimmed, and typing waits (herdr's cached panes).
     document.body.classList.toggle('offline', !value);
     for (const link of document.querySelectorAll('.link')) { link.className = `link ${value ? 'on' : ''}`; link.replaceChildren(h('span', { className: 'link-text' }, linkText())); }
@@ -1143,7 +1161,7 @@ function onEvent(event: StreamEvent) {
   if (event.type === 'chat-replay') { chatModule?.receiveReplay(event.data); return; }
   // A bot's chat is no channel: drawn again as itself when what this phone may do changes (its message box comes or goes).
   if (event.type === 'me') { me = event.data; renderList(); tabAgain(); const bot = botShown(); if (bot) void showBotChat(bot.botId, bot.name); else if (current) showChannel(current); return; }
-  if (event.type === 'bot-chats') { botShown()?.again(); window.dispatchEvent(new Event(BOT_CHATS_EVENT)); return; }
+  if (event.type === 'bot-chats') { void readBotAttention(); botShown()?.again(); window.dispatchEvent(new Event(BOT_CHATS_EVENT)); return; }
   if (event.type === 'version') { computerVersion(event.data); return; }
   if (event.type === 'channels') {
     channels = event.data; pruneAnswered(answered, channels); renderList(); renderChannel();

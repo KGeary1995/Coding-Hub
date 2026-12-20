@@ -1,3 +1,4 @@
+import { focusBots } from './bot-window';
 import { create } from 'zustand';
 import type { AgentConfig, ChannelEngine, CLIEngine, CLIEngineConfig, GridTile, LayoutBackup, Session, WorkspaceBinding, SavedWorkspace, StorageInfo, SessionHistoryRun } from '../../shared/types';
 import type { EngineInfo, RunningSession, SessionEvent } from '../../shared/ipc';
@@ -16,7 +17,7 @@ let viewGuard: ((view: NavigationView) => boolean) | null = null;
 export const guardView = (guard: ((view: NavigationView) => boolean) | null) => { viewGuard = guard; };
 export function resumeConfig(engine: CLIEngine, id: string, profileId?: string): CLIEngineConfig {
   return engine === 'claude' ? { engine, resumeId: id, ...(profileId ? { accountProfileId: profileId } : {}), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }
-    : engine === 'codex' ? { engine, resumeId: id, model: '', reasoningEffort: null } : { engine, resumeId: id, model: '' };
+    : engine === 'codex' ? { engine, resumeId: id, ...(profileId ? { accountProfileId: profileId } : {}), model: '', reasoningEffort: null } : { engine, resumeId: id, ...(profileId ? { accountProfileId: profileId } : {}), model: '' };
 }
 export const RESUMED_TITLE: Record<CLIEngine, string> = { claude: 'Claude · resumed', codex: 'Codex · resumed', gemini: 'Gemini · resumed' };
 
@@ -195,14 +196,14 @@ interface WorkspaceState {
 }
 
 /** A Claude channel's config with the account and conversation the host started it with (a bot chat's account, docs/bots.md 15.5). */
-function imposedConfig(config: Extract<Session['config'], { engine: 'claude' }>, imposed: NonNullable<RunningSession['imposed']>): Session['config'] {
+function imposedConfig(config: Exclude<Session['config'], { engine: 'shell' }>, imposed: NonNullable<RunningSession['imposed']>): Session['config'] {
   const { accountProfileId: _account, resumeId: _resume, ...rest } = config;
   return { ...rest, ...(imposed.accountProfileId ? { accountProfileId: imposed.accountProfileId } : {}), ...(imposed.resumeId ? { resumeId: imposed.resumeId } : {}) };
 }
 /** A session after one of its events; the same object when the event changes nothing. */
 function applied(session: Session, event: Exclude<SessionEvent, { type: 'data' }>): Session {
   if (session.id !== event.sessionId) return session;
-  if (event.type === 'started') return session.status === 'starting' ? { ...session, ...(event.imposed && session.config.engine === 'claude' ? { config: imposedConfig(session.config, event.imposed) } : {}), status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false, turnOpen: false } : session;
+  if (event.type === 'started') return session.status === 'starting' ? { ...session, ...(event.imposed && session.config.engine !== 'shell' ? { config: imposedConfig(session.config, event.imposed) } : {}), status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false, turnOpen: false } : session;
   if (event.runId !== session.runId) return session;
   if (event.type === 'answered') return session.attention && session.attention.at <= event.at ? { ...session, attention: null } : session;
   // The host's own check of a turn under way (PtyManager.midTurn), the one phones are given as `ready`: Working, else Ready.
@@ -268,7 +269,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setRootDirectory: (rootDirectory) => set((state) => { const before = state.rootDirectory; const pin = before && before !== rootDirectory;
     const sessions = state.sessions.map((session) => session.binding.mode !== 'workspace' ? session : pin ? { ...session, binding: { mode: 'independent' as const, cwd: before } } : session.status !== 'running' && session.status !== 'starting' ? { ...session, error: null, runningCwd: null, status: session.status === 'error' ? 'idle' as const : session.status } : session);
     return { rootDirectory, sessions, ...(before !== rootDirectory ? { tiles: arrangeTiles(sessions, state.layoutMode), focusedSessionId: null } : {}) }; }),
-  setView: (activeView) => { if (viewGuard?.(activeView)) return; set({ activeView }); },
+  setView: (activeView) => { if (activeView === 'bots' && focusBots()) return; if (viewGuard?.(activeView)) return; set({ activeView }); },
   restoreRun: (run) => {
     const state = get();
     // Only a channel the person sees, and never one that leads a Round Table (its seats and saved findings would go with it).

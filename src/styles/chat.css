@@ -125,6 +125,9 @@
 .chat-permission.allowed, .chat-permission.denied, .chat-permission.closed { border-color: var(--tr-line); box-shadow: var(--tr-shadow-card); }
 .chat-permission-answer { color: var(--tr-fg-dim); font: 500 12px/16px var(--tr-font-ui); }
 /* Claude's questions: each a group of options to choose, with Other to type an answer. */
+.chat-question-popup { position: absolute; z-index: 5; inset: auto 12px 12px; max-width: 540px; margin-inline: auto; max-height: calc(100% - 24px); overflow-y: auto; overscroll-behavior: contain; border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card), var(--tr-glow-waiting); overflow-wrap: anywhere; }
+.chat-question-popup .chat-permission-actions { align-items: center; }
+.chat-question-popup .quiet-button { margin-left: auto; }
 .chat-question { margin: 0 0 12px; padding: 0; border: 0; min-width: 0; }
 .chat-question legend { margin: 0 0 8px; padding: 0; color: var(--tr-fg-strong); font: 500 13px/20px var(--tr-font-ui); }
 .chat-question-header { display: inline-block; margin-right: 8px; padding: 0 8px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-chip); color: var(--tr-fg-dim); font: var(--tr-t-micro); line-height: 18px; }

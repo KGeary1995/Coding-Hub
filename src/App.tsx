@@ -4,7 +4,8 @@ import { X } from 'lucide-react';
 import { useAccessibility } from './components/AccessibilityControls';
 import { EmptyWorkspace, useProjectSetup } from './components/workspace/EmptyWorkspace';
 import { SessionGrid } from './components/SessionGrid';
-import { FeaturePanel, preloadScreens } from './components/FeaturePanel';
+import { useBotWindow } from './state/bot-window';
+import { BotsSurface, FeaturePanel, preloadScreens } from './components/FeaturePanel';
 import { useWorkspaceStore } from './state/workspace-store';
 import { restoreLayout, useNativeHost } from './runtime/use-native-host';
 import { useViewShortcuts } from './runtime/view-shortcuts';
@@ -49,6 +50,7 @@ function RestoreLayout() {
 
 export function App() {
   useAccessibility();
+  const bots = useBotWindow((state) => state.child);
   useNativeHost();
   useViewShortcuts();
   const [explorer, setExplorer] = useState(false);
@@ -69,12 +71,14 @@ export function App() {
         {(persistenceError || logError) && <div className="persistence-alert" role="alert"><span>{persistenceError || logError}</span>{persistenceError && <RestoreLayout />}{!persistenceError && <button className="quiet-button" aria-label="Dismiss this notice" onClick={() => useWorkspaceStore.setState({ logError: null })}><X size={14} /></button>}</div>}
         <ErrorBoundary label="This view" resetKey={activeView}>
         {!persistenceReady ? <div className="history-empty">Restoring local workspace…</div>
+          : activeView === 'bots' ? null
           : activeView === 'workspace' ? <WorkspaceView explorer={explorer} onCloseExplorer={() => setExplorer(false)} />
           : activeView === 'computer' ? <Suspense fallback={<div className="history-empty">Loading…</div>}><LinkedComputerView /></Suspense>
           : activeView === 'history' ? <Suspense fallback={<div className="history-empty">Loading…</div>}><SessionHistory /></Suspense>
             : activeView === 'files' || activeView === 'diff' ? <Suspense fallback={<div className="history-empty">Loading…</div>}><RepositoryPanel mode={activeView} /></Suspense>
               : <FeaturePanel />}
         </ErrorBoundary>
+        {persistenceReady && (bots || activeView === 'bots') && <ErrorBoundary label="Bots"><BotsSurface child={bots} /></ErrorBoundary>}
       </main>
       <StatusBar />
       <Toasts />

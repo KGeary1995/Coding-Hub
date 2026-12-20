@@ -1,3 +1,4 @@
+import { asyncQuestions, codexQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
 import { STOPPED, TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage, type StopBy } from '../../../shared/chat';
 import type { ChatStream } from './claude-stream';
@@ -38,6 +39,15 @@ export class CodexStream implements ChatStream {
   private lines = new Lines(); private nextId = 1;
   private calls = new Map<number, (message: Record<string, unknown>) => void>();
   private approvalNumber = 0;
+  private questions = new QuestionRequests('codex', (reply) => this.line(reply), (event) => this.emit(event));
+  private asyncNumber = 0;
+  // A nonblocking question has no RPC to resolve. A reply joins the current turn or starts the next one.
+  // Only send the person's choices. Never copy agent-supplied question text into a user instruction.
+  private followUps = new QuestionRequests('codex', () => {}, (event) => this.emit(event), (answers) => {
+    const text = 'My answers in order\n' + answers.map((value, index) => (index + 1) + '. ' + value).join('\n');
+    this.emit({ type: 'user', text, images: 0, remote: true });
+    this.send(text, []);
+  });
   private approvals = new Map<string, { id: number | string; method: string }>();
   private threadId: string | null = null; private turnId: string | null = null;
   /**
@@ -79,7 +89,7 @@ export class CodexStream implements ChatStream {
   /** Applies from the next turn: Codex takes its sandbox and approval policy with each turn. */
   setReadOnly(readOnly: boolean) { if (readOnly !== this.readOnly) { this.readOnly = readOnly; this.policyChanged = true; } }
   permissions() { return this.level; }
-  awaiting() { return this.approvals.size > 0; }
+  awaiting() { return this.followUps.waiting || this.questions.waiting || this.approvals.size > 0; }
   setPermissions(next: PermissionLevel) {
     const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; }
     // Raised to Full access while a turn runs: what Codex is already waiting to be allowed is allowed now (allowsAll).
@@ -189,7 +199,7 @@ export class CodexStream implements ChatStream {
     // A turn the person's Stop interrupted says Stopped, as every chat stream does (the thread says it plainly, not as an
     // error); one Codex interrupted itself (after a declined request) keeps its own word.
     const stopped = error === 'Interrupted.' ? this.stopAsked : null; this.stopAsked = null;
-    if (!this.steered.size) { this.emit(stopped ? { type: 'done', isError, error: STOPPED, stopped } : { type: 'done', isError, error }); return; }
+    if (!this.steered.size) { const open = this.followUps.open; this.emit(stopped ? { type: 'done', isError, error: STOPPED, stopped } : { type: 'done', isError, error, ...(open.length ? { open } : {}) }); return; }
     for (const message of this.steered.values()) if (message.state === 'joined') message.state = 'waiting';
     if (isError) this.emit({ type: 'notice', text: `${error === 'Interrupted.' ? 'Stopped.' : error} Codex goes on with the message you sent since.` });
     this.next();
@@ -202,7 +212,8 @@ export class CodexStream implements ChatStream {
   }
   /** While set, an answer closes no card: none was shown for a request Trace answers itself (allowsAll). */
   private quiet = false;
-  answer(requestId: string, allow: boolean, allowEdits = false) {
+  answer(requestId: string, allow: boolean, allowEdits = false, answers?: Record<string, string>) {
+    if (this.followUps.answer(requestId, allow, answers) || this.questions.answer(requestId, allow, answers)) return true;
     const quiet = this.quiet;
     const approval = this.approvals.get(requestId); if (!approval) return false;
     this.approvals.delete(requestId);
@@ -215,14 +226,15 @@ export class CodexStream implements ChatStream {
     return true;
   }
   interrupt(by: StopBy = 'you') {
-    this.stopAsked = by;
+    this.followUps.close(); this.questions.close(); this.stopAsked = by;
     if (this.threadId && this.turnId) this.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId }, () => {});
     else if (this.threadId) this.interruptWanted = true;
     // Still opening the conversation: the waiting message is dropped and its turn ends here, so Stop is never left waiting
     // (nor marks a turn after it).
     else { this.stopAsked = null; if (this.queued.length) { this.queued.splice(0); this.emit({ type: 'done', isError: true, error: 'Stopped before Codex had opened the conversation.' }); } }
   }
-  close() { for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
+  close() { this.followUps.close(); this.closeTurn(); }
+  private closeTurn() { this.questions.close(); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
 
   push(data: string) { readLines(this.lines, data, 'Codex', this.emit, (message) => this.read(message)); }
 
@@ -240,6 +252,10 @@ export class CodexStream implements ChatStream {
       // At Full access Trace answers it itself, with no card and no alert for the person (allowsAll).
       const auto = this.allowsAll();
       const requestId = this.options.approvalScope ? `codex-${this.options.approvalScope}-${++this.approvalNumber}` : `codex-${String(message.id)}`;
+      if (method === 'item/tool/requestUserInput' && Array.isArray(params.questions)) {
+        const fields = this.active && !this.stopAsked && (!params.threadId || params.threadId === this.threadId) && (!params.turnId || !this.turnId || params.turnId === this.turnId) ? codexQuestions(params.questions) : [];
+        return this.questions.ask(requestId, message.id as number | string, fields);
+      }
       if (method === 'item/commandExecution/requestApproval' || method === 'execCommandApproval') {
         const command = text(params.command) || (Array.isArray(params.command) ? (params.command as unknown[]).map(text).join(' ') : '');
         this.approvals.set(requestId, { id: message.id as number | string, method });
@@ -259,20 +275,29 @@ export class CodexStream implements ChatStream {
       } else if (method === 'mcpServer/elicitation/request' && record(params._meta).codex_approval_kind === 'mcp_tool_call') {
         // An MCP tool call to approve (Codex 0.172): answered as an elicitation. Declining it with an error read as "user rejected".
         const meta = record(params._meta); this.approvals.set(requestId, { id: message.id as number | string, method });
-        if (!auto) this.emit({ type: 'permission', requestId, toolName: text(meta.tool_name) || 'MCP tool', description: text(params.message), input: record(meta.tool_params), canAllowEdits: false });
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: meta.tool_name === 'AskUserQuestion' ? 'MCP tool' : text(meta.tool_name) || 'MCP tool', description: text(params.message), input: record(meta.tool_params), canAllowEdits: false });
       } else this.line({ id: message.id, error: { code: -32601, message: `Trace does not handle ${method}.` } });
       if (auto && this.approvals.has(requestId)) { this.quiet = true; try { this.answer(requestId, true); } finally { this.quiet = false; } }
       return;
     }
+    if (method === 'serverRequest/resolved' && params.requestId != null && (!params.threadId || params.threadId === this.threadId)) { this.questions.close(params.requestId); return; }
     if (method === 'turn/started') { this.active = true; this.turning = true; const id = text(record(params.turn).id); if (id) this.started(id); return; }
     if (!this.active && (method === 'item/agentMessage/delta' || method === 'item/started' || method === 'item/completed')) return;
     if (method === 'item/agentMessage/delta') { this.emit({ type: 'delta', messageId: text(params.itemId), text: text(params.delta) }); return; }
+    if (method === 'item/completed' && !this.stopAsked && (!params.threadId || params.threadId === this.threadId) && (!params.turnId || !this.turnId || params.turnId === this.turnId)) {
+      const item = record(params.item);
+      if (item.type === 'agentMessage' && item.delivery === 'async' && Array.isArray(item.questions) && item.questions.length) {
+        const requestId = 'codex-async-' + (this.options.approvalScope ?? 'chat') + '-' + (++this.asyncNumber);
+        this.followUps.ask(requestId, requestId, asyncQuestions(item.questions)); return;
+      }
+    }
     if (method === 'item/started' || method === 'item/completed') { this.item(record(params.item), method === 'item/completed'); return; }
     if (method === 'turn/completed') {
       const turn = record(params.turn); const failed = turn.status === 'failed';
       this.turnId = null; this.interruptWanted = false; this.active = false; this.turning = false;
       // Approvals belong to their turn: one that ended (an interruption, say) leaves nothing to approve.
-      this.close();
+      if (failed || turn.status === 'interrupted') this.followUps.close();
+      this.closeTurn();
       this.end(failed || turn.status === 'interrupted', failed ? text(record(turn.error).message) || 'Codex ended the turn with an error.' : turn.status === 'interrupted' ? 'Interrupted.' : null);
       return;
     }

@@ -298,7 +298,7 @@ export class PtyManager {
 
   constructor(
     private emit: (owner: number, event: SessionEvent) => void,
-    private dependencies: { onEventError?: () => void; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
+    private dependencies: { onEventError?: () => void; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
       /**
        * Work an agent launch waits for before prepareLaunch (a project's shared memory brought up to date), started with
        * discovery. Its errors are ignored, and a launch waits at most `beforeLaunchMilliseconds` (default 3 s) for it.
@@ -340,11 +340,11 @@ export class PtyManager {
       /** Starts a suggestion run (tests replace it). */
       suggest?: typeof suggest;
       /** A Hermes chat's turn went out in its session (`running`), or its answer came: main keeps the list on disk (HermesTurnLedger). */
-      hermesTurn?: (sessionId: string, running: boolean) => void;
+      hermesTurn?: (sessionId: string, running: boolean, profile?: string) => void;
       /** Stops these Hermes sessions' turns in its gateway (cancelHermesTurns); not waited for. */
-      cancelHermes?: (sessionIds: string[]) => void;
+      cancelHermes?: (sessionIds: string[], profile?: string) => void;
       /** Watches a Hermes chat's session in its gateway (watchHermesSession): its events go to the chat's AcpStream. */
-      watchHermes?: (sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void) => { close(): void };
+      watchHermes?: (sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void, profile?: string) => { close(): void };
       /** How long Stop waits for a custom agent's cancelled turn to end (CANCEL_WAIT_MS; tests shorten it). */
       turnEndMilliseconds?: number;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
@@ -354,9 +354,9 @@ export class PtyManager {
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
       thumbnails?: (images: ChatImage[]) => Promise<string[]>;
       /** The Gemini CLI conversation a run in `cwd` started at `since` (ms) wrote to, when agy did not print it. */
-      geminiConversation?: (cwd: string, since: number, known: ReadonlySet<string>) => string | null;
+      geminiConversation?: (cwd: string, since: number, known: ReadonlySet<string>, profileId?: string) => string | null;
       /** The IDs of the conversations agy already had when a run started: none of them is that run's (tests replace it). */
-      geminiKnown?: () => string[];
+      geminiKnown?: (profileId?: string) => string[];
       held?: HeldTerminals;
       /** Whether new Claude Code and Codex chats start in the background runner too (Preferences, off by default). */
       chatsHeld?: () => boolean;
@@ -563,7 +563,7 @@ export class PtyManager {
     const hostRun = owner === HOST_OWNER; const counted = [...this.runs.values(), ...this.pending.values()].filter((run) => (run.owner === HOST_OWNER) === hostRun).length;
     if (hostRun && counted >= BOT_CHAT_LIMIT) throw new HubError('BOT_CHAT_LIMIT', `At most ${BOT_CHAT_LIMIT} bots’ chats run at once. Trace stops one with nothing to do, or waits for one to finish.`);
     if (!hostRun && counted >= MAX_CHANNELS) throw new HubError('SESSION_LIMIT', `At most ${MAX_CHANNELS} CLI processes can run simultaneously.`);
-    const profileId = request.config.engine === 'claude' ? request.config.accountProfileId : undefined;
+    const profileId = request.config.engine === 'shell' ? undefined : request.config.accountProfileId;
     const resumeId = isAgentConfig(request.config) ? request.config.resumeId : undefined;
     const nativeKey = resumeId ? `${request.config.engine}:${profileId ?? 'default'}:${resumeId}` : undefined;
     if (nativeKey && ([...this.runs.values()].some((run) => run.nativeKey === nativeKey) || [...this.pending.values()].some((run) => run.nativeKey === nativeKey))) throw new HubError('RESUME_BUSY', 'This conversation is already running or starting in another tile.');
@@ -603,16 +603,17 @@ export class PtyManager {
         // A custom agent: the host builds its launch from the confirmed definition; no discovery, flags or telemetry of a built-in CLI.
         if (!this.dependencies.customLaunch) throw new HubError('CUSTOM_AGENTS', 'Custom agents are unavailable: Trace’s storage could not be opened.');
         const ready = this.beforeLaunch(cwd, request.config);
-        const agent: AgentRunningSession = { sessionId: request.sessionId, runId: randomUUID(), engine: 'custom', pid: 0, cwd };
+        if (profileId && (request.config.agentId !== HERMES_ID || !this.dependencies.profileEnvironment)) throw new HubError('PROFILE_NOT_FOUND', 'This agent cannot use that account.');
+        const agent: AgentRunningSession = { sessionId: request.sessionId, runId: randomUUID(), engine: 'custom', pid: 0, cwd, ...(profileId ? { accountProfileId: profileId } : {}) };
         await ready; prepared = agent;
-        const launch = await this.dependencies.customLaunch(agent, request.config, baseEnvironment, request.firstRequest);
+        const launch = await this.dependencies.customLaunch(agent, request.config, profileId ? this.dependencies.profileEnvironment!(baseEnvironment, profileId, 'hermes') : baseEnvironment, request.firstRequest);
         if (reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.');
         session = agent; customStatus = launch.status; file = launch.file; args = launch.args; agentName = launch.name; acp = launch.chat; prompted = !chat && launch.prompted === true;
         if (chat && !acp) throw new HubError('AGENT_NO_CHAT', `${launch.name} can’t run as a chat: its definition has no acp arguments.`);
         if (chat) level = launch.level ?? 'ask';
-        env = { ...launch.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
+        env = { ...(profileId ? this.dependencies.profileEnvironment!(launch.env, profileId, 'hermes') : launch.env), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
         // Hermes Agent's chat (docs/hermes.md) gets suggested replies from its one-shot mode, as Codex and Gemini from theirs (its program: the chat's arguments without `acp`); never its side questions.
-        if (chat && request.config.agentId === HERMES_ID && !isSideConfig(request.config) && args.at(-1) === 'acp') oneShot = { engine: 'hermes', executable: { file, prefixArgs: args.slice(0, -1), extraEnv: {}, displayPath: file }, env: launch.env };
+        if (chat && request.config.agentId === HERMES_ID && !isSideConfig(request.config) && args.at(-1) === 'acp') oneShot = { engine: 'hermes', executable: { file, prefixArgs: args.slice(0, -1), extraEnv: {}, displayPath: file }, env };
       } else if (request.config.engine === 'shell') {
         // A plain terminal: no agent discovery, flags, rules, usage or memory, and its output is not recorded.
         const sudo = process.platform === 'win32' && existsSync(windowsSudoPath(baseEnvironment)) ? await (this.dependencies.sudoMode ?? windowsSudoMode)() : 0;
@@ -625,12 +626,12 @@ export class PtyManager {
         ({ file, args } = program); env = { ...('env' in program ? program.env : baseEnvironment), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
       } else {
         const profileEnvironment = this.dependencies.profileEnvironment;
-        if (profileId && !profileEnvironment) throw new HubError('PROFILE_STORAGE', 'Claude profile storage is unavailable.');
-        const discoveryEnvironment = profileEnvironment ? profileEnvironment(baseEnvironment, profileId) : baseEnvironment;
+        if (profileId && !profileEnvironment) throw new HubError('PROFILE_STORAGE', 'Account profile storage is unavailable.');
+        const discoveryEnvironment = profileEnvironment ? profileEnvironment(baseEnvironment, profileId, request.config.engine) : baseEnvironment;
         const ready = this.beforeLaunch(cwd, request.config);
         // The sign-in probes are needed only to refuse a named profile that is not connected.
         const engine = await this.discover(request.config.engine, discoveryEnvironment, { authentication: Boolean(profileId) }); level = launchedLevel(request.config, engine.info);
-        if (profileId && engine.info.available && engine.info.authentication?.state !== 'authenticated') throw new HubError('PROFILE_LOGIN_REQUIRED', engine.info.authentication?.message === AUTH_TIMED_OUT ? 'Claude Code did not report this profile’s sign-in in time, so the channel did not start. Start it again; if this keeps happening, run the Claude CLI in a terminal to check it.' : 'Connect this Claude profile in Accounts & connections before starting. If its login status is unverified, update the Claude CLI and reconnect.');
+        if (profileId && engine.info.available && engine.info.authentication?.state !== 'authenticated') throw new HubError('PROFILE_LOGIN_REQUIRED', engine.info.authentication?.message === AUTH_TIMED_OUT ? 'The CLI did not report this profile’s sign-in in time. Try again.' : 'Connect this account profile in Accounts & connections before starting. If its login status is unverified, update the CLI and reconnect.');
         await ready;
         // A Codex chat is the app server; its model, reasoning and resumed thread go in its protocol, not on the command line.
         const codexChat = chat && request.config.engine === 'codex'; const geminiSeat = chat && request.config.engine === 'gemini';
@@ -640,8 +641,8 @@ export class PtyManager {
         const agent: BuiltInRunningSession = { sessionId: request.sessionId, runId: randomUUID(), engine: request.config.engine, pid: 0, cwd, ...(profileId ? { accountProfileId: profileId } : {}), ...(imposed ? { imposed } : {}) };
         prepared = agent; this.dependencies.prepareLaunch?.(agent, request.config, engine.info, launch); session = agent;
         const mergedEnvironment = { ...discoveryEnvironment, ...engine.executable.extraEnv, ...launch.env };
-        env = { ...(profileEnvironment ? profileEnvironment(mergedEnvironment, profileId) : mergedEnvironment), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
-        file = engine.executable.file; args = [...engine.executable.prefixArgs, ...(codexChat ? ['app-server'] : geminiSeat ? [] : chat ? CHAT_ARGS : []), ...launch.args];
+        env = { ...(profileEnvironment ? profileEnvironment(mergedEnvironment, profileId, request.config.engine) : mergedEnvironment), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
+        file = engine.executable.file; args = [...engine.executable.prefixArgs, ...(codexChat ? ['app-server', ...(engine.info.supportsConfig && !('forkOf' in request.config && request.config.forkOf) ? ['--config', 'features.default_mode_request_user_input=true'] : [])] : geminiSeat ? [] : chat ? CHAT_ARGS : []), ...launch.args];
         if (codexChat || geminiSeat) oneShot = { engine: request.config.engine as SuggestEngine, executable: engine.executable, env };
       }
       let pty: IPty; const options: IPtyForkOptions = { name: 'xterm-256color', cwd, cols: request.cols, rows: request.rows, env };
@@ -663,7 +664,7 @@ export class PtyManager {
       session.pid = pty.pid;
       let resolveExit!: () => void;
       const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-      const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(stamp ? { stamp } : {}), ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
+      const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(stamp ? { stamp } : {}), ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown(session.accountProfileId) } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
       if (held) run.held = true; else if (this.dependencies.jobs) { run.job = true; void this.dependencies.jobs.add(pty.pid); }
       if (request.config.engine === 'custom') { run.agentName = agentName; run.agentId = request.config.agentId; if (!chat) run.custom = this.customReader(run, customStatus, request.cols, request.rows); }
       // The first request went in as arguments: the agent's first turn is under way without an Enter, and is not typed again.
@@ -703,7 +704,7 @@ export class PtyManager {
     // for among those changed since the run's own start (kept with it); one kept by an older Trace has none, as before.
     const geminiSince = typeof held.meta.geminiSince === 'number' ? held.meta.geminiSince : null;
     let resolveExit!: () => void; const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-    const run: ManagedRun = { owner, session, pty: held.pty, ...(held.meta.nativeKey ? { nativeKey: held.meta.nativeKey } : {}), outputTail: held.tail.slice(-OUTPUT_TAIL), pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(session.engine === 'gemini' ? { gemini: { reader: new GeminiStatusReader(), last: null, since: geminiSince ?? Date.now(), known: geminiSince === null ? this.geminiKnown() : new Set<string>() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
+    const run: ManagedRun = { owner, session, pty: held.pty, ...(held.meta.nativeKey ? { nativeKey: held.meta.nativeKey } : {}), outputTail: held.tail.slice(-OUTPUT_TAIL), pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(session.engine === 'gemini' ? { gemini: { reader: new GeminiStatusReader(), last: null, since: geminiSince ?? Date.now(), known: geminiSince === null ? this.geminiKnown(session.accountProfileId) : new Set<string>() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
     run.held = true; this.runs.set(session.sessionId, run);
     if (held.meta.config.engine === 'custom') { let status: AgentDefinition['status'] | null = null; try { status = this.dependencies.customStatus?.(held.meta.config.agentId) ?? null; } catch { /* Read without signals. */ } run.custom = this.customReader(run, status, held.pty.cols, held.pty.rows); }
     this.watchTerminal(run); held.pty.onExit(({ exitCode, signal }) => this.finish(run, exitCode, signal));
@@ -772,6 +773,11 @@ export class PtyManager {
     // window needs once the chat is taken up is kept: nothing reaches the window, tables, alerts or usage twice.
     let quiet: Replayed | null = journal ? { open: new Map() } : null;
     const emit = (event: import('../../../shared/chat').ChatEvent) => {
+      // An answer to a nonblocking Codex question is a user message, even if its turn has already ended.
+      if (event.type === 'user' && protocol.codex && !run.finished) {
+        if (!quiet) { run.suggesting?.cancel(); run.suggesting = undefined; run.lastAsk = event.text; run.lastReply = ''; this.capSend(run, event.text); }
+        run.turnOpen = true; run.stopped = false;
+      }
       if (quiet) {
         if (event.type === 'done') { run.turnOpen = false; run.stopped = false; }
         else if (event.type === 'ready') quiet.ready = event; else if (event.type === 'permissions') quiet.permissions = event; else if (event.type === 'context-window') quiet.contextWindow = event; else if (event.type === 'commands') quiet.commands = event;
@@ -787,7 +793,7 @@ export class PtyManager {
       if (event.type === 'context-window') { try { this.dependencies.onContextWindow?.(runId, event.size, event.used); } catch { this.dependencies.onEventError?.(); } return; }
       if (event.type === 'agent-usage') { try { this.dependencies.onAgentUsage?.(runId, event); } catch { this.dependencies.onEventError?.(); } return; }
       // A Hermes chat's session, once open, is watched in Hermes' gateway too (docs/hermes.md, Gateway viewer).
-      if (event.type === 'ready' && run.agentId === HERMES_ID && !run.hermesWatch && inner instanceof AcpStream) { const acp = inner; try { run.hermesWatch = this.dependencies.watchHermes?.(event.conversationId, (type, payload) => { void this.inOrder(() => { if (!run.finished) acp.gatewayEvent(type, payload); }); }); } catch { this.dependencies.onEventError?.(); } }
+      if (event.type === 'ready' && run.agentId === HERMES_ID && !run.hermesWatch && inner instanceof AcpStream) { const acp = inner; try { run.hermesWatch = this.dependencies.watchHermes?.(event.conversationId, (type, payload) => { void this.inOrder(() => { if (!run.finished) acp.gatewayEvent(type, payload); }); }, run.session.accountProfileId); } catch { this.dependencies.onEventError?.(); } }
       // A Round Table's reviewer asking to edit is declined at once: a line in the thread instead of an approval card.
       // At Full access its commands are allowed at once ('' : nothing to show), with no card or alert either.
       // A side chat's edit (or leaving plan mode) is declined at once, with a line in its thread. A Codex side chat's every
@@ -1115,6 +1121,7 @@ export class PtyManager {
       try { this.dependencies.onChat?.(owner, { sessionId: request.sessionId, runId: request.runId, event: { type: 'user', text: '/compact', images: 0 } }); } catch { /* The thread shows it from the window's own send. */ }
     }
     else if (request.action === 'answer') {
+      if (request.allow && request.requestId.startsWith('codex-async-')) this.dependencies.refuseSend?.(request.sessionId);
       const reason = request.allow ? undefined : request.reason;
       if (!run.chat.answer(request.requestId, request.allow, request.allowEdits, request.answers, reason)) throw new HubError('ANSWERED', 'That request was already answered.');
       if (!request.allow) try { this.dependencies.onDenied?.(request.sessionId); } catch { this.dependencies.onEventError?.(); }
@@ -1324,7 +1331,7 @@ export class PtyManager {
     });
   }
 
-  private geminiKnown() { try { return new Set((this.dependencies.geminiKnown?.() ?? geminiConversations(undefined, 500).map((conversation) => conversation.id)).map((id) => id.toLowerCase())); } catch { return new Set<string>(); } }
+  private geminiKnown(profileId?: string) { try { return new Set((this.dependencies.geminiKnown?.(profileId) ?? geminiConversations(undefined, 500).map((conversation) => conversation.id)).map((id) => id.toLowerCase())); } catch { return new Set<string>(); } }
 
   private finish(run: ManagedRun, exitCode: number, signal?: number) {
     if (run.finished) return;
@@ -1332,14 +1339,14 @@ export class PtyManager {
     // Gemini CLI prints the conversation to resume as it quits; stopped by Trace it prints none, so agy's list says.
     if (run.gemini && !run.chat) {
       const printed = [...run.outputTail.matchAll(/agy --conversation=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi)].at(-1)?.[1];
-      let conversationId = printed ?? null; if (!conversationId) try { conversationId = this.dependencies.geminiConversation?.(run.session.cwd, run.gemini.since, run.gemini.known) ?? null; } catch { /* Not resumable. */ }
+      let conversationId = printed ?? null; if (!conversationId) try { conversationId = this.dependencies.geminiConversation?.(run.session.cwd, run.gemini.since, run.gemini.known, run.session.accountProfileId) ?? null; } catch { /* Not resumable. */ }
       // One agy already had when this run started (the person's own, or another channel's) is not what this run wrote.
       if (!printed && conversationId && run.gemini.known.has(conversationId.toLowerCase())) conversationId = null;
       if (conversationId) this.send(run.owner, { type: 'conversation', sessionId: run.session.sessionId, runId: run.session.runId, conversationId: conversationId.toLowerCase() });
     }
     // A Hermes chat's program ended by itself mid-turn (`hermes acp` crashed or was ended outside Trace): its turn goes on in
     // the gateway, which is asked to stop it.
-    if (run.chat && run.turnOpen && !run.stopping && run.hermesSession) this.cancelHermes(run.hermesSession);
+    if (run.chat && run.turnOpen && !run.stopping && run.hermesSession) this.cancelHermes(run.hermesSession, run.session.accountProfileId);
     run.finished = true; if (run.stall) clearTimeout(run.stall); run.chat?.close(); run.hermesWatch?.close(); run.hermesWatch = undefined; run.suggesting?.cancel(); run.suggesting = undefined;
     // A run being stopped lets go of its job once Stop has ended it (terminate), not before.
     if (run.job && !run.stopping) void this.dependencies.jobs?.drop(run.pty.pid);
@@ -1365,9 +1372,9 @@ export class PtyManager {
     try { return await Promise.race([ended, run.exit.then(() => false), new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); })]); } finally { clearTimeout(timer); }
   }
   /** Asks Hermes' gateway to stop this session's turn (not waited for). */
-  private cancelHermes(sessionId: string) { try { this.dependencies.cancelHermes?.([sessionId]); } catch { this.dependencies.onEventError?.(); } }
+  private cancelHermes(sessionId: string, profile?: string) { try { this.dependencies.cancelHermes?.([sessionId], profile); } catch { this.dependencies.onEventError?.(); } }
   /** A Hermes chat's turn went out (`running`) or its answer came: main keeps the list of turns under way. */
-  private hermesTurn(run: ManagedRun, sessionId: string, running: boolean) { run.hermesSession = sessionId; if (!running) { run.turnEnded?.(); run.turnEnded = undefined; } try { this.dependencies.hermesTurn?.(sessionId, running); } catch { this.dependencies.onEventError?.(); } }
+  private hermesTurn(run: ManagedRun, sessionId: string, running: boolean) { run.hermesSession = sessionId; if (!running) { run.turnEnded?.(); run.turnEnded = undefined; } try { this.dependencies.hermesTurn?.(sessionId, running, run.session.accountProfileId); } catch { this.dependencies.onEventError?.(); } }
 
   private async terminate(run: ManagedRun): Promise<void> {
     const jobs = run.job ? this.dependencies.jobs : undefined;
@@ -1388,7 +1395,7 @@ export class PtyManager {
     if (run.chat && run.session.engine === 'custom' && !run.finished) {
       const ended = run.turnOpen ? new Promise<boolean>((resolve) => { run.turnEnded = () => resolve(true); }) : null;
       try { run.chat.interrupt('trace'); } catch { /* Stopped below anyway. */ }
-      if (ended && !await this.within(run, ended, this.dependencies.turnEndMilliseconds ?? CANCEL_WAIT_MS) && run.hermesSession) this.cancelHermes(run.hermesSession);
+      if (ended && !await this.within(run, ended, this.dependencies.turnEndMilliseconds ?? CANCEL_WAIT_MS) && run.hermesSession) this.cancelHermes(run.hermesSession, run.session.accountProfileId);
     }
     // A Hermes terminal mid-turn: its turn runs in the gateway too, and Ctrl+C is how its prompt stops one (prompt_toolkit's
     // c-c binding, hermes_cli/cli_tui_mixin.py; a draft in its box takes the first press). Checked live 2026-12-06: the

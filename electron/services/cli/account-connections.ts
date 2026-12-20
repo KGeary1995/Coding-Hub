@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 import { GEMINI_INSTALL, type AccountConnection, type AccountProvider } from '../../../shared/accounts';
 import { freshHostEnvironment, findExecutable, probeCLI, checkAuthentication, type Executable } from './discovery';
+import { atLeast } from './attention';
 import { HubError } from './engine-adapter';
 import { findReady } from '../agents/agents';
 import { readyAgent } from '../../../shared/agent-catalog';
@@ -83,7 +84,8 @@ export async function inspectAccount(provider: AccountProvider, environment?: Re
       connection.state = authentication.state; connection.message = authentication.message;
       // agy signs in when it starts (it has no login command); its setup asks which account and billing to use.
       connection.canLogin = provider === 'gemini' || new RegExp(`^\\s*${provider === 'claude' ? 'auth' : 'login'}\\b`, 'm').test(helpText);
-      if (provider === 'gemini' && connection.state !== 'authenticated') connection.message = `${connection.state === 'not-authenticated' ? 'Gemini is not signed in.' : 'Gemini did not report a sign-in.'} Connect starts it to sign in: choose your Google account, then the free or individual option. Google Cloud and Pay As You Go ask for a Cloud project, and quitting at that step leaves Gemini signed out.`;
+      if (provider === 'gemini' && env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true' && !atLeast(connection.version, 1, 6, 1)) connection.canLogin = false;
+      else if (provider === 'gemini' && connection.state !== 'authenticated') connection.message = `${connection.state === 'not-authenticated' ? 'Gemini is not signed in.' : 'Gemini did not report a sign-in.'} Connect starts it to sign in: choose your Google account, then the free or individual option. Google Cloud and Pay As You Go ask for a Cloud project, and quitting at that step leaves Gemini signed out.`;
       else if (!connection.canLogin) connection.message += ' This version does not advertise the supported login command. Update the CLI or sign in from your system terminal.';
     }
     return { connection, executable };

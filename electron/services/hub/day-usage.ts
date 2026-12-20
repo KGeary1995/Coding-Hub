@@ -78,7 +78,7 @@ export class DayUsage {
   /** When each Codex root's date folders older than the window were last looked through (OLDER_EVERY). */
   private olderAt = new Map<string, number>();
   /** Each Hermes usage row's running total as last counted (hermes-usage.ts), and when its database was last read. */
-  private hermes = new Map<string, Tokens>(); private hermesReadAt = 0; private hermesStamp: number | null = null;
+  private hermes = new Map<string, Tokens>(); private hermesReadAt = 0; private hermesStamps = new Map<string, number>();
   /**
    * What a provider billed for Hermes' rows (`actual_cost_usd`): each row's running total as last counted, and the dollars
    * by day and model (`#actual`, hermes-usage.ts billedModel), which price those tokens instead of a published rate.
@@ -87,7 +87,7 @@ export class DayUsage {
   /** Suggested replies' tokens by id, kept in a file of their own (`suggestion-usage.json` beside `file`): the logs never hold them, so reading those again must not lose them. */
   private suggested = new Map<string, Suggested>(); private suggestedLoaded = false;
   /** `geminiHome`: Gemini CLI's data folder (null: none, as in most tests). `hermesHome`: Hermes Agent's, read only while its agent is turned on here. */
-  constructor(private sources: () => UsageSource[], private rates: () => PriceRate[], private now = () => new Date(), private file: string | null = null, private geminiHome: () => string | null = () => null, private hermesHome: () => string | null = () => null) {}
+  constructor(private sources: () => UsageSource[], private rates: () => PriceRate[], private now = () => new Date(), private file: string | null = null, private geminiHome: () => string | null = () => null, private hermesHome: () => string | null = () => null, private namedHomes: (provider: 'gemini' | 'hermes') => { id: string; home: string }[] = () => []) {}
   /** Every day's totals from what has been read; `complete` is false while a read is still going (see `settled`). */
   days(): LogUsage {
     if (!this.reading && Date.now() - this.readAt >= FRESH) void this.refresh();
@@ -221,7 +221,7 @@ export class DayUsage {
     const present = new Set<string>();
     // A suggested reply's conversation is counted from Trace's own record of it (addSuggestion), unless read here first.
     const suggestions = new Set([...this.suggested.values()].flatMap((item) => item.conversation && !item.inLogs ? [`${item.conversation}.db`] : []));
-    for (const { file, mtime } of geminiUsageFiles(home, since)) {
+    for (const folder of [home, ...this.namedHomes('gemini').map((profile) => profile.home)]) for (const { file, mtime } of geminiUsageFiles(folder, since)) {
       if (suggestions.has(path.basename(file).toLowerCase()) && !this.gemini.has(file)) continue;
       present.add(file); const state = this.gemini.get(file) ?? { settled: 0, mtime: 0, tail: null }; if (state.mtime === mtime) continue;
       await new Promise((resolve) => setImmediate(resolve));
@@ -247,19 +247,23 @@ export class DayUsage {
    */
   private async readHermes(since: number, oldest: string) {
     const home = this.hermesHome(); if (!home || Date.now() - this.hermesReadAt < GEMINI_EVERY) return; this.hermesReadAt = Date.now();
-    const file = hermesDatabase(home); const stamp = hermesStamp(file); if (stamp === null || stamp === this.hermesStamp) return;
+    for (const profile of [{ id: '', home }, ...this.namedHomes('hermes')]) await this.readHermesAccount(profile.home, profile.id, since, oldest);
+  }
+  private async readHermesAccount(home: string, id: string, since: number, oldest: string) {
+    const file = hermesDatabase(home); const stamp = hermesStamp(file); if (stamp === null || stamp === this.hermesStamps.get(file)) return;
     await new Promise((resolve) => setImmediate(resolve));
-    const rows = readHermesUsage(file, Math.floor(since / 1000)); if (!rows) return; this.hermesStamp = stamp;
+    const rows = readHermesUsage(file, Math.floor(since / 1000)); if (!rows) return; this.hermesStamps.set(file, stamp);
     for (const row of rows) {
+      const rowKey = id ? id + ':' + row.key : row.key;
       const day = localDay(new Date((row.at || Date.now() / 1000) * 1000));
       // Billed dollars count what they gained, as tokens do (an actual cost alone is no usage to Hermes, so it may come apart).
-      const billed = row.actual - (this.hermesActual.get(row.key) ?? 0);
-      if (billed > 0) { this.hermesActual.set(row.key, row.actual); this.dirty = true; if (day >= oldest && row.model.endsWith('#actual')) { const key = `${day}\n${row.model}`; this.hermesPaid.set(key, (this.hermesPaid.get(key) ?? 0) + billed); } }
-      const before = this.hermes.get(row.key) ?? zero(); const now = { input: row.input, output: row.output, cached: row.cached, cacheWrite: row.cacheWrite };
+      const billed = row.actual - (this.hermesActual.get(rowKey) ?? 0);
+      if (billed > 0) { this.hermesActual.set(rowKey, row.actual); this.dirty = true; if (day >= oldest && row.model.endsWith('#actual')) { const key = `${day}\n${row.model}`; this.hermesPaid.set(key, (this.hermesPaid.get(key) ?? 0) + billed); } }
+      const before = this.hermes.get(rowKey) ?? zero(); const now = { input: row.input, output: row.output, cached: row.cached, cacheWrite: row.cacheWrite };
       const gained = { input: Math.max(0, now.input - before.input), output: Math.max(0, now.output - before.output), cached: Math.max(0, now.cached - before.cached), cacheWrite: Math.max(0, now.cacheWrite - before.cacheWrite) };
       if (!gained.input && !gained.output && !gained.cached && !gained.cacheWrite) continue;
       // Never lower: a row Hermes wrote again smaller does not count its earlier tokens twice.
-      this.hermes.delete(row.key); this.hermes.set(row.key, { input: Math.max(now.input, before.input), output: Math.max(now.output, before.output), cached: Math.max(now.cached, before.cached), cacheWrite: Math.max(now.cacheWrite, before.cacheWrite) }); this.dirty = true;
+      this.hermes.delete(rowKey); this.hermes.set(rowKey, { input: Math.max(now.input, before.input), output: Math.max(now.output, before.output), cached: Math.max(now.cached, before.cached), cacheWrite: Math.max(now.cacheWrite, before.cacheWrite) }); this.dirty = true;
       if (day >= oldest) this.add(day, 'hermes', row.model, gained);
     }
     // The rows seen longest ago go first (a Map keeps the order rows were last counted in).

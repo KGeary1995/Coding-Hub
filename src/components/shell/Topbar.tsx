@@ -8,7 +8,10 @@ import { seatRoom } from '../../runtime/round-table';
 import type { TableKind } from '../../../shared/table-seats';
 import { addLinkedChannel, refreshLinkedAgents, refreshLinkedProjects, useLinkedStore, waitingOn } from '../../state/linked-store';
 import type { LinkedComputer } from '../../../shared/remote';
-import { Bot, Puzzle, ChartColumn, CircleHelp, ClipboardList, Columns2, Files, Folder, FolderCog, FolderOpen, Grid2X2, GraduationCap, History, ListChecks, Monitor, Network, PanelLeft, Plus, Rows2, Settings2, UsersRound, type LucideIcon } from 'lucide-react';
+import { useBotWindow } from '../../state/bot-window';
+import { botAttention, refreshBots, useBotStore } from '../../state/bot-store';
+import { useBotChats } from '../../state/bot-chats';
+import { BellRing, Bot, Puzzle, ChartColumn, CircleHelp, ClipboardList, Columns2, Files, Folder, FolderCog, FolderOpen, Grid2X2, GraduationCap, History, ListChecks, Monitor, Network, PanelLeft, Plus, Rows2, Settings2, UsersRound, type LucideIcon } from 'lucide-react';
 import { channelsFullNote, channelsOf, useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
 import { CommandMenu } from '../CommandMenu';
 import { StartOrderButton } from './StartOrderButton';
@@ -128,6 +131,17 @@ function Computers({ computers, current }: { computers: LinkedComputer[]; curren
 
 export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onToggleExplorer: () => void }) {
   const { activeView, setView, rootDirectory, sessions, layoutMode, arrange, addSession } = useWorkspaceStore(useShallow((s) => ({ activeView: s.activeView, setView: s.setView, rootDirectory: s.rootDirectory, sessions: s.sessions, layoutMode: s.layoutMode, arrange: s.arrange, addSession: s.addSession })));
+  const chats = useBotChats((state) => state.chats); const bots = useBotStore((state) => state.data.bots);
+  const poppedOut = useBotWindow((state) => Boolean(state.child)); const showingBots = activeView === 'bots' || poppedOut;
+  // The Bots page watches its own list. Elsewhere listen for changes without reading the teams' conversations.
+  useEffect(() => {
+    if (showingBots || !window.codingHub) return;
+    void refreshBots();
+    return window.codingHub.onBotsChanged?.(() => void refreshBots());
+  }, [showingBots]);
+  const waiting = botAttention(bots, Object.values(chats), sessions);
+  const botNotice = waiting.length ? (waiting.length === 1 ? waiting[0] + ' needs you' : waiting.length + ' bots need you — ' + waiting.join(', ')) : undefined;
+  const badge = botNotice && <span className="tr-bot-attention" aria-hidden="true"><BellRing size={14} />{waiting.length}</span>;
   /** The Round Table setup panel, opened by the two Round Table items; it outlives the menu that opened it. */
   const [setup, setSetup] = useState<TableKind | null>(null);
   const linkedComputers = useLinkedStore((state) => state.computers); const computerId = useWorkspaceStore((state) => state.computerId);
@@ -139,7 +153,7 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
   const worktrees = useWorktrees((state) => state.list);
   const withChannels = otherProjects(channelsOf(sessions), rootDirectory, worktrees, allProjects);
   const recentItems = projectMenuItems(withChannels, rootDirectory, allProjects);
-  const toItems = (views: { view: NavigationView; label: string; icon: LucideIcon }[]): MenuItem[] => views.map(({ view, label, icon: Icon }) => ({ label, icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => setView(view) }));
+  const toItems = (views: { view: NavigationView; label: string; icon: LucideIcon }[]): MenuItem[] => views.map(({ view, label, icon: Icon }) => ({ label, ...(view === 'bots' && botNotice ? { detail: botNotice } : {}), icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => setView(view) }));
   const advanced = useAdvanced();
   const activity = ACTIVITY_VIEWS.find((item) => item.view === activeView);
   const narrowTab = PRIMARY_VIEWS.find((item) => item.narrow && item.view === activeView);
@@ -193,12 +207,12 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
       : <div className="tr-project tr-project-split"><button className="quiet-button" onClick={() => void openProjectFolder()}><Folder className="tr-project-icon" size={16} aria-hidden="true" />Open project</button>
         <MenuButton className="tr-project-more" buttonClassName="icon-button" ariaLabel="Project choices" label={<span className="tr-sr-only">Project choices</span>} items={[...recentItems, { label: 'Manage projects', icon: <FolderCog size={16} aria-hidden="true" />, onSelect: () => setView('projects') }]} /></div>}
     <nav className="tr-tabs" aria-label="Main views">
-      {PRIMARY_VIEWS.map(({ view, label, narrow }) => <button key={view} className={`${activeView === view ? 'active' : ''} ${narrow ? 'tr-narrow-out' : ''}`} aria-current={activeView === view ? 'page' : undefined} onClick={() => setView(view)}>{label}</button>)}
+      {PRIMARY_VIEWS.map(({ view, label, narrow }) => <button key={view} className={`${activeView === view ? 'active' : ''} ${narrow ? 'tr-narrow-out' : ''}`} aria-current={activeView === view ? 'page' : undefined} title={view === 'bots' ? botNotice : undefined} onClick={() => setView(view)}>{label}{view === 'bots' && badge}</button>)}
     </nav>
     {/* The name starts with the words shown, the view it is on, so a voice command that says them finds it (WCAG 2.5.3; audit F8), and it is the current page while it shows one. */}
     <MenuButton className="tr-activity" ariaLabel={activity ? `${activity.label}, Activity views` : 'Activity views'} active={Boolean(activity)} current={Boolean(activity)} label={<span className="tr-menu-label">{activity?.label ?? 'Activity'}</span>} items={toItems(shownViews(ACTIVITY_VIEWS, advanced))} />
     {/* A narrow window: Files, Tasks and Bots leave the tab row for this menu, and Activity's views join them. */}
-    <MenuButton className="tr-more" ariaLabel={narrowTab || activity ? `${(narrowTab ?? activity)!.label}, More views` : 'More views'} active={Boolean(narrowTab || activity)} current={Boolean(narrowTab || activity)} label={<span className="tr-menu-label">{narrowTab?.label ?? activity?.label ?? 'More'}</span>}
+    <MenuButton className="tr-more" ariaLabel={narrowTab || activity ? `${(narrowTab ?? activity)!.label}, More views` : 'More views'} active={Boolean(narrowTab || activity)} current={Boolean(narrowTab || activity)} title={botNotice} label={<><span className="tr-menu-label">{narrowTab?.label ?? activity?.label ?? 'More'}</span>{badge}</>}
       items={toItems([...PRIMARY_VIEWS.flatMap(({ view, label, narrow }) => narrow ? [{ view, label, icon: narrow }] : []), ...shownViews(ACTIVITY_VIEWS, advanced)])} />
     <span className="tr-spacer" />
     {activeView === 'workspace' && <StartOrderButton />}
