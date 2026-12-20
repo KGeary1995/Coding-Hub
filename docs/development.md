@@ -6,7 +6,7 @@ How to build, run and test Trace from source. [architecture.md](architecture.md)
 
 | Need | Why |
 |---|---|
-| **Node.js 22.18 or later** (CI pins 22.21.0) | `engines` requires it. Before 22.18, Vitest cannot load `@xterm/addon-unicode-graphemes` (its tables fail to inflate: "Data error"), so every test that touches a terminal fails; plain Node and Electron load it. Host code and Vitest use `node:sqlite` (`DatabaseSync`), so an older Node fails `npm test` |
+| **Node.js 22.18 or later** (CI pins 22.21.0) | `engines` requires it. Host code and Vitest use `node:sqlite` (`DatabaseSync`) |
 | **Git** | Git review, worktrees and most smoke tests create real repositories |
 | **Windows** | Nothing extra: node-pty ships ConPTY binaries. Use `npm.cmd` in PowerShell if script execution is restricted. Turn on **Developer Mode** if you want the symbolic-link tests to run; without it they are skipped |
 | **macOS** | Xcode Command Line Tools. Mac packaging only runs on macOS |
@@ -16,13 +16,15 @@ How to build, run and test Trace from source. [architecture.md](architecture.md)
 ## Setup and run
 
 ```sh
-npm ci           # postinstall downloads Electron and test-loads node-pty (scripts/check-native.cjs)
+npm ci           # postinstall downloads Electron, test-loads node-pty and fixes xterm's grapheme table reader
 npm run dev      # host + phone build, Vite on 127.0.0.1:5173, Electron with reload
 npm start        # full production build, then electron . --production
 npm run dev:web  # renderer only in a browser: no host, no live channels
 ```
 
 If node-pty fails to load (a channel shows Failed with `The terminal process could not start`), run `npm run rebuild:native`.
+
+If importing a terminal fails with `Data error` in `tiny-inflate`, rerun `npm ci` with scripts enabled. In `@xterm/addon-unicode-graphemes` 0.4.0 the table reader ignores the offset of a pooled Node Buffer. Postinstall applies the upstream fix to both bundles (`scripts/fix-grapheme-offset.cjs`). When upgrading the add-on, check both bundles with `scripts/lib/grapheme-buffer.test.ts` and remove the patch once the dependency handles offsets itself.
 
 To keep a development copy away from your real data, set `CODING_HUB_STORAGE_DIR` to an absolute path. A new storage folder has no saved preferences, so on Windows its notes still go to your real Google Drive folder (`G:\My Drive\Coding Hub`) until you choose another in Settings: to prevent that, also set `CODING_HUB_DEFAULT_DRIVE_DIR` to a scratch folder. An empty value means no folder, but PowerShell and cmd cannot set an empty variable (they remove it instead); Git Bash (`CODING_HUB_DEFAULT_DRIVE_DIR= npm run dev`) and Node can. Electron's profile can be moved with `--user-data-dir=<dir>`.
 
