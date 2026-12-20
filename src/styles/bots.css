@@ -4,7 +4,8 @@
    stands inside Trace's top bar and status bar. From the approved mock-up, whose steps were the window's: the details
    are beside the page above 1180 px and laid over it below; the roster keeps only pictures and names from 760 px; from
    600 px the teams and the roster are bars across the top. From 2200 px the page is drawn larger, as Settings is. */
-.app-shell .main-shell:has(> .bots-panel) { padding: 0; overflow: hidden; }
+.bot-slot, .bot-host { height: 100%; min-height: 0; }
+.app-shell .main-shell:has(> :is(.bot-slot, .bot-host, .bots-panel)) { padding: 0; overflow: hidden; }
 .bots-panel { height: 100%; min-height: 0; display: flex; flex-direction: column; container: bots / inline-size; }
 .bot-page-top { flex: none; padding: 12px 24px; border-bottom: 1px solid var(--tr-line-faint); background: var(--tr-panel); }
 .bot-page-top > .ui-page-head { margin-bottom: 0; }
@@ -96,6 +97,7 @@ button.bot-fact:hover, button.bot-item:hover { border-color: var(--tr-line); bac
 /* A run's message shown from Work: outlined for a moment, where it is. */
 .bot-found { outline: 2px solid var(--tr-accent); outline-offset: 4px; border-radius: var(--tr-r-panel); }
 /* Replies not read yet: quieter than Needs you (a count in the done colour, a dot on another team's rail button). */
+.bot-needs-bell { flex: none; color: var(--tr-st-waiting); }
 .bot-member-new { margin-left: auto; }
 .bot-rail-new { position: absolute; top: 40px; right: 14px; width: 10px; height: 10px; border-radius: 50%; background: var(--tr-st-done); box-shadow: 0 0 0 2px var(--tr-panel); }
 /* The Team room (docs/bots.md, section 23): one conversation for a team, in the chat's own column (styles/chat.css: the

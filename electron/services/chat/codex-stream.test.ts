@@ -11,6 +11,12 @@ function codex(options: import('./codex-stream').CodexThreadOptions = { cwd: '/p
   return { stream, sent, events, reply, notify };
 }
 
+it('reports the active Codex model and effort, including when the channel uses CLI defaults', () => {
+  const { stream, events, reply } = codex();
+  stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, model: 'gpt-6.3-astra', reasoningEffort: 'xhigh' });
+  expect(events[0]).toEqual({ type: 'ready', conversationId: 't', model: 'gpt-6.3-astra', effort: 'Extra High' });
+});
+
 it('forces read-only and untrusted approvals for strict turns, then restores the thread policy', () => {
   const { stream, sent, reply, notify } = codex();
   stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } });
@@ -400,4 +406,50 @@ describe('a chat started at Ask and raised to Full access while Codex works (1.8
     const strict = started(); strict.stream.setPermissions('full'); strict.stream.strictAsk(true); ask(strict, 71); expect(strict.stream.awaiting()).toBe(true);
     const reviewer = started(); reviewer.stream.setPermissions('full'); reviewer.stream.setReadOnly(true); ask(reviewer, 72); expect(reviewer.stream.awaiting()).toBe(true);
   });
+});
+
+describe('interactive Codex requests', () => {
+  function active() {
+    const c = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'full' });
+    c.stream.start(); c.reply(1, {}); c.reply(2, { thread: { id: 'thread' } });
+    c.stream.send('Choose', []); c.reply(Number(c.sent.at(-1)!.id), { turn: { id: 'turn' } });
+    const ask = (questions: unknown[]) => c.stream.push(JSON.stringify({ id: 0, method: 'item/tool/requestUserInput', params: { threadId: 'thread', turnId: 'turn', questions } }) + '\n');
+    return { ...c, ask };
+  }
+  it('waits even under Full access and returns each choice under the original question ID exactly once', () => {
+    const { stream, events, sent, ask } = active(); const before = sent.length;
+    ask([{ id: 'theme', question: 'Choose', options: [{ label: 'Blue', description: 'Cool' }], isOther: false }, { id: 'title', question: 'Choose' }]);
+    expect(sent).toHaveLength(before); expect(stream.awaiting()).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: 'permission', toolName: 'AskUserQuestion', canAllowEdits: false });
+    expect(stream.answer('codex-0', true, false, { '1. Choose': 'Red', '2. Choose': 'Test' })).toBe(false);
+    expect(stream.answer('codex-0', true, false, { '1. Choose': 'Blue', '2. Choose': 'Test' })).toBe(true);
+    expect(sent.at(-1)).toEqual({ id: 0, result: { answers: { theme: { answers: ['Blue'] }, title: { answers: ['Test'] } } } });
+    expect(stream.answer('codex-0', false)).toBe(false); expect(stream.awaiting()).toBe(false);
+  });
+  it('skips secrets, allows a deliberate skip, and discards stale requests', () => {
+    const { stream, ask, sent, notify, events } = active();
+    ask([{ id: 'private', question: 'Private?', isSecret: true }]);
+    expect(sent.at(-1)).toEqual({ id: 0, result: { answers: {} } }); expect(stream.awaiting()).toBe(false);
+    expect(JSON.stringify(events)).not.toContain('Private?');
+    ask([{ id: 'color', question: 'Color?' }]); expect(stream.answer('codex-0', false)).toBe(true);
+    expect(events.at(-1)).toMatchObject({ type: 'permission-done', skipped: true });
+    ask([{ id: 'color', question: 'Color?' }]); notify('serverRequest/resolved', { threadId: 'thread', requestId: 0 });
+    expect(stream.answer('codex-0', false)).toBe(false);
+    ask([{ id: 'color', question: 'Color?' }]); stream.interrupt(); expect(stream.awaiting()).toBe(false);
+  });
+});
+
+it.each([true, false])('answers Codex asynchronous messages without interrupting (turn still active %s)', (working) => {
+  const { stream, sent, events, reply, notify } = codex();
+  stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } }); stream.send('Work', []); reply(3, { turn: { id: 'a' } });
+  const item = { type: 'agentMessage', delivery: 'async', id: 'call', questions: [{ title: 'Choose a theme', options: ['Light', 'Dark'] }], text: 'Choose a theme' };
+  notify('item/started', { item }); notify('item/completed', { item, threadId: 't', turnId: 'a' });
+  const event = events.at(-1); if (event?.type !== 'permission') throw Error('No question');
+  expect(events.filter((event) => event.type === 'permission')).toHaveLength(1);
+  if (!working) { notify('turn/completed', { turn: { id: 'a', status: 'completed' } }); expect(events.at(-1)).toMatchObject({ type: 'done', open: [event.requestId] }); }
+  expect(stream.awaiting()).toBe(true);
+  expect(stream.answer(event.requestId, true, false, { 'Choose a theme': 'Blue' })).toBe(true);
+  expect(sent.at(-1)).toMatchObject({ method: working ? 'turn/steer' : 'turn/start', params: { threadId: 't', input: [{ text: 'My answers in order\n1. Blue' }] } });
+  expect(stream.answer(event.requestId, true, false, { 'Choose a theme': 'Dark' })).toBe(false);
+  expect(stream.awaiting()).toBe(false);
 });

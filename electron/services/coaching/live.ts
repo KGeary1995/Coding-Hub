@@ -142,7 +142,7 @@ export class LiveCoach {
     // The coaching channels Trace prepares (in its own coaching folder) are not coached themselves.
     if (!coachable(turn.text, first) || path.resolve(run.cwd).startsWith(path.resolve(this.root)) || !this.enabled()) return;
     const tip: LiveTip = { id: randomUUID(), sessionId: run.sessionId, engine: run.engine, prompt: turn.text.slice(0, LIVE_PROMPT_LIMIT), ...advice(turn.text, first), at: this.now().toISOString(), review: null };
-    this.context.set(tip.id, { previous: state.previous, ...(config.engine === 'claude' && config.accountProfileId ? { profileId: config.accountProfileId } : {}) });
+    this.context.set(tip.id, { previous: state.previous, ...(config.accountProfileId ? { profileId: config.accountProfileId } : {}) });
     this.tips = this.recent([tip, ...this.tips]); for (const id of [...this.context.keys()]) if (!this.tips.some((item) => item.id === id)) this.context.delete(id);
     this.save(); this.publish(tip);
   }

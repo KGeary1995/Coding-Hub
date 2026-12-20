@@ -54,7 +54,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose,
   const create = async (tryIt: boolean) => {
     if (!id || !answers) return; const made = fromTemplate(id, answers); const before = new Set(bots.map((item) => item.id)); setBusy(true); setError('');
     let saved: BotView | undefined;
-    try { const data = await workbench<BotData>({ action: 'bot-save', bot: made.bot, ...(profile && made.bot.engine.engine === 'claude' ? { profile } : {}) }); onData(data); saved = data.bots.find((item) => !before.has(item.id)); if (!saved) throw new Error('The bot was saved, but Trace could not find it. Look for it in the list.'); }
+    try { const data = await workbench<BotData>({ action: 'bot-save', bot: made.bot, ...(profile ? { profile } : {}) }); onData(data); saved = data.bots.find((item) => !before.has(item.id)); if (!saved) throw new Error('The bot was saved, but Trace could not find it. Look for it in the list.'); }
     catch (e) { if (!alive.current) onLost?.((e as Error).message); setError((e as Error).message); setBusy(false); return; }
     let view: BotView = saved; let routineId: string | null = null; let problem: string | undefined; let warning: string | undefined;
     for (const [index, routine] of (made.routines as RoutineInput[]).entries()) {
@@ -104,7 +104,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose,
       <label className="ui-field">Name<input aria-label="Bot name" required maxLength={80} value={answers.name} onChange={(e) => set({ name: e.target.value })} /></label>
       <fieldset className="bot-avatar-pick"><legend>Colour</legend><BotAvatar bot={{ name: answers.name, avatar: { kind: 'initial', color: answers.color } }} />
         {BOT_COLORS.map((color) => <button key={color} type="button" className={`bot-color ${botTone(color)}`} aria-label={`Colour ${botColorName(color)}`} aria-pressed={answers.color === color} onClick={() => set({ color })} />)}</fieldset>
-      <div className="task-form-pair"><BotAgentField engine={answers.engine} agents={agents} onChange={(engine) => set({ engine })} />
+      <div className="task-form-pair"><BotAgentField engine={answers.engine} agents={agents} onChange={(engine) => { setProfile(''); set({ engine }); }} />
         <BotModelField engine={answers.engine} directory={template?.routine ? answers.directory : null} onChange={(model) => set({ engine: { ...answers.engine, model } })} /></div>
       <BotAccountField engine={answers.engine} profile={profile} onChange={setProfile} />
       <label className="ui-field">Its chat may<select aria-label="Bot permission" value={answers.permissions} onChange={(e) => set({ permissions: e.target.value === 'edits' ? 'edits' : 'ask' })}>{(Object.keys(CHAT_MAY) as (keyof typeof CHAT_MAY)[]).map((key) => <option key={key} value={key}>{CHAT_MAY[key]}</option>)}</select>

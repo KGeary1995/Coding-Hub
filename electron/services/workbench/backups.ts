@@ -27,7 +27,8 @@ const recordSchema = z.object({ id: z.uuid(), createdAt: z.iso.datetime(), appVe
 const entrySchema = z.object({ path: z.string().min(1).max(500), hash: z.string().regex(/^[a-f0-9]{64}$/), content: z.string().max(Math.ceil(MAX / 3) * 4).regex(/^[A-Za-z0-9+/]*={0,2}$/) }).strict();
 const manifestSchema = z.object({ version: z.literal(1), sourceRoot: z.string().max(4096).optional(), record: recordSchema, entries: z.array(entrySchema).max(10000) }).strict();
 /** design-annotations.json and designs/ belong to the removed Design workspace. They stay in backups so existing copies are kept and restore as before; nothing reads them now. */
-const exact = ['storage.db', 'telemetry/usage.db', 'preferences.json', 'shared-rules.json', APPROVED_FILE, 'updates.json', 'worktrees.json', 'claude-profiles/profiles.json', 'tasks.json', 'experiments.json', 'verification.json', 'design-annotations.json', 'conversation-labels.json', 'project-templates.json'];
+const profileRegistries = ['claude', 'codex', 'gemini', 'hermes'].map((provider) => provider + '-profiles/profiles.json');
+const exact = ['storage.db', 'telemetry/usage.db', 'preferences.json', 'shared-rules.json', APPROVED_FILE, 'updates.json', 'worktrees.json', ...profileRegistries, 'tasks.json', 'experiments.json', 'verification.json', 'design-annotations.json', 'conversation-labels.json', 'project-templates.json'];
 export function allowed(name: string, logs: boolean) { return !name.includes('\\') && !name.startsWith('/') && !name.split('/').some((p) => !p || p === '.' || p === '..') && !name.includes(':') && (exact.includes(name) || ['memory/', 'designs/', 'coaching/', ...(logs ? ['logs/'] : [])].some((prefix) => name.startsWith(prefix))) && !name.endsWith('.credentials.json') && !name.endsWith('-wal') && !name.endsWith('-shm') && !name.endsWith('.tmp'); }
 /** A restored data folder: `restores/<uuid>` right under `base`, a real folder. */
 function restoreFolder(base: string, directory: unknown): directory is string {
@@ -87,7 +88,7 @@ function withoutProfileResumes(workspace: unknown): unknown {
   if (!workspace || typeof workspace !== 'object' || !Array.isArray((workspace as { sessions?: unknown }).sessions)) return workspace;
   const sessions = (workspace as { sessions: unknown[] }).sessions.map((session) => {
     const config = session && typeof session === 'object' ? (session as { config?: Record<string, unknown> }).config : undefined;
-    if (!config || config.engine !== 'claude' || !config.accountProfileId || !config.resumeId) return session;
+    if (!config || !config.accountProfileId || !config.resumeId) return session;
     const { resumeId: _resumeId, ...rest } = config; return { ...(session as object), config: rest };
   });
   return { ...(workspace as object), sessions };
@@ -179,7 +180,7 @@ export class Backups {
       try {
         await scan(this.active, '', 0);
         // Nested databases and the profile-label registry are explicit additions.
-        for (const relative of ['telemetry/usage.db', 'claude-profiles/profiles.json']) { const file = path.join(this.active, relative); if (!fs.existsSync(file) || fs.lstatSync(file).isSymbolicLink() || fs.lstatSync(path.dirname(file)).isSymbolicLink()) continue; await add(relative, file); }
+        for (const relative of ['telemetry/usage.db', ...profileRegistries]) { const file = path.join(this.active, relative); if (!fs.existsSync(file) || fs.lstatSync(file).isSymbolicLink() || fs.lstatSync(path.dirname(file)).isSymbolicLink()) continue; await add(relative, file); }
         const record: BackupRecord = { id: randomUUID(), createdAt: new Date().toISOString(), appVersion: this.version, files: entries.length, bytes: total, includesLogs: request.includeLogs };
         const bundle = await zipped(Buffer.from(JSON.stringify({ version: 1, sourceRoot: this.active, record, entries }))); const file = path.join(this.root, record.id + '.hub-backup.gz'); await fs.promises.writeFile(file, bundle, { flag: 'wx', mode: 0o600 }); await this.manifest(file); save(this.root, 'index.json', [record, ...existing]); return { record };
       } finally { fs.rmSync(temporary, { recursive: true, force: true }); }

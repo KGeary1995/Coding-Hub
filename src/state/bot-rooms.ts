@@ -1,3 +1,4 @@
+import { useBotWindow } from './bot-window';
 import { create } from 'zustand';
 import type { BotRoomRequest, BotRoomView } from '../../shared/bot-room';
 import { chatAnswered, useChatStore } from './chat-store';
@@ -95,7 +96,9 @@ const thisPage = (): ShownPage | undefined => typeof document === 'undefined' ? 
  * page at a narrow size make what is under them `inert`). Only then are its replies read.
  */
 export function shownOnBots(page: ShownPage | undefined, find: (page: ShownPage) => Element | null): boolean {
-  if (!page?.hasFocus() || useWorkspaceStore.getState().activeView !== 'bots') return false;
+  const child = useBotWindow.getState().child;
+  if (child && !child.closed) page = child.document;
+  if (!page?.hasFocus() || (!child && useWorkspaceStore.getState().activeView !== 'bots')) return false;
   const node = find(page); if (!node || node.closest('[inert]')) return false;
   return typeof node.checkVisibility === 'function' ? node.checkVisibility() : true;
 }

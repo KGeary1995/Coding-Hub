@@ -313,3 +313,17 @@ describe('a Gemini chat that may edit (lead or driver)', () => {
     expect(sent('session/prompt')).toHaveLength(0); expect(events.at(-1)).toMatchObject({ type: 'done', isError: true, error: expect.stringContaining('did not confirm plan mode') });
   });
 });
+
+it('routes ACP forms to the person and returns typed values only to the active session', () => {
+  const { stream, written, events, feed, open } = setup(); open(); stream.send('Ask', []);
+  expect(written[0]).toMatchObject({ params: { clientCapabilities: { elicitation: { form: {} } } } });
+  const sessionId = (written.at(-1)!.params as { sessionId: string }).sessionId;
+  const fields = { color: { title: 'Color?', type: 'string', oneOf: [{ title: 'Blue', const: 'blue' }] }, show: { title: 'Show?', type: 'boolean' } };
+  const ask = (session: string, properties: unknown) => feed({ method: 'elicitation/create', id: 'q', params: { mode: 'form', sessionId: session, requestedSchema: { type: 'object', properties } } });
+  ask('different', fields); expect(written.at(-1)).toMatchObject({ result: { action: 'decline' } });
+  ask(sessionId, { password: { type: 'string' } }); expect(stream.awaiting()).toBe(false);
+  ask(sessionId, fields); const event = events.at(-1); if (event?.type !== 'permission') throw Error('No question');
+  expect(stream.answer(event.requestId, true, false, { 'Color?': 'Blue', 'Show?': 'No' })).toBe(true);
+  expect(written.at(-1)).toEqual({ jsonrpc: '2.0', id: 'q', result: { action: 'accept', content: { color: 'blue', show: false } } });
+  ask(sessionId, fields); feed({ method: '$/cancel_request', params: { requestId: 'q' } }); expect(stream.awaiting()).toBe(false);
+});

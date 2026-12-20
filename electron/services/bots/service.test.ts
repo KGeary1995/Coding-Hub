@@ -191,10 +191,11 @@ describe('BotService', () => {
     // Its own skills are read from the profile's Claude folder, which the host names.
     const host = (service as unknown as { host: BotHost }).host; const homes: string[] = []; host.claudeHome = (id) => { homes.push(id); return path.join(os.tmpdir(), 'no-such-profile'); };
     service.ownOnly(service.store.bot(bot.id)); expect(homes).toEqual([profile]);
-    // Saved without a profile, it is left as it was; null goes back to the default login; a Codex bot never has one.
+    // Saved without a profile, it is left as it was; null goes back to the default login. Codex uses a profile of its own.
     await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }) }); expect(service.profileOf(service.store.bot(bot.id))).toBe(profile);
     expect((await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), profile: null }) as BotData).bots[0].profile).toBeUndefined();
-    await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id, engine: { engine: 'codex', model: '' } }), profile }); expect(service.profileOf(service.store.bot(bot.id))).toBeNull();
+    const second = randomUUID(); await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id, engine: { engine: 'codex', model: '' } }), profile: second }); expect(service.profileOf(service.store.bot(bot.id))).toBe(second);
+    expect(homes.at(-1)).toBe(second);
     await expect(service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), profile: 'Work' })).rejects.toThrow();
   });
 

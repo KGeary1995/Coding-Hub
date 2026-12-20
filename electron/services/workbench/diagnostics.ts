@@ -13,9 +13,8 @@ export class Diagnostics {
   constructor(private profiles: ClaudeProfiles) {}
   async execute(input: unknown): Promise<DiagnosticReport> {
     const request = z.object({ action: z.literal('diagnose'), engine: z.enum(['claude', 'codex']), directory: z.string().max(4096).nullable(), profileId: z.uuid().optional() }).strict().parse(input);
-    if (request.engine !== 'claude' && request.profileId) throw new HubError('INVALID_REQUEST', 'Profiles are supported for Claude only.');
     // Read now, so a CLI installed while Trace runs (a new PATH folder) is found on the first try.
-    const env = this.profiles.environment(await freshHostEnvironment(), request.profileId);
+    const env = (request.profileId ? this.profiles.forProvider(request.engine) : this.profiles).environment(await freshHostEnvironment(), request.profileId);
     const engine = await discoverEngine(request.engine, env);
     const report: DiagnosticReport = { engine: request.engine, checkedAt: new Date().toISOString(), steps: [] };
     report.steps.push({ name: 'CLI installation and flags', state: engine.info.available ? 'passed' : 'failed', message: engine.info.available ? `${engine.info.version} · ${engine.info.executable}` : engine.info.error ?? 'CLI not detected.', recovery: 'Install or repair the official CLI and restart the app from a terminal where it works.' });

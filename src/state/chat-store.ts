@@ -36,7 +36,7 @@ export interface SubagentActivity { steps: SubagentStep[]; first: number; ended:
  * `table`: the Round Table this chat leads, if any. `agents`: subagents' steps, by their Agent call's id. `suggestion`:
  * the person's predicted next message, until a turn starts or it is used.
  */
-export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; table?: RoundTableState | null; agents?: Record<string, SubagentActivity>; suggestion?: ChatSuggestion | null;
+export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; effort?: string; table?: RoundTableState | null; agents?: Record<string, SubagentActivity>; suggestion?: ChatSuggestion | null;
   /** The slash commands the agent listed (shared/chat-commands.ts), for the list under the message box; missing until it lists them. */
   commands?: ChatCommand[] }
 export type ChatSuggestion = Omit<Extract<ChatEvent, { type: 'suggestion' }>, 'type'>;
@@ -121,9 +121,9 @@ export function flushChatDeltas(sessionId?: string) {
 export function chatStarted(sessionId: string, runId: string, resumed: boolean, agent = 'The agent', quiet = false) {
   // A new conversation has no last reply: an Undo or Redo its agent was never told of is not said to it (/clear, a fresh restart).
   if (!resumed) undoNoteSent(sessionId);
-  if (quiet) { update(sessionId, (current) => resumed ? { ...current, runId, suggestion: null } : { ...EMPTY, runId }); return; }
+  if (quiet) { update(sessionId, (current) => resumed ? { ...current, runId, model: null, effort: undefined, suggestion: null } : { ...EMPTY, runId }); return; }
   update(sessionId, (current) => resumed && current.items.length
-    ? { ...current, runId, busy: false, suggestion: null, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text: `Restarted. ${agent} continues this conversation.`, error: false }] }
+    ? { ...current, runId, model: null, effort: undefined, busy: false, suggestion: null, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text: `Restarted. ${agent} continues this conversation.`, error: false }] }
     : { ...EMPTY, runId, items: resumed ? [{ kind: 'notice', order: ++counter, id: nextId(), text: `Resumed a saved conversation. Earlier messages are in ${agent}’s history; new ones appear here.`, error: false }] : [] });
 }
 export function chatEnded(sessionId: string) { update(sessionId, (current) => ({ ...current, busy: false, suggestion: null, results: endTools(current), agents: endAgents(current), items: current.items.map((item) => item.kind === 'permission' && !item.answer ? { ...item, answer: 'closed' } : item) })); }
@@ -247,7 +247,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       items.push({ kind: 'assistant', order: ++counter, id, blocks: [], streaming: '' }); return items.length - 1;
     };
     switch (event.type) {
-      case 'ready': return { ...current, model: event.model };
+      case 'ready': return { ...current, model: event.model, effort: event.effort };
       // Kept only while the chat rests: one that comes as a new turn starts is already out of date.
       case 'suggestion': return current.busy ? current : { ...current, suggestion: { text: event.text, ...(event.by ? { by: event.by } : {}) } };
       case 'table': return { ...current, table: event.table };
@@ -277,7 +277,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       // Once: a window that loaded again is told the approvals still open (PtyManager.replayChat), one of which it may have heard live.
       case 'permission': return items.some((item) => item.kind === 'permission' && item.id === event.requestId) ? current : { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null, ...(event.toolUseId ? { toolUseId: event.toolUseId } : {}) }] };
       // Answers come only with a question answered (in any window): every window then shows it answered, with them.
-      case 'permission-done': { const answers = answersOf(event.answers); return { ...current, items: items.map((item) => item.kind !== 'permission' || item.id !== event.requestId ? item : answers ? { ...item, answer: 'allowed', answers } : item.answer ? item : { ...item, answer: 'closed' }) }; }
+      case 'permission-done': { const answers = answersOf(event.answers); return { ...current, items: items.map((item) => item.kind !== 'permission' || item.id !== event.requestId ? item : answers ? { ...item, answer: 'allowed', answers } : event.skipped ? { ...item, answer: 'denied' } : item.answer ? item : { ...item, answer: 'closed' }) }; }
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };
       // The window adds the person's message itself when it is sent; one sent from a phone or another computer is added here,
       // with the host's thumbnails of its images, or how many there were when it has none.

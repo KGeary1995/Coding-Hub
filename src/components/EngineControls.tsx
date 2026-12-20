@@ -10,7 +10,7 @@ import { CodexModelPicker } from './CodexModelPicker';
 import { GeminiModelPicker } from './GeminiModelPicker';
 import { MAX_MODEL_LENGTH, MAX_TOKEN_SETTING, modelValue, permissionLevel } from '../../shared/schemas';
 import { modelLabel } from '../../shared/model-name';
-import { DEFAULT_ACCOUNT } from '../../shared/accounts';
+import { DEFAULT_ACCOUNT, PROFILE_NAME } from '../../shared/accounts';
 
 /** Claude Code's model, chosen by name; "Another model" takes an exact ID or alias for one not listed. */
 function ClaudeModelControl({ config, onChange }: { config: ClaudeCLIEngineConfig; onChange: (config: CLIEngineConfig) => void }) {
@@ -39,11 +39,11 @@ function limitValue(value: string): number | null { return tokenValue(value) || 
  * choosing that account again while Settings is open brings it back. A restored one leaves `kept` (the config holds it
  * again), so one the person then drops is not brought back by a later change.
  */
-export function withProfile(config: ClaudeCLIEngineConfig, profileId: string, kept: Record<string, string>): ClaudeCLIEngineConfig {
+export function withProfile<T extends AgentConfig>(config: T, profileId: string, kept: Record<string, string>): T & { resumeId?: string } {
   const { accountProfileId: from, resumeId, ...rest } = config;
   if (resumeId) kept[from ?? ''] = resumeId;
   const back = kept[profileId]; delete kept[profileId];
-  return { ...rest, ...(profileId ? { accountProfileId: profileId } : {}), ...(back ? { resumeId: back } : {}) };
+  return { ...rest, ...(profileId ? { accountProfileId: profileId } : {}), ...(back ? { resumeId: back } : {}) } as T;
 }
 
 /**
@@ -66,16 +66,27 @@ function MemoryProjectControl({ config, directory, onChange }: { config: ChatEng
 }
 
 /** A custom agent's channel has its own settings (docs/custom-agents.md); the built-in CLIs have theirs below. */
-export function EngineControls({ config, directory = null, onChange }: { config: AgentConfig; directory?: string | null; onChange: (config: AgentConfig) => void }) {
-  return config.engine === 'custom' ? <CustomAgentControls config={config} directory={directory} onChange={onChange} /> : <BuiltInControls config={config} directory={directory} onChange={onChange} />;
-}
-function BuiltInControls({ config, directory, onChange }: { config: CLIEngineConfig; directory: string | null; onChange: (config: CLIEngineConfig) => void }) {
-  const { profiles, error } = useAccountStore(useShallow((s) => ({ profiles: s.profiles, error: s.error })));
+function ProfileControl<T extends AgentConfig>({ config, onChange }: { config: T; onChange: (config: T) => void }) {
+  const { profiles: all, error } = useAccountStore(useShallow((s) => ({ profiles: s.profiles, error: s.error })));
   useEffect(() => { void refreshClaudeProfiles(); }, []);
-  const permissions = permissionLevel(config);
+  const provider = config.engine === 'custom' ? 'hermes' : config.engine;
+  const profiles = all.filter((p) => (p.provider ?? 'claude') === provider);
+  const name = PROFILE_NAME[provider] + ' account profile';
   /** Conversations set aside by an account change, by account, while Settings is open. */
   const kept = useRef<Record<string, string>>({});
-  const setAside = config.engine === 'claude' && !config.resumeId ? Object.entries(kept.current).find(([profile]) => profile !== (config.accountProfileId ?? '')) : undefined;
+  const setAside = !config.resumeId ? Object.entries(kept.current).find(([profile]) => profile !== (config.accountProfileId ?? '')) : undefined;
+  return <label className="model-control ui-field">{name}
+          <select aria-label={name} value={config.accountProfileId ?? ''} onChange={(event) => onChange(withProfile(config, event.target.value, kept.current))}><option value="">{DEFAULT_ACCOUNT}</option>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}{config.accountProfileId && !profiles.some((p) => p.id === config.accountProfileId) && <option value={config.accountProfileId}>Saved profile · unavailable</option>}</select>
+          <small className="ui-hint">Create and connect named accounts in Settings → Accounts. Stop this channel before changing its account.</small>
+          {setAside && <small className="ui-hint" role="status">The saved conversation belongs to {setAside[0] ? profiles.find((p) => p.id === setAside[0])?.name ?? 'another profile' : 'the default sign-in'}, so the next start begins a new conversation. Choose that account again to continue it.</small>}
+          {error && <small className="ui-hint error-message" role="alert">{error}</small>}
+        </label>;
+}
+export function EngineControls({ config, directory = null, onChange }: { config: AgentConfig; directory?: string | null; onChange: (config: AgentConfig) => void }) {
+  return config.engine === 'custom' ? <>{config.agentId === 'hermes' && <ProfileControl config={config} onChange={onChange} />}<CustomAgentControls config={config} directory={directory} onChange={onChange} /></> : <BuiltInControls config={config} directory={directory} onChange={onChange} />;
+}
+function BuiltInControls({ config, directory, onChange }: { config: CLIEngineConfig; directory: string | null; onChange: (config: CLIEngineConfig) => void }) {
+  const permissions = permissionLevel(config);
   return (
     <div className="engine-controls">
       <label className="model-control ui-field">Permissions
@@ -84,15 +95,10 @@ function BuiltInControls({ config, directory, onChange }: { config: CLIEngineCon
         </select>
         <small className="ui-hint">{permissionHelp(config.engine, permissions, config.chat === true)} {config.chat ? 'A running chat can also change this from its message box.' : 'Applies when the channel starts.'}</small>
       </label>
+      <ProfileControl key={config.engine} config={config} onChange={onChange} />
       {config.engine === 'gemini' ? <GeminiModelPicker config={config} onChange={onChange} /> : <MemoryProjectControl config={config} directory={directory} onChange={onChange} />}
       {config.engine === 'claude' && <ClaudeModelControl config={config} onChange={onChange} />}
       {config.engine === 'claude' ? <>
-        <label className="model-control ui-field">Claude account profile
-          <select aria-label="Claude account profile" value={config.accountProfileId ?? ''} onChange={(event) => onChange(withProfile(config, event.target.value, kept.current))}><option value="">{DEFAULT_ACCOUNT}</option>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}{config.accountProfileId && !profiles.some((p) => p.id === config.accountProfileId) && <option value={config.accountProfileId}>Saved profile · unavailable</option>}</select>
-          <small className="ui-hint">Create and connect named accounts in Settings → Accounts. Stop this channel before changing its account.</small>
-          {setAside && <small className="ui-hint" role="status">The saved conversation belongs to {setAside[0] ? profiles.find((p) => p.id === setAside[0])?.name ?? 'another profile' : 'the default sign-in'}, so the next start begins a new conversation. Choose that account again to continue it.</small>}
-          {error && <small className="ui-hint error-message" role="alert">{error}</small>}
-        </label>
         <div className="model-control ui-field">
           <label className="update-checkbox"><input type="checkbox" aria-label="Claude in Chrome" checked={config.chrome === true} onChange={(event) => { const { chrome: _old, ...rest } = config; onChange(event.target.checked ? { ...rest, chrome: true } : rest); }} />Claude in Chrome</label>
           <small className="ui-hint">Lets Claude use your Chrome, with your sign-ins, through the Claude in Chrome extension (it must be installed and connected). Applies when the channel starts; restart a running channel to use it.</small>

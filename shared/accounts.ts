@@ -9,7 +9,11 @@ export const GEMINI_INSTALL = { page: 'https://antigravity.google/docs/getting-s
 export type AccountProvider = 'claude' | 'codex' | 'gemini' | 'github' | 'hermes';
 /** The choice of no named profile, in every account list (a channel's, a bot's, Accounts'): the sign-in the CLI already has. */
 export const DEFAULT_ACCOUNT = 'Default account (the CLI’s own sign-in)';
-export interface ClaudeAccountProfile { id: string; name: string; createdAt: string }
+export const PROFILE_PROVIDERS = ['claude','codex','gemini','hermes'] as const;
+export type ProfileProvider = typeof PROFILE_PROVIDERS[number];
+export const PROFILE_NAME = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes' } as const;
+/** Existing registries have no provider field. Their profiles belong to Claude. */
+export interface ClaudeAccountProfile { provider?: ProfileProvider; id: string; name: string; createdAt: string }
 /** What a Claude sign-in is called on its channels, and which of the account colours it gets. */
 export interface AccountLabel { name: string; tone: number }
 /**
@@ -30,7 +34,7 @@ export interface AccountConnection {
   /** A problem the CLI reports with a working sign-in (Hermes: Nous Portal credits used up, or a provider it cannot reach), shown under the account. */
   warning?: string;
 }
-export type AccountRequest = { action: 'status'; profileId?: string } | { action: 'profile-list' } | { action: 'labels' } | { action: 'profile-create'; name: string } | { action: 'profile-rename'; profileId: string; name: string } | { action: 'login'; provider: AccountProvider; profileId?: string; cols: number; rows: number } | { action: 'stop'; runId?: string } | { action: 'write'; runId: string; data: string } | { action: 'resize'; runId: string; cols: number; rows: number } | { action: 'install-guide'; provider: AccountProvider };
+export type AccountRequest = { action: 'status'; profileId?: string } | { action: 'profile-list' } | { action: 'labels' } | { action: 'profile-create'; provider?: ProfileProvider; name: string } | { action: 'profile-rename'; profileId: string; name: string } | { action: 'login'; provider: AccountProvider; profileId?: string; cols: number; rows: number } | { action: 'stop'; runId?: string } | { action: 'write'; runId: string; data: string } | { action: 'resize'; runId: string; cols: number; rows: number } | { action: 'install-guide'; provider: AccountProvider };
 export interface AccountLogin { profileId?: string; runId: string; provider: AccountProvider }
 export type AccountEvent = (AccountLogin & { type: 'started' }) | (AccountLogin & { type: 'data'; data: string }) | (AccountLogin & { type: 'exit'; exitCode: number });
 export type AccountResponse = AccountConnection[] | ClaudeAccountProfile[] | ClaudeAccountProfile | AccountLabels | AccountLogin | null;

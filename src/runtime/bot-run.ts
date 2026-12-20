@@ -24,7 +24,7 @@ export function chatOccupied(sessionId: string) {
 export async function openBotChat(bot: BotView): Promise<string | null> {
   const session = sessionOf(bot.chatSessionId);
   if (!session || session.status !== 'running' && session.status !== 'starting') {
-    const result = await prepareChat({ sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: bot.directory, permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: bot.memoryKey } : {}), ...(bot.profile && bot.engine.engine === 'claude' ? { profile: bot.profile } : {}) });
+    const result = await prepareChat({ sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: bot.directory, permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: bot.memoryKey } : {}), ...(bot.profile ? { profile: bot.profile } : {}) });
     if (result) return result;
   }
   jumpToChannel(bot.chatSessionId); return null;

@@ -37,7 +37,7 @@ export function readClaudeLimits(executable: Executable, env: Record<string, str
 export async function readGeminiLimits(executable: Executable, env: Record<string, string>, probe: typeof probeCLI = probeCLI): Promise<PlanLimits | null> {
   const checkedAt = new Date().toISOString();
   const version = await probe(executable, ['--version'], env);
-  if (version.exitCode !== 0 || !atLeast(version.stdout, ...GEMINI_USAGE_COMMAND)) return null;
+  if (version.exitCode !== 0 || !atLeast(version.stdout, ...GEMINI_USAGE_COMMAND) || (env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true' && !atLeast(version.stdout, 1, 6, 1))) return null;
   const result = await probe(executable, GEMINI_USAGE_ARGS, env);
   const windows = result.exitCode === 0 ? parseGeminiUsage(result.stdout) : null;
   return { engine: 'gemini', account: 'Default', windows: windows ?? [], plan: null, checkedAt, error: windows?.length ? null : result.timedOut ? 'Gemini did not answer /usage in time.' : windows ? 'Gemini reported no usage limits.' : 'Gemini did not report usage limits. Check that it is signed in.', ...(windows?.length ? {} : { failed: true }) };
@@ -152,7 +152,7 @@ export class PlanLimitsService {
   /** `hermes`: Hermes Agent's program when its ready-made agent is added and turned on here (null otherwise: never run). */
   /** `hermesSession`: the newest Hermes chat session open here, whose account usage Nous Portal's reading adds (readNousLimits). `nous`: that reading (tests replace it). */
   /** `hermesOn`: whether Hermes' agent is turned on here now, so its readings, kept ones included, leave the moment it is switched off. */
-  constructor(private profiles: () => ClaudeAccountProfile[], private profileEnvironment: (base: Record<string, string>, id?: string) => Record<string, string>, private environment: () => Record<string, string> | Promise<Record<string, string>> = freshHostEnvironment, private concurrency = 2, private defaultName: () => string | null = () => null, private inUse: () => EngineUse = () => ALL_ENGINES_ON, private hermes: (env: Record<string, string>) => Promise<Executable | null> = async () => null, private hermesSession: () => string | null = () => null, private nous: typeof readNousLimits = readNousLimits, private hermesOn: () => boolean = () => true) {}
+  constructor(private profiles: () => ClaudeAccountProfile[], private profileEnvironment: (base: Record<string, string>, id?: string, provider?: ClaudeAccountProfile['provider']) => Record<string, string>, private environment: () => Record<string, string> | Promise<Record<string, string>> = freshHostEnvironment, private concurrency = 2, private defaultName: () => string | null = () => null, private inUse: () => EngineUse = () => ALL_ENGINES_ON, private hermes: (env: Record<string, string>) => Promise<Executable | null> = async () => null, private hermesSession: () => string | null = () => null, private nous: typeof readNousLimits = readNousLimits, private hermesOn: () => boolean = () => true) {}
   /** The last readings (the status bar, Usage and the phone read these). Hermes switched off: its readings and kept ones are dropped then and there. */
   current() {
     let on = true; try { on = this.hermesOn(); } catch { on = false; }
@@ -173,13 +173,23 @@ export class PlanLimitsService {
       if (claude) {
         let signedInAs: string | null = null; try { signedInAs = this.defaultName(); } catch { /* Unknown. */ }
         accounts.push(async () => (await guarded('claude', 'Default', 'Claude Code', async () => ({ ...await readClaudeLimits(claude, this.profileEnvironment(env), 'Default'), signedInAs })))!);
-        let profiles: ClaudeAccountProfile[] = []; try { profiles = this.profiles(); } catch { /* Unreadable registry: default account only. */ }
-        for (const profile of profiles) accounts.push(async () => (await guarded('claude', profile.name, 'Claude Code', () => readClaudeLimits(claude, this.profileEnvironment(env, profile.id), profile.name)))!);
       }
       const [codex, gemini] = await Promise.all([find('codex'), find('gemini')]);
-      const [claudeLimits, codexLimits, geminiLimits, hermes] = await Promise.all([inBatches(accounts, this.concurrency), codex ? guarded('codex', 'Default', 'Codex', () => readCodexLimits(codex, env)) : null, gemini ? guarded('gemini', 'Default', 'Gemini', () => readGeminiLimits(gemini, env)) : null, this.readHermes(env)]);
+      let profiles: ClaudeAccountProfile[] = []; try { profiles = this.profiles(); } catch { /* Default accounts only. */ }
+      const hermesProgram = profiles.some((p) => p.provider === 'hermes') && this.hermesOn() ? await this.hermes(env).catch(() => null) : null;
+      for (const profile of profiles) {
+        const engine = profile.provider ?? 'claude';
+        const program = engine === 'claude' ? claude : engine === 'codex' ? codex : engine === 'gemini' ? gemini : hermesProgram;
+        if (!program) continue;
+        accounts.push(async () => (await guarded(engine, profile.name, engine, async () => {
+          const signed = this.profileEnvironment(env, profile.id, engine);
+          const reading = engine === 'claude' ? await readClaudeLimits(program, signed, profile.name) : engine === 'codex' ? await readCodexLimits(program, signed) : engine === 'hermes' ? await readHermesLimits(program, signed) : await readGeminiLimits(program, signed);
+          return reading ? { ...reading, account: profile.name } : { engine, account: profile.name, windows: [], checkedAt: new Date().toISOString(), plan: null, error: 'Update agy to check this account.' };
+        }))!);
+      }
+      const [namedLimits, codexLimits, geminiLimits, hermes] = await Promise.all([inBatches(accounts, this.concurrency), codex ? guarded('codex', 'Default', 'Codex', () => readCodexLimits(codex, env)) : null, gemini ? guarded('gemini', 'Default', 'Gemini', () => readGeminiLimits(gemini, env)) : null, this.readHermes(env)]);
       this.hermesLast = hermes.last; this.written = generation;
-      this.latest = [...claudeLimits, ...(codexLimits ? [codexLimits] : []), ...(geminiLimits ? [geminiLimits] : []), ...hermes.readings];
+      this.latest = [...namedLimits.filter((item) => item.engine === 'claude'), ...(codexLimits ? [codexLimits] : []), ...(geminiLimits ? [geminiLimits] : []), ...hermes.readings, ...namedLimits.filter((item) => item.engine !== 'claude')];
       return this.current();
     })().catch((error: unknown) => { this.last = 0; throw error; }).finally(() => { this.reading = null; });
     return this.reading;
@@ -196,7 +206,7 @@ export class PlanLimitsService {
       const generation = this.generation; const hermes = await this.readHermes(await this.environment());
       await this.reading?.catch(() => {});
       let on = true; try { on = this.hermesOn(); } catch { on = false; }
-      if (this.written <= generation && on) { this.hermesLast = hermes.last; this.latest = [...this.latest.filter((item) => item.engine !== 'hermes'), ...hermes.readings]; }
+      if (this.written <= generation && on) { this.hermesLast = hermes.last; this.latest = [...this.latest.filter((item) => item.engine !== 'hermes'), ...hermes.readings, ...this.latest.filter((item) => item.engine === 'hermes' && item.account !== 'Default' && item.account !== 'Nous Portal')]; }
       return this.current();
     })().finally(() => { this.hermesReading = null; });
     return this.hermesReading;

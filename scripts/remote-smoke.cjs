@@ -361,6 +361,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'hello from the phone' }).waitFor();
     await openView(page, 'Workspace');
     await page.locator('[data-chat-session]').filter({ hasText: 'hello from the phone' }).filter({ hasText: 'You said: hello from the phone' }).waitFor();
+    await page.locator('.session-tile').filter({ has: page.locator('[data-chat-session]') }).locator('.tr-tile-head .tr-tile-model').filter({ hasText: 'fixture-model | High' }).waitFor({ state: 'attached' });
     // A message being written on the computer outlives its view: maximising the tile, restoring it, another page.
     const draft = page.getByRole('textbox', { name: 'Message to Claude', exact: true }); await draft.fill('kept while I look elsewhere');
     await (await tileControl(page, 'Isolate channel 3')).click(); assert.equal(await draft.inputValue(), 'kept while I look elsewhere', 'the draft is kept when the tile is maximised');
@@ -540,10 +541,12 @@ else if (args.startsWith('serve --bg --https=443')) {
     await botBox.fill('please write a file'); await botBox.press('Enter');
     const botAllow = phone.locator('.chat-host').getByRole('button', { name: 'Allow', exact: true }); await botAllow.waitFor({ timeout: 30000 });
     assert.equal((await asPhone('/api/bot-chats')).body.find((item) => item.botId === botId).waiting, 'Approve Write: notes.txt');
+    await page.locator('.tr-tabs .tr-bot-attention').waitFor({ state: 'attached' });
     await botAllow.click();
     await phone.locator('.chat-host .chat-message.assistant').filter({ hasText: 'Wrote notes.txt.' }).waitFor({ timeout: 30000 });
     for (let i = 0; i < 100 && (await hostChats()).find((item) => item.botId === botId).waiting; i++) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal((await hostChats()).find((item) => item.botId === botId).waiting, null, 'the phone’s answer clears what waited on the computer');
+    await page.locator('.tr-tabs .tr-bot-attention').waitFor({ state: 'detached' });
     // The computer's Bots page shows the same conversation, the phone's messages as the person's.
     // Scout has a folder of its own: its roster is the last team's, Not in a project (the page opens on the project's team, where Vera is).
     await openView(page, 'Bots'); await page.locator('.bot-rail-team[data-team="own"]').click(); await page.locator(`.bot-roster [data-member="${botId}"]`).click();

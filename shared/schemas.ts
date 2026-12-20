@@ -58,17 +58,17 @@ const tableRecord = { findings: z.array(findingSchema).max(50).optional(), waiti
 export const memoryKeySchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 const memoryKey = memoryKeySchema.optional();
 /** A Gemini CLI channel (1.19 saved the same fields, so its channels load as they are). */
-const geminiFields = { engine: z.literal('gemini'), resumeId: z.uuid().optional(), permissions, model };
+const geminiFields = { engine: z.literal('gemini'), accountProfileId: z.uuid().optional(), resumeId: z.uuid().optional(), permissions, model };
 /** `chat`: a Round Table seat (1.20, and again from 1.28). */
 const geminiConfigSchema = z.object({ ...geminiFields, chat: z.boolean().optional() }).strict();
 /** Claude Code and Codex, the engines with chats, memory and Round Table seats. */
 const chatEngineOptions = [
   z.object({ engine: z.literal('claude'), chat: z.boolean().optional(), resumeId: z.uuid().optional(), forkOf: z.uuid().optional(), accountProfileId: z.uuid().optional(), permissions, chrome: z.boolean().optional(), memoryKey, model, thinking: z.object({ budget_tokens: tokens }).strict(), tokenLimits: z.object({ maxOutputTokens: tokens, maxSessionTokens: tokens }).strict() }).strict(),
-  z.object({ engine: z.literal('codex'), chat: z.boolean().optional(), resumeId: z.uuid().optional(), forkOf: z.uuid().optional(), permissions, memoryKey, model, reasoningEffort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable() }).strict(),
+  z.object({ engine: z.literal('codex'), accountProfileId: z.uuid().optional(), chat: z.boolean().optional(), resumeId: z.uuid().optional(), forkOf: z.uuid().optional(), permissions, memoryKey, model, reasoningEffort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable() }).strict(),
 ] as const;
 export const engineConfigSchema = z.discriminatedUnion('engine', [...chatEngineOptions, geminiConfigSchema]);
 /** A custom agent's channel (docs/custom-agents.md): it names its definition, never a program. */
-const customConfigSchema = z.object({ engine: z.literal('custom'), agentId: z.string().regex(AGENT_ID), model: z.string().max(120).refine((value) => value === '' || AGENT_MODEL.test(value), 'Use a model name, or leave blank for the program’s default.'), permissions, resumeId: z.string().regex(AGENT_RESUME_ID).optional(), forkOf: z.string().regex(AGENT_RESUME_ID).optional(), chat: z.boolean().optional() }).strict();
+const customConfigSchema = z.object({ engine: z.literal('custom'), accountProfileId: z.uuid().optional(), agentId: z.string().regex(AGENT_ID), model: z.string().max(120).refine((value) => value === '' || AGENT_MODEL.test(value), 'Use a model name, or leave blank for the program’s default.'), permissions, resumeId: z.string().regex(AGENT_RESUME_ID).optional(), forkOf: z.string().regex(AGENT_RESUME_ID).optional(), chat: z.boolean().optional() }).strict();
 // A plugin tile names its plugin and tile by the manifest's own id rules (electron/services/plugins/manifest.ts).
 const shellConfigSchema = z.object({ engine: z.literal('shell'), plugin: z.object({ id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/), tile: z.string().regex(/^[A-Za-z0-9:_-]{1,64}$/) }).strict().optional() }).strict();
 /** Every channel type: the agents, and a plain terminal, which takes no settings. */

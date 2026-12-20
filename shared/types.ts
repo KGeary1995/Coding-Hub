@@ -36,6 +36,7 @@ export interface ClaudeCLIEngineConfig {
 }
 
 export interface CodexCLIEngineConfig {
+  accountProfileId?: string;
   engine: 'codex';
   resumeId?: string;
   /** A chat channel: Codex's app server, drawn by Trace as a conversation (with images) instead of a terminal. */
@@ -62,6 +63,7 @@ export interface CodexCLIEngineConfig {
  */
 export interface GeminiCLIEngineConfig {
   engine: 'gemini';
+  accountProfileId?: string;
   /**
    * A chat run: Gemini's agent protocol server (`agy acp`) instead of its terminal (GeminiStream). A Round Table seat
    * (from 1.28), or from 1.39 the chat channel that leads a table (it stays a chat channel once the table closes). Plan
@@ -92,7 +94,7 @@ export type ChatEngineConfig = ClaudeCLIEngineConfig | CodexCLIEngineConfig;
  * (~/.coding-hub/agents/<agentId>.json). The window names only the agent; the host reads its definition and builds the
  * launch. `model` is '' for the program's own default; `resumeId` is the conversation its resume arguments take.
  */
-export interface CustomChannelConfig { engine: 'custom'; agentId: string; model: string; permissions?: PermissionLevel; resumeId?: string;
+export interface CustomChannelConfig { accountProfileId?: string; engine: 'custom'; agentId: string; model: string; permissions?: PermissionLevel; resumeId?: string;
   /** A side question's chat (docs/hermes.md): it starts from a copy of this ACP session (`session/fork`), read-only. */
   forkOf?: string;
   /** Phase 2: a chat run, the program started as an Agent Client Protocol server (`acp` in its definition; AcpStream), as a chat channel or a Round Table seat. `resumeId` is then its ACP session. */

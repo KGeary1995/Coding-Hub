@@ -50,7 +50,7 @@ async function botRoomSmoke({ restart = false, approvals = restart } = {}) {
   const showWork = async () => { const details = page.locator('[data-bot-details]'); if (await details.isVisible() && (await details.getAttribute('aria-expanded')) !== 'true') await details.click(); const tab = page.locator('.bot-desk').getByRole('tab', { name: 'Work' }); if (await tab.isVisible()) await tab.click(); };
   const works = async () => (await room()).messages.filter((message) => message.kind === 'work');
   const box = () => page.locator('.bot-room').getByRole('textbox', { name: 'Message to the team', exact: true });
-  const say = async (text) => { await until(() => box().isEnabled(), 'the room’s message box takes a message'); await box().fill(text); await box().press('Enter'); };
+  const say = async (text) => { await until(() => box().isEnabled(), 'the room’s message box takes a message'); await box().fill(text); await until(() => page.locator('.bot-room .chat-icon.send').isEnabled(), 'the room is ready to send'); await box().press('Enter'); };
   /** The work block of a bot's latest work in the room. */
   const block = (bot) => page.locator(`.bot-room [data-room-work="${bot.id}"]`).last();
   const stateOf = (bot) => block(bot).getAttribute('data-state');
@@ -133,7 +133,41 @@ async function botRoomSmoke({ restart = false, approvals = restart } = {}) {
     await block(vera).getByRole('button', { name: 'Stop Vera', exact: true }).waitFor();
     // The box is empty again and still has the keyboard.
     assert.equal(await box().inputValue(), ''); assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Message to the team');
-    await release('one'); await until(async () => (await stateOf(vera)) === 'done', 'Vera’s result in the room', 60000);
+    // Keep the active request and the next draft when moving the room to a window of its own.
+    await box().fill('my draft');
+    const detached = app.waitForEvent('window', { timeout: 12000 });
+    await page.getByRole('button', { name: 'Pop out Bots' }).click();
+    const popupPage = await detached; popupPage.setDefaultTimeout(10000);
+    popupPage.on('pageerror', (error) => errors.push(error.stack ?? String(error)));
+    await page.locator('.app-shell[data-view="workspace"]').waitFor();
+    assert.equal(await page.locator('.bots-panel').count(), 0);
+    const draft = popupPage.locator('.bot-room textarea').first();
+    assert.equal(await draft.inputValue(), 'my draft');
+    await draft.fill('updated draft');
+    if (process.env.CODING_HUB_BOT_ROOM_SCREENSHOTS) {
+      await popupPage.evaluate(async () => { await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter((item) => item instanceof CSSTransition).map((item) => item.finished)); });
+      const shot = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === 'about:blank').webContents.capturePage()).toPNG().toString('base64'));
+      await writeFile(path.join(process.env.CODING_HUB_BOT_ROOM_SCREENSHOTS, 'room-window.png'), Buffer.from(shot, 'base64'));
+    }
+    await popupPage.getByRole('button', { name: 'Stop Vera', exact: true }).waitFor();
+    assert.equal(await popupPage.evaluate(() => window.open('about:blank', '_blank') === null), true);
+    assert.equal(await page.evaluate(() => window.open('about:blank', 'unrelated') === null), true);
+    await openView(page, 'Bots');
+    assert.equal(app.windows().length, 2);
+    await page.locator('.app-shell[data-view="workspace"]').waitFor();
+    await release('one');
+    await popupPage.locator('.bot-room-result').first().waitFor();
+    await popupPage.getByRole('button', { name: 'Dock in Trace' }).click();
+    await box().waitFor(); assert.equal(await box().inputValue(), 'updated draft');
+    await until(() => app.windows().length === 1, 'the Bots window docked');
+    // The native close button also returns to the same room.
+    const reopened = app.waitForEvent('window', { timeout: 12000 });
+    await page.getByRole('button', { name: 'Pop out Bots' }).click();
+    await (await reopened).locator('.bot-room textarea').first().waitFor();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => win.webContents.getURL() === 'about:blank').close());
+    await box().waitFor(); assert.equal(await box().inputValue(), 'updated draft'); await box().fill('');
+    await until(() => app.windows().length === 1, 'the Bots window closed');
+    await until(async () => (await stateOf(vera)) === 'done', 'Vera’s result in the room', 60000);
     assert.match(await block(vera).locator('.bot-room-result').textContent(), /^Reply 1 to: \[Team room · request [0-9a-f]{8}\]/);
     assert.equal(await block(vera).getByRole('button', { name: 'Stop Vera', exact: true }).count(), 0);
     assert.equal(await page.locator('.session-tile').count(), 0);

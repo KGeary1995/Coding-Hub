@@ -1,3 +1,4 @@
+import { useBotWindow } from '../../state/bot-window';
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { MessageSquare, Play } from 'lucide-react';
 import { botHasChat, routineHead, type BotRun, type BotView } from '../../../shared/bots';
@@ -56,12 +57,13 @@ export function runMessage(bot: Pick<BotView, 'routines' | 'chatSessionId' | 'ro
 }
 
 export function BotTalk({ bot, chat, tile, unread, intro, held, covered = false }: BotTalkProps) {
+  const child = useBotWindow((state) => state.child);
   const chats = botHasChat(bot.engine.engine); const running = Boolean(chat && chat.status !== 'stopped');
   // Looking at it reads its replies.
   // Only while its conversation is really seen (botChatShown): not under the details laid over the page, nor while another page is shown.
   const view = useWorkspaceStore((state) => state.activeView);
   useEffect(() => { if (unread && botChatShown(bot.chatSessionId)) botChatSeen(bot.id); }, [bot.id, bot.chatSessionId, unread, covered, view]);
-  useEffect(() => { const seen = () => { if (botChatShown(bot.chatSessionId)) botChatSeen(bot.id); }; window.addEventListener('focus', seen); return () => window.removeEventListener('focus', seen); }, [bot.id, bot.chatSessionId]);
+  useEffect(() => { const seen = () => { if (botChatShown(bot.chatSessionId)) botChatSeen(bot.id); }; const host = child ?? window; host.addEventListener('focus', seen); return () => host.removeEventListener('focus', seen); }, [bot.id, bot.chatSessionId, child]);
   // Its thread and the message being written in it are no workspace channel's: kept when the workspace forgets its closed channels' (forgetChatsExcept).
   useEffect(() => { if (chats && !tile) keptChats.add(bot.chatSessionId); }, [bot.chatSessionId, chats, tile]);
   // Stopped: its conversation as its CLI saved it, read while it is not running.

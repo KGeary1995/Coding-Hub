@@ -5,7 +5,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { NativeSessions } from './native-sessions';
 import { chatHistory } from '../chat/transcript';
-import type { ClaudeProfiles } from '../cli/claude-profiles';
+import { ClaudeProfiles } from '../cli/claude-profiles';
 
 const roots: string[] = [];
 afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -26,7 +26,7 @@ describe('Codex conversations Codex compressed (.jsonl.zst)', () => {
     const codex = path.join(root, 'codex'); const folder = path.join(codex, 'sessions', '2026', '11', '22'); fs.mkdirSync(folder, { recursive: true }); vi.stubEnv('CODEX_HOME', codex);
     const cwd = path.join(root, 'project'); const file = path.join(folder, `rollout-2026-11-22T09-14-13-${ID}.jsonl.zst`);
     fs.writeFileSync(file, zlib.zstdCompressSync(Buffer.from(rollout(cwd))));
-    const sessions = new NativeSessions({ list: () => [], directory: () => '' } as unknown as ClaudeProfiles, [], path.join(root, 'claude'), { list: () => [], file: () => undefined });
+    const sessions = new NativeSessions(new ClaudeProfiles(root), [], path.join(root, 'claude'), { list: () => [], file: () => undefined });
     expect(await sessions.list()).toEqual([expect.objectContaining({ id: ID, engine: 'codex', directory: cwd })]);
     expect(sessions.source('codex', ID)).toBe(file);
     expect((await sessions.search('zebra')).results).toEqual([expect.objectContaining({ id: ID })]);
@@ -39,7 +39,7 @@ describe('Codex conversations Codex compressed (.jsonl.zst)', () => {
 describe('Hermes Agent’s sessions (docs/hermes.md)', () => {
   it('are listed by their last change among the others, with Hermes’ own title, resumed by key, and never searched', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-native-')); roots.push(root); vi.stubEnv('CODEX_HOME', path.join(root, 'codex'));
-    const sessions = new NativeSessions({ list: () => [], directory: () => '' } as unknown as ClaudeProfiles, [], path.join(root, 'claude'), { list: () => [], file: () => undefined });
+    const sessions = new NativeSessions(new ClaudeProfiles(root), [], path.join(root, 'claude'), { list: () => [], file: () => undefined });
     expect(await sessions.list()).toEqual([]); fs.mkdirSync(path.join(root, 'project'));
     sessions.hermes = () => [{ id: 'local-0123456789abcdef', title: 'Fix the build', cwd: path.join(root, 'project'), source: 'acp', modified: Date.parse('2026-12-06T15:00:00Z') }, { id: 'local-ffff', title: '', cwd: 'relative', source: 'cli', modified: 0 }];
     expect(await sessions.list()).toEqual([

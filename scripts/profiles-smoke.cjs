@@ -13,13 +13,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   await Promise.all([bin, project, legacy].map((folder) => fs.mkdir(folder)));
   await fs.writeFile(path.join(legacy, 'fixture-authenticated'), 'default-login-preserved');
   const fixture = await fs.readFile(path.join(__dirname, 'fixtures/interactive-cli.cjs'), 'utf8');
-  if (process.platform === 'win32') {
-    const packageRoot = path.join(bin, 'node_modules/@anthropic-ai/claude-code');
+  for (const [provider, packageName] of [['claude', '@anthropic-ai/claude-code'], ['codex', '@openai/codex']]) if (process.platform === 'win32') {
+    const packageRoot = path.join(bin, 'node_modules', packageName);
     await fs.mkdir(packageRoot, { recursive: true });
-    await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ bin: { claude: 'fixture.cjs' } }));
-    await fs.writeFile(path.join(packageRoot, 'fixture.cjs'), fixture); await fs.writeFile(path.join(bin, 'claude.cmd'), '@echo off\r\n');
-  } else await fs.writeFile(path.join(bin, 'claude'), '#!/usr/bin/env node\n' + fixture, { mode: 0o755 });
-  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_STORAGE_DIR: path.join(root, 'storage'), CLAUDE_CONFIG_DIR: legacy, ANTHROPIC_API_KEY: 'fixture-inherited-key', CLAUDE_CODE_OAUTH_TOKEN: 'fixture-inherited-token' };
+    await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ bin: { [provider]: 'fixture.cjs' } }));
+    await fs.writeFile(path.join(packageRoot, 'fixture.cjs'), fixture); await fs.writeFile(path.join(bin, provider + '.cmd'), '@echo off\r\n');
+  } else await fs.writeFile(path.join(bin, provider), '#!/usr/bin/env node\n' + fixture, { mode: 0o755 });
+  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_STORAGE_DIR: path.join(root, 'storage'), CLAUDE_CONFIG_DIR: legacy, CODEX_HOME: path.join(root, 'default-codex'), CODING_HUB_TEST_NO_CLI_UPDATES: '1', ANTHROPIC_API_KEY: 'fixture-inherited-key', CLAUDE_CODE_OAUTH_TOKEN: 'fixture-inherited-token' };
   delete env.ELECTRON_RUN_AS_NODE;
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'; env[pathKey] = bin + path.delimiter + env[pathKey];
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'];
@@ -33,25 +33,27 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     app = await _electron.launch({ executablePath: require('electron'), args, env });
     let page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile');
     await openView(page, 'Accounts & connections');
-    for (const name of ['Personal', 'Work']) {
-      await page.getByLabel('New Claude profile name', { exact: true }).fill(name);
-      await page.getByRole('button', { name: 'Add Claude profile', exact: true }).click();
-      await page.getByRole('button', { name: 'Connect Claude profile', exact: true }).waitFor();
+    for (const [provider, label, name] of [['claude', 'Claude', 'Personal'], ['claude', 'Claude', 'Work'], ['codex', 'Codex', 'Personal'], ['codex', 'Codex', 'Work'], ['codex', 'Codex', 'Third']]) {
+      await page.getByRole('combobox', { name: 'Account provider', exact: true }).selectOption(provider);
+      await page.getByLabel('New ' + label + ' profile name', { exact: true }).fill(name);
+      await page.getByRole('button', { name: 'Add ' + label + ' profile', exact: true }).click();
+      await page.getByRole('button', { name: 'Connect ' + label + ' profile', exact: true }).waitFor();
       await page.waitForFunction(() => !document.querySelector('.profile-connect button')?.disabled);
       assert.equal(await page.locator('.profile-connect-state .account-state').getByText('Sign-in needed', { exact: true }).isVisible(), true);
-      await page.getByRole('button', { name: 'Connect Claude profile', exact: true }).click();
+      await page.getByRole('button', { name: 'Connect ' + label + ' profile', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.account-terminal')?.textContent.includes('READY'));
       await page.locator('.account-terminal .xterm-helper-textarea').focus();
       await page.keyboard.type('complete-login'); await page.keyboard.press('Enter');
       await page.locator('.profile-connect-state .account-state').getByText('Signed in', { exact: true }).waitFor();
     }
-    const profiles = await native(page, 'accounts', { action: 'profile-list' }); assert.equal(profiles.length, 2);
+    const all = await native(page, 'accounts', { action: 'profile-list' }); const profiles = all.filter((p) => !p.provider); assert.equal(profiles.length, 2); assert.equal(all.length, 5);
     assert.equal((await native(page, 'listHistory')).length, 0, 'Login output must not become coding history');
     assert.equal(await fs.readFile(path.join(legacy, 'fixture-authenticated'), 'utf8'), 'default-login-preserved');
-    for (const profile of profiles) {
+    for (const profile of all) {
+      const provider = profile.provider ?? 'claude';
       const status = await native(page, 'accounts', { action: 'status', profileId: profile.id });
-      assert.equal(status.find((item) => item.provider === 'claude').state, 'authenticated');
-      assert.equal(await fs.readFile(path.join(root, 'storage/claude-profiles', profile.id, 'fixture-authenticated'), 'utf8'), 'fixture-only');
+      assert.equal(status.find((item) => item.provider === provider).state, 'authenticated');
+      assert.equal(await fs.readFile(path.join(root, 'storage', provider + '-profiles', profile.id, 'fixture-authenticated'), 'utf8'), 'fixture-only');
     }
     await openView(page, 'Workspace');
     await app.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] }); }, project);
@@ -100,8 +102,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const saved = await native(page, 'loadWorkspace');
     assert.deepEqual(saved.workspace.sessions.filter((item) => item.config.engine === 'claude').map((item) => item.config.accountProfileId).sort(), profiles.map((profile) => profile.id).sort());
     assert.equal(await page.locator('.account-profile-chip').count(), 2);
-    assert.equal((await native(page, 'accounts', { action: 'profile-list' })).length, 2);
+    assert.equal((await native(page, 'accounts', { action: 'profile-list' })).length, 5);
     if (process.env.CODING_HUB_PROFILES_SCREENSHOT) await page.screenshot({ path: process.env.CODING_HUB_PROFILES_SCREENSHOT });
-    console.log('PASS: independent Claude logins, preserved default account, simultaneous profile channels, per-profile usage, reconnect guard, private login output, and restored profile assignments. Fixture CLIs; real OAuth requires desktop provider login.');
+    console.log('PASS: independent Claude and Codex logins, preserved default account, simultaneous profile channels, per-profile usage, reconnect guard, private login output, and restored profile assignments. Fixture CLIs; real OAuth requires desktop provider login.');
   } finally { await app?.close().catch(() => {}); await removeFolder(root); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

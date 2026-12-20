@@ -28,11 +28,11 @@ export class NativeSessions {
   /** Conversations that are Trace's own side chats (copies of a conversation), left out of the list; main sets it once storage is known. */
   hiddenIds: () => ReadonlySet<string> = () => new Set();
   /** Hermes Agent's sessions (hermes-usage.ts, read only; none unless its agent is turned on here); main sets it. Listed and resumed, not searched: their messages are not read. */
-  hermes: () => HermesConversation[] = () => [];
+  hermes: () => (HermesConversation & { profileId?: string })[] = () => [];
   /** `hidden`: folders whose conversations are Trace's own (live coaching's reviews), left out of the list. */
   constructor(private profiles: ClaudeProfiles, private hidden: string[] = [], private claudeHome = process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'), private gemini: { list: typeof geminiConversations; file: typeof geminiConversationFile } = { list: geminiConversations, file: geminiConversationFile }) {}
   private roots(): Source[] {
-    return [{ engine: 'claude', root: this.claudeHome }, { engine: 'codex', root: process.env.CODEX_HOME ?? path.join(homedir(), '.codex') }, ...this.profiles.list().map((profile) => ({ engine: 'claude' as const, root: this.profiles.directory(profile.id), profileId: profile.id }))];
+    return [{ engine: 'claude', root: this.claudeHome }, { engine: 'codex', root: process.env.CODEX_HOME ?? path.join(homedir(), '.codex') }, ...this.profiles.all().flatMap((profile) => { const engine = profile.provider ?? 'claude'; return engine === 'claude' || engine === 'codex' ? [{ engine, root: this.profiles.forProvider(engine).directory(profile.id), profileId: profile.id }] : []; })];
   }
   /**
    * Every conversation file in one CLI home, with when it last changed; files are only named and dated here, not read.
@@ -88,14 +88,15 @@ export class NativeSessions {
     let hidden: ReadonlySet<string> = new Set(); try { hidden = this.hiddenIds(); } catch { /* Listed as they are. */ }
     const candidates = (await Promise.all(this.roots().map((source) => this.listed(source)))).flat().filter((candidate) => !hidden.has(candidate.id));
     // Gemini CLI keeps a list of its conversations (agy's own database), so they are named there, not found as files.
-    const gemini = this.gemini.list(); const geminiSource: Source = { engine: 'gemini', root: '' };
-    const all: (Candidate & { directory?: string | null })[] = [...candidates, ...gemini.map((item) => ({ source: geminiSource, file: item.file, id: item.id, modified: Number.isFinite(item.modified) ? item.modified : 0, directory: item.directory }))].sort((a, b) => b.modified - a.modified);
+    const profiles = this.profiles.forProvider('gemini');
+    const homes: Source[] = [{ engine: 'gemini', root: '' }, ...profiles.list().map((p) => ({ engine: 'gemini' as const, profileId: p.id, root: path.join(profiles.directory(p.id), '.gemini', 'antigravity-cli') }))];
+    const all: (Candidate & { directory?: string | null })[] = [...candidates, ...homes.flatMap((source) => this.gemini.list(source.root || undefined).map((item) => ({ source, file: item.file, id: item.id, modified: Number.isFinite(item.modified) ? item.modified : 0, directory: item.directory })))].sort((a, b) => b.modified - a.modified);
     for (const candidate of all) {
       if (result.length >= LISTED) break;
       if (candidate.source.engine === 'gemini') {
         const folder = candidate.directory ?? null; if (folder && this.hidden.some((hidden) => path.resolve(folder).toLowerCase() === path.resolve(hidden).toLowerCase())) continue;
-        sources.set(`gemini:default:${candidate.id}`, candidate.file);
-        result.push({ key: `gemini:default:${candidate.id}`, id: candidate.id, engine: 'gemini', directory: folder, title: `Gemini · ${folder ? path.basename(folder) : 'Conversation'} · ${candidate.id.slice(0, 8)}`, modifiedAt: new Date(candidate.modified).toISOString() });
+        const profileId = candidate.source.profileId; const key = `gemini:${profileId ?? 'default'}:${candidate.id}`; sources.set(key, candidate.file);
+        result.push({ key, ...(profileId ? { profileId } : {}), id: candidate.id, engine: 'gemini', directory: folder, title: `Gemini · ${folder ? path.basename(folder) : 'Conversation'} · ${candidate.id.slice(0, 8)}`, modifiedAt: new Date(candidate.modified).toISOString() });
         continue;
       }
       const key = `${candidate.source.engine}:${candidate.source.profileId ?? 'default'}:${candidate.id}`; if (sources.has(key)) continue;
@@ -103,15 +104,15 @@ export class NativeSessions {
       sources.set(key, candidate.file); result.push(conversation);
     }
     // Hermes Agent's sessions, by when each last changed, among the rest (its own titles; never its messages).
-    let hermes: HermesConversation[] = []; try { hermes = this.hermes(); } catch { /* None listed. */ }
-    for (const item of hermes) { const folder = item.cwd && path.isAbsolute(item.cwd) ? item.cwd : null; result.push({ key: `hermes:default:${item.id}`, id: item.id, engine: 'hermes', directory: folder, title: `Hermes · ${item.title || (folder ? path.basename(folder) : 'Conversation')} · ${item.id.replace(/^local-/, '').slice(0, 8)}`, modifiedAt: new Date(item.modified || 0).toISOString() }); }
+    let hermes: ReturnType<NativeSessions['hermes']> = []; try { hermes = this.hermes(); } catch { /* None listed. */ }
+    for (const item of hermes) { const folder = item.cwd && path.isAbsolute(item.cwd) ? item.cwd : null; result.push({ key: `hermes:${item.profileId ?? 'default'}:${item.id}`, ...(item.profileId ? { profileId: item.profileId } : {}), id: item.id, engine: 'hermes', directory: folder, title: `Hermes · ${item.title || (folder ? path.basename(folder) : 'Conversation')} · ${item.id.replace(/^local-/, '').slice(0, 8)}`, modifiedAt: new Date(item.modified || 0).toISOString() }); }
     result.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)); result.splice(LISTED);
     this.sources = sources;
     return result;
   }
   /** A known conversation's file, found by its id however old it is (not only if it is among the listed ones). */
   source(engine: 'claude' | 'codex' | 'gemini', id: string, profileId?: string): string | undefined {
-    if (engine === 'gemini') return this.gemini.file(id);
+    if (engine === 'gemini') return this.gemini.file(id, profileId ? path.join(this.profiles.forProvider('gemini').directory(profileId), '.gemini', 'antigravity-cli') : undefined);
     // The last listing usually has it; looking it up again walks the whole history.
     const listed = this.sources.get(`${engine}:${profileId ?? 'default'}:${id}`); if (listed && fs.existsSync(listed)) return listed;
     const home = this.roots().find((source) => source.engine === engine && source.profileId === profileId); if (!home) return undefined;

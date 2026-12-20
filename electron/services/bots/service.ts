@@ -65,7 +65,7 @@ export interface BotHost {
    */
   deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode (pty-manager strictAsk). */ strict?: boolean; /** A turn from Discord, which is no run of a routine's (a quit's recovery of it is BotChats'). */ discord?: true }): Promise<'sent' | 'held' | 'full'>;
   /** Whether a CLI's conversation is in an account's folder (null: the default login's), so a chat on it can resume it. */
-  hasConversation?(engine: 'claude', conversation: string, profile: string | null): boolean;
+  hasConversation?(engine: 'claude' | 'codex', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
   stopChat?(sessionId: string): void;
   /**
@@ -82,7 +82,7 @@ export interface BotHost {
   /** A bot's shared memory server as a `--mcp-config` file (AutoMemory.botServer): `key` its own, else the folder's; null without memory. */
   memoryServer?(bot: Bot, key: string | null, folder: string, ownOnly: boolean): string | null;
   /** A Claude account profile's folder (claude-profiles.ts); throws when the profile is gone. */
-  claudeHome?(profileId: string): string;
+  claudeHome?(profileId: string, provider?: import('../../../shared/accounts').ProfileProvider): string;
   /** Finds the bot's CLI and seals a fresh run's spawn (program, arguments, environment, folder), signed in as its profile (`profileOf`). */
   prepare(bot: Bot, args: (info: EngineInfo) => string[], stdin: string): Promise<SealedSpawn>;
   /** Runs a sealed spawn in Trace; `done` has its output. */
@@ -521,7 +521,7 @@ export class BotService {
   ownOnly(bot: Bot, folder = this.store.folderOf(bot), claudeHome?: string): OwnOnly | undefined {
     if (this.extra.outside(bot.id)) return undefined;
     if (claudeHome === undefined && bot.engine.engine === 'claude') { const profile = this.profileOf(bot); if (profile) claudeHome = this.host.claudeHome?.(profile); }
-    return bot.engine.engine === 'claude' ? { settings: claudeOwnSettings(folder, claudeHome) } : bot.engine.engine === 'codex' ? { config: codexOwnConfig(folder) } : undefined;
+    return bot.engine.engine === 'claude' ? { settings: claudeOwnSettings(folder, claudeHome) } : bot.engine.engine === 'codex' ? { config: codexOwnConfig(folder, undefined, this.profileOf(bot) ? this.host.claudeHome?.(this.profileOf(bot)!, 'codex') : undefined) } : undefined;
   }
   /**
    * A bot chat's (or its side chat's) settings as the host starts it, whatever the window sent: a Claude Code bot's account
@@ -531,10 +531,10 @@ export class BotService {
    * the account it was copied on.
    */
   launchConfig(bot: Bot, config: ChannelConfig): ChannelConfig {
-    if (config.engine !== 'claude' || bot.engine.engine !== 'claude' || config.forkOf) return config;
+    if (config.engine === 'shell' || config.engine === 'gemini' || config.engine !== bot.engine.engine || config.forkOf) return config;
     const profile = this.profileOf(bot); if ((config.accountProfileId ?? null) === profile) return config;
     const { accountProfileId: _was, resumeId, ...rest } = config;
-    const kept = resumeId && this.host.hasConversation?.('claude', resumeId, profile) ? { resumeId } : {};
+    const kept = resumeId && config.engine !== 'custom' && this.host.hasConversation?.(config.engine, resumeId, profile) ? { resumeId } : {};
     return { ...rest, ...(profile ? { accountProfileId: profile } : {}), ...kept };
   }
   /**
@@ -550,7 +550,7 @@ export class BotService {
     try { return this.host.memoryServer?.(bot, bot.folder.kind === 'own' ? botMemoryKey(bot.id) : null, folder, !this.extra.outside(bot.id) && info.supportsStrictMcpConfig === true) ?? null; } catch { return null; }
   }
   /** A Claude Code bot's account profile (docs/bots.md, section 15), or null: the default login, and always for other agents. */
-  profileOf(bot: Bot): string | null { return bot.engine.engine === 'claude' ? this.extra.profile(bot.id) : null; }
+  profileOf(bot: Bot): string | null { return this.extra.profile(bot.id); }
   /**
    * A routine of the bot by id, or its jobs from other bots: a virtual routine with a stable id (handoffRoutineId), never
    * saved, so run records, the queue, budgets and learning take hand-off runs as any routine's (docs/bots.md, section 16).
@@ -711,7 +711,7 @@ export class BotService {
     if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
     if (request.action === 'bot-save') {
       // A profile that is not one of this computer's is refused before anything is saved.
-      if (request.profile) { try { this.host.claudeHome?.(request.profile); } catch { throw new HubError('PROFILE_NOT_FOUND', 'That Claude account is not on this computer any more. Choose another in Account, or add it in Settings → Accounts.'); } }
+      if (request.profile) { try { const engine = request.bot.engine; if (engine.engine === 'custom' && engine.agent !== 'hermes') throw new Error(); this.host.claudeHome?.(request.profile, engine.engine === 'custom' ? 'hermes' : engine.engine); } catch { throw new HubError('PROFILE_NOT_FOUND', 'That account is not on this computer any more. Choose another in Account, or add it in Settings → Accounts.'); } }
       const before = request.bot.id ? (() => { try { const bot = this.store.bot(request.bot.id!); return this.launchStamp(bot); } catch { return null; } })() : null;
       const handoff = request.handoff ? this.handoffSettings(request.bot, request.handoff as HandoffSettings) : request.handoff;
       if (request.webhook) this.checkWebhook(request.webhook, request.bot.id ? { kind: 'bot', id: request.bot.id } : undefined);

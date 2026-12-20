@@ -1,5 +1,13 @@
 ## What's new
 
+1.87.0 lets you keep a team chat beside your workspace and choose which account each channel or bot uses.
+
+- **Pop out Bots.** Keep the Team room or a bot's chat open in a separate window while you work in your channels. Choose **Dock in Trace** or close the window to bring it back. Your draft stays in place and replies keep coming.
+- **See who needs you.** A bell on Bots counts teammates with a pending decision or a problem. On your phone it counts bot chats waiting for you.
+- **Answer questions in Chat.** When Claude Code, Codex or a compatible agent sends a supported question form, choose an option or type an answer. Choose **Later** to put the question back in the conversation and keep your draft. Codex can also ask while it continues working.
+- **Use several accounts.** In **Settings → Accounts**, add up to ten named profiles per provider alongside your default sign-in. Choose a profile for a channel or a bot. Claude Code, Codex, Gemini CLI and enabled Hermes Agent profiles stay on this computer. Named Gemini profiles require agy 1.6.1 or later and keep their sign-in in a private local folder.
+- **See reasoning effort.** The Chat header shows the effort beside the model when available, for example **GPT-6.3 Astra | High**. Claude Code terminals using Trace's status line show it too.
+
 1.86.0 brings the phone and your other computers much closer to what the computer itself can do, and fixes several problems in chats and stopping.
 
 **On your phone**

@@ -7,6 +7,13 @@ const event = (value: Parameters<typeof applyChatEvent>[0]['event']) => applyCha
 
 describe('chat threads', () => {
   beforeEach(() => { useChatStore.setState({ threads: {} }); chatStarted('s', 'r', false); });
+  it('clears effort when resuming and rejects updates for the previous run', () => {
+    const ready = { type: 'ready' as const, conversationId: 'c', model: 'gpt-6.3-astra', effort: 'High' };
+    event(ready);
+    expect(useChatStore.getState().threads.s.effort).toBe('High');
+    chatStarted('s', 'next', true, 'Codex', true); event(ready);
+    expect(useChatStore.getState().threads.s.effort).toBeUndefined();
+  });
   it('keeps a suggested reply while the chat rests, until it is used, a message is sent or a turn starts (1.60)', () => {
     const suggestion = () => useChatStore.getState().threads.s.suggestion ?? null;
     event({ type: 'suggestion', text: 'Now add a test.', by: { model: 'gpt-6-luna', tokens: 24119 } });

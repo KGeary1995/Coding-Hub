@@ -41,12 +41,13 @@ describe('isolated local Claude profiles', () => {
     const file = path.join(root, 'claude-profiles/profiles.json'); fs.writeFileSync(file, '{corrupt');
     expect(() => store.create('Another')).toThrow('preserved'); expect(fs.readFileSync(file, 'utf8')).toBe('{corrupt');
   });
-  it('stores account selection only on Claude settings and validates profile IDs', () => {
+  it('stores account selection on agent settings and validates profile IDs', () => {
     const config = { engine: 'claude', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } };
     const id = '11111111-1111-4111-8111-111111111111';
     expect(engineConfigSchema.parse({ ...config, accountProfileId: id })).toHaveProperty('accountProfileId', id);
     expect(engineConfigSchema.safeParse({ ...config, accountProfileId: '/tmp/private' }).success).toBe(false);
-    expect(engineConfigSchema.safeParse({ engine: 'codex', model: '', reasoningEffort: null, accountProfileId: id }).success).toBe(false);
+    expect(engineConfigSchema.safeParse({ engine: 'codex', model: '', reasoningEffort: null, accountProfileId: id }).success).toBe(true);
+    expect(engineConfigSchema.safeParse({ engine: 'gemini', model: '', accountProfileId: id }).success).toBe(true);
   });
 });
 
@@ -81,4 +82,23 @@ describe('which account each Claude sign-in is', () => {
     account(path.join(home, '.claude.json'), 'me@example.com', 'Team'); expect(store.labels().default).toEqual({ name: 'Work', tone: 1 });
     account(path.join(home, '.claude.json'), 'me@example.com', 'Elsewhere'); expect(store.labels().default).toEqual({ name: 'me@example.com', tone: 2 });
   });
+});
+
+it('separates ten profiles per provider from each other and inherited login overrides', () => {
+  const { store, root } = fixture(); const folders = new Set<string>();
+  for (const provider of ['claude', 'codex', 'gemini', 'hermes'] as const) {
+    const registry = store.forProvider(provider);
+    for (let i = 0; i < 10; i++) {
+      const { id } = registry.create('Work ' + i); const home = registry.directory(id);
+      expect(store.owner(id).provider).toBe(provider);
+      const env = registry.environment({ PATH: 'example', Anthropic_Api_Key: 'inherited', OpEnAi_API_KEY: 'inherited', Google_Application_Credentials: 'inherited', HERMES_HOME: 'inherited', CODEX_HOME: 'inherited' }, id);
+      expect(env.PATH).toBe('example'); expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(env[{ claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', gemini: 'HOME', hermes: 'HERMES_HOME' }[provider]]).toBe(home);
+      if (provider === 'gemini') expect(env).toMatchObject({ USERPROFILE: home, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true', AGY_ENABLE_SHARED_SERVER: 'false' });
+      if (provider !== 'claude') { expect(Object.values(env)).not.toContain('inherited'); expect(() => store.directory(id)).toThrow(); }
+      folders.add(home);
+    }
+    expect(() => registry.create('Too many')).toThrow(/ten/);
+  }
+  expect(folders.size).toBe(40); expect(new ClaudeProfiles(root).all()).toHaveLength(40);
 });

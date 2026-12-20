@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { PROFILE_PROVIDERS, type ProfileProvider } from '../../../shared/accounts';
 import type { AccountLabel, AccountLabels, ClaudeAccountProfile } from '../../../shared/accounts';
 import { HubError } from './engine-adapter';
 
@@ -29,9 +30,10 @@ export class ClaudeProfiles {
   private readonly root: string;
   private readonly file: string;
   /** The default sign-in's folder: CLAUDE_CONFIG_DIR when set, otherwise Claude Code's settings sit in the home folder. */
-  constructor(storageRoot: string, private readonly home = os.homedir(), private readonly defaultDirectory: string | null = process.env.CLAUDE_CONFIG_DIR ?? null) {
+  constructor(private readonly storageRoot: string, private readonly home = os.homedir(), private readonly defaultDirectory: string | null = process.env.CLAUDE_CONFIG_DIR ?? null, readonly provider: ProfileProvider = 'claude') {
+    if (!PROFILE_PROVIDERS.includes(provider)) throw new HubError('PROFILE_NOT_FOUND', 'Choose an account provider.');
     if (!path.isAbsolute(storageRoot)) throw new HubError('PROFILE_STORAGE', 'Profile storage requires an absolute local folder.');
-    this.root = path.join(storageRoot, 'claude-profiles');
+    this.root = path.join(storageRoot, this.provider + '-profiles');
     this.file = path.join(this.root, 'profiles.json');
   }
   private read(): ClaudeAccountProfile[] {
@@ -45,7 +47,16 @@ export class ClaudeProfiles {
       return value.profiles;
     } catch { throw new HubError('PROFILE_STORAGE', 'The profile registry could not be read. Existing files were preserved.'); }
   }
+  forProvider(provider: ProfileProvider) {
+    return provider === this.provider ? this : new ClaudeProfiles(this.storageRoot, this.home, this.defaultDirectory, provider);
+  }
   list() { return this.read(); }
+  all() { return PROFILE_PROVIDERS.flatMap((provider) => this.forProvider(provider).list().map((p) => provider === 'claude' ? p : { ...p, provider })); }
+  owner(id: string) {
+    const matches = this.all().filter((p) => p.id === id);
+    if (matches.length !== 1) throw new HubError('PROFILE_NOT_FOUND', 'Choose a profile saved on this computer.');
+    return this.forProvider(matches[0].provider ?? 'claude');
+  }
   private write(profiles: ClaudeAccountProfile[]) {
     fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
     this.read(); // Reject redirected or invalid registries before replacing anything.
@@ -59,7 +70,7 @@ export class ClaudeProfiles {
     const parsed = nameSchema.safeParse(name);
     if (!parsed.success) throw new HubError('PROFILE_NAME', 'Use a profile name between 1 and 60 characters.');
     const profiles = this.read();
-    if (profiles.length >= 10) throw new HubError('PROFILE_LIMIT', 'Up to ten named Claude profiles are supported.');
+    if (profiles.length >= 10) throw new HubError('PROFILE_LIMIT', 'Up to ten named profiles per provider are supported.');
     if (profiles.some((p) => p.name.toLowerCase() === parsed.data.toLowerCase())) throw new HubError('PROFILE_NAME', 'Choose a unique profile name.');
     const profile = { id: randomUUID(), name: parsed.data, createdAt: new Date().toISOString() };
     this.write([...profiles, profile]);
@@ -68,13 +79,13 @@ export class ClaudeProfiles {
   }
   rename(id: string, name: string): ClaudeAccountProfile {
     const profiles = this.read(); const profile = profiles.find((p) => p.id === id);
-    if (!profile) throw new HubError('PROFILE_NOT_FOUND', 'This Claude profile is unavailable. Select another profile in the channel’s settings.');
+    if (!profile) throw new HubError('PROFILE_NOT_FOUND', 'This account profile is unavailable. Select another profile in the channel’s settings.');
     const parsed = nameSchema.safeParse(name);
     if (!parsed.success || profiles.some((p) => p.id !== id && p.name.toLowerCase() === parsed.data.toLowerCase())) throw new HubError('PROFILE_NAME', 'Use a unique profile name between 1 and 60 characters.');
     const renamed = { ...profile, name: parsed.data }; this.write(profiles.map((p) => p.id === id ? renamed : p)); return renamed;
   }
   directory(id: string): string {
-    if (!z.uuid().safeParse(id).success || !this.read().some((p) => p.id === id)) throw new HubError('PROFILE_NOT_FOUND', 'This Claude profile is unavailable. Select another profile in the channel’s settings.');
+    if (!z.uuid().safeParse(id).success || !this.read().some((p) => p.id === id)) throw new HubError('PROFILE_NOT_FOUND', 'This account profile is unavailable. Select another profile in the channel’s settings.');
     const directory = path.join(this.root, id);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     if (!fs.lstatSync(directory).isDirectory() || fs.lstatSync(directory).isSymbolicLink()) throw new HubError('PROFILE_STORAGE', 'The profile configuration folder must not be a link.');
@@ -100,6 +111,9 @@ export class ClaudeProfiles {
     const profiles = this.read(); const result: AccountLabels = { default: null, profiles: {} };
     const identities = profiles.map((profile) => this.identity(path.join(this.root, profile.id))); const keys = identities.map((identity) => identity && accountKey(identity));
     profiles.forEach((profile, tone) => { result.profiles[profile.id] = { name: profile.name, tone }; });
+    for (const provider of PROFILE_PROVIDERS) if (provider !== 'claude') {
+      this.forProvider(provider).list().forEach((profile, tone) => { result.profiles[profile.id] = { name: profile.name, tone }; });
+    }
     // Two named profiles on one account share its limits; the default sign-in on a profile's account is the usual set-up.
     // An account is an email in an organization: one email can be in several, each with limits of its own.
     const accounts = new Map<string, { email: string; organization: string | null; names: string[] }>();
@@ -113,6 +127,15 @@ export class ClaudeProfiles {
   environment(base: Record<string, string>, id?: string): Record<string, string> {
     if (!id) return Object.fromEntries(Object.entries(base).filter(([key]) => !credentials.has(key.toUpperCase())));
     const directory = this.directory(id);
+    if (this.provider !== 'claude') {
+      // Remove inherited sign-in overrides before discovery, login and launch, including mixed-case Windows keys.
+      const clean = Object.fromEntries(Object.entries(base).filter(([key]) => !/^(?:CLAUDE_CODE_.*|CODEX_HOME|CODEX_API_KEY|OPENAI_.*|CHATGPT_.*|GEMINI_.*|GOOGLE_.*|AGY_.*|ANTIGRAVITY_.*|HERMES_HOME|HERMES_PROFILE|NOUS_.*|ANTHROPIC_.*|.*_API_KEY)$/i.test(key)));
+      if (this.provider === 'codex') return { ...clean, CODEX_HOME: directory };
+      if (this.provider === 'hermes') return { ...clean, HERMES_HOME: directory };
+      // agy's OS keyring is shared even across homes. Let the CLI store this profile's login in its own private home.
+      return { ...clean, USERPROFILE: directory, HOME: directory, APPDATA: directory, LOCALAPPDATA: directory, XDG_CONFIG_HOME: directory,
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true', AGY_ENABLE_SHARED_SERVER: 'false', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
+    }
     const env = Object.fromEntries(Object.entries(base).filter(([key]) => !authOverrides.has(key.toUpperCase())));
     return { ...env, CLAUDE_CONFIG_DIR: directory };
   }

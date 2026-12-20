@@ -20,7 +20,7 @@ import { WorktreeControls } from './WorktreeControls';
 import { EngineControls } from './EngineControls';
 import { TerminalViewport } from './TerminalViewport';
 import { channelDirectory, useChannelName } from '../state/channel-names';
-import { DEFAULT_MODEL, modelLabel } from '../../shared/model-name';
+import { chatModelLabel, DEFAULT_MODEL, effortLabel, modelLabel } from '../../shared/model-name';
 import { TranscriptView } from './chat/TranscriptView';
 import { workbench } from '../runtime/workbench';
 import type { ChannelTranscript } from '../../shared/remote';
@@ -63,11 +63,11 @@ export const CHANNEL_KEYS_ID = 'channel-keys';
 
 export const SessionTile = memo(function SessionTile({ session, index }: { session: Session; index: number }) {
   const profiles = useAccountStore((s) => s.profiles);
-  useEffect(() => { if (session.config.engine === 'claude') void refreshClaudeProfiles(); }, [session.config.engine]);
-  const profileId = session.config.engine === 'claude' ? session.config.accountProfileId : undefined;
+  useEffect(() => { if (session.config.engine !== 'shell') void refreshClaudeProfiles(); }, [session.config.engine]);
+  const profileId = session.config.engine !== 'shell' ? session.config.accountProfileId : undefined;
   // Whose account the channel runs on, named and coloured: its profile, or the account the default sign-in is.
   const labels = useAccountStore((s) => s.labels);
-  const account = session.config.engine !== 'claude' ? null : accountLabel(labels, profileId) ?? (profileId ? { name: profiles.find((p) => p.id === profileId)?.name ?? 'Saved profile', tone: -1 } : null);
+  const account = session.config.engine !== 'claude' && !profileId ? null : accountLabel(labels, profileId) ?? (profileId ? { name: profiles.find((p) => p.id === profileId)?.name ?? 'Saved profile', tone: -1 } : null);
   const tone = account && account.tone >= 0 ? String(account.tone % 4) : undefined;
   const { name, topic } = useChannelName(session);
   const [coachingSent, setCoachingSent] = useState(false);
@@ -84,7 +84,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   const today = { tokens: useHubStore((s) => channelTokensToday(useWorkspaceStore.getState().sessions, session.id, s.usage)) };
   /** Whether anything is recorded for this channel: a Gemini CLI channel has nothing until its conversation's first request is read. */
   const measured = useHubStore((s) => s.usage.some((record) => record.sessionId === session.id));
-  const reportedModel = session.status === 'running' && usage?.model && usage.model !== 'CLI default' ? usage.model : null;
+  const usageModel = session.status === 'running' && usage?.model && usage.model !== 'CLI default' ? usage.model : null;
   // Before a run's first reply, the model this channel last used (a resumed or restarted channel usually keeps it).
   const lastModel = useHubStore((s) => { let found: { model: string; timestamp: string } | null = null; for (const record of s.usage) if (record.sessionId === session.id && record.model && record.model !== 'CLI default' && (!found || record.timestamp > found.timestamp)) found = record; return found?.model ?? null; });
   const alerts = budgetAlerts(session.budget, usage);
@@ -117,6 +117,14 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   const engineName = atTable ? 'Round Table' : chat ? (claude ? 'Claude chat' : engine === 'gemini' ? 'Gemini chat' : custom ? `${look.name} chat` : 'Codex chat') : claude ? 'Claude Code' : shell ? 'Terminal' : engine === 'gemini' ? 'Gemini' : custom ? look.name : 'Codex CLI';
   const resumeId = !isAgentConfig(session.config) ? undefined : session.config.resumeId;
   const model = !isAgentConfig(session.config) ? '' : session.config.model;
+  const [liveModel, liveEffort] = useChatStore(useShallow((s) => {
+    const thread = s.threads[session.id];
+    return chat && session.status === 'running' && session.runId && thread?.runId === session.runId ? [thread.model, thread.effort] : [null, null];
+  }));
+  const reportedModel = liveModel || usageModel;
+  const effort = liveEffort || (chat && session.config.engine === 'codex' ? effortLabel(session.config.reasoningEffort) : '');
+  const shownModel = reportedModel || model || lastModel || '';
+  const headerModel = chat ? chatModelLabel(shownModel, effort, engine === 'gemini') : modelLabel(shownModel) || DEFAULT_MODEL;
   const channel = index + 1;
   // The setup page the error names, if it names one: a plain failure has Retry and Open log in the header.
   const setupView = session.error ? setupTarget(session.error, Boolean(cwd)) : null;
@@ -210,7 +218,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           {/* The numbers and the model sit at the right with the account and state, as before 1.72 (the owner's choice). */}
           <span className="tr-spacer" />
           {scope('head')}
-          {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)'}>{modelLabel(reportedModel || model || lastModel || '') || DEFAULT_MODEL}</span>}
+          {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={(reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)') + (effort ? ' · Reasoning effort: ' + effort : '')}>{headerModel}</span>}
           {account && <span className="tr-profile-chip account-profile-chip ui-badge" data-account={tone} title={`Claude account: ${account.name}`}>{account.name}</span>}
           {preview && <button className="tr-action ghost" title={`Open the app at ${previewLabel(preview.url)}`} aria-label={`Preview: open the app at ${previewLabel(preview.url)} from channel ${channel}`} onClick={() => void openPreview(session.id)}><AppWindow size={12} aria-hidden="true" />Preview</button>}
           {action}
