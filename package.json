@@ -18,7 +18,7 @@
     "test:runner": "npm run build:host && node scripts/runner-smoke.cjs",
     "test:desktop": "npm run build && node scripts/desktop-smoke.cjs",
     "rebuild:native": "npm rebuild node-pty",
-    "postinstall": "install-electron && node scripts/check-native.cjs",
+    "postinstall": "install-electron && node scripts/check-native.cjs && node scripts/fix-grapheme-offset.cjs",
     "start": "npm run build && electron . --production",
     "dist:win": "npm run build && node scripts/build-windows.cjs",
     "dist:mac": "npm run build && node scripts/build-mac.cjs",
