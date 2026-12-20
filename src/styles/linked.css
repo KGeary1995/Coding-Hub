@@ -11,6 +11,11 @@
 .linked-computer-status { min-width: 0; color: var(--tr-fg-dim); font: var(--tr-t-small); }
 .linked-computer-status.off { color: var(--tr-warning); }
 [data-contrast="high"] .linked-computer-status:not(.off) { color: var(--tr-fg); }
+/* That computer's bots' chats, which are no channels (docs/bots.md, section 24): one quiet line above its tiles, wrapping. */
+.linked-bot-chats { flex: none; display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--tr-fg-dim); font: var(--tr-t-small); overflow-wrap: anywhere; }
+.linked-bot-chats svg { flex: none; margin-top: 2px; }
+.linked-bot-chats strong { color: var(--tr-fg); font-weight: 600; }
+[data-contrast="high"] .linked-bot-chats { color: var(--tr-fg); }
 .linked-computer > .ui-banner > span, .linked-screen > .ui-banner > span { flex: 1; }
 /* Nothing to show (no channels, not reachable, no longer linked): the empty state fills the tab, in its middle. Not
    reachable is a failure, so it is the shared empty state's danger form. */
@@ -32,7 +37,7 @@
 /* It scrolls in itself: the tab does not scroll (the workspace's rule), and a sign-in form can be taller than a small window. */
 .linked-screen { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
 .linked-screen-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 32px; }
-.linked-screen-view { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--tr-tile-border); border-radius: var(--tr-r-tile); background: var(--tr-term); }
+.linked-screen-view { position: relative; flex: 1; min-height: 0; overflow: hidden; border: 1px solid var(--tr-well-line); border-radius: var(--tr-r-tile); background: var(--tr-term); }
 .linked-screen-view[hidden] { display: none; }
 .linked-screen-paste { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 /* Sign in and unlock: a card in the middle of the tab's width, above the screen. */
@@ -48,9 +53,36 @@
 /* A check box or a select with its words: Display and the modifier swap in the screen's bar, and "Save on this
    computer (encrypted)" in the sign-in form. */
 .linked-screen-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--tr-fg-muted); font: 400 13px/16px var(--tr-font-ui); }
-.linked-update-confirm { display: inline-flex; align-items: center; gap: 8px; font: 400 12px/16px var(--tr-font-ui); }
+/* Restart and Update on another computer's tab: the confirmation, or what they did (LinkedTraceControls). */
+.linked-trace-confirm { align-items: center; }
+.linked-trace-confirm > span { flex: 1; min-width: 0; }
+.linked-trace-note { margin: 0; font: var(--tr-t-small); }
 /* Another computer's conversations (History on its tab). */
 .linked-history { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow: auto; }
 .linked-history-head { display: flex; align-items: center; gap: 8px; }
 .linked-history-head .ui-input { flex: 1; min-width: 0; max-width: 420px; }
 .linked-history-list .ui-row { align-items: center; }
+.linked-bots, .linked-room { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow: auto; padding: 12px; }
+.linked-bot-team-head, .linked-room-head { display: flex; align-items: center; gap: 8px; } .linked-bot-team-head h3, .linked-room-head h2 { margin: 0; font: var(--tr-t-title); }
+.linked-room-log { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.linked-room-person { align-self: flex-end; max-width: min(560px, 100%); padding: 8px 12px; border-radius: var(--tr-radius-md, 8px); background: var(--tr-hover); } .linked-room-person p, .linked-room-result { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.linked-room-line { display: flex; flex-direction: column; align-items: center; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
+.linked-room-work { padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-radius-md, 8px); } .linked-room-work-head { display: flex; align-items: center; gap: 8px; min-width: 0; } .linked-room-result.failed { color: var(--tr-danger); }
+.linked-room-box { display: flex; align-items: flex-end; gap: 8px; } .linked-room-box textarea { flex: 1; min-width: 0; resize: vertical; }
+/* Another computer's usage, tasks, memory and settings (LinkedPanel): one scrolling column, as History and Bots are. */
+.linked-panel { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 12px; }
+.linked-panel-title { margin: 0; font: var(--tr-t-title); }
+.linked-computer-head { flex-wrap: wrap; }
+.linked-usage-total { margin: 0; font: var(--tr-t-heading); } .linked-usage-meter { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .linked-usage-limit { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; }
+.linked-note-body { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; } .linked-note summary { cursor: pointer; }
+.linked-prefs-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0; } .linked-prefs-row > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; } .linked-prefs-number { width: 140px; flex: none; }
+/* Bots: a card for each (state, runs, routines, what waits), and a bot's own chat in the room's frame. */
+.linked-bot-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.linked-bot-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-radius-md, 8px); } .linked-bot-card p { margin: 0; overflow-wrap: anywhere; }
+.linked-bot-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; } .linked-bot-routine { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .linked-bot-waiting { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--tr-radius-md, 8px); background: var(--tr-hover); }
+.linked-bot-chat { flex: 1; min-height: 360px; display: flex; flex-direction: column; } .linked-bot-chat > .linked-chat { flex: 1; min-height: 0; }
+/* A chat tile's conversation overlay and an app's picture. */
+.linked-chat-frame { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; } .linked-chat-frame > .linked-chat { flex: 1; min-height: 0; }
+.linked-preview img { max-width: 100%; max-height: 320px; object-fit: contain; border-radius: var(--tr-r-small); } .linked-preview p { margin: 4px 0; overflow-wrap: anywhere; }
+/* A linked computer's projects (LinkedProject): it scrolls in itself, as the screen does. */
+.linked-project { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 2px 12px; }

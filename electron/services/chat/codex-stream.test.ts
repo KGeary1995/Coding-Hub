@@ -11,6 +11,112 @@ function codex(options: import('./codex-stream').CodexThreadOptions = { cwd: '/p
   return { stream, sent, events, reply, notify };
 }
 
+it('forces read-only and untrusted approvals for strict turns, then restores the thread policy', () => {
+  const { stream, sent, reply, notify } = codex();
+  stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } });
+  stream.strictAsk(true); stream.send('panel', []);
+  expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'untrusted' } });
+  reply(Number(sent.at(-1)!.id), { turn: { id: 'a' } });
+  notify('turn/completed', { turn: { id: 'a', status: 'completed' } });
+  stream.strictAsk(false); stream.send('normal', []);
+  expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' } });
+});
+
+describe('Codex reports after a turn ended (T3 Code checklist: work outliving a turn)', () => {
+  it('shows no text or items that arrive once the turn is over, so the chat is not left working', () => {
+    const { stream, sent, events, reply, notify } = codex(); stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });
+    stream.send('one', []); reply((sent.at(-1) as { id: number }).id, { turn: { id: 'u1' } });
+    notify('item/agentMessage/delta', { itemId: 'm1', delta: 'Hi' }); notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    const before = events.length;
+    notify('item/agentMessage/delta', { itemId: 'm2', delta: 'late' }); notify('item/started', { item: { id: 'c1', type: 'commandExecution', command: 'ls' } });
+    expect(events.slice(before)).toEqual([]);
+    // The next turn shows its text again.
+    stream.send('two', []); notify('item/agentMessage/delta', { itemId: 'm3', delta: 'Back' });
+    expect(events.at(-1)).toEqual({ type: 'delta', messageId: 'm3', text: 'Back' });
+  });
+});
+
+/**
+ * Messages sent while Codex works, as codex-cli 0.171 answered them in a live probe (2026-12-05): turn/steer answers
+ * `{ turnId }`, the message comes back as a userMessage item with its clientUserMessageId as `clientId`, and a steer
+ * with no turn running answers -32600 "no active turn to steer". Stop after an accepted steer ended the turn without it.
+ */
+describe('Codex messages sent during a reply (turn/steer)', () => {
+  const open = () => { let n = 0; const codexChat = codex({ cwd: '/p', model: '', reasoningEffort: null, ids: () => `m-${++n}` }); const { stream, sent, reply } = codexChat; stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } }); stream.send('one', []); reply((sent.at(-1) as { id: number }).id, { turn: { id: 'u1' } }); return codexChat; };
+  const last = (sent: Record<string, unknown>[]) => sent.at(-1) as { id: number; method: string; params: Record<string, unknown> };
+  const fail = (stream: CodexStream, id: number, message: string) => stream.push(JSON.stringify({ id, error: { code: -32600, message } }) + '\n');
+  const dones = (events: ChatEvent[]) => events.filter((event) => event.type === 'done');
+
+  it('joins the running turn, and the reply ends once Codex has taken it in and the turn ends', () => {
+    const { stream, sent, events, reply, notify } = open();
+    stream.send('also this', []);
+    expect(last(sent)).toMatchObject({ method: 'turn/steer', params: { threadId: 't', expectedTurnId: 'u1', clientUserMessageId: 'm-1', input: [{ type: 'text', text: 'also this', text_elements: [] }] } });
+    reply(last(sent).id, { turnId: 'u1' });
+    notify('item/started', { item: { type: 'userMessage', id: 'x', clientId: 'm-1', content: [] } });
+    notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    expect(dones(events)).toEqual([{ type: 'done', isError: false, error: null }]);
+    expect(sent.filter((line) => line.method === 'turn/start')).toHaveLength(1);
+  });
+  it('waits for Codex to name the turn before steering, then steers', () => {
+    const { stream, sent, reply } = codex({ cwd: '/p', model: '', reasoningEffort: null, ids: () => 'm-1' }); stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });
+    stream.send('one', []); const start = last(sent).id; stream.send('two', []);
+    expect(last(sent).method).toBe('turn/start');
+    reply(start, { turn: { id: 'u1' } });
+    expect(last(sent)).toMatchObject({ method: 'turn/steer', params: { expectedTurnId: 'u1', clientUserMessageId: 'm-1' } });
+  });
+  it('sends a refused steer (the turn ended first, or a Codex without turn/steer) as the next turn, and the reply goes on until it is answered', () => {
+    const { stream, sent, events, reply, notify } = open();
+    stream.send('late', []); const steer = last(sent).id;
+    notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    // The turn ended with the steer unanswered: not the end of the reply.
+    expect(dones(events)).toEqual([]);
+    fail(stream, steer, 'no active turn to steer');
+    expect(last(sent)).toMatchObject({ method: 'turn/start', params: { threadId: 't', input: [{ type: 'text', text: 'late', text_elements: [] }] } });
+    reply(last(sent).id, { turn: { id: 'u2' } }); notify('turn/completed', { turn: { id: 'u2', status: 'completed' } });
+    expect(dones(events)).toEqual([{ type: 'done', isError: false, error: null }]);
+    // An old Codex: the method is unknown, and the message waits for the turn to end.
+    stream.send('next', []); reply(last(sent).id, { turn: { id: 'u3' } });
+    stream.send('during', []); stream.push(JSON.stringify({ id: last(sent).id, error: { code: -32601, message: 'Method not found' } }) + '\n');
+    expect(last(sent).method).toBe('turn/steer');
+    notify('turn/completed', { turn: { id: 'u3', status: 'completed' } });
+    expect(last(sent)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: 'during', text_elements: [] }] } });
+    expect(dones(events)).toHaveLength(1);
+  });
+  it('keeps the order when a message is sent between turns while an earlier steer has no answer yet', () => {
+    const { stream, sent, reply, notify } = open();
+    stream.send('first', []); const steer = last(sent).id;
+    notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    stream.send('second', []);
+    // Not a turn of its own ahead of the first: both go together once the first steer is answered.
+    expect(sent.filter((line) => line.method === 'turn/start')).toHaveLength(1);
+    fail(stream, steer, 'no active turn to steer');
+    expect(last(sent)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: 'first', text_elements: [] }, { type: 'text', text: 'second', text_elements: [] }] } });
+  });
+  it('after Stop, goes on with an accepted message the turn did not take in, and says so', () => {
+    const { stream, sent, events, reply, notify } = open();
+    stream.send('instead', []); reply(last(sent).id, { turnId: 'u1' });
+    stream.interrupt(); expect(last(sent).method).toBe('turn/interrupt');
+    notify('turn/completed', { turn: { id: 'u1', status: 'interrupted' } });
+    expect(events.at(-1)).toEqual({ type: 'notice', text: 'Stopped. Codex goes on with the message you sent since.' });
+    expect(last(sent)).toMatchObject({ method: 'turn/start', params: { input: [{ type: 'text', text: 'instead', text_elements: [] }] } });
+    expect(dones(events)).toEqual([]);
+  });
+  it('does not send again a message the turn took in, even if its echo came before the steer’s answer', () => {
+    const { stream, sent, events, reply, notify } = open();
+    stream.send('two', []); const steer = last(sent).id;
+    notify('item/completed', { item: { type: 'userMessage', id: 'x', clientId: 'm-1', content: [] } });
+    reply(steer, { turnId: 'u1' }); notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    expect(sent.filter((line) => line.method === 'turn/start')).toHaveLength(1); expect(dones(events)).toHaveLength(1);
+  });
+  it('keeps a permission change made during the turn for the next turn: turn/steer carries no policy', () => {
+    const { stream, sent, reply, notify } = open();
+    stream.setPermissions('full'); stream.send('two', []);
+    expect(last(sent).method).toBe('turn/steer'); expect(last(sent).params).not.toHaveProperty('approvalPolicy');
+    reply(last(sent).id, { turnId: 'u1' }); notify('item/started', { item: { type: 'userMessage', clientId: 'm-1' } }); notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    stream.send('three', []); expect(last(sent)).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } } });
+  });
+});
+
 describe('Codex chat compaction (1.43.0)', () => {
   it('compacts the thread with thread/compact/start, and its turn ends the way a message’s does', () => {
     const { stream, sent, events, reply, notify } = codex(); stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });
@@ -25,20 +131,28 @@ describe('Codex chat compaction (1.43.0)', () => {
 
 describe('Codex chat permissions', () => {
   it('starts a thread at the channel’s level and sends a changed level with the next turn only', () => {
-    const { stream, sent, reply } = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'full' });
+    const { stream, sent, reply, notify } = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'full' });
     stream.start(); reply(1, {});
     expect(sent[2]).toMatchObject({ method: 'thread/start', params: { approvalPolicy: 'never', sandbox: 'danger-full-access' } });
     reply(2, { thread: { id: 't' }, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } });
     stream.send('one', []); expect((sent.at(-1)!.params as Record<string, unknown>).approvalPolicy).toBeUndefined();
-    stream.setPermissions('edits'); stream.send('two', []);
+    notify('turn/completed', { turn: { id: 'u', status: 'completed' } }); stream.setPermissions('edits'); stream.send('two', []);
     expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite' } } });
-    stream.send('three', []); expect((sent.at(-1)!.params as Record<string, unknown>).sandboxPolicy).toBeUndefined();
+    notify('turn/completed', { turn: { id: 'u', status: 'completed' } }); stream.send('three', []); expect((sent.at(-1)!.params as Record<string, unknown>).sandboxPolicy).toBeUndefined();
+  });
+  it('takes Auto (Claude’s alone, set for every seat at a Round Table) as Ask, never as full access', () => {
+    const { stream, sent, reply } = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'full' });
+    stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } });
+    stream.setPermissions('auto'); stream.send('one', []);
+    expect(stream.permissions()).toBe('ask'); expect(sent.at(-1)).toMatchObject({ method: 'turn/start' });
+    expect((sent.at(-1)!.params as { approvalPolicy?: unknown }).approvalPolicy).not.toBe('never');
+    expect(new CodexStream(() => {}, () => {}, { cwd: '/p', model: '', reasoningEffort: null, permissions: 'auto' }).permissions()).toBe('ask');
   });
   it('puts back the level Codex last accepted when a turn refuses a new one, and sends the policy again', () => {
-    const { stream, sent, events, reply } = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'ask' });
+    const { stream, sent, events, reply, notify } = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'ask' });
     stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, approvalPolicy: 'on-request', sandbox: { type: 'workspaceWrite' } });
     stream.setPermissions('edits'); stream.send('one', []); reply((sent.at(-1) as { id: number }).id, { turn: { id: 'turn-1' } });
-    stream.setPermissions('full'); stream.send('two', []);
+    notify('turn/completed', { turn: { id: 'u', status: 'completed' } }); stream.setPermissions('full'); stream.send('two', []);
     stream.push(JSON.stringify({ id: (sent.at(-1) as { id: number }).id, error: { message: 'danger-full-access is not allowed' } }) + '\n');
     expect(events.filter((event) => event.type === 'permissions')).toEqual([{ type: 'permissions', level: 'edits' }]);
     expect(events.some((event) => event.type === 'notice' && event.text.includes('not allowed'))).toBe(true);
@@ -55,14 +169,14 @@ describe('Codex chat permissions', () => {
     stream.send('two', []); expect((sent.at(-1)!.params as Record<string, unknown>).approvalPolicy).toBe('on-request');
   });
   it('returns Ask to what Codex reported for the person’s settings, and keeps a reviewer read-only', () => {
-    const { stream, sent, reply } = codex();
+    const { stream, sent, reply, notify } = codex();
     stream.start(); reply(1, {});
     expect(sent[2].params).not.toHaveProperty('approvalPolicy');
     const own = { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
     reply(2, { thread: { id: 't' }, approvalPolicy: 'untrusted', sandbox: own });
     stream.setPermissions('full'); stream.setReadOnly(true); stream.send('review', []);
     expect(sent.at(-1)).toMatchObject({ params: { approvalPolicy: 'never', sandboxPolicy: { type: 'readOnly' } } });
-    stream.setReadOnly(false); stream.setPermissions('ask'); stream.send('back', []);
+    notify('turn/completed', { turn: { id: 'u', status: 'completed' } }); stream.setReadOnly(false); stream.setPermissions('ask'); stream.send('back', []);
     expect(sent.at(-1)).toMatchObject({ params: { approvalPolicy: 'untrusted', sandboxPolicy: own } });
   });
 });
@@ -117,6 +231,44 @@ describe('Codex chat protocol', () => {
       { type: 'done', isError: false, error: null },
     ]);
   });
+  it('marks only plain scoped Git reads for a shared panel decision', () => {
+    const read = (command: unknown, extra = {}, strict = true) => {
+      const { stream, events } = codex({ cwd: '/p', model: '', reasoningEffort: null, approvalScope: 'run' });
+      stream.strictAsk(strict);
+      stream.push(JSON.stringify({ id: 0, method: 'item/commandExecution/requestApproval', params: { command, ...extra } }) + '\n');
+      const event = events[0]; if (event.type !== 'permission') throw new Error('Expected a permission card');
+      return event.input.panelReadDirectory;
+    };
+    for (const cmd of ['git show HEAD:README.md', 'git show HEAD', 'git status --short', 'git rev-parse HEAD']) expect(read(cmd)).toBe('/p');
+    for (const cmd of ['git push', 'git show HEAD; echo hi', 'git show HEAD:../other', ['git', 'show', 'HEAD']]) expect(read(cmd)).toBeUndefined();
+    const local = { kind: 'command', environmentId: 'local', startedAtMs: 123, proposedExecpolicyAmendment: ['git'], availableDecisions: ['accept', 'cancel'] };
+    const shell = String.raw`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"`;
+    const wrapped = shell + " -Command 'git show HEAD:README.md'";
+    expect(read(wrapped, local)).toBe('/p');
+    expect(read(wrapped.replaceAll('\\', '\\\\').replace('-Command', '-NoProfile -Command'), local)).toBe('/p');
+    expect(read(wrapped + '; echo extra', local)).toBeUndefined();
+    expect(read(wrapped.replace('README.md', 'README.md; echo extra'), local)).toBeUndefined();
+    expect(read(wrapped, { ...local, environmentId: 'remote' })).toBeUndefined();
+    expect(read(wrapped, { ...local, availableDecisions: ['cancel'] })).toBeUndefined();
+    expect(read('git show HEAD', { cwd: '/other' })).toBeUndefined();
+    expect(read('git show HEAD', { additionalPermissions: { network: true } })).toBeUndefined();
+    expect(read('git show HEAD', {}, false)).toBeUndefined();
+  });
+
+  it('keeps repeated server IDs distinct across restarts and stable when replaying the same run', () => {
+    const request = (approvalScope: string) => {
+      const { stream, sent, events } = codex({ cwd: '/p', model: '', reasoningEffort: null, approvalScope });
+      stream.push(JSON.stringify({ id: 0, method: 'item/commandExecution/requestApproval', params: { command: 'git show HEAD' } }) + '\n');
+      const event = events[0]; if (event.type !== 'permission') throw new Error('Expected an approval');
+      return { stream, sent, id: event.requestId };
+    };
+    const first = request('first'); const resumed = request('second');
+    expect(resumed.id).not.toBe(first.id);
+    expect(request('second').id).toBe(resumed.id);
+    expect(resumed.stream.answer(first.id, true)).toBe(false);
+    expect(resumed.stream.answer(resumed.id, false)).toBe(true);
+    expect(resumed.sent).toEqual([{ id: 0, result: { decision: 'decline' } }]);
+  });
   it('turns Codex approval requests into approvals, answers them, and declines requests it does not handle', () => {
     const { stream, sent, events, reply } = codex();
     stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });
@@ -136,6 +288,9 @@ describe('Codex chat protocol', () => {
     stream.push(JSON.stringify({ method: 'turn/completed', params: { turn: { id: 'u', status: 'interrupted' } } }) + '\n');
     expect(events.slice(-2)).toEqual([{ type: 'permission-done', requestId: 'codex-53' }, { type: 'done', isError: true, error: 'Interrupted.' }]);
     expect(stream.answer('codex-53', true)).toBe(false);
+    // A turn the person stopped says Stopped, as every chat stream does; the one above, which Codex interrupted itself, kept its word.
+    stream.interrupt(); stream.push(JSON.stringify({ method: 'turn/completed', params: { turn: { id: 'u', status: 'interrupted' } } }) + '\n');
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
     // A failed start says so.
     const failed = codex(); failed.stream.start(); failed.reply(1, {}); failed.stream.push(JSON.stringify({ id: 2, error: { message: 'Not signed in' } }) + '\n');
     expect(failed.events).toEqual([{ type: 'done', isError: true, error: 'Not signed in' }]);
@@ -161,6 +316,35 @@ describe('Codex chat protocol', () => {
   });
 });
 
+describe('who stopped a Codex turn, and a Stop that ended no turn (B1, B2)', () => {
+  const ready = () => { const chat = codex(); chat.stream.start(); chat.reply(1, {}); chat.reply(2, { thread: { id: 't' } }); return chat; };
+  const turn = (chat: ReturnType<typeof codex>, id: string) => { chat.stream.send('go', []); chat.reply((chat.sent.at(-1) as { id: number }).id, { turn: { id } }); };
+  it('says a Stop from Discord or Trace came from it', () => {
+    const chat = ready(); turn(chat, 'u1'); chat.stream.interrupt('discord'); chat.notify('turn/completed', { turn: { id: 'u1', status: 'interrupted' } });
+    expect(chat.events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'discord' });
+    turn(chat, 'u2'); chat.stream.interrupt('trace'); chat.notify('turn/completed', { turn: { id: 'u2', status: 'interrupted' } });
+    expect(chat.events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'trace' });
+  });
+  it('a Stop pressed between turns does not mark the next one: Codex interrupting it itself keeps its own word', () => {
+    const chat = ready(); turn(chat, 'u1'); chat.notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    chat.stream.interrupt(); turn(chat, 'u2');
+    expect(chat.sent.some((line) => line.method === 'turn/interrupt')).toBe(false);
+    chat.notify('turn/completed', { turn: { id: 'u2', status: 'interrupted' } });
+    expect(chat.events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Interrupted.' });
+  });
+  it('a Stop before the turn is named still applies to it, with who stopped it', () => {
+    const chat = ready(); chat.stream.send('go', []); const start = (chat.sent.at(-1) as { id: number }).id;
+    chat.stream.interrupt('discord'); chat.reply(start, { turn: { id: 'u1' } }); expect(chat.sent.at(-1)).toMatchObject({ method: 'turn/interrupt' });
+    chat.notify('turn/completed', { turn: { id: 'u1', status: 'interrupted' } });
+    expect(chat.events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'discord' });
+  });
+  it('a Stop while still opening, with nothing waiting, does not mark the first turn', () => {
+    const chat = codex(); chat.stream.start(); chat.reply(1, {}); chat.stream.interrupt(); chat.reply(2, { thread: { id: 't' } });
+    turn(chat, 'u1'); chat.notify('turn/completed', { turn: { id: 'u1', status: 'interrupted' } });
+    expect(chat.events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Interrupted.' });
+  });
+});
+
 describe('Stop while Codex is still opening its conversation', () => {
   it('drops the waiting message and ends its turn, so Stop never waits for a turn that has not started', () => {
     const { stream, sent, events, reply } = codex();
@@ -171,5 +355,49 @@ describe('Stop while Codex is still opening its conversation', () => {
     // The thread opens later: the dropped message is not sent after all.
     reply(2, { thread: { id: 't' } });
     expect(sent.some((message) => message.method === 'turn/start')).toBe(false);
+  });
+});
+
+/**
+ * A side chat's copy, as codex-cli 0.171 answered thread/fork in a live probe (2026-12-06): a new thread (its own id,
+ * `forkedFromId` the thread's) whose response reports `sandbox: { type: 'readOnly' }` and `approvalPolicy: 'untrusted'`.
+ */
+describe('Codex side chat (thread/fork)', () => {
+  it('copies the thread read-only, asking about anything not safe, whatever the level, and keeps both with each turn', () => {
+    const { stream, sent, events, reply } = codex({ cwd: '/p', model: 'gpt-6.2-sol', reasoningEffort: 'low', forkOf: 'parent', permissions: 'full' });
+    stream.setReadOnly(true); stream.start(); reply(1, {});
+    expect(sent.at(-1)).toEqual({ id: 2, method: 'thread/fork', params: { threadId: 'parent', cwd: '/p', model: 'gpt-6.2-sol', config: { model_reasoning_effort: 'low' }, approvalPolicy: 'untrusted', sandbox: 'read-only', excludeTurns: true } });
+    reply(2, { thread: { id: 'copy', forkedFromId: 'parent' }, model: 'gpt-6.2-sol', approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } });
+    expect(events).toEqual([{ type: 'ready', conversationId: 'copy', model: 'gpt-6.2-sol' }]);
+    stream.send('what is this for?', []);
+    expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { threadId: 'copy', approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } } });
+  });
+  it('says Codex could not copy the conversation when thread/fork fails', () => {
+    const { stream, events, reply } = codex({ cwd: '/p', model: '', reasoningEffort: null, forkOf: 'parent' }); stream.start(); reply(1, {});
+    stream.push(JSON.stringify({ id: 2, error: { code: -32600, message: '' } }) + '\n');
+    expect(events).toEqual([{ type: 'done', isError: true, error: 'Codex could not copy the conversation.' }]);
+  });
+});
+
+describe('a chat started at Ask and raised to Full access while Codex works (1.85.1)', () => {
+  const started = () => { const run = codex(); run.stream.start(); run.reply(1, {}); run.reply(2, { thread: { id: 't' }, approvalPolicy: 'on-request', sandbox: { type: 'workspaceWrite' } }); run.stream.send('go', []); run.reply(Number(run.sent.at(-1)!.id), { turn: { id: 'u' } }); return run; };
+  const ask = (run: ReturnType<typeof codex>, id: number, method = 'item/commandExecution/requestApproval', params: Record<string, unknown> = { threadId: 't', turnId: 'u', itemId: `c${id}`, command: 'npm test', reason: null }) => run.stream.push(JSON.stringify({ id, method, params }) + '\n');
+  it('allows what Codex is already waiting on, and what it asks for the rest of that turn, with no card left open', () => {
+    const run = started(); ask(run, 60);
+    expect(run.events.filter((event) => event.type === 'permission')).toHaveLength(1); expect(run.stream.awaiting()).toBe(true);
+    run.stream.setPermissions('full');
+    expect(run.sent.at(-1)).toEqual({ id: 60, result: { decision: 'accept' } }); expect(run.stream.awaiting()).toBe(false);
+    // A message sent now joins the turn under way (turn/steer), which carries no level: Codex still asks, and Trace answers.
+    run.stream.send('and the docs', []); expect(run.sent.at(-1)).toMatchObject({ method: 'turn/steer' });
+    ask(run, 61); ask(run, 62, 'item/fileChange/requestApproval', { threadId: 't', turnId: 'u', itemId: 'f', reason: 'Write notes' });
+    expect(run.sent.filter((line) => line.id === 61 || line.id === 62)).toEqual([{ id: 61, result: { decision: 'accept' } }, { id: 62, result: { decision: 'accept' } }]);
+    expect(run.stream.awaiting()).toBe(false);
+    // The one card shown before the level was raised is closed; what Trace answered itself never showed a card or raised an alert.
+    expect(run.events.filter((event) => event.type === 'permission')).toHaveLength(1); expect(run.events.filter((event) => event.type === 'permission-done')).toHaveLength(1);
+  });
+  it('still asks at Allow edits, on a strict turn, and for a read-only reviewer', () => {
+    const edits = started(); edits.stream.setPermissions('edits'); ask(edits, 70); expect(edits.stream.awaiting()).toBe(true);
+    const strict = started(); strict.stream.setPermissions('full'); strict.stream.strictAsk(true); ask(strict, 71); expect(strict.stream.awaiting()).toBe(true);
+    const reviewer = started(); reviewer.stream.setPermissions('full'); reviewer.stream.setReadOnly(true); ask(reviewer, 72); expect(reviewer.stream.awaiting()).toBe(true);
   });
 });

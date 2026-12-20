@@ -1,5 +1,5 @@
-import type { DayUsage, HubPreferences } from '../../shared/hub';
-import { PLAN_NAME, type PlanLimits } from '../../shared/plan-limits';
+import { elsewhereTotal, type DayUsage, type HubPreferences } from '../../shared/hub';
+import { PLAN_NAME, distinctAccounts, type PlanLimits } from '../../shared/plan-limits';
 import type { AlertTarget } from '../../shared/ipc';
 
 /** A desktop notification, and what clicking it opens. */
@@ -11,7 +11,9 @@ const compact = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M`
 /**
  * A plan window's reset as a stable key. Claude Code words it itself and the minute drifts between checks ("Nov 4,
  * 10:59am", then "Nov 4, 11am"), so its time is taken to the nearest hour, carried over midnight ("Nov 4, 11:59pm" is
- * "Nov 5, 12am"). With no reset given, the day stands in for it, so a later window is still warned about.
+ * "Nov 5, 12am"). With no reset given, the day stands in for it, so a later window is still warned about. A time with
+ * no date ("11pm", Claude's session window) gets the day too: `warned` is kept, so without it every later window
+ * resetting at that hour went unwarned. One checked either side of midnight may be warned about twice.
  */
 export function resetKey(resets: string | null, day: string): string {
   if (!resets) return `day ${day}`; if (/^\d{4}-/.test(resets)) return resets;
@@ -20,7 +22,8 @@ export function resetKey(resets: string | null, day: string): string {
   const hour = Math.round(((Number(time[1]) % 12 + (time[3] === 'pm' ? 12 : 0)) * 60 + Number(time[2] ?? 0)) / 60);
   text = text.replace(time[0], `${hour % 24}h`);
   const date = new RegExp(String.raw`\b(${MONTHS.join('|')})[a-z]*\.? (\d{1,2})\b`).exec(text);
-  if (hour === 24 && date) { const next = new Date(Date.UTC(Number(day.slice(0, 4)) || 2000, MONTHS.indexOf(date[1]), Number(date[2]) + 1)); text = text.replace(date[0], `${MONTHS[next.getUTCMonth()]} ${next.getUTCDate()}`); }
+  if (!date) return `${day} ${text}`;
+  if (hour === 24) { const next = new Date(Date.UTC(Number(day.slice(0, 4)) || 2000, MONTHS.indexOf(date[1]), Number(date[2]) + 1)); text = text.replace(date[0], `${MONTHS[next.getUTCMonth()]} ${next.getUTCDate()}`); }
   return text;
 }
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -33,15 +36,17 @@ const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', '
 export function usageAlerts(today: DayUsage, limits: PlanLimits[], preferences: Pick<HubPreferences, 'dailyTokens' | 'dailyCost' | 'limitWarning'>, warned: Set<string>): DesktopAlert[] {
   const alerts: DesktopAlert[] = []; const warning = (preferences.limitWarning ?? DEFAULT_WARNING) / 100;
   const once = (key: string, alert: DesktopAlert) => { if (warned.has(key)) return; warned.add(key); alerts.push(alert); };
-  const tokens = today.claude + today.codex + (today.gemini ?? 0);
+  // Every computer's total for the day (`others`, from the sync folder), as the status bar's Today and its budget share count it (owner, 2026-12-12).
+  const elsewhere = elsewhereTotal(today.others); const tokens = today.claude + today.codex + (today.gemini ?? 0) + (today.hermes ?? 0) + elsewhere.tokens;
+  const cost = today.cost === null ? elsewhere.cost : today.cost + (elsewhere.cost ?? 0);
   const budget = (kind: 'tokens' | 'cost', used: number | null, limit: number | null | undefined, text: (value: number) => string) => {
     if (!limit || used === null) return;
     const share = used / limit; const level = share >= 1 ? 100 : share >= warning ? Math.round(warning * 100) : 0; if (!level) return;
-    once(`${today.day}:${kind}:${level}`, { title: level === 100 ? `Today's ${kind === 'tokens' ? 'token' : 'cost'} budget is used up` : `${Math.round(share * 100)}% of today's ${kind === 'tokens' ? 'token' : 'cost'} budget used`, body: `${text(used)} of ${text(limit)} today on this computer.`, target: { view: 'usage' } });
+    once(`${today.day}:${kind}:${level}`, { title: level === 100 ? `Today's ${kind === 'tokens' ? 'token' : 'cost'} budget is used up` : `${Math.round(share * 100)}% of today's ${kind === 'tokens' ? 'token' : 'cost'} budget used`, body: `${text(used)} of ${text(limit)} today${today.others?.length ? ' on all your computers' : ' on this computer'}.`, target: { view: 'usage' } });
   };
   budget('tokens', tokens, preferences.dailyTokens, (value) => `${compact(value)} tokens`);
-  budget('cost', today.cost, preferences.dailyCost, (value) => `$${value.toFixed(2)}`);
-  for (const plan of limits) for (const window of plan.windows) {
+  budget('cost', cost, preferences.dailyCost, (value) => `$${value.toFixed(2)}`);
+  for (const plan of distinctAccounts(limits)) for (const window of plan.windows) {
     const share = window.usedPercent / 100; const level = share >= 1 ? 100 : share >= warning ? Math.round(warning * 100) : 0; if (!level) continue;
     const name = `${PLAN_NAME[plan.engine]}${plan.account !== 'Default' ? ` (${plan.account})` : ''} ${window.label.toLowerCase()} limit`;
     once(`${plan.engine}:${plan.account}:${window.label}:${resetKey(window.resets, today.day)}:${level}`, { title: level === 100 ? `${name} reached` : `${Math.round(window.usedPercent)}% of the ${name} used`, body: window.resets ? `It resets ${/^\d{4}-/.test(window.resets) ? new Date(window.resets).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : window.resets}.` : 'Open Usage for details.', target: { view: 'usage' } });

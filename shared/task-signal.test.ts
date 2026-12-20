@@ -68,4 +68,16 @@ describe('a task signal on a terminal screen (Gemini)', () => {
     expect(screenSignal(['TASK COMPLETE', `> ${mark}`, 'Working on it…'], mark)).toBeNull();
     expect(screenSignal([`> ${mark}`, 'TASK BLOCKED: which file?'], mark)).toBe('TASK BLOCKED: which file?');
   });
+  it('finds a prompt the program wrapped by its start, and does not read another task’s screen as this one’s', () => {
+    // The title drawn over two rows: the whole mark is not on the screen, its start ("Task t-0000abcd: ") is.
+    expect(screenSignal(['TASK COMPLETE', '> Task t-0000abcd: Add a', '  dark mode', 'Working on it…'], mark)).toBeNull();
+    expect(screenSignal(['TASK COMPLETE', '> Task t-0000abcd: Add a', '  dark mode', 'Done.', 'TASK COMPLETE', '│ > │'], mark)).toBe('TASK COMPLETE');
+    // No prompt of this task, and another send's prompt on the screen: its TASK COMPLETE is not this task's.
+    expect(screenSignal(['> Task t-11112222: Fix the build.', 'Fixed.', 'TASK COMPLETE', 'Shall I go on?'], mark)).toBeNull();
+    // No task prompt at all (a long reply scrolled it away, or the agent never shows it): the whole screen is the reply.
+    expect(screenSignal(['…the last of a long reply.', 'TASK COMPLETE', '│ > │'], mark)).toBe('TASK COMPLETE');
+    // A task sent before send ids existed is found by its title, and read the same way without it.
+    expect(screenSignal(['Done.', 'TASK COMPLETE'], 'Task: Add a dark mode.')).toBe('TASK COMPLETE');
+    expect(screenSignal(['> Task t-11112222: Fix the build.', 'TASK COMPLETE'], 'Task: Add a dark mode.')).toBeNull();
+  });
 });

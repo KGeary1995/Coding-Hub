@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildAcpLaunch, buildCustomLaunch, customLevel, firstRequestFits, takesTools } from './launch';
+import { buildAcpLaunch, buildCustomLaunch, customLevel, firstRequestFits, serversInArguments, takesTools } from './launch';
 import type { AgentDefinition } from '../../../shared/agent-definition';
+import { readyAgent } from '../../../shared/agent-catalog';
 import type { CustomChannelConfig } from '../../../shared/types';
 
 const aider: AgentDefinition = { schema: 1, id: 'aider', name: 'Aider', program: { command: 'aider', args: ['--no-auto-commits'] }, models: { arg: ['--model', '{model}'] }, permissions: { ask: [], edits: ['--yes-always'], full: ['--yes-always', '--no-git'] }, resume: { args: ['--chat', '{id}'] }, mcp: { format: 'claude-json', args: ['--mcp-config', '{file}'] }, instructions: { args: ['--append', '{text}'] }, env: { AIDER_CHECK_UPDATE: 'false' } };
@@ -18,6 +19,16 @@ describe('custom agent launch', () => {
     expect(buildCustomLaunch({ definition: aider, config: config(), servers: {}, instructions: null, mcpFile: 'f' }).args).toEqual(['--no-auto-commits', '--yes-always']);
     const plain = { ...aider, permissions: undefined }; expect(customLevel(plain, config({ permissions: 'full' }))).toBe('ask');
     expect(buildCustomLaunch({ definition: plain, config: config({ permissions: 'full' }), servers: {}, instructions: null, mcpFile: 'f' }).args).toEqual(['--no-auto-commits']);
+  });
+  it('gives a codex-toml terminal the file that holds the channel tools\' address, never the address (a command line is readable by other accounts)', () => {
+    const codexLike = { ...aider, mcp: { format: 'codex-toml' as const } };
+    expect(serversInArguments(codexLike, false)).toBe(true);
+    // A chat takes its servers over ACP and a claude-json terminal in a private file: neither is a command line.
+    expect(serversInArguments(codexLike, true)).toBe(false); expect(serversInArguments(aider, false)).toBe(false); expect(serversInArguments({ ...aider, mcp: undefined }, false)).toBe(false);
+    const tools = { command: 'C:\\Trace\\Trace.exe', args: ['C:\\Trace\\channel-server.js'], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_FILE: '/s/channel-tools/run.address' } };
+    const args = buildCustomLaunch({ definition: codexLike, config: config({ permissions: 'ask' }), servers: { 'trace-channels': tools }, instructions: null, mcpFile: 'f' }).args.join(' ');
+    expect(args).toContain('mcp_servers.trace-channels.env={ELECTRON_RUN_AS_NODE="1",CODING_HUB_CHANNEL_TOOLS_FILE="/s/channel-tools/run.address"}');
+    expect(args).not.toContain('CODING_HUB_CHANNEL_TOOLS_URL'); expect(args).not.toMatch(/[0-9a-f]{64}|127\.0\.0\.1/);
   });
   it('passes no MCP file without servers, and Codex-style arguments for codex-toml', () => {
     expect(buildCustomLaunch({ definition: aider, config: config(), servers: {}, instructions: null, mcpFile: 'f' }).mcpConfig).toBeNull();
@@ -53,7 +64,19 @@ describe('custom agent launch', () => {
   it('refuses a model or conversation the definition can’t take, or one that could read as a flag', () => {
     const bare = { ...aider, models: undefined, resume: undefined };
     expect(() => buildCustomLaunch({ definition: bare, config: config({ model: 'x' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/takes no model/);
+    // Models for its chat only (no arg): its terminal takes none.
+    expect(() => buildCustomLaunch({ definition: { ...bare, models: { listArgs: ['models'] }, acp: { args: ['acp'] } }, config: config({ model: 'x' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/takes no model setting in its terminal/);
     expect(() => buildCustomLaunch({ definition: bare, config: config({ resumeId: 'c' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/can’t continue/);
     expect(() => buildCustomLaunch({ definition: aider, config: config({ model: '--yes' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/can’t be used/);
+  });
+  it('starts a Hermes terminal on the chosen ACP id with -m, from the catalog or a copy saved without models.arg', () => {
+    const saved = { ...readyAgent('hermes')!.definition, models: {} }; const hermes = (change: Partial<CustomChannelConfig>) => config({ agentId: 'hermes', ...change });
+    for (const definition of [readyAgent('hermes')!.definition, saved]) {
+      expect(buildCustomLaunch({ definition, config: hermes({ model: 'nous:openai/gpt-5.5', permissions: 'full', resumeId: 's-1' }), servers: {}, instructions: null, mcpFile: 'f' }).args).toEqual(['chat', '--cli', '--yolo', '-m', 'nous:openai/gpt-5.5', '--resume', 's-1']);
+      expect(buildCustomLaunch({ definition, config: hermes({}), servers: {}, instructions: null, mcpFile: 'f' }).args).toEqual(['chat', '--cli']);
+      expect(() => buildCustomLaunch({ definition, config: hermes({ model: '-z' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/can’t be used/);
+    }
+    // Another agent's copy with the same shape but another id gets no model argument.
+    expect(() => buildCustomLaunch({ definition: { ...saved, id: 'hermes-2' }, config: hermes({ model: 'nous:openai/gpt-5.5' }), servers: {}, instructions: null, mcpFile: 'f' })).toThrow(/takes no model/);
   });
 });

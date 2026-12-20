@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { z } from 'zod';
-import { DEFAULT_PREFERENCES, type DeviceSyncStatus, type HubPreferences, type SyncedComputer, type SyncedDocument, type SyncedProject, type UsageRecord } from '../../../shared/hub';
+import { DEFAULT_PREFERENCES, type DeviceSyncStatus, type HubPreferences, type SyncedComputer, type SyncedDocument, type SyncedProject, type UsageRecord, type DayUsage, type DayElsewhere } from '../../../shared/hub';
 import type { ProjectTemplate } from '../../../shared/productivity';
 import { AGENT_ID, agentDefinitionSchema, type AgentDefinition } from '../../../shared/agent-definition';
 import { HubError } from '../cli/engine-adapter';
@@ -37,7 +37,16 @@ const usageSchema = z.object({
   costBasis: z.enum(['configured-model-rates', 'unpriced']).optional(), incomplete: z.literal(true).optional(), eventCount: z.number().int().min(0).optional(), runId: z.string().min(1).max(100), sessionId: z.string().min(1).max(100),
   engine: z.enum(['claude', 'codex']), model: z.string().max(200), cwd: z.string().max(4096), timestamp: z.iso.datetime(), input: z.number().min(0), output: z.number().min(0), cached: z.number().min(0),
   cacheWrite: z.number().min(0), reasoning: z.number().min(0).nullable(), context: z.object({ used: z.number().min(0), limit: z.number().min(0) }).nullable(), cost: z.number().min(0).nullable(),
+  // Each model's tokens (from 1.60), so a run with subagents or suggestions on other models is priced right here; optional, so older files still read, and an older Trace drops it.
+  models: z.array(z.object({ model: z.string().max(200), input: z.number().min(0), output: z.number().min(0), cached: z.number().min(0), cacheWrite: z.number().min(0) })).max(50).optional(),
 });
+/**
+ * Gemini CLI runs, in their own file (`<id>.gemini.json`): a Gemini record in `<id>.json` would fail an older version's
+ * whole read of it (its schema takes Claude and Codex only), losing all of this computer's usage there.
+ */
+const geminiUsageSchema = usageSchema.extend({ engine: z.literal('gemini'), source: z.literal('cli-logs').optional() });
+/** Hermes Agent's runs (docs/hermes.md), in their own file (`<id>.hermes.json`) for the same reason. */
+const hermesUsageSchema = usageSchema.extend({ engine: z.literal('hermes'), source: z.literal('acp').optional(), agent: z.string().max(200).optional(), unreported: z.literal(true).optional() });
 /** This computer's usage is gathered (a full rebuild of every run's totals) and published at most this often. */
 const USAGE_EVERY = 5 * 60_000;
 const hashes = z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(LINEAGE);
@@ -54,12 +63,26 @@ const agentDocument = documentSchema(agentDefinitionSchema.nullable());
 /** A project as another computer can use it: its GitHub repository, which it can clone (several projects; owner's choice 2026-11-25: projects sync). */
 const projectSchema = z.object({ name: z.string().min(1).max(200), repository: z.string().regex(/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/) }).strict();
 const projectsDocument = documentSchema(z.array(projectSchema).max(50));
-/** A GitHub remote's owner/repository (https or ssh, with or without .git); anything else is not shared. */
 /** How long a recent project without a GitHub origin waits before its origin is read again. */
 const REMOTE_AGAIN = 10 * 60_000;
-export function githubRepository(remote: string): string | null { const match = /github\.com[:/]([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(remote.trim()); return match ? `${match[1]}/${match[2]}` : null; }
-const settingsDocument = versionedSchema(settingsSchema); const rulesDocument = versionedSchema(rulesSchema); const usageDocument = documentSchema(z.array(usageSchema).max(2000));
+/**
+ * A GitHub remote's owner/repository (with or without .git); anything else is not shared. Read from the start of the
+ * address, so github.com named inside another host's address does not count: https, http, git or ssh URLs (any user,
+ * www., a port), or the scp form `user@github.com:owner/name`.
+ */
+export function githubRepository(remote: string): string | null { const match = /^(?:(?:https?|git|ssh):\/\/(?:[^@/\s]+@)?(?:www\.)?github\.com(?::\d{1,5})?\/|[^@/\s:]+@github\.com:)([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(remote.trim()); return match ? `${match[1]}/${match[2]}` : null; }
+const settingsDocument = versionedSchema(settingsSchema); const rulesDocument = versionedSchema(rulesSchema); const usageDocument = documentSchema(z.array(usageSchema).max(2000)); const geminiUsageDocument = documentSchema(z.array(geminiUsageSchema).max(2000)); const hermesUsageDocument = documentSchema(z.array(hermesUsageSchema).max(2000));
+/** The usage files of engines an older Trace does not read, each beside `<id>.json`: an older one ignores their names. */
+type SideDocument = z.ZodType<{ version: 1; machine: z.infer<typeof machineSchema>; updatedAt: string; value: object[] }>;
+const SIDE_USAGE: Record<'gemini' | 'hermes', { schema: z.ZodType<object>; document: SideDocument }> = { gemini: { schema: geminiUsageSchema, document: geminiUsageDocument }, hermes: { schema: hermesUsageSchema, document: hermesUsageDocument } };
 type Machine = z.infer<typeof machineSchema>;
+/**
+ * This computer's day total (`<id>.days.json`, after 1.70.3; an older Trace's usage names skip it): new tokens and cost
+ * from the CLIs' own logs, as its status bar counts them, so the other computers' Today adds it in (owner, 2026-12-12).
+ */
+const dayDocument = documentSchema(z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), tokens: z.number().int().min(0), cost: z.number().min(0).nullable() }).strict());
+/** It is written at most this often while it grows, and at once for Sync now: each write is a Drive upload. */
+const DAY_EVERY = 60_000;
 type SyncedValue = { settings: z.infer<typeof settingsSchema>; rules: z.infer<typeof rulesSchema> };
 type Held = z.infer<typeof settingsDocument> | z.infer<typeof rulesDocument>;
 const stateSchema = z.object({
@@ -118,13 +141,18 @@ export class DeviceSync {
   private elsewhere: NonNullable<DeviceSyncStatus['elsewhere']> | null = null; private elsewhereChecked = { at: 0, folder: '' };
   private computers = new Map<string, SyncedComputer>();
   private remoteUsage = new Map<string, { mtime: number; records: UsageRecord[] }>();
+  private remoteDays = new Map<string, { mtime: number; machine: Machine; updatedAt: string; value: z.infer<typeof dayDocument>['value'] }>(); private dayPublished = { at: 0, folder: '', digest: '' };
+  /** This computer's totals today (main.ts: DayUsage.totals), published for the other computers' Today; null publishes nothing. */
+  dayTotals: () => DayUsage | null = () => null;
   private remoteProjects = new Map<string, { mtime: number; projects: SyncedProject[] }>(); private projectsHash = ''; private remotes = new Map<string, { repository: string | null; at: number }>(); private looking = new Map<string, Promise<void>>();
   private addresses = new Map<string, { id: string; name: string; url: string | null }>();
   /** This computer's phone remote address on the tailnet, when it has one; other computers link to it there. */
   advertise: () => string | null = () => null;
   /** Custom agents, once their store is open (main.ts); without it they are not synced. */
   agents: SyncedAgents | null = null;
-  constructor(private root: string, private preferences: () => HubPreferences, private savePreferences: (preferences: HubPreferences) => void, private rules: RulesService, private localUsage: () => UsageRecord[]) {
+  constructor(private root: string, private preferences: () => HubPreferences, private savePreferences: (preferences: HubPreferences) => void, private rules: RulesService, private localUsage: () => UsageRecord[] | null) {
+    // Shared rules synced from another computer wait for approval (rules.ts pending): where they came from.
+    rules.syncedFrom = () => this.rulesFrom();
     const name = (os.hostname() || 'This computer').slice(0, 100);
     // A damaged identity file must not stop the rest of the hub: keep the file, report it, and leave sync off. A
     // stand-in identity would publish this computer's history a second time under another name.
@@ -185,8 +213,10 @@ export class DeviceSync {
   }
   private templates(folder: string, state: State) {
     const local = load(this.root, 'project-templates.json', z.array(templateSchema).max(50), []) as ProjectTemplate[];
-    const directory = path.join(folder, 'templates'); const remote = new Map<string, ProjectTemplate>(); const present = new Set<string>(); let unreadable = 0;
+    const directory = path.join(folder, 'templates'); const remote = new Map<string, ProjectTemplate>(); const present = new Set<string>(); const removed = new Set<string>(); let unreadable = 0;
     for (const name of fs.readdirSync(directory)) {
+      // `<id>.removed`: a template a computer deleted (older versions ignore the name).
+      const marker = /^([0-9a-f-]{36})\.removed$/.exec(name); if (marker) { removed.add(marker[1]); continue; }
       if (!/^[0-9a-f-]{36}\.json$/.test(name)) continue;
       const id = name.slice(0, 36); present.add(id);
       // A shared file that cannot be read (half-synced, damaged) still counts as present: it is never taken as a deletion.
@@ -196,13 +226,15 @@ export class DeviceSync {
     // hand, a restore without it), not deletions: start a new baseline, which takes the shared templates back.
     if (state.folder !== folder || !fs.existsSync(path.join(this.root, 'project-templates.json'))) { state.folder = folder; state.templates = []; }
     const known = new Set(state.templates); const localIds = new Set(local.map((item) => item.id));
-    // Removed here since the last sync: remove it for every computer.
-    for (const id of known) if (!localIds.has(id) && present.has(id)) { fs.unlinkSync(path.join(directory, id + '.json')); present.delete(id); remote.delete(id); }
-    // Removed on another computer, or new there. When every template this computer last synced is missing at once, the
-    // folder itself is the likelier cause (Drive signed in to another account, still downloading after a reinstall, the
-    // folder moved and recreated empty): keep this computer's templates, and write them back, rather than delete them all.
-    const folderLost = known.size > 0 && ![...known].some((id) => present.has(id));
-    let next = folderLost ? local : local.filter((item) => !known.has(item.id) || present.has(item.id));
+    // Removed here since the last sync: remove it for every computer, leaving a marker so the others can tell a deletion
+    // (even of their only template) from a lost folder.
+    for (const id of known) if (!localIds.has(id) && present.has(id)) { writeJson(path.join(directory, id + '.removed'), { version: 1, machine: this.machine, removedAt: new Date().toISOString() }); fs.unlinkSync(path.join(directory, id + '.json')); present.delete(id); remote.delete(id); removed.add(id); }
+    // Removed on another computer, or new there. When every template this computer last synced is missing at once, with no
+    // marker saying it was deleted, the folder itself is the likelier cause (Drive signed in to another account, still
+    // downloading after a reinstall, the folder moved and recreated empty): keep this computer's templates, and write them
+    // back, rather than delete them all.
+    const folderLost = known.size > 0 && ![...known].some((id) => present.has(id) || removed.has(id));
+    let next = folderLost ? local : local.filter((item) => (!known.has(item.id) || present.has(item.id)) && !(removed.has(item.id) && !present.has(item.id)));
     for (const item of remote.values()) if (!next.some((other) => other.id === item.id) && next.length < 50) next = [...next, portable(item)];
     // New here, or a shared copy that could not be read: this computer's copy is written (templates never change once saved).
     for (const item of next) if (!remote.has(item.id)) writeJson(path.join(directory, item.id + '.json'), item);
@@ -296,8 +328,17 @@ export class DeviceSync {
     const own = path.join(folder, 'usage', this.machine.id + '.json');
     // Rebuilding every run's totals takes tens of milliseconds, and while an agent works they change on every tick: gather
     // and publish them every few minutes (at once for Sync now, a new Drive folder or a deleted usage file), not each tick.
-    if (now || this.usageChecked.folder !== folder || Date.now() - this.usageChecked.at >= USAGE_EVERY || !fs.existsSync(own)) {
-      const records = this.localUsage().filter((record) => !record.machine).slice(0, 2000).flatMap(({ days: _days, ...record }) => { const parsed = usageSchema.safeParse(record); return parsed.success ? [parsed.data] : []; });
+    // No usage store here (usage.db could not be opened): nothing is published, so the files other computers read keep this one's history.
+    const all = now || this.usageChecked.folder !== folder || Date.now() - this.usageChecked.at >= USAGE_EVERY || !fs.existsSync(own) ? this.localUsage() : null;
+    if (all) {
+      const local = all.filter((record) => !record.machine).slice(0, 2000);
+      const records = local.flatMap(({ days: _days, ...record }) => { const parsed = usageSchema.safeParse(record); return parsed.success ? [parsed.data] : []; });
+      for (const [suffix, side] of Object.entries(SIDE_USAGE)) {
+        const kept = local.flatMap(({ days: _days, ...record }) => { const parsed = side.schema.safeParse(record); return parsed.success ? [parsed.data] : []; });
+        const file = path.join(folder, 'usage', `${this.machine.id}.${suffix}.json`);
+        if (kept.length || fs.existsSync(file)) { let current: unknown = null; try { current = readJson(file, side.document)?.value ?? null; } catch { /* Rewritten below. */ }
+          if (digest(current) !== digest(kept)) writeJson(file, { version: 1, machine: this.machine, updatedAt: new Date().toISOString(), value: kept }); }
+      }
       // The cache names the folder too, so a new Drive folder (or a deleted usage file) gets this computer's history again.
       const hash = digest([folder, records]);
       // With no record of the last publish (a lost device-sync.json), a file that already holds these records is kept.
@@ -307,16 +348,46 @@ export class DeviceSync {
     }
     const directory = path.join(folder, 'usage'); const present = new Set<string>();
     for (const name of fs.readdirSync(directory)) {
-      const match = /^([0-9a-f-]{36})\.json$/.exec(name); if (!match || match[1] === this.machine.id) continue;
-      present.add(match[1]); const file = path.join(directory, name);
+      const match = /^([0-9a-f-]{36})(?:\.(gemini|hermes))?\.json$/.exec(name); if (!match || match[1] === this.machine.id) continue;
+      present.add(name); const file = path.join(directory, name);
       try {
-        const mtime = fs.statSync(file).mtimeMs; if (this.remoteUsage.get(match[1])?.mtime === mtime) continue;
-        const document = readJson(file, usageDocument); if (!document || document.machine.id !== match[1]) continue;
+        const mtime = fs.statSync(file).mtimeMs; if (this.remoteUsage.get(name)?.mtime === mtime) continue;
+        const document = match[2] ? readJson(file, SIDE_USAGE[match[2] as keyof typeof SIDE_USAGE].document) : readJson(file, usageDocument); if (!document || document.machine.id !== match[1]) continue;
         this.seen(document.machine, document.updatedAt);
-        this.remoteUsage.set(match[1], { mtime, records: document.value.map((record) => ({ ...record, machine: document.machine.name })) });
+        this.remoteUsage.set(name, { mtime, records: (document.value as UsageRecord[]).map((record) => ({ ...record, machine: document.machine.name })) });
       } catch { /* Another computer's unreadable usage file is skipped until it is rewritten. */ }
     }
     for (const id of this.remoteUsage.keys()) if (!present.has(id)) this.remoteUsage.delete(id);
+  }
+  /** Publishes this computer's day total when it changed, and reads the other computers' (see dayDocument). */
+  private day(folder: string, now: boolean) {
+    const directory = path.join(folder, 'usage'); const own = path.join(directory, this.machine.id + '.days.json');
+    let totals: DayUsage | null = null; try { totals = this.dayTotals(); } catch { /* Nothing is published this time. */ }
+    // Only a finished read: a long day's first pass would give the other computers too small a number.
+    if (totals?.complete) {
+      const value = { day: totals.day, tokens: totals.claude + totals.codex + (totals.gemini ?? 0) + (totals.hermes ?? 0), cost: totals.cost }; const hash = digest([folder, value]);
+      const due = now || this.dayPublished.folder !== folder || Date.now() - this.dayPublished.at >= DAY_EVERY;
+      if (due && (hash !== this.dayPublished.digest || !fs.existsSync(own))) { writeJson(own, { version: 1, machine: this.machine, updatedAt: new Date().toISOString(), value }); this.dayPublished = { at: Date.now(), folder, digest: hash }; }
+    }
+    const present = new Set<string>();
+    for (const name of fs.readdirSync(directory)) {
+      const match = /^([0-9a-f-]{36})\.days\.json$/.exec(name); if (!match || match[1] === this.machine.id) continue;
+      present.add(name); const file = path.join(directory, name);
+      try {
+        const mtime = fs.statSync(file).mtimeMs; if (this.remoteDays.get(name)?.mtime === mtime) continue;
+        const document = readJson(file, dayDocument); if (!document || document.machine.id !== match[1]) continue;
+        this.remoteDays.set(name, { mtime, machine: document.machine, updatedAt: document.updatedAt, value: document.value });
+      } catch { /* Another computer's unreadable day file is skipped until it is rewritten. */ }
+    }
+    for (const name of this.remoteDays.keys()) if (!present.has(name)) this.remoteDays.delete(name);
+  }
+  /**
+   * The other computers' totals on `day` (this computer's local day, matched by its date: a computer in another time zone
+   * counts its own day), as of their last publish. A computer that has not published since its midnight is not counted.
+   */
+  otherDays(day: string): DayElsewhere[] {
+    try { if (!this.preferences().syncDevices) return []; } catch { return []; }
+    return [...this.remoteDays.values()].filter((item) => item.value.day === day).map((item) => ({ machine: item.machine.name, tokens: item.value.tokens, cost: item.value.cost, updatedAt: item.updatedAt }));
   }
   /**
    * Two computers set to different folders of the same Drive each sync into their own `AI-Coding-Hub-Sync`, and nothing
@@ -391,7 +462,7 @@ export class DeviceSync {
     try {
       const state = this.state();
       // Each part runs even when another fails, so one unreadable file does not stop the rest from syncing.
-      for (const step of [() => this.reconcile(folder, 'settings', state), () => this.reconcile(folder, 'rules', state), () => this.templates(folder, state), () => this.syncAgents(folder, state), () => this.usage(folder, state, now), () => this.projects(folder), () => this.addressBook(folder), () => this.lookElsewhere(folder, now, state)]) {
+      for (const step of [() => this.reconcile(folder, 'settings', state), () => this.reconcile(folder, 'rules', state), () => this.templates(folder, state), () => this.syncAgents(folder, state), () => this.usage(folder, state, now), () => this.day(folder, now), () => this.projects(folder), () => this.addressBook(folder), () => this.lookElsewhere(folder, now, state)]) {
         try { step(); } catch (error) { this.prepared = null; this.error ??= error instanceof HubError ? error.message : 'Part of the sync failed. It will retry.'; }
       }
       state.lastSync = new Date().toISOString(); save(this.root, 'device-sync.json', state);
@@ -414,6 +485,8 @@ export class DeviceSync {
     delete state.pending[document]; save(this.root, 'device-sync.json', state);
     return this.status();
   }
+  /** Where the saved rules text came from, while it is another computer's (shared rules' approval, rules.ts pending); throws when unreadable. */
+  rulesFrom() { return this.state().rulesFrom; }
   status(): DeviceSyncStatus {
     let preferences: HubPreferences; try { preferences = this.preferences(); } catch (error) { preferences = { ...DEFAULT_PREFERENCES, syncDevices: false }; this.error ??= (error as Error).message; }
     let state: State; try { state = this.state(); } catch (error) { state = structuredClone(EMPTY); this.error ??= (error as Error).message; }

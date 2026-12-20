@@ -2,7 +2,7 @@ import { localDay, type LogUsage, type UsageRecord } from '../../shared/hub';
 import { freshInput } from './channel-state';
 
 /** Usage windows on the Usage screen, in days ("Today" is the current local day). */
-export const USAGE_WINDOWS = [{ id: 1, label: 'Today' }, { id: 7, label: '7 d' }, { id: 14, label: '14 d' }, { id: 30, label: '30 d' }] as const;
+export const USAGE_WINDOWS = [{ id: 1, label: 'Today' }, { id: 7, label: '7 days' }, { id: 14, label: '14 days' }, { id: 30, label: '30 days' }] as const;
 export type UsageWindow = typeof USAGE_WINDOWS[number]['id'];
 
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
@@ -45,15 +45,18 @@ export function usageTotals(records: UsageRecord[]): UsageTotals {
 /** Change against the previous window, as a whole percentage; null when there is nothing to compare with. */
 export const delta = (current: number, previous: number) => previous > 0 ? Math.round((current - previous) / previous * 100) : null;
 
-export interface UsageDay { key: string; date: Date; claude: number; codex: number; gemini: number; cost: number | null }
+/** `hermes`: Hermes Agent's (docs/hermes.md), counted like a built-in engine's. */
+export interface UsageDay { key: string; date: Date; claude: number; codex: number; gemini: number; hermes: number; cost: number | null }
 
 /** One entry per local day in the window, oldest first, with input + output tokens (cache excluded) per engine. */
 export function dailySeries(records: UsageRecord[], days: number, now = new Date()): UsageDay[] {
   const series: UsageDay[] = [];
   const start = windowStart(days, now);
-  for (let offset = 0; offset < days; offset++) { const date = new Date(start); date.setDate(start.getDate() + offset); series.push({ key: dayKey(date), date, claude: 0, codex: 0, gemini: 0, cost: null }); }
+  for (let offset = 0; offset < days; offset++) { const date = new Date(start); date.setDate(start.getDate() + offset); series.push({ key: dayKey(date), date, claude: 0, codex: 0, gemini: 0, hermes: 0, cost: null }); }
   const byKey = new Map(series.map((day) => [day.key, day]));
   for (const record of records) {
+    // A custom agent's run is no engine of the chart: its tokens, when it reports any, are in Sessions only (Hermes Agent's are, as `hermes`).
+    if (record.engine === 'custom') continue;
     // A run that reports usage by day adds to each day it was used on (as the status bar's Today total does); older
     // records, and other computers' runs, count on the day they started.
     if (record.days) {
@@ -86,9 +89,9 @@ export function median(values: number[]) {
  * Codex's input keeps its cached input inside it, as its run records do.
  */
 export function logRecords(logs: LogUsage): UsageRecord[] {
-  return Object.entries(logs.days).flatMap(([day, engines]) => (['claude', 'codex', 'gemini'] as const).flatMap((engine) => {
+  return Object.entries(logs.days).flatMap(([day, engines]) => (['claude', 'codex', 'gemini', 'hermes'] as const).flatMap((engine) => {
     const used = engines[engine]; if (!used) return [];
     const [year, month, date] = day.split('-').map(Number);
-    return [{ runId: `log:${day}:${engine}`, sessionId: '', engine, model: '', cwd: '', timestamp: new Date(year, month - 1, date, 12).toISOString(), input: engine === 'codex' ? used.input + used.cached : used.input, output: used.output, cached: used.cached, cacheWrite: used.cacheWrite, reasoning: null, context: null, cost: used.cost, days: { [day]: { tokens: used.input + (engine === 'claude' ? used.cacheWrite : 0) + used.output, cost: used.cost } }, source: 'cli-logs' as const }];
+    return [{ runId: `log:${day}:${engine}`, sessionId: '', engine, model: '', cwd: '', timestamp: new Date(year, month - 1, date, 12).toISOString(), input: engine === 'codex' ? used.input + used.cached : used.input, output: used.output, cached: used.cached, cacheWrite: used.cacheWrite, reasoning: null, context: null, cost: used.cost, days: { [day]: { tokens: used.input + (engine === 'claude' || engine === 'hermes' ? used.cacheWrite : 0) + used.output, cost: used.cost } }, source: 'cli-logs' as const }];
   }));
 }

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { PluginPermission, PluginSummary } from '../../../shared/plugins';
 import type { ChannelSummary, WaitOutcome } from '../cli/channel-tools';
 import { HubError } from '../cli/engine-adapter';
+import { heldNote, type HoldReason } from '../cli/drafts';
 
 /**
  * The plugin API (docs/plugins.md, section 3): a loopback address per plugin, with its secret, that its programs (and
@@ -18,7 +19,9 @@ export interface PluginApiHost {
   replies(sessionId: string, count: number): string[];
   waiting(sessionId: string): string | null;
   wait(sessionId: string, timeoutSeconds: number): Promise<WaitOutcome>;
-  send(sessionId: string, text: string): Promise<void>;
+  send(sessionId: string, text: string): Promise<'sent' | 'held' | void>;
+  /** Why a message just held for a channel waits (drafts.ts reason); typing when not told. */
+  heldFor?(sessionId: string): HoldReason;
   control(sessionId: string, control: 'start' | 'stop'): Promise<void>;
   add(engine: 'claude' | 'codex' | 'gemini' | 'shell', chat: boolean): Promise<void>;
   tasks(): { id: string; title: string; status: string; channel: number | null }[];
@@ -45,7 +48,8 @@ export class PluginApi {
   constructor(private host: PluginApiHost) {}
   start() {
     return new Promise<void>((resolve, reject) => {
-      const server = http.createServer((request, response) => void this.handle(request, response));
+      // A throw before handle's own try (a broken %-escape in the id, storage that cannot be read) is answered, never left hanging.
+      const server = http.createServer((request, response) => void this.handle(request, response).catch(() => { request.resume(); if (response.headersSent) return; response.writeHead(400, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ error: 'The request could not be read.' })); }));
       server.on('error', (error) => { if (this.server !== server) reject(error); });
       server.listen(0, '127.0.0.1', () => { this.server = server; this.port = (server.address() as AddressInfo).port; resolve(); });
     });
@@ -83,7 +87,10 @@ export class PluginApi {
         const found = target(); if (!found.running) throw new HubError('PLUGIN_API_STOPPED', `CH${found.channel} is not running.`);
         // Its Enter would answer the approval it waits for: that is the person's to answer.
         if (found.waiting) throw new HubError('PLUGIN_API_WAITING', `CH${found.channel} is waiting for the person to answer: ${found.waiting}.`);
-        await this.host.send(found.sessionId, `[Message from the plugin ${plugin.name}: not the person]\n${String(request.text)}`); return { sent: true, channel: found.channel };
+        const delivery = await this.host.send(found.sessionId, `[Message from the plugin ${plugin.name}: not the person]\n${String(request.text)}`);
+        // Held while the person is typing there (drafts.ts): answered at once, not after up to 60 s.
+        if (delivery === 'held') return { sent: false, held: true, channel: found.channel, message: `${heldNote(this.host.heldFor?.(found.sessionId) ?? 'typing', `CH${found.channel}`)} It is dropped if CH${found.channel} stops first.` };
+        return { sent: true, channel: found.channel };
       }
       case 'channels.start': case 'channels.stop': { const found = target(); await this.host.control(found.sessionId, op === 'channels.start' ? 'start' : 'stop'); return { channel: found.channel, [op === 'channels.start' ? 'started' : 'stopped']: true }; }
       case 'channels.add': await this.host.add(request.engine as 'claude', request.chat as boolean); return { added: true };

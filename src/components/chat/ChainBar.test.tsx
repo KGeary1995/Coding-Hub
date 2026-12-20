@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RoundTableState } from '../../../shared/chat';
-import { ChainBar, type ChainSeat, foldChainBar, Item, waitingLabel } from './ChatParts';
+import { ChainBar, type ChainSeat, CloseTable, foldChainBar, Item, waitingLabel } from './ChatParts';
 
 const table = (step: NonNullable<RoundTableState['chain']>['step'], extra: Partial<RoundTableState> = {}): RoundTableState => ({ kind: 'hierarchy', partner: { sessionId: 'r', runId: 'r', engine: 'codex' }, driver: 'claude', rounds: 2, round: 1, phase: 'answering', agreed: false, chain: { step, task: 'Task', plan: 'Plan', report: '', reviewRound: 1, finalRound: 0, verdict: null, note: '' }, ...extra });
 const seats: ChainSeat[] = [
@@ -27,6 +27,14 @@ describe('the hierarchy bar says which model is at work', () => {
     const at = (finalRound: number, verdict: 'changes' | null) => { const base = table('needs-you'); return { ...base, chain: { ...base.chain!, finalRound, verdict } }; };
     expect(idle(at(2, 'changes'))).toContain('>Review again</button>'); expect(idle(at(2, 'changes'))).toContain('round 3 of at most 5');
     expect(idle(at(5, 'changes'))).not.toContain('Review again'); expect(idle(at(2, null))).not.toContain('Review again');
+  });
+  it('draws no step button on a saved table that is not open: nothing is there to take Approve plan, Continue or Review again', () => {
+    const saved = (state: RoundTableState, detached: boolean) => renderToStaticMarkup(<ChainBar table={state} busy={false} plannerName="Fable 5.2" builderName="Opus 5.5" seats={seats} onRequest={() => {}} {...(detached ? { detached: { note: 'Start this channel to open the Round Table again' } } : {})} />);
+    const review = table('needs-you'); const states: [RoundTableState, string][] = [[table('plan-review'), '>Approve plan</button>'], [{ ...table('stopped'), chain: { ...table('stopped').chain!, stoppedAt: 'final' } }, '>Continue</button>'], [{ ...review, chain: { ...review.chain!, finalRound: 2, verdict: 'changes' } }, '>Review again</button>']];
+    for (const [state, button] of states) {
+      expect(saved(state, false)).toContain(button);
+      const html = saved(state, true); expect(html).not.toContain(button); expect(html).toContain('Start this channel to open the Round Table again'); expect(html).toContain('Close');
+    }
   });
   it('labels the planner’s messages with its model, in its own colour', () => {
     const html = renderToStaticMarkup(<Item item={{ kind: 'assistant', id: 'a', blocks: [{ type: 'text', text: 'The plan.' }], streaming: '' }} results={{}} agent="Fable 5.2" author="planner" role="Planner" answer={() => () => {}} view={() => {}} />);
@@ -138,7 +146,7 @@ describe('the hierarchy bar folds in a tile too short for it', () => {
   const parts = (state: RoundTableState, busy = true) => {
     const element = ChainBar({ table: state, busy, plannerName: 'Fable 5.2', builderName: 'Opus 5.5', seats, onRequest: () => {}, detached: undefined }) as unknown as { props: { summary: JSX.Element; children: unknown } };
     const found: Record<string, string> = {};
-    const walk = (node: unknown) => { if (!node || typeof node !== 'object') return; if (Array.isArray(node)) { node.forEach(walk); return; } const { type, props } = node as { type?: unknown; props?: { children?: unknown; className?: string; 'aria-label'?: string } }; if (type === 'button') found[props?.['aria-label'] ?? renderToStaticMarkup(node as JSX.Element).replace(/<[^>]*>/g, '')] = props?.className ?? ''; walk(props?.children); };
+    const walk = (node: unknown) => { if (!node || typeof node !== 'object') return; if (Array.isArray(node)) { node.forEach(walk); return; } const { type, props } = node as { type?: unknown; props?: { children?: unknown; className?: string; 'aria-label'?: string } }; if (type === CloseTable) found['Close the Round Table'] = props?.className ?? ''; if (type === 'button') found[props?.['aria-label'] ?? renderToStaticMarkup(node as JSX.Element).replace(/<[^>]*>/g, '')] = props?.className ?? ''; walk(props?.children); };
     walk(element.props.children); return { found, summary: renderToStaticMarkup(element.props.summary) };
   };
   it('keeps the step’s buttons and Close on the folded line, and every control in the bar', () => {
@@ -160,7 +168,7 @@ describe('the hierarchy bar folds in a tile too short for it', () => {
   it('offers a seat’s own conversation on the desktop, as the discussion bar does', () => {
     const shown: (string | null)[] = []; const show = { seats: [{ id: 'p', name: 'Fable 5.2' }, { id: 'r', name: 'Codex' }], showing: 'r', onShow: (seat: string | null) => { shown.push(seat); } };
     const html = renderToStaticMarkup(<ChainBar table={table('implementing')} busy plannerName="Fable 5.2" builderName="Opus 5.5" seats={seats} show={show} onRequest={() => {}} />);
-    expect(html).toContain('<select aria-label="Show an agent&#x27;s own conversation"><option value="">Round Table thread</option><option value="p">Fable 5.2</option><option value="r" selected="">Codex</option></select>');
+    expect(html).toContain('<select aria-label="Show an agent&#x27;s own conversation"><option value="">Opus 5.5 (this channel)</option><option value="p">Fable 5.2</option><option value="r" selected="">Codex</option></select>');
     expect(bar(table('implementing'))).not.toContain('Show an agent');
   });
   it('names how many challenges the plan has on the folded line, as their list is behind the disclosure', () => {
@@ -197,7 +205,7 @@ describe('the hierarchy bar of a table with its own seats', () => {
   it('names the seats, with what each does, instead of the fixed roles', () => {
     const html = render(seated([{ id: 'b', engine: 'claude', duties: ['build'] }, { id: 'p', engine: 'claude', duties: ['plan', 'final'], name: 'Lead planner' }, { id: 'r', engine: 'codex', duties: ['review'] }], 'planning'), { seats: [{ id: 'p', role: 'Plans, final review', detail: 'Fable 5.2', name: 'Lead planner', colour: 'planner', state: 'working', tokens: 0 }] });
     expect(html).toContain('Lead planner writing the plan…'); expect(html).toMatch(/<strong>Lead planner<\/strong><span>Plans, final review · Fable 5\.2 · working<\/span>/);
-    expect(html).not.toContain('Codex'); expect(html).toContain('Close the Round Table and stop its other agents');
+    expect(html).not.toContain('Codex'); expect(html).toContain('Close the Round Table and stop Lead planner and Reviewer');
   });
   it('says whose turn it is when several seats review, one after another', () => {
     const two = [...basic, { id: 'r2', engine: 'claude' as const, duties: ['review' as const] }];

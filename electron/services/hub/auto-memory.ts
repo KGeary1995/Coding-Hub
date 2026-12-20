@@ -3,12 +3,14 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import os from 'node:os';
+import TOML from '@iarna/toml';
 import type { ChatEngine, CLIEngine } from '../../../shared/types';
 import type { EngineInfo, BuiltInRunningSession } from '../../../shared/ipc';
 import type { MemoryNote } from '../../../shared/hub';
 import type { MemoryService } from './memory';
 import { decisions, isItemNote, openItems } from '../../../shared/memory-items';
-import { readConfig, updateConfig } from './config';
+import { RETIRED_LESSON_PREFIX } from '../../../shared/bot-learning';
+import { readConfig, updateConfig, written } from './config';
 import { readOnlyGitOptions } from '../repository/git-safety';
 import { HubError } from '../cli/engine-adapter';
 import { GEMINI_MEMORY_SERVER } from './gemini-plugin';
@@ -106,7 +108,8 @@ export function memoryContext(key: string, notes: MemoryNote[], server = SERVER)
   // A revised note is replaced by its revision; read_memory still has both. Items and resolutions are listed above.
   const replaced = new Set(notes.flatMap((note) => note.supersedes ? [note.supersedes] : []));
   // Curated notes first (newest first), then at most SUMMARIES_IN_CONTEXT automatic summaries in the space left.
-  const shown = notes.filter((item) => !replaced.has(item.id) && !isItemNote(item));
+  // A bot's retired lesson (docs/bots.md, section 12) is only there to supersede its lesson.
+  const shown = notes.filter((item) => !replaced.has(item.id) && !isItemNote(item) && !item.title.startsWith(RETIRED_LESSON_PREFIX));
   const curated = shown.filter((item) => !isSessionSummary(item)); const summaries = shown.filter(isSessionSummary).slice(0, SUMMARIES_IN_CONTEXT);
   for (const note of [...curated, ...summaries].slice(0, 8)) {
     const body = clip(note.content, 1200);
@@ -144,17 +147,29 @@ async function git(cwd: string, args: string[]): Promise<string[]> {
 /** `--ignore-submodules=dirty` wins over any submodule setting, so a submodule's own config never runs here (see readOnlyGitOptions). */
 const changedFiles = (cwd: string) => git(cwd, ['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=dirty']);
 
+/**
+ * A Codex config.toml's own developer_instructions, or null. Only read, so not through readConfig: that refuses any
+ * symbolic link on the way (it guards edits), and a config.toml kept in a dotfiles folder, or a linked home, lost the
+ * person's instructions with no notice. `links` false (a project's file, which a cloned repository controls): `.codex`
+ * and the file must not be links, so nothing outside the project is read on its say.
+ */
+function ownInstructions(file: string, links: boolean): string | null {
+  try {
+    if (!links && [path.dirname(file), file].some((item) => fs.lstatSync(item).isSymbolicLink())) return null;
+    if (fs.statSync(file).size > 2 * 1024 * 1024) return null;
+    const value = (TOML.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as Record<string, unknown>).developer_instructions;
+    return typeof value === 'string' && value.trim() ? value.trim() : null;
+  } catch { return null; /* Missing or unreadable. */ }
+}
 /** A `-c developer_instructions` override replaces the user's own; keep theirs (user, then project) first. */
-function codexInstructions(cwd: string, context: string): string {
+export function codexInstructions(cwd: string, context: string): string {
   const home = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'); const root = gitLocation(cwd)?.root ?? cwd; const parts: string[] = [];
-  for (const file of [path.join(home, 'config.toml'), path.join(root, '.codex', 'config.toml')]) {
-    try { const value = (readConfig(file).data as Record<string, unknown>).developer_instructions; if (typeof value === 'string' && value.trim() && !parts.includes(value.trim())) parts.push(value.trim()); } catch { /* Missing or unreadable. */ }
-  }
+  for (const value of [ownInstructions(path.join(home, 'config.toml'), true), ownInstructions(path.join(root, '.codex', 'config.toml'), false)]) if (value && !parts.includes(value)) parts.push(value);
   return [...parts, context].join('\n\n');
 }
 
 interface Tracked { engine: CLIEngine; cwd: string; key: string; model: string; startedAt: number; files: string[]; head: string | null; ready?: Promise<void>; /** A hidden Round Table seat: the leading channel's summary covers the table. */ seat?: boolean }
-export interface AutoMemoryOptions { memory: MemoryService; enabled: () => boolean; server: string; executable: string; scratch: string; onWrite?: (key: string) => void; refresh?: (key: string) => void; onNotice?: (message: string) => void;
+export interface AutoMemoryOptions { memory: MemoryService; enabled: () => boolean; /** The runs the background runner kept going while Trace was closed: their config files stay. */ kept?: () => Promise<Iterable<string>>; server: string; executable: string; /** What a launch's memory server runs with, when not `executable` (the runner's kit on Windows, which updates do not stop). */ program?: () => string; /** The script a launch's memory server runs, when not `server` (a copy in that kit, which an update does not replace). */ script?: () => string; scratch: string; onWrite?: (key: string) => void; refresh?: (key: string) => void; onNotice?: (message: string) => void;
   /** Brings a project's notes up to date from other computers (Drive) before a launch reads them; see ready(). */
   sync?: (key: string) => Promise<unknown>; syncMilliseconds?: number }
 /** How long a launch waits for other computers' notes (Drive offline or slow): it then starts with the local ones. */
@@ -164,7 +179,7 @@ const READY_FOR_MS = 30000;
 /** Memory MCP config files prepare() writes, one per run: `<runId>.mcp.json`. */
 const RUN_CONFIG = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.mcp\.json$/i;
 /** A memory server the project configured itself; `key` and `root` are null when the entry is not one Trace wrote. */
-export interface Configured { engine: ChatEngine; file: string; key: string | null; root: string | null; /** It runs this Trace's own program and memory server (after any repair), not just a file of that name. */ trace?: boolean; /** Its arguments, with this Trace's server first (after any repair). */ args?: string[] }
+export interface Configured { engine: ChatEngine; file: string; key: string | null; root: string | null; /** It runs this Trace's own program and memory server (after any repair), not just a file of that name. */ trace?: boolean; /** Its arguments for a launch, with the script a launch names first (AutoMemoryOptions `script`). */ args?: string[] }
 
 /** The folder whose `.mcp.json` and `.codex/config.toml` sessions there read: the repository's top folder, else the folder. */
 export function projectConfigRoot(directory: string) { return gitLocation(directory)?.root ?? path.resolve(directory); }
@@ -172,8 +187,8 @@ export function projectConfigRoot(directory: string) { return gitLocation(direct
 const samePath = (a: string, b: string) => { const norm = (p: string) => { const full = path.resolve(p); return process.platform === 'win32' ? full.toLowerCase() : full; }; return norm(a) === norm(b); };
 const slotOf = (engine: ChatEngine) => engine === 'claude' ? 'mcpServers' : 'mcp_servers';
 const configFile = (engine: ChatEngine, root: string) => engine === 'claude' ? path.join(root, '.mcp.json') : path.join(root, '.codex', 'config.toml');
-/** An entry Trace's own install wrote: a program, then memory-server.js, the memory folder and the key. */
-const written = (entry: any): entry is { command: string; args: [string, string, string] } => typeof entry?.command === 'string' && Array.isArray(entry.args) && entry.args.length === 3 && entry.args.every((arg: unknown) => typeof arg === 'string') && path.basename(entry.args[0]) === 'memory-server.js';
+/** An entry Trace's own install wrote (config.ts `written`). */
+export { written };
 
 /**
  * The memory server entries a folder's project configuration has, for the Memory panel; `current` says whether one Trace
@@ -222,10 +237,15 @@ export class AutoMemory {
   /** Notes read by ready() for launches about to be prepared, by memory key. */
   private readied = new Map<string, { notes: MemoryNote[]; at: number }>();
   constructor(private options: AutoMemoryOptions) {
-    // No run is active yet, so every run's MCP config file left in the scratch folder (a crash, a forced quit) is stale.
-    // Listed now, before any launch can write one; removed in the background.
+    // A run's MCP config file left in the scratch folder (a crash, a forced quit) is stale, unless its run kept going in the
+    // background runner: that CLI reads the file again (Claude Code's background sessions start from its arguments), and
+    // removing it made them exit at once with "MCP config file not found" (seen 2026-12-05 after an update). Listed now,
+    // before any launch can write one; removed once the runner says which runs it kept, and not at all if it cannot.
     let names: string[] = []; try { names = fs.readdirSync(options.scratch).filter((name) => RUN_CONFIG.test(name)); } catch { /* No scratch folder yet. */ }
-    for (const name of names) void fs.promises.rm(path.join(options.scratch, name), { force: true }).catch(() => { /* Retried at the next start. */ });
+    if (names.length) void Promise.resolve().then(() => options.kept?.() ?? []).then((kept) => {
+      const keep = new Set(kept);
+      for (const name of names) if (!keep.has(name.slice(0, -'.mcp.json'.length))) void fs.promises.rm(path.join(options.scratch, name), { force: true }).catch(() => { /* Retried at the next start. */ });
+    }, () => { /* The runner did not answer: every file stays until a start that can tell. */ });
   }
 
   /**
@@ -245,6 +265,8 @@ export class AutoMemory {
     } catch { /* prepare() reads the notes itself. */ }
   }
 
+  /** The memory server's script as a launch names it. */
+  private script() { return this.options.script?.() ?? this.options.server; }
   private notice(id: string, message: string) { if (this.noticed.has(id)) return; this.noticed.add(id); try { this.options.onNotice?.(message); } catch { /* Notices are best effort. */ } }
 
   /**
@@ -268,7 +290,7 @@ export class AutoMemory {
         this.notice(`repaired:${file}`, `Trace updated the memory server paths in ${file}, which pointed at a program that no longer exists. Restart CLIs started outside Trace to use it.`);
       } catch { this.notice(`repair-failed:${file}`, `The memory server in ${file} points at a program that no longer exists, and Trace could not update it. Fix or remove the coding-hub-memory entry.`); }
     }
-    return { engine, file, key: args[2], root: args[1], trace, args: [server, ...args.slice(1)] };
+    return { engine, file, key: args[2], root: args[1], trace, args: [this.script(), ...args.slice(1)] };
   }
 
   /**
@@ -287,8 +309,12 @@ export class AutoMemory {
     return roots.size;
   }
 
-  /** Adds memory arguments to a launch. Failures leave the session to start without memory. */
-  prepare(run: BuiltInRunningSession, model: string, info: EngineInfo, launch: { args: string[]; env?: Record<string, string> }, chosenKey?: string) {
+  /**
+   * Adds memory arguments to a launch. Failures leave the session to start without memory. `ownOnly`: a bot run kept to its
+   * own skills and apps (docs/bots.md, section 15), whose `--strict-mcp-config` drops the project's `.mcp.json`: Claude Code
+   * then always gets its own `--mcp-config` file, with the project's entry Trace wrote (its key) or Trace's.
+   */
+  prepare(run: BuiltInRunningSession, model: string, info: EngineInfo, launch: { args: string[]; env?: Record<string, string> }, chosenKey?: string, ownOnly = false) {
     if (!this.options.enabled()) return;
     let key: string; let context: string; const tools = run.engine === 'gemini' ? GEMINI_MEMORY_SERVER : SERVER;
     try {
@@ -307,7 +333,7 @@ export class AutoMemory {
       this.track(run, model, key); return;
     }
     const engine: ChatEngine = run.engine;
-    const server = { command: this.options.executable, args: [this.options.server, this.options.memory.root, key, engine, run.cwd], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    const server = { command: this.options.program?.() ?? this.options.executable, args: [this.script(), this.options.memory.root, key, engine, run.cwd], env: { ELECTRON_RUN_AS_NODE: '1' } };
     const configured = this.configured(engine, run.cwd);
     // A project entry with another key would read and write a different set of notes than the context above.
     if (configured?.key && (configured.key !== key || configured.root !== this.options.memory.root)) {
@@ -319,11 +345,12 @@ export class AutoMemory {
     const extra: string[] = [];
     if (run.engine === 'claude') {
       if (info.supportsAppendSystemPrompt) extra.push('--append-system-prompt', context);
-      if (info.supportsMcpConfig && !configured) {
+      // Beside the project's own entry only when --strict-mcp-config drops it: two servers of one name would clash.
+      if (info.supportsMcpConfig && (!configured || ownOnly && info.supportsStrictMcpConfig === true)) {
         try {
           fs.mkdirSync(this.options.scratch, { recursive: true, mode: 0o700 });
           const file = path.join(this.options.scratch, `${run.runId}.mcp.json`);
-          fs.writeFileSync(file, JSON.stringify({ mcpServers: { [SERVER]: server } }), { mode: 0o600 });
+          fs.writeFileSync(file, JSON.stringify({ mcpServers: { [SERVER]: configured?.trace && configured.args ? { ...server, args: configured.args } : server } }), { mode: 0o600 });
           // --mcp-config takes a list, so it must stay last.
           extra.push('--mcp-config', file);
         } catch { /* Start without the memory tools. */ }
@@ -342,6 +369,18 @@ export class AutoMemory {
     }
     if (!extra.length) return;
     launch.args.push(...extra); this.track(run, model, key);
+  }
+  /**
+   * A bot's run on its own (`claude -p`, and the runner's, which may start while Trace is closed): its memory server in a
+   * file of its own (`file`, in the bot's storage folder, kept), for `--mcp-config`. Null when automatic memory is off, or
+   * when the bot is not kept to its own (`ownOnly` false) and the folder's project already starts the server (two of one
+   * name would clash). The notes context is in the bot's prompt.
+   */
+  botServer(file: string, key: string, cwd: string, ownOnly: boolean): string | null {
+    if (!this.options.enabled()) return null;
+    const configured = this.configured('claude', cwd); if (configured && !ownOnly) return null;
+    const server = { command: this.options.program?.() ?? this.options.executable, args: configured?.trace && configured.args ? configured.args : [this.script(), this.options.memory.root, key, 'claude', cwd], env: { ELECTRON_RUN_AS_NODE: '1' } };
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, JSON.stringify({ mcpServers: { [SERVER]: server } }), { mode: 0o600 }); return file;
   }
   /**
    * ready() already pulled newer handoffs from other computers and read the notes. Without it, the notes are read here
@@ -363,7 +402,7 @@ export class AutoMemory {
     if (!this.options.enabled()) return null;
     try {
       const key = projectMemoryKey(cwd);
-      return { context: this.launchContext(key, SERVER), server: { command: this.options.executable, args: [this.options.server], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_MEMORY_ROOT: this.options.memory.root, CODING_HUB_MEMORY_KEY: key, CODING_HUB_MEMORY_DIR: cwd } } };
+      return { context: this.launchContext(key, SERVER), server: { command: this.options.program?.() ?? this.options.executable, args: [this.script()], env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_MEMORY_ROOT: this.options.memory.root, CODING_HUB_MEMORY_KEY: key, CODING_HUB_MEMORY_DIR: cwd } } };
     } catch { return null; }
   }
   /** A run that gets memory: what Git shows at its start, for the summary when it ends. */

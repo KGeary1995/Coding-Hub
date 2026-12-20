@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CoachingService } from './service';
+import { CoachingService, reportFolder } from './service';
 import { RulesService } from '../hub/rules';
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => fs.rmSync(root, { recursive: true, force: true })));
@@ -29,4 +29,12 @@ describe('prepared folder limit', () => {
     expect(fs.existsSync(next.directory)).toBe(true); expect(fs.existsSync(folders[0])).toBe(true); expect(fs.existsSync(folders[1])).toBe(false); expect(fs.existsSync(folders[2])).toBe(true);
     expect(rules.read([]).directories).not.toContain(folders[1]); expect(() => rules.verifyLaunch(next.directory)).not.toThrow();
   }, 30_000); /** 101 real folders: about 2 s locally, past the 5 s default on a slow Windows runner. */
+});
+
+describe('a prepared report folder’s name (audit F13)', () => {
+  it('reads as a coaching report with its date, not a bare UUID, and two in one minute differ', () => {
+    const now = new Date(Date.UTC(2026, 11, 13, 13, 5));
+    expect(reportFolder(now)).toMatch(/^coaching-report-2026-12-13-1305-[0-9a-f]{6}$/);
+    expect(reportFolder(now)).not.toBe(reportFolder(now));
+  });
 });

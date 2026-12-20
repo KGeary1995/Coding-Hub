@@ -1,23 +1,28 @@
 import { useShallow } from 'zustand/react/shallow';
-import { LinkedComputerView } from './components/screens/LinkedComputerView';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { useAccessibility } from './components/AccessibilityControls';
 import { EmptyWorkspace, useProjectSetup } from './components/workspace/EmptyWorkspace';
 import { SessionGrid } from './components/SessionGrid';
 import { FeaturePanel, preloadScreens } from './components/FeaturePanel';
 import { useWorkspaceStore } from './state/workspace-store';
-import { useNativeHost } from './runtime/use-native-host';
+import { restoreLayout, useNativeHost } from './runtime/use-native-host';
 import { useViewShortcuts } from './runtime/view-shortcuts';
-import { SessionHistory } from './components/SessionHistory';
-import { RepositoryPanel } from './components/RepositoryPanel';
-import { WorkspaceExplorer } from './components/WorkspaceExplorer';
+import { guardUnsavedRules } from './state/rules-draft';
+// Views a step from the workspace load when first opened, as FeaturePanel's screens do, and are fetched in the background
+// once the window settles (preloadScreens): the start-up bundle was 926 kB with them (audit P2).
+const LinkedComputerView = lazy(() => import('./components/screens/LinkedComputerView').then((module) => ({ default: module.LinkedComputerView })));
+const SessionHistory = lazy(() => import('./components/SessionHistory').then((module) => ({ default: module.SessionHistory })));
+const RepositoryPanel = lazy(() => import('./components/RepositoryPanel').then((module) => ({ default: module.RepositoryPanel })));
+const WorkspaceExplorer = lazy(() => import('./components/WorkspaceExplorer').then((module) => ({ default: module.WorkspaceExplorer })));
 import { AppPreviewPanel } from './components/AppPreviewPanel';
 import { Topbar } from './components/shell/Topbar';
 import { StatusBar } from './components/shell/StatusBar';
 import { Toasts } from './components/shell/Toasts';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GettingStarted } from './components/GettingStarted';
+import { TERMINAL_KEYS_ID } from './runtime/terminals';
+import { CHANNEL_KEYS_ID } from './components/SessionTile';
 
 /** Channels, or the empty screen until a project is chosen. Mounted per visit, so setup state is re-read each time. */
 function WorkspaceView({ explorer, onCloseExplorer }: { explorer: boolean; onCloseExplorer: () => void }) {
@@ -25,11 +30,21 @@ function WorkspaceView({ explorer, onCloseExplorer }: { explorer: boolean; onClo
   if (needsProject) return <EmptyWorkspace onSkip={skip} />;
   return <section className="workspace-page">
     <div className="workspace-canvas">
-      {explorer && <WorkspaceExplorer onClose={onCloseExplorer} />}
+      {explorer && <Suspense fallback={null}><WorkspaceExplorer onClose={onCloseExplorer} /></Suspense>}
       <SessionGrid />
       <AppPreviewPanel />
+      {/* Beside the channels, in the layout, so it never covers a tile or a notice (audit 1.72 A2). */}
+      <GettingStarted />
     </div>
   </section>;
+}
+
+/** While the saved workspace cannot be read: the newest automatic layout backup that reads, restored only once the host has asked. */
+function RestoreLayout() {
+  const backup = useWorkspaceStore((s) => s.layoutBackup); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  if (!backup) return null;
+  const restore = () => { setBusy(true); setError(''); void restoreLayout().then((problem) => { setBusy(false); if (problem) setError(problem); }); };
+  return <span className="restore-layout"><button className="quiet-button" disabled={busy} onClick={restore}>Restore the layout saved {new Date(backup.savedAt).toLocaleString()} ({backup.channels === 1 ? '1 channel' : `${backup.channels} channels`})</button>{error && <span className="error-message">{error}</span>}</span>;
 }
 
 export function App() {
@@ -39,24 +54,28 @@ export function App() {
   const [explorer, setExplorer] = useState(false);
   const { activeView, persistenceReady, persistenceError, logError } = useWorkspaceStore(useShallow((s) => ({ activeView: s.activeView, persistenceReady: s.persistenceReady, persistenceError: s.persistenceError, logError: s.logError })));
   // Once the workspace is up, fetch the other screens in the background so they open instantly.
+  // A Shared rules draft kept outside its panel: a reload, closing the window or quitting asks first.
+  useEffect(() => guardUnsavedRules(), []);
   useEffect(() => { if (!persistenceReady) return; const timer = setTimeout(preloadScreens, 1500); return () => clearTimeout(timer); }, [persistenceReady]);
   return (
     <div className="app-shell" data-view={activeView}>
       <a className="skip-link" href="#main-content">Skip to workspace content</a>
+      {/* Read out with a terminal (its input's description) and a channel's tile: how the keys work there (shell/pane-keys.ts). Hidden: a description is read from hidden text too. */}
+      <div hidden><p id={TERMINAL_KEYS_ID}>Keys go to the program, Tab too. F6 leaves the terminal for its channel; F6 again goes to the next channel. In a shell or program channel F6 is the program's: Ctrl+F6 leaves any terminal.</p>
+        <p id={CHANNEL_KEYS_ID}>Enter types in this channel. Tab goes through its buttons, then to the next channel. F6 goes to the next part of the window.</p></div>
       <Topbar explorer={explorer} onToggleExplorer={() => setExplorer(!explorer)} />
       <main id="main-content" tabIndex={-1} className="main-shell">
         {/* A saving problem stays until a save works; a recording problem can be dismissed, as nothing else clears it. */}
-        {(persistenceError || logError) && <div className="persistence-alert" role="alert"><span>{persistenceError || logError}</span>{!persistenceError && <button className="quiet-button" aria-label="Dismiss this notice" onClick={() => useWorkspaceStore.setState({ logError: null })}><X size={14} /></button>}</div>}
+        {(persistenceError || logError) && <div className="persistence-alert" role="alert"><span>{persistenceError || logError}</span>{persistenceError && <RestoreLayout />}{!persistenceError && <button className="quiet-button" aria-label="Dismiss this notice" onClick={() => useWorkspaceStore.setState({ logError: null })}><X size={14} /></button>}</div>}
         <ErrorBoundary label="This view" resetKey={activeView}>
         {!persistenceReady ? <div className="history-empty">Restoring local workspace…</div>
           : activeView === 'workspace' ? <WorkspaceView explorer={explorer} onCloseExplorer={() => setExplorer(false)} />
-          : activeView === 'computer' ? <LinkedComputerView />
-          : activeView === 'history' ? <SessionHistory />
-            : activeView === 'files' || activeView === 'diff' ? <RepositoryPanel mode={activeView} />
+          : activeView === 'computer' ? <Suspense fallback={<div className="history-empty">Loading…</div>}><LinkedComputerView /></Suspense>
+          : activeView === 'history' ? <Suspense fallback={<div className="history-empty">Loading…</div>}><SessionHistory /></Suspense>
+            : activeView === 'files' || activeView === 'diff' ? <Suspense fallback={<div className="history-empty">Loading…</div>}><RepositoryPanel mode={activeView} /></Suspense>
               : <FeaturePanel />}
         </ErrorBoundary>
       </main>
-      <GettingStarted />
       <StatusBar />
       <Toasts />
     </div>

@@ -1,14 +1,28 @@
 import { randomUUID } from 'node:crypto';
-import { TOOL_RESULT_LIMIT, type ChatBlock, type ChatEvent, type ChatImage } from '../../../shared/chat';
+import { answersOf, cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type StopBy, type SubagentStep, STOPPED } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
 import { Lines, readLines } from './lines';
+import { realTimers, type ChatTimers } from './chat-tape';
+import { claudeCommands } from '../../../shared/chat-commands';
 
-/** The flags that run Claude Code in structured mode, answering its permission prompts here (see ClaudeStream). */
-export const CHAT_ARGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio'];
+/**
+ * The flags that run Claude Code in structured mode, answering its permission prompts here (see ClaudeStream).
+ * `--replay-user-messages`: Claude echoes each message when it takes it in, so a message sent during a reply is known to
+ * have joined that reply or to start the next one (ClaudeStream.waiting).
+ */
+export const CHAT_ARGS = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--replay-user-messages'];
 
 /** How long a held `done` waits, once the last background subagent has ended, for the result that would end the turn. */
 const HELD_DONE_MS = 15000;
+/** How long Stop, with no turn under way, waits for one to begin (a message waiting starts) before it ends the reply itself. */
+const STOP_DONE_MS = 3000;
+/**
+ * How long Stop, with a turn under way, waits without a line of that turn before it ends the reply itself. Claude aborts
+ * the request and its tools at once and sends the result 3 ms later (2.1.339, mid-Bash and mid-reply, checked 2026-12-10),
+ * so this is only for a turn believed running that is not, never for a slow one.
+ */
+const STOP_QUIET_MS = 10000;
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 /** Claude's suggestion to accept edits from now on: what offers "Allow edits". */
 const acceptsEdits = (item: unknown) => (item as { mode?: unknown } | null)?.mode === 'acceptEdits';
@@ -17,7 +31,9 @@ const acceptsEdits = (item: unknown) => (item as { mode?: unknown } | null)?.mod
  * (accept-edits mode covers only the working folders). Rules or folders saved to settings files are not what the person chose.
  */
 const allowsEdits = (item: unknown) => { const entry = item as { type?: unknown; destination?: unknown } | null; return acceptsEdits(item) || (entry?.type === 'addDirectories' && entry.destination === 'session'); };
-const shorten = (value: string) => value.length > TOOL_RESULT_LIMIT ? value.slice(0, TOOL_RESULT_LIMIT) + `\n… ${(value.length - TOOL_RESULT_LIMIT).toLocaleString('en-US')} more characters` : value;
+const shorten = (value: string, limit = TOOL_RESULT_LIMIT) => shortenText(value, limit);
+/** A tool result's text parts, joined (its images are only counted). */
+const resultText = (content: unknown) => (Array.isArray(content) ? content as { type?: string; text?: unknown }[] : [{ type: 'text', text: content }]).filter((part) => part?.type === 'text').map((part) => text(part.text)).join('\n');
 
 /**
  * One chat run's conversation with Claude Code over stdin/stdout, one JSON object per line. Claude's messages become
@@ -27,16 +43,57 @@ const shorten = (value: string) => value.length > TOOL_RESULT_LIMIT ? value.slic
  */
 /** What a chat run needs from the CLI's protocol, whichever CLI it is. */
 export interface ChatStream {
-  start(): void; send(message: string, images: ChatImage[]): void; answer(requestId: string, allow: boolean, allowEdits?: boolean): boolean; interrupt(): void; close(): void; push(data: string): void;
+  start(): void; send(message: string, images: ChatImage[]): void;
+  /** `answers`: an AskUserQuestion's answers (askedQuestions), for Claude; other agents ask no such questions. */
+  /** `reason`: what the person wrote instead of answering (Claude chats): the request is declined and Claude is told it. */
+  answer(requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>, reason?: string): boolean; close(): void; push(data: string): void;
+  /** Stops the reply under way. `by`: who stopped it (the person when not said), which its `done` carries as `stopped`. */
+  interrupt(by?: StopBy): void;
   /** A Round Table's reviewer reads but does not edit: Claude's plan mode, Codex's read-only sandbox. */
   setReadOnly(readOnly: boolean): void;
   /** What the agent may do without asking, from its next action (Claude) or next turn (Codex). */
   setPermissions(level: PermissionLevel): void;
   /** The level the person set for this channel (a Round Table's read-only seat keeps it, for what it may do without asking). */
   permissions(): PermissionLevel;
+  /** Whether it waits for the person: an approval or a question not yet answered. A reply cut off then is not continued by itself. */
+  awaiting?(): boolean;
   /** Compacts the conversation as one turn, where the agent can (1.43.0): it ends with `done`, as a message's turn does. False: not now (Gemini before agy lists its command), and nothing was sent. */
   compact?(): void | boolean;
+  /**
+   * Ask as Claude's default mode, whatever mode the person's own settings start Claude in (a turn from Discord, docs/bots.md
+   * section 19). Claude refusing that change stops the turn, with STRICT_REFUSED as a notice. Only Claude chats have it.
+   */
+  strictAsk?(on: boolean): void;
 }
+/** The notice a chat gives when Claude refused a lowering sent during a turn from Discord (Ask's default mode, or accept edits): that turn is stopped. */
+export const STRICT_REFUSED = 'Claude did not lower its permissions for this turn from Discord, so Trace stopped the turn.';
+
+/** Claude's limit windows (rate_limit_event's rateLimitType), as a person says them. */
+const LIMIT_NAME: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly', seven_day_opus: 'weekly Opus', seven_day_sonnet: 'weekly Sonnet' };
+/** When a limit resets, on this computer's clock: the time today, or the day and time. */
+export function resetTime(epochSeconds: number, now = new Date()) {
+  const at = new Date(epochSeconds * 1000); const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return at.toDateString() === now.toDateString() ? `at ${time} today` : `on ${at.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} at ${time}`;
+}
+/**
+ * What a chat says about Claude's usage limit, from the rate_limit_event Claude Code sends with each reply (2.1.335:
+ * status allowed, allowed_warning or rejected; resetsAt in seconds; unifiedWindows[type].utilization 0 to 1), as T3 Code
+ * does: a reached limit names its window and reset time, a warning how much is used. Nothing while it is allowed.
+ * `key`: the same warning or limit is said once per reset.
+ */
+export function limitNotice(info: unknown, now = new Date()): { key: string; text: string } | null {
+  const limit = info as { status?: unknown; resetsAt?: unknown; rateLimitType?: unknown; unifiedWindows?: Record<string, { utilization?: unknown }> } | null;
+  if (!limit || (limit.status !== 'rejected' && limit.status !== 'allowed_warning')) return null;
+  const type = text(limit.rateLimitType); const name = LIMIT_NAME[type] ?? (type.replace(/_/g, ' ') || 'usage');
+  const resets = typeof limit.resetsAt === 'number' && limit.resetsAt > 0 ? ` It resets ${resetTime(limit.resetsAt, now)}.` : '';
+  const key = `${limit.status}:${type}:${typeof limit.resetsAt === 'number' ? limit.resetsAt : ''}`;
+  if (limit.status === 'rejected') return { key, text: `Claude has reached its ${name} usage limit, so it cannot reply until then.${resets || ' Try again later.'}` };
+  const used = limit.unifiedWindows?.[type]?.utilization; const share = typeof used === 'number' && used > 0 && used <= 1 ? ` ${Math.round(used * 100)}% of` : '';
+  return { key, text: `Claude has used${share || ' most of'} its ${name} usage limit.${resets}` };
+}
+
+/** How a reply ends, when Trace ends it rather than its result (watch). */
+type Ending = { isError: boolean; error: string | null; stopped?: StopBy };
 
 export class ClaudeStream implements ChatStream {
   private lines = new Lines();
@@ -49,13 +106,31 @@ export class ClaudeStream implements ChatStream {
    * Mode changes sent, with the level in effect before each and their order, so Claude refusing one puts that level
    * back, but only if nothing was sent after it (a later change, already accepted or not, stands).
    */
-  private modeRequests = new Map<string, { previous: PermissionLevel; seq: number }>(); private modeSeq = 0;
+  private modeRequests = new Map<string, { previous: PermissionLevel; seq: number; strict?: boolean }>(); private modeSeq = 0;
   /** Claude repeats its init with every turn, carrying the mode then in force: after Trace changed the mode, that is no longer the person's own. */
+  /** Usage-limit notices already shown (limitNotice's key): each window's warning and its reset once. */
+  private limitsSaid = new Set<string>();
+  /** Whether this reply already said Claude's API is retrying: once per reply, until its result. */
+  private retrySaid = false;
   private modeChanged = false;
-  /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). */
-  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID) {}
-  private mode() { return this.level === 'ask' ? this.ownMode : CLAUDE_MODE[this.level]; }
-  private setMode(mode: string, previous: PermissionLevel = this.level) { this.modeChanged = true; const id = this.ids(); this.modeRequests.set(id, { previous, seq: ++this.modeSeq }); this.line({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } }); }
+  /** Whether a start at Auto has been checked against the mode Claude names in its first init. */
+  private autoSaid = false;
+  /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). `timers`: its timer for a held reply's end, which a replay fires where the first run did (chat-tape.ts). */
+  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID, private readonly timers: ChatTimers = realTimers) {}
+  /** Ask means the person's own mode, or Claude's default mode while strictAsk holds. */
+  private strict = false;
+  private mode() { return this.level === 'ask' ? this.strict ? 'default' : this.ownMode : CLAUDE_MODE[this.level]; }
+  /** Any change sent while strictAsk holds (Ask's default mode, or a lowering to accept edits) is marked: refused, it stops the turn. */
+  private setMode(mode: string, previous: PermissionLevel = this.level) { this.modeChanged = true; const id = this.ids(); this.modeRequests.set(id, { previous, seq: ++this.modeSeq, strict: this.strict }); this.line({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } }); }
+  /** Whether Claude's init has come: before it, the person's own mode is not known yet. */
+  private initSeen = false;
+  /**
+   * Sent when it may change the mode: at Ask, not read-only, with the person's own mode not Claude's default, or not known
+   * yet. A fresh chat's init comes only after its first message, so a strict first turn sends default unasked; the
+   * person's own mode is then never learned for that chat (a mode was set before its init), so its Ask stays Claude's
+   * default until the chat restarts: stricter, never looser.
+   */
+  strictAsk(on: boolean) { if (on === this.strict) return; this.strict = on; if (this.level === 'ask' && !this.readOnly && (on && !this.initSeen || this.ownMode !== 'default')) this.setMode(this.mode()); }
 
   /** A Round Table reviewer's plan mode wins over the channel's permissions until it drives again. */
   setReadOnly(readOnly: boolean) {
@@ -63,39 +138,114 @@ export class ClaudeStream implements ChatStream {
     this.setMode(readOnly ? 'plan' : this.mode());
   }
   permissions() { return this.level; }
+  awaiting() { return this.pending.size > 0; }
+  /**
+   * Requests Claude still waits on as a reply ends: a background subagent's approval outlives the turn that started it
+   * (T3 Code's "work outliving a turn"), so the window keeps its card answerable rather than closing it.
+   */
+  private stillOpen() { return this.pending.size ? { open: [...this.pending.keys()] } : {}; }
   setPermissions(level: PermissionLevel) {
     if (level === this.level) return; const previous = this.level; this.level = level;
     if (!this.readOnly) this.setMode(this.mode(), previous);
   }
 
-  /** Says hello; Claude then sends approval requests here instead of refusing them. */
-  start() { this.control({ subtype: 'initialize', hooks: null }); }
+  /** Says hello; Claude then sends approval requests here instead of refusing them, and answers with the commands it runs (`initialize`'s id kept for that). */
+  start() { this.initialize = this.ids(); this.line({ type: 'control_request', request_id: this.initialize, request: { subtype: 'initialize', hooks: null } }); }
+  private initialize = '';
+  /** The slash commands Claude lists (shared/chat-commands.ts), for the window's list; none when it lists none. */
+  private commands(list: unknown) { const commands = claudeCommands(list); if (commands.length) this.emit({ type: 'commands', commands }); }
   /**
    * Replies Trace has asked for and not yet seen end. While it is 0, a turn that ends is one Claude started by itself
    * (a background task of its own finished): its end is `settled`, for the display only.
    */
   private owed = 0;
+  /**
+   * Messages sent that Claude has not yet taken in (by the uuid Trace gave each; Claude echoes it, CHAT_ARGS). Claude Code
+   * 2.1.335 (checked 2026-12-03): a message sent during a reply joins that reply when Claude next reads its input (one
+   * result answers both), or, sent as the reply ends, starts a reply of its own. A result while one still waits is not the
+   * end: Trace's reply goes on until the message after it is answered. Stop does not drop one either: Claude answers it next.
+   */
+  private waiting = new Set<string>();
+  /** Whether Claude echoes Trace's messages at all (it does from its first reply): until it has, a result ends the reply, as before 1.56.0. */
+  private echoes = false;
+  /** A message sent and not yet taken in, from a Claude known to echo them. */
+  private queued() { return this.echoes && this.waiting.size > 0; }
+  /**
+   * The watch, for a reply Claude has nothing more under way for. Claude Code 2.1.339 once took a message in mid-turn
+   * (absorbed_mid_turn, 2026-12-10) with no sign Trace read, and every later reply stayed "working". The rule:
+   * - Any result that leaves Trace's reply owed starts it (a notification's too), unless that result is held for a
+   *   running subagent (hold() has that).
+   * - A line only a turn under way sends (`working`) or a message sent stops it; that turn's own result starts it again.
+   *   Other lines leave it alone: Claude sends some while idle (a `status` answering a mode change, checked 2026-12-10).
+   * - Gone off after HELD_DONE_MS, it ends the reply: Claude, idle that long, would have started any message still
+   *   waiting. 2.1.339 marks one started 2 ms after the result before it, compacting or not (checked 2026-12-10). A
+   *   message Claude starts later than that is answered after the reply ended, with a done of its own (accepted). So is a
+   *   turn that ignores Stop for STOP_QUIET_MS and then sends its result: a message waiting behind it gets a second done.
+   * - Stop always ends the reply (see interrupt): Stop's watch.
+   */
+  private lost: unknown = null;
+  /** Whether the watch is Stop's (`watch`'s `stop`): an approval left open does not put it off. */
+  private stopping = false;
+  private watch(end: Ending | null, stop = false, ms = stop ? STOP_DONE_MS : HELD_DONE_MS) {
+    this.timers.clear(this.lost); this.stopping = !!end && stop;
+    this.lost = end ? this.timers.set(() => { this.lost = null; this.stopping = false; if (this.pending.size && !stop) this.watch(end); else { this.finish(end.isError, end.error, end.stopped); this.stopEnded = stop; } }, ms, 'watch') : null;
+  }
+  /**
+   * How the owed reply ends if the watch ends it: the first error of Trace's turns since the last message sent (a
+   * notification's success does not undo it). A message sent clears it, since that error was said as a notice already, as
+   * the end of a message that starts its own reply says only how that reply went. Every end of the reply clears it.
+   */
+  private ending: Ending | null = null;
+  /** A turn begins: a message started (`command_lifecycle`), or its `init`. Its result follows. */
+  private begins(message: Record<string, unknown>) { return (message.type === 'command_lifecycle' && message.state === 'started') || (message.type === 'system' && message.subtype === 'init'); }
+  /** Lines only a turn under way sends (not a background subagent's): its words, tools and approvals, or its start. */
+  private working(message: Record<string, unknown>) {
+    const type = message.type; if (text(message.parent_tool_use_id)) return false;
+    return type === 'assistant' || type === 'stream_event' || type === 'user' || (type === 'control_request' && (message.request as { subtype?: unknown } | undefined)?.subtype === 'can_use_tool') || this.begins(message);
+  }
+  /** Stop ended the reply itself (its watch went off): a result that still comes for the stopped turn ends nothing more. */
+  private stopEnded = false;
+  /** Ends Trace's reply: nothing is owed or waiting any more. */
+  private finish(isError: boolean, error: string | null, stopped?: StopBy) {
+    this.stopped = false; this.stopNotice = false; this.release(false); this.watch(null); this.ending = null; this.owed = 0; this.waiting.clear();
+    this.emit({ type: 'done', isError, error, ...this.stillOpen(), ...(stopped ? { stopped } : {}) });
+  }
+  /** How a reply Stop ended ends: Stopped, saying who stopped it. */
+  private stopEnd(): Ending { return { isError: true, error: STOPPED, stopped: this.stopBy }; }
   /** Claude Code takes /compact as a message in this mode too (seen with 2.1.332: a compact_boundary, then its result). */
   compact() { this.send('/compact', []); }
   send(message: string, images: ChatImage[]) {
-    this.stopped = false; this.owed++;
+    // Stop ended the reply itself just now: the stopped turn's result may still come, and say Stopped (stopNotice). A Stop
+    // while nothing was owed stopped no reply of Trace's: it is not carried into the next one (1.72 review).
+    this.watch(null); this.ending = null; this.stopNotice ||= (this.stopped && this.owed > 0) || this.stopEnded; this.stopEnded = false; this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
     const content = [...images.map((image) => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), ...(message ? [{ type: 'text', text: message }] : [])];
-    this.line({ type: 'user', message: { role: 'user', content } });
+    this.line({ type: 'user', uuid, message: { role: 'user', content } });
   }
-  answer(requestId: string, allow: boolean, allowEdits = false) {
+  answer(requestId: string, allow: boolean, allowEdits = false, answers?: Record<string, string>, reason?: string) {
     const request = this.pending.get(requestId); if (!request) return false;
     this.pending.delete(requestId);
+    // Questions are answered in the input Claude gets back (askedQuestions); allowed without them, Claude is told nobody answered.
     const response = allow
-      ? { behavior: 'allow', updatedInput: request.input, ...(allowEdits && request.suggestions.some(acceptsEdits) ? { updatedPermissions: request.suggestions.filter(allowsEdits) } : {}) }
-      : { behavior: 'deny', message: 'The person declined this in Trace.' };
+      ? { behavior: 'allow', updatedInput: answers ? { ...request.input, answers } : request.input, ...(allowEdits && request.suggestions.some(acceptsEdits) ? { updatedPermissions: request.suggestions.filter(allowsEdits) } : {}) }
+      : { behavior: 'deny', message: reason ? `The person declined this in Trace and wrote instead: ${reason}` : 'The person declined this in Trace.' };
     this.line({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
-    this.emit({ type: 'permission-done', requestId });
+    // The answers go with it, so a window that did not answer (the phone, another computer) shows what was chosen.
+    const chosen = allow ? answersOf(answers) : undefined; this.emit({ type: 'permission-done', requestId, ...(chosen ? { answers: chosen } : {}) });
     return true;
   }
-  /** Stop while a turn's end is held for a background subagent ends the turn now: Claude may send no further result. */
-  interrupt() { this.stopped = true; this.control({ subtype: 'interrupt' }); this.release(true); }
+  /**
+   * Stop while a turn's end is held for a background subagent ends the turn now: Claude may send no further result. Stop
+   * never leaves a reply owed for good. With a turn under way, its result ends the reply, or STOP_QUIET_MS without a line
+   * of it does. With none (the watch runs, or a held turn with a message still waiting), the reply ends STOP_DONE_MS later.
+   * Either way as Stopped, unless a turn begins meanwhile (a message waiting starts): its result decides.
+   */
+  interrupt(by: StopBy = 'you') {
+    const idle = (this.lost !== null && !this.stopping) || this.held; this.stopped = true; this.stopBy = by; this.control({ subtype: 'interrupt' }); this.release(true);
+    // Pressed again while Stop's watch runs, it keeps that one; once a turn began since, it watches that turn.
+    if (this.owed > 0 && !this.stopping) this.watch(this.stopEnd(), true, idle ? STOP_DONE_MS : STOP_QUIET_MS);
+  }
   /** Requests still waiting when the run ends are closed in the window. */
-  close() { this.release(false); this.owed = 0; for (const requestId of this.pending.keys()) this.emit({ type: 'permission-done', requestId }); this.pending.clear(); }
+  close() { this.release(false); this.watch(null); this.ending = null; this.owed = 0; this.waiting.clear(); for (const requestId of this.pending.keys()) this.emit({ type: 'permission-done', requestId }); this.pending.clear(); }
 
   /** Output from Claude: complete lines are parsed, a partial line waits for the rest. */
   push(data: string) { readLines(this.lines, data, 'Claude Code', this.emit, (message) => this.read(message)); }
@@ -105,12 +255,24 @@ export class ClaudeStream implements ChatStream {
 
   private read(message: Record<string, unknown>) {
     const type = message.type;
-    // A subagent's messages carry its Agent call's id (the main agent's carry null): not the agent's own words. The Agent call and its result are the main agent's.
-    if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) return;
+    // A turn beginning ends the stopped turn's notice and Stop's own end of it: any result of the stopped turn came before.
+    // With nothing owed, so does a Stop pressed before it: a turn Claude started itself decides by its result, and a real
+    // error in it says its own words. With a reply owed, the turn beginning may be the one Stop was pressed for (its init
+    // can come after Stop).
+    if (this.begins(message)) { this.stopNotice = false; this.stopEnded = false; if (this.owed === 0) this.stopped = false; }
+    // Stop's watch: a turn beginning gives way to it; a line of the turn under way waits on (STOP_QUIET_MS from it).
+    if (this.lost && this.stopping) { if (this.begins(message)) this.watch(null); else if (this.working(message)) this.watch(this.stopEnd(), true, STOP_QUIET_MS); }
+    else if (this.lost && this.working(message)) this.watch(null);
+    // A subagent's messages carry its Agent call's id (the main agent's carry null): not the agent's own words, but its
+    // subagent's steps, shown under that call's card. The Agent call and its result are the main agent's.
+    if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) { this.subagent(text(message.parent_tool_use_id), message); return; }
     if (type === 'control_response') {
-      const response = message.response as { subtype?: string; request_id?: unknown; error?: unknown } | undefined; const id = text(response?.request_id);
+      const response = message.response as { subtype?: string; request_id?: unknown; error?: unknown; response?: { commands?: unknown } } | undefined; const id = text(response?.request_id);
+      if (id && id === this.initialize) { if (response?.subtype === 'success') this.commands(response.response?.commands); return; }
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
       if (response?.subtype !== 'error') return;
+      // Refused while a turn from Discord needs it to ask: that turn does not go on at the person's own mode.
+      if (sent.strict && this.strict) { this.emit({ type: 'notice', text: STRICT_REFUSED }); this.interrupt('trace'); return; }
       this.emit({ type: 'notice', text: `Claude did not change its permissions: ${text(response.error) || 'it refused'}.` });
       // Only a refused change of level (not a reviewer's plan mode) is undone, and only if it was the last one sent:
       // a later change, whether its answer came already or not, is what the person chose since.
@@ -118,17 +280,32 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     // Started with the person's own settings (no mode flag): that mode is what Ask returns to.
-    if (type === 'system' && message.subtype === 'init') { this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode); this.emit({ type: 'ready', conversationId: text(message.session_id), model: text(message.model) || null }); return; }
+    if (type === 'system' && message.subtype === 'init') { this.initSeen = true; this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
+      // Started at Auto, Claude names the mode it took: its settings (or the model) can turn Auto off, and then it asks as usual.
+      if (this.launchLevel === 'auto' && !this.modeChanged && !this.autoSaid && text(message.permissionMode)) { this.autoSaid = true; if (text(message.permissionMode) !== 'auto') this.emit({ type: 'notice', text: `Claude did not start in Auto mode (it is in ${text(message.permissionMode)} mode): Claude’s own settings or this model leave Auto off, so it asks as usual.` }); } this.emit({ type: 'ready', conversationId: text(message.session_id), model: text(message.model) || null }); return; }
+    // The whole list again once it changed (2.1.339: an MCP server's prompts arriving after the start).
+    if (type === 'system' && message.subtype === 'commands_changed') { this.commands(message.commands); return; }
+    // 2.1.339 says where each message is (`command_uuid`; state queued, started, completed, or cancelled by Stop). Started
+    // (`begins`), completed or cancelled, it is taken in, as its echo says, or never will be. Queued is not taken in yet.
+    if (type === 'command_lifecycle') { if (message.state === 'started' || message.state === 'completed' || message.state === 'cancelled') this.waiting.delete(text(message.command_uuid)); return; }
     if (type === 'system' && message.subtype === 'background_tasks_changed') {
       // Only subagents hold a turn open: a background shell command may run for ever.
       this.agents = (Array.isArray(message.tasks) ? message.tasks as { task_type?: unknown }[] : []).filter((task) => task?.task_type === 'local_agent').length;
-      if (this.agents > 0) { clearTimeout(this.timer ?? undefined); this.timer = null; }
+      if (this.agents > 0) { this.timers.clear(this.timer); this.timer = null; }
       // The result that ended the turn may never be followed by another: emit the held done after a grace period.
-      else if (this.held && !this.timer) { this.timer = setTimeout(() => this.release(true), HELD_DONE_MS); this.timer.unref?.(); }
+      else if (this.held && !this.timer) this.hold();
       return;
     }
+    // Claude at work on the turn that brings that result (writing, a tool, an approval asked): the grace period starts
+    // again, so a follow-up longer than it is not ended in the middle (and a hierarchy step not cut off).
+    if (this.timer && (type === 'assistant' || type === 'stream_event' || type === 'user' || type === 'control_request')) this.hold();
+    // Claude Code's predicted next message (--prompt-suggestions; 2.1.337 sends `{ type, suggestion, uuid, session_id,
+    // written_at }` about a second after the result, from the second reply on). One that comes after a message was sent is stale.
+    if (type === 'prompt_suggestion') { const suggestion = cleanSuggestion(message.suggestion); if (suggestion && this.owed === 0) this.emit({ type: 'suggestion', text: suggestion }); return; }
+    if (type === 'rate_limit_event') { const said = limitNotice(message.rate_limit_info); if (said && !this.limitsSaid.has(said.key)) { this.limitsSaid.add(said.key); this.emit({ type: 'notice', text: said.text }); } return; }
     if (type === 'system' && message.subtype === 'permission_denied') { this.emit({ type: 'notice', text: text(message.message) || `${text(message.tool_name)} was not allowed.` }); return; }
-    if (type === 'system' && message.subtype === 'api_retry') { this.emit({ type: 'notice', text: 'Claude’s API was busy; retrying.' }); return; }
+    // Said once a reply: Claude Code sends one for every retry (2.1.337: attempt, max_retries, retry_delay_ms, error_status), which filled the chat in an outage.
+    if (type === 'system' && message.subtype === 'api_retry') { if (!this.retrySaid) { this.retrySaid = true; const most = message.max_retries; this.emit({ type: 'notice', text: `Claude’s API was busy; retrying${typeof most === 'number' && most > 0 ? ` (up to ${most} times)` : ''}.` }); } return; }
     if (type === 'stream_event') {
       const event = message.event as { type?: string; delta?: { type?: string; text?: string } } | undefined;
       const id = text((message as { message_id?: unknown }).message_id) || text((message.event as { message?: { id?: unknown } } | undefined)?.message?.id);
@@ -149,6 +326,8 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     if (type === 'user') {
+      // A message of Trace's, echoed as Claude takes it in: it is part of the reply under way.
+      if (message.isReplay === true) { this.echoes = true; this.waiting.delete(text(message.uuid)); return; }
       // Tool results come back to Claude as user messages; the person's own messages are not echoed.
       for (const raw of ((message.message as { content?: unknown[] } | undefined)?.content ?? [])) {
         const block = raw as { type?: string; tool_use_id?: unknown; content?: unknown; is_error?: unknown };
@@ -159,14 +338,14 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     if (type === 'control_request') {
-      const request = message.request as { subtype?: string; tool_name?: unknown; display_name?: unknown; description?: unknown; input?: unknown; permission_suggestions?: unknown } | undefined;
+      const request = message.request as { subtype?: string; tool_name?: unknown; display_name?: unknown; description?: unknown; input?: unknown; permission_suggestions?: unknown; tool_use_id?: unknown } | undefined;
       const requestId = text(message.request_id);
       if (request?.subtype === 'can_use_tool' && requestId) {
         const input = (request.input && typeof request.input === 'object' ? request.input : {}) as Record<string, unknown>;
         const suggestions = Array.isArray(request.permission_suggestions) ? request.permission_suggestions : [];
         this.pending.set(requestId, { input, suggestions });
         const shown = text(request.display_name) || text(request.tool_name); const tool = text(request.tool_name);
-        this.emit({ type: 'permission', requestId, toolName: shown, description: text(request.description), input, canAllowEdits: suggestions.some(acceptsEdits), ...(tool && tool !== shown ? { tool } : {}) });
+        this.emit({ type: 'permission', requestId, toolName: shown, description: text(request.description), input, canAllowEdits: suggestions.some(acceptsEdits), ...(tool && tool !== shown ? { tool } : {}), ...(text(request.tool_use_id) ? { toolUseId: text(request.tool_use_id) } : {}) });
       } else if (requestId) {
         // Requests the host does not handle are answered, so Claude does not wait on them.
         this.line({ type: 'control_response', response: { subtype: 'error', request_id: requestId, error: `Trace does not handle ${request?.subtype ?? 'this request'}.` } });
@@ -179,33 +358,75 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     if (type === 'result') {
+      this.retrySaid = false;
       // The context window of the model this chat runs (its init message named it); subagents' models are not it.
       const usage = message.modelUsage && typeof message.modelUsage === 'object' ? message.modelUsage as Record<string, { contextWindow?: unknown }> : {};
       const own = usage[this.model] ?? (Object.keys(usage).length === 1 ? Object.values(usage)[0] : undefined);
       if (own && typeof own.contextWindow === 'number' && own.contextWindow > 0) this.emit({ type: 'context-window', size: own.contextWindow });
       const isError = message.is_error === true || (typeof message.subtype === 'string' && message.subtype.startsWith('error'));
+      // The messages this result answered (2.1.339 lists them) were taken in, echoed or not.
+      if (Array.isArray(message.user_message_uuids)) for (const uuid of message.user_message_uuids) this.waiting.delete(text(uuid));
+      const notified = (message.origin as { kind?: unknown } | undefined)?.kind === 'task-notification';
+      // The result of a turn Stop already ended (it came late): nothing more ends, the display is told it settled.
+      if (this.stopEnded && this.owed === 0) { this.stopEnded = false; this.stopped = false; this.stopNotice = false; this.emit({ type: 'settled', ...this.stillOpen() }); return; }
       // A Stop or an error ends the turn at once. Otherwise a result while a background subagent runs is held until a later
       // one, and a result of a turn Claude started itself (a subagent's notification) ends no turn of Trace's.
       if (!isError && !this.stopped) {
-        if (this.agents > 0) { this.held = true; return; }
-        if ((message.origin as { kind?: unknown } | undefined)?.kind === 'task-notification' && !this.held) {
+        // Not a turn Claude started itself with nothing owed or held: held, it would end as a `done` nobody is waiting for.
+        if (this.agents > 0 && !(notified && this.owed === 0 && !this.held)) { this.held = true; return; }
+        if (notified && !this.held) {
           // It still wrote a reply, which the conversation shows as being written until it is told the reply ended:
           // dropped whole, "Claude Code is working" stayed on under a Round Table's "Your turn" (seen 2026-11-22, after
-          // background commands reported back). With a reply of Trace's still owed, that reply's own end says so.
-          if (this.owed === 0) this.emit({ type: 'settled' });
+          // background commands reported back). With a reply of Trace's still owed, that reply's own end says so, or the watch.
+          if (this.owed === 0) this.emit({ type: 'settled', ...this.stillOpen() }); else this.watch(this.ending ?? { isError: false, error: null });
           return;
         }
       }
-      this.stopped = false; this.release(false); this.owed = Math.max(0, this.owed - 1);
-      this.emit({ type: 'done', isError, error: isError ? (text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null });
+      // The turn Stop ended says Stopped, as the watch does, not the CLI's own words for it ("Interrupted by the person." read as an error).
+      const stop = isError && (this.stopped || this.stopNotice);
+      const error = isError ? (stop ? STOPPED : text(message.result) || (Array.isArray(message.errors) ? (message.errors as unknown[]).map(text).join(' ') : '') || 'The reply ended with an error.') : null;
+      // A message Claude has not taken in yet starts the next reply: the reply goes on (after Stop too, and the thread says so),
+      // unless that message never shows up (watch).
+      if (this.queued()) { if (isError) this.emit({ type: 'notice', text: this.stopped || this.stopNotice ? 'Stopped. Claude goes on with the message you sent since.' : text(message.result) || 'The reply ended with an error. Claude goes on with the message you sent since.' }); this.stopped = false; this.stopNotice = false; this.release(false); if (isError || !this.ending) this.ending = stop ? this.stopEnd() : { isError, error }; this.watch(this.ending); return; }
+      this.finish(isError, error, stop ? this.stopBy : undefined);
     }
+  }
+  /**
+   * A subagent's message, as steps under its Agent call: its text and tool calls (a summary line, not the input, which
+   * can be a whole file) and its tool results, each cut short. Its thinking, its streamed pieces and the prompt it was
+   * given (a user message's text) are left out: a subagent may take hundreds of steps, and each goes to every phone too.
+   */
+  private subagent(parentId: string, message: Record<string, unknown>) {
+    const steps: SubagentStep[] = [];
+    for (const raw of ((message.message as { content?: unknown[] } | undefined)?.content ?? [])) {
+      const block = raw as { type?: string; text?: unknown; id?: unknown; name?: unknown; input?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown };
+      if (message.type === 'assistant' && block?.type === 'text' && text(block.text).trim()) steps.push({ kind: 'text', text: shorten(text(block.text), SUBAGENT_TEXT_LIMIT) });
+      else if (message.type === 'assistant' && block?.type === 'tool_use') steps.push({ kind: 'tool', id: text(block.id), name: text(block.name), summary: toolSummary(text(block.name), block.input).slice(0, SUBAGENT_SUMMARY_LIMIT) });
+      else if (message.type === 'user' && block?.type === 'tool_result') steps.push({ kind: 'result', toolUseId: text(block.tool_use_id), text: shorten(resultText(block.content), SUBAGENT_TEXT_LIMIT), isError: block.is_error === true });
+    }
+    for (const step of steps) { const index = this.subagentSteps.get(parentId) ?? 0; this.subagentSteps.set(parentId, index + 1); this.emit({ type: 'subagent', parentId, index, step }); }
+  }
+  /** How many steps each subagent has sent, by its Agent call's id. */
+  private subagentSteps = new Map<string, number>();
+  /**
+   * (Re)starts the wait for the result a held `done` is for. It ends the turn only after HELD_DONE_MS without a sign of
+   * work, and never while an approval waits for the person (that turn is still going).
+   */
+  private hold() {
+    this.timers.clear(this.timer);
+    // A message still waiting then is lost too (watch): Claude, idle that long, would have taken it in.
+    this.timer = this.timers.set(() => { this.timer = null; if (this.pending.size) this.hold(); else if (this.held && this.queued()) this.finish(this.ending?.isError ?? false, this.ending?.error ?? null); else this.release(true); }, HELD_DONE_MS);
   }
   /** Drops the held `done` and its timer; with `emit`, sends it first. */
   private release(emit: boolean) {
-    clearTimeout(this.timer ?? undefined); this.timer = null;
-    const held = this.held; this.held = false; if (emit && held) { this.owed = Math.max(0, this.owed - 1); this.emit({ type: 'done', isError: false, error: null }); }
+    this.timers.clear(this.timer); this.timer = null;
+    const held = this.held; this.held = false; if (emit && held && !this.queued()) { this.owed = 0; this.ending = null; this.emit({ type: 'done', isError: false, error: null, ...this.stillOpen() }); }
   }
   /** Background subagents running now, whether a `done` is held for them, the wait for a result after they end, and whether Stop was pressed since the last send. */
-  private agents = 0; private held = false; private timer: ReturnType<typeof setTimeout> | null = null; private stopped = false;
+  private agents = 0; private held = false; private timer: unknown = null; private stopped = false;
+  /** Who pressed the last Stop (interrupt's `by`): what a reply it ended says. */
+  private stopBy: StopBy = 'you';
+  /** Stop was pressed before a message sent since (which clears `stopped`, as that turn is the next one): the interrupted turn's end still says Stopped. */
+  private stopNotice = false;
   private streaming: string | null = null;
 }

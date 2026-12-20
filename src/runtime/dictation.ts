@@ -43,3 +43,11 @@ export function startDictation(heard: (spoken: string) => void, ended: (error: s
   try { recognition.start(); } catch { ended('Dictation could not start. Try again.'); return () => {}; }
   return () => { try { recognition.stop(); } catch { /* Already stopped. */ } };
 }
+/**
+ * Starts dictation and keeps its stop function in `slot` while it listens. A start that failed at once has ended before
+ * it returns: its stop (which does nothing) is not kept, or every later press of the microphone only "stopped" it.
+ */
+export function listenInto(slot: { current: (() => void) | null }, heard: (spoken: string) => void, ended: (failure: string) => void) {
+  let over = false; const stop = startDictation(heard, (failure) => { over = true; slot.current = null; ended(failure); });
+  if (!over) slot.current = stop;
+}

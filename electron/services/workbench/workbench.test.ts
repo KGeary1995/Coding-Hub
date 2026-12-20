@@ -5,7 +5,8 @@ import os from 'node:os';
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
-import { Backups, resolveStorageRoot } from './backups';
+import { Backups, RESTORE_TRIES, activateRestore, resolveStorageRoot } from './backups';
+import { RemoteServer, type RemoteHost } from '../remote/remote-server';
 import { ClaudeProfiles } from '../cli/claude-profiles';
 import { NativeSessions } from './native-sessions';
 import { Tasks, scopesOverlap, matchesScope, taskPrompt } from './tasks';
@@ -35,6 +36,19 @@ describe('backup and restore integrity', () => {
       const read = new DatabaseSync(path.join(restored.restoredPath, 'storage.db')); try { expect(read.prepare('SELECT value FROM records').get()?.value).toBe('preserved'); } finally { read.close(); }
       expect(fs.existsSync(path.join(restored.restoredPath, 'claude-profiles/private/.credentials.json'))).toBe(false); expect(fs.readFileSync(path.join(active, 'claude-profiles/private/.credentials.json'), 'utf8')).toBe('NEVER EXPORT');
     } finally { db.close(); }
+  });
+  it('restored rules from a backup made before the approval record wait for one approval; a newer backup keeps its own', async () => {
+    for (const older of [true, false]) {
+      const root = fixture(); const profile = path.join(root, 'profile'); const active = path.join(root, 'data'); fs.mkdirSync(active);
+      const rules = new RulesService(active); rules.save('Backed up rules', rules.read([]).revision, []); if (older) fs.rmSync(path.join(active, 'shared-rules-approved.json'));
+      const service = new Backups(active, active, profile, '1.6.0', { ready: async () => {}, exportFile: async () => null, importFile: async () => null, confirmRestore: async () => true });
+      const created = await service.execute({ action: 'backup-create', includeLogs: false }) as any; const restored = await service.execute({ action: 'backup-restore', id: created.record.id }) as any;
+      const back = new RulesService(restored.restoredPath); expect(back.read([]).content).toBe('Backed up rules');
+      if (older) { expect(back.read([]).pending).toEqual({ from: 'a restored backup', at: '' }); expect(back.approve(back.read([]).revision).pending).toBeUndefined(); }
+      else expect(back.read([]).pending).toBeUndefined();
+      // The update migration is unchanged: the same rules without a record, not restored, count as made here.
+      if (older) expect(rules.read([]).pending).toBeUndefined();
+    }
   });
   it('rebases app-managed paths in restored SQLite while preserving external repositories', async () => {
     const root = fixture(); const active = path.join(root, 'data'); fs.mkdirSync(active); const report = path.join(active, 'coaching/reports/report');
@@ -80,15 +94,97 @@ describe('backup and restore integrity', () => {
   }, 60000);
   it('keeps this computer’s identity, phones and linked computers through a restore, and never puts them in a backup', async () => {
     const root = fixture(); const active = path.join(root, 'data'); fs.mkdirSync(active); const machine = JSON.stringify({ id: randomUUID(), name: 'Desk' });
-    fs.writeFileSync(path.join(active, 'machine.json'), machine); fs.writeFileSync(path.join(active, 'remote-devices.json'), '[]'); fs.writeFileSync(path.join(active, 'linked-computers.json'), '[]'); fs.writeFileSync(path.join(active, 'remote-unlinked.json'), '[]'); fs.writeFileSync(path.join(active, 'device-sync.json'), '{}'); fs.writeFileSync(path.join(active, 'preferences.json'), '{}');
+    fs.writeFileSync(path.join(active, 'machine.json'), machine); fs.writeFileSync(path.join(active, 'remote-devices.json'), '[]'); fs.writeFileSync(path.join(active, 'linked-computers.json'), '[]'); fs.writeFileSync(path.join(active, 'remote-unlinked.json'), '[]'); fs.writeFileSync(path.join(active, 'linked-unlinking.json'), '[]'); fs.writeFileSync(path.join(active, 'linked-revocations.json'), '{}'); fs.writeFileSync(path.join(active, 'remote-removed-phones.json'), '[]'); fs.writeFileSync(path.join(active, 'device-sync.json'), '{}'); fs.writeFileSync(path.join(active, 'preferences.json'), '{}');
     const service = new Backups(active, active, path.join(root, 'profile'), '1.6.0', { ready: async () => {}, exportFile: async () => null, importFile: async () => null, confirmRestore: async () => true });
     const created = await service.execute({ action: 'backup-create', includeLogs: false }) as any; expect(created.record.files).toBe(1);
     fs.writeFileSync(path.join(active, 'remote.json'), JSON.stringify({ enabled: true }));
     const restored = await service.execute({ action: 'backup-restore', id: created.record.id }) as any;
+    // Nothing of this computer's is copied while Trace still runs on the old folder; it moves over at the next start.
+    expect(fs.existsSync(path.join(restored.restoredPath, 'machine.json'))).toBe(false);
+    expect(resolveStorageRoot(active, path.join(root, 'profile'))).toBe(restored.restoredPath); expect(activateRestore(active, path.join(root, 'profile'), restored.restoredPath)).toEqual({ left: [], retry: false });
+    expect(fs.existsSync(path.join(active, 'machine.json'))).toBe(false); expect(JSON.parse(fs.readFileSync(path.join(root, 'profile', 'storage-location.json'), 'utf8'))).toEqual({ base: active, directory: restored.restoredPath });
     expect(fs.readFileSync(path.join(restored.restoredPath, 'machine.json'), 'utf8')).toBe(machine); expect(JSON.parse(fs.readFileSync(path.join(restored.restoredPath, 'remote.json'), 'utf8'))).toEqual({ enabled: true });
     expect(fs.existsSync(path.join(restored.restoredPath, 'linked-computers.json'))).toBe(true); expect(fs.existsSync(path.join(restored.restoredPath, 'remote-devices.json'))).toBe(true);
-    // Computers removed here still need a code to link again; the sync baseline belongs to the old data, not this computer.
-    expect(fs.existsSync(path.join(restored.restoredPath, 'remote-unlinked.json'))).toBe(true); expect(fs.existsSync(path.join(restored.restoredPath, 'device-sync.json'))).toBe(false);
+    // Keys this computer still owes an unlink or a linked computer a revocation, and phones removed here, stay this computer's; the sync baseline belongs to the old data, not this computer.
+    for (const name of ['remote-unlinked.json', 'linked-unlinking.json', 'linked-revocations.json', 'remote-removed-phones.json']) expect(fs.existsSync(path.join(restored.restoredPath, name)), name).toBe(true); expect(fs.existsSync(path.join(restored.restoredPath, 'device-sync.json'))).toBe(false);
+  });
+  describe('device changes while a restore waits for the restart', () => {
+    const phone = randomUUID(); const other = randomUUID(); const computer = randomUUID(); const passedOn = randomUUID();
+    const host = { sessions: () => [], running: () => [], write: () => {} } as unknown as RemoteHost;
+    /** Two phones (one may run channels), a linked computer and a phone it passed on; a computer this one linked to. */
+    const setUp = () => {
+      const root = fixture(); const active = path.join(root, 'data'); const profile = path.join(root, 'profile'); fs.mkdirSync(active); fs.writeFileSync(path.join(active, 'preferences.json'), '{}');
+      const device = (id: string, name: string, extra: object = {}) => ({ id, name, tokenHash: 'a'.repeat(64), createdAt: new Date().toISOString(), lastSeen: null, ...extra });
+      fs.writeFileSync(path.join(active, 'remote-devices.json'), JSON.stringify([device(phone, 'Phone', { canRun: true }), device(other, 'Tablet'), device(computer, 'Laptop', { kind: 'computer', machineId: randomUUID() }), device(passedOn, 'Laptop phone', { relayKey: `${computer}:k` })]));
+      fs.writeFileSync(path.join(active, 'linked-computers.json'), JSON.stringify([{ id: 'desk' }])); fs.writeFileSync(path.join(active, 'linked-revocations.json'), '{}');
+      return { root, active, profile, remote: new RemoteServer(active, host, 0) };
+    };
+    /** Backs up, restores (`during` runs while the restore asks to confirm), runs `after`, then starts on the restored data. */
+    const restore = async (active: string, profile: string, during: () => void, after: () => void = () => {}) => {
+      const service = new Backups(active, active, profile, '1.6.0', { ready: async () => {}, exportFile: async () => null, importFile: async () => null, confirmRestore: async () => { during(); return true; } });
+      const created = await service.execute({ action: 'backup-create', includeLogs: false }) as any; const restored = await service.execute({ action: 'backup-restore', id: created.record.id }) as any; after();
+      const next = resolveStorageRoot(active, profile); expect(next).toBe(restored.restoredPath); return { next, activation: activateRestore(active, profile, next) };
+    };
+    const listed = (root: string) => new RemoteServer(root, host, 0).status().devices.map((item) => ({ id: item.id, canRun: item.canRun }));
+    it('a phone removed during the confirmation stays removed, and a later start moves nothing again', async () => {
+      const { active, profile, remote } = setUp(); const { next, activation } = await restore(active, profile, () => remote.revoke(phone));
+      expect(activation).toEqual({ left: [], retry: false }); expect(listed(next).map((item) => item.id)).toEqual([other, computer, passedOn]);
+      // The old folder keeps no pairing to come back from, and a second start does not take one written there since.
+      expect(fs.existsSync(path.join(active, 'remote-devices.json'))).toBe(false); expect(listed(active)).toEqual([]);
+      fs.copyFileSync(path.join(next, 'remote-devices.json'), path.join(active, 'remote-devices.json')); new RemoteServer(next, host, 0).revoke(other);
+      expect(activateRestore(active, profile, next)).toEqual({ left: [], retry: false }); expect(listed(next).map((item) => item.id)).toEqual([computer, passedOn]);
+    });
+    it('a phone removed after the confirmation, before the restart, stays removed', async () => {
+      const { active, profile, remote } = setUp(); const { next } = await restore(active, profile, () => {}, () => remote.revoke(phone));
+      expect(listed(next).map((item) => item.id)).not.toContain(phone);
+    });
+    it('a phone no longer allowed to run channels stays watch-only', async () => {
+      const { active, profile, remote } = setUp(); const { next } = await restore(active, profile, () => {}, () => remote.setCanRun(phone, false));
+      expect(listed(next).find((item) => item.id === phone)).toEqual({ id: phone, canRun: false });
+    });
+    it('a linked computer removed (with the phone it passed on) and a computer unlinked stay so', async () => {
+      const { active, profile, remote } = setUp();
+      const { next } = await restore(active, profile, () => remote.revoke(computer), () => { fs.writeFileSync(path.join(active, 'linked-computers.json'), '[]'); fs.writeFileSync(path.join(active, 'linked-revocations.json'), JSON.stringify({ desk: 'owed' })); });
+      expect(listed(next).map((item) => item.id)).toEqual([phone, other]);
+      expect(JSON.parse(fs.readFileSync(path.join(next, 'linked-computers.json'), 'utf8'))).toEqual([]); expect(JSON.parse(fs.readFileSync(path.join(next, 'linked-revocations.json'), 'utf8'))).toEqual({ desk: 'owed' });
+    });
+    /** The old folder's device list held: `times` failed moves (Infinity: always), and a copy that fails too unless `copies`. */
+    const held = (active: string, times: number, copies = false) => {
+      const rename = fs.renameSync; const copy = fs.copyFileSync; const source = path.join(active, 'remote-devices.json'); let failures = 0;
+      const renames = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => { if (String(from) === source && failures++ < times) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); rename(from, to); });
+      const copied = vi.spyOn(fs, 'copyFileSync').mockImplementation((from, to, mode) => { if (String(from) === source && !copies) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); copy(from, to, mode); });
+      return () => { renames.mockRestore(); copied.mockRestore(); };
+    };
+    const pointer = (profile: string) => JSON.parse(fs.readFileSync(path.join(profile, 'storage-location.json'), 'utf8'));
+    it('moves a file held for a moment on a second try', async () => {
+      const { active, profile, remote } = setUp(); const release = held(active, 2);
+      try { const { next, activation } = await restore(active, profile, () => remote.revoke(phone)); expect(activation).toEqual({ left: [], retry: false }); expect(listed(next).map((item) => item.id)).toEqual([other, computer, passedOn]); expect(pointer(profile).machineFrom).toBeUndefined(); } finally { release(); }
+    });
+    it('copies a file it cannot move, as the old Trace left it, and removes it there', async () => {
+      const { active, profile, remote } = setUp(); const release = held(active, Infinity, true);
+      try { const { next, activation } = await restore(active, profile, () => {}, () => remote.setCanRun(phone, false)); expect(activation).toEqual({ left: [], retry: false }); expect(listed(next).find((item) => item.id === phone)).toEqual({ id: phone, canRun: false }); } finally { release(); }
+      expect(fs.existsSync(path.join(active, 'remote-devices.json'))).toBe(false);
+    });
+    it('takes a file still held at the first start at the next one, never an older copy meanwhile', async () => {
+      const { active, profile, remote } = setUp(); const release = held(active, Infinity); let next = '';
+      try { const restored = await restore(active, profile, () => remote.revoke(phone)); next = restored.next; expect(restored.activation).toEqual({ left: ['remote-devices.json'], retry: true }); expect(listed(next)).toEqual([]); expect(fs.existsSync(path.join(next, 'linked-computers.json'))).toBe(true); expect(pointer(profile).machineFrom).toBe(active); } finally { release(); }
+      expect(activateRestore(active, profile, next)).toEqual({ left: [], retry: false }); expect(listed(next).map((item) => item.id)).toEqual([other, computer, passedOn]); expect(pointer(profile).machineFrom).toBeUndefined();
+    });
+    it('never replaces a file the restored data has since, and stops looking', async () => {
+      const { active, profile, remote } = setUp(); const release = held(active, Infinity); let next = '';
+      try { next = (await restore(active, profile, () => {})).next; } finally { release(); }
+      // Paired on the restored data before the next start (here: an empty list after removing one).
+      fs.writeFileSync(path.join(next, 'remote-devices.json'), '[]'); remote.revoke(other);
+      expect(activateRestore(active, profile, next)).toEqual({ left: [], retry: false }); expect(listed(next)).toEqual([]); expect(pointer(profile)).toEqual({ base: active, directory: next });
+    });
+    it('gives up after a few starts, losing the pairing rather than using an older copy, and says so', async () => {
+      const { active, profile } = setUp(); const release = held(active, Infinity);
+      try { const { next, activation } = await restore(active, profile, () => {}); const results = [activation];
+        for (let start = 0; start < RESTORE_TRIES; start++) results.push(activateRestore(active, profile, next));
+        expect(results.map((item) => item.retry)).toEqual([...Array(RESTORE_TRIES).fill(true), false]); expect(results.every((item) => item.left.join() === 'remote-devices.json')).toBe(true);
+        expect(pointer(profile)).toEqual({ base: active, directory: next }); expect(activateRestore(active, profile, next)).toEqual({ left: [], retry: false }); expect(listed(next)).toEqual([]);
+      } finally { release(); }
+    });
   });
   it('after a restore, sync neither deletes templates made since the backup nor replaces newer shared rules', async () => {
     const root = fixture(); const drive = path.join(root, 'drive'); fs.mkdirSync(drive);
@@ -123,6 +219,24 @@ describe('backup and restore integrity', () => {
     const unconfirmed = new Backups(active, active, path.join(root, 'profile'), '1.6.0', { ready: async () => {}, exportFile: async () => null, importFile: async () => null, confirmRestore: async () => true });
     const kept = await unconfirmed.execute({ action: 'backup-create', includeLogs: false }) as any;
     await expect(unconfirmed.execute({ action: 'backup-delete', id: kept.record.id })).rejects.toMatchObject({ code: 'BACKUP_DELETE_UNAVAILABLE' }); expect(fs.existsSync(path.join(active, 'backups', kept.record.id + '.hub-backup.gz'))).toBe(true);
+  });
+  it('copies memory notes the memory server moves to archive/ or removes while the backup reads them', async () => {
+    const root = fixture(); const active = path.join(root, 'data'); const project = path.join(active, 'memory', 'proj'); fs.mkdirSync(project, { recursive: true });
+    const moved = randomUUID(); const removed = randomUUID(); const kept = randomUUID();
+    for (const id of [moved, removed, kept]) fs.writeFileSync(path.join(project, id + '.json'), JSON.stringify({ id }));
+    // As MemoryService.makeRoom (another process) would, between the backup listing the folder and reading the file.
+    const stat = fs.promises.stat; const raced = new Set<string>();
+    const spy = vi.spyOn(fs.promises, 'stat').mockImplementation(async (file, ...rest) => {
+      const name = path.basename(String(file), '.json');
+      if (path.dirname(String(file)) === project && !raced.has(name)) { raced.add(name); if (name === moved) { fs.mkdirSync(path.join(project, 'archive'), { recursive: true }); fs.renameSync(String(file), path.join(project, 'archive', name + '.json')); } if (name === removed) fs.rmSync(String(file)); }
+      return (stat as (...args: unknown[]) => Promise<fs.Stats>)(file, ...rest);
+    });
+    const service = new Backups(active, active, path.join(root, 'profile'), '1.6.0', { ready: async () => {}, exportFile: async () => null, importFile: async () => null, confirmRestore: async () => true });
+    try {
+      const created = await service.execute({ action: 'backup-create', includeLogs: false }) as any; expect(created.record.files).toBe(2);
+      spy.mockRestore(); const restored = await service.execute({ action: 'backup-restore', id: created.record.id }) as any;
+      expect(fs.existsSync(path.join(restored.restoredPath, 'memory/proj/archive', moved + '.json'))).toBe(true); expect(fs.existsSync(path.join(restored.restoredPath, 'memory/proj', kept + '.json'))).toBe(true);
+    } finally { spy.mockRestore(); }
   });
 });
 describe('native history and task scope', () => {
@@ -197,6 +311,29 @@ describe('native history and task scope', () => {
     const listed = tasks.list(); expect(listed.find((t) => t.id === saved.id)!.pullRequest).toBe('https://github.com/owner/repo/pull/7'); expect(listed.find((t) => t.id === other.id)!.pullRequest).toBeUndefined();
     const detail = await tasks.execute({ action: 'task-detail', id: saved.id }) as any; expect(detail.head).toMatch(/^[0-9a-f]{7,}$/); expect(typeof detail.branch).toBe('string');
     expect((await tasks.execute({ action: 'task-save', id: saved.id, title: 'Settings', directory: root, sessionId: saved.sessionId, scope: ['src/**'], status: 'review', notes: 'kept', verificationId: null }) as any).pullRequest).toBe('https://github.com/owner/repo/pull/7');
+  });
+  it('sends a task only to a channel working in its project: another project is refused until the channel is back', async () => {
+    const repo = () => { const root = fixture(); execFileSync('git', ['init'], { cwd: root }); return root; };
+    const app = repo(); const academy = repo(); const plain = fixture(); fs.mkdirSync(path.join(app, 'web'));
+    // The channel's folder as the host knows it (its running program's): moved to another project after the task was saved.
+    let channel = app; const tasks = new Tasks(fixture(), new Verification(fixture(), async () => true), () => channel); const session = randomUUID();
+    const saved = await tasks.execute({ action: 'task-save', title: 'Fix the login', directory: app, sessionId: session, scope: ['src/**'], status: 'queued', notes: '', verificationId: null }) as any;
+    for (const elsewhere of [academy, plain]) {
+      channel = elsewhere;
+      await expect(tasks.execute({ action: 'task-send', id: saved.id })).rejects.toThrow(`Not sent: this task is for ${saved.directory}, but its channel works in ${elsewhere}. Edit the task to choose the channel's folder or another channel, or open the channel in the task's folder.`);
+      // Nothing marked: still in To do, never sent.
+      expect(tasks.list().find((t) => t.id === saved.id)).toMatchObject({ status: 'queued' }); expect(tasks.list().find((t) => t.id === saved.id)!.sentAt).toBeUndefined();
+    }
+    // Back in the task's project: sent, and the prompt does not name a folder it already works in.
+    channel = app; const sent = await tasks.execute({ action: 'task-send', id: saved.id }) as any; expect(sent.task.status).toBe('active'); expect(sent.prompt).not.toContain('Work in the folder');
+    // A folder of the same repository: the task is for app/web, the channel at the top; the prompt names the folder, and the files are relative to it.
+    const web = await tasks.execute({ action: 'task-save', title: 'Fix the page', directory: path.join(app, 'web'), sessionId: session, scope: ['src/**'], status: 'queued', notes: '', verificationId: null }) as any;
+    const inWeb = await tasks.execute({ action: 'task-send', id: web.id }) as any;
+    expect(inWeb.prompt).toContain(`Work in the folder ${web.directory}; the files below are relative to it. Change only these files or folders: src/**.`);
+    // A channel gone (not running, nowhere saved) cannot be compared: as before.
+    const unknown = new Tasks(fixture(), new Verification(fixture(), async () => true), () => null);
+    const loose = await unknown.execute({ action: 'task-save', title: 'Fix it', directory: app, sessionId: session, scope: ['**'], status: 'queued', notes: '', verificationId: null }) as any;
+    expect((await unknown.execute({ action: 'task-send', id: loose.id }) as any).task.status).toBe('active');
   });
 });
 describe('a task moved into a worktree', () => {

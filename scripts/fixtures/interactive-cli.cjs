@@ -72,7 +72,7 @@ function channelTool(name, args) {
   const configs = process.argv.flatMap((value, index) => process.argv[index - 1] === '--config' && value.startsWith('mcp_servers.trace-channels.') ? [value.slice('mcp_servers.trace-channels.'.length)] : []);
   const field = (key) => configs.find((value) => value.startsWith(key + '='))?.slice(key.length + 1);
   let server = null;
-  if (field('command')) server = { command: JSON.parse(field('command')), args: JSON.parse(field('args')), env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: JSON.parse(/CODING_HUB_CHANNEL_TOOLS_URL=("[^"]+")/.exec(field('env') ?? '')?.[1] ?? '""') } };
+  if (field('command')) server = { command: JSON.parse(field('command')), args: JSON.parse(field('args')), env: { ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_FILE: JSON.parse(/CODING_HUB_CHANNEL_TOOLS_FILE=("(?:[^"\\]|\\.)+")/.exec(field('env') ?? '')?.[1] ?? '""') } };
   else { const at = process.argv.indexOf('--mcp-config'); for (const file of at >= 0 ? process.argv.slice(at + 1) : []) { try { server = JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers?.['trace-channels'] ?? server; } catch { /* Not a config file. */ } } }
   if (!server) { console.log('TOOL:none'); return; }
   const child = require('node:child_process').spawn(server.command, server.args, { env: { ...process.env, ...server.env }, stdio: ['pipe', 'pipe', 'ignore'] });

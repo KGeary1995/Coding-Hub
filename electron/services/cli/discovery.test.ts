@@ -156,6 +156,9 @@ describe('npm launchers on Windows', () => {
     // A launcher whose package Trace cannot find: cmd.exe would run it, and treat & or | in arguments as commands.
     await writeFile(path.join(shim, 'claude.cmd'), '@echo off\r\nnode "%~dp0\missing\cli.js" %*\r\n');
     await expect(findExecutable('claude', { PATH: shim })).rejects.toThrow();
+    // Discovery says which it was: a launcher that is there but unreadable is not a CLI that was not found.
+    expect(await discoverEngine('claude', { PATH: shim }, { authentication: false })).toMatchObject({ executable: null, code: 'UNSUPPORTED_WINDOWS_SHIM', info: { executable: null } });
+    expect((await discoverEngine('claude', { PATH: bin }, { authentication: false })).code).toBe('CLI_NOT_FOUND');
     await writeFile(path.join(bin, 'claude.exe'), 'MZ');
     const found = await findExecutable('claude', { PATH: [shim, bin].join(path.delimiter) });
     expect(found.file).toBe(path.join(bin, 'claude.exe')); expect(found.file).not.toMatch(/\.cmd$/i);

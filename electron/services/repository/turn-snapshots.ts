@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,8 +8,12 @@ import { hostEnvironment } from '../cli/discovery';
 import { readOnlyGitOptions } from './git-safety';
 import { execFileTree, type TreeError } from './process-tree';
 
-/** Snapshots kept for each channel; older ones are let go (their files can then no longer be put back). */
-export const SNAPSHOT_KEEP = 20;
+/**
+ * Snapshots kept for each channel; older ones are let go (their files can then no longer be put back). A turn usually
+ * adds one (its start is the previous turn's end when nothing changed between them); edits between turns add a second,
+ * so 40 still reaches back about 20 turns, as 20 did before turns' starts were kept. Unchanged files cost nothing extra.
+ */
+export const SNAPSHOT_KEEP = 40;
 /** More new (untracked, not ignored) bytes than this and no snapshot is taken: each would add them to the repository's objects. */
 const NEW_BYTES_LIMIT = 200 * 1024 * 1024;
 /** A turn's last file writes land within this after its end is reported; turns ending close together make one snapshot. */
@@ -23,9 +28,17 @@ export interface SnapshotChannel { id: string; engine: string; seatedAt?: string
 export const snapshotsFor = (channel: SnapshotChannel) => channel.engine !== 'shell' && !channel.seatedAt;
 const prefix = (sessionId: string) => `refs/trace/snapshots/${sessionId}`;
 const redoRef = (sessionId: string) => `refs/trace/redo/${sessionId}`;
+/** The snapshot an Undo put back, kept with its Redo: what the files must still be for Redo to change nothing else. */
+const redoFromRef = (sessionId: string) => `refs/trace/redo-from/${sessionId}`;
 const unavailable = (sessionId: string, reason = NOT_GIT): UndoStatus => ({ sessionId, available: false, canUndo: false, canRedo: false, reason });
 
-interface Entry { n: number; ref: string; commit: string; tree: string }
+/**
+ * When a snapshot was taken: `before` a turn (or as the channel started), `after` one ended, or `other` (a Redo, or one
+ * kept by an older Trace). Undo back to an `after` one puts back changes made since that turn ended, not a turn.
+ */
+type Kind = 'before' | 'after' | 'other';
+const SUBJECTS: Record<Kind, string> = { before: 'Trace snapshot before a turn', after: 'Trace snapshot after a turn', other: 'Trace snapshot for Undo last turn' };
+interface Entry { n: number; ref: string; commit: string; tree: string; kind: Kind }
 /** One repository: its top folder, the options that keep its own config from running programs, and the empty tree (attributes source). */
 interface Repo { root: string; safe: string[]; attr?: string }
 
@@ -84,14 +97,15 @@ async function currentTree(repo: Repo): Promise<string> {
   try { return await attempt(true); } catch (error) { if (error instanceof HubError && error.code === 'UNDO_GIT_FAILED') return attempt(false); throw error; }
 }
 
-async function commit(repo: Repo, tree: string) {
+async function commit(repo: Repo, tree: string, kind: Kind = 'other') {
   const head = await run(repo, ['rev-parse', '-q', '--verify', 'HEAD^{commit}']).then((out) => out.trim(), () => '');
-  return (await run(repo, ['commit-tree', '--no-gpg-sign', ...(head ? ['-p', head] : []), '-m', 'Trace snapshot for Undo last turn', tree])).trim();
+  return (await run(repo, ['commit-tree', '--no-gpg-sign', ...(head ? ['-p', head] : []), '-m', SUBJECTS[kind], tree])).trim();
 }
 async function entries(repo: Repo, sessionId: string): Promise<Entry[]> {
-  const out = await run(repo, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(tree)', prefix(sessionId)]);
-  return out.split('\n').map((line) => line.replace(/\r$/, '').split('\0')).filter((fields) => fields.length === 3)
-    .map(([ref, sha, tree]) => ({ ref, commit: sha, tree, n: Number(ref.slice(ref.lastIndexOf('/') + 1)) })).filter((entry) => Number.isInteger(entry.n)).sort((a, b) => a.n - b.n);
+  const out = await run(repo, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(tree)%00%(contents:subject)', prefix(sessionId)]);
+  const kindOf = (subject: string) => (Object.keys(SUBJECTS) as Kind[]).find((kind) => SUBJECTS[kind] === subject) ?? 'other';
+  return out.split('\n').map((line) => line.replace(/\r$/, '').split('\0')).filter((fields) => fields.length === 4)
+    .map(([ref, sha, tree, subject]) => ({ ref, commit: sha, tree, kind: kindOf(subject), n: Number(ref.slice(ref.lastIndexOf('/') + 1)) })).filter((entry) => Number.isInteger(entry.n)).sort((a, b) => a.n - b.n);
 }
 const redoCommit = (repo: Repo, sessionId: string) => run(repo, ['rev-parse', '-q', '--verify', `${redoRef(sessionId)}^{commit}`]).then((out) => out.trim() || null, () => null);
 
@@ -104,7 +118,44 @@ async function changes(repo: Repo, from: string, to: string) {
     if (before !== '000000' && before !== '160000' && (status === 'D' || after === '160000')) remove.push(name);
     if (status !== 'D' && after !== '160000') write.push(name);
   }
-  return { remove, write, count: new Set([...remove, ...write]).size };
+  const names = new Set([...remove, ...write]); return { remove, write, names, count: names.size };
+}
+/** Whether two sets of changed paths meet: the same path, or a folder in one and a file under it in the other (a file and a folder that changed places). */
+function overlap(ours: Iterable<string>, theirs: Set<string>) {
+  const folders = (name: string) => name.split('/').slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join('/'));
+  const under = new Set([...theirs].flatMap(folders));
+  return [...ours].some((name) => theirs.has(name) || under.has(name) || folders(name).some((folder) => theirs.has(folder)));
+}
+
+/**
+ * Refuses a restore that would delete a file Git does not track (one .gitignore lists): `checkout-index -f` puts a file
+ * back by removing a folder in its place with everything in it, and a folder back by removing a file in its place. That
+ * happens where a turn turned a file into a folder (or the reverse) and ignored files have landed there since.
+ */
+async function guardIgnored(repo: Repo, remove: string[], write: string[]) {
+  const leaving = new Set(remove.map((name) => path.resolve(repo.root, name))); const checked = new Set<string>();
+  const kept = async (file: string): Promise<string | null> => {
+    const stat = await fs.promises.lstat(file).catch(() => null); if (!stat) return null;
+    if (!stat.isDirectory()) return leaving.has(file) ? null : file;
+    for (const entry of await fs.promises.readdir(file)) { const found = await kept(path.join(file, entry)); if (found) return found; }
+    return null;
+  };
+  for (const name of write) {
+    const file = path.resolve(repo.root, name); let found = (await fs.promises.lstat(file).catch(() => null))?.isDirectory() ? await kept(file) : null;
+    for (let folder = path.dirname(file); !found && folder.length > repo.root.length && folder.startsWith(repo.root) && !checked.has(folder); folder = path.dirname(folder)) {
+      checked.add(folder); const stat = await fs.promises.lstat(folder).catch(() => null); if (stat && !stat.isDirectory() && !leaving.has(folder)) found = folder;
+    }
+    if (found) throw new HubError('UNDO_IGNORED_IN_WAY', `Putting the files back would delete ${path.relative(repo.root, found).replace(/\\/g, '/')}, which Git does not track, because a file and a folder changed places. Move it out of the way, then try again. No file was changed.`);
+  }
+}
+
+/**
+ * What one Undo or Redo would do, as a fingerprint: the repository, the channel, the direction, every file now (the tree)
+ * and the snapshot put back (and the one let go). The same plan gives the same token, so a confirmation acts only on what
+ * its question counted.
+ */
+function planToken(root: string, sessionId: string, redo: boolean, plan: { now: string; target: { commit: string }; drop: Entry | null }) {
+  return crypto.createHash('sha256').update(JSON.stringify([root, sessionId, redo ? 'redo' : 'undo', plan.now, plan.target.commit, plan.drop?.ref ?? null, plan.drop?.commit ?? null])).digest('hex');
 }
 
 /** Paths in groups short enough for one Windows command line. */
@@ -114,9 +165,8 @@ function groups(names: string[], limit = 6000) {
   if (group.length) result.push(group); return result;
 }
 
-/** Makes the working tree match `to` where it differs from `from`: deletes what `to` lacks, writes the rest. Ignored files and .git are never touched. */
-async function restoreFiles(repo: Repo, from: string, to: string) {
-  const { remove, write, count } = await changes(repo, from, to);
+/** Makes the working tree match `to` where it differs (`changes`, checked by guardIgnored): deletes what `to` lacks, writes the rest. Ignored files and .git are never touched. */
+async function restoreFiles(repo: Repo, to: string, { remove, write, count }: Awaited<ReturnType<typeof changes>>) {
   for (const name of remove) {
     const file = path.resolve(repo.root, name); if (path.relative(repo.root, file).startsWith('..')) continue;
     const stat = await fs.promises.lstat(file).catch(() => null); if (stat && !stat.isDirectory()) await fs.promises.rm(file, { force: true });
@@ -130,18 +180,87 @@ async function restoreFiles(repo: Repo, from: string, to: string) {
   return count;
 }
 
-interface Deps { publish(status: UndoStatus): void; settleMs?: number }
+/** How long a message or Enter waits for its turn's snapshot before it goes anyway (the snapshot then may hold some of the turn). */
+export const TURN_WAIT_MS = 3000;
+interface GateDeps {
+  /** Starts the turn's snapshot (TurnSnapshots.turnStarting); null when none is due. */
+  snapshot(sessionId: string): Promise<void> | null;
+  /** The message that was to start the turn was refused: it did not start one (TurnSnapshots.turnNotStarted). */
+  notStarted(sessionId: string): void;
+  /** The snapshot failed or took longer than the wait: the message went anyway. */
+  problem(kind: 'slow' | 'failed'): void;
+  waitMs?: number;
+}
+/**
+ * What starts a turn (a chat message, Enter in a terminal) reaches the agent only after Undo's snapshot of the files, so
+ * that snapshot never holds the turn's first writes. Only a turn's start waits, and only when a snapshot is due; other
+ * keys go at once, unless something of that channel is already waiting, behind which they queue, so nothing is reordered.
+ */
+export class TurnGate {
+  private held = new Map<string, Promise<void>>();
+  constructor(private deps: GateDeps) {}
+  deliver<T>(sessionId: string, starts: boolean, send: () => T): T | Promise<T> {
+    const queued = this.held.get(sessionId); const snapshot = starts ? this.snapshot(sessionId) : null;
+    const guarded = () => { try { return send(); } catch (error) { if (snapshot) this.deps.notStarted(sessionId); throw error; } };
+    if (!queued && !snapshot) return send();
+    // The last one waiting clears the channel's queue as it is delivered, so keys after it go at once again.
+    let settled: Promise<void> | null = null;
+    const next = (queued ?? Promise.resolve()).then(() => snapshot).then(guarded).finally(() => { if (this.held.get(sessionId) === settled) this.held.delete(sessionId); });
+    settled = next.then(() => {}, () => {}); this.held.set(sessionId, settled);
+    return next;
+  }
+  private snapshot(sessionId: string): Promise<void> | null {
+    let job: Promise<void> | null; try { job = this.deps.snapshot(sessionId); } catch { this.deps.problem('failed'); return null; }
+    if (!job) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((resolve) => { timer = setTimeout(() => { this.deps.problem('slow'); resolve(); }, this.deps.waitMs ?? TURN_WAIT_MS); });
+    return Promise.race([job.catch(() => this.deps.problem('failed')), limit]).finally(() => clearTimeout(timer));
+  }
+}
+
+/**
+ * Keys that waited behind the turn gate (what TurnGate.deliver returned): a failure there (the run ended meanwhile:
+ * STALE_SESSION) is still the sender's, so the window or phone is not told they went in (and does not take them as an
+ * answer); `failed` notes it and the error is passed on. Undefined when they went at once.
+ */
+export const heldInput = (held: unknown, failed: () => void): Promise<void> | undefined => held instanceof Promise ? held.then(() => {}, (error: unknown) => { failed(); throw error; }) : undefined;
+
+/** How often a turn started by Enter is checked for having started at all (TurnSnapshots.watchOpen). */
+const OPEN_CHECK_MS = 5000;
+/**
+ * A channel's last turn: when it started and the files then (its `before` snapshot), and the files at its end once
+ * snapshotted. `ending`: its end's snapshot is still to come (or failed). `unsure`: its start is not known: it ended twice
+ * with no start between, or its start's snapshot read the files after TurnGate stopped waiting and let the message go.
+ * `ended`: when its end was reported.
+ */
+interface TurnFiles { from: number; start: string; end?: string; ending?: boolean; unsure?: boolean; ended?: number }
+/** How many of a channel's earlier turns are kept for turnChanged's `since`. */
+const TURNS_KEPT = 20;
+interface Deps {
+  publish(status: UndoStatus): void; settleMs?: number; /** Tests keep fewer (SNAPSHOT_KEEP). */ keep?: number;
+  /** The run's own signals say its agent is mid-turn (PtyManager.midTurn), whether or not the turn started through Trace's gate. */
+  midTurn?(sessionId: string): boolean;
+  /** Tests check sooner (OPEN_CHECK_MS). */ openCheckMs?: number;
+}
 
 /**
  * Undo last turn (1.39.0). Before each agent turn, Trace keeps the project's files as a commit object under
  * refs/trace/snapshots/<channel>/<n>: written through a temporary index, so the person's index, HEAD, branches and
- * stash never change, and ignored files are never copied. A snapshot is taken when the channel starts and after each
- * turn ends (what the files are "before the next turn"), and skipped when nothing changed. Undo puts back the files of
- * the snapshot before the last turn, keeping what they were for one Redo. One Git job at a time per repository.
+ * stash never change, and ignored files are never copied. A snapshot is taken when the channel starts, when a turn
+ * starts (the person's message, or Enter in a terminal that is not mid-turn), and after each turn ends, and skipped
+ * when nothing changed. Undo puts back the files of the snapshot before the last turn, so edits made between turns (by
+ * the person, another channel or a pull) stay; it keeps the current files for one Redo. One Git job at a time per repository.
  */
 export class TurnSnapshots {
-  private queues = new Map<string, Promise<unknown>>(); private timers = new Map<string, ReturnType<typeof setTimeout>>(); private active = 0;
-  private lastOutput = new Map<string, number>(); private working = new Set<string>();
+  private queues = new Map<string, Promise<unknown>>(); private timers = new Map<string, { timer: ReturnType<typeof setTimeout>; done(): void }>(); private active = 0;
+  private lastOutput = new Map<string, number>(); private working = new Set<string>(); private open = new Set<string>();
+  private openChecks = new Map<string, ReturnType<typeof setInterval>>();
+  /** Per repository, when each channel's files were last snapshotted (a turn's start or end): turns that overlapped (turnChanged). */
+  private recorded = new Map<string, Map<string, number>>();
+  /** Each channel's last turn as its snapshots saw it (turnChanged). */
+  private turns = new Map<string, TurnFiles>(); /** When each channel's turn start was asked for (turnStarting). */ private asked = new Map<string, number>();
+  /** Each channel's turns before its last, the latest last (turnChanged's `since`). */
+  private earlier = new Map<string, TurnFiles[]>();
   constructor(private deps: Deps) {}
   /** A snapshot, undo or redo is under way (updates and backups wait for it). */
   get running() { return this.active > 0; }
@@ -155,27 +274,87 @@ export class TurnSnapshots {
     const root = await snapshotRoot(folder); if (!root) throw new HubError('UNDO_NOT_GIT', NOT_GIT); return root;
   }
 
-  /** An agent channel started, or its turn's files settled: its files now are what the next turn starts from. */
-  async started(channel: SnapshotChannel, folder: string) {
+  /** An agent channel started (or its turn's files settled, `after`): its files now are what the next turn starts from. */
+  async started(channel: SnapshotChannel, folder: string, kind: Kind = 'before') {
     if (!snapshotsFor(channel)) return;
     const root = await snapshotRoot(folder); if (!root) { this.deps.publish(unavailable(channel.id)); return; }
-    await this.serial(root, () => this.record(root, channel.id)).catch((error: unknown) => { if (error instanceof HubError && error.code === 'UNDO_TOO_LARGE') this.deps.publish(unavailable(channel.id, error.message)); else throw error; });
+    await this.serial(root, () => this.record(root, channel.id, kind)).catch((error: unknown) => { if (error instanceof HubError && error.code === 'UNDO_TOO_LARGE') this.deps.publish(unavailable(channel.id, error.message)); else throw error; });
   }
+  /**
+   * The person sent a message (a chat), or pressed Enter in a terminal: when the channel is not mid-turn (nor asking for
+   * an approval), a turn starts now, so the files as they are now are what Undo goes back to. A pending end-of-turn
+   * snapshot is this one: taken later, it could hold the new turn's first writes. null when no snapshot is due, decided
+   * at once, so main.ts holds the message or Enter only when one is (it is delivered once this resolves).
+   */
+  turnStarting(channel: SnapshotChannel, folder: string): Promise<void> | null {
+    // Mid-turn by the run's own signals too: a first request given as launch arguments, or a terminal taken up from the
+    // runner mid-turn, never passed the gate, and a snapshot now would split that turn in two for Undo.
+    if (!snapshotsFor(channel) || this.open.has(channel.id) || this.working.has(channel.id) || this.deps.midTurn?.(channel.id)) return null;
+    this.open.add(channel.id); this.cancelSettle(channel.id); this.watchOpen(channel.id); this.asked.set(channel.id, Date.now());
+    return this.started(channel, folder, 'before');
+  }
+  /**
+   * An Enter that starts no turn (an empty line, /clear) ends no turn either, and `open` would hold back the next turn's
+   * snapshot until a later turn ended. So `open` goes once the channel is quiet (no output for QUIET_MS, no approval asked)
+   * and its CLI's own signals do not say a turn is under way: checked every few seconds rather than once, as a turn that
+   * prints nothing for a while is quiet but still under way when its CLI says so, and an agent that gives no such signal
+   * prints while it works (a spinner, a timer).
+   */
+  private watchOpen(sessionId: string) {
+    clearInterval(this.openChecks.get(sessionId));
+    const timer = setInterval(() => {
+      if (this.open.has(sessionId) && (this.busy(sessionId) || this.deps.midTurn?.(sessionId))) return;
+      this.open.delete(sessionId); clearInterval(timer); if (this.openChecks.get(sessionId) === timer) this.openChecks.delete(sessionId);
+    }, this.deps.openCheckMs ?? OPEN_CHECK_MS);
+    timer.unref?.(); this.openChecks.set(sessionId, timer);
+  }
+  /** The message that was to start a turn was refused (an empty chat message, a stopped channel): the next one starts it. */
+  turnNotStarted(sessionId: string) { this.open.delete(sessionId); }
+  private cancelSettle(sessionId: string) { const pending = this.timers.get(sessionId); if (pending) { clearTimeout(pending.timer); this.timers.delete(sessionId); pending.done(); } }
   /** A turn ended: a snapshot once its last writes have landed (a later end in the same channel replaces this one). */
   turnEnded(channel: SnapshotChannel, folder: string): Promise<void> {
     if (!snapshotsFor(channel)) return Promise.resolve();
-    clearTimeout(this.timers.get(channel.id));
-    return new Promise((resolve, reject) => { this.timers.set(channel.id, setTimeout(() => { this.timers.delete(channel.id); this.started(channel, folder).then(resolve, reject); }, this.deps.settleMs ?? SETTLE_MS)); });
+    this.open.delete(channel.id); this.cancelSettle(channel.id);
+    const turn = this.turns.get(channel.id); if (turn) { if (turn.end !== undefined) turn.unsure = true; turn.ending = true; turn.ended = Date.now(); }
+    return new Promise((resolve, reject) => { this.timers.set(channel.id, { done: resolve, timer: setTimeout(() => { this.timers.delete(channel.id); this.started(channel, folder, 'after').then(resolve, reject); }, this.deps.settleMs ?? SETTLE_MS) }); });
   }
-  private async record(root: string, sessionId: string) {
-    const repo = await open(root); const tree = await currentTree(repo); const list = await entries(repo, sessionId); const last = list.at(-1);
+  private async record(root: string, sessionId: string, kind: Kind) {
+    const at = Date.now(); const repo = await open(root); const tree = await currentTree(repo); const read = Date.now(); const list = await entries(repo, sessionId); const last = list.at(-1);
+    // Nothing changed between the end of a turn and the start of the next: that snapshot is also the one before this turn.
+    if (last?.tree === tree && kind === 'before' && last.kind === 'after') await run(repo, ['update-ref', last.ref, await commit(repo, tree, 'before'), last.commit]);
     if (last?.tree !== tree) {
-      await run(repo, ['update-ref', `${prefix(sessionId)}/${(last?.n ?? 0) + 1}`, await commit(repo, tree)]);
+      await run(repo, ['update-ref', `${prefix(sessionId)}/${(last?.n ?? 0) + 1}`, await commit(repo, tree, kind)]);
       // Files changed since an undo: taking it back now would lose them.
-      await run(repo, ['update-ref', '-d', redoRef(sessionId)]).catch(() => {});
-      for (const old of list.slice(0, Math.max(0, list.length + 1 - SNAPSHOT_KEEP))) await run(repo, ['update-ref', '-d', old.ref]);
+      await run(repo, ['update-ref', '-d', redoRef(sessionId)]).catch(() => {}); await run(repo, ['update-ref', '-d', redoFromRef(sessionId)]).catch(() => {});
+      for (const old of list.slice(0, Math.max(0, list.length + 1 - (this.deps.keep ?? SNAPSHOT_KEEP)))) await run(repo, ['update-ref', '-d', old.ref]);
     }
+    let channels = this.recorded.get(root); if (!channels) this.recorded.set(root, channels = new Map()); channels.set(sessionId, at);
+    const turn = this.turns.get(sessionId); const asked = this.asked.get(sessionId); this.asked.delete(sessionId);
+    const late = asked !== undefined && read - asked > TURN_WAIT_MS;
+    if (kind === 'before') {
+      // A pending end-of-turn snapshot is this one (turnStarting): the last turn ended with these files, unless this read was late.
+      if (turn) { if (turn.ending) { turn.end = tree; turn.ending = false; if (late) turn.unsure = true; } this.earlier.set(sessionId, [...(this.earlier.get(sessionId) ?? []), turn].slice(-TURNS_KEPT)); }
+      this.turns.set(sessionId, { from: at, start: tree, ...(late ? { unsure: true } : {}) });
+    }
+    else if (kind === 'after' && turn) { turn.end = tree; turn.ending = false; }
     this.deps.publish(await this.statusOf(repo, sessionId));
+  }
+  /**
+   * Whether the channel's last turn changed the files, for the automatic checks (a failure goes only to the agent whose
+   * turn did): its snapshots before and after that turn differ. With `since`, every turn of the channel whose end was
+   * reported then or later counts, as the checks cover all changes since their last run: an edit in one turn and a
+   * quick answer in the next is still this channel's change. Null when it cannot be told: no Git, no such turn, one's
+   * end not snapshotted (yet), its start not known (`unsure`), or another channel in the repository snapshotted or at
+   * work since the first began, since snapshots hold the whole folder and that agent's changes would look like this one's.
+   */
+  async turnChanged(channel: SnapshotChannel, folder: string, since?: number): Promise<boolean | null> {
+    const last = this.turns.get(channel.id); if (!snapshotsFor(channel) || !last) return null;
+    const turns = since === undefined ? [last] : [...(this.earlier.get(channel.id) ?? []), last].filter((turn) => turn.ended !== undefined && turn.ended >= since);
+    if (!turns.length || turns.some((turn) => turn.ending || turn.unsure || turn.end === undefined)) return null;
+    const root = await snapshotRoot(folder); if (!root) return null;
+    const from = turns[0].from; const others = [...(this.recorded.get(root) ?? [])].filter(([id]) => id !== channel.id);
+    if (others.some(([id, at]) => at >= from || this.open.has(id) || this.working.has(id) || this.timers.has(id) || this.turns.get(id)?.ending || this.deps.midTurn?.(id))) return null;
+    return turns.some((turn) => turn.end !== turn.start);
   }
   private async statusOf(repo: Repo, sessionId: string): Promise<UndoStatus> {
     return { sessionId, available: true, canUndo: (await entries(repo, sessionId)).length >= 2, canRedo: Boolean(await redoCommit(repo, sessionId)) };
@@ -190,31 +369,55 @@ export class TurnSnapshots {
   private async plan(repo: Repo, sessionId: string, redo: boolean) {
     const now = await currentTree(repo);
     if (redo) {
-      const sha = await redoCommit(repo, sessionId); if (!sha) throw new HubError('REDO_NOTHING', 'There is nothing to redo. Files changed after the undo, or it was already taken back.');
-      return { now, target: { commit: sha, tree: (await run(repo, ['rev-parse', `${sha}^{tree}`])).trim() }, drop: null };
+      const sha = await redoCommit(repo, sessionId); const from = await run(repo, ['rev-parse', '-q', '--verify', `${redoFromRef(sessionId)}^{tree}`]).then((out) => out.trim() || null, () => null);
+      // No record of what Undo put back (a Redo kept by an older Trace): nothing tells whether files changed since, so no Redo.
+      if (!sha || !from) throw new HubError('REDO_NOTHING', 'There is nothing to redo. Files changed after the undo, or it was already taken back.');
+      const tree = (await run(repo, ['rev-parse', `${sha}^{tree}`])).trim();
+      // A file changed since the undo (by the person, another channel or a pull) that Redo would write or delete: refused, so
+      // that work is kept. Files Redo already holds (an undo stopped halfway) are no change, so Redo can still finish it.
+      const edited = (await changes(repo, from, now)).names;
+      if (overlap((await changes(repo, now, tree)).names, edited)) throw new HubError('REDO_CHANGED', 'Files changed after the undo, so Redo would overwrite them. Trace left every file as it is.');
+      return { now, target: { commit: sha, tree }, drop: null, between: false };
     }
     const list = await entries(repo, sessionId); const last = list.at(-1);
     // Files changed after the last snapshot (a turn whose end has not settled yet): that snapshot is how they were before it.
-    if (last && last.tree !== now) return { now, target: last, drop: null };
+    // `between`: back to a snapshot from the end of a turn, so what goes back was changed after that turn, not by one.
+    if (last && last.tree !== now) return { now, target: last, drop: null, between: last.kind === 'after' };
     const before = list.at(-2); if (!before) throw new HubError('UNDO_NOTHING', 'There is nothing to undo yet. No turn of this channel has changed files.');
-    return { now, target: before, drop: last! };
+    return { now, target: before, drop: last!, between: before.kind === 'after' };
   }
-  /** How many files Undo (or Redo) would change, and the repository's top folder. */
-  async preview(channel: SnapshotChannel, folder: string, redo = false): Promise<{ root: string; files: number }> {
+  /**
+   * How many files Undo (or Redo) would change, whether they changed after the last turn rather than in it, the
+   * repository's top folder, and `token`: what was planned (planToken), which the confirmation hands back to `restore`.
+   */
+  async preview(channel: SnapshotChannel, folder: string, redo = false): Promise<{ root: string; files: number; between: boolean; token: string }> {
     const root = await this.rootOf(channel, folder);
-    return this.serial(root, async () => { const repo = await open(root); const plan = await this.plan(repo, channel.id, redo); return { root, files: (await changes(repo, plan.now, plan.target.tree)).count }; });
+    return this.serial(root, async () => { const repo = await open(root); const plan = await this.plan(repo, channel.id, redo); const { remove, write, count } = await changes(repo, plan.now, plan.target.tree); await guardIgnored(repo, remove, write); return { root, files: count, between: plan.between, token: planToken(root, channel.id, redo, plan) }; });
   }
-  /** Undo: the files as they were before the channel's last turn, keeping the current ones for Redo. Redo: those back. */
-  async restore(channel: SnapshotChannel, folder: string, redo = false): Promise<UndoResult> {
+  /**
+   * Undo: the files as they were before the channel's last turn, keeping the current ones for Redo. Redo: those back.
+   * With `token` (from `preview`), only what that preview planned: anything else (files changed since, another snapshot,
+   * another repository) is refused with UNDO_STALE, so it never acts on a set of files the person was not shown.
+   */
+  async restore(channel: SnapshotChannel, folder: string, redo = false, token?: string): Promise<UndoResult> {
     const root = await this.rootOf(channel, folder);
     return this.serial(root, async () => {
       const repo = await open(root); const plan = await this.plan(repo, channel.id, redo);
-      // Kept before a single file changes, so a restore stopped halfway can still be taken back.
-      if (!redo) await run(repo, ['update-ref', redoRef(channel.id), await commit(repo, plan.now)]);
-      const files = await restoreFiles(repo, plan.now, plan.target.tree);
+      if (token !== undefined && token !== planToken(root, channel.id, redo, plan)) throw new HubError('UNDO_STALE', `The files changed after Trace showed what ${redo ? 'Redo' : 'Undo'} would change, so it left every file as it is. Check the new question, then confirm again.`);
+      // Refused (an ignored file in the way) before Redo is kept: a refused Undo leaves no Redo that would do nothing.
+      const diff = await changes(repo, plan.now, plan.target.tree); await guardIgnored(repo, diff.remove, diff.write);
+      // Read again just before writing: a file saved since `plan` read them (another channel's agent, the person) that this
+      // would write or delete would be replaced by its old version, and kept nowhere. Other files saved meanwhile are left
+      // alone, so another agent at work elsewhere in the project does not block it (as Redo's own check).
+      const fresh = await currentTree(repo);
+      if (fresh !== plan.now) { const saved = (await changes(repo, plan.now, fresh)).names; if (overlap(diff.names, saved)) throw new HubError('UNDO_CHANGED', `Files changed while Trace was getting ready to ${redo ? 'redo' : 'undo'}, so it left every file as it is. Wait until no agent is working in this project, then try again.`); }
+      // Kept before a single file changes, so a restore stopped halfway can still be taken back. The files as now, with what
+      // was saved meanwhile, so Redo does not take that save back.
+      if (!redo) { await run(repo, ['update-ref', redoFromRef(channel.id), plan.target.commit]); await run(repo, ['update-ref', redoRef(channel.id), await commit(repo, fresh)]); }
+      const files = await restoreFiles(repo, plan.target.tree, diff);
       if (plan.drop) await run(repo, ['update-ref', '-d', plan.drop.ref]);
       if (redo) {
-        await run(repo, ['update-ref', '-d', redoRef(channel.id)]);
+        await run(repo, ['update-ref', '-d', redoRef(channel.id)]); await run(repo, ['update-ref', '-d', redoFromRef(channel.id)]).catch(() => {});
         const last = (await entries(repo, channel.id)).at(-1); if (last?.tree !== plan.target.tree) await run(repo, ['update-ref', `${prefix(channel.id)}/${(last?.n ?? 0) + 1}`, plan.target.commit]);
       }
       const status = await this.statusOf(repo, channel.id); this.deps.publish(status); return { files, status };
@@ -222,13 +425,30 @@ export class TurnSnapshots {
   }
 
   /** A terminal's output, approval questions and turn ends: what tells whether its agent is mid-turn. */
+  /**
+   * The channel was closed: its Undo copies go from the repository (its snapshots and Redo), with what was remembered of
+   * its turns (owner's decision, 2026-12-15; kept, every channel ever closed left up to SNAPSHOT_KEEP commits there for
+   * good). An end-of-turn snapshot still waiting is dropped first, so it does not bring one back. A folder that is gone
+   * or is no repository has nothing to delete. The folder is the one the channel had when it closed: copies made while
+   * it worked in another repository stay there.
+   */
+  async forget(sessionId: string, folder: string | null): Promise<void> {
+    this.cancelSettle(sessionId); clearInterval(this.openChecks.get(sessionId)); this.openChecks.delete(sessionId);
+    for (const kept of [this.lastOutput, this.turns, this.asked, this.earlier]) kept.delete(sessionId); this.working.delete(sessionId); this.open.delete(sessionId);
+    const root = folder ? await snapshotRoot(folder).catch(() => null) : null; if (!root) return;
+    await this.serial(root, async () => {
+      const repo = await open(root); this.recorded.get(root)?.delete(sessionId);
+      for (const entry of await entries(repo, sessionId)) await run(repo, ['update-ref', '-d', entry.ref]);
+      await run(repo, ['update-ref', '-d', redoRef(sessionId)]).catch(() => {}); await run(repo, ['update-ref', '-d', redoFromRef(sessionId)]).catch(() => {});
+    });
+  }
   activity(event: { type: string; sessionId: string }) {
     if (event.type === 'data') this.lastOutput.set(event.sessionId, Date.now());
     else if (event.type === 'attention') this.working.add(event.sessionId);
-    else if (event.type === 'answered' || event.type === 'started' || event.type === 'exit') { this.working.delete(event.sessionId); if (event.type === 'exit') this.lastOutput.delete(event.sessionId); }
+    else if (event.type === 'answered' || event.type === 'started' || event.type === 'exit') { this.working.delete(event.sessionId); if (event.type !== 'answered') this.open.delete(event.sessionId); if (event.type === 'exit') this.lastOutput.delete(event.sessionId); }
   }
   /** A chat's messages: busy from the person's message until the reply is done. */
-  chatActivity(sessionId: string, type: string) { if (type === 'user' || type === 'permission') this.working.add(sessionId); else if (type === 'done' || type === 'settled') this.working.delete(sessionId); }
+  chatActivity(sessionId: string, type: string) { if (type === 'user' || type === 'permission') this.working.add(sessionId); else if (type === 'done' || type === 'settled') { this.working.delete(sessionId); this.open.delete(sessionId); } }
   /** Whether the channel's agent is mid-turn: answering, asking for approval, or its terminal printed just now. */
   busy(sessionId: string) { return this.working.has(sessionId) || Date.now() - (this.lastOutput.get(sessionId) ?? 0) < QUIET_MS; }
 }

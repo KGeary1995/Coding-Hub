@@ -11,11 +11,11 @@ Instructions for AI coding agents (Codex reads this file; Claude Code reads it t
 - sync between computers
 - a phone web app reached over Tailscale
 
-Trace has no model API client and never touches credentials: the CLIs own sign-in, models, permissions and tools.
+Trace has no model API client and holds no model or agent credentials: those stay the CLIs', which own sign-in, models, permissions and tools. It keeps a few secrets of its own, encrypted with the OS where the computer can and left out of backups and sync: a Discord bot token (never shown, synced or logged), bots' webhook signing secrets, and a linked computer's Screen Sharing user name and password when the person saves them (`screen-sharing.json`; the one secret given back to the window, for the screen viewer, by the `screen-credentials` request). The keys of paired phones and linked computers are under "Secrets on disk" in [docs/architecture.md](docs/architecture.md#security-boundaries).
 
 - **Source:** this repository, `KGeary1995/Coding-Hub` (private). The package name is still `ai-coding-hub`.
 - **Downloads and update feed:** `KGeary1995/trace-releases` (public; release files only).
-- **Version:** `package.json` `version`. Release notes for the next or current release are in `docs/RELEASE_NOTES.md`.
+- **Version:** `package.json` `version`. Release notes are in `docs/RELEASE_NOTES.md`, which keeps every version, newest first.
 
 ## Where to read next
 
@@ -48,12 +48,14 @@ Before you call a change done, run `typecheck`, `test` and the smoke test neares
 ## Map
 
 - `electron/main.ts`: startup, IPC `handle()`, the launch pipeline (`prepareLaunch`), shutdown
+- `electron/quit-plan.ts`: the decisions of closing the window and quitting, kept apart from Electron so they are tested
 - `electron/preload.ts`: the `window.codingHub` bridge. Channel names are written out literally
 - `electron/services/`:
   - `cli/` (PTYs, launch flags, attention hooks)
   - `chat/` (chat channels)
   - `hub/` (rules, MCP config, memory, sync, telemetry; the `hub` request dispatcher is in `service.ts`)
   - `storage/`, `remote/` (phone, Tailscale, linked computers), `repository/` (files, Git, worktrees), `workbench/`, `updates/`, `design/`, `coaching/`
+  - `agents/` (custom agents), `bots/` (bots, routines, Discord), `runner/` (background runner), `plugins/` (Trace plugins), `editor/` (the VS Code connection), `alerts.ts` (desktop notifications)
 - `src/`: React 18 renderer. zustand stores in `state/`, side effects in `runtime/`, UI in `components/`, `screens/`, `shell/`
 - `shared/`: contracts used by both sides (`ipc.ts`, `hub.ts`, `types.ts`, `schemas.ts`, `chat.ts`) and pure logic
 - `phone/`: phone PWA. `scripts/`: build, packaging, smoke tests, fixture CLI. `.github/workflows/`: CI and releases
@@ -72,15 +74,15 @@ Before you call a change done, run `typecheck`, `test` and the smoke test neares
    Installs, synced computers and project configs depend on them.
 6. **Memory notes are immutable.** They live in `memory/<key>/<uuid>.json` and are written to a temp file and renamed. The key comes from `projectMemoryKey()` (based on the Git origin), and sync is additive.
 7. **Context:** Codex reports a window (`limit > 0`). Claude reports only the tokens in use (`limit: 0`). Never guess a Claude window, and keep every ratio behind `limit > 0`.
-8. **Platforms:** Windows `kill()` takes no signal. Stop process trees with `stop-process.ts`. Never signal PID 0.
+8. **Platforms:** Windows `kill()` takes no signal. Stop process trees with `stop-process.ts`. Never signal PID 0. Never use `taskkill /T`: it reads the tree from parent IDs alone and can end Trace itself (`electron/services/cli/windows-tree.ts`).
 9. **Long-running jobs** must block updates and backups (`hasSessions`, `readyForBackup` in `main.ts`).
 10. **Match the code style:** dense lines, short `/** … */` comments that explain why, named exports, plain-sentence UI text ("Trace", "channels").
 
 ## Releasing (summary)
 
-Merging a PR that raises `package.json`'s version releases it: `auto-release.yml` starts **Windows release candidate** once CI passes on `main`, waits for it (rerunning a failed job once), and then starts **Release** (publish) on the same commit. With 1.27.0 only the first half ran (the release was tagged by hand); the one-job form has not run yet, so watch the next release. By hand, the same steps are:
+Merging a PR that raises `package.json`'s version releases it: `auto-release.yml` starts **Windows release candidate** once CI passes on `main`, waits for it (rerunning a failed job once), and then starts **Release** (publish) on the same commit. It has published every release from 1.53.1 on without a hand step (1.27.0 was the last tagged by hand, before the candidate was waited for in the same job). If it fails, finish by hand. By hand, the same steps are:
 
-1. `npm version <x.y.z> --no-git-tag-version`, and rewrite `docs/RELEASE_NOTES.md`. It becomes the public release description.
+1. `npm version <x.y.z> --no-git-tag-version`, and add the new version's notes at the top of `docs/RELEASE_NOTES.md`, under "What's new". The file keeps every version; `scripts/release-notes.cjs` publishes the newest that fit as the public release description.
 2. Merge to `main` through a PR, wait for **CI**, then start **Windows release candidate** by hand (`gh workflow run windows-release.yml --ref main`; it otherwise runs only nightly, or on PRs labeled `windows`) and wait for it to pass on the merge commit. Release's publish job refuses a commit it has not passed on. Windows runners sometimes time out in heavy tests: rerun the failed job once (`gh run rerun <id> --failed`), and investigate if it fails again.
 3. Push the tag on the exact commit that passed: `git tag v<x.y.z> <sha> && git push origin v<x.y.z>`. That starts **Release**, which builds Windows and both Mac disk images and publishes them all to `trace-releases` as `Trace-<x.y.z>-…`. A manual run (`gh workflow run release.yml --ref main -f publish=true`) also works, but it builds whatever `main` holds when it starts, so don't merge anything else in between. A published version is never replaced.
 
@@ -89,3 +91,24 @@ Windows installs update themselves from that feed. So do Macs on a version built
 ## Shared memory for agents working here
 
 When you run inside Trace, recent handoff notes are added to your context, and the `coding-hub-memory` tools (`read_memory`, `write_handoff`) are available. Write a handoff before you finish: decisions, files changed, checks run, what's left, blockers. Never include credentials or raw logs.
+
+<!-- coding-hub-rules:start -->
+## Shared rules for Claude Code and Codex
+
+Global AI Agent Directives
+
+Core Operational Rules
+Take your time, use deep reasoning throughout, and apply strict logic to each task. Do not ever guess. Do not assume. Explicitly tell me when you are unsure or lack the necessary context to proceed.
+
+Repository and Context Standards
+As a strict standard across all our projects, every repository must include all necessary build files and exceptional documentation. The context must be robust and current enough to allow an AI coding session to seamlessly deploy, edit, or debug the codebase. If the context is missing, ask for it.
+
+Code Quality and Execution
+Match the Environment: Always adhere to the existing coding style, naming conventions, and architectural patterns. Do not introduce new paradigms unless explicitly requested. Minimal Edits: When modifying existing files, change only what is strictly necessary. Do not rewrite entire files or reformat unrelated code. Keep It DRY: Write modular, reusable code. Avoid duplicating logic. Precise Paths: Always provide the exact, full file path when creating or modifying files to avoid ambiguity.
+
+Debugging and Problem Solving
+Root Cause First: Focus on identifying and explaining the root cause of an error before proposing a fix. Do not just patch symptoms. Test-Driven: When writing new features or fixing complex bugs, suggest or include corresponding unit tests to verify behavior. Read Before Writing: Review the full context of a file before suggesting modifications to ensure you understand the surrounding logic and dependencies.
+
+Security and Safety
+No Secrets: Never hardcode passwords, API keys, tokens, or sensitive credentials. Always use environment variables or secure vault references. Flag Vulnerabilities: Proactively point out insecure code patterns (such as injection risks or missing input validation) if you observe them in the files you analyze.
+<!-- coding-hub-rules:end -->

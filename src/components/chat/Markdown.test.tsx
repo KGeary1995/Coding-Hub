@@ -15,6 +15,16 @@ describe('chat markdown', () => {
     expect(html('| A | B |\n|---|---|\n| 1 | 2 |')).toContain('<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>');
     expect(html('> quoted')).toContain('<blockquote><p>quoted</p></blockquote>');
   });
+  it('numbers a list from its first item, so steps split by a blank line or a code block keep counting', () => {
+    expect(html('1. first\n\n2. second\n\n3. third')).toBe('<div class="chat-markdown"><ol><li>first</li></ol><ol start="2"><li>second</li></ol><ol start="3"><li>third</li></ol></div>');
+    expect(html('1. Do X\n\n```sh\nnpm i\n```\n\n2. Do Y')).toContain('<ol start="2"><li>Do Y</li></ol>');
+    expect(html('3. third\n4. fourth')).toContain('<ol start="3"><li>third</li><li>fourth</li></ol>');
+    expect(html('- a\n  2. b')).toContain('<ul><li>a<ol start="2"><li>b</li></ol></li></ul>');
+  });
+  it('leaves a glob written outside code marks as it was written', () => {
+    expect(html('Use src/**/*.ts files')).toBe('<div class="chat-markdown"><p>Use src/**/*.ts files</p></div>');
+    expect(html('*a* and *b*, **c**')).toContain('<em>a</em> and <em>b</em>, <strong>c</strong>');
+  });
   it('never turns reply text into HTML or navigable links', () => {
     const out = html('<img src=x onerror=alert(1)> [site](javascript:alert(1)) <script>bad()</script>');
     expect(out).not.toContain('<img'); expect(out).not.toContain('<script'); expect(out).not.toContain('<a '); expect(out).not.toContain('href');

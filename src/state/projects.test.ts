@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Session } from '../../shared/types';
 import { channelProject, inActiveProject, mergeTiles, otherProjects, shownTiles, openProject, projectLabel, setAllProjects, shownChannels, useAllProjects, useShownChannels, useWorktrees, within } from './projects';
 import { arrangeTiles, useWorkspaceStore } from './workspace-store';
+import { projectMenuItems } from '../components/shell/Topbar';
 
 const channel = (id: string, binding: Session['binding'] = { mode: 'workspace' }, patch: Partial<Session> = {}): Session => ({ id, title: id, config: { engine: 'shell' }, binding, status: 'idle', pid: null, runId: null, error: null, createdAt: '', endedAt: null, exitCode: null, logFile: null, ...patch } as Session);
 const tree = { id: 'w1', repository: '/code/alpha', directory: '/home/.coding-hub/worktrees/w1', branch: 'coding-hub/w1', createdAt: '' };
@@ -61,10 +62,31 @@ describe('All projects (the project menu)', () => {
     expect(projectLabel('/code/alpha/', false)).toBe('alpha'); expect(projectLabel('C:\\Code\\Beta', false)).toBe('Beta');
     expect(projectLabel('/code/alpha', true)).toBe('All projects');
   });
-  it('ends when a project opens, whichever way it was opened', () => {
+  it('stays on when a project opens, whichever way: that only moves where new channels start (until 1.62.0 it ended)', () => {
     useWorkspaceStore.setState({ rootDirectory: '/code/alpha', sessions: [] }); useAllProjects.setState({ on: true });
-    useWorkspaceStore.setState({ activeView: 'workspace' }); expect(useAllProjects.getState().on).toBe(true);
-    useWorkspaceStore.getState().setRootDirectory('/code/beta'); expect(useAllProjects.getState().on).toBe(false);
+    useWorkspaceStore.getState().setRootDirectory('/code/beta'); expect(useAllProjects.getState().on).toBe(true);
+    openProject('/code/alpha'); expect(useAllProjects.getState().on).toBe(true); expect(useWorkspaceStore.getState().rootDirectory).toBe('/code/alpha');
+    setAllProjects(false);
+  });
+  it('keeps the grid’s layout and a maximised channel when a project is picked under it, every channel showing still', () => {
+    const dragged = [{ sessionId: 'a', x: 0, y: 0, w: 3, h: 10, minW: 3, minH: 10 }, { sessionId: 'b', x: 0, y: 40, w: 3, h: 10, minW: 3, minH: 10 }];
+    useWorkspaceStore.setState({ rootDirectory: '/code/alpha', sessions: [channel('a'), channel('b', { mode: 'independent', cwd: '/code/beta' })], layoutMode: 'grid' }); setAllProjects(true);
+    useWorkspaceStore.setState({ tiles: dragged, focusedSessionId: 'b' }); openProject('/code/beta');
+    expect(useWorkspaceStore.getState()).toMatchObject({ rootDirectory: '/code/beta', tiles: dragged, focusedSessionId: 'b' });
+    // The open project's channel stays in its folder, as opening another project always leaves it.
+    expect(useWorkspaceStore.getState().sessions[0].binding).toEqual({ mode: 'independent', cwd: '/code/alpha' });
+    setAllProjects(false); useWorkspaceStore.setState({ focusedSessionId: null });
+  });
+  it('is turned off by its own item in the project menu, whose projects say they set where new channels start', () => {
+    const list = [{ folder: '/code/alpha', channels: 1 }, { folder: '/code/beta', channels: 2 }];
+    const on = projectMenuItems(list, '/code/alpha', true).map(({ label, detail, current }) => ({ label, detail, current }));
+    expect(on).toEqual([{ label: 'All projects', detail: 'On · pick to show only alpha’s channels', current: true }, { label: 'alpha', detail: 'New channels start here · 1 channel · /code/alpha', current: true }, { label: 'beta', detail: 'Start new channels here · 2 channels · /code/beta', current: false }]);
+    const off = projectMenuItems(list.slice(1), '/code/alpha', false).map(({ label, detail, current }) => ({ label, detail, current }));
+    expect(off).toEqual([{ label: 'All projects', detail: 'Show every project’s channels at once', current: false }, { label: 'beta', detail: '2 channels · /code/beta', current: false }]);
+    expect(projectMenuItems([], '/code/alpha', false)).toEqual([]);
+    useWorkspaceStore.setState({ rootDirectory: '/code/alpha', sessions: [] }); setAllProjects(true);
+    projectMenuItems(list, '/code/alpha', true)[2].onSelect(); expect(useAllProjects.getState()).toEqual({ on: true }); expect(useWorkspaceStore.getState().rootDirectory).toBe('/code/beta');
+    projectMenuItems(list, '/code/beta', true)[0].onSelect(); expect(useAllProjects.getState()).toEqual({ on: false });
   });
   it('lays the tiles out again to fit when it is turned on or off, or another project opens', () => {
     const dragged = [{ sessionId: 'a', x: 0, y: 0, w: 3, h: 10, minW: 3, minH: 10 }, { sessionId: 'b', x: 0, y: 40, w: 3, h: 10, minW: 3, minH: 10 }];
@@ -81,8 +103,6 @@ describe('All projects (the project menu)', () => {
     // Restored maximised but in another project: not kept so once the worktrees are known (which channels show is known then).
     useWorktrees.setState({ list: [], loaded: false }); useShownChannels.setState({ settled: null }); useWorkspaceStore.setState({ focusedSessionId: 'b' });
     useWorktrees.setState({ list: [], loaded: true }); expect(useWorkspaceStore.getState().focusedSessionId).toBeNull();
-    // Opening the project already open ends All projects too.
-    setAllProjects(true); openProject('/code/alpha'); expect(useAllProjects.getState().on).toBe(false);
     useWorkspaceStore.getState().setRootDirectory('/code/beta');
     // A channel maximised in the last project is not kept so.
     useWorkspaceStore.setState({ focusedSessionId: 'a' }); useWorkspaceStore.getState().setRootDirectory('/code/alpha'); expect(useWorkspaceStore.getState().focusedSessionId).toBeNull();
@@ -93,7 +113,7 @@ describe('which channels show, settled when a project opens', () => {
   it('is not settled for the project opened before, when another opens before it settles', async () => {
     const a = channel('a', { mode: 'independent', cwd: '/a' }); const b = channel('b', { mode: 'independent', cwd: '/b' });
     useWorktrees.setState({ list: [], loaded: true }); useWorkspaceStore.setState({ rootDirectory: '/b', sessions: [a, b], focusedSessionId: 'a' });
-    useShownChannels.setState({ settled: null }); setAllProjects(true); openProject('/a'); await Promise.resolve();
+    useShownChannels.setState({ settled: null }); shownChannels([a, b], '/b', []); openProject('/a'); await Promise.resolve();
     expect(shownChannels([a, b], '/a', []).map((item) => item.id)).toEqual(['a']);
   });
 });

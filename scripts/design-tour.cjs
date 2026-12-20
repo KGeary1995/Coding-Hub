@@ -14,7 +14,7 @@
 //                 Terminal channel's two commands are then also added to the person's own shell history.
 //   TOUR_DEBUG=1  print the whole error of a skipped scene, not just its first line, and take the window as it stood then
 //                 (skip-<scene>.png)
-// Shots (a view taller than the window is taken as -a, -b, … top to bottom, at most ten: Settings needs seven at 1100x800):
+// Shots (a view taller than the window is taken as -a, -b, … top to bottom, at most ten):
 //   00-start (-1100, -contrast)  empty window, no project      01-workspace-idle   project opened, two channels not started
 //   02-channels-running  Claude, Codex and a Terminal running  03-chat             Round Table chat: messages and an approval
 //   04-tile-detail       detail row under a tile header        05-layout-single    one channel maximised
@@ -25,13 +25,15 @@
 //   11-failed-channel-other-page   its notice, on Tasks
 //   12-close-question    Close on a running channel            13-menu-project … 16-menu-new-channel   the top-bar menus
 //   17-command-menu, 18-command-menu-query                     19-changes          diff of a file, delivery column
-//   20-files … 30-settings, 31-34-workflow-*, 35-ai-coaching, 36-verification-profiles, 38-help-topic
-//   then 02, 19, 21, 23, 30 again with -1100 (unless --size) and -contrast (Higher contrast on)
+//   20-files … 30-settings (then each section, 30-settings-agents … -data, and -search), 31-34-workflow-*, 35-ai-coaching, 36-verification-profiles, 38-help-topic
+//   25-bots, 25-bots-bot  the Bots page: a team's overview with its lists, then a bot with its details (three bots saved through the bridge; none runs)
+//   37-chat-commands (-query, -terminal, -grid)  a chat's slash commands under its message box (the Round Table chat, closed first)
+//   then 02, 19, 21, 23, 25, 30 again with -1100 (unless --size) and -contrast (Higher contrast on)
 const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, addChannel, startTable, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, startTable, tileControl, arrange } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { TEST_HIDDEN } = require('./lib/no-drive.cjs');
 const { makeProject, installFixtures } = require('./lib/tour-project.cjs');
@@ -41,11 +43,12 @@ const flag = (name) => flags.find((value) => value === `--${name}` || value.star
 const only = flag('only')?.split(',').map((word) => word.trim().toLowerCase()).filter(Boolean) ?? [];
 const [width, height] = (flag('size') ?? '1440x900').split('x').map(Number);
 const realUsage = flag('real-usage') !== undefined;
+/** Settings' sections (Agent setup's pages among them since 1.65), each shot as 30-settings-<part>. */
+const SETTINGS_SECTIONS = [['agents', 'Agents'], ['accounts', 'Accounts'], ['memory', 'Memory and rules'], ['tools', 'Tools'], ['tasks', 'Tasks and checks'], ['devices', 'Phone and computers'], ['alerts', 'Alerts and budget'], ['appearance', 'Appearance and keyboard'], ['starting', 'Starting and quitting'], ['about', 'Updates and support'], ['data', 'Backup and data']];
 /** The letters a long view's shots end in, top to bottom. */
 const PARTS = 'abcdefghij';
-const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history', 'Session history'], ['23-usage', 'Usage'], ['24-projects', 'Projects'],
-  ['25-accounts', 'Accounts & connections'], ['26-shared-memory', 'Shared memory'], ['27-shared-rules', 'Shared rules'], ['28-mcp-servers', 'MCP servers'],
-  ['29-skills-plugins', 'Skills & plugins'], ['30-settings', 'Settings'], ['35-ai-coaching', 'AI coaching'], ['36-verification-profiles', 'Verification profiles']];
+const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history', 'Session history'], ['23-usage', 'Usage'], ['24-projects', 'Projects'], ['25-bots', 'Bots'],
+  ['26-shared-memory', 'Shared memory'], ['30-settings', 'Settings'], ['35-ai-coaching', 'AI coaching'], ['36-verification-profiles', 'Verification profiles']];
 
 (async () => {
   const started = Date.now();
@@ -163,7 +166,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await tile(3).getByRole('button', { name: 'Start channel', exact: true }).click(); await tile(3).getByRole('textbox', { name: 'Terminal input' }).waitFor({ timeout: 15_000 }); await page.waitForTimeout(2500);
       await typeIn(3, 'git log --oneline'); await terminalShows(3, 'Greeting library');
       await typeIn(3, 'git status --short'); await terminalShows(3, 'farewell.ts');
-      await page.getByRole('button', { name: 'Arrange in grid', exact: true }).click(); await page.mouse.move(1, 1);
+      await arrange(page, 'Grid'); await page.mouse.move(1, 1);
       await shot('02-channels-running');
     });
 
@@ -190,7 +193,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
     await scene('layouts', async () => {
       await (await tileControl(tile(1), 'Isolate channel 1')).click(); await page.mouse.move(1, 1); await shot('05-layout-single');
       await (await tileControl(tile(1), 'Restore grid')).click(); await page.mouse.move(1, 1);
-      for (const [name, label] of [['06-layout-columns', 'Split vertically: columns'], ['07-layout-rows', 'Split horizontally: rows'], ['08-layout-grid', 'Arrange in grid']]) { await page.getByRole('button', { name: label, exact: true }).click(); await page.mouse.move(1, 1); await shot(name); }
+      for (const [name, label] of [['06-layout-columns', 'Columns'], ['07-layout-rows', 'Rows'], ['08-layout-grid', 'Grid']]) { await arrange(page, label); await page.mouse.move(1, 1); await shot(name); }
     });
 
     await scene('09-needs-you', async () => {
@@ -201,7 +204,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await tile(2).locator('.session-attention').waitFor(); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting'));
       await shot('09-needs-you');
       // Its notice is drawn while that tile is not on screen: on another page, and behind a maximised channel.
-      if (wanted('09-needs-you-other-page')) { await open('Changes'); await notice.waitFor(); await page.getByRole('button', { name: 'Unstaged src/greet.ts', exact: true }).waitFor(); await page.locator('[aria-label="Git diff"] .diff-line').first().waitFor(); await shot('09-needs-you-other-page'); await open('Workspace'); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting')); }
+      if (wanted('09-needs-you-other-page')) { await open('Changes'); await notice.waitFor(); await page.getByRole('button', { name: /^src\/greet\.ts, .+, Not included$/ }).waitFor(); await page.locator('[aria-label="Git diff"] .diff-line').first().waitFor(); await shot('09-needs-you-other-page'); await open('Workspace'); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting')); }
       if (wanted('09-needs-you-behind')) {
         await (await tileControl(tile(1), 'Isolate channel 1')).click(); await page.mouse.move(1, 1); await notice.waitFor(); await shot('09-needs-you-behind');
         await (await tileControl(tile(1), 'Restore grid')).click(); await page.mouse.move(1, 1); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting'));
@@ -213,11 +216,11 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       // Answer on it brings the tile back, and the notices leave.
       if (wanted('09-needs-you-scrolled')) {
         await typeIn(1, 'need-approval'); await tile(1).locator('.session-attention').waitFor(); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting'));
-        await page.getByRole('button', { name: 'Split horizontally: rows', exact: true }).click(); await page.mouse.move(1, 1);
+        await arrange(page, 'Rows'); await page.mouse.move(1, 1);
         await page.locator('.session-grid-container').evaluate((grid) => { grid.scrollTop = grid.scrollHeight; }); await notice.filter({ hasText: 'CH1 needs approval' }).waitFor(); await shot('09-needs-you-scrolled');
         await page.getByRole('button', { name: 'Answer CH1 in its terminal', exact: true }).click(); await page.waitForFunction(() => !document.querySelector('.tr-toast.waiting'));
         await page.keyboard.type('y'); await page.keyboard.press('Enter'); await tile(1).locator('.session-attention').waitFor({ state: 'detached' });
-        await page.getByRole('button', { name: 'Arrange in grid', exact: true }).click(); await page.mouse.move(1, 1);
+        await arrange(page, 'Grid'); await page.mouse.move(1, 1);
       }
       await tile(2).getByRole('button', { name: 'Answer in terminal', exact: true }).click(); await page.keyboard.type('y'); await page.keyboard.press('Enter');
     });
@@ -240,7 +243,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await tile(3).getByRole('button', { name: 'Keep', exact: true }).click(); await page.mouse.move(1, 1);
     });
 
-    for (const [name, menu] of [['13-menu-project', 'Project tour-project'], ['14-menu-insight', 'Insight views'], ['15-menu-agent-setup', 'Agent setup'], ['16-menu-new-channel', 'New channel']])
+    for (const [name, menu] of [['13-menu-project', 'Project tour-project'], ['14-menu-activity', 'Activity views'], ['16-menu-new-channel', 'New channel']])
       await view(name, async () => { await page.getByRole('button', { name: menu, exact: true }).click(); await page.getByRole('menu').waitFor(); await shot(name); await page.keyboard.press('Escape'); });
     await view(['17-command-menu', '18-command-menu-query'], async () => {
       await page.getByRole('button', { name: 'Search or run a command', exact: true }).click(); await page.getByRole('dialog', { name: 'Workspace commands' }).waitFor();
@@ -251,7 +254,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
 
     await view('19-changes', async () => {
       await page.getByRole('button', { name: 'Changes', exact: true }).click();
-      await page.getByRole('button', { name: 'Unstaged src/greet.ts', exact: true }).click();
+      await page.getByRole('button', { name: /^src\/greet\.ts, .+, Not included$/ }).click();
       await page.getByLabel('Git diff', { exact: true }).getByText('trimmed', { exact: false }).first().waitFor();
       await longShot('19-changes');
     });
@@ -266,6 +269,15 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await open('Shared memory'); await page.getByText('Automatic memory key for this project', { exact: false }).waitFor();
       await page.getByLabel('Title', { exact: true }).fill('Greeting edge cases'); await page.getByLabel('Notes', { exact: true }).fill('Empty and padded names are handled in greet(); the README example still needs farewell().');
       await page.getByRole('button', { name: 'Save handoff', exact: true }).click(); await page.getByRole('heading', { name: 'Greeting edge cases', exact: true }).waitFor();
+      // Bots for the Bots page: two in this project (one team) and one in a folder of its own. Saved, never run.
+      await page.evaluate(async (folder) => {
+        const ask = async (request) => { const result = await window.codingHub.workbench(request); if (!result.ok) throw new Error(result.error.message); return result.value; };
+        const bot = (name, title, kind, engine, color, instructions) => ({ name, title, avatar: { kind: 'initial', color }, engine: { engine, model: '' }, folder: kind === 'own' ? { kind } : { kind, directory: folder }, instructions, facts: [], skills: [{ name: 'Read check results', description: 'Find the first step that failed and quote the failing line', instructions: 'Read the log from the top.' }], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 8, minutesPerRun: 15 } });
+        const made = await ask({ action: 'bot-save', bot: bot('Scout', 'Team lead', 'project', 'claude', '#4f8cff', 'You lead this team. Each morning, look over the project and tell me what needs me.\nKeep it short.') });
+        await ask({ action: 'bot-save', bot: bot('Vera', 'Reviewer', 'project', 'codex', '#3aa7c9', 'Review every pull request before I see it.\nReport only what you traced in the code, most serious first.') });
+        await ask({ action: 'bot-save', bot: bot('Quill', 'Writer', 'own', 'claude', '#7c5cff', 'Write for someone who does not read code.') });
+        for (const [name, cron] of [['Morning briefing', '0 7 * * 1-5'], ['Weekly tidy-up', '0 8 * * 1']]) await ask({ action: 'bot-routine-save', botId: made.bots[0].id, routine: { name, instruction: 'Look and report.', trigger: { kind: 'schedule', cron, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, target: 'chat', paused: false } });
+      }, project);
       await open('AI coaching');
       await page.getByLabel('Prompt wording', { exact: true }).fill('Fix greet() so it trims names, and add a test'); await page.getByLabel('Prompt outcome notes', { exact: true }).fill('Done in one turn');
       await page.getByRole('button', { name: 'Save prompt example', exact: true }).click();
@@ -282,7 +294,17 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
         await runs.evaluate((list) => { for (let box = list; box; box = box.parentElement) if (getComputedStyle(box).overflowY === 'hidden') box.scrollTop = 0; }); await page.mouse.move(1, 1);
       }
       if (label === 'Usage') { await page.getByRole('button', { name: 'Refresh', exact: true }).first().click(); await page.waitForTimeout(1000); }
+      if (label === 'Bots') await page.locator('.bot-member').nth(1).waitFor();
       await longShot(name);
+      // A bot of the team: its job, facts and Open chat in the middle, its details beside it (over the page, from Details, in a narrow window).
+      if (label === 'Bots') { await page.locator('.bot-member').nth(1).click(); await page.mouse.move(1, 1); await shot(name + '-bot'); await page.locator('.bot-member').first().click(); }
+      // Settings shows one section at a time: each section, and a search, follow 30-settings.
+      if (label === 'Settings') {
+        for (const [part, section] of SETTINGS_SECTIONS) { await openSettings(page, section, false); await longShot(name + '-' + part); }
+        await page.getByLabel('Find a setting', { exact: true }).fill('phone');
+        // The pointer is moved off the list of sections: left on the section pressed last, it drew that one as hovered, which read as chosen.
+        await page.mouse.move(1, 1); await shot(name + '-search'); await page.getByLabel('Find a setting', { exact: true }).fill('');
+      }
     });
     // The Workflow center's tools in their homes (1.31): Failed runs in Session history, Search, Templates in Projects, Support in Settings.
     await view(['31-failed-runs', '32-search'], async () => {
@@ -296,18 +318,31 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
       await longShot('38-help-topic');
     });
 
+    // A chat's slash commands (CommandMenu.tsx): the Round Table chat closed to a chat of its own, the list for a lone /, then narrowed.
+    await view(['37-chat-commands', '37-chat-commands-query', '37-chat-commands-terminal', '37-chat-commands-grid'], async () => {
+      await open('Workspace'); const chat = tile(4); const box = chat.getByPlaceholder(/^Message /);
+      await chat.getByRole('button', { name: 'Close the Round Table', exact: true }).click(); await chat.getByRole('button', { name: 'Close table', exact: true }).click(); await chat.locator('.table-bar').waitFor({ state: 'detached', timeout: 20_000 });
+      await box.fill('/'); await chat.getByRole('listbox', { name: 'Commands' }).waitFor(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown');
+      await shot('37-chat-commands-grid');
+      await (await tileControl(chat, 'Isolate channel 4')).click(); await box.focus(); await page.mouse.move(1, 1); await shot('37-chat-commands');
+      await box.fill('/co'); await chat.getByRole('option', { name: /\/compact/ }).waitFor(); await shot('37-chat-commands-query');
+      // A terminal-only one: greyed, and Enter on it says why instead of writing it.
+      await box.fill('/fo'); await chat.getByRole('option', { name: /\/focus/ }).waitFor(); await page.keyboard.press('Enter'); await chat.getByText('works only in', { exact: false }).waitFor(); await shot('37-chat-commands-terminal');
+      await box.fill(''); await (await tileControl(chat, 'Restore grid')).click(); await page.mouse.move(1, 1);
+    });
+
     // The short list again: at the narrower common size, then with Higher contrast switched on in Settings.
     const SHORT = ['02-channels-running', '19-changes', '21-tasks', '23-usage', '30-settings'];
     const again = async (suffix) => {
       await view(`02-channels-running-${suffix}`, async () => { await open('Workspace'); await shot(`02-channels-running-${suffix}`); });
-      await view(`19-changes-${suffix}`, async () => { await open('Changes'); await page.getByRole('button', { name: 'Unstaged src/greet.ts', exact: true }).click(); await shot(`19-changes-${suffix}`); });
-      for (const [name, label] of [['21-tasks', 'Tasks'], ['23-usage', 'Usage'], ['30-settings', 'Settings']]) await view(`${name}-${suffix}`, async () => { await open(label); await shot(`${name}-${suffix}`); });
+      await view(`19-changes-${suffix}`, async () => { await open('Changes'); await page.getByRole('button', { name: /^src\/greet\.ts, .+, Not included$/ }).click(); await shot(`19-changes-${suffix}`); });
+      for (const [name, label] of [['21-tasks', 'Tasks'], ['23-usage', 'Usage'], ['25-bots', 'Bots'], ['30-settings', 'Settings']]) await view(`${name}-${suffix}`, async () => { await open(label); await shot(`${name}-${suffix}`); });
     };
     if (flag('size') === undefined && SHORT.some((name) => wanted(`${name}-1100`))) { await scene('1100', async () => { await setSize(1100, 800); await again('1100'); }); await scene('size', () => setSize(width, height)); }
     if (SHORT.some((name) => wanted(`${name}-contrast`))) await scene('contrast', async () => {
-      await open('Settings'); const contrast = page.getByLabel('Higher contrast', { exact: true });
+      await open('Settings'); await openSettings(page, 'Appearance and keyboard', false); const contrast = page.getByRole('switch', { name: 'Higher contrast', exact: true });
       await contrast.check(); await page.waitForFunction(() => document.documentElement.dataset.contrast === 'high');
-      await again('contrast'); await open('Settings'); await page.getByLabel('Higher contrast', { exact: true }).uncheck();
+      await again('contrast'); await open('Settings'); await openSettings(page, 'Appearance and keyboard', false); await page.getByRole('switch', { name: 'Higher contrast', exact: true }).uncheck();
     });
   } finally {
     await app?.close().catch(() => {});

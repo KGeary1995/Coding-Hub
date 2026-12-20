@@ -11,7 +11,8 @@ import { atLeast } from './attention';
 import { HubError } from './engine-adapter';
 
 export interface Executable { file: string; prefixArgs: string[]; extraEnv: Record<string, string>; displayPath: string }
-export interface DiscoveredEngine { info: EngineInfo; executable: Executable | null }
+/** `code` is the HubError code discovery stopped at, so a caller can tell a CLI that is not there from one found but unusable. */
+export interface DiscoveredEngine { info: EngineInfo; executable: Executable | null; code?: string }
 
 /**
  * The PATH a login shell sets up. A Mac app opened from Finder or the Dock starts with only the system folders, so a
@@ -289,6 +290,8 @@ export async function discoverEngine(engine: CLIEngine, environment?: Record<str
     // Runtime warnings go to stderr; prefer the first stdout line so launch checks parse the real version.
     info.version = (version.stdout.trim() || version.stderr.trim()).split(/\r?\n/)[0]?.trim().slice(0, 120) || null;
     info.supportsResume = engine === 'claude' ? advertisesFlag(help, '--resume') : engine === 'gemini' ? advertisesFlag(help, '--conversation') : /^\s*resume\b/m.test(help);
+    info.supportsFork = engine === 'claude' && advertisesFlag(help, '--fork-session');
+    info.supportsPromptSuggestions = engine === 'claude' && advertisesFlag(help, '--prompt-suggestions');
     info.supportsModel = advertisesFlag(help, '--model');
     info.supportsConfig = advertisesFlag(help, '--config');
     info.supportsNoDaemon = advertisesFlag(help, '--no-daemon');
@@ -296,6 +299,8 @@ export async function discoverEngine(engine: CLIEngine, environment?: Record<str
     info.supportsAppendSystemPrompt = advertisesFlag(help, '--append-system-prompt');
     info.supportsMcpConfig = advertisesFlag(help, '--mcp-config');
     info.supportsSettings = advertisesFlag(help, '--settings');
+    info.supportsStrictMcpConfig = engine === 'claude' && advertisesFlag(help, '--strict-mcp-config');
+    info.supportsDisableSlashCommands = engine === 'claude' && advertisesFlag(help, '--disable-slash-commands');
     info.supportsChrome = engine === 'claude' && advertisesFlag(help, '--chrome');
     info.supportsPermissions = engine === 'claude' ? advertisesFlag(help, '--permission-mode') && advertisesFlag(help, '--allow-dangerously-skip-permissions')
       : engine === 'gemini' ? advertisesFlag(help, '--mode') && advertisesFlag(help, '--dangerously-skip-permissions') && advertisesFlag(help, '--settings')
@@ -305,6 +310,6 @@ export async function discoverEngine(engine: CLIEngine, environment?: Record<str
     return { info, executable };
   } catch (error) {
     info.error = error instanceof HubError ? error.message : 'CLI discovery failed. Check the local installation.';
-    return { info, executable: null };
+    return { info, executable: null, ...(error instanceof HubError ? { code: error.code } : {}) };
   }
 }

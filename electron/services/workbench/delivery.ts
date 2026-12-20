@@ -80,33 +80,62 @@ export class Delivery {
    try { const [behind, ahead] = (await this.command(root, 'git', ['--no-optional-locks',...safe,'rev-list','--left-right','--count',`refs/remotes/${remote}/${status.branch}...HEAD`])).toString().trim().split(/\s+/).map(Number);
     if (Number.isFinite(ahead) && Number.isFinite(behind)) { status.upstream = `${remote}/${status.branch}`; status.ahead = ahead; status.behind = behind; break; } } catch { /* Not pushed to this remote yet. */ }
   }
+  const defaultBranch = await this.defaultBranch(root, safe, remotes, status.upstream?.split('/')[0]);
   for (const remote of remotes) hash.update(JSON.stringify({remote,urls:(await this.command(root, 'git', ['remote', 'get-url', '--all', remote])).toString(),pushUrls:(await this.command(root, 'git', ['remote', 'get-url', '--push', '--all', remote])).toString()}));
-  return { directory: root, branch: status.branch, head: status.head, revision: hash.digest('hex'), renames: Object.fromEntries(status.changes.filter((item) => item.originalPath).map((item) => [item.path, item.originalPath!])), staged: status.changes.filter((item) => !item.untracked && item.indexStatus !== ' ').map((item) => item.path), unstaged: status.changes.filter((item) => (item.untracked && !item.path.endsWith('/')) || (!item.untracked && item.worktreeStatus !== ' ')).map((item) => item.path), remotes, ...(status.upstream ? { upstream: status.upstream, ahead: status.ahead ?? 0, behind: status.behind ?? 0 } : {}) };
+  return { directory: root, branch: status.branch, head: status.head, revision: hash.digest('hex'), renames: Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(status.changes.filter((item) => item.originalPath).map((item) => [item.path, item.originalPath!]))), staged: status.changes.filter((item) => !item.untracked && item.indexStatus !== ' ').map((item) => item.path), unstaged: status.changes.filter((item) => (item.untracked && !item.path.endsWith('/')) || (!item.untracked && item.worktreeStatus !== ' ')).map((item) => item.path), remotes, ...(defaultBranch ? { defaultBranch } : {}), ...(status.upstream ? { upstream: status.upstream, ahead: status.ahead ?? 0, behind: status.behind ?? 0 } : {}) };
  }
- async execute(input: unknown): Promise<DeliveryStatus | DeliveryResult | null> {
+ /**
+  * The branch a pull request goes into by default: the remote's default branch as Git last recorded it
+  * (refs/remotes/<remote>/HEAD, set by clone or `git remote set-head`), read locally with no network; else a local
+  * main or master. Undefined when none is known, and Ship then asks for one.
+  */
+ private async defaultBranch(root: string, safe: string[], remotes: string[], preferred?: string): Promise<string | undefined> {
+  for (const remote of [...new Set([preferred, 'origin', ...remotes].filter((name): name is string => Boolean(name) && remotes.includes(name!)))]) {
+   try { const ref = (await this.command(root, 'git', [...safe, 'symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`])).toString().trim(); if (ref.startsWith(`${remote}/`)) return ref.slice(remote.length + 1); } catch { /* This remote has no recorded default. */ }
+  }
+  for (const name of ['main', 'master']) { try { await this.command(root, 'git', [...safe, 'rev-parse', '--verify', '--quiet', `refs/heads/${name}`]); return name; } catch { /* No such branch. */ } }
+  return undefined;
+ }
+ /** What a request would run and the words that say so, once the review it names (`revision`) still matches the repository; refuses what cannot be done. */
+ private plan(request: Exclude<z.infer<typeof schema>, { action: 'flow-git-inspect' }>, status: DeliveryStatus): { args: string[]; detail: string } {
+  if (request.revision !== status.revision) throw new HubError('DELIVERY_STALE', 'Changes have moved since review. Refresh and review again.');
+  if (!status.branch && ['flow-git-push','flow-git-pr'].includes(request.action)) throw new HubError('DELIVERY_BRANCH', 'Check out a named branch before delivering it.');
+  let args: string[] = []; let detail: string;
+  if (request.action === 'flow-git-stage' || request.action === 'flow-git-unstage') {
+   for (const item of request.paths) { validateRelativePath(item); if (!(request.action === 'flow-git-stage' ? status.unstaged : status.staged).includes(item)) throw new HubError('DELIVERY_PATH', 'A selected path is no longer in this change list.'); }
+   // Unstaging a rename must reset both sides; staging only names the new path (the old one no longer exists).
+   const paths = request.action === 'flow-git-stage' ? request.paths : [...new Set(request.paths.flatMap((item) => status.renames[item] ? [item, status.renames[item]] : [item]))]; paths.forEach((item) => validateRelativePath(item));
+   args = request.action === 'flow-git-stage' ? ['add','--',...paths] : status.head ? ['reset','-q','HEAD','--',...paths] : ['reset','-q','--',...paths]; detail = `Update the index for these paths. Working files are preserved.\n${request.paths.join('\n')}`;
+  } else if (request.action === 'flow-git-commit') {
+   if (!status.staged.length) throw new HubError('DELIVERY_EMPTY', 'Stage reviewed changes before committing.');
+   args = ['commit','-m',request.message]; detail = `Commit ALL staged paths:\n${status.staged.join('\n')}\n\nMessage:\n${request.message}\nLocal Git hooks may execute project code.`;
+  } else if (request.action === 'flow-git-push') {
+   if (!status.remotes.includes(request.remote)) throw new HubError('DELIVERY_REMOTE', 'Select an existing remote.');
+   args = ['push','--',request.remote,`HEAD:refs/heads/${status.branch}`]; detail = `Push current HEAD to ${request.remote}/${status.branch}. No force push. Remote hooks and local Git configuration apply.`;
+  } else if (request.action === 'flow-git-pr') {
+   if (status.staged.length || status.unstaged.length) throw new HubError('DELIVERY_DIRTY', 'Commit or otherwise review pending changes before creating a pull request.');
+   detail = `Create ${request.draft ? 'draft ' : ''}pull request using your local gh account. Push the branch first.\n${status.branch} → ${request.base}\n${request.title}\n\n${request.body}`;
+  } else { throw new HubError('INVALID_REQUEST', 'Unknown delivery action.'); }
+  return { args, detail };
+ }
+ /**
+  * What a delivery step would do, in the words its confirmation shows, for a phone or a linked computer (remote-work.ts): it
+  * shows them on its own screen, and `execute(…, true)` then acts without this computer's pop-up. Changes nothing. The
+  * request's `revision` is not used: the review is of the repository as it is now, and its `revision` comes back, to be sent with the step.
+  */
+ async review(input: unknown): Promise<{ directory: string; detail: string; revision: string }> {
+  const request = schema.parse(input); if (request.action === 'flow-git-inspect') throw new HubError('INVALID_REQUEST', 'Unknown delivery action.');
+  this.ready(); const status = await this.inspect(request.directory);
+  return { directory: status.directory, detail: this.plan({ ...request, revision: status.revision }, status).detail, revision: status.revision };
+ }
+ /** `confirmed`: the person already said yes, on the device they use (a phone or a linked computer); the review's revision still has to match, which is checked again below. */
+ async execute(input: unknown, confirmed = false): Promise<DeliveryStatus | DeliveryResult | null> {
   const request = schema.parse(input); if (request.action === 'flow-git-inspect') return this.inspect(request.directory);
   this.ready(); const status = await this.inspect(request.directory); const cwd = status.directory;
   if (this.busy.has(cwd)) throw new HubError('DELIVERY_BUSY', 'Another delivery operation is running for this repository.');
-  if (request.revision !== status.revision) throw new HubError('DELIVERY_STALE', 'Changes have moved since review. Refresh and review again.');
-  if (!status.branch && ['flow-git-push','flow-git-pr'].includes(request.action)) throw new HubError('DELIVERY_BRANCH', 'Check out a named branch before delivering it.');
   return this.hold(cwd, async () => {
-   let args: string[] = []; let detail: string;
-   if (request.action === 'flow-git-stage' || request.action === 'flow-git-unstage') {
-    for (const item of request.paths) { validateRelativePath(item); if (!(request.action === 'flow-git-stage' ? status.unstaged : status.staged).includes(item)) throw new HubError('DELIVERY_PATH', 'A selected path is no longer in this change list.'); }
-    // Unstaging a rename must reset both sides; staging only names the new path (the old one no longer exists).
-    const paths = request.action === 'flow-git-stage' ? request.paths : [...new Set(request.paths.flatMap((item) => status.renames[item] ? [item, status.renames[item]] : [item]))]; paths.forEach((item) => validateRelativePath(item));
-    args = request.action === 'flow-git-stage' ? ['add','--',...paths] : status.head ? ['reset','-q','HEAD','--',...paths] : ['reset','-q','--',...paths]; detail = `Update the index for these paths. Working files are preserved.\n${request.paths.join('\n')}`;
-   } else if (request.action === 'flow-git-commit') {
-    if (!status.staged.length) throw new HubError('DELIVERY_EMPTY', 'Stage reviewed changes before committing.');
-    args = ['commit','-m',request.message]; detail = `Commit ALL staged paths:\n${status.staged.join('\n')}\n\nMessage:\n${request.message}\nLocal Git hooks may execute project code.`;
-   } else if (request.action === 'flow-git-push') {
-    if (!status.remotes.includes(request.remote)) throw new HubError('DELIVERY_REMOTE', 'Select an existing remote.');
-    args = ['push','--',request.remote,`HEAD:refs/heads/${status.branch}`]; detail = `Push current HEAD to ${request.remote}/${status.branch}. No force push. Remote hooks and local Git configuration apply.`;
-   } else if (request.action === 'flow-git-pr') {
-    if (status.staged.length || status.unstaged.length) throw new HubError('DELIVERY_DIRTY', 'Commit or otherwise review pending changes before creating a pull request.');
-    detail = `Create ${request.draft ? 'draft ' : ''}pull request using your local gh account. Push the branch first.\n${status.branch} → ${request.base}\n${request.title}\n\n${request.body}`;
-   } else { throw new HubError('INVALID_REQUEST', 'Unknown delivery action.'); }
-   if (!await this.confirm('Review Git delivery', `${cwd}\n\n${detail}`)) return null;
+   const { args, detail } = this.plan(request, status);
+   if (!confirmed && !await this.confirm('Review Git delivery', `${cwd}\n\n${detail}`)) return null;
    this.ready(); if ((await this.inspect(cwd)).revision !== status.revision) throw new HubError('DELIVERY_STALE', 'The repository changed while confirmation was open. Nothing was executed.');
    const output = request.action === 'flow-git-pr' ? await createPullRequest(cwd, { head: status.branch!, base: request.base, title: request.title, body: request.body, draft: request.draft }) : redact((await this.command(cwd,'git',args,120000)).toString().slice(-4096));
    return { output: output || 'Command completed successfully. Refresh to review current state.', url: request.action === 'flow-git-pr' ? pullRequestUrl(output) : null };

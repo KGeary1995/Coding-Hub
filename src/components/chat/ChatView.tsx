@@ -1,34 +1,64 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowDown, ImagePlus, MessagesSquare, Send, Settings2, Square, TriangleAlert, Users, X } from 'lucide-react';
-import { type ChatImage } from '../../../shared/chat';
+import { ArrowDown, ImagePlus, MessageCircleQuestion, MessagesSquare, Send, Settings2, ShieldCheck, Square, Users, X } from 'lucide-react';
+import { sideQuestion, type ChatImage } from '../../../shared/chat';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
 import { hiddenSeatIds } from '../../../shared/table-seats';
-import { chatAnswered, chatDrafts, chatFailed, chatSent, useChatStore } from '../../state/chat-store';
+import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatRested, chatSent, chatWaiting, holdMessage, chatSuggestionUsed, chatWorking, retryMessage, seatOwner, useChatStore } from '../../state/chat-store';
 import { seatsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { seatLabels } from '../../state/hierarchy-state';
 import { useHubStore } from '../../state/hub-store';
+import { IdleCompact } from './IdleCompact';
 import { lookOf, useAgentLook, useAgentStore } from '../../state/agent-store';
 import { channelToday } from '../../state/channel-state';
-import { archiveFindings, forgetTable, hierarchyDetached, reopenTable, TABLE_FULL, tableRequest } from '../../runtime/round-table';
-import { PERMISSION_LABEL, PERMISSION_LEVELS, permissionHelp, setPermissions } from '../../runtime/permissions';
+import { useModelMention } from './MentionModels';
+import { useCommandMenu } from './CommandMenu';
+import { chatCommands, commandStep } from './command-menu-model';
+import { newConversation } from '../../runtime/new-conversation';
+import { HERMES_COMMANDS_NOTE, isHermesChat } from '../../../shared/hermes';
+import { agentsToSeatChecked, archiveFindings, forgetTable, hierarchyDetached, leadAnswers, reopenTable, seatAgents, TABLE_FULL, tableClosedFor, tableRequest } from '../../runtime/round-table';
+import { undoNoteSent, withUndoNote } from '../../state/undo-store';
+import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, type BarSeat, ChainBar, type ChainSeat, EMPTY, modelName, readImage, seatState, type SeatThread, TableBar, ThreadItems, useHint, useMergedThread, useSeatAnswers, workingText } from './ChatParts';
+import { AGENT, approvesPlan, type BarSeat, ChainBar, ChannelHistory, CloseTable, currentStep, emptyThread, followOnResize, followsBottom, FullAccessConfirm, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, refocus, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SendAgain, SuggestedReply, TableBar, takesSuggestion, ThreadItems, type ThreadEntry, useHint, useMergedThread, useSeatAnswers, WaitingMessage, waitsForAnswer, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
-import { joinNames, seatViews, tableSeatIds, type SeatView } from './seat-view';
+import { joinNames, seatViews, tableSeatIds, withShades, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
+import { QuoteButton, useQuoteInto } from './Quote';
 import type { SetupMode } from './table-setup-model';
+import { SideChat } from './SideChat';
+import { useSideChats } from '../../state/side-chats';
+import { askAside, canAskAside } from '../../runtime/side-chat';
 
 const live = (session: Session | null | undefined) => session?.status === 'running' || session?.status === 'starting';
+/**
+ * A bot's chat on the Bots page (docs/bots.md, section 22), which the host runs: no channel, so what needs one is not
+ * offered (Add agents, a side question, the permissions control: its level is the bot's, in its settings), /clear is the
+ * host's, a message wakes it while it is stopped, and the page's intro leads its thread.
+ */
+export interface BotChatOptions {
+  /** The bot's name: its chat is its own ("Message Scout", "Scout is working"), whichever agent runs it. */ name?: string;
+  /** Above the messages, in the same scroll: the bot's intro, with questions that send as they are pressed. */ lead?: (ask: (text: string) => void) => ReactNode;
+  /**
+   * The chat is not running: a message starts it (the host resumes its conversation) and goes to it. `error`: why not;
+   * `queued`: it waits for a free chat (every bot chat is busy), and goes by itself.
+   */
+  wake?: (text: string, images: ChatImage[]) => Promise<{ error?: string; queued?: boolean }>;
+  /** A reply is under way, as the host knows it (a routine's turn, a message from a phone or Discord): Stop and the working line show for it too. */ busy?: boolean;
+  /** /clear: its chat stops and its next message starts a new conversation. Why not, or null. */ newConversation: () => Promise<string | null>;
+  /** Whether the person is writing in it (the hold that keeps routines out). */ onWriting?: (writing: boolean) => void;
+  /** Nothing may be sent now (the bot or its team is paused): why, and what resumes it. */ held?: { reason: string; action?: ReactNode };
+  /** Draws the thread in parts of its own (a Team room turn folded into one line: docs/bots.md, section 23); `draw` draws entries as the thread does. */ fold?: (entries: ThreadEntry[], draw: (entries: ThreadEntry[]) => ReactNode) => ReactNode;
+}
 /** The seats of a saved table that is not open, the lead first, named as the table names them. */
 function savedViews(sessions: Session[], leadId: string): SeatView[] {
   const hierarchy = sessions.find((item) => item.id === leadId)?.roundTable?.kind === 'hierarchy'; const labels = seatLabels(sessions, leadId);
-  return seatsOf(sessions, leadId).map(({ seat, session }, index) => {
+  return withShades(seatsOf(sessions, leadId).map(({ seat, session }, index) => {
     const engine = session ? seatEngineOf(session.config) : 'claude' as const; const duties = hierarchy ? seat.duties ?? [] : []; const name = labels[index].name;
     return { id: seat.session, engine, lead: seat.session === leadId, name, working: name, duties, driver: false, colour: duties.includes('plan') ? 'planner' as const : engine };
-  });
+  }));
 }
 
 /**
@@ -39,7 +69,7 @@ function savedViews(sessions: Session[], leadId: string): SeatView[] {
  * other seats have no tile: this one shows how each is doing, starts them again when they stopped, can show a seat's own
  * conversation, and opens the setup panel to change the seats.
  */
-export function ChatView({ session }: { session: Session }) {
+export function ChatView({ session, bot }: { session: Session; bot?: BotChatOptions }) {
   const chat = useChatStore((state) => state.threads[session.id] ?? EMPTY);
   const table = chat.table ?? null; const record = session.roundTable;
   /** A hierarchy table's seats take their steps in one thread: the planner and reviewers' messages join the builder's. */
@@ -50,31 +80,46 @@ export function ChatView({ session }: { session: Session }) {
   // One selector for a variable number of seats (hooks cannot be called in a loop): arrays compared element by element, so only a seat that changed draws this again.
   const threads = useChatStore(useShallow((state) => hiddenIds.map((id) => state.threads[id] ?? EMPTY)));
   const hidden = useWorkspaceStore(useShallow((state) => hiddenIds.map((id) => state.sessions.find((item) => item.id === id && item.id !== session.id) ?? null)));
+  /** This run's latest usage: its size and when Claude last replied (IdleCompact). */
+  const idleUsage = useHubStore((state) => session.runId ? state.usage.find((record) => record.runId === session.runId) : undefined);
   const tokens = useHubStore(useShallow((state) => [session.id, ...hiddenIds].map((id) => channelToday(id, state.usage).tokens)));
   /** Whether each seat has any usage recorded: a Gemini CLI seat has none until its conversation's first request is read. */
   const measured = useHubStore(useShallow((state) => [session.id, ...hiddenIds].map((id) => state.usage.some((record) => record.sessionId === id))));
   /** This chat sits at another channel's table: it is written to from there. */
-  const seatedAt = useChatStore((state) => Object.entries(state.threads).find(([, thread]) => thread.table?.partner.sessionId === session.id || thread.table?.planner?.sessionId === session.id || thread.table?.seats?.some((seat, index) => index > 0 && seat.sessionId === session.id))?.[0] ?? null);
+  const seatedAt = useChatStore((state) => seatOwner(state.threads, session.id));
   const channels = useWorkspaceStore((state) => state.sessions.length);
-  const engine = seatEngineOf(session.config);
+  const engine = seatEngineOf(session.config); const agentId = session.config.engine === 'custom' ? session.config.agentId : undefined;
   const permissions: PermissionLevel = isAgentConfig(session.config) ? permissionLevel(session.config) : 'ask';
   // A custom agent by its own name (custom agents, phase 2).
   const look = useAgentLook(session.config.engine === 'custom' ? session.config.agentId : ''); const agents = useAgentStore((state) => state.agents);
-  const agent = engine === 'custom' ? look.name : AGENT[engine];
+  const agent = bot?.name ?? (engine === 'custom' ? look.name : AGENT[engine]);
   const running = session.status === 'running' && session.runId !== null && chat.runId === session.runId;
-  const busy = chat.busy || (table !== null && threads.some((thread) => thread.busy));
+  /**
+   * A bot's chat that is not running takes a message all the same: the host starts it (`bot.wake`); a paused bot's takes
+   * none. While it starts too, so the box keeps the keyboard: a message written then goes once it runs.
+   */
+  const wakes = !running && Boolean(bot?.wake) && !bot?.held; const writable = (running || wakes) && !bot?.held;
+  const starting = Boolean(bot) && session.status === 'starting';
+  const busy = chatWorking(chat, threads) || Boolean(bot?.busy && running);
   // The message being written is kept by channel (chatDrafts), so maximising the tile or opening another page loses none of it.
   const [text, setText] = useState(() => chatDrafts.get(session.id)?.text ?? ''); const [images, setImages] = useState<ChatImage[]>(() => chatDrafts.get(session.id)?.images ?? []); const [error, setError] = useState('');
-  useEffect(() => { if (text || images.length) chatDrafts.set(session.id, { text, images }); else chatDrafts.delete(session.id); }, [session.id, text, images]);
+  useEffect(() => { if (text || images.length) chatDrafts.set(session.id, { text, images }); else chatDrafts.delete(session.id); bot?.onWriting?.(Boolean(text.trim() || images.length)); }, [session.id, text, images]);
   /** Full access asks once more before it applies: it reaches a running agent at once, and every seat at its table. */
   const [confirmFull, setConfirmFull] = useState(false);
+  /** A message written during the reply of an agent that answers one message at a time: it goes once that reply has ended (chatWaiting). */
+  const [waiting, setWaiting] = useState(() => chatWaiting.get(session.id) ?? null);
+  const hold = (next: { text: string; images: ChatImage[] } | null) => { if (next) chatWaiting.set(session.id, next); else chatWaiting.delete(session.id); setWaiting(next); };
   const [viewing, setViewing] = useState<string | null>(null);
   /** The seat whose own conversation the thread shows instead of the table's; the setup panel, when open. */
   const [shown, setShown] = useState<string | null>(null); const [setup, setSetup] = useState<SetupMode | null>(null);
-  const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const [away, setAway] = useState(false); const input = useRef<HTMLTextAreaElement>(null); const file = useRef<HTMLInputElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const scroller = useRef<HTMLDivElement>(null); const pinned = useRef(true); const lastTop = useRef(0); const [away, setAway] = useState(false);
+  /** How many messages there were when the person scrolled up: more since is "New messages" in a bot's chat. */ const seenCount = useRef(0); const [newer, setNewer] = useState(false); const input = useRef<HTMLTextAreaElement>(null); const file = useRef<HTMLInputElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null); const root = useRef<HTMLDivElement>(null); const level = useRef<HTMLSelectElement>(null);
+  /** Words quoted from a reply join the message box below what is written (Quote.tsx); the draft keeps them as typed text. */
+  const { quote, note } = useQuoteInto(input, text, setText);
   useEffect(() => { if (viewing) dialog.current?.showModal(); else dialog.current?.close(); }, [viewing]);
-  useLayoutEffect(() => { const area = input.current; if (area) { area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; } }, [text]);
+  // An empty box takes the stylesheet's height, which a short tile lowers to 32 px: a height set here stayed at what it was measured at.
+  useLayoutEffect(() => { const area = input.current; if (!area) return; if (!text) { area.style.height = ''; return; } area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; }, [text]);
 
   const showable = hidden.some(Boolean);
   const plannerId = table?.planner?.sessionId ?? record?.planner ?? null; const plannerSession = hidden.find((item) => item?.id === plannerId) ?? null;
@@ -92,40 +137,150 @@ export function ChatView({ session }: { session: Session }) {
   const entries = useMemo(() => shownSeat?.session && shownView ? shownSeat.thread.items.map((item) => ({ item, seat: shownView, thread: shownSeat.thread })) : merged, [shownSeat?.thread.items, shownSeat?.session, shownView, merged]);
   // Follow new content while the person is at the bottom; scrolling up to read stops that.
   useLayoutEffect(() => { const element = scroller.current; if (element && pinned.current) element.scrollTop = element.scrollHeight; }, [chat, entries]);
+  useEffect(() => { if (!away) { seenCount.current = entries.length; setNewer(false); } else if (entries.length > seenCount.current) setNewer(true); }, [away, entries.length]);
+  // And when the thread changes size while at the bottom (followOnResize).
+  useEffect(() => { const element = scroller.current; if (!element || typeof ResizeObserver === 'undefined') return; return followOnResize(element, pinned, ResizeObserver); }, []);
 
   const attach = async (files: Blob[]) => {
     setError('');
     try { const read = await Promise.all(files.filter((item) => item.type.startsWith('image/')).map(readImage)); setImages((current) => [...current, ...read].slice(0, 10)); }
     catch (e) { setError((e as Error).message); }
   };
-  const send = async () => {
+  /** A side question (T3 Code's side chats): a Claude or Codex chat, not at a Round Table, once it has saved a reply to copy. */
+  const side = useSideChats((state) => state.sides[session.id] ?? null);
+  const asideable = !bot && running && !table && canAskAside(session, Boolean(seatedAt));
+  const replied = chat.items.some((item) => item.kind === 'assistant') || ((session.config.engine === 'claude' || session.config.engine === 'codex') && Boolean(session.config.resumeId));
+  const aside = (question = '') => { setError(''); return askAside(session.id, question).then((why) => { if (why) setError(why); return why; }); };
+  /** Add to chat: a side answer, sent to this chat as the person's message (only when they press it). */
+  const addToChat = async (message: string) => {
+    if (!running || !window.codingHub) return;
+    const settles = !chatBusy(session.id); const sent = chatSent(session.id, message, []); pinned.current = true;
+    const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId: session.runId!, text: withUndoNote(session.id, message), images: [] }).catch(() => null);
+    if (!result?.ok) chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.', settles, sent); else undoNoteSent(session.id);
+  };
+  /** Requests Claude is waiting on in this chat (not at a table): a message written now declines them, saying why. */
+  const declining = !table && declinesWithMessage(engine) && running ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
+  /** Slash commands (command-menu-model.ts): listed, and Trace's run, in a chat of its own, not at or seated at a Round Table. */
+  const commanding = running && !table && !seatedAt && !hierarchy;
+  const commands = useMemo(() => commanding ? chatCommands({ engine, agent, reported: chat.commands, aside: asideable }) : [], [commanding, engine, agent, chat.commands, asideable]);
+  /** A line under the box about a command (a terminal-only one chosen); gone once the message changes. */
+  const [commandNote, setCommandNote] = useState(''); useEffect(() => setCommandNote(''), [text]);
+  /**
+   * `again`: Send again's message (the one a reply that failed answered, with its images), sent as written; the box is left as it is.
+   * Answers `false` when the message was not taken and nothing was done with it (it stays in the box, with why): the
+   * held message's effect below then gives its message back to the box, since it is no longer there.
+   */
+  const send = async (again?: { text: string; images: ChatImage[] }): Promise<false | void> => {
+    if (bot?.held) return false;
+    // A bot's chat that is stopped: the host starts it and sends the message, which the thread shows from the chat's own event.
+    if (wakes && bot?.wake) {
+      const message = (again?.text ?? text).trim(); const attached = again === undefined ? images : again.images; if (!message && !attached.length) return;
+      if (/^\s*\/(?:clear|new|reset)\s*$/i.test(message) && !attached.length) { setText(''); const why = await bot.newConversation(); setError(why ?? ''); if (why) setText((current) => current || message); return; }
+      // Shown at once, as a message to a running chat is; one the host did not take leaves the thread and goes back in the box.
+      setError(''); if (again === undefined) { setText(''); setImages([]); } pinned.current = true; const sent = chatSent(session.id, message, attached);
+      const answer = await bot.wake(message, attached);
+      if (answer.error) { chatFailed(session.id, answer.error, true, sent); if (again === undefined) { const kept = chatDrafts.get(session.id); chatDrafts.set(session.id, { text: kept?.text || message, images: kept?.images.length ? kept.images : attached }); setText((current) => current || message); setImages((current) => current.length ? current : attached); } }
+      else if (answer.queued) chatRested(session.id);
+      return;
+    }
     // At a table a message may be written while the agents work: it goes to all of them once they finish their turn.
-    if (!running || seatedAt || (chat.busy && !table) || (!text.trim() && !images.length) || !window.codingHub) return;
+    // Claude, Codex and Hermes take one during their reply too (joinsReply); another agent's is held and sent once its reply ends (below).
+    if (!running || seatedAt || (again === undefined ? !text.trim() && !images.length : !again.text.trim() && !again.images.length) || !window.codingHub) return false;
     // A hierarchy channel whose table is not open would send to the builder alone: the message stays in the box.
-    const detachedWhy = hierarchyDetached(session.id); if (detachedWhy) { setError(detachedWhy); return; }
-    const message = text.trim(); const attached = images;
-    chatSent(session.id, message, attached, !hierarchy); setText(''); setImages([]); pinned.current = true;
-    // A message that was not taken goes back in the box (unless something new was written meanwhile), so nothing is lost.
+    const detachedWhy = hierarchyDetached(session.id); if (detachedWhy) { setError(detachedWhy); return false; }
+    const message = (again?.text ?? text).trim(); const attached = again === undefined ? images : again.images;
+    // Trace's commands (/clear, Codex's /compact) and the terminal's, which stay in the box with why; the rest go as written.
+    const step = commanding ? commandStep(message, commands, chat.busy, attached.length > 0) : { kind: 'send' as const };
+    if (step.kind === 'refuse') { setError(step.why); return false; }
+    if (step.kind === 'clear') { setError(''); setText(''); const why = bot ? await bot.newConversation() : await newConversation(session.id); if (why) { setError(why); setText((current) => current || message); } return; }
+    if (step.kind === 'compact') {
+      setError(''); setText(''); pinned.current = true; const sent = chatSent(session.id, '/compact', []);
+      const result = await window.codingHub.chat({ action: 'compact', sessionId: session.id, runId: session.runId! }).catch(() => null);
+      if (!result?.ok) { chatFailed(session.id, result && !result.ok ? result.error.message : 'The conversation could not be compacted.', true, sent); setText((current) => current || message); }
+      return;
+    }
+    // `/btw <question>` asks it on the side (T3 Code's command), not in this conversation.
+    const btw = asideable && !attached.length ? sideQuestion(message) : null;
+    // Gemini and other custom agents answer one message at a time: one written during a reply is held (shown above the box), joined with any held before it, and sent as the next message once the reply has ended. Not a side question, which is asked beside the reply.
+    if (btw === null && chat.busy && !table && !joinsReply(engine, agentId)) { hold(holdMessage(chatWaiting.get(session.id) ?? null, message, attached)); setError(''); if (again === undefined) { setText(''); setImages([]); } return; }
+    if (btw !== null) {
+      if (!replied) { setError(`Ask a side question once ${agent} has replied: it starts from the conversation so far.`); return false; }
+      // Not asked (the side chat closed meanwhile, say): the question goes back in the box, kept by channel as the view may have closed.
+      setText(''); const why = await aside(btw); if (why) { setText((current) => current || message); const kept = chatDrafts.get(session.id); if (!kept?.text) chatDrafts.set(session.id, { text: message, images: kept?.images ?? [] }); } return;
+    }
+    // Claude waiting on an approval or a question: what is written declines it, and Claude is told it (T3 Code does so).
+    // A message with images still goes as a message: it joins the reply once the request is answered.
+    // It shows as sent once a request took it: one Claude withdrew meanwhile refuses it, and the text goes back in the box.
+    if (declining.length && !attached.length) {
+      setText(''); pinned.current = true; let delivered = false;
+      for (const requestId of declining) {
+        const result = await window.codingHub.chat({ action: 'answer', sessionId: session.id, runId: session.runId!, requestId, allow: false, reason: message }).catch(() => null);
+        if (result?.ok) { if (!delivered) chatSent(session.id, message, [], true); delivered = true; chatAnswered(session.id, requestId, false); } else setError(result?.error.message ?? 'The answer could not be delivered.');
+      }
+      if (!delivered) { setText((current) => current || message); chatDrafts.set(session.id, { text: chatDrafts.get(session.id)?.text || message, images: chatDrafts.get(session.id)?.images ?? [] }); }
+      return;
+    }
+    // @Codex, @Gemini or an added agent not at this chat yet (from 1.59.1): seated first, with the conversation so far, it
+    // then answers this message alone. Not at a hierarchy table, whose seats keep their steps; and not while an agent
+    // here is replying, since seating it would stop that reply.
+    // A saved table that is not open (a seat stopped): an @name for another agent stays in the box until it is reopened.
+    const closedWhy = hierarchy ? null : tableClosedFor(session.id, message); if (closedWhy) { setError(closedWhy); return false; }
+    // An @name with a model ("@Hermes-Opus-5.5") needs the agent's models first: a model it does not offer stays in the box, with the closest.
+    const planned = hierarchy ? { seats: [], problem: null } : await agentsToSeatChecked(session.id, message); if (planned.problem) { setError(planned.problem); return false; }
+    const seating = planned.seats;
+    if (seating.length && busy) { setError(`Send this once the reply under way has finished: Trace then adds ${seating.length === 1 ? 'that agent' : 'those agents'} to this chat.`); return false; }
+    // This chat shows as working only if the message is for its agent: not one for other seats ("@Codex …"), at a table or one opened for it.
+    // A refusal ends only the working state this message began, not a reply already under way (chatFailed).
+    const answering = !hierarchy && leadAnswers(session.id, message, seating); const settles = answering && !chatBusy(session.id);
+    const sent = chatSent(session.id, message, attached, answering); if (again === undefined) { setText(''); setImages([]); } pinned.current = true;
+    // A message that was not taken leaves the thread and goes back in the box (unless something new was written meanwhile), so nothing is lost or shown twice.
     // Kept by channel too, as the view may have closed meanwhile.
-    const restore = () => { const kept = chatDrafts.get(session.id); chatDrafts.set(session.id, { text: kept?.text || message, images: kept?.images.length ? kept.images : attached }); setText((current) => current || message); setImages((current) => current.length ? current : attached); };
-    if (table) { const failure = await tableRequest(session.id, { action: 'table-send', text: message, images: attached }); if (failure) { chatFailed(session.id, failure); restore(); } return; }
-    const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId: session.runId!, text: message, images: attached }).catch(() => null);
-    if (!result?.ok) { chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.'); restore(); }
+    // Something new written meanwhile is kept under it: neither is dropped (a held message is sent while the box usually has the next one in it).
+    const both = (now: string | undefined) => !now ? message : now.includes(message) ? now : [message, now].filter(Boolean).join('\n\n');
+    const restore = () => { const kept = chatDrafts.get(session.id); chatDrafts.set(session.id, { text: both(kept?.text), images: [...attached.filter((image) => !kept?.images.includes(image)), ...(kept?.images ?? [])] }); setText(both); setImages((current) => [...attached.filter((image) => !current.includes(image)), ...current]); };
+    if (seating.length) { const why = await seatAgents(session.id, seating); if (why) { chatFailed(session.id, why, settles, sent); restore(); return; } }
+    if (table || seating.length) { const failure = await tableRequest(session.id, { action: 'table-send', text: message, images: attached }); if (failure) { chatFailed(session.id, failure, settles, sent); restore(); } return; }
+    // After Undo or Redo the agent is told first, with this message (withUndoNote); the thread shows what was written.
+    const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId: session.runId!, text: withUndoNote(session.id, message), images: attached }).catch(() => null);
+    if (!result?.ok) { chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.', settles, sent); restore(); } else undoNoteSent(session.id);
   };
+  /** The held message goes once the reply has ended, whatever ended it (Stop too, as Claude's goes on); a chat no longer running gives it back to the box. */
+  useEffect(() => {
+    const held = chatWaiting.get(session.id); if (!held || chat.busy) return; hold(null);
+    // Not taken (a terminal-only command, an @name that cannot be seated, a table that is not open): back in the box, with why, never dropped.
+    const giveBack = () => { setText((current) => [held.text, current].filter(Boolean).join('\n\n')); setImages((current) => [...held.images, ...current]); };
+    if (running) void send(held).then((taken) => { if (taken === false) giveBack(); }, giveBack); else giveBack();
+  }, [waiting, chat.busy, running]);
   /** Sets the table's level; Full access only once confirmed (the select shows the level in effect until then). */
-  const choose = (level: PermissionLevel, confirmed = false) => {
-    if (level === 'full' && !confirmed) { setConfirmFull(true); return; }
-    setConfirmFull(false); void setPermissions(session.id, level).then((failure) => setError(failure ?? ''));
+  const choose = (chosen: PermissionLevel, confirmed = false) => {
+    if (chosen === 'full' && !confirmed) { setConfirmFull(true); return; }
+    if (confirmFull) backToLevel();
+    setConfirmFull(false); void setPermissions(session.id, chosen).then((failure) => setError(failure ?? ''));
   };
-  const answerFor = (target: Session | null) => (requestId: string) => async (allow: boolean, allowEdits?: boolean) => {
+  /** The confirm question went (Cancel, Escape or Turn on): the focus goes back to the level it came from, not to the page (after a timer, not a frame: a window not shown draws none). */
+  const backToLevel = () => setTimeout(() => refocus(document, level.current));
+  const answerFor = (target: Session | null) => (requestId: string) => async (allow: boolean, allowEdits?: boolean, answers?: Record<string, string>) => {
     if (!target?.runId || !window.codingHub) return;
-    const result = await window.codingHub.chat({ action: 'answer', sessionId: target.id, runId: target.runId, requestId, allow, ...(allowEdits ? { allowEdits } : {}) }).catch(() => null);
-    if (result?.ok) chatAnswered(target.id, requestId, allow); else setError(result?.error.message ?? 'The answer could not be delivered.');
+    const result = await window.codingHub.chat({ action: 'answer', sessionId: target.id, runId: target.runId, requestId, allow, ...(allowEdits ? { allowEdits } : {}), ...(answers ? { answers } : {}) }).catch(() => null);
+    // The answered card's buttons go: the focus goes to the message box rather than to the page (refocus).
+    if (result?.ok) { chatAnswered(target.id, requestId, allow); setTimeout(() => refocus(document, input.current)); } else setError(result?.error.message ?? 'The answer could not be delivered.');
   };
   // Steady across renders, so a message that did not change is not drawn again (sameItem); an approval from any seat goes to that seat's run.
-  const answerSeat = useSeatAnswers((seatId, requestId, allow, allowEdits) => answerFor(seatId === session.id ? session : hidden.find((item) => item?.id === seatId) ?? null)(requestId)(allow, allowEdits));
-  const interrupt = () => { if (table) void tableRequest(session.id, { action: 'table-stop' }); else if (session.runId) void window.codingHub?.chat({ action: 'interrupt', sessionId: session.id, runId: session.runId }); };
-  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } };
+  const answerSeat = useSeatAnswers((seatId, requestId, allow, allowEdits, answers) => answerFor(seatId === session.id ? session : hidden.find((item) => item?.id === seatId) ?? null)(requestId)(allow, allowEdits, answers));
+  /** Stop: a refusal (or no answer) is said, as the view's other errors are, rather than the button seeming to do nothing. */
+  const interrupt = () => { if (table) void tableRequest(session.id, { action: 'table-stop' }).then((failure) => { if (failure) setError(failure); }); else if (session.runId && window.codingHub) void window.codingHub.chat({ action: 'interrupt', sessionId: session.id, runId: session.runId }).catch(() => null).then((result) => { if (!result?.ok) setError(result?.error.message ?? 'Trace could not stop the reply.'); }); };
+  /** The suggested next message, shown while this chat rests on its own (not at a Round Table) and the box is empty. */
+  const suggestion = running && !chat.busy && !table && !record && !seatedAt && !text && !images.length ? chat.suggestion ?? null : null;
+  /** Puts the suggestion in the box, the cursor at its end, to edit or send. */
+  const takeSuggestion = () => { if (!suggestion) return; setText(suggestion.text); chatSuggestionUsed(session.id); requestAnimationFrame(() => { const area = input.current; if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); } }); };
+  /** After `@Hermes-` at a message's start: that agent's models to choose from (docs/hermes.md). */
+  // Not in a bot's chat: an @name seats an agent at a Round Table, which a bot's chat has none of.
+  const mention = useModelMention(bot ? '' : text, setText, input);
+  const command = useCommandMenu(text, setText, input, commands, setCommandNote);
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (mention.onKey(event) || command.onKey(event)) return;
+    // Accelerators in the empty box (1.72): Ctrl+Enter approves a plan that waits; Escape stops the work, as in the CLIs' own terminals.
+    if (approvesPlan(event, text, images.length, planReview)) { event.preventDefault(); approvePlan(); return; }
+    if (event.key === 'Escape' && !text && !images.length && busy) { event.preventDefault(); interrupt(); return; } if (takesSuggestion(event, !text, Boolean(suggestion))) { event.preventDefault(); takeSuggestion(); return; } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } };
   const onPaste = (event: ClipboardEvent) => { const files = [...event.clipboardData.files].filter((item) => item.type.startsWith('image/')); if (files.length) { event.preventDefault(); void attach(files); } };
   const onDrop = (event: DragEvent) => { const files = [...event.dataTransfer.files]; if (files.some((item) => item.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } };
   const others = views.filter((view) => !view.lead);
@@ -133,6 +288,11 @@ export function ChatView({ session }: { session: Session }) {
   const detached = running && !table && hierarchy && record ? hierarchyDetached(session.id) : null;
   /** The seats not running, which Reopen starts again (a seat whose channel is gone cannot be: the table must be closed). */
   const stopped = hidden.filter((item) => item && !live(item)); const missing = hiddenIds.length - hidden.filter(Boolean).length;
+  /**
+   * The same bar while this channel is stopped: no table is open to take Approve plan, Continue, Review again or Drop it
+   * (they were drawn from the saved step and pressed to nothing), so it says what brings the table back instead.
+   */
+  const savedNote = (missing ? hierarchyDetached(session.id) : null) ?? 'Start this channel to open the Round Table again';
   const reopen = () => void reopenTable(session.id).then((failure) => { if (failure) setError(failure); });
   /** An open table is closed through the host, whose `closed` event forgets it (as from a phone); a saved one is forgotten here. */
   // The findings are saved to shared memory first; if that fails the table stays open, so nothing is lost.
@@ -151,8 +311,11 @@ export function ChatView({ session }: { session: Session }) {
   const detail = (view: SeatView) => { const config = (view.lead ? session : bySeat.get(view.id)?.session)?.config; const model = config && isAgentConfig(config) ? config.model : ''; return model ? (view.engine === 'claude' ? modelName(model) : model) : config?.engine === 'custom' ? lookOf(agents, config.agentId).name : AGENT[view.engine]; };
   /** Who sits at a hierarchy table and what each is doing, so the bar shows every seat at work, not only the builder's tile. */
   const chainSeats: ChainSeat[] | undefined = hierarchy && views.length ? [...views.filter((view) => view.duties.includes('plan')), ...views.filter((view) => view.duties.includes('build')), ...views.filter((view) => !view.duties.includes('plan') && !view.duties.includes('build'))]
-    .map((view) => ({ id: view.id, role: view.role ?? '', ...(seated ? { detail: detail(view) } : {}), name: view.name, colour: view.colour, state: stateOf(view), tokens: tokensOf(view) })) : undefined;
+    .map((view) => ({ id: view.id, role: view.role ?? '', ...(seated ? { detail: detail(view) } : {}), name: view.name, colour: view.colour, ...(view.shade ? { shade: true } : {}), state: stateOf(view), tokens: tokensOf(view) })) : undefined;
   const workers = table ? views.filter((view) => view.lead ? chat.busy : bySeat.get(view.id)?.thread.busy).map((view) => view.working) : [agent];
+  /** The working line's facts: a request waiting for the person (then the agent is not working), and the step under way ("Running npm test"). */
+  const waitingSeats = seatSources.filter(({ thread }) => waitsForAnswer(thread)).map(({ seat }) => seat.working); const waitingAnswer = waitingSeats.length > 0;
+  const step = seatSources.map(({ seat, thread }) => (seat.lead ? chat.busy : thread.busy) ? currentStep(thread) : null).find(Boolean) ?? null;
   /** The permission select's title: the same level at every seat of the table; only the builder or driver edits. */
   const driverName = views.find((view) => view.driver)?.name;
   const tableNote = !table ? '' : !table.seats?.length
@@ -163,60 +326,84 @@ export function ChatView({ session }: { session: Session }) {
    * The message box's hint, then shorter forms for a narrow tile (useHint). The last of each fits the box of the
    * smallest four-tile grid: about 110 px beside the Round Table button, 158 px at a table.
    */
-  const hints = !running ? ['Start the channel to chat', 'Start to chat'] : seatedAt ? ['This chat is at a Round Table: write in the Round Table channel', 'Write in the Round Table channel', 'At a Round Table'] : table && hierarchy ? (table.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : (table.chain?.step === 'stopped' || table.chain?.step === 'needs-you') && table.chain.task ? ['Reply to go on with this task (a new task starts once it is done)', 'Reply to go on with this task', 'Reply to go on'] : ['Give the Round Table a task (Enter to send)', 'Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone} (Enter to send)`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : chat.busy ? [`${agent} is working. You can write your next message.`, 'Write your next message', 'Next message'] : [`Message ${agent} (Enter to send, Shift+Enter for a new line)`, `Message ${agent} (Enter to send)`, `Message ${agent}`, 'Message'];
+  const hints = bot?.held ? [bot.held.reason] : starting ? [`Starting ${agent}’s chat. You can go on writing.`, `Starting ${agent}’s chat`, 'Starting'] : wakes ? [`Message ${agent} (Enter to send, Shift+Enter for a new line)`, `Message ${agent} (Enter to send)`, `Message ${agent}`, 'Message'] : !running ? ['Start the channel to chat', 'Start to chat'] : seatedAt ? ['This chat is at a Round Table: write in the Round Table channel', 'Write in the Round Table channel', 'At a Round Table'] : table && hierarchy ? (table.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan (Ctrl+Enter)', 'Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : (table.chain?.step === 'stopped' || table.chain?.step === 'needs-you') && table.chain.task ? ['Reply to go on with this task (a new task starts once it is done)', 'Reply to go on with this task', 'Reply to go on'] : ['Give the Round Table a task (Enter to send)', 'Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one (Enter to send)`, `Message ${everyone} (Enter to send)`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? [`${agent} is waiting for your answer above. Or write here to decline it and say why.`, 'Write here to decline and say why', 'Or decline and say why'] : chat.busy ? (joinsReply(engine, agentId) ? [`${agent} is working. Send to add to its reply.`, 'Send to add to its reply', 'Add to its reply'] : [`${agent} is working. You can write your next message.`, 'Write your next message', 'Next message']) : [`Message ${agent} (Enter to send, Shift+Enter for a new line)`, `Message ${agent} (Enter to send)`, `Message ${agent}`, 'Message'];
   const placeholder = useHint(input, hints);
   /** A saved table's stub, drawn by the hierarchy bar with no host behind it: its seats as saved (a table before 1.26 as its partner and planner). */
   const savedTable = !table && hierarchy && record ? { kind: 'hierarchy' as const, partner: { sessionId: record.partner, runId: '', engine: 'codex' as const }, driver: 'claude' as const, rounds: record.rounds, round: 0, phase: 'idle' as const, agreed: false,
     ...(record.seats?.length ? { seats: seatsOf(useWorkspaceStore.getState().sessions, session.id).map(({ seat, session: found }) => ({ sessionId: seat.session, runId: '', engine: found ? seatEngineOf(found.config) : 'claude' as const, ...(seat.name ? { name: seat.name } : {}), ...(seat.duties ? { duties: seat.duties } : {}) })) } : {}),
     ...(record.chain ? { chain: record.chain } : {}), ...(record.findings ? { findings: record.findings } : {}) } : null;
 
-  return <div className={`chat-view ${table ? 'at-table' : ''}`} data-chat-session={session.id} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={onDrop}>
+  /** A hierarchy's plan waiting for the person: Approve plan also stands at the end of the thread, under the plan it approves. */
+  const planWaits = Boolean(table && hierarchy && table.chain?.step === 'plan-review');
+  const planReview = planWaits && !shownSeat?.session;
+  const approvePlan = () => request({ action: 'table-plan', approve: true, note: '' });
+  /** A reply that ended in an error, in a chat of its own with an empty box: Send again sends that message once more, exactly (retryMessage). */
+  const retry = running && !busy && !table && !seatedAt && !text && !images.length ? retryMessage(chat.items) : null;
+  const empty = emptyThread(agent, running, table ? everyone : null);
+  return <div ref={root} className={`chat-view ${table ? 'at-table' : ''}`} data-chat-session={session.id} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={onDrop}>
     {table && hierarchy && <ChainBar table={table} busy={busy} seats={chainSeats} plannerName={plannerName} builderName={builderName} onSeats={editSeats} onRequest={request}
       show={showable ? { seats: others.filter((view) => bySeat.get(view.id)?.session).map(({ id, name }) => ({ id, name })), showing: shownSeat?.session ? shown : null, onShow: setShown } : undefined} />}
     {table && !hierarchy && <TableBar leadEngine={engine} table={table} busy={busy} seats={barSeats} showing={shownSeat?.session ? shown : null} onShow={showable ? setShown : undefined} onSeats={editSeats} onRequest={request} />}
-    {savedTable && <ChainBar table={savedTable} busy={false} seats={chainSeats} plannerName={plannerName} builderName={builderName} onSeats={editSeats} onRequest={(action) => { if (action.action === 'table-close') closeTable(); }} detached={detached ? { note: detached, ...(!missing && stopped.length ? { onReopen: reopen } : {}) } : undefined} />}
+    {savedTable && <ChainBar table={savedTable} busy={false} seats={chainSeats} plannerName={plannerName} builderName={builderName} onSeats={editSeats} onRequest={(action) => { if (action.action === 'table-close') closeTable(); }} detached={{ note: detached ?? savedNote, ...(detached && !missing && stopped.length ? { onReopen: reopen } : {}) }} />}
     {!table && !hierarchy && record && showable && <div className="table-bar" role="group" aria-label="Round Table">
-      <span className="table-seats" aria-hidden="true"><i className="seat-you" />{views.map((view) => <i key={view.id} className={`seat-${view.colour}`} />)}</span>
+      <SeatDots seats={views} />
       <strong>Round Table</strong>
-      {others.map((view) => { const found = bySeat.get(view.id)?.session; return <span key={view.id} className="table-partner" title={found?.error ?? undefined}><b className={`seat-text-${view.colour}`}>{view.name}</b> {stateOf(view)}</span>; })}
+      {others.map((view) => { const found = bySeat.get(view.id)?.session; return <span key={view.id} className="table-partner" title={found?.error ?? undefined}><b className={seatTone('seat-text', view)}>{view.name}</b> {stateOf(view)}</span>; })}
       <span className="table-status" aria-live="polite">{!running ? `${joinNames(others.map((view) => view.name))} ${others.length === 1 ? 'starts' : 'start'} with this channel` : missing ? 'A seat is gone: close the Round Table to chat with this agent alone' : stopped.length ? `Reopen to talk to ${others.length === 1 ? 'both' : 'everyone'} again` : hidden.every((item) => item?.status === 'running') ? 'Seating again…' : ''}</span>
       {running && !missing && stopped.length > 0 && <button className="quiet-button small" onClick={reopen}>Reopen</button>}
-      {editSeats && <button className="quiet-button small" title="Add or remove agents, and change their names, instructions and models" onClick={editSeats}><Settings2 size={13} /><span className="table-label">Seats</span></button>}
-      {showable && others.length === 1 && bySeat.get(others[0].id)!.thread.items.length > 0 && <button className="quiet-button small" aria-pressed={shown !== null} title={shown !== null ? 'Back to the Round Table thread' : `${others[0].name}'s own conversation, with what Trace passed to it`} onClick={() => setShown(shown ? null : others[0].id)}><MessagesSquare size={13} /><span className="table-label">{shown ? 'Back to the table' : `Show ${others[0].name}`}</span></button>}
-      {showable && others.length > 1 && <label className="table-rounds" title="One agent's own conversation, with what Trace passed to it"><span className="table-label">Show</span><select aria-label="Show an agent's own conversation" value={shownSeat?.session ? shown ?? '' : ''} onChange={(event) => setShown(event.target.value || null)}><option value="">Round Table thread</option>{others.map((view) => <option key={view.id} value={view.id}>{view.name}</option>)}</select></label>}
-      <button className="quiet-button small" aria-label="Close the Round Table" title={`Close the Round Table and stop ${others.length === 1 ? others[0].name : 'its other agents'}`} onClick={closeTable}><X size={13} /></button>
+      {editSeats && <button className="quiet-button small table-seats-button" title="Add or remove agents, and change their names, instructions and models" onClick={editSeats}><Settings2 size={13} /><span className="table-label">Seats</span></button>}
+      {showable && <SeatShow lead={leadSeat.name} seats={others.filter((view) => bySeat.get(view.id)?.session)} showing={shownSeat?.session ? shown : null} onShow={setShown} />}
+      <CloseTable others={others.map((view) => view.name)} onClose={closeTable} />
     </div>}
     {shownSeat?.session && shownView && <p className="table-seated" role="note">{shownView.name}'s own conversation, with what Trace passed to it. Your messages still go to the Round Table.</p>}
     {seatedAt && <p className="table-seated" role="note">At a Round Table: this chat answers there, and you write to it in that channel.</p>}
-    <div className="chat-thread" ref={scroller} onScroll={(event) => { const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40; setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
-      {!entries.length && <div className="chat-empty"><MessagesSquare aria-hidden="true" />{running ? <><strong>No messages yet</strong><p>Ask {agent} about this project. Paste or drop screenshots to include them.</p></> : <><strong>{agent} is not running</strong><p>Start the channel to chat with {agent} in this folder.</p></>}</div>}
-      <ThreadItems entries={entries} table={table !== null || Boolean(shownSeat?.session && shownView)} answerFor={answerSeat} view={setViewing} />
-      {busy && <p className="chat-working" aria-live="polite"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>{workingText(workers)}</p>}
+    <div className="chat-thread" ref={scroller} onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop); setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
+      {bot?.lead?.((question) => void send({ text: question, images: [] }))}
+      {!entries.length && !bot?.lead && <div className="chat-empty"><MessagesSquare aria-hidden="true" /><strong>{empty.title}</strong><p>{empty.line}</p></div>}
+      {bot?.fold ? bot.fold(entries, (part) => <ThreadItems entries={part} table={false} answerFor={answerSeat} view={setViewing} tileAnnounces />)
+        : <ChannelHistory key={shown ?? session.id} entries={entries} away={away} onEarlier={() => { pinned.current = false; setAway(true); }} table={table !== null || Boolean(shownSeat?.session && shownView)} answerFor={answerSeat} view={setViewing} tileAnnounces />}
+      {planReview && <div className="chain-plan-actions" role="group" aria-label="The plan waits for you"><button className="button primary small" title="Approve the plan, and the builder starts (Ctrl+Enter in the empty message box)" onClick={approvePlan}>Approve plan</button><span>or say what to change in the message box</span></div>}
+      {retry && <SendAgain retry={retry} onSend={() => void send(retry)} />}
+      {busy && <p className={`chat-working${waitingAnswer ? ' waiting' : ''}`} aria-live="polite">{!waitingAnswer && <span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>}{workingText(waitingAnswer ? waitingSeats : workers, step, Boolean(table), waitingAnswer)}</p>}
       {/* Scrolled up to read: one press back to the newest message, where new content follows again (1.31.2). */}
-      {away && <button type="button" className="chat-latest quiet-button small" onClick={() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; pinned.current = true; setAway(false); }}><ArrowDown size={13} aria-hidden="true" />Latest</button>}
+      {/* A bot's chat on its page says when something arrived below (the approved mock-up's New messages). */}
+      {away && <button type="button" className="chat-latest quiet-button small" onClick={() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; pinned.current = true; setAway(false); }}><ArrowDown size={13} aria-hidden="true" />{bot && newer ? 'New messages' : 'Latest'}</button>}
     </div>
+    {side && <SideChat leadId={session.id} onAdd={(message) => void addToChat(message)} />}
     <div className="chat-composer">
       {images.length > 0 && <ul className="chat-attachments" aria-label="Attached images">{images.map((image, index) => <li key={index}><img src={`data:${image.mediaType};base64,${image.data}`} alt={`Attached image ${index + 1}`} /><button aria-label={`Remove image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={11} /></button></li>)}</ul>}
       {error && <p className="chat-notice error" role="alert">{error}</p>}
-      {confirmFull && <div className="ui-banner warning chat-confirm" role="alertdialog" aria-label="Turn on Full access?"><TriangleAlert aria-hidden="true" /><div><p><strong>Turn on Full access?</strong> {permissionHelp(engine, 'full', true, agent)}{tableNote}</p>
-        <div className="ui-actions"><button className="button danger solid small" onClick={() => choose('full', true)}>Turn on Full access</button><button className="button secondary small" onClick={() => setConfirmFull(false)}>Cancel</button></div></div></div>}
+      {bot?.held && <p className="chat-notice bot-held" role="status">{bot.held.reason}{bot.held.action}</p>}
+      {note && <p className="chat-notice" role="status">{note}</p>}
+      {commandNote && <p className="chat-notice" role="status">{commandNote}</p>}
+      {waiting && <WaitingMessage agent={agent} waiting={waiting} onTakeBack={() => { setText((current) => [waiting.text, current].filter(Boolean).join('\n\n')); setImages((current) => [...waiting.images, ...current]); hold(null); }} />}
+      {/* A long Claude chat left idle is offered a compact first (T3 Code's idle compaction). */}
+      {engine === 'claude' && running && session.runId && !chat.busy && !table && !seatedAt && <IdleCompact sessionId={session.id} runId={session.runId} usage={idleUsage} />}
+      {confirmFull && <FullAccessConfirm text={`${permissionHelp(engine, 'full', true, agent)}${tableNote}`} onConfirm={() => choose('full', true)} onCancel={() => { setConfirmFull(false); backToLevel(); }} />}
+      {suggestion && <SuggestedReply suggestion={suggestion} onUse={takeSuggestion} />}
+      {mention.list}
+      {command.list}
       <div className="chat-input-row">
-        <button className="chat-icon" aria-label="Attach images" title="Attach images (or paste or drop them)" disabled={!running || Boolean(seatedAt)} onClick={() => file.current?.click()}><ImagePlus size={16} /></button>
-        {!table && !seatedAt && !showable && <button className="chat-icon" aria-label="Round Table: add agents" title={channels >= MAX_CHANNELS ? TABLE_FULL : 'Round Table: bring other agents into this conversation, in this channel'} disabled={!running || channels >= MAX_CHANNELS} onClick={() => setSetup({ type: 'chat', leadId: session.id })}><Users size={16} /></button>}
-        {!seatedAt && isAgentConfig(session.config) && <select className={`chat-permissions ${permissions}`} aria-label="Permissions" title={`${permissionHelp(engine, permissions, true, agent)}${tableNote}`} value={permissions} onChange={(event) => choose(event.target.value as PermissionLevel)}>
-          {PERMISSION_LEVELS.map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
-        </select>}
+        <button className="chat-icon" aria-label="Attach images" title="Attach images (or paste or drop them)" disabled={!writable || Boolean(seatedAt)} onClick={() => file.current?.click()}><ImagePlus size={16} /></button>
+        {!bot && !table && !seatedAt && !showable && <button className="chat-icon" aria-label="Round Table: add agents" title={channels >= MAX_CHANNELS ? TABLE_FULL : 'Round Table: bring other agents into this conversation, in this channel'} disabled={!running || channels >= MAX_CHANNELS} onClick={() => setSetup({ type: 'chat', leadId: session.id })}><Users size={16} /><span className="chat-icon-label" aria-hidden="true">Add agents</span></button>}
+        {asideable && !side && <button className="chat-icon" aria-label="Side question" title={replied ? `Side question: ask ${agent} something about this conversation without adding it (or type /btw and the question)` : `Side questions start from the conversation so far: ask once ${agent} has replied`} disabled={!replied} onClick={() => void aside()}><MessageCircleQuestion size={16} /></button>}
+        {/* The level with its mark, so it reads as permissions; in a narrow tile only the mark shows (the level is its tooltip). */}
+        {!bot && !seatedAt && isAgentConfig(session.config) && <label className={`chat-permissions-wrap ${permissions}`}><ShieldCheck size={14} aria-hidden="true" /><select ref={level} className={`chat-permissions ${permissions}`} aria-label="Permissions" title={`${permissionHelp(engine, permissions, true, agent)}${isHermesChat(session.config) ? ` ${HERMES_COMMANDS_NOTE}` : ''}${tableNote}`} value={permissions} onChange={(event) => choose(event.target.value as PermissionLevel)}>
+          {levelsFor(engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
+        </select></label>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
-        <textarea ref={input} rows={1} value={text} disabled={!running || Boolean(seatedAt)} placeholder={placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} onChange={(event) => setText(event.target.value)} onKeyDown={onKey} onPaste={onPaste} />
+        <textarea ref={input} rows={1} value={text} disabled={!writable || Boolean(seatedAt)} placeholder={placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...mention.combo} {...command.combo} onChange={(event) => { setText(event.target.value); mention.setCaret(event.target.selectionStart ?? event.target.value.length); if (event.target.value) chatSuggestionUsed(session.id); }} onKeyDown={onKey} onPaste={onPaste} />
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
-        {busy && <button className="chat-icon stop" aria-label={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents` : `Stop ${agent}'s reply`} title={table ? `Stop ${views.length > 2 ? 'all' : 'both'} agents and the discussion` : `Stop the reply (${agent} keeps what it has done)`} onClick={interrupt}><Square size={14} /></button>}
-        {(!busy || text.trim() || images.length > 0) && <button className="chat-icon send" aria-label="Send" disabled={!running || Boolean(seatedAt) || (!text.trim() && !images.length) || (chat.busy && !table)} onClick={() => void send()}><Send size={16} /></button>}
+        {/* At a table the bar's Stop is the one (it stays in the folded bar too): two read as two different stops (1.72). */}
+        {busy && !table && !(bot && !running) && <button className="chat-icon stop" aria-label={`Stop ${agent}'s reply`} title={`Stop the reply (${agent} keeps what it has done; Esc in the empty box)`} onClick={interrupt}><Square size={14} /></button>}
+        {(!busy || table || text.trim() || images.length > 0) && <button className="chat-icon send" aria-label="Send" disabled={!writable || Boolean(seatedAt) || (!text.trim() && !images.length)} onClick={() => void send()}><Send size={16} /></button>}
       </div>
     </div>
     <dialog ref={dialog} className="pasted-viewer" onClose={() => setViewing(null)} onClick={(event) => { if (event.target === event.currentTarget) setViewing(null); }}>
-      {viewing && <><header><span>Image</span><button className="icon-button" aria-label="Close image" onClick={() => setViewing(null)}><X size={14} /></button></header><img src={viewing} alt="" /></>}
+      {viewing && <><header><span>Image</span><button className="icon-button" aria-label="Close image" onClick={() => setViewing(null)}><X size={14} /></button></header><img src={viewing} alt="The attached image, full size" /></>}
     </dialog>
+    <QuoteButton root={root} onQuote={quote} disabled={!writable || Boolean(seatedAt)} />
     {setup && <TableSetup mode={setup} onClose={() => setSetup(null)} />}
   </div>;
 }

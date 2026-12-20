@@ -1,18 +1,20 @@
-/* Settings: running application, backups, updates, display, phone access, other computers, connection diagnostics.
+/* Settings: its frame (the list, the section, the panel beside it), its settings, and the cards inside its sections:
+   running application, backups, updates, display, phone access, other computers, connection diagnostics.
    The cards, rows, badges, banners and hints are the shared parts; this sheet only lays out what is inside a card. */
+/* Settings' text sizes that the shared type scale (tokens.css --tr-t-*) has no step for: a setting's line about it and
+   the words of a card, at 13 px. Named once here, so no rule below writes a size of its own (until 2026-12-13, 31 did). */
+:root { --st-hint-size: 13px; --st-hint: 400 var(--st-hint-size)/20px var(--tr-font-ui); --st-hint-tight: 400 var(--st-hint-size)/18px var(--tr-font-ui); }
 .settings-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .settings-card > :is(p, dl, ul, ol, label, details, section, div) { margin: 0; }
-.settings-card > :is(.ui-check, .button) { align-self: flex-start; }
+.settings-card > :is(.ui-check, .ui-switch-line, .button) { align-self: flex-start; }
 
 /* Facts (Executable, Application folder) and key hints: a two-column list in a well; long paths wrap. */
-.settings-card .settings-facts { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 8px 16px; margin: 0; padding: 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 13px/20px var(--tr-font-ui); }
+.settings-card .settings-facts { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 8px 16px; margin: 0; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); font: var(--st-hint); }
 .settings-facts dt { color: var(--tr-fg-dim); }
 .settings-facts dd { min-width: 0; margin: 0; color: var(--tr-fg); overflow-wrap: anywhere; }
 .settings-facts code { font: var(--tr-t-meta); color: var(--tr-fg-muted); }
 .settings-keys dt { display: flex; align-items: center; }
 .settings-keys dd { align-self: center; }
-.settings-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
-.settings-fields > .ui-check { min-height: 32px; }
 
 /* Crash diagnostics: a disclosure inside the Running application card. */
 .settings-details > :not(summary) { margin: 0 0 12px; }
@@ -25,18 +27,25 @@
 .phone-steps li::marker { color: var(--tr-fg-dim); font-weight: 600; }
 .phone-steps li.done::marker { color: var(--tr-success); }
 .phone-steps .button { margin-left: 8px; }
-.phone-guide { display: grid; gap: 8px; justify-items: start; margin-top: 8px; padding: 12px 16px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); }
+/* Discord's steps (DiscordSetup.tsx): words at body weight so each step's bold start reads as its title; what to do now in
+   full, finished steps ticked and quiet, later steps dimmed. */
+.discord-steps li { font-weight: 400; max-width: 72ch; }
+.discord-steps li.done { color: var(--tr-fg-dim); }
+.discord-steps li.done::marker { content: "✓  "; }
+.discord-steps li.later { color: var(--tr-fg-dim); }
+.discord-steps li.current::marker { color: var(--tr-accent); }
+.phone-guide { display: grid; gap: 8px; justify-items: start; margin-top: 8px; padding: 12px 16px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); }
 .phone-guide p { margin: 0; }
 .phone-guide ol { display: grid; gap: 4px; margin: 0; padding-left: 20px; list-style: decimal; }
 .phone-guide > .button { margin-left: 0; }
-.phone-pairing { display: flex; gap: 20px; align-items: flex-start; padding: 16px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); }
+.phone-pairing { display: flex; gap: 20px; align-items: flex-start; padding: 16px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); }
 .phone-pairing > div { display: grid; gap: 8px; justify-items: start; }
 .settings-card .phone-pairing p { margin: 0; }
-.settings-card .phone-code { font: 600 28px/32px var(--tr-font-mono); color: var(--tr-fg-strong); }
+.settings-card .phone-code { font: var(--tr-t-metric); font-family: var(--tr-font-mono); color: var(--tr-fg-strong); }
 .phone-qr { width: 200px; height: 200px; flex: none; border-radius: var(--tr-r-control); }
 .phone-devices .ui-row, .linked-computers .ui-row { flex-wrap: wrap; }
 .phone-devices .ui-row-main, .linked-computers .ui-row-main { flex: 1 1 240px; }
-.phone-devices .ui-check { flex-basis: 100%; }
+.phone-devices :is(.ui-check, .ui-switch-line) { flex-basis: 100%; }
 @container shell (max-width: 900px) { .phone-pairing { flex-direction: column; } }
 
 /* Other computers: the link code beside a computer, and the two sections under the list. */
@@ -46,35 +55,314 @@
 .linked-computers .link-code input::placeholder { font-family: var(--tr-font-ui); }
 .link-this { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
 .link-this > * { margin: 0; }
-.link-this > :is(.button, .ui-check) { justify-self: start; }
-
-/* Preferences: one form of three cards with its Save button under them. A field or a hint is no wider than a line of
-   reading, so a two-digit number does not sit in a field across the page. */
-.settings-form { display: flex; flex-direction: column; gap: 16px; }
-.settings-form .hub-form { margin: 0; }
-.settings-form .hub-form > label:not(.update-checkbox) { max-width: 560px; }
-.settings-form .control-note { max-width: 72ch; }
+.link-this > :is(.button, .ui-check, .ui-switch-line) { justify-self: start; }
 
 /* Higher contrast: the wells this sheet draws take the stronger line that shared rows take. */
 [data-contrast="high"] .settings-card :is(.settings-facts, .phone-guide, .phone-pairing) { border-color: var(--tr-line-strong); }
 
-/* The page: "On this page", then sections of cards, 16 px between cards and 32 px between sections. The cards' own
-   margins (.storage-card, .engine-health, .hub-form) give way to the gap. */
-.settings-toc { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.settings-toc > span { margin-right: 4px; font: var(--tr-t-small); color: var(--tr-fg-dim); }
-.settings-section { display: flex; flex-direction: column; gap: 16px; margin-top: 32px; }
-.settings-toc + .settings-section { margin-top: 24px; }
-.hub-panel .settings-section > * { margin: 0; }
-
 /* A card's title here is an h3, under its section's h2, so a sub-heading inside a card is an h4: it keeps the look a
    sub-heading has in a card titled with an h2 (ui.css's h3). */
-.link-this h4 { font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.link-this h4 { font: var(--tr-t-body); font-weight: 600; color: var(--tr-fg-strong); }
 
-/* Save preferences is the Preferences section's footer: it sticks to the bottom of the page while any of the fields it
-   saves is on screen and settles under the last of them, with what it saves and its notice or error beside it. A number
-   needs no field as wide as a path. Its last shadow is a skirt in the window's colour over the 12 px under it: the
-   fields that scroll past showed there as a sliver of cut letters. */
-.settings-save { position: sticky; bottom: 12px; z-index: 2; gap: 8px 16px; padding: 12px 16px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay), 0 16px 0 4px var(--tr-bg); }
-.settings-save .hub-feedback { flex: 1 1 240px; max-width: 72ch; margin: 0; }
-[data-contrast="high"] .settings-save { border-color: var(--tr-fg-dim); }
-.settings-form .hub-form > label > input[type="number"] { max-width: 200px; }
+/* ---- Settings' frame (1.65, option A+B in docs/design/proposals-settings-2026-12; scaled again on 2026-12-12): Find a
+   setting and the grouped list at the left, the section in the middle, the panel about the setting in hand beside it.
+   The sizes are the container's (the window less nothing: Settings takes the whole main area), so Interface scale moves
+   them too: 1600 and wider has the panel (narrower, it took a third of a 1280 px window to say the same three sentences:
+   the changes are then a chip in the dock under the section); 1860 and wider lays a section's cards in two columns, 2400
+   and wider an agent's page in three; 2200 and wider draws everything an eighth larger, and 3000 and wider a quarter, so a
+   wide window is not a small page in a field of navy; under 1000 the list folds into a menu button. The page stops at
+   2200 px, and a setting's words at about 72 characters (60ch: a 0 is wider than the average letter). */
+.app-shell .main-shell:has(> .tr-settings) { padding: 0; overflow: hidden; }
+.tr-settings { height: 100%; min-height: 0; container: settings / inline-size; }
+.tr-settings-frame { position: relative; height: 100%; display: grid; grid-template-columns: 248px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "find body" "nav body"; }
+.tr-settings-menu { display: none; }
+.tr-settings-find { grid-area: find; display: grid; gap: 6px; padding: 16px 12px 8px; background: var(--tr-panel); }
+.tr-settings-find .help-search { min-height: 32px; margin: 0; }
+.tr-settings-found { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; padding: 0 4px; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-settings-found:empty { display: none; }
+.tr-settings-nav { grid-area: nav; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 8px 12px 12px; background: var(--tr-panel); }
+.tr-settings-group > p { margin: 0; padding: 0 8px 6px; font: var(--tr-t-small); font-weight: 600; color: var(--tr-fg-dim); }
+.tr-settings-group ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.tr-settings-link { width: 100%; height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 10px; border: 0; border-radius: var(--tr-r-control); background: none; color: var(--tr-fg-muted); font: var(--tr-t-control); text-align: left; cursor: pointer; }
+.tr-settings-link:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+/* The section in view: an accent tint, not a stripe down its side (2026-12-12, as chosen rows elsewhere). */
+.tr-settings-link[aria-current="page"] { background: color-mix(in srgb, var(--tr-accent) 18%, var(--tr-panel)); color: var(--tr-fg-strong); font-weight: 600; }
+.tr-settings-link svg { width: 16px; height: 16px; flex: none; color: var(--tr-fg-dim); }
+.tr-settings-link[aria-current="page"] svg { color: var(--tr-accent); }
+.tr-settings-mark { position: relative; display: flex; }
+/* Accounts' state: a dot on its mark, ringed in the row's fill; its words are the row's tooltip and are read out after its name. */
+.tr-settings-dot { position: absolute; top: -2px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--tr-fg-dim); box-shadow: 0 0 0 2px var(--tr-panel); }
+.tr-settings-dot.success { background: var(--tr-success); } .tr-settings-dot.warning { background: var(--tr-warning); }
+.tr-settings-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-settings-nav footer { margin-top: auto; display: flex; flex-direction: column; gap: 4px; padding: 12px 8px 0; border-top: 1px solid var(--tr-line-faint); font: var(--tr-t-small); color: var(--tr-fg-faint); }
+.tr-settings-nav footer > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-settings-nav footer code { font: var(--tr-t-meta); }
+.tr-settings-body { grid-area: body; min-height: 0; overflow-y: auto; }
+.tr-settings-page { max-width: 2200px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 380px); gap: 24px; align-items: start; padding: 24px 32px 48px; }
+.tr-settings-content { min-width: 0; display: grid; gap: 16px; align-content: start; }
+/* A grid item takes its content's narrowest width by default, and a column layout's is the sum of its columns': the
+   section would then push past its column. */
+.tr-settings-content > *, .tr-settings-section { min-width: 0; }
+.tr-section-head h2 { margin: 0; font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); }
+.tr-section-head p { max-width: 60ch; margin: 4px 0 0; font: var(--st-hint); color: var(--tr-fg-dim); }
+.tr-settings-cards { display: grid; gap: 12px; min-width: 0; align-content: start; }
+.tr-settings-cards > * { min-width: 0; margin: 0; }
+.tr-settings-aside { position: sticky; top: 24px; display: grid; gap: 12px; }
+.tr-settings-aside .ui-card { padding: 16px; }
+.tr-aside-title { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font: var(--tr-t-small); font-weight: 600; color: var(--tr-fg-dim); }
+.tr-aside-title svg { width: 14px; height: 14px; color: var(--tr-accent); }
+.tr-settings-aside h3 { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+.tr-settings-aside .ui-badge { margin-top: 8px; }
+.tr-settings-aside p:not(.tr-aside-title) { margin: 6px 0 0; font: var(--st-hint); color: var(--tr-fg-muted); }
+/* Changed while Trace is open. Not .tr-changes, the Changes page's own class: that name drew these rows over its Ship steps. */
+.tr-change-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.tr-change-list li { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 8px; border-radius: var(--tr-r-inset); background: var(--tr-well); font: var(--st-hint-tight); color: var(--tr-fg); }
+.tr-change-list li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-contrast="high"] .tr-change-list li { border: 1px solid var(--tr-line-strong); }
+/* The dock: at the foot of the section as it scrolls. Unsaved work (Shared rules' draft) at the left, the changes' chip at
+   the right while there is no panel. It lies over the section, so it is drawn as an overlay. */
+.tr-settings-dock { position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 8px 12px; max-width: 2200px; padding: 0 32px 16px; pointer-events: none; }
+.tr-settings-dock:empty { display: none; }
+.tr-settings-dock > * { pointer-events: auto; }
+.tr-dock-bar, .tr-dock-changes, .tr-dock-list { border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); }
+.tr-dock-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-right: auto; padding: 8px 8px 8px 12px; font: var(--st-hint); color: var(--tr-fg); }
+.tr-dock-bar > svg { width: 16px; height: 16px; color: var(--tr-warning); }
+.tr-dock-bar b { color: var(--tr-fg-strong); font-weight: 600; }
+.tr-dock-actions { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+.tr-dock-changes { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px; font: var(--tr-t-control); color: var(--tr-fg-dim); }
+.tr-dock-changes > .error-message { flex-basis: 100%; margin: 4px 8px; }
+.tr-dock-list { position: absolute; right: 0; bottom: calc(100% + 8px); width: 360px; max-width: calc(100vw / var(--display-scale, 1) - 64px); padding: 12px; }
+@container settings (min-width: 1600px) { .tr-dock-changes { display: none; } }
+/* How the section saves: the panel says it from 1600 px; narrower, a line under the section's heading. */
+.tr-section-saving { max-width: 60ch; margin: -8px 0 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+@container settings (min-width: 1600px) { .tr-section-saving { display: none; } }
+/* The dock lies over the section: what is focused or scrolled to stops above it, and the page ends below it. */
+.tr-settings-body { scroll-padding-bottom: 88px; }
+.tr-settings-body:has(> .tr-settings-dock > *) .tr-settings-page { padding-bottom: 96px; }
+/* Keep editing takes the focus when "Leave without saving?" is asked, also after a click, so its ring shows then too. */
+.tr-dock-bar .button:focus { outline: var(--tr-focus); outline-offset: 2px; }
+
+/* A wide window draws Settings larger, not only wider (the container is measured outside the zoom, so these do not loop). */
+@container settings (min-width: 2200px) { .tr-settings-frame { zoom: 1.125; } }
+@container settings (min-width: 3000px) { .tr-settings-frame { zoom: 1.25; } }
+@container settings (min-width: 1860px) {
+  .tr-settings-section:not(.agent-page) > .tr-settings-cards, .tr-settings-cards.three { display: block; columns: 2; column-gap: 12px; }
+  :is(.tr-settings-section:not(.agent-page) > .tr-settings-cards, .tr-settings-cards.three) > * { break-inside: avoid; margin-bottom: 12px; }
+  :is(.tr-settings-section:not(.agent-page) > .tr-settings-cards, .tr-settings-cards.three) > .tr-wide { column-span: all; }
+}
+@container settings (min-width: 2400px) {
+  .tr-settings-page { grid-template-columns: minmax(0, 1fr) 420px; gap: 32px; padding: 32px 48px 48px; }
+  .tr-settings-cards.three { columns: 3; }
+}
+/* No room for the panel: the section takes the width, and the changes are the dock's chip. */
+@container settings (max-width: 1599px) {
+  .tr-settings-page { grid-template-columns: minmax(0, 1fr); }
+  .tr-settings-aside { display: none; }
+}
+@container settings (max-width: 999px) {
+  .tr-settings-frame { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "menu find" "body body"; }
+  .tr-settings-menu { grid-area: menu; align-self: start; display: flex; align-items: center; gap: 8px; height: 32px; margin: 8px 0 8px 16px; padding: 0 10px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: none; color: var(--tr-fg-strong); font: var(--tr-t-control); font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .tr-settings-menu svg { width: 16px; height: 16px; }
+  .tr-settings-menu > svg:first-child { color: var(--tr-accent); }
+  .tr-settings-find { max-width: 460px; padding: 8px 16px 8px 8px; background: none; }
+  .tr-settings-nav { display: none; position: absolute; z-index: 5; top: 48px; left: 16px; width: 280px; max-height: calc(100% - 60px); border: 1px solid var(--tr-line); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); }
+  .menu-open .tr-settings-nav { display: flex; }
+  .tr-settings-nav footer { display: none; }
+  .tr-settings-page { grid-template-columns: minmax(0, 1fr); padding: 8px 16px 32px; }
+  .tr-settings-dock { padding: 0 16px 12px; }
+  .tr-section-head h2 { font: var(--tr-t-section); }
+  /* The menu button says where you are (Agents › Claude Code): no second way back under it. */
+  .tr-settings .tr-crumb { display: none; }
+}
+
+/* ---- A setting: a switch before its words (the words stay beside it, never at the far edge), or a field under its
+   label; its line about it under the words, Saved beside the label, an error under all. */
+.tr-setting-rows { display: grid; }
+.tr-card-caption { margin: -4px 0 8px; font: var(--tr-t-small); color: var(--tr-fg-dim); max-width: 60ch; }
+.tr-setting { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 4px 12px; margin: 0 -8px; padding: 12px 8px; border-top: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); scroll-margin: 80px; }
+.tr-setting:first-child { border-top-color: transparent; }
+.tr-setting:is(.field, .block) { grid-template-columns: minmax(0, 1fr); }
+.tr-setting:is(:hover, :focus-within) { background: color-mix(in srgb, var(--tr-hover) 45%, transparent); }
+.tr-setting-text { min-width: 0; }
+.tr-setting-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.tr-setting-line > :is(label, .tr-setting-name) { font: var(--tr-t-body); font-weight: 500; color: var(--tr-fg-strong); cursor: pointer; }
+.tr-setting-line > .tr-setting-name { cursor: default; }
+.tr-setting:is(.field, .block) .tr-setting-line > label { cursor: default; }
+/* A setting's line about it at 13 px (12 px until 2026-12-12), and when it reaches channels in the dim, not the faint, grey. */
+.tr-setting-hint, .tr-setting-applies { max-width: 60ch; margin: 2px 0 0; font: var(--st-hint-tight); color: var(--tr-fg-dim); }
+.tr-setting-applies { font: var(--tr-t-small); }
+.tr-setting-restart { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font: var(--tr-t-small); color: var(--tr-warning); }
+.tr-setting-restart svg { width: 14px; height: 14px; }
+.tr-setting-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+/* Wide enough for its example (For example 2000000) at every scale. */
+.tr-setting-control input[type="number"] { width: 190px; }
+.tr-setting-control input.wide { flex: 1 1 260px; width: min(100%, 420px); }
+.tr-setting-control input.mono { font-family: var(--tr-font-mono); }
+.tr-setting-unit { color: var(--tr-fg-dim); font-size: var(--st-hint-size); }
+.tr-setting .error-message { margin: 6px 0 0; }
+/* Saved, but what it set going did not work (a sync, the day's use): a note, not an error. */
+.tr-setting-note { max-width: 60ch; margin: 6px 0 0; font: var(--tr-t-small); color: var(--tr-warning); }
+.tr-setting > .ui-actions, .tr-setting-text > .ui-actions { margin-top: 8px; }
+.tr-saved { display: inline-flex; align-items: center; gap: 4px; font: var(--tr-t-small); font-weight: 500; color: var(--tr-success); }
+.tr-saved svg { width: 12px; height: 12px; }
+.tr-settings-card .ui-how { margin-top: 12px; }
+/* Facts in a settings card (an agent's What it may do, Installed): terms and values side by side, in a well. */
+.tr-settings-card .settings-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px 16px; margin: 0; padding: 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); font: var(--st-hint); }
+.tr-settings-card .settings-facts dt { color: var(--tr-fg-dim); }
+.tr-settings-card .settings-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.tr-settings-card .settings-facts code { font: var(--tr-t-meta); color: var(--tr-fg-muted); }
+.tr-settings-card .ui-actions { margin-top: 12px; }
+[data-contrast="high"] .tr-settings-card .settings-facts { border: 1px solid var(--tr-line-strong); }
+[data-contrast="high"] .tr-setting { border-top-color: var(--tr-line-strong); }
+[data-contrast="high"] .tr-setting:first-child { border-top-color: transparent; }
+/* What Find a setting found: a setting is tinted with the accent edge; a card or a moved page is outlined. */
+.tr-setting.tr-hit { background: color-mix(in srgb, var(--tr-accent) 8%, transparent); box-shadow: inset 3px 0 0 var(--tr-accent); }
+.tr-hit:not(.tr-setting) { outline: 2px solid var(--tr-accent); outline-offset: 2px; border-radius: var(--tr-r-panel); }
+
+/* A page moved here from Agent setup: its heading names it within the section (a card's size, its own actions kept);
+   Accounts, which is the whole section, keeps only its actions. */
+.tr-embed > .feature-panel { max-width: none; margin: 0; padding: 0; }
+.tr-embed .ui-page-head { margin-bottom: 12px; }
+.tr-embed .ui-page-head .ui-page-icon { display: none; }
+/* Their heading is an h3 under the section's h2, a peer of its cards (until 1.65 a page's h1, until 2026-12-13 an h2). */
+.tr-embed .ui-page-head :is(h2, h3) { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); }
+/* A conflict's two sides keep the look of a card's sub-heading one level down. */
+.tr-embed .memory-conflict .memory-columns h4 { font: var(--tr-t-body); font-weight: 600; color: var(--tr-fg-strong); }
+.tr-embed.flat .ui-page-head > :not(.ui-page-actions) { display: none; }
+.tr-embed.flat .ui-page-head:not(:has(.ui-page-actions)) { display: none; }
+/* Their own columns follow the room the middle has, not the window's: in a 1280 px window it is about 560 px, and Shared
+   rules' two columns left its editor's heading no width at all (hidden, which the Linux CI's smaller window found). */
+.tr-settings-content { container: settings-content / inline-size; }
+@container settings-content (max-width: 900px) {
+  .tr-embed :is(.rules-columns, .memory-columns) { grid-template-columns: minmax(0, 1fr); }
+}
+@container settings-content (max-width: 640px) {
+  .tr-embed .memory-items-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Accounts in the reading column: a CLI's buttons go under its words, so its name is not cut short. */
+@container settings (max-width: 1859px) { .tr-settings .account-actions { flex-basis: 100%; margin-left: 40px; } }
+
+/* ---- Agents: a card for each agent (option B's): its on/off, sign-in, channels, plan limits, version, and its page. They
+   stand on the section under a heading (until 2026-12-12 they were wells in a Your agents card: a card in a card), and a
+   card stops at 380 px, so a wide window does not leave their facts in the left half of each. */
+.tr-agent-group { display: grid; gap: 4px; min-width: 0; }
+.tr-agent-group-head { display: flex; align-items: center; gap: 8px; }
+.tr-agent-group-head svg { width: 16px; height: 16px; color: var(--tr-accent); }
+.tr-agent-group-head h3 { margin: 0; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+.tr-agent-group > .tr-card-caption { margin: 0 0 8px; }
+.tr-agent-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 380px)); gap: 12px; }
+.tr-agent-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; min-width: 0; padding: 14px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: inset var(--tr-edge) 0 0 var(--edge); }
+.tr-agent-missing { display: flex; align-items: flex-start; gap: 8px; margin: 0; font: var(--st-hint); color: var(--tr-fg-muted); }
+.tr-agent-missing > svg { flex: none; width: 16px; height: 20px; color: var(--tr-fg-dim); }
+/* How to install goes under its words, lined up with them. */
+.tr-agent-missing .quiet-button { display: flex; margin: 4px 0 0 -8px; }
+.tr-agent-card.off { box-shadow: inset var(--tr-edge) 0 0 var(--tr-edge-idle); }
+/* Off is said by the idle edge and the switch; its facts stay readable (opacity took their labels to 3.1:1, WCAG 1.4.3): only the avatar dims. */
+.tr-agent-card.off .ui-avatar { opacity: .55; }
+.tr-agent-card.off .tr-agent-facts dd { color: var(--tr-fg-dim); }
+.tr-agent-head { display: flex; align-items: center; gap: 12px; }
+.tr-agent-head > div { flex: 1; min-width: 0; }
+.tr-agent-head strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+.tr-agent-head small { font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-agent-on { position: relative; display: flex; align-items: center; gap: 8px; margin-left: auto; font: var(--tr-t-body); font-weight: 500; color: var(--tr-fg-strong); }
+/* Saved shows under the switch, so while hidden it takes no room from the agent's name. */
+.tr-agent-head .tr-agent-on .tr-saved { position: absolute; top: 100%; right: 0; margin-top: 4px; }
+.tr-agent-on .error-message { font: var(--tr-t-small); }
+.tr-agent-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 0; font: var(--st-hint-tight); }
+.tr-agent-facts > div, .settings-facts > .tr-fact { display: contents; }
+.tr-agent-facts dt { color: var(--tr-fg-dim); }
+.tr-agent-facts dd { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; color: var(--tr-fg); }
+.tr-agent-facts code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-agent-limit { display: inline-flex; align-items: center; gap: 6px; font: var(--tr-t-small); color: var(--tr-fg-muted); }
+/* An earlier reading kept while the check cannot read it: dimmed as Usage and the status bar dim it, with when it was read. */
+:is(.tr-agent-limit, .tr-agent-limits).kept .ui-level { opacity: .45; }
+.tr-agent-kept { font: var(--tr-t-small); color: var(--tr-fg-faint); }
+.tr-agent-open { justify-self: start; }
+/* Its page and an added agent's Remove agent wrap rather than leave the card; so does Remove agent's question, here and in
+   an agent page's title. */
+.tr-agent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+:is(.tr-agent-actions, .tr-agent-title) .confirm-step { flex-wrap: wrap; }
+:is(.tr-agent-actions, .tr-agent-title) .confirm-step-question { white-space: normal; }
+@container settings (max-width: 999px) { .tr-agent-cards { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); } }
+[data-contrast="high"] .tr-agent-card { border: 1px solid var(--tr-line-strong); }
+
+/* Add an agent, outside the page it was on: its words at the size of a card's, not of a page's body. */
+.agents-add > p { max-width: 60ch; margin: 12px 0 0; font: var(--st-hint); color: var(--tr-fg-dim); }
+.agents-add :is(.agents-ready, .agents-from-list) h3 { margin: 0 0 4px; font: var(--st-hint); font-weight: 600; color: var(--tr-fg-strong); }
+/* A ready-made agent's line about it wraps (it was cut to one line, about two thirds of it shown at 1920 px). */
+.agents-ready .ui-row-main > small { overflow: visible; white-space: normal; }
+.agents-from-list { margin-top: 16px; }
+
+/* An agent's page: the way back, its title with its on/off, the agents as tabs, then its cards. */
+.tr-settings-section.agent-page > .tr-settings-cards { gap: 12px; }
+.tr-crumb { display: flex; align-items: center; gap: 4px; font: var(--st-hint); font-weight: 500; color: var(--tr-fg-dim); }
+.tr-crumb svg { width: 14px; height: 14px; }
+.tr-crumb button { display: inline-flex; align-items: center; gap: 6px; margin-left: -6px; padding: 4px 6px; border: 0; border-radius: var(--tr-r-small); background: none; color: var(--tr-fg-muted); font: inherit; cursor: pointer; }
+.tr-crumb button:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.tr-crumb [aria-current] { color: var(--tr-fg-strong); font-weight: 600; }
+.tr-agent-title { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: inset var(--tr-edge) 0 0 var(--edge); }
+.tr-agent-title > div { flex: 1 1 260px; min-width: 0; }
+.tr-agent-title > .tr-agent-on { flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+.tr-agent-title h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); }
+.tr-agent-title p { margin: 4px 0 0; font: var(--st-hint); color: var(--tr-fg-dim); }
+/* The agents' tabs are the title card's foot, and a warning (not installed) a line of its own above them. */
+.tr-agent-title > .tr-agent-missing { flex: 1 1 100%; }
+.tr-agent-title > .tr-agent-tabs { flex: 1 1 100%; margin: 0 -16px -16px; padding: 0 8px; border-top: 1px solid var(--tr-line-faint); border-bottom: 0; }
+/* Its account's line wraps: it says where the credentials stay, which is not cut short. */
+.tr-agent-account .ui-row-main small { white-space: normal; }
+/* An added agent's Definition row: Turn on and Edit go under its words in a narrow card, never out of it. */
+.agent-definition .ui-row { flex-wrap: wrap; }
+.agent-definition .ui-row-main { flex: 1 1 200px; }
+.tr-agent-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--tr-line-faint); }
+.tr-agent-tabs button { height: 40px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--tr-fg-dim); font: var(--tr-t-control); white-space: nowrap; cursor: pointer; }
+.tr-agent-tabs button:hover { color: var(--tr-fg-strong); }
+.tr-agent-tabs button[aria-current="page"] { border-bottom-color: var(--tr-accent); color: var(--tr-fg-strong); font-weight: 600; }
+.tr-agent-tab-off { font: var(--tr-t-small); color: var(--tr-fg-faint); }
+.tr-agent-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tr-agent-stats small { display: block; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-agent-stats b { font: var(--tr-t-title); color: var(--tr-fg-strong); }
+.tr-agent-channels { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 12px 0 0; font-size: var(--st-hint-size); color: var(--tr-fg-muted); }
+.tr-agent-channels b { color: var(--tr-fg-strong); }
+.tr-agent-limits { display: grid; gap: 10px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+.tr-agent-limits > div { display: grid; grid-template-columns: 72px minmax(0, 1fr) 40px; align-items: center; gap: 8px; font-size: var(--st-hint-size); color: var(--tr-fg-muted); }
+.tr-agent-limits .ui-level { width: 100%; display: grid; grid-auto-flow: column; }
+.tr-agent-limits .ui-level i { width: auto; }
+.tr-agent-limits b { text-align: right; color: var(--tr-fg-strong); }
+@container settings (max-width: 999px) { .tr-agent-title h2 { font: var(--tr-t-section); } }
+
+/* Discord (docs/bots.md, section 18): its steps and pairing code take the phone card's look; the token box, the owners and
+   the bots' channels are laid out here. A Try again sits at the end of its banner, under the words when it is narrow. */
+.discord-card :is(.discord-problem, .discord-talk-notice) { flex-wrap: wrap; align-items: center; }
+.discord-card :is(.discord-problem, .discord-talk-notice) > span { flex: 1 1 280px; }
+.discord-token { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.discord-token input { flex: 1 1 260px; max-width: 460px; min-width: 0; font-family: var(--tr-font-mono); }
+.discord-token input::placeholder { font-family: var(--tr-font-ui); }
+.discord-steps .discord-token .button { margin-left: 0; }
+.discord-owners { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.discord-owners li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.discord-channels { display: grid; gap: 8px; }
+.discord-channels h4 { margin: 0; font: var(--tr-t-body); font-weight: 600; color: var(--tr-fg-strong); }
+.discord-channels .ui-row { flex-wrap: wrap; }
+.discord-channels .ui-row-main { flex: 1 1 220px; }
+.discord-channels .ui-row-main > small { white-space: normal; }
+.discord-none .button, .discord-none .quiet-button { margin-left: 4px; }
+.discord-token-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+.discord-token-actions .discord-token { margin-top: 0; flex: 1 1 100%; }
+[data-contrast="high"] .settings-card .discord-pairing { border-color: var(--tr-line-strong); }
+
+/* Shared memory notes: Save handoff stays in view at the foot of the window while its form is (it was under the fold at
+   every size, 2560 x 1440 at 150% included). */
+.tr-embed .memory-panel .hub-form > .button.primary { position: sticky; bottom: 16px; z-index: 2; justify-self: start; align-self: flex-start; box-shadow: var(--tr-shadow-overlay); }
+
+/* Settings' small marks (2026-12-13): badges at 12 px, not 11; the help marks and disclosures take a 24 px target, as the
+   switches' own does (ui.css .ui-switch::before); Higher contrast takes the primary button to the darker blue, so its
+   white words read at 5.8:1 (4.6:1 on the usual one). */
+.tr-settings .ui-badge { font: var(--tr-t-small); font-weight: 600; }
+.tr-settings .ui-help { position: relative; }
+.tr-settings .ui-help::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; }
+.tr-settings summary { min-height: 24px; }
+[data-contrast="high"] .tr-settings .button.primary:not(:disabled) { border-color: var(--tr-accent-solid-hover); background: var(--tr-accent-solid-hover); }
+[data-contrast="high"] .tr-settings .button.primary:hover:not(:disabled) { border-color: var(--tr-fg-strong); }
+/* Local engines: a CLI's version line wraps under its name rather than being cut ("2.1.296 (…)" lost its end at 1920 px). */
+.tr-settings .engine-health-item .ui-row-main > small { overflow: visible; white-space: normal; }

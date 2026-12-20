@@ -6,13 +6,20 @@ export type ReasoningEffort = string;
  * Codex asks only when it needs to (on-request) and writes in the workspace. full: no prompts at all (Claude's
  * bypassPermissions; Codex never asks, full access).
  */
-export type PermissionLevel = 'ask' | 'edits' | 'full';
+export type PermissionLevel = 'ask' | 'edits' | 'auto' | 'full';
+/** The levels every agent has; Auto is Claude Code's own mode (basicLevel in schemas.ts turns it into Ask for any other agent). */
+export type BasicLevel = Exclude<PermissionLevel, 'auto'>;
 
 export interface ClaudeCLIEngineConfig {
   engine: 'claude';
   resumeId?: string;
   /** A chat channel: Claude Code in structured mode, drawn by Trace as a conversation (with images) instead of a terminal. */
   chat?: boolean;
+  /**
+   * A side chat: a copy of this conversation (`--resume <id> --fork-session`), so a side question starts from it
+   * and the conversation itself is left as it was. Never a channel of its own, and never saved with the workspace.
+   */
+  forkOf?: string;
   /** Absent selects the existing host CLI login; named profiles are host-owned IDs. */
   accountProfileId?: string;
   permissions?: PermissionLevel;
@@ -33,6 +40,11 @@ export interface CodexCLIEngineConfig {
   resumeId?: string;
   /** A chat channel: Codex's app server, drawn by Trace as a conversation (with images) instead of a terminal. */
   chat?: boolean;
+  /**
+   * A side chat: a copy of this Codex thread (the app server's `thread/fork`), read-only, so a side question starts from
+   * it and the thread itself is left as it was. Never a channel of its own, and never saved with the workspace.
+   */
+  forkOf?: string;
   permissions?: PermissionLevel;
   /** The shared memory project this channel reads and writes, chosen by the person; absent uses the folder's automatic key. */
   memoryKey?: string;
@@ -81,6 +93,8 @@ export type ChatEngineConfig = ClaudeCLIEngineConfig | CodexCLIEngineConfig;
  * launch. `model` is '' for the program's own default; `resumeId` is the conversation its resume arguments take.
  */
 export interface CustomChannelConfig { engine: 'custom'; agentId: string; model: string; permissions?: PermissionLevel; resumeId?: string;
+  /** A side question's chat (docs/hermes.md): it starts from a copy of this ACP session (`session/fork`), read-only. */
+  forkOf?: string;
   /** Phase 2: a chat run, the program started as an Agent Client Protocol server (`acp` in its definition; AcpStream), as a chat channel or a Round Table seat. `resumeId` is then its ACP session. */
   chat?: boolean }
 /** Every agent a channel can run: the built-in CLIs and custom agents. */
@@ -98,7 +112,6 @@ export const isAgentConfig = (config: ChannelConfig): config is AgentConfig => c
 export const isBuiltInAgent = (config: ChannelConfig): config is CLIEngineConfig => config.engine === 'claude' || config.engine === 'codex' || config.engine === 'gemini';
 /** Claude Code or Codex: an agent that also has chat, shared memory, tasks and Round Table seats. */
 export const isChatEngineConfig = (config: ChannelConfig): config is ChatEngineConfig => config.engine === 'claude' || config.engine === 'codex';
-export const isChatEngine = (engine: string): engine is ChatEngine => engine === 'claude' || engine === 'codex';
 /** An agent terminal whose conversation Trace can't read (Gemini CLI, a custom agent): a task's outcome is read from its screen. */
 export const readsFromScreen = (engine: ChannelEngine) => engine === 'gemini' || engine === 'custom';
 
@@ -111,7 +124,8 @@ export type WorkspaceBinding =
 export interface SavedRoundTable { partner: string; driver: SeatEngine; rounds: number;
   /** From 1.26: every seat (the lead too) with its name, instructions and duties, and the discussion seat that edits; absent in a table saved before (shared/table-seats.ts savedSeats). `partner` stays the first other seat. */
   seats?: import('./table-seats').SavedSeat[]; driverSeat?: string;
-  /** A hierarchy table: its planner session, and where its work stands. */ kind?: 'hierarchy'; planner?: string; chain?: import('./chat').SavedChain; /** Kept across restarts: the review record, and a message that was waiting for the agents (its text only). */ findings?: import('./findings').Finding[]; waiting?: string; waitingImages?: import('./chat').ChatImage[] }
+  /** A hierarchy table: its planner session, and where its work stands. */ kind?: 'hierarchy'; planner?: string; chain?: import('./chat').SavedChain; /** Kept across restarts: the review record, and a message that was waiting for the agents (its text only). */ findings?: import('./findings').Finding[]; waiting?: string; waitingImages?: import('./chat').ChatImage[];
+  /** A discussion seat's catch-up notes, not yet given (from 1.59.2). */ missed?: import('./chat').MissedNotes[] }
 export interface Session {
   roundTable?: SavedRoundTable;
   budget?: import('./productivity').SessionBudget;
@@ -135,6 +149,11 @@ export interface Session {
   attention?: { message: string; at: string } | null;
   /** Its agent finished a turn while the person was not looking at it, and they have not looked since (1.32.1). Never saved. */
   unseen?: boolean;
+  /**
+   * A terminal agent's turn is under way, as the host's own check says (PtyManager.midTurn, sent as a `turn` event; the
+   * same check gives phones `ready`). The channel shows Working only while it is open, and Ready otherwise. Never saved.
+   */
+  turnOpen?: boolean;
 }
 
 export interface GridTile {
@@ -164,26 +183,10 @@ export interface MCPConfig {
     format: 'json' | 'toml';
   };
   status: 'unknown' | 'connected' | 'disconnected' | 'error';
+  /** The Settings → Tools group it is listed in (shared/tool-sources.ts). */
+  origin?: import('./tool-sources').ToolOrigin;
   /** Discovery must retain unknown fields when a later adapter edits the file. */
   extra?: Record<string, unknown>;
-}
-
-export interface UsageTelemetry {
-  id: string;
-  sessionId: Session['id'];
-  timestamp: string;
-  engine: CLIEngine;
-  model: string;
-  inputTokens: number | null;
-  outputTokens: number | null;
-  cachedInputTokens: number | null;
-  /** Thinking/reasoning can be included in output; do not blindly sum both. */
-  reasoningTokens: number | null;
-  reasoningIncludedInOutput: boolean | null;
-  context: { usedTokens: number; limitTokens: number } | null;
-  estimatedCostUSD: number | null;
-  pricingVersion: string | null;
-  source: 'cli-structured-event' | 'cli-stream-parser';
 }
 
 export interface Workspace {
@@ -201,6 +204,10 @@ export interface LocalExtension {
   path: string;
   kind: 'memory' | 'skill' | 'plugin' | 'hook';
   scope: 'user' | 'project';
+  /** The Settings → Tools group it is listed in (shared/tool-sources.ts); its SKILL.md's or plugin.json's description. */
+  origin?: import('./tool-sources').ToolOrigin; description?: string;
+  /** A plugin's skill: the plugin's id in the same inventory. `note`: where it came from, when its group does not say (a skill copied from Claude.ai into ~/.agents). */
+  parent?: string; note?: string;
 }
 
 /** Settings only: process references are never trusted across application restarts. */
@@ -220,6 +227,8 @@ export interface StorageInfo {
   maxCompletedRuns: number;
   retentionDays: number;
 }
+/** An automatic copy of the saved workspace's layout (`workspace-backups/`): when it was taken, and how many channels it holds. */
+export interface LayoutBackup { savedAt: string; channels: number }
 
 export interface SessionHistoryRun {
   runId: string;
@@ -306,6 +315,8 @@ export interface GitCommit { sha: string; parents: string[]; author: string; dat
 export interface GitLog { head: string | null; branch: string | null; commits: GitCommit[]; limited: boolean }
 export interface GitCommitFile { path: string; originalPath: string | null; additions: number | null; deletions: number | null }
 /** One commit's full message and its files against its first parent (a merge's own changes onto the branch it joined). */
+/** One file's changes in a commit, against its first parent (or as added, for a first commit). */
+export interface GitCommitFileDiff { sha: string; path: string; patch: string; binary: boolean }
 export interface GitCommitDetail { sha: string; parents: string[]; author: string; date: string; message: string; files: GitCommitFile[]; limited: boolean }
 /**
  * How long after a request typed into an agent's terminal its Enter is sent, on its own. Claude Code takes a burst of
@@ -315,10 +326,11 @@ export interface GitCommitDetail { sha: string; parents: string[]; author: strin
 export const SUBMIT_DELAY_MS = 200;
 /**
  * A request as it is typed into an agent's terminal: a bracketed paste when the program asked for one (mode 2004), so it
- * knows where the paste ends and the Enter after it sends, however long the text. A paste end inside the text is
- * dropped, so the text cannot end the paste early and type the rest as keys.
+ * knows where the paste ends and the Enter after it sends, however long the text. A paste mark inside the text
+ * loses its ESC (every one before it), so the text cannot end the paste early and type the rest as keys. Only the ESC
+ * goes: taking the whole mark out could join the text around it into a new one (`ESC[20` + `ESC[201~` + `1~`).
  */
-export const typedRequest = (text: string, bracketed: boolean) => bracketed ? `\x1b[200~${text.replace(/\x1b\[20[01]~/g, '')}\x1b[201~` : text;
+export const typedRequest = (text: string, bracketed: boolean) => bracketed ? `\x1b[200~${text.replace(/\x1b+(?=\[20[01]~)/g, '')}\x1b[201~` : text;
 /**
  * How long its Enter waits. Typed as keys, a long request is taken in as one paste burst for longer: 4,000 characters
  * sent to a Codex terminal (2026-11-27) were still being taken in after 200 ms, so their Enter became a new line.

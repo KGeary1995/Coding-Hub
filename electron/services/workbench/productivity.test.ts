@@ -29,6 +29,13 @@ describe('reviewed Git delivery',{timeout:30000},()=>{
  it('says a folder outside Git is not a repository',async()=>{
   await expect(new Delivery(async()=>true,()=>{}).inspect(root())).rejects.toMatchObject({code:'NOT_A_REPOSITORY'});
  });
+ it('offers the remote’s recorded default branch as a pull request’s base, else a local main or master',async()=>{
+  const cwd=root();git(cwd,'init','-b','master');fs.writeFileSync(path.join(cwd,'a.txt'),'a');git(cwd,'add','.');git(cwd,'commit','-m','Baseline');
+  const service=new Delivery(async()=>true,()=>{});expect((await service.inspect(cwd)).defaultBranch).toBe('master');
+  const remote=root();git(remote,'init','--bare','-b','trunk');git(cwd,'remote','add','origin',remote);git(cwd,'push','origin','master:trunk');git(cwd,'fetch','origin');git(cwd,'remote','set-head','origin','trunk');
+  expect((await service.inspect(cwd)).defaultBranch).toBe('trunk');
+  const bare=root();git(bare,'init','-b','feature');fs.writeFileSync(path.join(bare,'b.txt'),'b');git(bare,'add','.');git(bare,'commit','-m','Only');expect((await service.inspect(bare)).defaultBranch).toBeUndefined();
+ });
  it('preserves the index on cancellation and commits only explicitly staged literal paths',async()=>{
   const cwd=root();git(cwd,'init','-b','main');fs.writeFileSync(path.join(cwd,'--literal.txt'),'selected');fs.writeFileSync(path.join(cwd,'other.txt'),'leave alone');let approved=false;const service=new Delivery(async()=>approved,()=>{});
   let state=await service.inspect(cwd);expect(await service.execute({action:'flow-git-stage',directory:cwd,revision:state.revision,paths:['--literal.txt']})).toBeNull();expect(git(cwd,'diff','--cached','--name-only')).toBe('');approved=true;
@@ -60,6 +67,18 @@ describe('durable workflow records and bounded search',()=>{
  it('captures reusable parameters without requests/resume IDs and applies fresh identities and project rules',async()=>{
   const data=root();const project=root();const target=root();const storage=new WorkspaceStorage(data);try{const rules=new RulesService(data);const checks=new Verification(data,async()=>true);const service=new Workflows(data,new NativeSessions(new ClaudeProfiles(data)),checks,rules,storage,async()=>true);const original=workspace(project);const item=await service.execute({action:'flow-template-save',name:'Paired review',description:'Two agents',workspace:original,includeRules:true,includeChecks:true}) as any;
    expect(item.workspace.sessions[1].config.resumeId).toBeUndefined();expect(item.workspace.sessions[0].preparedRequest).toBeUndefined();const applied=await service.execute({action:'flow-template-apply',id:item.id,directory:target,applyRules:false,applyChecks:true}) as SavedWorkspace;expect(applied.rootDirectory).toBe(target);expect(applied.sessions[0].id).not.toBe(original.sessions[0].id);expect(applied.sessions[0].budget?.tokens).toBe(100);expect(new Workflows(data,new NativeSessions(new ClaudeProfiles(data)),checks,rules,storage,async()=>false).templates()).toHaveLength(1);
+  }finally{storage.close();}
+ });
+ it('leaves shared rules synced from another computer waiting when a template keeps the current rules, and applies its own',async()=>{
+  const data=root();const project=root();const target=root();const storage=new WorkspaceStorage(data);try{const rules=new RulesService(data);rules.save('Old',rules.read([]).revision,[]);rules.syncedFrom=()=>({name:'Laptop',at:'2026-12-10T10:00:00.000Z'});rules.adopt('From the laptop');
+   const service=new Workflows(data,new NativeSessions(new ClaudeProfiles(data)),new Verification(data,async()=>true),rules,storage,async()=>true);
+   const item=await service.execute({action:'flow-template-save',name:'Plain',description:'',workspace:workspace(project),includeRules:false,includeChecks:false}) as any;
+   await service.execute({action:'flow-template-apply',id:item.id,directory:target,applyRules:false,applyChecks:false});
+   expect(fs.existsSync(path.join(target,'CLAUDE.md'))).toBe(false);expect(rules.read([]).pending?.from).toBe('Laptop');
+   // A template's own rules are a change made here: written, and approved.
+   rules.save('Template rules',rules.read([]).revision,[],true);const withRules=await service.execute({action:'flow-template-save',name:'Own2',description:'',workspace:workspace(project),includeRules:true,includeChecks:false}) as any;
+   rules.adopt('Newer from the laptop');await service.execute({action:'flow-template-apply',id:withRules.id,directory:target,applyRules:true,applyChecks:false});
+   expect(fs.readFileSync(path.join(target,'CLAUDE.md'),'utf8')).toContain('Template rules');expect(rules.read([]).pending).toBeUndefined();
   }finally{storage.close();}
  });
  it('applies a template saved while a channel led a hierarchy Round Table, with its seats and without the table’s work',async()=>{
@@ -157,6 +176,11 @@ describe('Git delivery size and unborn branches',()=>{
   const cwd=root();git(cwd,'init','-b','main');const file=path.join(cwd,'lock.json');fs.writeFileSync(file,'a\n'.repeat(10));git(cwd,'add','.');git(cwd,'commit','-m','Baseline');
   fs.writeFileSync(file,Array.from({length:120000},(_,i)=>`line ${i} ${'x'.repeat(30)}`).join('\n'));
   const state=await new Delivery(async()=>true,()=>{}).inspect(cwd);expect(state.unstaged).toEqual(['lock.json']);
+ });
+ it('unstages a file named like a built-in property (constructor), which is not a rename',async()=>{
+  const cwd=root();git(cwd,'init','-b','main');fs.writeFileSync(path.join(cwd,'constructor'),'first');git(cwd,'add','.');
+  const service=new Delivery(async()=>true,()=>{});const state=await service.inspect(cwd);expect(state.staged).toEqual(['constructor']);expect(state.renames).toEqual({});
+  await service.execute({action:'flow-git-unstage',directory:cwd,revision:state.revision,paths:['constructor']});expect(git(cwd,'diff','--cached','--name-only')).toBe('');
  });
  it('unstages an edited file in a repository without commits',async()=>{
   const cwd=root();git(cwd,'init','-b','main');const file=path.join(cwd,'new.txt');fs.writeFileSync(file,'first');git(cwd,'add','.');fs.writeFileSync(file,'second');

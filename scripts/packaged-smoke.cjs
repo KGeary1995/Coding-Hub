@@ -22,6 +22,18 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     app = await _electron.launch({ executablePath: executable, args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(30000);
     await page.waitForSelector('.tr-empty, .session-tile');
     assert.equal(await page.evaluate(async () => (await window.codingHub.workbench({ action: 'runtime' })).value.edition), 'installed');
+    // Check the installed host's width provider, including whether it silently fell back to Unicode 11.
+    const unicode = await app.evaluate(({ app }) => {
+      const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json');
+      const { Terminal } = load('@xterm/headless');
+      const terminal = new Terminal({ allowProposedApi: true });
+      try {
+        load('./dist-electron/shared/terminal-width.js').measureLikeTheCLIs(terminal);
+        return terminal.unicode.activeVersion;
+      } finally { terminal.dispose(); }
+    });
+    assert.equal(unicode, '15-graphemes');
+    console.log(`PASS: packaged terminal uses ${unicode}.`);
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
     await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
     await page.evaluate(() => { window.events = []; window.codingHub.onSessionEvent((event) => window.events.push(event)); });

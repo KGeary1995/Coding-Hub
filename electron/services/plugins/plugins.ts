@@ -8,6 +8,7 @@ import { load, save } from '../workbench/local-store';
 import { HubError } from '../cli/engine-adapter';
 import { commandsOf, PLUGIN_EVENTS, readManifest, type PluginManifest } from './manifest';
 import { resolveCommand, runLaunch } from './run';
+import { stopTree } from '../repository/process-tree';
 import { sameToken } from './plugin-api';
 import { fetchRepo, latestCommit, listFiles, parseSource, systemGit, githubUrl, topicList, type Git, type RepoUrl } from './github';
 
@@ -242,7 +243,7 @@ export class Plugins {
     record({ ok: result.code === 0 && !result.timedOut, code: result.code, output: result.output, note: result.error ?? (result.timedOut ? `Stopped after ${Math.round(timeoutMs / 1000)} seconds` : result.code === 0 ? 'Ran' : `Exited with code ${result.code ?? result.signal}`) });
   }
 
-  /** Stops a plugin's running programs, and its API secret stops working. */
-  stop(id: string) { for (const child of this.children.get(id) ?? []) child.kill(); this.children.delete(id); this.tokens.delete(id); }
+  /** Stops a plugin's running programs and what they started (stopTree), and its API secret stops working. */
+  stop(id: string) { for (const child of this.children.get(id) ?? []) stopTree(child.pid); this.children.delete(id); this.tokens.delete(id); }
   close() { for (const id of [...this.children.keys()]) this.stop(id); this.tokens.clear(); }
 }

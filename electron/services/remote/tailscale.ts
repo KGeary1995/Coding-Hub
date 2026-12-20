@@ -7,9 +7,14 @@ const CANDIDATES = process.platform === 'win32'
   ? [process.env.ProgramFiles && `${process.env.ProgramFiles}\\Tailscale\\tailscale.exe`, 'tailscale.exe']
   : process.platform === 'darwin' ? ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', 'tailscale'] : ['/usr/bin/tailscale', '/usr/local/bin/tailscale', 'tailscale'];
 
-/** The CLI to run, looked up on every call so Tailscale installed while Trace is open is found without a restart. */
-export const tailscaleExecutable = (exists: (file: string) => boolean = fs.existsSync, candidates: (string | undefined)[] = CANDIDATES) =>
-  candidates.find((candidate): candidate is string => Boolean(candidate) && (!candidate!.includes('/') && !candidate!.includes('\\') || exists(candidate!))) ?? 'tailscale';
+/**
+ * The CLI to run, looked up on every call so Tailscale installed while Trace is open is found without a restart.
+ * `CODING_HUB_TAILSCALE`, when set, is the only one: a test copy of Trace gets a path that does not exist, or its fake
+ * (scripts/lib/no-drive.cjs). Without it, the Mac's /Applications/Tailscale.app came before a fake on PATH, and the
+ * phone smoke pointed the person's own Tailscale Serve at the test's port, cutting their computers off (2026-12-12).
+ */
+export const tailscaleExecutable = (exists: (file: string) => boolean = fs.existsSync, candidates: (string | undefined)[] = CANDIDATES, only = process.env.CODING_HUB_TAILSCALE) =>
+  only ? only : candidates.find((candidate): candidate is string => Boolean(candidate) && (!candidate!.includes('/') && !candidate!.includes('\\') || exists(candidate!))) ?? 'tailscale';
 
 /** A failed CLI call: Tailscale's own words (it often writes them to stdout), and whether it was stopped for taking too long. */
 export interface TailscaleError extends Error { code?: string; output?: string; timedOut?: boolean }
@@ -47,7 +52,7 @@ export function serveFailure(error: TailscaleError): ServeProblem & { url: strin
   return { kind: 'other', link: false, url: null, message: `Tailscale could not set up HTTPS: ${error.message}` };
 }
 
-interface TailscaleNode { DNSName?: string; UserID?: number; Online?: boolean; OS?: string; Tags?: string[] }
+interface TailscaleNode { DNSName?: string; UserID?: number; Online?: boolean; OS?: string; Tags?: string[]; TailscaleIPs?: string[] }
 interface TailscaleStatus { BackendState?: string; Self?: TailscaleNode; Peer?: Record<string, TailscaleNode>; User?: Record<string, { LoginName?: string }> }
 
 /** The login this computer is signed in with; a tagged computer belongs to no person, so it has none. */
@@ -62,6 +67,15 @@ export async function tailscalePeers(run: RunTailscale): Promise<string[]> {
   if (status.BackendState !== 'Running' || !ownerLogin(status)) return [];
   return Object.values(status.Peer ?? {}).filter((peer) => peer.Online && peer.UserID === status.Self!.UserID && !peer.Tags?.length && !/^(android|ios)$/i.test(peer.OS ?? '') && peer.DNSName)
     .map((peer) => `https://${peer.DNSName!.replace(/\.$/, '').toLowerCase()}/`);
+}
+
+/**
+ * The Tailscale addresses of this computer and of every device in its tailnet, as `tailscale status` lists them (lower
+ * case); none while Tailscale is not running. A bot's results go over http only to one of these (docs/bots.md, 17.2).
+ */
+export async function tailnetAddresses(run: RunTailscale): Promise<string[]> {
+  const status = JSON.parse(await run(['status', '--json'])) as TailscaleStatus; if (status.BackendState !== 'Running') return [];
+  return [status.Self, ...Object.values(status.Peer ?? {})].flatMap((node) => node?.TailscaleIPs ?? []).filter((address) => typeof address === 'string').map((address) => address.toLowerCase());
 }
 
 const proxies = (value: unknown, port: number) => typeof value === 'string' && new RegExp(`^https?://(127\\.0\\.0\\.1|localhost):${port}/?$`).test(value);

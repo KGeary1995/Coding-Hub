@@ -3,9 +3,10 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, startTable, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, startTable, tileControl } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { chatBot } = require('./lib/bot-chat-fixture.cjs');
 /** Not Trace's own port (47821), so the test also runs while an installed Trace is open. */
 const PORT = 47831;
 // Phone remote end to end: turn it on, pair a "phone" (a second window on the remote's page), watch a channel, answer
@@ -34,7 +35,8 @@ ${terminalFixture}
   }
   // The computer counts as in use (no idle time): opening a channel on the phone still draws it at the phone's size at
   // once. A phone's automatic request, which the desktop wins, is covered by linked-computers.test.ts.
-  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_STORAGE_DIR: path.join(root, 'storage'), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), CODING_HUB_TEST_DESKTOP_IDLE: '0', CODING_HUB_TEST_REMOTE_PORT: String(PORT) }; delete env.ELECTRON_RUN_AS_NODE;
+  // Its Tailscale is only ever the fake written below (none until then), never the person's own.
+  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_TAILSCALE: path.join(bin, 'tailscale'), CODING_HUB_STORAGE_DIR: path.join(root, 'storage'), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), CODING_HUB_TEST_DESKTOP_IDLE: '0', CODING_HUB_TEST_REMOTE_PORT: String(PORT) }; delete env.ELECTRON_RUN_AS_NODE;
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'; env[pathKey] = bin + path.delimiter + env[pathKey];
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'];
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
@@ -50,9 +52,9 @@ ${terminalFixture}
 
     // Off by default: nothing listens until it is turned on.
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
-    await openView(page, 'Settings');
+    await openSettings(page, 'Phone and computers');
     const card = page.locator('.phone-access'); await card.scrollIntoViewIfNeeded();
-    await card.getByRole('checkbox', { name: 'Allow paired phones to read and type into channels', exact: true }).check();
+    await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).check();
     await card.locator('.storage-status').filter({ hasText: /Needs Tailscale|Ready/ }).waitFor();
     assert.match(await card.textContent(), /tailscale\.com\/download|Connected as/);
     await card.getByRole('button', { name: 'Pair a phone', exact: true }).click();
@@ -64,6 +66,11 @@ ${terminalFixture}
     await app.evaluate(({ BrowserWindow }, url) => { const phone = new BrowserWindow({ width: 390, height: 844, show: true }); void phone.loadURL(url); }, `http://127.0.0.1:${PORT}/#pair=${code}`);
     let phone; for (let i = 0; i < 50 && !phone; i++) { phone = app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`)); if (!phone) await new Promise((resolve) => setTimeout(resolve, 100)); }
     phone.setDefaultTimeout(20000); await phone.waitForLoadState();
+    /** Stop from the phone: the Channel sheet's Stop, then Stop now, as a person must (it asks once more). */
+    const stopFromPhone = async (label) => {
+      await phone.getByRole('button', { name: new RegExp(`^Channel ${label}:`) }).click(); const sheet = phone.getByRole('dialog', { name: 'Channel settings' });
+      await sheet.getByRole('button', { name: `Stop ${label}`, exact: true }).click(); await sheet.getByRole('button', { name: 'Stop now', exact: true }).click(); await sheet.waitFor({ state: 'detached' });
+    };
     assert.equal(await phone.locator('#code').inputValue(), code);
     await phone.getByRole('button', { name: 'Pair', exact: true }).click();
     await phone.locator('#channel-list button').first().waitFor();
@@ -78,13 +85,25 @@ ${terminalFixture}
     await phone.evaluate((id) => { location.hash = 'channel=' + encodeURIComponent(id); location.reload(); }, codexId);
     await phone.locator('#channel-title').filter({ hasText: 'CH2' }).waitFor();
     assert.equal(new URL(phone.url()).hash, '', 'the alert link is cleared once used');
+    // A watch-only phone (no Can start and stop agents) gets no keys and no message box, only the line saying how to allow it.
+    await phone.locator('#watch-only').filter({ hasText: 'This phone can watch only.' }).waitFor();
+    assert.equal(await phone.locator('.compose').isVisible(), false, 'no message box on a watch-only phone');
+    assert.equal(await phone.getByRole('button', { name: 'Esc', exact: true }).isVisible(), false, 'no keys on a watch-only phone');
+    const watching = await phone.evaluate(async () => (await fetch('/api/input', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'x', runId: 'y', data: 'z' }) })).status);
+    assert.equal(watching, 403, 'the computer refuses input from a watch-only phone');
+    // Allowed to start and stop agents, it may type, press keys and answer.
+    const allowTyping = card.getByRole('switch', { name: 'Can start and stop agents' }); await allowTyping.click();
+    for (let i = 0; i < 100 && !(await allowTyping.isChecked()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    await phone.locator('.compose').waitFor({ state: 'visible' }); assert.equal(await phone.locator('#watch-only').isVisible(), false);
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
 
     // Start the Codex channel on the computer, follow it on the phone, and answer its approval prompt from the phone.
     const tile = page.locator('.session-tile').filter({ has: page.getByRole('status', { name: /^Channel 2 / }) }); // CH2, wherever it is drawn (alone while isolated below)
     await page.getByRole('button', { name: 'Workspace', exact: true }).click();
     await tile.getByRole('button', { name: 'Start channel', exact: true }).click();
-    await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).filter({ hasText: 'Working' }).waitFor();
+    // Running: Ready between turns (the stand-in Codex waits for its first message), Working during one (2026-12 critique).
+    await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).filter({ hasText: /Working|Ready/ }).waitFor();
+    assert.match(await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).textContent(), /Ready/, 'a CLI waiting for its first message is Ready, not Working');
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-list.png') });
     // CH2 maximised on the computer for the size checks below, so the desktop's size is wider than the phone's (60 columns)
     // on any screen: in the grid on a smaller one (the Windows release candidate's) the tile was no wider than the phone.
@@ -131,7 +150,8 @@ ${terminalFixture}
     // Restarting the channel on the computer starts the phone's view afresh, and typing reaches the new run.
     await (await tileControl(tile, 'Stop')).click();
     await (await tileControl(tile, 'Restart')).click();
-    await phone.waitForFunction(() => { const text = document.getElementById('output').textContent; return text.includes('READY') && !text.includes('ECHO:y'); });
+    // The drawn rows only: the terminal's screen-reader copy (screenReaderMode) can still hold what the last run printed.
+    await phone.waitForFunction(() => { const text = document.querySelector('#output .xterm-rows')?.textContent ?? ''; return text.includes('READY') && !text.includes('ECHO:y'); });
     // Restarted from the desktop tile, the channel is the desktop's (1.35.2: whoever last used a channel leads), until the
     // phone uses it: sending a message below takes it again.
     for (let i = 0; i < 50 && (await width()) <= 60; i++) await new Promise((resolve) => setTimeout(resolve, 100));
@@ -216,7 +236,7 @@ else if (args.startsWith('serve --bg --https=443')) {
         dialog.showMessageBox = async () => { globalThis.smokeDialogs++; return { response: 0, checkboxChecked: false }; };
         shell.openExternal = async (url) => { globalThis.smokeOpened.push(url); };
       });
-      await openView(page, 'Settings');
+      await openSettings(page, 'Phone and computers');
       await card.getByText('Connected as', { exact: false }).waitFor();
       await card.getByRole('button', { name: 'Set up Tailscale HTTPS', exact: true }).click();
       const guide = card.getByRole('group', { name: 'Finish Tailscale HTTPS' });
@@ -241,16 +261,20 @@ else if (args.startsWith('serve --bg --https=443')) {
     // A phone may not start agents until the computer allows it (Settings → Phone access); then it can add and start a
     // channel. A Claude chat's conversation, its approval and the reply work from the phone, and show on the desktop.
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
-    assert.equal(await phone.locator('#add-channel').isVisible(), false, 'no + Channel on a phone that may not start agents');
-    await openView(page, 'Settings'); await card.scrollIntoViewIfNeeded();
+    await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded();
+    // Allowed above so it could type; taken back here, so it may not start agents, then given again.
     // The box follows the computer's answer (it is checked once the permission is saved), so wait for it rather than check().
-    const allow = card.getByRole('checkbox', { name: 'Can start and stop agents' }); await allow.click();
+    const allow = card.getByRole('switch', { name: 'Can start and stop agents' }); await allow.click();
+    for (let i = 0; i < 100 && (await allow.isChecked()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    await phone.locator('#add-channel').waitFor({ state: 'hidden' });
+    assert.equal(await phone.locator('#add-channel').isVisible(), false, 'no + Channel on a phone that may not start agents');
+    await allow.click();
     for (let i = 0; i < 100 && !(await allow.isChecked()); i++) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.ok(await allow.isChecked(), 'the phone is allowed to start agents');
     await phone.locator('#add-channel').waitFor({ state: 'visible' });
     // Channel settings on the phone: the name, permissions and model of a stopped Claude Code channel, chosen by name.
     await phone.locator('#channel-list button').filter({ hasText: 'CH1' }).click();
-    await phone.getByRole('button', { name: 'Settings for CH1' }).click();
+    await phone.getByRole('button', { name: /^Channel CH1:/ }).click();
     const sheet = phone.getByRole('dialog', { name: 'Channel settings' }); await sheet.getByLabel('Channel name').waitFor();
     assert.deepEqual(await sheet.getByLabel('Model').locator('option').allTextContents(), ['Claude Code’s default', 'Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'], 'Claude Code\'s models by name');
     await sheet.getByLabel('Channel name').fill('From the phone'); await sheet.getByLabel('Permissions').selectOption('ask'); await sheet.getByLabel('Model').selectOption('claude-haiku-5-5');
@@ -259,14 +283,39 @@ else if (args.startsWith('serve --bg --https=443')) {
     // The computer has them, as its own settings now hold them (its window shows Settings here, not the tiles).
     const saved = await phone.evaluate(async (id) => (await fetch('/api/channel-settings?sessionId=' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token') } })).json(), claudeId);
     assert.deepEqual([saved.title, saved.permissions, saved.model], ['From the phone', 'ask', 'claude-haiku-5-5'], 'the settings changed on the phone are saved on the computer');
+    // A sheet is a modal dialog (2026-12-13 audit A1): Tab stays inside it, the page behind is inert, and Escape closes
+    // it wherever the focus is, with the focus back on Channel.
+    await phone.getByRole('button', { name: /^Channel CH1:/ }).click(); await sheet.getByLabel('Channel name').waitFor();
+    for (let i = 0; i < 14; i++) { await phone.keyboard.press(i % 5 === 4 ? 'Shift+Tab' : 'Tab'); assert.ok(await phone.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]'))), `Tab ${i + 1} stays in the Channel sheet`); }
+    assert.equal(await phone.evaluate(() => document.getElementById('app').inert), true, 'the page behind the sheet is inert');
+    await phone.keyboard.press('Escape'); await sheet.waitFor({ state: 'detached' });
+    assert.match(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? ''), /^Channel CH1:/, 'Escape puts the focus back on Channel');
+    assert.equal(await phone.evaluate(() => document.getElementById('app').inert), false, 'the page is usable again');
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
-    // A terminal channel's buttons follow it (1.31.4; they stayed as first drawn): stopped, Start; started, Stop.
-    await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).click(); await phone.getByRole('button', { name: 'Stop CH2', exact: true }).click();
-    await phone.getByRole('button', { name: 'Start CH2', exact: true }).click(); await phone.getByRole('button', { name: 'Stop CH2', exact: true }).waitFor();
+    // The list is redrawn in place (audit A2/A8): a card whose channel changes keeps the focus, and an update that changes
+    // nothing on screen leaves every card as it was.
+    { const card = phone.locator('#channel-list button').filter({ hasText: 'CH1' }); await card.focus();
+      await phone.evaluate(() => { window.__kept = document.querySelector('#channel-list li:last-child'); });
+      const renamed = await phone.evaluate(async (sessionId) => (await fetch('/api/channel-settings', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, title: 'Renamed here' }) })).status, claudeId);
+      assert.equal(renamed, 200); await phone.locator('#channel-list button').filter({ hasText: 'Renamed here' }).waitFor();
+      assert.match(await phone.evaluate(() => document.activeElement?.textContent ?? ''), /CH1.*Renamed here/, 'the changed card keeps the focus');
+      assert.ok(await phone.evaluate(() => window.__kept?.isConnected === true), 'a card that did not change is the same element');
+      await phone.evaluate(async (sessionId) => fetch('/api/channel-settings', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, title: 'From the phone' }) }), claudeId);
+      await phone.locator('#channel-list button').filter({ hasText: 'From the phone' }).waitFor(); }
+    // The phone app's files go compressed to a browser that takes it (audit A7), and plain otherwise.
+    { const script = await phone.evaluate(() => document.querySelector('script[type="module"]').getAttribute('src'));
+      const head = (encoding) => new Promise((resolve, reject) => { require('node:http').get({ host: '127.0.0.1', port: PORT, path: script, headers: encoding ? { 'Accept-Encoding': encoding } : {} }, (response) => { response.resume(); response.on('end', () => resolve(response.headers['content-encoding'] ?? null)); }).on('error', reject); });
+      assert.equal(await head('gzip, deflate, br'), 'br', 'the app\'s script goes as brotli'); assert.equal(await head('gzip'), 'gzip'); assert.equal(await head(''), null); }
+    // A terminal channel's buttons follow it (1.31.4; they stayed as first drawn): stopped, Start; started, none. Stop is
+    // in the Channel sheet and asks once more (2026-12 critique: one stray tap on a header icon stopped an agent).
+    await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).click(); await stopFromPhone('CH2');
+    await phone.getByRole('button', { name: 'Start CH2', exact: true }).click(); await phone.getByRole('button', { name: 'Start CH2', exact: true }).waitFor({ state: 'detached' });
     // At 320 px wide (the narrowest phones) nothing on the channel screen runs past its edge, and the name keeps room
     // (checked in 1.31.6, after a review said its header and tool bar ran over at 360).
     const phoneSize = async (width) => { await app.evaluate(({ BrowserWindow }, [port, w]) => BrowserWindow.getAllWindows().find((item) => item.webContents.getURL().startsWith(`http://127.0.0.1:${port}`) && !item.webContents.getURL().includes('#needs-you'))?.setContentSize(w, 780), [PORT, width]); await phone.waitForTimeout(400); };
-    await phoneSize(320); const narrow = await phone.evaluate(() => ({ page: document.documentElement.scrollWidth, width: innerWidth, title: Math.round(document.getElementById('channel-title')?.getBoundingClientRect().width ?? 0), past: [...document.querySelectorAll('.bar *, .tools *, main *')].filter((item) => { const box = item.getBoundingClientRect(); return box.width > 0 && box.right > innerWidth + 1; }).map((item) => item.className || item.tagName).slice(0, 6) }));
+    await phoneSize(320); const narrowNow = () => phone.evaluate(() => ({ page: document.documentElement.scrollWidth, width: innerWidth, title: Math.round(document.getElementById('channel-title')?.getBoundingClientRect().width ?? 0), past: [...document.querySelectorAll('.bar *, .tools *, main *')].filter((item) => { const box = item.getBoundingClientRect(); return box.width > 0 && box.right > innerWidth + 1; }).map((item) => item.className || item.tagName).slice(0, 6) }));
+    // The terminal fits itself to the new width a moment after the window: asked again for up to 5 s (400 ms was not always enough on a slow runner).
+    let narrow = await narrowNow(); for (let i = 0; i < 20 && !(narrow.page <= narrow.width && !narrow.past.length && narrow.title >= 72); i++) { await phone.waitForTimeout(250); narrow = await narrowNow(); }
     assert.ok(narrow.page <= narrow.width && !narrow.past.length && narrow.title >= 72, `the channel screen at 320 px: ${JSON.stringify(narrow)}`); await phoneSize(390);
     // The phone's own Back (Android's Back button, the iPhone's swipe) leaves the channel for the list, not the app (1.31.6).
     await phone.goBack(); await phone.locator('#channel-list button').first().waitFor(); assert.ok(phone.url().startsWith(`http://127.0.0.1:${PORT}`), 'still in the app');
@@ -285,13 +334,23 @@ else if (args.startsWith('serve --bg --https=443')) {
         const none = await picture(claudeId); assert.equal(none.status, 409, 'a channel that printed no address has no picture');
       } finally { appServer.close(); } }
     // The phone's + Channel offers each agent as a terminal and, from 1.39.1, as a chat, as the computer's does: from 1.43.0
-    // one row each with CLI and Chat, each keeping its full name. The chat checks below add theirs through the same request
+    // one row each with Chat and Terminal (CLI until the 2026-12 critique), each keeping its full name. The chat checks below add theirs through the same request
     // the menu sends.
-    await phone.locator('#add-channel').click(); await phone.getByRole('menuitem', { name: 'Claude Code', exact: true }).waitFor();
-    assert.deepEqual(await phone.getByRole('menuitem').allTextContents(), ['Terminal', 'CLI', 'Chat', 'CLI', 'Chat', 'CLI', 'Chat'], 'the phone\'s + Channel rows');
-    assert.deepEqual(await phone.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Terminal', 'Claude Code', 'Claude Code chat', 'Codex', 'Codex chat', 'Gemini', 'Gemini chat'], 'the phone\'s + Channel names');
-    await phone.locator('#add-channel').click();
+    await phone.locator('#add-channel').click(); await phone.getByRole('menuitem', { name: 'Claude Code terminal', exact: true }).waitFor();
+    // Every row is a name and its ways as buttons, the plain terminal too; each button's name holds its word (audit A12).
+    assert.deepEqual(await phone.getByRole('menuitem').allTextContents(), ['Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal'], 'the phone\'s + Channel rows');
+    assert.deepEqual(await phone.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Plain terminal', 'Claude Code chat', 'Claude Code terminal', 'Codex chat', 'Codex terminal', 'Gemini chat', 'Gemini terminal'], 'the phone\'s + Channel names');
+    // As every menu (audit A3): its first choice has the focus, the arrows move, Escape closes it back on +, and a press outside closes it.
+    assert.equal(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Plain terminal', 'the menu opens on its first choice');
+    await phone.keyboard.press('ArrowDown'); assert.equal(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Claude Code chat');
+    await phone.keyboard.press('Escape'); assert.equal(await phone.locator('.add-menu').isVisible(), false, 'Escape closes + Channel');
+    assert.equal(await phone.evaluate(() => document.activeElement?.id), 'add-channel', 'and puts the focus back on +');
+    await phone.locator('#add-channel').click(); await phone.locator('.add-menu').waitFor(); await phone.locator('main.list h1').click();
+    assert.equal(await phone.locator('.add-menu').isVisible(), false, 'a press outside closes + Channel');
     assert.equal(await phone.evaluate(async () => (await fetch('/api/channel-add', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: 'claude', chat: true }) })).status), 200);
+    // The computer lists its projects with full folders for the folder choice, and refuses a folder it does not list.
+    const projectList = await phone.evaluate(async () => { const headers = { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }; const projects = await fetch('/api/projects', { headers }); const refused = await fetch('/api/channel-add', { method: 'POST', headers, body: JSON.stringify({ engine: 'shell', directory: 'not/a/full/path' }) }); return { status: projects.status, projects: (await projects.json()).projects, refused: refused.status }; });
+    assert.equal(projectList.status, 200); assert.ok(Array.isArray(projectList.projects)); assert.equal(projectList.refused, 400);
     await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).waitFor();
     await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).click();
     await phone.getByRole('button', { name: 'Start CH3', exact: true }).click();
@@ -331,19 +390,37 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('.phone-chat .chat-permission').getByRole('button', { name: 'Allow', exact: true }).click();
     await phone.locator('.phone-chat').filter({ hasText: 'Wrote notes.txt.' }).waitFor();
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-chat.png') });
+    // A message on its way keeps what is written after it (audit #10): its answer held back, a follow-up is written and an
+    // image attached; once it is taken only it leaves the box. The follow-up outlives the chat being drawn again.
+    let letGo; const heldBack = new Promise((resolve) => { letGo = resolve; });
+    await phone.route('**/api/chat', async (route) => { await heldBack; await route.continue(); }, { times: 1 });
+    await box.fill('held back'); await phone.getByRole('button', { name: 'Send', exact: true }).click(); await box.fill('the follow-up');
+    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); const chooser = phone.waitForEvent('filechooser');
+    await phone.getByRole('menuitem', { name: 'Attach images', exact: true }).click(); await (await chooser).setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await phone.getByRole('img', { name: 'Attached image 1', exact: true }).waitFor();
+    letGo(); await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'held back' }).waitFor(); await phone.locator('.phone-chat').filter({ hasText: 'You said: held back' }).waitFor();
+    assert.equal(await box.inputValue(), 'the follow-up', 'the follow-up stays once the first message is taken'); assert.equal(await phone.locator('.phone-chat .chat-attachments img').count(), 1, 'and so does its image');
+    await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).click();
+    await phone.locator('.phone-chat .chat-attachments img').waitFor(); assert.equal(await box.inputValue(), 'the follow-up', 'the draft is kept when the chat is drawn again');
+    await phone.getByRole('button', { name: 'Remove image 1', exact: true }).click(); await box.fill('');
     // A Round Table from the phone: Codex joins this chat as a chat channel in the same folder, started, and seated.
-    await phone.getByRole('button', { name: 'Round Table: add Codex', exact: true }).click();
-    await phone.locator('.phone-chat .table-bar').filter({ hasText: 'Claude Code drives' }).waitFor({ timeout: 90000 });
+    // On the phone the Round Table is under the message box's + (2026-12 critique: three icons squeezed the box).
+    // The chat's + is a menu as + Channel is (audit A3): Escape closes it back on +.
+    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Attach images', exact: true }).waitFor();
+    await phone.keyboard.press('Escape'); assert.equal(await phone.getByRole('menuitem', { name: 'Attach images', exact: true }).count(), 0, 'Escape closes the chat\'s +');
+    assert.equal(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Attach or add an agent');
+    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Round Table: add Codex', exact: true }).click();
+    await phone.locator('.phone-chat .table-bar').filter({ hasText: 'Claude Code edits files' }).waitFor({ timeout: 90000 });
     await phone.locator('#channel-list, .phone-chat').first().waitFor();
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-table.png') });
-    await phone.getByRole('button', { name: 'Stop CH3', exact: true }).click();
+    await stopFromPhone('CH3');
     await phone.getByRole('button', { name: 'Start CH3', exact: true }).waitFor();
-    await openView(page, 'Settings'); await card.scrollIntoViewIfNeeded();
+    await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded();
 
     // The phone's other tabs: today's usage, the task board, conversation history and memory, from this computer.
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('.tabbar').waitFor();
     await phone.locator('.tabbar').getByRole('button', { name: 'Usage' }).click();
-    await phone.locator('.phone-card').filter({ hasText: 'Σ Today' }).filter({ hasText: 'tok' }).waitFor();
+    await phone.locator('.phone-card').filter({ hasText: 'Today' }).filter({ hasText: 'tokens' }).waitFor();
     await phone.locator('.phone-card').filter({ hasText: 'Plan limits' }).waitFor();
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-usage.png') });
     await phone.locator('.tabbar').getByRole('button', { name: 'Tasks' }).click();
@@ -355,6 +432,35 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.getByRole('textbox', { name: 'Title' }).fill('From the phone'); await phone.getByRole('textbox', { name: 'Note' }).fill('Checked the build.');
     await phone.getByRole('button', { name: 'Save handoff', exact: true }).click();
     await phone.locator('.note').filter({ hasText: 'From the phone' }).waitFor();
+    // Settings on the phone (More → Settings): the computer's everyday settings under its section names, each saved on
+    // the computer as it is changed, and read again by the computer's window. The search finds a computer-only setting
+    // too, and says where it is changed.
+    {
+    const saved = async () => (await page.evaluate(() => window.codingHub.hub({ action: 'preferences' }))).value;
+    const before = await saved(); await phone.getByRole('button', { name: 'Settings', exact: true }).click();
+    const safe = phone.getByRole('switch', { name: /^Let agents run safe commands without asking/ }); await safe.waitFor(); assert.equal(await safe.isChecked(), true);
+    assert.deepEqual(await phone.locator('.phone-card h2').allTextContents(), ['Agents', 'Memory and rules', 'Tasks and checks', 'Alerts and budget']);
+    if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-settings.png') });
+    await safe.click(); await phone.getByText('Saved on the computer.', { exact: true }).waitFor(); assert.equal((await saved()).safeActions, false, 'the phone\'s change is saved in the computer\'s preferences');
+    const tokens = phone.getByRole('spinbutton', { name: 'Daily token budget', exact: true }); await tokens.fill('250000'); await tokens.press('Enter');
+    for (let i = 0; i < 50 && (await saved()).dailyTokens !== 250000; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    const kept = await saved(); assert.equal(kept.dailyTokens, 250000); assert.equal(kept.driveDirectory, before.driveDirectory, 'the phone changed no other preference'); assert.equal(kept.terminalFontSize, before.terminalFontSize);
+    // The computer's window shows the change without being asked to: its Settings would otherwise save an older copy over it.
+    await openSettings(page, 'Agents'); await page.getByRole('switch', { name: 'Let agents run safe commands without asking', exact: true, checked: false }).waitFor();
+    const find = phone.getByRole('searchbox', { name: 'Find a setting', exact: true }); await find.fill('backup');
+    await phone.locator('.setting-result').filter({ hasText: 'Local backup and recovery' }).getByText('Change this on your computer: Settings → Backup and data', { exact: true }).waitFor();
+    assert.equal(await phone.locator('button.setting-result').count(), 0, 'a computer-only setting is not a button on the phone');
+    if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-settings-search.png') });
+    await find.fill('budget'); if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-settings-search-budget.png') });
+    await phone.locator('button.setting-result').filter({ hasText: 'Daily cost budget in USD' }).click();
+    await phone.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Daily cost budget in USD');
+    // A computer-only preference sent by the phone's own key is refused, and nothing of it is saved.
+    const refused = await phone.evaluate(async () => (await fetch('/api/settings', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ alerts: false, syncDevices: true, driveDirectory: 'C:\\Elsewhere' }) })).status);
+    assert.equal(refused, 400); assert.equal((await saved()).driveDirectory, kept.driveDirectory); assert.notEqual((await saved()).alerts, false);
+    // Back as they were, for the checks that follow.
+    await tokens.fill(''); await tokens.press('Enter'); await safe.click(); for (let i = 0; i < 50 && ((await saved()).safeActions === false || (await saved()).dailyTokens); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.notEqual((await saved()).safeActions, false); assert.equal((await saved()).dailyTokens, null);
+    }
     await phone.locator('.tabbar').getByRole('button', { name: 'Channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
     // A hierarchy Round Table started on the computer: the planner's reply reaches the phone, labelled, under the steps bar.
     await openView(page, 'Workspace'); await startTable(page, 'Round Table (hierarchy)');
@@ -379,20 +485,94 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('.phone-chat .chain-bar').filter({ hasText: 'Round Table · hierarchy' }).filter({ hasText: 'Approve plan' }).waitFor({ timeout: 30000 });
     await phone.locator('.phone-chat .chat-author').filter({ hasText: 'Planner' }).first().waitFor({ timeout: 30000 });
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
+    // A bot's chat (docs/bots.md, section 22): the computer runs it with no channel, so the phone opens it from Bots, by its bot.
+    // A watch-only phone reads it and the computer refuses its message (403); allowed, its message starts the chat on the
+    // computer, the reply comes back, and an approval asked there is answered from the phone.
+    const botId = await page.evaluate(async (bot) => { const saved = await window.codingHub.workbench({ action: 'bot-save', bot }); if (!saved.ok) throw new Error(saved.error.message); return saved.value.bots.find((item) => item.name === 'Scout').id; }, chatBot('Scout'));
+    const hostChats = () => page.evaluate(async () => (await window.codingHub.workbench({ action: 'bot-chat-list' })).value);
+    const asPhone = (route, body) => phone.evaluate(async ([route, body]) => { const response = await fetch(route, { method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: response.status, body: await response.json().catch(() => null) }; }, [route, body]);
+    const mayRun = card.getByRole('switch', { name: 'Can start and stop agents' });
+    const setMayRun = async (on) => { await openSettings(page, 'Phone and computers'); await card.scrollIntoViewIfNeeded(); if ((await mayRun.isChecked()) !== on) await mayRun.click(); for (let i = 0; i < 100 && (await mayRun.isChecked()) !== on; i++) await new Promise((resolve) => setTimeout(resolve, 100)); assert.equal(await mayRun.isChecked(), on); };
+    // A bot in the project's team beside Scout, who has a folder of its own (docs/bots.md, section 24): the phone's Bots screen is by team.
+    const veraId = await page.evaluate(async (bot) => { const saved = await window.codingHub.workbench({ action: 'bot-save', bot }); if (!saved.ok) throw new Error(saved.error.message); return saved.value.bots.find((item) => item.name === 'Vera').id; }, { ...chatBot('Vera'), title: 'Reviewer', folder: { kind: 'project', directory: project } });
+    const hostVera = () => page.evaluate(async (id) => (await window.codingHub.workbench({ action: 'bot-list' })).value.bots.find((item) => item.id === id), veraId);
+    await setMayRun(false);
+    await phone.locator('.tabbar').getByRole('button', { name: 'More' }).click(); await phone.getByRole('button', { name: 'Bots', exact: true }).click();
+    // Grouped as the computer's Bots page: a heading for the project's team (its folder's last part) and one for Not in a project, each bot under its own, with its role and what it is doing in words.
+    const teamName = path.basename(project); const team = phone.locator('section.bot-team').filter({ has: phone.getByRole('heading', { name: teamName, exact: true }) }); const loose = phone.locator('section.bot-team').filter({ has: phone.getByRole('heading', { name: 'Not in a project', exact: true }) });
+    await team.locator(`#bot-${veraId}`).waitFor(); await loose.locator(`#bot-${botId}`).waitFor();
+    assert.equal(await team.locator(`#bot-${botId}`).count(), 0, 'a bot with its own folder is not under the project’s team'); assert.match(await team.locator(`#bot-${veraId}`).innerText(), /Vera\s*Ready[\s\S]*Reviewer · Claude Code/);
+    assert.match(await team.locator('.bot-team-line').innerText(), /^1 bot$/);
+    // What the computer sends: the teams, by a key that is no folder; nothing of the project's path but its last part.
+    const sent = await asPhone('/api/bots'); assert.equal(sent.status, 200); const sentTeam = sent.body.teams.find((item) => item.name === teamName); assert.match(sentTeam.key, /^t[0-9a-f]{20}$/);
+    assert.deepEqual(sent.body.teams.map((item) => [item.name, item.paused, item.own === true]), [[teamName, false, false], ['Not in a project', false, true]]); assert.equal(sent.body.bots.find((item) => item.id === veraId).teamKey, sentTeam.key);
+    // Nothing of where the project is, in the bots or in their chats: not the folder as it is, as JSON writes it or with the other slash, not the folder above it, no drive and no separator before the team's name. The key is no plain hash of the folder.
+    const sentChats = await asPhone('/api/bot-chats'); const everything = JSON.stringify(sent.body) + JSON.stringify(sentChats.body); const plain = everything.replace(/\\\\/g, '\\');
+    for (const part of [project, project.replace(/\\/g, '/'), path.dirname(project), path.dirname(project).replace(/\\/g, '/'), path.basename(root), path.basename(path.dirname(root)) + path.sep + path.basename(root)]) assert.ok(!plain.includes(part) && !plain.toLowerCase().includes(part.toLowerCase()), `no part of the project folder’s path reaches the phone (${part})`);
+    assert.ok(!new RegExp(`[\\\\/:]\\s*${teamName}`).test(plain) && !/"[A-Za-z]:[\\/]/.test(plain), 'no drive or separator comes with the team’s name');
+    const { createHash } = require('node:crypto'); for (const guess of [project, project.toLowerCase(), project.replace(/\\/g, '/').toLowerCase(), 'project:' + project.replace(/\\/g, '/').toLowerCase()]) assert.ok(!createHash('sha256').update(guess).digest('hex').includes(sentTeam.key.slice(1)), 'the team’s key is not a hash of its folder');
+    // An offered skill cannot be approved, and a skill cannot be added or removed, by a phone that may not act (403, before the body is read).
+    assert.equal((await asPhone('/api/bot-action', { action: 'skill-approve', botId: veraId, routineId: veraId, skill: { name: 'x', description: '', instructions: 'y' } })).status, 403);
+    assert.equal((await asPhone('/api/bot-manage', { action: 'skill-save', botId: veraId, skill: { name: 'x', description: '', instructions: 'y' } })).status, 403);
+    // Watch-only: no Pause the team, and the computer refuses the team's pause itself (403), whatever the screen shows.
+    assert.equal(await phone.getByRole('button', { name: /the team/ }).count(), 0, 'a watch-only phone is offered no team pause');
+    const refusedPause = await asPhone('/api/bot-action', { action: 'team-pause', team: sentTeam.key }); assert.equal(refusedPause.status, 403, 'the computer refuses a watch-only phone’s team pause'); assert.match(refusedPause.body.error, /Can start and stop agents/);
+    assert.ok(!(await hostVera()).teamPaused, 'a refused team pause pauses nothing');
+    await phone.locator(`#bot-${botId}`).getByRole('button', { name: 'Open chat', exact: true }).click();
+    await phone.getByRole('heading', { name: 'Scout’s chat', exact: true }).waitFor(); await phone.locator('.chat-host .remote-chat').waitFor();
+    // Watch-only: it reads the bot's chat, has no message box, and the computer refuses its message before anything starts.
+    assert.equal(await phone.locator('.chat-host textarea').count(), 0, 'no message box on a watch-only phone');
+    const listed = await asPhone('/api/bot-chats'); assert.equal(listed.status, 200); const scoutChat = listed.body.find((item) => item.botId === botId);
+    assert.deepEqual({ running: scoutChat.running, workspace: scoutChat.workspace, engine: scoutChat.engine }, { running: false, workspace: false, engine: 'claude' });
+    assert.equal((await asPhone(`/api/transcript?sessionId=${encodeURIComponent(scoutChat.sessionId)}`)).status, 200, 'a stopped bot chat’s conversation is read on the computer');
+    assert.equal((await asPhone('/api/bot-chat', { botId, text: 'not from a watch-only phone' })).status, 403, 'the computer refuses a watch-only phone’s message to a bot');
+    assert.deepEqual(await hostChats(), [], 'a refused message starts nothing');
+    // Allowed: the message box comes (the chat is drawn again as itself, not as a channel), and a message starts the chat.
+    await setMayRun(true);
+    const botBox = phone.locator('.chat-host').getByRole('textbox', { name: 'Message to Claude', exact: true }); await botBox.waitFor();
+    await botBox.fill('hello bot from the phone'); await phone.locator('.chat-host').getByRole('button', { name: 'Send', exact: true }).click();
+    await phone.locator('.chat-host .chat-message.assistant').filter({ hasText: 'You said: hello bot from the phone' }).waitFor({ timeout: 30000 });
+    await phone.locator('.chat-host .chat-user-text').filter({ hasText: 'hello bot from the phone' }).waitFor();
+    const running = (await hostChats()).find((item) => item.botId === botId); assert.equal(running.status, 'running');
+    const savedIds = await page.evaluate(async () => (await window.codingHub.loadWorkspace()).value.workspace.sessions.map((session) => session.id)); assert.ok(!savedIds.includes(running.sessionId), 'the bot’s chat is no channel of the workspace');
+    assert.ok(!(await asPhone('/api/channels')).body?.some?.((channel) => channel.sessionId === running.sessionId), 'nor a channel on the phone');
+    // An approval asked in the bot's chat: Needs you under the bot on the computer's list, answered from the phone.
+    await botBox.fill('please write a file'); await botBox.press('Enter');
+    const botAllow = phone.locator('.chat-host').getByRole('button', { name: 'Allow', exact: true }); await botAllow.waitFor({ timeout: 30000 });
+    assert.equal((await asPhone('/api/bot-chats')).body.find((item) => item.botId === botId).waiting, 'Approve Write: notes.txt');
+    await botAllow.click();
+    await phone.locator('.chat-host .chat-message.assistant').filter({ hasText: 'Wrote notes.txt.' }).waitFor({ timeout: 30000 });
+    for (let i = 0; i < 100 && (await hostChats()).find((item) => item.botId === botId).waiting; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal((await hostChats()).find((item) => item.botId === botId).waiting, null, 'the phone’s answer clears what waited on the computer');
+    // The computer's Bots page shows the same conversation, the phone's messages as the person's.
+    // Scout has a folder of its own: its roster is the last team's, Not in a project (the page opens on the project's team, where Vera is).
+    await openView(page, 'Bots'); await page.locator('.bot-rail-team[data-team="own"]').click(); await page.locator(`.bot-roster [data-member="${botId}"]`).click();
+    await page.locator('.bot-talk .chat-user-text').filter({ hasText: 'hello bot from the phone' }).waitFor(); await page.locator('.bot-talk .chat-thread').filter({ hasText: 'Wrote notes.txt.' }).waitFor();
+    await phone.getByRole('button', { name: 'Back to Bots' }).click(); await phone.locator(`#bot-${botId}`).waitFor();
+    // Allowed now: Pause the team on the phone pauses it on the computer, the phone says so in the computer's words, and Resume the team turns it on again.
+    // A phone that may start agents saves a skill (docs/bots.md, section 24.9): one without its text, or past the Bots page's limit, is refused by the computer's own schema.
+    for (const skill of [undefined, { name: 'x', description: '', instructions: ' ' }, { name: 'x', description: '', instructions: 'x'.repeat(20001) }]) { const refused = await asPhone('/api/bot-action', { action: 'skill-approve', botId: veraId, routineId: veraId, ...(skill ? { skill } : {}) }); assert.equal(refused.status, 400, 'a skill that does not keep to the Bots page’s limits is refused'); }
+    await team.getByRole('button', { name: `Pause the team ${teamName}`, exact: true }).click();
+    await team.getByRole('button', { name: `Resume the team ${teamName}`, exact: true }).waitFor(); await team.locator(`#bot-${veraId}`).filter({ hasText: 'Paused with the team' }).waitFor();
+    await team.locator('.bot-paused').filter({ hasText: 'This team is paused' }).waitFor(); assert.equal((await hostVera()).teamPaused, true, 'the phone’s team pause holds the team on the computer');
+    assert.ok(!(await page.evaluate(async (id) => (await window.codingHub.workbench({ action: 'bot-list' })).value.bots.find((item) => item.id === id), botId)).teamPaused, 'a bot with its own folder is not paused with a team');
+    await team.getByRole('button', { name: `Resume the team ${teamName}`, exact: true }).click();
+    await team.getByRole('button', { name: `Pause the team ${teamName}`, exact: true }).waitFor(); assert.ok(!(await hostVera()).teamPaused, 'the phone’s Resume the team turns it on again');
+    await phone.locator('.tabbar').getByRole('button', { name: 'Channels' }).click(); await phone.locator('#channel-list button').first().waitFor();
     // The removal below is found from inside a channel, as before.
     await phone.locator('#channel-list button').filter({ hasText: 'CH1' }).first().click(); await phone.getByRole('button', { name: 'Back to channels' }).waitFor();
 
     // Removing the phone on the computer locks it out at once.
-    await openView(page, 'Settings');
+    await openSettings(page, 'Phone and computers');
     await card.getByRole('button', { name: 'Remove Phone', exact: true }).click();
     // The removal ends the phone's open stream, so the app may show the pairing page by itself while Back is being
     // clicked: the button is then gone, and the click must not wait 20 s for it (about one run in ten failed that way).
     await phone.getByRole('button', { name: 'Back to channels' }).click({ timeout: 3000 }).catch(() => {});
     await phone.getByRole('heading', { name: 'Pair this phone', exact: true }).waitFor();
-    await card.getByRole('checkbox', { name: 'Allow paired phones to read and type into channels', exact: true }).uncheck();
+    await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).uncheck();
     await card.locator('.storage-status').filter({ hasText: 'Off' }).waitFor();
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
-    console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
+    console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop; a draft kept through a held-back send and the chat drawn again), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, a bot’s chat read by a watch-only phone and refused its message (403), then started, written to and its approval answered from the phone, the phone’s Bots screen by team (no folder path sent), a team’s pause refused to a watch-only phone (403) and done from one that may start agents, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
   } finally {
     clearTimeout(watchdog);
     await app?.close().catch(() => {});

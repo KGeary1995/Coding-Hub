@@ -7,7 +7,8 @@ name: Release a new version on main
 # One job that waits, because a run this workflow starts raises no event of its own when it ends: with 1.27.0 the
 # candidate was started and passed, and nothing started Release (2026-11-22).
 # A merge that does not raise the version starts nothing. If main moves on meanwhile, nothing is published for the older
-# commit; the newer one goes through the same steps. Doing the steps by hand still works (docs/windows-releases.md).
+# commit (asked before the candidate, after it and right before Release, which is given the commit and refuses another);
+# the newer one goes through the same steps. Doing the steps by hand still works (docs/windows-releases.md).
 on:
   workflow_run:
     workflows: [CI]
@@ -23,8 +24,9 @@ jobs:
   release:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
-    # The candidate takes about 20 minutes, and one rerun of a timed-out job fits.
-    timeout-minutes: 90
+    # The candidate takes about 30 minutes (at most 65, twice with its rerun), and then a Release run already going on the
+    # commit is waited for at most 120 minutes (its own jobs' limits add up to 105): the wait's own error comes first.
+    timeout-minutes: 270
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,16 +39,22 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           newest() { gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha; }
-          if [ "$(newest)" != "$SHA" ]; then echo "main has moved on from $SHA; its newest commit goes through these steps itself."; exit 0; fi
+          # Read on its own line: a failed call stops the job here, where inside the test it read as "main has moved on".
+          head=$(newest)
+          if [ "$head" != "$SHA" ]; then echo "main has moved on from $SHA; its newest commit goes through these steps itself."; exit 0; fi
           if gh release view "v$version" --repo KGeary1995/trace-releases >/dev/null 2>&1; then echo "Trace $version is already on the downloads page: nothing to release."; exit 0; fi
-          passed() { gh run list --workflow windows-release.yml --commit "$SHA" --status success --limit 1 --json databaseId --jq 'length'; }
+          # Runs are filtered here, not with gh's --commit, --status, --event or --branch: GitHub answers those from an index
+          # that can lag by most of an hour (on 2026-12-02 1.53.3's candidate, started 17:08, was missing from all four at 18:00),
+          # while the plain list of a workflow's runs is current.
+          runs() { gh run list --workflow "$1" --limit 300 --json databaseId,headSha,event,status,conclusion --jq "[.[] | select(.headSha == \"$SHA\")$2]$3"; }
+          passed() { runs windows-release.yml ' | select(.conclusion == "success")' ' | if length > 0 then 1 else 0 end'; }
           if [ "$(passed)" != 1 ]; then
             echo "CI passed on $SHA and Trace $version is not published: starting the Windows release candidate."
             gh workflow run windows-release.yml --ref main
             run=""
             for attempt in $(seq 1 30); do
               sleep 10
-              run=$(gh run list --workflow windows-release.yml --commit "$SHA" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+              run=$(runs windows-release.yml ' | select(.event == "workflow_dispatch")' ' | .[0].databaseId // empty')
               [ -n "$run" ] && break
             done
             if [ -z "$run" ]; then echo "::error::The Windows release candidate did not start on $SHA."; exit 1; fi
@@ -61,7 +69,29 @@ jobs:
           # was not listed 18 seconds later), so it is asked again for up to two minutes.
           for attempt in $(seq 1 12); do [ "$(passed)" = 1 ] && break; sleep 10; done
           if [ "$(passed)" != 1 ]; then echo "::error::No successful Windows release candidate on $SHA."; exit 1; fi
-          if [ "$(newest)" != "$SHA" ]; then echo "main moved on while the candidate ran; nothing is published for $SHA."; exit 0; fi
-          if [ "$(gh run list --workflow release.yml --commit "$SHA" --json databaseId --jq 'length')" != 0 ]; then echo "Release has already been started on $SHA."; exit 0; fi
+          head=$(newest)
+          if [ "$head" != "$SHA" ]; then echo "main moved on while the candidate ran; nothing is published for $SHA."; exit 0; fi
+          # Only the published version counts (scripts/release-guard.cjs): a manual run publishes only with its box ticked,
+          # which the run list does not show, and a build-only, failed or cancelled run publishes nothing. A Release run still
+          # going on $SHA is waited for, then the downloads page is asked again.
+          deadline=$(( $(date +%s) + 120 * 60 ))
+          while :; do
+            published=0; if gh release view "v$version" --repo KGeary1995/trace-releases >/dev/null 2>&1; then published=1; fi
+            step=$(runs release.yml '' '' | node scripts/release-guard.cjs "$SHA" "$published")
+            case "$step" in
+              done) echo "Trace $version is already on the downloads page: nothing to release."; exit 0 ;;
+              start) break ;;
+              wait\ *) for run in ${step#wait }; do
+                left=$(( deadline - $(date +%s) ))
+                echo "Waiting for Release run $run on $SHA, which may publish Trace $version."
+                if [ "$left" -le 0 ] || ! timeout "$left" gh run watch "$run" --interval 60 >/dev/null; then echo "::error::Release run $run on $SHA did not finish within 120 minutes, or could not be watched. If Trace $version is not on the downloads page, finish by hand (AGENTS.md, Releasing; docs/windows-releases.md)."; exit 1; fi
+              done; sleep 10 ;;
+              *) echo "::error::The release guard answered \"$step\"."; exit 1 ;;
+            esac
+          done
+          # That wait can be two hours, and a run started on main builds main's newest commit: asked once more, and Release
+          # is told the commit, so a commit merged in the seconds between here and its start stops it (its "commit" job).
+          head=$(newest)
+          if [ "$head" != "$SHA" ]; then echo "main moved on while a Release run was waited for; nothing is published for $SHA."; exit 0; fi
           echo "The Windows release candidate passed on $SHA: starting Release for Trace $version."
-          gh workflow run release.yml --ref main -f publish=true
+          gh workflow run release.yml --ref main -f publish=true -f commit="$SHA"

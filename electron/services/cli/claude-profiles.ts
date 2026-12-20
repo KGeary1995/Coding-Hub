@@ -22,6 +22,8 @@ const authOverrides = new Set([
   'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_REMOTE', 'ANTHROPIC_BASE_URL',
 ]);
 
+/** One Claude account: its email in its organization, without case. */
+const accountKey = (identity: { email: string; organization: string | null }) => `${identity.email.toLowerCase()}\n${(identity.organization ?? '').toLowerCase()}`;
 /** Stores labels only. The official CLI owns credentials; they are never read here. */
 export class ClaudeProfiles {
   private readonly root: string;
@@ -96,10 +98,15 @@ export class ClaudeProfiles {
    */
   labels(): AccountLabels {
     const profiles = this.read(); const result: AccountLabels = { default: null, profiles: {} };
-    const emails = profiles.map((profile) => this.identity(path.join(this.root, profile.id))?.email.toLowerCase());
+    const identities = profiles.map((profile) => this.identity(path.join(this.root, profile.id))); const keys = identities.map((identity) => identity && accountKey(identity));
     profiles.forEach((profile, tone) => { result.profiles[profile.id] = { name: profile.name, tone }; });
+    // Two named profiles on one account share its limits; the default sign-in on a profile's account is the usual set-up.
+    // An account is an email in an organization: one email can be in several, each with limits of its own.
+    const accounts = new Map<string, { email: string; organization: string | null; names: string[] }>();
+    profiles.forEach((profile, index) => { const identity = identities[index]; if (!identity) return; const key = accountKey(identity); const group = accounts.get(key) ?? { email: identity.email, organization: identity.organization, names: [] }; group.names.push(profile.name); accounts.set(key, group); });
+    const sameAccount = [...accounts.values()].filter((group) => group.names.length > 1); if (sameAccount.length) result.sameAccount = sameAccount;
     const own = this.identity(this.defaultDirectory); if (!own) return result;
-    const same = emails.indexOf(own.email.toLowerCase());
+    const same = keys.indexOf(accountKey(own));
     const label: AccountLabel = same >= 0 ? { name: profiles[same].name, tone: same } : { name: own.email, tone: profiles.length };
     return { ...result, default: label };
   }

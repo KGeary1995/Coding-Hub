@@ -24,4 +24,12 @@ describe('backups of files Trace edits', () => {
     expect(copies).toHaveLength(KEEP_BACKUPS); expect(fs.readFileSync(path.join(folder, copies.at(-1)!), 'utf8')).toBe(`version ${KEEP_BACKUPS + 4}`);
     expect(copies.map((name) => fs.readFileSync(path.join(folder, name), 'utf8'))).not.toContain('version 0');
   });
+  it('makes no copy that is the same as the newest one, so retried edits do not push older copies out', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'backup-same-')), 'CLAUDE.md');
+    const first = keepBackup(file, 'older'); const second = keepBackup(file, 'same'); expect(keepBackup(file, 'same')).toBe(second);
+    const folder = backupFolder(file); const copies = fs.readdirSync(folder).filter((name) => name !== ORIGINAL_NOTE);
+    expect(copies).toHaveLength(2); expect(fs.existsSync(first)).toBe(true);
+    // A text seen before, but not the newest, is copied again.
+    keepBackup(file, 'older'); expect(fs.readdirSync(folder).filter((name) => name !== ORIGINAL_NOTE)).toHaveLength(3);
+  });
 });

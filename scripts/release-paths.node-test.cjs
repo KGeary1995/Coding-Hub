@@ -69,14 +69,71 @@ test('every Mac build makes the update zips; only a Developer ID build marks the
   const { validateConfiguration } = require('app-builder-lib/out/util/config/config'); const { DebugLogger } = require('builder-util');
   for (const config of [signed, adhoc]) await validateConfiguration(config, new DebugLogger(false));
 });
+test('packages imported directly are declared, and the electron-builder ones match its version', () => {
+  const { dependencies, devDependencies } = require('../package.json');
+  // src/main.tsx imports react-resizable's stylesheet and this file requires the two builder packages: undeclared, they
+  // resolve only while npm hoists them. A different version would be a second copy, checking against another schema.
+  assert.ok(dependencies['react-resizable'], 'react-resizable is declared');
+  for (const name of ['app-builder-lib', 'builder-util']) assert.equal(devDependencies[name], devDependencies['electron-builder'], name + ' is pinned to electron-builder\'s version');
+});
+test('the host build leaves out tests and the fixtures only tests use', () => {
+  const ts = require('typescript'); const root = path.resolve(__dirname, '..');
+  const { config } = ts.readConfigFile(path.join(root, 'tsconfig.electron.json'), ts.sys.readFile);
+  const files = ts.parseJsonConfigFileContent(config, ts.sys, root).fileNames.map((file) => path.relative(root, file).replace(/\\/g, '/'));
+  assert.ok(files.includes('electron/main.ts'));
+  // electron-builder packs all of dist-electron, so what is compiled here ships in every installer.
+  assert.deepEqual(files.filter((file) => /\.test\.|\.fixture\.|\/fixtures\//.test(file)), []);
+});
 test('publish refuses a commit the Windows release candidate has not passed on', () => {
   const { load } = require('js-yaml');
   const publish = load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/release.yml'), 'utf8')).jobs.publish;
   assert.equal(publish.permissions?.actions, 'read'); assert.equal(publish.permissions?.contents, 'read');
-  const gate = publish.steps.findIndex((step) => /gh run list --workflow windows-release\.yml --commit "\$GITHUB_SHA" --status success/.test(step.run ?? ''));
+  const gate = publish.steps.findIndex((step) => /gh run list --workflow windows-release\.yml --limit 300 --json headSha,conclusion --jq "\[\.\[\] \| select\(\.headSha == \\"\$GITHUB_SHA\\" and \.conclusion == \\"success\\"\)\]/.test(step.run ?? ''));
   const release = publish.steps.findIndex((step) => /gh release create/.test(step.run ?? ''));
   assert.ok(gate >= 0 && gate < release, 'the candidate check runs before anything is published');
   assert.match(publish.steps[gate].run, /exit 1/); assert.equal(publish.steps[gate].env.GH_TOKEN, '${{ github.token }}');
+});
+test('auto-release skips publishing only for a published version, and waits for a Release run still going on the commit', () => {
+  const { releaseStep } = require('./release-guard.cjs'); const { execFileSync } = require('node:child_process');
+  const sha = 'a'.repeat(40); const other = 'b'.repeat(40);
+  const run = (databaseId, status, conclusion, event = 'workflow_dispatch', headSha = sha) => ({ databaseId, headSha, event, status, conclusion });
+  // Finished runs on the commit that published nothing: a build-only (publish off) run that passed, a failed one, a cancelled one.
+  const finished = [run(1, 'completed', 'success'), run(2, 'completed', 'failure'), run(3, 'completed', 'cancelled'), run(4, 'completed', 'failure', 'push')];
+  assert.deepEqual(releaseStep({ sha, published: false, runs: [] }), { action: 'start', runs: [] });
+  for (const each of finished) assert.deepEqual(releaseStep({ sha, published: false, runs: [each] }), { action: 'start', runs: [] }, JSON.stringify(each));
+  assert.deepEqual(releaseStep({ sha, published: false, runs: finished }), { action: 'start', runs: [] });
+  // Runs still going on the commit, manual or a tag's, queued or running, may publish: waited for. Another commit's are not.
+  assert.deepEqual(releaseStep({ sha, published: false, runs: [...finished, run(5, 'in_progress', ''), run(6, 'queued', '', 'push'), run(7, 'in_progress', '', 'workflow_dispatch', other)] }), { action: 'wait', runs: [5, 6] });
+  // The version on the downloads page is the only reason to do nothing.
+  assert.deepEqual(releaseStep({ sha, published: true, runs: [run(5, 'in_progress', '')] }), { action: 'done', runs: [] });
+  assert.throws(() => releaseStep({ sha, published: false, runs: null }));
+  const cli = (published, runs) => execFileSync(process.execPath, [path.join(__dirname, 'release-guard.cjs'), sha, published], { input: JSON.stringify(runs), encoding: 'utf8' });
+  assert.equal(cli('0', finished), 'start\n'); assert.equal(cli('0', [run(5, 'in_progress', ''), run(6, 'waiting', '')]), 'wait 5 6\n'); assert.equal(cli('1', finished), 'done\n');
+  // The workflow asks the guard (with each run's status) right before it starts Release, and no longer counts any run on the commit.
+  const { load } = require('js-yaml');
+  const script = load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/auto-release.yml'), 'utf8')).jobs.release.steps.map((step) => step.run ?? '').join('\n');
+  const guard = script.indexOf('node scripts/release-guard.cjs "$SHA" "$published"'); const start = script.indexOf('gh workflow run release.yml --ref main -f publish=true');
+  assert.ok(guard >= 0 && guard < start, 'the guard runs before Release is started'); assert.match(script, /--json databaseId,headSha,event,status,conclusion/);
+  assert.doesNotMatch(script, /runs release\.yml '' ' \| length'/);
+  // The wait is bounded and says to finish by hand, and the job's limit leaves room for it: the candidate twice (its
+  // jobs' limits, 5 + 60 each), then 120 minutes for a Release run (its jobs' limits: 90 + 15), under GitHub's 360.
+  assert.match(script, /deadline=\$\(\( \$\(date \+%s\) \+ 120 \* 60 \)\)/); assert.match(script, /timeout "\$left" gh run watch "\$run"/);
+  assert.match(script, /::error::Release run \$run on \$SHA did not finish within 120 minutes[^\n]*finish by hand \(AGENTS\.md, Releasing; docs\/windows-releases\.md\)[^\n]*exit 1/);
+  // main can move on while that wait lasts: it is asked again after the wait, and Release gets the commit, which its
+  // first job checks before anything is built (a run started on main builds main's newest commit).
+  const asked = script.lastIndexOf('head=$(newest)'); assert.ok(asked > guard && asked < start, 'main is asked again between the wait and the start');
+  assert.match(script.slice(asked, start), /if \[ "\$head" != "\$SHA" \]; then echo "[^"\n]*nothing is published for \$SHA\."; exit 0; fi/);
+  assert.ok(script.includes('gh workflow run release.yml --ref main -f publish=true -f commit="$SHA"'));
+  const releaseFlow = load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/release.yml'), 'utf8'));
+  assert.equal(releaseFlow.on.workflow_dispatch.inputs.commit.default, '');
+  const check = releaseFlow.jobs.commit.steps[0]; assert.equal(check.env.COMMIT, '${{ inputs.commit }}');
+  assert.match(check.run, /if \[ -n "\$COMMIT" \] && \[ "\$COMMIT" != "\$GITHUB_SHA" \]; then echo "::error::[^\n]*exit 1; fi/);
+  assert.equal(releaseFlow.jobs.windows.needs, 'commit'); assert.equal(releaseFlow.jobs.mac.needs, 'commit'); assert.deepEqual(releaseFlow.jobs.publish.needs, ['windows', 'mac']);
+  // The check itself, run as the workflow runs it: another commit stops the run; the same one, or none given (a tag, a run by hand), does not.
+  const bash = (COMMIT, GITHUB_SHA) => { try { execFileSync('bash', ['-c', check.run], { env: { ...process.env, COMMIT, GITHUB_SHA }, stdio: 'pipe' }); return 0; } catch (error) { return error.status; } };
+  assert.equal(bash(other, sha), 1); assert.equal(bash(sha, sha), 0); assert.equal(bash('', sha), 0);
+  const limit = load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/auto-release.yml'), 'utf8')).jobs.release['timeout-minutes'];
+  assert.ok(limit >= 2 * (5 + 60) + 120 + 10 && limit <= 360, `auto-release's timeout-minutes is ${limit}`);
 });
 test('every workflow job has a time limit and every action is pinned to a commit', () => {
   const { load } = require('js-yaml'); const folder = path.resolve(__dirname, '../.github/workflows');
@@ -120,4 +177,10 @@ test('the release description fits GitHub\'s 125,000 characters: newest notes fi
   assert.ok(out.length <= 30_000); assert.ok(out.startsWith('## What\'s new\n\n1.40.0 does thing 40:')); assert.match(out, /Notes for earlier versions[^\n]*\n\n## Install\n\n- \*\*Windows:\*\* run the installer\.\n$/);
   assert.equal(out.includes('1.1.0 does'), false); assert.equal(releaseDescription('## What\'s new\n\n1.2.0 small.\n'), '## What\'s new\n\n1.2.0 small.\n');
   assert.ok(releaseDescription(fs.readFileSync(path.resolve(__dirname, '../docs/RELEASE_NOTES.md'), 'utf8')).length <= LIMIT);
+});
+
+test('the app calls itself Trace at run time (the Mac menu bar), not package.json\'s ai-coding-hub', () => {
+  const { CURRENT } = require('./product.cjs');
+  const main = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.ts'), 'utf8');
+  assert.ok(main.split(/\r?\n/).includes(`app.setName('${CURRENT.name}');`), 'electron/main.ts names the app for the Mac menu bar');
 });

@@ -12,9 +12,9 @@
 .tr-chart-readout { display: flex; flex-wrap: wrap; align-items: baseline; gap: 16px; margin-bottom: 12px; font: var(--tr-t-small); color: var(--tr-fg-muted); font-variant-numeric: tabular-nums; }
 .tr-chart-readout strong { font: var(--tr-t-heading); color: var(--tr-fg-strong); }
 /* The plot is a well (--tr-term); the axis box sits inside its padding, 20 px above the bottom for the day numbers. */
-.tr-chart-plot { position: relative; height: 240px; display: flex; padding: 16px 16px 12px 48px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-term); }
+.tr-chart-plot { position: relative; height: 240px; display: flex; padding: 16px 16px 12px 48px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-term); }
 .tr-chart-axis { position: absolute; left: 12px; right: 16px; top: 16px; bottom: 32px; pointer-events: none; }
-.tr-chart-axis span { position: absolute; left: 0; width: 100%; transform: translateY(50%); border-bottom: 1px solid var(--tr-line-faint); font: 400 11px/14px var(--tr-font-ui); font-variant-numeric: tabular-nums; color: var(--tr-fg-faint); }
+.tr-chart-axis span { position: absolute; left: 0; width: 100%; transform: translateY(50%); border-bottom: 1px solid var(--tr-line-faint); font: var(--tr-t-small); font-variant-numeric: tabular-nums; color: var(--tr-fg-faint); }
 .tr-chart-axis span:last-child { border-bottom-color: var(--tr-line); }
 /* A column is at most 96 px wide, so one day (Today) is a bar in the middle and not a slab across the plot. */
 .tr-chart-bars { position: relative; flex: 1; display: flex; justify-content: space-around; gap: 8px; padding-bottom: 20px; }
@@ -27,7 +27,8 @@
 .tr-chart-stack i.claude { background: var(--tr-ch-claude); }
 .tr-chart-stack i.codex { background: var(--tr-ch-codex); }
 .tr-chart-stack i.gemini { background: var(--tr-ch-gemini); }
-.tr-chart-x { position: absolute; left: 0; right: 0; bottom: -20px; text-align: center; font: 400 11px/14px var(--tr-font-ui); font-variant-numeric: tabular-nums; color: var(--tr-fg-faint); }
+.tr-chart-stack i.hermes { background: var(--tr-ch-hermes); }
+.tr-chart-x { position: absolute; left: 0; right: 0; bottom: -20px; text-align: center; font: var(--tr-t-small); font-variant-numeric: tabular-nums; color: var(--tr-fg-faint); }
 .tr-usage-side { display: flex; flex-direction: column; gap: 12px; }
 .tr-usage-side .ui-card-head { margin-bottom: 0; }
 .tr-usage-side h3 { margin-top: 8px; font: 600 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
@@ -37,6 +38,7 @@
 .tr-split > i.claude { background: var(--tr-ch-claude); }
 .tr-split > i.codex { background: var(--tr-ch-codex); }
 .tr-split > i.gemini { background: var(--tr-ch-gemini); }
+.tr-split > i.hermes { background: var(--tr-ch-hermes); }
 .tr-split i + i { border-left: 2px solid var(--tr-well); }
 /* Each figure is a row (a well inside the card): the rows take the card down to its hint, level with the chart's, so the
    card beside the taller chart holds no gap. */
@@ -49,7 +51,7 @@
 .tr-cell-session { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
 .tr-cell-mono { font: var(--tr-t-meta); color: var(--tr-fg-muted); }
 .tr-peak { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
-.tr-peak .ui-meter { width: 80px; }
+.tr-peak .ui-level { width: 80px; }
 
 /* Plan limits on Usage: one meter per limit, green with room, amber near it, red at it. */
 .tr-plan-accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px 32px; }
@@ -66,6 +68,10 @@
 /* A long name ("Week (Claude and GPT models)") takes two lines: the 4 px above and below keep it clear of its neighbours. */
 .tr-plan-window { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 28px; padding: 4px 0; font: var(--tr-t-control); color: var(--tr-fg-muted); }
 .tr-plan-window > .tnum { text-align: right; color: var(--tr-fg-strong); }
+/* The limit's level meter takes its column: 20 segments, 8 px tall. */
+.tr-plan-window > .ui-level { width: 100%; height: 8px; }
+/* An earlier reading kept while the check cannot read it: dimmed, as the status bar dims a stale one. */
+.tr-plan-account.kept .ui-level { opacity: .45; }
 
 /* Session history: the page fills the window and its two panes scroll inside it, so a long output never pushes the list
    or itself off screen. Below 520 px of height the page scrolls as a whole instead. */
@@ -77,9 +83,17 @@
 .history-runs, .history-record { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .history-list { flex: 1; min-height: 0; overflow-y: auto; }
 .history-run { flex: none; align-items: flex-start; }
+/* Each run is a list item (a list holds items, not buttons) whose button fills it. */
+.history-list > li { display: flex; min-width: 0; }
+.history-list > li > .history-run { flex: 1; min-width: 0; }
 .history-run-title { display: flex; align-items: center; gap: 8px; }
 .history-run-title .ui-badge { margin-left: auto; }
-.history-path { font: var(--tr-t-meta); color: var(--tr-fg-muted); }
+.history-path { font: var(--tr-t-meta); color: var(--tr-fg-muted); white-space: normal; overflow-wrap: anywhere; }
+/* The chosen run is the raised tint and aria-pressed, with no side stripe. The project folder sits under the title. */
+.history-run.ui-row:is(.selected, [aria-pressed="true"]) { box-shadow: none; }
+.history-run-title strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-run-folder { font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg); }
+.history-filter { flex: none; min-height: 32px; margin: 0 0 8px; }
 .history-model { font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .history-record .ui-card-head > .ui-badge { margin-left: auto; }
 .history-cwd { display: block; margin-bottom: 8px; font: var(--tr-t-meta); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
@@ -87,7 +101,7 @@
 .history-metadata > .button { margin-left: auto; }
 .history-record > .ui-banner { margin-bottom: 12px; }
 .history-restore p { margin: 0 0 8px; }
-.history-record > pre { flex: 1; min-height: 120px; margin: 0; padding: 12px 16px; overflow: auto; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-term); color: var(--tr-fg); font: var(--tr-t-term); white-space: pre-wrap; overflow-wrap: anywhere; }
+.history-record > pre { flex: 1; min-height: 120px; margin: 0; padding: 12px 16px; overflow: auto; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-term); color: var(--tr-fg); font: var(--tr-t-term); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Higher contrast: the wells inside a card take the stronger line, as rows do. */
 [data-contrast="high"] :is(.history-record > pre, .tr-chart-plot) { border-color: var(--tr-line-strong); }
 @container shell (max-width: 860px) { .history-workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: 240px minmax(0, 1fr); } }
@@ -112,3 +126,10 @@
 .native-history-prefs[open] > summary { margin-bottom: 12px; }
 /* The name field takes the spare width, so a conversation's name is read whole. */
 .native-history-prefs form > input { flex: 1 1 240px; max-width: 480px; }
+
+/* A disclosure's line is a target: 24 px tall at least (WCAG 2.5.8). */
+:is(.history-panel, .native-history) summary { min-height: 24px; }
+/* A Windows contrast theme draws no fills: the chosen run and the chosen window or agent take a Highlight outline instead. */
+@media (forced-colors: active) {
+  .history-run[aria-pressed="true"], .tr-usage .tr-seg > button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

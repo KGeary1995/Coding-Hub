@@ -6,11 +6,12 @@ import type { SessionEvent } from '../../../shared/ipc';
 import type { ChatEnvelope } from '../../../shared/chat';
 import { HubError } from './engine-adapter';
 import { runTaskTool, type TaskAction, type TaskToolsHost } from './task-tools';
+import { heldNote, type HoldReason } from './drafts';
 
 /**
  * Channel tools (1.33.0, from herdr's agent automation): an agent in one channel can list this computer's channels,
  * read another's recent replies, send it a message, and wait for its turn to end. Off unless the person turns on
- * Settings → Preferences → "Let agents see and message other channels". Each agent run gets its own secret address here
+ * Settings → Agents → "Let agents see and message other channels". Each agent run gets its own secret address here
  * (loopback only), which says which run is asking; Trace's channel-tools MCP server calls it for the agent. The task tools
  * (task-tools.ts) ride the same server and address behind their own setting, "Let agents read and update Tasks".
  */
@@ -23,8 +24,10 @@ export interface ChannelToolsHost {
   sessionOf(runId: string): string | null;
   /** The last `count` replies of a channel's conversation, as text. */
   replies(sessionId: string, count: number): string[];
-  /** Types `text` into a running channel as a message, as a phone would. */
-  send(sessionId: string, text: string): Promise<void>;
+  /** Types `text` into a running channel as a message, as a phone would; 'held' while the person is typing there (drafts.ts), and `dropped` is called if it never goes in. */
+  send(sessionId: string, text: string, dropped?: (reason: string) => void): Promise<'sent' | 'held' | void>;
+  /** Why a message just held for a channel waits (drafts.ts reason); typing when not told. */
+  heldFor?(sessionId: string): HoldReason;
 }
 export type WaitOutcome = 'turn-ended' | 'waiting' | 'stopped' | 'timeout';
 type Action = 'list' | 'read' | 'send' | 'wait' | 'tools' | TaskAction;
@@ -98,8 +101,8 @@ export class ChannelTools {
       // Which tools the server lists: each group only while its setting is on.
       if (action === 'tools') { answer(200, { channels: this.host.enabled(), tasks: this.tasksOn() }); return; }
       // Turned off since the run started: its tools stop working at once.
-      if (action.startsWith('task-')) { if (!this.tasksOn()) throw new HubError('TASK_TOOLS_OFF', 'Task tools are off. The person can turn them on in Trace: Settings → Preferences → Let agents read and update Tasks.'); }
-      else if (!this.host.enabled()) throw new HubError('CHANNEL_TOOLS_OFF', 'Channel tools are off. The person can turn them on in Trace: Settings → Preferences → Let agents see and message other channels.');
+      if (action.startsWith('task-')) { if (!this.tasksOn()) throw new HubError('TASK_TOOLS_OFF', 'Task tools are off. The person can turn them on in Trace: Settings → Agents → Let agents read and update Tasks.'); }
+      else if (!this.host.enabled()) throw new HubError('CHANNEL_TOOLS_OFF', 'Channel tools are off. The person can turn them on in Trace: Settings → Agents → Let agents see and message other channels.');
       answer(200, await this.run(match[1], action as Exclude<Action, 'tools'>, body));
     } catch (error) { answer(error instanceof HubError ? 409 : 400, { error: error instanceof HubError ? error.message : error instanceof z.ZodError ? `Invalid request: ${error.issues.slice(0, 3).map((issue) => `${issue.path.length ? `${issue.path.join('.')}: ` : ''}${issue.message}`).join('; ')}` : 'The request could not be read.' }); }
   }
@@ -122,7 +125,11 @@ export class ChannelTools {
       if (!channel.running) throw new HubError('CHANNEL_TOOLS_STOPPED', `CH${channel.channel} is not running. The person can start it.`);
       // Its Enter would answer the approval it waits for: that is the person's to answer.
       if (channel.waiting) throw new HubError('CHANNEL_TOOLS_WAITING', `CH${channel.channel} is waiting for the person to answer: ${channel.waiting}. It can be messaged once they have.`);
-      await this.host.send(channel.sessionId, `[Message from ${from ? `CH${from.channel} (${from.name})` : 'another channel'}: an agent, not the person]\n${request.text}`);
+      // Dropped while held (the channel stopped first): the sender hears so in its own channel, as a message from Trace.
+      const dropped = (reason: string) => { if (self) this.host.send(self, `[Message from Trace: not the person]\nYour message to CH${channel.channel} (${channel.name}) was not delivered. ${reason}`).catch(() => {}); };
+      const delivery = await this.host.send(channel.sessionId, `[Message from ${from ? `CH${from.channel} (${from.name})` : 'another channel'}: an agent, not the person]\n${request.text}`, dropped);
+      // Held: answered at once rather than after up to 60 s, so the agent can go on meanwhile.
+      if (delivery === 'held') return { sent: false, held: true, channel: channel.channel, message: `${heldNote(this.host.heldFor?.(channel.sessionId) ?? 'typing', `CH${channel.channel}`)} If CH${channel.channel} stops first, it is dropped and you are told in your channel.` };
       return { sent: true, channel: channel.channel };
     }
     const request = waitSchema.parse(body); const channel = target(request.channel);

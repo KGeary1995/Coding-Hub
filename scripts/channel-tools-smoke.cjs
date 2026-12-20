@@ -1,12 +1,12 @@
 // The channel-tools MCP server (1.33.0) as a CLI starts it, against Trace's channel tools with stand-in channels: the
 // four tools, a message marked as from the asking channel, the refusals, and the tools stopping once turned off.
 const assert = require('node:assert/strict');
-const path = require('node:path');
 const readline = require('node:readline');
 const { spawn } = require('node:child_process');
 const { ChannelTools } = require('../dist-electron/electron/services/cli/channel-tools.js');
+const { eachServers } = require('./lib/kit-servers.cjs');
 
-(async () => {
+eachServers(async (servers, which) => {
   const RUN = '11111111-1111-4111-8111-111111111111'; const sent = []; let on = true;
   const tools = new ChannelTools({
     enabled: () => on, sessionOf: (runId) => runId === RUN ? 'me' : null, replies: (sessionId, count) => [`last ${count} of ${sessionId}`],
@@ -14,7 +14,7 @@ const { ChannelTools } = require('../dist-electron/electron/services/cli/channel
     send: async (sessionId, text) => { sent.push([sessionId, text]); },
   });
   await tools.start(); const url = tools.register(RUN);
-  const child = spawn(require('electron'), [path.resolve(__dirname, '../dist-electron/electron/services/hub/channel-server.js')], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: url }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(require('electron'), [servers.channels], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: url }, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map(); let next = 0;
   readline.createInterface({ input: child.stdout }).on('line', (line) => { const message = JSON.parse(line); const done = pending.get(message.id); if (done) { pending.delete(message.id); done(message); } });
   const call = (method, params = {}) => new Promise((resolve, reject) => { const id = ++next; const timer = setTimeout(() => reject(new Error('MCP request timed out: ' + method)), 10000); pending.set(id, (value) => { clearTimeout(timer); resolve(value); }); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
@@ -43,6 +43,6 @@ const { ChannelTools } = require('../dist-electron/electron/services/cli/channel
     on = false; const off = await tool('list_channels', {}); assert.equal(off.error, true); assert.match(off.value, /Channel tools are off/);
     assert.deepEqual(await names(), ['list_tasks', 'add_task', 'update_task']);
     tasksOn = false; assert.deepEqual(await names(), []); const tasksOff = await tool('list_tasks', {}); assert.equal(tasksOff.error, true); assert.match(tasksOff.value, /Task tools are off/);
-    console.log('PASS: channel-tools MCP server: list, read, send (marked as from the asking channel), wait for a turn to end, refusing the own channel, the task tools (listed per setting, never Done), and each group stopping once turned off');
+    console.log('PASS (' + which + '): channel-tools MCP server: list, read, send (marked as from the asking channel), wait for a turn to end, refusing the own channel, the task tools (listed per setting, never Done), and each group stopping once turned off');
   } finally { child.kill(); tools.close(); }
-})().catch((error) => { console.error(error); process.exit(1); });
+}).catch((error) => { console.error(error); process.exit(1); });

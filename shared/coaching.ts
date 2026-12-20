@@ -1,4 +1,4 @@
-import type { UsageRecord } from './hub';
+import { localDay, type UsageRecord } from './hub';
 export interface PromptExample { id: string; text: string; outcome: 'successful' | 'partial' | 'failed'; notes: string; createdAt: string }
 export interface CoachingFindings { runs: number; tokens: number; reasoning: number; cost: number | null; days: { date: string; tokens: number; runs: number }[]; engines: { engine: string; runs: number; tokens: number }[]; advice: string[] }
 export interface CoachingPrepared { directory: string; prompt: string }
@@ -60,7 +60,8 @@ export function coachingFindings(usage: UsageRecord[], examples: PromptExample[]
   const days = new Map<string, { date: string; tokens: number; runs: number }>();
   const engines = new Map<string, { engine: string; runs: number; tokens: number }>();
   for (const record of records) {
-    const date = record.timestamp.slice(0, 10); const day = days.get(date) ?? { date, tokens: 0, runs: 0 }; day.tokens += tokens(record); day.runs++; days.set(date, day);
+    // The local day the run started, as everywhere else (the timestamp's own date is UTC's: an evening run read as tomorrow).
+    const date = localDay(new Date(record.timestamp)); const day = days.get(date) ?? { date, tokens: 0, runs: 0 }; day.tokens += tokens(record); day.runs++; days.set(date, day);
     const engine = engines.get(record.engine) ?? { engine: record.engine, tokens: 0, runs: 0 }; engine.tokens += tokens(record); engine.runs++; engines.set(record.engine, engine);
   }
   const advice: string[] = [];

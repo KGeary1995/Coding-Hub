@@ -1,6 +1,7 @@
-// Trace phone app service worker: shows alerts Trace sends when a channel needs the person, and opens that channel
-// when one is tapped. It also keeps a copy of the app itself (never anything from /api/), loaded from the computer
-// whenever it answers, so the app still opens while that computer is off and can reach the person's other computer.
+// Trace phone app service worker: shows alerts Trace sends when a channel needs the person or a bot has news, and opens
+// that channel (or the Bots page at that bot) when one is tapped. It also keeps a copy of the app itself (never anything
+// from /api/), loaded from the computer whenever it answers, so the app still opens while that computer is off and can
+// reach the person's other computer.
 const SHELL = 'trace-shell-v1';
 /** A computer that is off or asleep can leave a request unanswered rather than refuse it: past this, the saved copy opens. */
 const NETWORK_MS = 3000;
@@ -34,8 +35,12 @@ async function keep(cache, key, response, unseen) {
   if (key !== '/') return cache.put(key, response);
   const used = named(await response.clone().text());
   if (unseen) for (const path of used) if (!await cache.match(path)) { const file = await fetch(path); if (!file.ok) return; await cache.put(path, file); }
-  await cache.put('/', response); await prune(cache, used);
+  // Only a new page (an update) prunes: the same page again keeps the files it loads later (the terminal and the chat,
+  // loaded when a channel opens), which it does not name, so the app opens a channel while the computer is off.
+  const before = await cache.match('/'); const same = before ? sameSet(named(await before.text()), used) : false;
+  await cache.put('/', response); if (!same) await prune(cache, used);
 }
+const sameSet = (a, b) => a.size === b.size && [...a].every((item) => b.has(item));
 /** Each update ships new hashed files: once a new app page is saved, forget saved assets it no longer uses. */
 async function prune(cache, used) {
   // Scripts and styles only: fonts are named in the styles, not the page, and change rarely.
@@ -48,16 +53,18 @@ self.addEventListener('push', (event) => {
   let message = {};
   try { message = event.data ? event.data.json() : {}; } catch { message = { title: 'Trace', body: event.data ? event.data.text() : '' }; }
   event.waitUntil(self.registration.showNotification(message.title || 'Trace', {
-    body: message.body || '', tag: message.tag, renotify: true, icon: '/icon-192.png', badge: '/icon-192.png', data: { sessionId: message.sessionId || null },
+    body: message.body || '', tag: message.tag, renotify: true, icon: '/icon-192.png', badge: '/icon-192.png', data: { sessionId: message.sessionId || null, view: message.view === 'bots' ? 'bots' : null, botId: typeof message.botId === 'string' ? message.botId : null },
   }));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const sessionId = event.notification.data && event.notification.data.sessionId;
+  const data = event.notification.data || {}; const sessionId = data.sessionId;
+  // A bot's alert opens the Bots page (docs/bots.md, section 14), at its bot when it is about one.
+  const bots = data.view === 'bots'; const botId = bots && data.botId ? data.botId : null;
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of windows) { client.postMessage({ open: sessionId }); return client.focus(); }
-    return self.clients.openWindow(sessionId ? `/#channel=${encodeURIComponent(sessionId)}` : '/');
+    for (const client of windows) { client.postMessage(bots ? { view: 'bots', botId } : { open: sessionId }); return client.focus(); }
+    return self.clients.openWindow(bots ? `/#bots${botId ? `=${encodeURIComponent(botId)}` : ''}` : sessionId ? `/#channel=${encodeURIComponent(sessionId)}` : '/');
   })());
 });

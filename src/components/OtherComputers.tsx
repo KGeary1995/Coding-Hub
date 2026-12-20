@@ -1,8 +1,9 @@
 import { HelpTip } from './HelpTip';
+import { SwitchField } from './Switch';
 import { useEffect, useState } from 'react';
 import { CircleAlert, Monitor, TriangleAlert, X } from 'lucide-react';
 import type { LinkedComputer, RemoteStatus } from '../../shared/remote';
-import type { ScreenShareStatus } from '../../shared/screen';
+import type { ScreenShareStatus, TraceStartStatus } from '../../shared/screen';
 import { screen } from '../runtime/screen-channel';
 import { workbench } from '../runtime/workbench';
 import { refreshLinked } from '../runtime/linked-terminals';
@@ -21,9 +22,9 @@ export function OtherComputersCard() {
   const computers = useLinkedStore((state) => state.computers);
   const [remote, setRemote] = useState<RemoteStatus | null>(null); const [codes, setCodes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [now, setNow] = useState(Date.now());
-  const [share, setShare] = useState<ScreenShareStatus | null>(null);
+  const [share, setShare] = useState<ScreenShareStatus | null>(null); const [start, setStart] = useState<TraceStartStatus | null>(null);
   const status = () => workbench<RemoteStatus>({ action: 'remote-status' }).then(setRemote).catch(() => {});
-  useEffect(() => { void screen<ScreenShareStatus>({ action: 'screen-share-status' }).then(setShare).catch(() => {}); }, []);
+  useEffect(() => { void screen<ScreenShareStatus>({ action: 'screen-share-status' }).then(setShare).catch(() => {}); void screen<TraceStartStatus>({ action: 'trace-start-status' }).then(setStart).catch(() => {}); }, []);
   useEffect(() => { void status(); void refreshLinked(); const poll = setInterval(() => { void refreshLinked(); }, 10000); return () => clearInterval(poll); }, []);
   const pairing = remote?.pairing?.kind === 'computer' ? remote.pairing : null;
   // While this computer's code shows, count down and watch for the other computer to use it.
@@ -44,8 +45,7 @@ export function OtherComputersCard() {
         hints share a box so they stand 4 px apart, not the card's 12 px plus 4 (ui.css). */}
     <div><p className="ui-hint ui-help-line">They connect over Tailscale, and each link's key stays on this computer.<HelpTip label="Help: how computers find each other" text="Computers find each other on your tailnet and through the Drive sync folder." /></p>
     <p className="ui-hint">A phone paired with either computer sees the channels of both.</p></div>
-    <label className="ui-check"><input type="checkbox" checked={remote?.autoLink ?? true} disabled={busy || !remote} onChange={(event) => { const enabled = event.target.checked; void act(async () => setRemote(await workbench<RemoteStatus>({ action: 'remote-auto-link', enabled }))); }} />Link my computers automatically</label>
-    <p className="ui-hint">Your computers on Tailscale ({remote?.tailscale.login ?? 'not known yet'}) link without a code when both have this on.</p>
+    <p className="ui-hint">To link two computers, make a code in Settings → Phone and computers on one of them and enter it on the other.</p>
     {!computers.length && <div className="ui-empty"><Monitor aria-hidden="true" /><h4>No other computers yet</h4><p>On each computer, turn on Phone access with Tailscale HTTPS; computers on your Tailscale account appear here within a minute.</p></div>}
     {computers.length > 0 && <ul className="ui-list linked-computers" aria-label="Other computers">{computers.map((computer) => <li key={computer.id} className="ui-row">
       <div className="ui-row-main"><strong>{computer.name}</strong>
@@ -56,7 +56,7 @@ export function OtherComputersCard() {
     </li>)}</ul>}
     <section className="link-this">
       <h4>Link this computer from another one</h4>
-      {!ready ? <p className="ui-hint">Turn on Phone access and set up Tailscale HTTPS above first.</p>
+      {!ready ? <p className="ui-hint">Set up Phone access first, in its own card.</p>
         : pairing ? <div className="phone-pairing" role="group" aria-label="Link code">
           <div>
             <p>On the other computer, open Settings → Other computers and enter this code next to this computer’s name:</p>
@@ -71,20 +71,26 @@ export function OtherComputersCard() {
         <button className="button danger small" aria-label={`Remove ${device.name}`} disabled={busy} onClick={() => void act(async () => setRemote(await workbench<RemoteStatus>({ action: 'remote-revoke', id: device.id })))}><X size={16} />Remove</button>
       </li>)}</ul>}
     </section>
+    {start?.supported && <section className="link-this">
+      <div className="ui-help-line"><h4>Start Trace from your other computers</h4><HelpTip label="Help: starting Trace from elsewhere" text="When Trace is closed here, a linked computer starts it with Start Trace on this computer’s tab. Restart and Update there work while Trace runs." /></div>
+      <SwitchField checked={start.enabled} disabled={busy} onChange={(on) => { const enabled = on; void act(async () => setStart(await screen<TraceStartStatus>({ action: 'trace-start-set', enabled }))); }}>Let my other computers start Trace here</SwitchField>
+      {/* What runs, and from when, stays in view: it runs while Trace is closed. */}
+      <p className="ui-hint">{start.enabled ? (start.linked ? `A small Trace service starts when you sign in${share?.supported ? ' to Windows' : ' (System Settings → General → Login Items lists Trace)'}, so it works while Trace is closed. Only a linked computer’s key is accepted, never a phone’s. ${start.running ? 'It is running.' : 'It is not running yet.'}` : 'It starts once a computer is linked to this one.') : 'Your other computers can’t start Trace here while it is closed.'}</p>
+    </section>}
     {share?.supported && <section className="link-this">
       <div className="ui-help-line"><h4>Share this screen</h4><HelpTip label="Help: opening this screen from elsewhere" text="A linked computer opens it with Screen on this computer’s tab, and a paired phone with Screen in its app." /></div>
-      <label className="ui-check"><input type="checkbox" checked={share.enabled} disabled={busy || (!ready && !share.enabled)} onChange={(event) => { const enabled = event.target.checked; void act(async () => setShare(await screen<ScreenShareStatus>({ action: 'screen-share-set', enabled }))); }} />Let linked computers see and control this screen</label>
-      {share.enabled && <label className="ui-check"><input type="checkbox" checked={share.elevated} disabled={busy} onChange={(event) => { const elevated = event.target.checked; void act(async () => setShare(await screen<ScreenShareStatus>({ action: 'screen-share-set', enabled: true, elevated }))); }} />Also control apps running as administrator</label>}
+      <SwitchField checked={share.enabled} disabled={busy || (!ready && !share.enabled)} onChange={(on) => { const enabled = on; void act(async () => setShare(await screen<ScreenShareStatus>({ action: 'screen-share-set', enabled }))); }}>Let linked computers see and control this screen</SwitchField>
+      {share.enabled && <SwitchField checked={share.elevated} disabled={busy} onChange={(on) => { const elevated = on; void act(async () => setShare(await screen<ScreenShareStatus>({ action: 'screen-share-set', enabled: true, elevated }))); }}>Also control apps running as administrator</SwitchField>}
       {share.enabled && share.problem && <p className="ui-banner danger" role="alert"><TriangleAlert aria-hidden="true" /><span>{share.problem}</span></p>}
       {/* Who else can see and control this screen, and that it runs with Trace closed, stay in view. */}
       <div><p className="ui-hint">A paired phone with <strong>Can start and stop agents</strong> on can see and control it too.</p>
       <p className="ui-hint">A Trace service starts when you sign in to Windows, so it works while Trace is closed.</p></div>
-      {share.enabled && <p className="ui-banner warning"><TriangleAlert aria-hidden="true" /><span>{share.elevated ? 'A small helper presses keys and moves the mouse as administrator every time you sign in, without asking (a scheduled task starts it). It runs from Program Files\\Trace Input, which only administrators can change, and does nothing but press keys and move the mouse. Anyone viewing this screen also controls apps running as administrator, and any program running as you can send the helper keys and clicks too. Windows prompts and the lock screen still cannot be controlled. Turning this off asks Windows’ permission again to remove the helper.' : 'Windows lets only a program running as administrator control apps that run as administrator. Turning this on asks Windows’ permission once (an administrator account is needed). The cost: a part of the service then runs as administrator at every sign-in without asking, from a folder your account can change, so any program running as you could get administrator rights without Windows asking; and anyone viewing this screen controls apps running as administrator.'}</span></p>}
+      {share.enabled && <p className="ui-banner warning"><TriangleAlert aria-hidden="true" /><span>{share.elevated ? 'A small helper presses keys and moves the mouse as administrator every time you sign in, without asking (a scheduled task starts it). It runs from Program Files\\Trace Input, which only administrators can change, and does nothing but press keys and move the mouse. Anyone viewing this screen also controls apps running as administrator, and any program running as you can send the helper keys and clicks too. Windows prompts and the lock screen still cannot be controlled. Turning this off asks Windows’ permission again to remove the helper.' : 'Windows lets only a program running as administrator control apps that run as administrator. Turning this on asks Windows’ permission once (an administrator account is needed). The cost: a small helper in Program Files then presses keys and moves the mouse as administrator at every sign-in without asking, for Trace and for any other program running as you; and anyone viewing this screen controls apps running as administrator.'}</span></p>}
       {share.enabled && <p className="ui-hint">{share.running ? 'Sharing: the service is running.' : 'The service is not running. Turn this off and on again.'}</p>}
-      {!ready && !share.enabled && <p className="ui-hint">Set up Phone access with Tailscale HTTPS above first.</p>}
+      {!ready && !share.enabled && <p className="ui-hint">Set up Phone access first, in its own card.</p>}
     </section>}
     {/* What is only how to: what each computer needs, kept closed until asked for (docs/design/midnight, section 7). */}
-    <HowThisWorks><p>The other computer reaches this one the same way your phone does. Shared and tagged devices still need a code, and a computer you unlink stays unlinked until you link it with a code.</p>{share?.supported && <p>To share this screen, this computer must be on, awake and unlocked. A Trace icon by the clock shows while someone is watching, with <strong>Disconnect</strong>.</p>}</HowThisWorks>
+    <HowThisWorks><p>The other computer reaches this one the same way your phone does. Every link needs a code made on the computer being linked to, and a computer you unlink stays unlinked until you link it with a new code.</p>{share?.supported && <p>To share this screen, this computer must be on, awake and unlocked. A Trace icon by the clock shows while someone is watching, with <strong>Disconnect</strong>.</p>}</HowThisWorks>
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
   </article>;
 }

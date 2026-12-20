@@ -25,9 +25,10 @@ vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: FakeWebgl }));
 const copied: string[] = [];
 vi.stubGlobal('document', { createElement: () => new FakeElement() });
 const written: { data: string; at: number }[] = [];
-vi.stubGlobal('window', { codingHub: { copyText: async (text: string) => { copied.push(text); }, writeSession: async (input: { data: string }) => { written.push({ data: input.data, at: Date.now() }); return { ok: true, value: null }; }, resizeSession: async () => ({ ok: true, value: null }) } });
+const submitted: unknown[] = []; const host = { submit: { ok: true, value: 'sent' } as unknown };
+vi.stubGlobal('window', { codingHub: { copyText: async (text: string) => { copied.push(text); }, writeSession: async (input: { data: string }) => { written.push({ data: input.data, at: Date.now() }); return { ok: true, value: null }; }, submitSession: async (input: unknown) => { submitted.push(input); return host.submit; }, resizeSession: async () => ({ ok: true, value: null }) } });
 
-const { getTerminal, onWebGLContextLost, releaseRemovedTerminals, routeTerminalEvent, submitTerminal } = await import('./terminals');
+const { focusTerminal, getTerminal, onWebGLContextLost, releaseRemovedTerminals, routeTerminalEvent, submitTerminal, untabTerminal, TERMINAL_KEYS_ID } = await import('./terminals');
 const { useHubStore } = await import('../state/hub-store');
 const { createSession, useWorkspaceStore } = await import('../state/workspace-store');
 
@@ -73,6 +74,31 @@ describe('WebGL terminals', () => {
   });
 });
 
+describe('a channel removed from the workspace', () => {
+  it('takes its failed check and its undo notice with it, so a bot’s chat made again under the same id starts clean', async () => {
+    const { receiveAutoCheck, useAutoCheckStore } = await import('../state/auto-check-store'); const { setUndoNotice, useUndoStore } = await import('../state/undo-store');
+    const check = (sessionId: string) => ({ folder: '/p', sessionId, state: 'failed', command: 'npm test', summary: 'npm test failed.' }) as Parameters<typeof receiveAutoCheck>[0];
+    for (const id of ['bot-chat', 'other']) { receiveAutoCheck(check(id)); setUndoNotice(id, { text: 'Files restored.', failed: false }); }
+    releaseRemovedTerminals(['other']);
+    expect(Object.keys(useAutoCheckStore.getState().bySession)).toEqual(['other']); expect(Object.keys(useUndoStore.getState().notices)).toEqual(['other']);
+    // That a check has run since Trace started (Getting started's step) is kept.
+    expect(useAutoCheckStore.getState().ran).toBe(true);
+  });
+});
+
+describe('the terminals’ font size', () => {
+  afterEach(() => { releaseRemovedTerminals([]); useHubStore.setState({ preferences: DEFAULT_PREFERENCES, builtInScreen: null }); });
+  it('is one smaller on the computer’s own screen and follows the window to a monitor and back', () => {
+    const entry = terminalFor(createSession('claude')) as unknown as { terminal: FakeTerminal };
+    // The host says so once the window has loaded: a terminal already open follows.
+    useHubStore.setState({ builtInScreen: true }); expect(entry.terminal.options.fontSize).toBe(DEFAULT_PREFERENCES.terminalFontSize - 1);
+    useHubStore.setState({ builtInScreen: false }); expect(entry.terminal.options.fontSize).toBe(DEFAULT_PREFERENCES.terminalFontSize);
+    useHubStore.setState({ builtInScreen: true }); expect(entry.terminal.options.fontSize).toBe(DEFAULT_PREFERENCES.terminalFontSize - 1);
+    // Electron cannot tell: by the screen's width, and this test window has none to measure, so as set.
+    useHubStore.setState({ builtInScreen: null }); expect(entry.terminal.options.fontSize).toBe(DEFAULT_PREFERENCES.terminalFontSize);
+  });
+});
+
 describe('a CLI setting the clipboard (OSC 52)', () => {
   afterEach(() => { releaseRemovedTerminals([]); copied.length = 0; });
   const request = btoa('copied text');
@@ -82,27 +108,46 @@ describe('a CLI setting the clipboard (OSC 52)', () => {
   });
 });
 
-describe('a request typed into an agent’s terminal', () => {
-  afterEach(() => { releaseRemovedTerminals([]); written.length = 0; });
-  it('is typed, then sent with an Enter of its own a moment later (a burst with its Enter was taken as a paste)', async () => {
-    const session = { ...createSession('claude'), status: 'running' as const, runId: 'r1' }; terminalFor(session);
-    routeTerminalEvent({ type: 'started', sessionId: session.id, runId: 'r1', engine: 'claude', pid: 1, cwd: '/p' } as never);
-    expect(await submitTerminal(session.id, 'Fix sum.js')).toBe(true);
-    expect(written.map((item) => item.data)).toEqual(['Fix sum.js', '\r']);
-    expect(written[1].at - written[0].at).toBeGreaterThanOrEqual(150);
-  });
-  it('goes in as a bracketed paste when the program asked for one, so a long request is still sent by its Enter', async () => {
-    const session = { ...createSession('codex'), status: 'running' as const, runId: 'r2' }; const { terminal } = terminalFor(session) as unknown as { terminal: { modes: { bracketedPasteMode: boolean } } };
-    routeTerminalEvent({ type: 'started', sessionId: session.id, runId: 'r2', engine: 'codex', pid: 1, cwd: '/p' } as never);
+describe('a request Trace types into an agent’s terminal', () => {
+  afterEach(() => { releaseRemovedTerminals([]); written.length = 0; submitted.length = 0; host.submit = { ok: true, value: 'sent' }; });
+  it('goes to the host, which holds it while the person has a half-typed line there, never as keys from the window', async () => {
+    const session = { ...createSession('codex'), status: 'running' as const, runId: 'r1' }; const { terminal } = terminalFor(session) as unknown as { terminal: { modes: { bracketedPasteMode: boolean } } };
+    routeTerminalEvent({ type: 'started', sessionId: session.id, runId: 'r1', engine: 'codex', pid: 1, cwd: '/p' } as never);
     terminal.modes.bracketedPasteMode = true;
-    // A paste end inside the text cannot end the paste early and type the rest as keys.
-    expect(await submitTerminal(session.id, 'Review this.\nLine two \x1b[201~ echo typed')).toBe(true);
-    expect(written.map((item) => item.data)).toEqual(['\x1b[200~Review this.\nLine two  echo typed\x1b[201~', '\r']);
+    expect(await submitTerminal(session.id, 'Fix sum.js')).toBe(true);
+    expect(submitted).toEqual([{ sessionId: session.id, runId: 'r1', text: 'Fix sum.js', bracketed: true }]); expect(written).toEqual([]);
+    // Held behind the person's draft: it goes in once they send or clear their line, so it counts as sent.
+    host.submit = { ok: true, value: 'held' }; expect(await submitTerminal(session.id, 'Save a handoff.')).toBe(true);
+    host.submit = { ok: false, error: { code: 'SESSION_STOPPING', message: 'This channel is stopping.' } }; expect(await submitTerminal(session.id, 'Too late.')).toBe(false);
   });
-  it('typed as keys, waits longer before a long request\'s Enter (a 4,000-character one stayed in Codex\'s prompt after 200 ms)', async () => {
-    const session = { ...createSession('codex'), status: 'running' as const, runId: 'r3' }; terminalFor(session);
-    routeTerminalEvent({ type: 'started', sessionId: session.id, runId: 'r3', engine: 'codex', pid: 1, cwd: '/p' } as never);
-    expect(await submitTerminal(session.id, 'x'.repeat(4000))).toBe(true);
-    expect(written[1].at - written[0].at).toBeGreaterThanOrEqual(1100);
+  it('is not sent to a channel that is not running', async () => {
+    const session = createSession('claude'); terminalFor(session);
+    expect(await submitTerminal(session.id, 'Fix sum.js')).toBe(false); expect(submitted).toEqual([]);
+  });
+});
+
+describe('a terminal and the Tab key (audit 1.72 A1)', () => {
+  it('is no Tab stop, so Tab through the channels never ends in one, and says how its keys work', () => {
+    const attributes: Record<string, string> = {}; const textarea = { tabIndex: 0, setAttribute: (name: string, value: string) => { attributes[name] = value; } } as unknown as HTMLTextAreaElement;
+    untabTerminal(textarea);
+    expect(textarea.tabIndex).toBe(-1); expect(attributes['aria-describedby']).toBe(TERMINAL_KEYS_ID);
+    expect(() => untabTerminal(undefined)).not.toThrow();
+  });
+});
+
+describe('focusing a chat channel whose view is still loading', () => {
+  it('waits for the lazily drawn chat, then focuses its message box, and gives up once the focus has moved on', () => {
+    const page = document as unknown as { querySelector: (selector: string) => unknown; activeElement: unknown }; const frames: (() => void)[] = [];
+    vi.stubGlobal('CSS', { escape: (text: string) => text }); vi.stubGlobal('requestAnimationFrame', (run: () => void) => { frames.push(run); return frames.length; });
+    let chat: unknown = null; const focused: string[] = []; page.activeElement = 'tile';
+    page.querySelector = () => chat;
+    focusTerminal('chat-1'); expect(frames).toHaveLength(1); frames.shift()!(); expect(frames).toHaveLength(1);
+    const box = { focus: () => focused.push('box'), scrollIntoView: () => {} };
+    chat = { querySelector: (selector: string) => selector === 'textarea' ? box : null }; frames.shift()!();
+    expect(focused).toEqual(['box']); expect(frames).toHaveLength(0);
+    // The person moved on before it loaded: nothing takes the focus from them.
+    chat = null; focusTerminal('chat-2'); page.activeElement = 'elsewhere'; frames.shift()!(); expect(frames).toHaveLength(0);
+    // It never loads: tried for a while, then given up.
+    page.activeElement = 'tile'; focusTerminal('chat-3', 3); let ran = 0; while (frames.length) { frames.shift()!(); ran++; } expect(ran).toBe(3);
   });
 });

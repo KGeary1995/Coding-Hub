@@ -1,4 +1,4 @@
-import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteMe } from '../shared/remote';
+import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteMe, RemoteProject } from '../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../shared/chat';
 import type { ChannelEngine } from '../shared/types';
 
@@ -66,8 +66,9 @@ let queue: Promise<unknown> = Promise.resolve(); let failures = 0;
  * Input goes out one request at a time, in the order it was typed, so "y" then Enter can never arrive reversed. When
  * one fails, the keys already waiting behind it are not sent: arriving late, they would answer whatever the CLI shows by then.
  */
-export function send(sessionId: string, runId: string, data: string) {
-  const body = JSON.stringify({ sessionId, runId, data }); const after = failures;
+/** `attention`: Allow or Deny names the request it answers, so the computer refuses it once that was answered (ANSWERED). */
+export function send(sessionId: string, runId: string, data: string, attention?: string) {
+  const body = JSON.stringify({ sessionId, runId, data, ...(attention ? { attention } : {}) }); const after = failures;
   const delivery = queue.then(async () => {
     if (after !== failures) throw new Error('Not sent, because what was typed before it did not get through. Check the channel, then type it again.');
     try { return await api('/api/input', { method: 'POST', body, signal: AbortSignal.timeout(INPUT_TIMEOUT) }); }
@@ -81,7 +82,7 @@ export function send(sessionId: string, runId: string, data: string) {
   return delivery;
 }
 /** Asks the computer to draw a channel at this phone's size (it gives it back to the desktop when asked or when the phone leaves). */
-/** Resolves true when the channel is now drawn at the phone's size; false while the computer is in use (it wins). */
+/** Resolves true when the channel is now drawn at the phone's size; false when the computer only recorded it (asked without `force`). */
 export const sizeChannel = async (sessionId: string, runId: string, cols: number, rows: number, force = false) => {
   const response = await api('/api/size', { method: 'POST', body: JSON.stringify({ sessionId, runId, cols, rows, ...(force ? { force } : {}) }) });
   // Computers from before this change apply every request.
@@ -89,6 +90,9 @@ export const sizeChannel = async (sessionId: string, runId: string, cols: number
 };
 /** `keepalive`: sent as the phone is locked or the app put away, when a browser drops an ordinary request and the computer would keep the phone's size. */
 export const releaseChannel = (sessionId: string) => api('/api/size', { method: 'DELETE', body: JSON.stringify({ sessionId }), keepalive: true });
+
+/** The phone shows a channel marked Done: its Done clears on the computer and every other screen. A computer before seen state answers 404. */
+export const seeChannel = (sessionId: string) => api('/api/seen', { method: 'POST', body: JSON.stringify({ sessionId }) });
 
 /** Removes this phone from its computer and from every other computer it could reach directly. */
 export const unpair = async () => {
@@ -144,11 +148,19 @@ export type StreamEvent =
   | { type: 'chat-replay'; data: ChatReplay }
   /** This phone's own permissions changed on the computer. */
   | { type: 'me'; data: RemoteMe }
+  /** A bot's chat on the computer's Bots page started, stopped or changed what it is doing: read `/api/bot-chats` again (docs/bots.md, section 22). */
+  | { type: 'bot-chats'; data: Record<string, never> }
   /** The Trace version of the computer the stream is from, sent as it opens (from 1.27). */
   | { type: 'version'; data: string };
 
 /** Who this phone is to the computer, and whether it may start and stop agents. */
-export const whoAmI = async () => await (await api('/api/me')).json() as RemoteMe;
+export const whoAmI = async (target: Target = active) => await (await api('/api/me', {}, target)).json() as RemoteMe;
+/**
+ * What this phone may do (start, stop, + Channel) and on which computer, asked of `target` each time a stream connects
+ * there: it may have changed while the phone was away, and a computer reached directly answers for itself. null when
+ * the phone has moved on to another computer meanwhile, whose own answer counts instead.
+ */
+export async function meOn(target: Target): Promise<RemoteMe | null> { const found = await whoAmI(target); return active === target ? found : null; }
 /** A chat request (a message, an approval, a stop, a Round Table change) for a chat channel. */
 export const chat = async (request: ChatRequest) => { await api('/api/chat', { method: 'POST', body: JSON.stringify(request) }); };
 /** Start, stop, restart or close a channel on this computer (the phone needs Can start and stop agents). */
@@ -157,10 +169,12 @@ export const control = async (sessionId: string, value: ChannelControl) => { awa
 export const channelSettings = async (sessionId: string) => await (await api(`/api/channel-settings?sessionId=${encodeURIComponent(sessionId)}`)).json() as RemoteChannelSettings;
 export const changeChannel = async (change: RemoteChannelChange) => await (await api('/api/channel-settings', { method: 'POST', body: JSON.stringify(change) })).json() as RemoteChannelSettings;
 /** Adds a channel on this computer: a terminal channel, or Claude chat / Codex chat with `chat`. */
-export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}) }) }); };
+export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string, directory?: string) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}), ...(directory ? { directory } : {}) }) }); };
+/** The projects the computer lists for a new channel (full folders); none from a Trace that has no such list (it answers 404), where a channel opens as it always did. */
+export const projects = async (): Promise<RemoteProject[]> => { try { const body = await (await api('/api/projects')).json() as { projects?: RemoteProject[] }; return Array.isArray(body.projects) ? body.projects.filter((item) => typeof item?.directory === 'string' && typeof item.name === 'string') : []; } catch { return []; } };
 
-/** An open event stream: when it last heard from its computer, and how to replace it. */
-interface OpenStream { heard: number; restart: () => void }
+/** An open event stream: when it last heard from its computer, which one that is, and how to replace it. */
+interface OpenStream { heard: number; restart: () => void; target: Target }
 const streams = new Set<OpenStream>();
 /** The computer pings every 25 seconds: a stream silent for longer than this missed one. */
 export const STREAM_QUIET = 30000;
@@ -177,21 +191,28 @@ export function revive(quiet = STREAM_QUIET) { const now = Date.now(); for (cons
  * after a drop until `stop` is called, trying this app's computer first each time, and while on another computer it
  * checks every 30 seconds whether this app's computer is back. `onState` reports the connection and which computer,
  * and, when no computer could be connected to, why this app's own could not (`problem`).
+ *
+ * `leads`: the one stream that chooses the computer every request goes to (the list's, or the channel's own). Any other
+ * (one per further seat of a Round Table) passes false: it connects only where the leading one is, and is replaced when
+ * that moves. Before, each failed over by itself, and one seat's slow connection sent every request to another computer.
  */
-export function follow(sessionId: string | null, onEvent: (event: StreamEvent) => void, onState: (connected: boolean, via: Target, problem?: string) => void, onUnpaired: () => void) {
+export function follow(sessionId: string | null, onEvent: (event: StreamEvent) => void, onState: (connected: boolean, via: Target, problem?: string) => void, onUnpaired: () => void, leads = true) {
   let stopped = false; let controller: AbortController | null = null; let revived = false;
   const run = async () => {
     while (!stopped) {
       let problem: string | undefined;
-      for (const target of [home, ...siblings.list().map(direct)]) {
+      for (const target of leads ? [home, ...siblings.list().map(direct)] : [active]) {
         if (stopped) return;
         controller = new AbortController(); const connecting = setTimeout(() => controller?.abort(), 6000); let back: ReturnType<typeof setInterval> | null = null; let opened = false;
         let stream: OpenStream | null = null;
         try {
           const response = await api('/api/stream' + (sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''), { signal: controller.signal }, target);
-          clearTimeout(connecting); opened = true; active = target; onState(true, target);
-          const open = controller; stream = { heard: Date.now(), restart: () => { revived = true; open.abort(); } }; streams.add(stream);
-          if (target !== home) {
+          clearTimeout(connecting); opened = true;
+          // The phone moved to this computer: streams still open on the one it left start again here, at once.
+          if (leads) { active = target; for (const other of [...streams]) if (other.target.id !== target.id) other.restart(); }
+          onState(true, target);
+          const open = controller; stream = { heard: Date.now(), restart: () => { revived = true; open.abort(); }, target }; streams.add(stream);
+          if (leads && target !== home) {
             const current = controller;
             back = setInterval(() => { void api('/api/computers', { signal: AbortSignal.timeout(4000) }, home).then(() => current.abort()).catch(() => {}); }, 30000);
           }

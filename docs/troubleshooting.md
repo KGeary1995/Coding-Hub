@@ -35,13 +35,28 @@ Something failed while Trace was starting (`app.whenReady` in `electron/main.ts`
 
 `telemetry/usage.db` runs in WAL mode with `PRAGMA synchronous=NORMAL` (`TelemetryService`, `electron/services/hub/telemetry.ts`), so a power cut can lose its last few records. Nothing needs doing: the next start reads them again from the CLIs' own logs.
 
+### Trace closes by itself when a channel is stopped (Windows, up to 1.83.0)
+
+Trace ended at once, with no crash report in `~/.coding-hub/crash-dumps`, nothing in Windows' Application log, and no
+`host-stop` or `cli-exited` in `host-health.json` before the next `host-start`. Up to 1.83.0 a stop ran
+`taskkill /PID <pid> /T /F`, which builds the tree from parent IDs alone. A process keeps its parent's ID after the
+parent ends, and Windows gives a freed ID to a later program: after an update Trace's parent is the installer, long
+gone, and a channel's program given that ID made `taskkill /T` take Trace for its child. This is the likely cause, not
+a proven one (it was not reproduced on demand). From 1.83.1 Trace lists the processes itself and counts a child only
+when it started no earlier than its parent, never itself or what it descends from (`electron/services/cli/windows-tree.ts`;
+also for stopped checks and commands), and each stop is noted first as `cli-stopping` in `host-health.json`
+(**Settings → Running application → Application stability & crash diagnostics**). If Trace still ends by itself, a
+`cli-stopping` with no `cli-exited` after it says it was mid-stop; report those entries.
+
+Trace restarted and you did not expect it: `host-health.json` also has `update-downloaded` (a version, and whether a linked computer asked for it or a check found it) and `update-installing` (what started the install: "Restart and install here", "asked by linked computer <name>", or "on quit", which a window close with closing to the tray off, the tray's Quit and a Windows shutdown or sign-out all are). An install with none of these before the `host-stop` was not started by Trace's updater.
+
 ### `~/.coding-hub/crash-dumps` fills up
 
 Crash dumps stay on this computer and are never uploaded. From this version Trace removes those older than 14 days at each start (`pruneCrashDumps`, `electron/services/storage/host-health.ts`), and programs started in channels no longer inherit Trace's crash handler (`CHROME_CRASHPAD_PIPE_NAME` is removed from their environment), so an Electron or Chromium program run there no longer leaves its dumps here. Dumps from before that may belong to such programs, or to the GPU crash smoke test, and can be deleted.
 
 ### Drive memory sync reports a conflict, or a project says it exceeds its note limit
 
-A Drive note whose content differs from the copy here (same id) is reported as a conflict and neither copy is overwritten; the project's other notes keep syncing (`DriveMirror.run`). Review it with **Shared memory → Inspect Drive conflicts**.
+A Drive note whose content differs from the copy here (same id) is reported as a conflict and neither copy is overwritten; the project's other notes keep syncing (`DriveMirror.run`). Review it with **Settings → Memory and rules → Open shared memory notes → Check for sync conflicts**.
 
 Notes whose copies differ only in bytes (another program rewrote their line endings, say) are compared once and remembered in `~/.coding-hub/memory/.drive-compared.json`. Deleting that file is safe: Trace compares those notes once more.
 
@@ -51,15 +66,27 @@ A project that says it exceeds its note limit (another computer's notes arrived 
 
 Trace reads Claude Code's and Codex's own logs for the last 60 days and keeps how far it read each one in `~/.coding-hub/day-usage.json` (`DayUsage`, `electron/services/hub/day-usage.ts`). If a CLI rewrote or removed its logs, the saved positions can be off. Quit Trace, delete `day-usage.json`, and start it again: the next start reads the 60 days again, in the background, so the total fills in over the first minute or so. Agents that a Claude Code workflow starts are counted too, and can appear up to 5 seconds after they start.
 
-### A computer linked itself, or a removed one keeps coming back
+### A computer is listed but not linked
 
-With **Link my computers automatically** on, another computer signed in to your Tailscale account links without a code, and each time Trace says so in its window ("A computer linked to Trace here: …"), shows a desktop notification unless notifications are off, and records `computer-auto-linked` in host health. If it isn't yours, remove it under **Settings → Other computers**, and turn the switch off if you want every link to need a code. Trace on a removed computer is kept out by `remote-unlinked.json` (in Trace's data folder) until it is linked with a code; delete that file to forget the list. The list matches the id Trace on that computer sends, so a program that sends a new id is not stopped by it; the notification is what shows that.
+Every link needs a code (from 2026-12-06). Make one in **Settings → Phone and computers** (**Show link code**) on the computer to be reached, and enter it next to that computer's name on the other within five minutes. A computer you remove stays out until it is linked with a new code. An older Trace that tried to link itself without a code is refused and told the same.
 
 ### A channel's memory tools fail with "coding-hub-memory: Connection closed"
 
 **Cause:** the project's own `.mcp.json` (or `.codex/config.toml`) has a `coding-hub-memory` entry whose `command` or script path no longer exists. This happened to installs made before the 1.11 rename, because the Windows app moved from `…\Programs\AI Coding Hub\AI Coding Hub.exe` to `…\Programs\AI Coding Hub\Trace\Trace.exe`.
 
 **Fix:** from 1.11.2, starting a channel in that folder rewrites the entry to the current install and shows a notice (`AutoMemory.configured()` in `electron/services/hub/auto-memory.ts`). On older versions, either delete the entry, so automatic memory injects a working server, or correct both paths by hand. Restart the CLI afterwards, because MCP servers connect only at launch.
+
+### A channel's Trace tools are missing after an update
+
+**Symptom:** after Trace restarted to install an update on Windows, a channel has no shared memory and no channel tools: Claude Code lists `coding-hub-memory` and `trace-channels` as failed ("Connection closed"), for the whole session. Other channels are fine.
+
+**Cause (up to 1.76.0):** a CLI starts its MCP servers once, when it starts, and does not try again. The channel's launch named the two server scripts inside the install folder (`…\Programs\AI Coding Hub\Trace\resources\app\dist-electron\electron\services\hub\memory-server.js` and `channel-server.js`), and Windows' installer removes that folder and writes it again while it updates. A channel that started in that time found no script. It happened on 2026-12-15: Trace quit to install at 7:32:40, a Trace started again from the old folder at 7:32:55 (it is not recorded what started it; the installer ended it without a shutdown) and took up the three chats the runner had kept. One had passed the journal's 32 MB cap, so it was stopped and started again in the runner at 7:32:57 ([background-runner.md, section 10](background-runner.md)); the installer wrote the new files at 7:33:18. That chat kept running through the update with both servers dead. The other two were not affected: their servers were already running.
+
+**Fix:** stop the channel and start it again (it comes back on its conversation). After 1.76.0 a launch on Windows with the background runner on names Trace's own copies of the two scripts in the runner's kit (`~/.coding-hub/runner/kits/kit-…/servers/<name>/…`, `ensureServers` in `electron/services/runner/kit.ts`), which an update does not touch, so a channel started while an update installs gets its tools. A channel started by a Trace from before that still names the install folder.
+
+**Check:** the script a channel's memory server was started with is the first of `args` in `~/.coding-hub/auto-memory/<run id>.mcp.json` (Claude Code; the channel tools' is in `~/.coding-hub/channel-tools/<run id>.mcp.json`), or in the CLI's command line (Codex: `mcp_servers.coding-hub-memory.args=…`). A running server shows as a `Trace Runner.exe` process whose parent is the CLI.
+
+**Still named in the install folder** (so still open to this, and to the installer stopping `Trace.exe` run as Node): Gemini's servers, which agy reads from Trace's plugin (`~/.gemini/config/plugins/trace/mcp_config.json`, one file for every agy on the computer); a `coding-hub-memory` entry a project installed itself (`.mcp.json`, `.codex/config.toml`), which CLIs started outside Trace read; every launch with the background runner off; and a Mac, where both the program and the scripts are inside Trace.app (an update swaps the app in one step; not tried).
 
 ### `read_memory` returns `[]` even though notes exist
 
@@ -105,6 +132,14 @@ Before 1.11.3, Trace recorded no context for Claude, because Claude Code's trans
 
 With **Keep channels running after Trace quits** on (1.36.0), terminal channels run in Trace's background runner. If they did not come back, `~/.coding-hub/runner/runner.log` says when the runner started (with its process ID) and any fault it had. A channel that ended while Trace was closed comes back stopped, as after any quit. The runner shows in Task Manager as **Trace Runner** (on Windows), and its programs run under it. Ending it ends every channel it holds; it also ends by itself a minute after its last channel stops with Trace closed. If Trace cannot start the runner, channels run inside Trace instead, as before 1.36.0, and stop when it quits.
 
+### A CLI's text repeats, or leaves wide blank gaps, in a Windows terminal
+
+Two causes; the first is handled after 1.53.3:
+- **xterm did not know it was talking to ConPTY.** Without xterm's `windowsPty` option, rows added when a terminal grows stay empty instead of bringing lines back from scrollback, and on Windows builds before 21376 xterm and ConPTY both rewrap lines on a resize. `src/runtime/terminals.ts` now passes `windowsPty` (`terminal-theme.ts`, `windowsPty()`), with the Windows build read by the preload (`window.codingHub.windowsBuild`; `desktop-smoke.cjs` checks it). With `CODING_HUB_CONPTY_DLL=1` the ConPTY is node-pty's newer one whatever the build, so on Windows 10 xterm's reflow stays off when it could be on: harmless.
+- **Each resize makes the CLI redraw**, and Claude Code cannot erase lines that have already scrolled up, so a redraw cut short by the next resize can leave a copy behind. Not changed: holding back the size sent to the CLI until it settled (tried for 1.54.0) moved resizes into the middle of the CLI's output, where Windows Server 2022's ConPTY split lines apart (the Windows smoke caught it), and delaying the terminal's own fit made two tiles in a small window push each other back and forth.
+
+What can still do it: a reply area taller than the terminal, which Claude Code reprints whole when it changes (its own behaviour, in any terminal), and notices still in a tile's flow (errors, task strip, pasted images), which shrink the terminal when they appear. The approval banner is drawn over the terminal and does not.
+
 ### Windows terminals: trying the ConPTY that ships with node-pty (experimental)
 
 `CODING_HUB_CONPTY_DLL=1` makes Windows terminal channels use the ConPTY node-pty ships (`conpty.dll` and `OpenConsole.exe`, version 1.23) instead of the one built into Windows, in case it handles input or emoji widths better. It is untested and off by default: an earlier quick try hung. To try it, quit Trace with **Stop all channels and quit** (a runner already running keeps the setting it started with), set the variable for your user (`setx CODING_HUB_CONPTY_DLL 1`, then sign out and in, or start Trace from a terminal where it is set), and open Trace. Check that a channel starts, takes typing and Ctrl+C, resizes, and ends both by itself and with **Stop**. A channel that never shows as ended after its program exits is the hang to report. To undo, `setx CODING_HUB_CONPTY_DLL ""` (any value but `1` is off), sign out and in, and stop all channels and quit again. How it differs: [docs/background-runner.md](background-runner.md), section 4.
@@ -112,6 +147,14 @@ With **Keep channels running after Trace quits** on (1.36.0), terminal channels 
 ### A channel shows Failed with "The terminal process could not start"
 
 The message names the cause. From source, run `npm run rebuild:native`, because node-pty must match Electron's ABI. Also check that the CLI starts in a normal terminal.
+
+### "Trace could not update the part of it that controls apps running as administrator"
+
+**Symptom:** after an update, a banner says the older administrator helper keeps running, followed by "Windows could not set up the administrator screen service (…)". Up to 1.56.0 the brackets held only "code 1".
+
+**Cause:** when an update ships a different `trace-input.exe`, Trace sets it up again as administrator (`settleHelper`, `registerTaskScript` in `electron/services/remote/screen-share.ts`). Windows returns only the exit code of a program started with RunAs, so the script's own error was lost. Now `notedScript` writes it, with the run's id, to `last-error.txt` in `C:\Program Files\Trace Input` (only administrators can write there), and `adminError` puts it in the banner. The helper is also waited for until it has exited before it is replaced (`STOP_HELPER`). Seen once on 2026-12-03 (1.53.3 → 1.54.0); the same script then ran without error, so that failure's cause is not known.
+
+**Fix:** the old helper still works. To set up the new one, turn **Also control apps running as administrator** off and on under **Settings → Other computers**, and choose Yes when Windows asks.
 
 ## Developing
 

@@ -1,0 +1,84 @@
+{
+ "claude": "2.1.337 (Claude Code)",
+ "launch": [
+  "--model",
+  "haiku",
+  "--allow-dangerously-skip-permissions",
+  "--setting-sources",
+  "project",
+  "--strict-mcp-config",
+  "--permission-mode",
+  "acceptEdits"
+ ],
+ "level": "edits",
+ "entries": [
+  {
+   "in": "{\"type\":\"control_request\",\"request_id\":\"00000000-0000-4000-8000-000000000001\",\"request\":{\"subtype\":\"initialize\",\"hooks\":null}}"
+  },
+  {
+   "act": "send",
+   "text": "Reply with exactly the word PONG and nothing else."
+  },
+  {
+   "in": "{\"type\":\"user\",\"uuid\":\"00000000-0000-4000-8000-000000000002\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Reply with exactly the word PONG and nothing else.\"}]}}"
+  },
+  {
+   "out": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"00000000-0000-4000-8000-000000000001\",\"response\":{\"commands\":[]}}}"
+  },
+  {
+   "out": "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"model\":\"claude-haiku-5-5\",\"permissionMode\":\"acceptEdits\"}"
+  },
+  {
+   "out": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Reply with exactly the word PONG and nothing else.\"}]},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"00000000-0000-4000-8000-000000000002\",\"timestamp\":\"2026-12-05T07:32:57.117Z\",\"isReplay\":true}"
+  },
+  {
+   "out": "{\"type\":\"stream_event\",\"event\":{\"type\":\"message_start\",\"message\":{\"model\":\"claude-haiku-5-5\",\"id\":\"msg_011ChiC118BpwESvBy4dscST\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":8661,\"cache_read_input_tokens\":19140,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":8661},\"output_tokens\":1,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null,\"context_management\":null}},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"6dfb83a1-4e1a-4bb0-a987-06eec7baaa62\",\"ttft_ms\":601,\"thinking_display\":\"updates\",\"api_message_id\":\"msg_011ChiC118BpwESvBy4dscST\",\"user_message_uuid\":\"00000000-0000-4000-8000-000000000002\",\"user_message_uuids\":[\"00000000-0000-4000-8000-000000000002\"],\"owed_rows\":[]}"
+  },
+  {
+   "out": "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"52a0b53d-e4d0-4f6a-8abd-38b2ecf42e64\",\"api_message_id\":\"msg_011ChiC118BpwESvBy4dscST\"}"
+  },
+  {
+   "out": "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"P\"}},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"d4b70fcd-7409-457a-87cd-9b3dc45ecc4c\",\"api_message_id\":\"msg_011ChiC118BpwESvBy4dscST\"}"
+  },
+  {
+   "out": "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ONG\"}},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"9b817312-a8cd-40da-a3cb-7c4977f1a0cb\",\"api_message_id\":\"msg_011ChiC118BpwESvBy4dscST\"}"
+  },
+  {
+   "out": "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-haiku-5-5\",\"id\":\"msg_011ChiC118BpwESvBy4dscST\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"PONG\"}],\"container\":null,\"stop_reason\":null,\"stop_sequence\":null,\"stop_details\":null,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":8661,\"cache_read_input_tokens\":19140,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":8661},\"output_tokens\":1,\"service_tier\":\"standard\",\"inference_geo\":\"global\",\"speed\":\"standard\"},\"input_transformations\":[],\"diagnostics\":null,\"context_management\":null},\"parent_tool_use_id\":null,\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"uuid\":\"466b2086-a27e-4ef3-a784-c61395c543f7\",\"timestamp\":\"2026-12-05T07:32:57.919Z\",\"request_id\":\"req_011ChiBzzpL9EMWKwFkhJLEp\",\"user_message_uuid\":\"00000000-0000-4000-8000-000000000002\",\"user_message_uuids\":[\"00000000-0000-4000-8000-000000000002\"]}"
+  },
+  {
+   "out": "{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_stop\",\"index\":0},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"9d1f54a6-6d24-4ea9-b3c3-a19c7f12792d\",\"api_message_id\":\"msg_011ChiC118BpwESvBy4dscST\"}"
+  },
+  {
+   "out": "{\"type\":\"stream_event\",\"event\":{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"stop_details\":null,\"container\":null},\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":8661,\"cache_read_input_tokens\":19140,\"output_tokens\":5,\"output_tokens_details\":{\"thinking_tokens\":0},\"iterations\":[{\"input_tokens\":2,\"output_tokens\":5,\"cache_read_input_tokens\":19140,\"cache_creation_input_tokens\":8661,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":8661},\"type\":\"message\"}]},\"context_management\":{\"applied_edits\":[]}},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"2c4fbc55-a3ce-48cb-8e2b-c1137af76f39\",\"api_message_id\":\"msg_011ChiC118BpwESvBy4dscST\"}"
+  },
+  {
+   "out": "{\"type\":\"stream_event\",\"event\":{\"type\":\"message_stop\"},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"71708679-6f64-48b1-a427-b864a86258c9\",\"api_message_id\":\"msg_011ChiC118BpwESvBy4dscST\"}"
+  },
+  {
+   "out": "{\"duration_api_ms\":772,\"stop_reason\":\"end_turn\",\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"total_cost_usd\":0.0019263000000000001,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":8661,\"cache_read_input_tokens\":19140,\"output_tokens\":5,\"output_tokens_details\":{\"thinking_tokens\":0},\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":8661,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"global\",\"iterations\":[{\"input_tokens\":2,\"output_tokens\":5,\"cache_read_input_tokens\":19140,\"cache_creation_input_tokens\":8661,\"cache_creation\":{\"ephemeral_5m_input_tokens\":0,\"ephemeral_1h_input_tokens\":8661},\"type\":\"message\"}],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-haiku-5-5\":{\"inputTokens\":2,\"outputTokens\":5,\"cacheReadInputTokens\":19140,\"cacheCreationInputTokens\":8661,\"webSearchRequests\":0,\"costUSD\":0.0019263000000000001,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"cacheCreationEphemeral5mInputTokens\":0,\"cacheCreationEphemeral1hInputTokens\":8661,\"canonicalModel\":\"claude-haiku-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"terminal_reason\":\"completed\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"safety_stops\":0,\"is_error\":false,\"num_turns\":1,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"PONG\",\"ttft_ms\":1000,\"type\":\"result\",\"duration_ms\":1020,\"uuid\":\"07050d05-9c93-4a0d-ab3b-93275b791507\",\"begun_message_ids\":[\"msg_011ChiC118BpwESvBy4dscST\"],\"ttft_stream_ms\":846,\"time_to_request_ms\":245,\"first_content_frame_ms\":848,\"user_message_uuid\":\"00000000-0000-4000-8000-000000000002\",\"user_message_uuids\":[\"00000000-0000-4000-8000-000000000002\"],\"request_sent_wall_ms\":1796455977166,\"first_request_input_tokens\":27803,\"first_request_cache_read_input_tokens\":19140,\"queued_turn_count\":0,\"result_index\":0,\"model_usage_since_last_result\":{\"claude-haiku-5-5\":{\"inputTokens\":2,\"outputTokens\":5,\"cacheReadInputTokens\":19140,\"cacheCreationInputTokens\":8661,\"webSearchRequests\":0,\"costUSD\":0.0019263000000000001,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"cacheCreationEphemeral5mInputTokens\":0,\"cacheCreationEphemeral1hInputTokens\":8661,\"canonicalModel\":\"claude-haiku-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"credential_expires_at\":\"2026-12-18T19:46:49.315Z\",\"written_at\":\"2026-12-05T07:32:57.950Z\"}"
+  },
+  {
+   "act": "send",
+   "text": "/compact"
+  },
+  {
+   "in": "{\"type\":\"user\",\"uuid\":\"00000000-0000-4000-8000-000000000003\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"/compact\"}]}}"
+  },
+  {
+   "out": "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"model\":\"claude-haiku-5-5\",\"permissionMode\":\"acceptEdits\"}"
+  },
+  {
+   "out": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\\n\\nSummary:\\n1. Primary Request and Intent: the user asked for exactly the word PONG, and got it. (The recorded summary, which quoted this computer's instructions, is shortened here.)\"},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"96a3bb20-05e3-4256-90a0-4691748a6e94\",\"timestamp\":\"2026-12-05T07:33:02.640Z\",\"isReplay\":false,\"isSynthetic\":true}"
+  },
+  {
+   "out": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<local-command-stdout>Compacted </local-command-stdout>\"},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"99863d31-a4f2-400c-b9ee-ae276c0c0d86\",\"timestamp\":\"2026-12-05T07:33:02.755Z\",\"isReplay\":true,\"local_command_run\":{\"command\":\"compact\",\"args\":\"\"}}"
+  },
+  {
+   "out": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<command-name>/compact</command-name>\\n            <command-message>compact</command-message>\\n            <command-args></command-args>\"},\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"parent_tool_use_id\":null,\"uuid\":\"00000000-0000-4000-8000-000000000003\",\"timestamp\":\"2026-12-05T07:32:57.967Z\",\"isReplay\":true}"
+  },
+  {
+   "out": "{\"is_error\":false,\"duration_api_ms\":0,\"num_turns\":0,\"stop_reason\":null,\"session_id\":\"d11d766a-bfd0-4253-8488-91eb584f1f91\",\"total_cost_usd\":0.00340928,\"usage\":{\"output_tokens_details\":{\"thinking_tokens\":0},\"input_tokens\":0,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":0,\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"\",\"iterations\":[],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{\"claude-haiku-5-5\":{\"inputTokens\":2000,\"outputTokens\":966,\"cacheReadInputTokens\":42383,\"cacheCreationInputTokens\":13223,\"webSearchRequests\":0,\"costUSD\":0.00340928,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"cacheCreationEphemeral5mInputTokens\":4562,\"cacheCreationEphemeral1hInputTokens\":8661,\"canonicalModel\":\"claude-haiku-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"permission_denials\":[],\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"safety_stops\":0,\"subtype\":\"success\",\"result\":\"\",\"user_message_uuid\":\"00000000-0000-4000-8000-000000000003\",\"user_message_uuids\":[\"00000000-0000-4000-8000-000000000003\"],\"local_command\":\"compact\",\"type\":\"result\",\"duration_ms\":4702,\"uuid\":\"0a47f5f8-acbb-47ab-b9fb-6c3faf3b7f14\",\"queued_turn_count\":0,\"result_index\":1,\"model_usage_since_last_result\":{\"claude-haiku-5-5\":{\"inputTokens\":1998,\"outputTokens\":961,\"cacheReadInputTokens\":23243,\"cacheCreationInputTokens\":4562,\"webSearchRequests\":0,\"costUSD\":0.00148298,\"contextWindow\":1000000,\"maxOutputTokens\":128000,\"thinkingTokens\":0,\"cacheCreationEphemeral5mInputTokens\":4562,\"cacheCreationEphemeral1hInputTokens\":0,\"canonicalModel\":\"claude-haiku-5-5\",\"provider\":\"firstParty\",\"costBasis\":\"list\"}},\"credential_expires_at\":\"2026-12-18T19:46:49.315Z\",\"written_at\":\"2026-12-05T07:33:02.673Z\"}"
+  }
+ ]
+}

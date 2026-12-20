@@ -2,7 +2,8 @@
  * The background runner with real processes (docs/background-runner.md): the runner starts from its kit (its own copy
  * of Electron as Node, its scripts and node-pty, outside the app folder) and starts a real terminal through node-pty.
  * Trace's connection is dropped while the program keeps writing; a new connection lists it, reads its kept output, and
- * stops it. With nothing left, the runner leaves by itself.
+ * stops it. A chat (pipes) keeps its journal, and one Trace's own PtyManager started there is kept through a quit and
+ * taken up by a new Trace. With nothing left, the runner leaves by itself.
  */
 const fs = require('node:fs');
 const net = require('node:net');
@@ -38,6 +39,70 @@ function connect() {
 async function retry(make, timeout = 15000) { const until = Date.now() + timeout; for (;;) { try { return await make(); } catch (error) { if (Date.now() > until) throw error; await new Promise((wake) => setTimeout(wake, 200)); } } }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const text = (frame) => frame.payload.toString('utf8');
+
+/**
+ * A pause (audit finding 8, docs/bots.md section 21.5): two teams' bots each start a run while no Trace is connected; a
+ * Trace that connects pauses one team, and only that bot's process stops, answered (`cancel`) once it ended.
+ */
+async function pauseOneTeam(hello) {
+  if (!hello.cancel) throw new Error('The runner does not say cancel in its welcome.');
+  const pidFile = (bot) => path.join(root, `${bot}.pid`);
+  const row = (bot) => ({ id: `routine-${bot}`, botId: bot, cron: '* * * * *', timezone: 'UTC', checkedAt: new Date(Date.now() - 120000).toISOString(), runsLeft: 5, minutesPerRun: 5,
+    spawn: { id: `routine-${bot}`, file: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(pidFile(bot))}, String(process.pid)); setInterval(() => {}, 1000)`], cwd: root, env: { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' }, cols: 80, rows: 24, pipe: true, stdin: '' } });
+  const owner = await connect(); await owner.next(Kind.welcome); owner.send(Kind.routines, 0, { routines: [row('team-a-bot'), row('team-b-bot')] }); owner.send(Kind.fired, 0); await owner.next(Kind.fired); owner.socket.destroy();
+  const pidOf = (bot) => { try { return Number(fs.readFileSync(pidFile(bot), 'utf8')); } catch { return 0; } };
+  for (const end = Date.now() + 45000; Date.now() < end && !(pidOf('team-a-bot') && pidOf('team-b-bot'));) await new Promise((wake) => setTimeout(wake, 1000));
+  const a = pidOf('team-a-bot'); const b = pidOf('team-b-bot'); if (!a || !b || !alive(a) || !alive(b)) throw new Error('The two teams’ routine runs did not start while Trace was away.');
+  // Trace connects again and pauses team A: its table has A paused, then it asks for A's run to stop.
+  const trace = await connect(); await trace.next(Kind.welcome); trace.send(Kind.routines, 0, { routines: [{ ...row('team-a-bot'), paused: true }, row('team-b-bot')] });
+  trace.send(Kind.cancel, 0, { id: 1, stops: [{ botId: 'team-a-bot', note: 'Stopped: its team was paused.' }] });
+  const answered = JSON.parse(text(await trace.next(Kind.cancel))); const stopped = answered.id === 1 && Array.isArray(answered.runs) ? answered.runs : [];
+  if (stopped.length !== 1 || stopped[0].botId !== 'team-a-bot' || !stopped[0].endedAt || stopped[0].stopped !== 'Stopped: its team was paused.') throw new Error(`The pause was not answered with team A's stopped run: ${JSON.stringify(stopped)}`);
+  if (alive(a)) throw new Error('Team A’s run was still running after the runner said it stopped.');
+  if (!alive(b)) throw new Error('Pausing team A stopped team B’s run too.');
+  // Done: Stop all channels and quit's stop ends B's run; every record is forgotten so the runner can leave when idle.
+  trace.send(Kind.routines, 0, { routines: [], stop: true });
+  const until = Date.now() + 15000; while (alive(b) && Date.now() < until) await new Promise((wake) => setTimeout(wake, 200));
+  trace.send(Kind.fired, 0); const left = JSON.parse(text(await trace.next(Kind.fired))); trace.send(Kind.fired, 0, { forget: left.map((run) => run.id) }); trace.socket.destroy();
+  if (alive(b)) throw new Error('Team B’s run did not stop on stop.');
+  console.log('a team’s pause stopped only its run the runner started while Trace was away, and the runner said so once it ended');
+}
+
+async function keptChat() {
+  const { PtyManager } = require('../dist-electron/electron/services/cli/pty-manager.js');
+  const { BackgroundRunner } = require('../dist-electron/electron/services/runner/background.js');
+  const fixture = path.join(__dirname, 'fixtures', 'claude-stream-fixture.cjs');
+  const engine = { info: { engine: 'claude', available: true, executable: 'claude', version: '2.1.296', supportsModel: true, supportsConfig: true, supportsNoDaemon: false, error: null }, executable: { file: process.execPath, prefixArgs: [fixture], extraEnv: {}, displayPath: 'claude' } };
+  const request = { sessionId: 'smoke-kept-chat', cwd: root, config: { engine: 'claude', chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cols: 80, rows: 24 };
+  const trace = () => {
+    const held = new BackgroundRunner(root, path.join(__dirname, '..'), electron); const chats = []; const events = [];
+    const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => engine, environment: () => ({ ...process.env }), onChat: (_owner, envelope) => chats.push(envelope.event), chatsHeld: () => true,
+      held: { spawn: (...args) => held.spawn(...args), spawnChat: (...args) => held.spawnChat(...args), take: (id) => held.take(id) } });
+    return { held, manager, chats, events };
+  };
+  const until = async (check, what, timeout = 15000) => { const end = Date.now() + timeout; while (!check()) { if (Date.now() > end) throw new Error(`Timed out waiting for ${what}.`); await new Promise((wake) => setTimeout(wake, 50)); } };
+  const first = trace(); const session = await first.manager.start(1, request);
+  first.manager.chat(1, { action: 'send', sessionId: request.sessionId, runId: session.runId, text: 'please write a file', images: [] });
+  await until(() => first.chats.some((event) => event.type === 'permission'), 'the approval');
+  // Trace quits: the chat is left running in the runner, waiting for its answer.
+  await first.manager.dispose(false); first.held.close(); await new Promise((wake) => setTimeout(wake, 1000));
+  if (!alive(session.pid)) throw new Error('The kept chat stopped when Trace quit.');
+  console.log('a chat started in the runner kept running, its approval open, after Trace quit');
+
+  const second = trace(); const taken = await second.manager.start(1, request);
+  if (taken.runId !== session.runId || taken.pid !== session.pid) throw new Error(`The chat was started again instead of taken up: ${JSON.stringify(taken)}`);
+  const asked = second.chats.find((event) => event.type === 'permission');
+  if (!asked || !second.events.some((event) => event.type === 'attention')) throw new Error(`The approval did not come back: ${JSON.stringify(second.chats)}`);
+  if (second.chats.some((event) => event.type === 'notice')) throw new Error(`The chat was not taken up: ${JSON.stringify(second.chats)}`);
+  second.manager.chat(1, { action: 'answer', sessionId: request.sessionId, runId: session.runId, requestId: asked.requestId, allow: true });
+  await until(() => second.chats.some((event) => event.type === 'done'), 'the reply after the answer');
+  if (!second.chats.some((event) => event.type === 'tool-result' && event.text === 'File written.')) throw new Error(`The answer did not reach the program: ${JSON.stringify(second.chats)}`);
+  console.log('a new Trace took the chat up from its journal: the approval came back and its answer reached the same program');
+  await second.manager.stop(1, { sessionId: request.sessionId, runId: session.runId });
+  await until(() => !alive(session.pid), 'the chat to stop');
+  second.held.close();
+  console.log('Stop ended the kept chat');
+}
 
 (async () => {
   const kit = ensureKit(place, path.join(__dirname, '..'), electron); startRunner(kit, place);
@@ -96,6 +161,33 @@ const text = (frame) => frame.payload.toString('utf8');
 
   // Nothing left to run: once Trace leaves too, the runner goes (idle after 60 s; the smoke forgets and waits).
   second.send(Kind.forget, term); second.socket.destroy();
+
+  // A chat kept through a restart (docs/background-runner.md, section 10): Trace's own PtyManager starts the fixture
+  // Claude Code in the runner, asks it to write a file, and quits with the approval open. A new Trace takes the chat up
+  // by replaying its journal: the approval is still there, and answering it reaches the same program, which goes on.
+  await keptChat();
+
+  // Bot routines while Trace is away (docs/bots.md, section 4.4): Trace gives a table with a sealed spawn and leaves; the
+  // runner's own clock (30 s) runs it with its message on stdin, keeps its output, and gives the record to the next Trace.
+  const owner = await connect(); const hello = JSON.parse(text(await owner.next(Kind.welcome)));
+  if (!hello.routines) throw new Error('The runner does not say routines in its welcome.');
+  const answer = "let d='';process.stdin.setEncoding('utf8');process.stdin.on('data',(c)=>{d+=c});process.stdin.on('end',()=>{process.stdout.write(JSON.stringify({type:'result',is_error:false,result:'heard: '+d.trim()})+'\\n')})";
+  owner.send(Kind.routines, 0, { routines: [{ id: 'smoke-routine', botId: 'smoke-bot', cron: '* * * * *', timezone: 'UTC', checkedAt: new Date(Date.now() - 120000).toISOString(), runsLeft: 5, minutesPerRun: 1,
+    spawn: { id: 'smoke-routine', file: process.execPath, args: ['-e', answer], cwd: root, env: { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' }, cols: 80, rows: 24, pipe: true, stdin: '[Routine "smoke"] check the board' } }] });
+  owner.send(Kind.fired, 0); if (JSON.parse(text(await owner.next(Kind.fired))).length) throw new Error('The runner ran a routine while Trace was connected.');
+  owner.socket.destroy();
+  let fired = [];
+  for (const end = Date.now() + 45000; Date.now() < end && !fired.some((run) => run.endedAt);) {
+    await new Promise((wake) => setTimeout(wake, 2000));
+    const look = await connect(); await look.next(Kind.welcome); look.send(Kind.fired, 0); fired = JSON.parse(text(await look.next(Kind.fired))); look.socket.destroy();
+  }
+  const ran = fired.find((run) => run.endedAt);
+  if (!ran || ran.exitCode !== 0 || !String(ran.output).includes('heard: [Routine \\"smoke\\"] check the board')) throw new Error(`The routine did not run as sealed: ${JSON.stringify(fired)}`);
+  const last = await connect(); await last.next(Kind.welcome); last.send(Kind.fired, 0, { forget: [ran.id] }); last.send(Kind.routines, 0, { routines: [] }); last.send(Kind.fired, 0);
+  if (JSON.parse(text(await last.next(Kind.fired))).length) throw new Error('A collected routine run was not forgotten.');
+  last.socket.destroy();
+  console.log('a bot routine ran in the runner while no Trace was connected, its message on stdin, and the next Trace collected it');
+  await pauseOneTeam(hello);
   const until = Date.now() + 75000; while (alive(runner.pid) && Date.now() < until) await new Promise((wake) => setTimeout(wake, 500));
   if (alive(runner.pid)) throw new Error('The runner did not leave when idle.');
   console.log('the runner left by itself when idle');

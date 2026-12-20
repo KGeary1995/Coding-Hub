@@ -1,5 +1,512 @@
 ## What's new
 
+1.86.0 brings the phone and your other computers much closer to what the computer itself can do, and fixes several problems in chats and stopping.
+
+**On your phone**
+- **Team room.** Each team has a Team room button: read it, write to it, and stop a bot's work.
+- **Choose the folder.** A new channel can start in any project or folder that computer already uses, shown with its full path, and a stopped channel's folder can be changed.
+- **Channels.** Close or duplicate a channel, paste a picture into a terminal channel, and see each channel's model and folder.
+- **Tasks.** Create, edit, send and remove tasks, move them to any column, and see their details, notes and pull request.
+- **Bots.** Change a bot's settings and instructions, create and edit its routines, add and remove bots and teams, choose the team lead, read, approve and edit a bot's skills.
+- **Project.** Read a project's changes, history and files; ship (stage, commit, push, pull request); run project checks; restore or delete a backup.
+- **More.** Usage for 7, 14 and 30 days, a search box in History, and more of the everyday settings.
+
+**From another computer**
+- Its tab now has Usage, Tasks, Memory, Bots (with each bot's chat and the Team room), Project and Settings, and can add chat channels, Gemini's too.
+
+**Chat on the phone and another computer**
+- The list of slash commands, compact, Send again, earlier messages, the whole conversation, a custom agent's chat, and starting a Round Table.
+
+**Confirming on the device you are using**
+- Actions the computer used to confirm in a pop-up of its own (ship, running checks, restoring or deleting a backup, Full access) are now confirmed on the phone or computer you are using. A phone that may start and stop agents can therefore do them without anyone at the computer.
+- A watch-only phone still only watches: the computer refuses everything else.
+- Sign-ins and keys never leave the computer. A folder that holds them cannot be browsed from another device, and files that look like secrets are listed by name only.
+
+**Team inbox folder**
+- A team can have an inbox folder. A text file put in its `requests` folder is given to the team lead as work, and a report appears in its `reports` folder. Put the folder in a synced drive and another app, such as Claude Duet, can hand your team work and read the result. Work that arrives this way is treated as coming from outside: it runs at the lead's routines' level, and what the bots learn from it waits for your approval.
+
+**Fixes**
+- **Codex kept asking after you chose Full access.** A Codex chat switched to Full access while it was working went on asking until that reply ended. Trace now allows what Codex asks straight away.
+- **Gemini could not take a message while it worked.** A message you write during a Gemini reply is now held above the box and sent when the reply ends.
+- **Stopping is faster and more reliable.** Ending a program and what it started now takes milliseconds. On a very busy computer the earlier way could take many seconds and leave programs running.
+- **Updates.** Trace now records when an update downloads and installs, and what asked for it.
+
+1.85.0 lets a team start work by itself.
+
+- **A team lead's routine goes to the team.** Give your team lead a routine on a schedule, such as "every weekday at 8:00, work through the open items". When it runs, Trace puts it in the Team room as a request. The lead hands the jobs out, checks each answer and passes on the next step, as it does when you ask yourself. Before, a routine ran only in the lead's own chat and could not use the team.
+- **What stays the same.** Routines of other bots, and routines started by GitHub or a webhook, run in the bot's own chat as before. Trace has to be open for a team routine to run.
+
+1.84.1 lets a bot you name in the Team room see the conversation, and lets a request run longer.
+
+- **A named bot sees the room.** When you wrote to one bot with @, it got only your message, so "@Scout review" had nothing to review. Every bot now gets the recent room messages with its request, as the team lead already did. The same goes for a bot the lead gives a job to.
+- **A request can go further.** One Team room request can now go eight rounds of hand-offs, not four, and hand out up to 24 jobs in all. When it reaches either limit the lead says so and you ask again to go on. Before, a busy lead could have jobs refused for handing out more than 20 in five minutes; that limit no longer applies to the lead in the Team room.
+- **Recent results in full.** The two most recent bot answers are passed on at length (up to 3,000 characters each), so a bot asked about a teammate's report can read it. Before, each was cut to 400 characters.
+
+1.84.0 fixes the team lead's hand-offs, and makes it check its team's work by itself.
+
+- **Jobs the lead hands out no longer go missing.** When the lead wrote a job over several lines, such as a list of steps, Trace did not read it as a hand-off: nothing was sent, the room said nothing, and the lead just seemed to keep answering you. Jobs of any shape are now read and sent.
+- **Several jobs at once.** The lead can give up to six bots a job in one reply, and they work at the same time. Before, it could hand out one job per reply, so you had to keep telling it to proceed.
+- **The lead follows up on what it hands out.** When a bot finishes a job the team lead gave it, Trace now takes the answer back to the lead straight away. The lead checks it against what you asked, then either tells you it is done in a few sentences, or hands what is still missing, or the next step, to whichever bot fits and checks again. You no longer have to ask the lead to look. Before, the lead was never told the bot had answered.
+- **It cannot run away.** A request ends after four hand-offs, as before, and the lead's check runs at its routines' permission level because it is reading another bot's words.
+- **What does not change.** A bot you name yourself with @ answers you directly, with no check by the lead. Work you stop is left for you to take further.
+
+Each job the lead hands out now uses one more turn of the lead. Up to four bots' chats run at once; further jobs wait their turn.
+
+1.83.1 makes stopping a channel safer on Windows.
+
+- **Trace closing by itself when you stop a channel.** Trace sometimes ended at once, with no error, as a channel was stopped. The likely cause: Windows could mistake Trace for something the channel's program had started, most often after an update, and end it along with the channel. Trace now works out for itself exactly what a channel started, and can never include itself. The same safer stop is used for checks and commands that run over their time limit.
+- **If it still happens,** Trace now notes each stop before it begins, so **Settings → Running application → Application stability & crash diagnostics** shows whether it ended mid-stop.
+
+1.83.0 adds opt-in daily Team room reviews and improves Claude usage readings.
+
+- **Schedule a read-only review.** Mention two to six specialists and a file such as `README.md:1`, choose Schedule daily review, then check the local time and send. Trace must be open and ready at that time. Claude and Codex participants need both permission levels set to Ask. Each day the reviewers and lead receive excerpts from the current clean commit in fresh sessions. Choose only files suitable for sharing. Turn off daily review cancels the schedule and its outstanding work.
+- **See available Claude limits.** If the default login has no reading, the status bar shows labelled readings from named accounts, prioritizing those in use. This does not switch accounts.
+
+1.82.0 helps Team room reviewers share evidence and resume interrupted work.
+
+- **Share source excerpts.** Name a file such as `src/save.ts:85` in a panel question. Trace can send the reviewers and lead the same numbered excerpts from up to three committed files. The composer previews eligible names. Add `--no-evidence` to skip sharing. Excerpts become part of the participants' chats, so leave confidential files out.
+- **Approve matching Git reads together.** When several Codex reviewers in one panel ask for the same supported Git read, the desktop Team room offers a single Allow once button. You can still answer individually. Future requests still need approval.
+- **Resume interrupted reviews.** With startup resume on, Trace reconnects chats first and can retry unfinished reviews or a missing summary once. It keeps accepted reports and checks the revision, team, evidence and run limits again. Stops and denials still hold the panel.
+
+1.81.1 improves long desktop chats and fixes missing Codex approval controls.
+
+- **Long conversations.** Trace shows the latest 80 entries by default to reduce freezes when resizing busy channels. Use Show earlier messages to read older entries without losing your place. Pending approvals stay visible.
+- **Resumed Codex chats.** New requests now keep their own Allow and Deny controls when Codex restarts after going idle, even if it reuses an earlier request number.
+
+1.81.0 adds supervised panel reviews in the Team room.
+
+- **Ask several specialists at once.** Name two to six teammates, select Panel review and send a question. Each reviews independently at Ask. The lead gets their reports together and can flag disagreements or missing evidence.
+- **Keep reviews on the same revision.** Panels require a clean tracked Git checkout. Trace checks the commit and each report's file and line. You still decide whether the evidence supports the conclusion.
+- **Recover interrupted reviews.** Use the recovery command in the room to retry missing work once. Stopped reviews stay stopped. Each panel turn reserves a daily run, including retries and the lead's summary. Ordinary room messages remain exempt.
+
+1.80.1 closes five gaps a second review found in 1.80.0's fixes.
+
+- **Automatic pull requests: files added by a commit hook.** If a project's own commit hook adds a file to the commit that Trace did not put there, the commit stays on your computer and is not sent until the checks have run with it.
+- **A task changed while Trace works on it.** If you change a task's folder, channel or files while its checks run or its changes are being sent, nothing is sent as it was, and the task says why. A pull request opened a moment before the change is named in a note and never linked to the task in its new project.
+- **A bot's waiting work after a restart.** A webhook or routine that was waiting when Trace quit is not run if its bot was moved to another project in between; its history says so.
+- **A bot's runs a day after updating.** A bot that had already used all its runs for the day before the update can no longer start one more.
+- **Releases.** An automatic release now stops if a newer change is merged while it waits, so it can never build a commit other than the one that was tested.
+
+1.80.0 fixes twelve problems found in a review of 1.79.0, and gives Claude Code your shared rules once.
+
+- **Automatic pull requests send only what passed the checks.** If the checks keep changing files, if a file changes after they pass, if a pre-commit hook rewrites a file, or if the checks ran with changed files the pull request would leave out, the pull request is held and the task says why and what to do. A hook that formats files (lint-staged, Prettier) now stops the first try: the commit stays on your computer, and moving the task to Ready for review again checks it and sends it. A task limited to a subfolder now commits only that folder's changes.
+- **A task runs where it was saved.** A task is not sent, and no pull request is made, while its channel works in a different repository; the message says how to fix it. A channel in a subfolder of the same repository is fine, and the task names the folder.
+- **Undo and Redo do exactly what they asked about.** If any file changes while the question is open, nothing is changed and you are asked again with the new count.
+- **A restore keeps the devices you removed removed.** A phone removed or made watch-only, or a computer unlinked, while a restore waits for the restart stays that way after it. "Let my other computers start Trace here" stays off if you turned it off.
+- **Bots after a restart.** A bot's reply cut off by quitting Trace is continued only if it was your message. A routine is run again once, at its own level, never as a message from you; a Discord message continues at Discord's level. An event that was running is retried with what the event sent; if that was not kept, it is not run without it, and you are told.
+- **Queued bot work stays in its project.** A message, picture or Team room request waiting for a bot that was moved to another project is not delivered there; you are told instead.
+- **Pause stops background runs too.** Pausing a bot or a team now also stops a run the background runner started while Trace was closed. Until the runner confirms, the page, phone and Discord say it is still stopping. A background runner from an older Trace cannot do this: its run finishes within its time limit, and the page says so. Pause all works as before.
+- **A bot's runs a day are counted properly.** The count no longer resets when a busy bot's history fills up, and it starts again at your local midnight. Requests you type still do not count.
+- **Drafts on the phone and other computers.** Text and pictures you are writing in a chat are kept while an earlier message is still sending, and when the chat stops, starts or restarts. Only what was sent is cleared. Closing or reloading the page still loses a draft.
+- **Today's Codex usage** now includes new work added to a conversation started weeks ago.
+- **Claude Code reads your shared rules once.** A project's CLAUDE.md no longer gets its own copy when Claude Code already gets them through an `@AGENTS.md` line or from a CLAUDE.md in a folder above. AGENTS.md always keeps them for Codex. To take out copies already doubled, choose **Save and apply** on the Shared rules page once.
+- **Releases.** An automatic release is no longer skipped because a build-only run of the same version happened first.
+
+After updating, a bot reply that was cut off by the update itself is not continued once; ask again if you need it.
+
+1.79.0 gives each team a Team room, and brings teams to the phone and Discord.
+
+- **Team room.** Each project's team has one conversation where you ask the team for something. Your team lead answers, or hands the request to the right bot, and the room says who took it ("Scout handed this to Vera").
+- **Name a bot** to send a message straight to it: start with its name, or press its chip under the message box. A team with no lead asks you to name a bot or choose a lead.
+- **See the work as it happens.** Each bot's work shows as a card with what it is doing, then its result. **Stop** on a card stops only that request. A busy bot does your request next, and the room tells you so. If a bot's chat fails while it works, the room says so at once.
+- **A job the lead hands on runs carefully.** It runs at the lowest permission level involved, and anything the bot learns from it waits for your approval. A bot you name yourself works at its own level. Requests you type do not count against a bot's runs a day.
+- **A bot's own chat stays tidy.** Team room requests fold into one line there, and new results in a room are counted on its row until you look.
+- **Phone.** Bots are grouped by team, as on the computer, with what each is doing and what is waiting for you. A phone that may start and stop agents can pause or resume a team, and approve or dismiss a lesson. Skills are read and saved on the computer only. A watch-only phone can read all of this but change nothing.
+- **Discord.** Once your server has bots from more than one team, a new bot's channel is named with its team (`coding-hub-vera`). Existing channels keep their names unless a name becomes unclear, and a bot brought back with Undo reuses its channel. Status and paused messages say which team a bot is in.
+- **Other computers.** A linked computer's tab says which bots' chats are running there and where to read them.
+
+The Team room is on the computer only for now, not on the phone.
+
+1.78.0 puts each bot's chat on its own page.
+
+- **Chat with a bot on the Bots page.** Choose a bot and write to it there. You see its work, its approvals and its replies as in any chat, with one-click questions for its role. A bot's chat no longer needs a channel.
+- **Trace runs the chat for you.** It starts a bot's chat when a message is for it and stops it after a few minutes idle. The conversation carries on next time, and you can read it while the chat is stopped.
+- **Up to 4 bots' chats at once, on top of your 8 channels.** Bots never take a channel's place. If all four are busy, your message waits and the page says so.
+- **Stop.** Stop on a bot's page stops what it is doing now, without pausing it.
+- **Unread replies and approvals.** Replies you have not read are counted quietly beside the bot. An approval a bot asks for is in Needs you under its name, and its alert opens the Bots page at that bot.
+- **Routines, jobs from other bots and Discord messages** reach a bot's chat without anything being open.
+- **On the phone,** open a bot's chat from Bots, running or not, and answer its approvals. A watch-only phone can read it but not write.
+- **Bots whose chat was a channel** keep that channel until you close it, then continue on their page with the same conversation.
+- **Settings take effect at once.** Changing a bot's level, model, agent or folder applies in its chat straight away, or when its current reply ends. If an earlier conversation cannot be continued, Trace starts a new one and says so.
+- **A reply that shows no sign of work for 30 minutes is stopped,** and the chat says why. A routine's turn uses its bot's own time limit.
+
+A bot's chat on its page has no Undo last turn and no automatic project checks; a bot's chat that is still a channel keeps both. Gemini CLI bots still run routines only.
+
+1.77.0 lets you build a team of bots, and makes Pause really stop a bot.
+
+- **Add a team.** On the Bots page, **Add a team** starts a team for any project Trace knows: with a team lead, with nobody, or with the same roles as another team.
+- **Add a bot by role.** **Add a bot** offers Team lead, Reviewer, Tester, Writer, Researcher, Builder or a blank Teammate, each with a ready-made job you can change. Or start from a copy of a bot in another team: the copy brings its job, skills, permissions and the lessons you kept, not its routines or chat. A bot's name must be unique within its team. The ready-made routines are still one click away.
+- **Team lead.** Each team can have one lead, chosen under a bot's About. For now it is a label; the lead starts handing work to teammates when the Team room arrives.
+- **Pause really stops a bot.** Pausing a bot now stops what it is doing and holds everything until you resume: routines, Run now, jobs from other bots, Discord messages and messages in its chat. **Pause the team**, under Team actions, does the same for every bot in a team. Pause all works as before.
+- **Undo.** Removing a bot, a team or a routine, or dismissing a lesson, shows a notice with **Undo** for a few seconds (Ctrl+Z works too). A removed bot's lessons are retired, not used again.
+- **Up to 50 bots** (it was 20). A Trace older than this version cannot read a bots file with more than 20 bots, so update your other computers before going past 20.
+- **Bots with the same name** in different teams are told apart by their team on the phone and in Discord.
+- **Tools after an update (Windows).** A channel that started in the seconds while an update was installing could come back without its Trace tools (shared memory and the channel tools) for its whole session. Channels now start those tools from Trace's own storage folder, which an update does not touch. If a channel is missing its tools after updating to this version, stop it and start it again once.
+
+1.76.0 turns the Bots page into teams: a team of bots for each project.
+
+- **A team for each project.** The Bots page now lists your projects down the left, each with its own team of bots and a count of what needs you. A bot joins the team of the project folder it works in; bots with a folder of their own are under **Not in a project**. Your bots, routines and settings are unchanged.
+- **See what each bot is doing.** Every bot shows its state in words: Ready, Working on a routine, Waiting to start, Paused, or Needs you when it has a lesson or skill for you to review or something is wrong.
+- **Details beside the list.** Choose a bot to see four sections: **About** (edit its job), **Routines** (turn each on or off, Run now, add, edit, delete), **Memory** (approve or dismiss what it wants to keep) and **Work** (what it has run). On a wide window all four show at once.
+- **Team overview.** Each team has one view of what needs you, what is coming up and the latest work.
+- **Everything from before is still here.** **All settings** opens the full bot editor, and New bot, Discord, Pause all, run history and secrets work as they did. A bot's chat still opens as a channel.
+- **Times in your own time zone.** A routine that ran late, catching up after Trace was closed, no longer shows its time in UTC.
+
+This is the first step of a larger change. Adding bots by role, a team lead, chat on the Bots page and a Team room come in later versions.
+
+1.75.1 hides passwords written inside an address on the Tools page, and cleans up Undo copies when you close a channel.
+
+- **Passwords in addresses stay hidden.** A tool server started with an address that holds a user and password, such as `postgresql://user:password@host/db`, showed them in full on the Tools page. Trace now shows `postgresql://[redacted]@host/db`, wherever the address appears. The value after short key options (`--key`, `--pat`, `--pwd`) is hidden too.
+- **Closing a channel deletes its Undo copies.** Undo last turn keeps copies of your files inside the project's Git repository, up to 40 per channel. They used to stay there for good after the channel was closed. Closing a channel now deletes them. Stopping or restarting a channel keeps them, and your own commits and branches are never touched.
+- **Each Claude account once on Usage.** Plan limits showed "Claude · Personal" twice when Claude Code's own sign-in and your Personal account were the same login. It now shows each login once, as the status bar already did.
+
+1.75.0 fixes what a full audit of Trace's code found: about 130 bugs, security gaps, leftovers and out-of-date help pages, each one checked twice before it was fixed.
+
+- **Discord bots answer every message.** A message sent from Discord to a bot whose chat was already open never got its answer posted back; only the first one did. Sending **stop** now also stops a message still on its way, a permission problem has a **Try again** button, and a Discord channel you deleted is not made again.
+- **Updates from another computer.** Pressing Update for a linked computer that was already up to date left that computer unable to update until Trace was restarted. It no longer does.
+- **Closing and quitting.** With "Keep running when the window is closed" off, closing the window on Windows now quits Trace properly, so your channels start again next time. Quitting twice no longer cuts a save short, and choosing Keep Trace open leaves Trace fully usable.
+- **Phone.** Auto permissions can be chosen from the phone. A Round Table with five or more seats no longer keeps reconnecting. Tabs opened from an alert are no longer stuck as watch-only, panels close when you leave a channel, the microphone works again after a failed start, and a Mac with Screen Sharing off says so.
+- **Safer.** Text one agent sends into another's terminal can no longer break out and be typed as keys. A custom agent's confirmation shows every argument it can run. The Tools page hides keys written inside a server's arguments. A secret address Trace gives Codex and custom agents is no longer visible to other accounts on the same computer.
+- **Chat and Round Tables.** Numbered steps keep counting (1, 2, 3) across blank lines and code blocks, and file patterns like `src/**/*.ts` show as written. Agents joining a Round Table see your recent messages. The setup panel no longer closes while you select text. Alerts name the right agent.
+- **Channels.** A running channel can be renamed and given budget alerts without stopping it. Start in order no longer gives up on a channel that is already running. A terminal kept running in the background shows as running again in Session history.
+- **Agents.** Settings → Agents no longer says an installed agent is "Not installed" when it was only slow to answer. A custom agent that asks for you stays at Needs you until you answer. Tests and lists for a custom agent can no longer hang.
+- **Bots, memory and tools.** Shared memory shows and saves to the project you chose. Bot settings keep skills you were still writing, number fields accept a retyped value, and lesson notes carry your local date. An event hook that cannot start says so instead of switching every hook off. Ship no longer shows the previous repository after a quick switch.
+- **Tidier.** Unused code, styles and settings were removed, and the help pages and README now match what Trace does today.
+
+1.74.1 names Trace in the Mac's menu bar.
+
+- **About Trace, Hide Trace, Quit Trace.** On a Mac, Trace's menu in the menu bar said "About ai-coding-hub" and "Hide ai-coding-hub", the name of its code package. It now says Trace. Your settings stay where they are.
+
+1.74.0 keeps Claude Code, Codex and Gemini CLI up to date by themselves.
+
+- **Agents update themselves.** Trace checks Claude Code, Codex and Gemini CLI a few minutes after it starts and every 6 hours, and installs a new version when there is one, with no windows. It never updates an agent while one of its channels, bot runs or sign-ins is working: it waits and tries again. Starting a channel during the minute an update takes says so and asks you to start it again shortly.
+- **Settings → Agents → Updates** shows each agent's version and what happened last (updated, up to date, or why it couldn't), with **Update now**. Turn off **Keep Claude Code, Codex and Gemini CLI up to date** to manage them yourself. An agent installed in a way Trace can't recognise is left alone, and the line says why.
+
+1.73.2 names each channel after its project again.
+
+- **Channels show their project.** A channel's header says the project it works in ("CH1 Coding-Hub") instead of its agent's name, as before 1.72. The agent still shows by its icon and coloured edge, and a channel you renamed keeps your name. Notices and the command menu still say which agent is asking ("Codex · CH2 needs approval").
+
+1.73.1 puts each channel's header back the way it was before 1.72.
+
+- **Channel header, as before.** The usage numbers and the model sit at the right again, with the account, ··· and the state. A wide channel no longer pulls Working (or Ready) into the middle of the header.
+
+1.73.0 fixes what a second full design and accessibility audit found across the whole app, Help and Files included, and shows your overall Claude week again.
+
+- **Your Claude week is right again.** Claude Code now reports its weekly limit as "Current week (all models): 23% used · day 2 of 7". Trace missed that line and showed only the Fable week. The status bar and phone show your overall week again.
+- **Personal and Work in turn.** With two or more Claude accounts in use, the status bar shows each one in turn, every 6 seconds. It holds still while you point at it or it has the focus, stops while Trace is hidden, keeps an account near its cap in view, and never hides one at 75% or more.
+- **Keyboard.** F6 and Shift+F6 move between the top bar, each channel, the guide and the status bar. Tab no longer gets stuck in a terminal. In a plain shell F6 goes to the program, and Ctrl+F6 leaves any terminal. Menus answer the arrow keys, Home and End, and Escape everywhere, and focus returns to what you were on after a question closes.
+- **Getting started** sits beside your channels instead of over them, folds to a narrow rail when a channel needs you or the window shrinks, and stays open once you open it.
+- **Help and Files.** Pages no longer get cut off at 175% and 200% on small laptops (the Help header). Help groups its topics with Start here first and works with the arrow keys. The file tree works like a real tree, long files open quickly, and Ctrl+A and Copy take the whole file.
+- **Chat.** "Stopped by you." appears only for stops you made; a stop from Discord or from Trace itself says so. Question choices no longer all look picked. Screen readers hear who said each message.
+- **Bots, Settings and tools.** Plainer words ("Default account (the CLI's own sign-in)"), buttons named with what they act on, Gemini CLI's install help leads to Google's real instructions, and Settings and the diff load faster. Verification profiles show commands as rows, and switching to Edit as JSON keeps your arguments exactly.
+- **Phone.** Panels behave like real dialogs, text follows your phone's text size, the app starts with a third of the code (it loads the rest as you open it), and buttons and fields are easier to tap.
+- **Contrast.** Higher contrast and Windows contrast themes outline what is chosen and focused across the app.
+
+1.72.0 is a design overhaul of the whole app, from a full design review of every screen at every common screen size.
+
+- **Honest channel states.** "Working" now means an agent is actually busy. A channel waiting for you says **Ready**; one that finished while you weren't looking says **Replied** (it replaces "Done", which clashed with the Tasks board); **Needs you** is for approvals and plans to review. The computer, your phone and linked computers always show the same state.
+- **Channels have real names** ("CH2 Codex") instead of all showing the folder name, and notices say which agent needs you ("Codex · CH2 needs approval").
+- **Settings fits every window.** No wasted help panel on small screens (a "Changes · Undo" chip instead), larger and fuller on very large ones, plain words with technical details one click away, and your unsaved shared rules are never lost: Trace keeps the draft and asks before you leave, close or quit.
+- **Chat and Round Tables.** Every agent is listed in Show by name (the lead as "this channel"); signal words like PLAN READY become small labels; Approve plan sits under the plan (Ctrl+Enter); closing a table asks first; "Send again" after a failed reply; one Stop button.
+- **Bots.** Editors open in a side panel where you are; deleting a routine asks first; shorter forms with advanced parts folded away; new bots' chats ask before editing files; "Save and run now"; clearer run results.
+- **Projects and tools.** Plain Git words in Changes ("Included in the commit"), session history rows you can tell apart and filter, pages that no longer break on a laptop at 150%, and the pull request target follows your repository's main branch.
+- **Phone.** **Allow and Deny buttons** for Claude Code and Codex approvals (with a check that the request is still waiting), Stop asks first, plan limits show when they reset, a two-pane layout on tablets, and settings names that match the computer.
+- **Watch-only phones are watch-only.** A phone not allowed to start and stop agents can see everything but can no longer type, answer approvals or change settings; the computer enforces it.
+
+1.71.2 makes Restart and install finish on its own on a Mac, and keeps long chats running through an update.
+
+- **Restart and install closes Trace on a Mac.** Choosing Restart and install (or updating from your other computer) left Trace open in the menu bar, and the update installed only when you quit Trace yourself. Trace now closes, installs and opens again on the new version. This takes effect from the update after 1.71.2.
+- **Long chats keep running through an update.** With Keep chats running after Trace quits too on, a busy chat could pass the 8 MB record Trace keeps to take it up again; after an update Trace then started it again on its conversation and cut off the reply it was writing. The record now holds 32 MB, enough for a busy day's chat.
+
+1.71.1 lets you keep working on a Mac while an update gets ready to install.
+
+- **No more waiting on a Mac update.** When an update installed on a Mac (Restart and install, or asked for from your other computer), Trace refused to start channels for a minute or more while macOS took in the update, saying it was preparing to install. macOS now takes it in first, while you keep working; Trace stops new channels only for the few seconds before it restarts. Start a channel meanwhile and the update waits: it installs the next time you quit Trace. This takes effect from the update after 1.71.1. Windows was not affected: there the wait is a few seconds, right before Trace closes.
+
+1.71.0 redesigns Settings → Tools, counts every computer in Today and the budget, and makes Trace easier to use with a keyboard or screen reader.
+
+- **Settings → Tools, redesigned.** One grid lists every MCP server and plugin, with a column for each agent (Claude Code, Codex, Gemini CLI) showing whether it loads it. **Check** asks Claude Code and Codex whether each server actually connects or needs a sign-in. Gemini CLI's servers and plugins are listed and can be switched on and off. **Add** checks the name and what you paste before writing anything, and adds to your own settings, not the project's shared file.
+- **Extend Trace.** Trace plugins, VS Code and event hooks move to their own section, **Settings → Extend Trace**.
+- **Today counts every computer.** The status bar's Today total and the phone add in your other computers' usage for the day (from sync); the tooltip lists each one. The daily budget warning and the budget alert use the same total, so they agree.
+- **Updating another computer finishes on its own.** An update started from another computer or the phone now installs silently on Windows and starts Trace again, instead of stopping at the installer's Finish button.
+- **Screen readers.** Terminal channels can be read by a screen reader: on by itself when the computer reports one, or with **Settings → Appearance and keyboard → Screen reader support in terminals**. A chat reply that's still coming in isn't read out again at every word. Channels and Settings have headings to jump between.
+- **Keyboard.** Move a channel earlier or later from its menu, or with **Alt+Shift+Left/Right**, as well as by dragging. **F6** in a terminal or chat moves to that channel's buttons (Tab in a terminal still goes to the CLI). Focus is easier to see in fields and the command menu.
+- **Contrast.** Higher contrast now follows your computer's contrast setting until you choose it yourself, and makes more dividers visible. In Windows high-contrast mode, channels' status edges and the usage meters are drawn again. The phone follows the phone's contrast setting.
+- **Copy on the Mac, paste on the PC.** While you view or control your Mac's screen from another computer, text you copy on the Mac now reaches that computer's clipboard within about a second. Before, it stayed on the Mac (macOS Screen Sharing sends it only to Apple's own app). Update Trace on both computers. Only text copied while the screen is open comes over.
+- **Window size.** Trace opens at a size that fits the screen it's on, and its smallest size fits a 1280×720 screen at 150%.
+- **Phone.** Its panels take focus and close with Escape; the terminal and chat load only when you open one, so the app starts faster. Round Table menus and the remove-image button are easier to tap.
+- **Fixes.** The Changes page's Ship steps are circles again (they were stretched into ovals). Resizing a terminal is smoother. Interface scale no longer cuts off panels sized to the window. Trace does less work in the background while you're not looking at it.
+
+1.70.3 makes removing an added agent easy to find.
+
+- **Remove agent, labelled.** Every added agent (such as Hermes) now has a **Remove agent** button at the top of its page and on its card in **Settings → Agents**, with a question before it removes anything. Before, the only way was a small unlabelled trash icon at the bottom of the agent's page. Claude Code, Codex and Gemini can't be removed (turn them off instead). A chat of a removed agent finishes what it's doing, then can't start again, and says why.
+- A long agent name no longer pushes its status badge out of its card.
+
+1.70.2 applies your shared rules by itself when a channel starts, and keeps the Hermes usage meter steady.
+
+- **Shared rules apply themselves.** Starting a channel in a folder that doesn't have your current shared rules no longer stops at **Apply shared rules**: Trace writes them into that folder's `CLAUDE.md` and `AGENTS.md` (the same safe way Apply does), starts the channel, and tells you it did. A folder that already has them is left untouched, so worktrees don't show changes. Turn it off in **Settings → Memory and rules → Apply shared rules automatically when a channel starts**. Trace still asks instead when it can't write safely (a linked file, a broken rules section, an unreadable file).
+- **Rules from your other computers wait for you once.** Rules changed on another computer arrive with a notice and wait until you choose **Use the new rules** on this computer; then they apply automatically as usual. Until then, channels in projects without them don't start (bots and schedules included). Rules you change on this computer apply right away.
+- **The Hermes meter stays put.** When Hermes can't be checked (no Hermes chat open), the status bar keeps its last numbers, dimmed, with "as of" the time they were read, for up to a day; it checks again as soon as a Hermes chat starts. Switching Hermes off removes its meter at once, and a cancelled or signed-out Nous Portal plan clears it.
+
+1.70.1 fixes Claude chats that kept saying "working" after Claude had finished.
+
+- **No more stuck "working".** A message you sent while Claude was busy could be taken into its reply without Claude saying so, and Trace then waited for it for good: every later reply finished, but the chat stayed on "working" and blocked adding agents. Trace now notices the message was taken in, and if Claude goes quiet after a reply with nothing left to do, the chat stops "working" after 15 seconds.
+- **Stop always works.** Stop now ends the reply even when Claude has nothing running (within 3 seconds), or when a turn has gone silent (within 10 seconds). A message you sent before pressing Stop is still answered.
+- **A failed reply stays failed.** A reply that ended in an error is no longer reported as a success to a Round Table or a bot because a background task reported back in between, and an old error no longer carries over to a later reply.
+
+1.70.0 lets you talk to your bots from Discord, and answer their approvals there with Yes and No buttons.
+
+- **Talk to a bot in its channel.** A message you post in a Claude Code bot's Discord channel goes to that bot's chat, and its reply is posted back (with "typing…" while it works). Pictures you send go along too. Turn this on or off per bot with **Talk to this bot from Discord**. Codex and added agents such as Hermes can't be made to reliably ask first, so they explain that and don't take messages from Discord.
+- **Quick commands.** `run <routine>`, `pause`, `resume`, `resume all`, `stop` (pauses every bot and stops what they're doing, at once), `status` and `help`, handled by Trace itself.
+- **Approvals as buttons.** When a bot needs permission, Discord shows the exact command with **Yes**, **No** and, where it applies, **Yes, and allow edits for this chat**. Only the bot's owners can answer; no answer within the wait (15 minutes by default, 5–60) counts as No; answering in Trace updates the message; and every Discord approval also shows a notice in Trace.
+- **Kept safe from Discord.** A bot asked from Discord can at most edit files and asks before running commands, never Full access (a routine set to Full access can't be run from Discord). Claude's own file operations inside the project and read-only commands count as allowed; your own Claude Code allow rules still apply. Your own Trace chats' approvals never go to Discord.
+- **Messages while Trace was away** are answered when it's back (the newest 20), marked as such; a `run` or `stop` older than 10 minutes isn't carried out.
+- **Note:** with **Talk to this bot from Discord** on, routines in that bot's chat now ask before `npm test`, builds and similar commands, and an unanswered request counts as No. Turning **Post to Discord** or **Talk** on or off restarts the bot's chat.
+
+1.69.0 connects your bots to Discord: each bot gets a private channel in your own Discord server, where it posts its alerts and, if you like, its answers.
+
+- **Connect Discord.** **Settings → Discord** (or **Connect Discord** on the Bots page) walks you through it: make a private server, create an app named Trace on Discord's developer site, copy its token (with Message Content Intent on and Public Bot off), paste it into Trace, open the invite link Trace makes, and type the 6-digit code Trace shows in your server so it knows the account is yours. You can add up to 3 owners.
+- **Your token stays safe.** Trace checks it with Discord, then keeps it encrypted on this computer. It's never shown again, synced, backed up or written to any log; you can **Replace token** or **Disconnect** at any time. Trace only works in your one server and leaves any other it's added to.
+- **A private channel per bot.** Turn on **Post to Discord** in a bot's settings and it gets its own channel under a "Trace" category, visible only to you (the owners) and the bot. Renaming the bot renames its channel.
+- **Alerts and answers in Discord.** A bot posts what its routines would tell you (following each routine's **Tell me**), and if you choose, each run's whole answer and the jobs other bots hand it. Nobody is ever pinged, links show no preview, keys are hidden, and during quiet hours posts arrive silently. Long answers are split neatly or attached as a file. Note that what bots post is sent to and stored by Discord.
+- **Talking to your bots from Discord**, with Yes/No buttons for approvals, comes in a later release.
+
+1.68.0 brings a tidier top bar, command suggestions in chat, and bots that hand work to each other or send results to a web address.
+
+- **A tidier top bar.** The tabs are now Workspace · Changes · **Files** · Tasks · Bots, then **Activity** (Usage and Session history; this was Insight). The Projects page opens from the project menu's **Manage projects**. Search is the one box at the top right: type and pick **Search files and context for …** (or press Ctrl+Shift+F). Your other computers sit on the right as small buttons with a dot for connected or away, and the four layout buttons are one **Layout** menu. On a small screen, Files, Tasks, Bots and Activity fold into **More**.
+- **Commands in chat.** Type `/` at the start of a chat message to see the commands the agent offers (built-in ones, your skills, plugins and MCP prompts), each with what it does and where it comes from. Arrow keys and Enter or Tab pick one; nothing is sent until you press Enter. `/clear` (or `/new`) starts the chat afresh on a new conversation. Commands that only work in a terminal are shown greyed with what to do instead. Codex chats get `/compact` and `/clear`.
+- **Bots hand work to each other.** A bot can pass a job to another bot. In a bot's settings, **Jobs from other bots** chooses which bots may send it work and what it should do with a job. A job runs at the receiving bot's own level and budget, is treated as a request (never as your instructions), and isn't accepted from a run that read outside text unless you turn that on. Chains stop after 4 steps, loops are refused, and **Pause all** stops them.
+- **Send results to a web address.** A routine (or a whole bot) can also send its results to an address you set, such as Slack, Discord, Zapier or your own server, signed with a secret you copy once so your server can check it came from your Trace. Only https addresses (or this computer and your own Tailscale devices) are allowed, and an address on your home network needs a tick first. **Send a test** checks it. Slack and Discord get messages in the form they expect.
+- **Secrets are encrypted.** Saved web addresses and the secrets for incoming web requests are now stored encrypted by Windows or the Mac keychain, and addresses are shown masked. Existing ones are converted the first time this version starts. (If you ever go back to an earlier Trace, its incoming web requests stop working until you make a new secret there.)
+
+1.67.0 lets your bots reach you when something needs you, keeps each bot to what you give it, and shows everything your agents can use.
+
+- **Bots tell you what matters.** A routine run that finds something needing your attention ends with a one-line note, and you get an alert on your paired phone and on this computer; tapping it on the phone opens that bot. A run that fails, hits a limit, is held, is blocked, or had an approval declined always tells you, and a bot's own note can't hide that.
+- **Tell me, per routine.** Each routine has **Tell me**: **Important things** (the default), **Every run** (each run's summary; the Daily standup template starts on this), or **Never**.
+- **Quiet hours.** Under **Settings → Alerts and budget**: during them nothing pings you; alerts wait and arrive as one "While you were away" message when they end (on the computer if no phone takes it).
+- **Not too many.** The same alert isn't repeated within a day (failures are always told), and at most 6 an hour come from one bot and 20 an hour in all.
+- **Outside text stays harmless.** An alert from a routine that read a GitHub event or a web request is marked as such, its links are made plain text, and any keys are hidden.
+- **Bots use only what you give them.** A Claude Code or Codex bot now runs with just its own skills and apps (plus Trace's shared memory): not your Claude.ai connectors such as Gmail or Drive, not your synced or installed plugins, and not the skills and MCP servers set up on this computer. Turn on **Use my Claude.ai connectors and plugins too** in a bot's settings for one that needs them. **This applies to your existing bots too**: if one relied on a connector or plugin, turn its switch on or give it that tool as one of its own apps or skills. Side questions in a bot's chat follow the same rule, and if Trace can't fully limit a bot it refuses to run it and says why.
+- **Work or personal: an account per bot.** Claude Code bots have an **Account** choice (Default, Work…), used by every run of the bot. Changing it, or the switch above, restarts the bot's chat.
+- **See everything your agents can use.** **Settings → Tools** now lists every server, skill and plugin Claude Code and Codex can reach, grouped by where it comes from (added in Trace, this project, this computer, installed plugins, your Claude.ai account, Codex), each labelled, with counts and search. The bot's **Choose a skill** and **Choose an app** lists use the same groups.
+
+1.66.0 makes a new bot do something useful from the start: ready-made bots, a first run you can watch, and real choices for its model, skills and apps.
+
+- **Ready-made bots.** **New bot** opens a short guide with six to start from: **PR reviewer** (reviews each pull request as it opens or changes), **Daily standup** (a weekday morning summary of what happened and what needs you), **Issue triager** (sorts each new issue and suggests labels and a reply), **Failing checks explainer** (explains a failed check and offers a fix, asking before it changes anything), **Weekly dependency check**, and **Assistant** (a helper to chat with). Pick one, choose the project, check the details, and press **Create and try it**: the bot runs once straight away and shows you what it does. **Start from scratch** is still there.
+- **Template routines read and report.** A routine made from a template may run a short, fixed list of read-only commands on its own (such as viewing a pull request or listing issues); anything else is declined, since nobody is there to ask. Editing its instruction removes the list, and the editor says so.
+- **Choose a model.** A bot's model is now a list of the models its agent offers (Claude Code, Codex, Gemini CLI, or an added agent such as Hermes), with "The agent's default" first and **Another model…** to type one. If the list can't be read, it says why.
+- **Choose skills and apps.** **Choose a skill** lists the skills already on this computer and in the project, and copies one in. **Choose an app** lists the servers Claude Code and Codex know; a bot can use online (https) ones, and each one it can't use says why. Keys are never copied into a bot's settings.
+
+1.65.0 brings a new Settings: Agent setup and Settings are one place, every change saves at once, and it fits every screen.
+
+- **One Settings.** Agent setup and Settings are now one area, opened from **Settings** in the top bar, with one list on the left in three groups: your agents (Agents, Accounts, Memory and rules, Tools, Tasks and checks), Trace (Phone and computers, Alerts and budget, Appearance and keyboard, Starting and quitting) and this computer (Updates and support, Backup and data). **Find a setting** searches all of it, narrows the list and marks what matches. Links from elsewhere in Trace still land in the right place.
+- **Your agents in one place.** Agents opens on a card for each agent (Claude Code, Codex, Gemini CLI, and ones you added such as Hermes) with its switch, sign-in, running channels, plan limits and version. Each card leads to that agent's own page: its account, today's use, its profiles and what it may do. The two separate "Agents" pages are gone; adding an agent is in the same section.
+- **Every change saves at once.** There's no Save button any more: each setting says **Saved** beside itself, and the panel at the side lists what you changed while Settings was open, with **Undo**. A setting that needs Trace to restart says so until you do. Switches are now sliding switches.
+- **Fits every screen.** A readable column with labels beside their switches; wide screens use two or three columns and a help panel that explains the setting you point at; small screens fold the list into a menu.
+- **Fixed: a full shared-memory project** (5,000 notes) can always be tidied: resolving open items frees room, and the Memory page and agents can still see and resolve its open items.
+- **Prices:** GPT-5.6 Sol is now $5 / $30 per million input / output tokens (its offer price ended 30 November).
+
+1.64.0 lets your linked computers start, restart and update Trace on each other, and Mac updates now keep your channels running.
+
+- **Start, restart and update Trace on another computer.** On a linked computer's tab, **Start** opens Trace there even when it's closed, **Restart** quits and reopens it, and **Update** installs the latest version. It works both ways between Windows and a Mac. Start works through a small service that runs from sign-in (on Windows, the screen service; on a Mac, new in this release, so the Mac needs to run 1.64.0 once with a computer linked). Only your linked computers can do this; phones can't. Channels kept running in the background keep running through a restart or update, and Trace comes back the way it was, hidden in the tray if its window wasn't showing.
+- **A notice on the computer that was restarted.** When Trace comes back, it says "Restarted from <computer>", "Updated to <version> from <computer>" or "Started from <computer>", and says so if an update didn't install.
+- **Mac updates keep your channels running.** On a Mac, kept channels no longer hold back an update: it installs, Trace reopens, and the channels carry on, as on Windows. (A copy of Trace run straight from Downloads instead of Applications still asks first.)
+- **Quitting with an update downloaded, on Windows with a computer linked,** installs it and brings Trace back quietly in the tray (or minimized, without a tray icon), without starting your channels again; the window says so when you open it.
+- **Fixed: Mac install script.** On a Mac without the Developer ID signature, an update gave up after 90 seconds while channels or bot routines ran, because it mistook the background runner for Trace; and a failed update could stop kept channels. It now waits for Trace alone.
+- **Fixed: an update asked for from another computer** could be remembered and install days later; and the asking computer's tab now follows the update through to the restart.
+
+1.63.1 fixes problems found in an outside audit of Trace: approvals, bot routines' permissions, Undo, the phone, and several smaller ones.
+
+- **Fixed: a message could approve a prompt nobody approved.** A task, review comment or handoff request that arrived while an agent waited for your approval was typed into the prompt, and its Enter picked the highlighted option. Trace now holds it until the prompt is answered. A key pressed on your phone (an arrow, Tab) no longer counts as answering, and Trace sends held messages once it sees the agent's input box again after you answer or decline.
+- **Fixed: bot routines kept within their permission level.** A routine's level now covers every seat at a Round Table and every turn of its task, until the table finishes it or you close the table; a second routine can only lower it. It no longer outlives a routine that was stopped, so your own next message runs at your level.
+- **Fixed: Undo could replace another channel's newer work.** Undo and Redo now check your files again just before writing, and refuse, changing nothing, when a file they would restore was saved meanwhile.
+- **Fixed: a computer link code scanned on a phone** gave the phone a computer's full access. It's now refused, with how to pair a phone instead.
+- **Safer Allow edits for Claude.** `git log`, `git diff` and `git show` are no longer on Trace's list of commands Claude runs without asking, because an option of theirs can write a file.
+- **A phone that can't start agents** can no longer leave handoffs for them.
+- **Round Tables:** a table with a message whose images were too large to keep no longer gets stuck after a restart (Trace says to send the images again). `@Reviewer 2,` reaches that seat, as the window numbers it.
+- **Chats:** a message the agent refused leaves the thread, so sending it again shows it once, and a Stop that fails says so. A chat whose agent never answers a setup step stops after 20 seconds with the reason, instead of waiting forever.
+- **Plugins and event hooks** that start other programs are stopped together with them at their time limit, instead of hanging.
+- **Usage and memory:** a Codex run whose log Trace couldn't tell apart shows as incomplete instead of missing; per-day usage tries again when Claude's folders couldn't be read; a memory project past its note limit stays listed and says how to bring it back; and making room for a note no longer archives handoffs when the note is refused anyway.
+- **Fixed: two messages showed "Traceâ€™s"** instead of an apostrophe.
+
+1.63.0 lets bots learn from their runs, lets you write to Hermes while it works, and makes the project menu show only what you're working in.
+
+- **Bots learn from their runs.** At the end of each routine run, a bot notes up to three short lessons from what happened, kept in its memory. Lessons from a run that read outside text (a GitHub event, a web request) wait for you to approve them. Every lesson is checked for instructions planted to steer the bot and for secrets first: a suspicious one is dropped, and keys and passwords are masked. A bot's **Settings** list **What it learned**, with **Undo** for anything in effect. After three clean runs of a routine, the bot offers to save how it does it as a skill, which you review and edit before it's saved. A switch per bot turns learning off. On your phone you can read the list; approving and undoing are on the computer.
+- **Write to Hermes while it works.** In a Hermes chat, **Send** stays on during a reply, and your message joins the reply Hermes is working on, as with Claude and Codex. A message with pictures, or one starting with `/`, goes as soon as the reply ends.
+- **Hermes models in more places.** A Hermes terminal channel's settings now have a model picker (blank keeps Hermes' own default), and a Hermes seat in Round Table setup lists Hermes' models.
+- **A note when @names won't work.** Starting a line with `@Hermes`, `@Codex` or another agent's name in a terminal channel now shows a note: @names bring agents in only in chat channels. What you typed still goes to the agent.
+- **The project menu lists only projects with open channels.** Your recent projects, and projects on your other computers to clone, are on **Projects**, which **Manage projects** opens.
+- **Adding a project no longer switches to it.** **Add project** on the Projects page adds it to your list and leaves the open project as it is; **Open** on its card switches. With **All projects** on, picking a project keeps All projects on and only changes where new channels start, and the status bar says **New channels: <project>**.
+- **Fixed: answers to Claude's questions from your phone.** The options you picked on one screen now show on every screen: the computer, the phone and a linked computer.
+- **Fixed: side questions in a Hermes chat.** Asked while Hermes was replying, a side question failed with "Internal error", shown twice. Hermes copies a conversation only between replies, so the side question now waits for the reply to end, and an error is shown once.
+
+1.62.0 brings Bots, a new look, and fuller Hermes support.
+
+- **Bots.** A new **Bots** page between Tasks and Projects. A bot has a name and picture, an agent and model (Claude Code, Codex, Gemini CLI, or a custom agent such as any Hermes model), a folder, its own instructions, facts about you, skills and tools, and its memories in shared memory. Each bot has a permanent chat that opens as a channel. Bots run **routines**: an instruction on a schedule in your time zone, when something happens on GitHub (a pull request opened or updated, checks failing, an issue or comment), or when a signed web request arrives from this computer or, with Phone access on, your Tailscale devices. A routine runs in the bot's chat, as a separate run, or as a task with its own channel. Routines never get more permission than you set for them, ask before acting unless you allow more, never type over you, run one at a time per bot, and keep to a daily limit. Every run is logged, and **Pause all** stops everything. With **Keep channels running after Trace quits** on, Claude Code and Codex routines keep running while Trace is closed; a routine missed while the computer was off runs once when it's back. On your phone, under **More → Bots**, see your bots, run a routine now, pause them and read their chats.
+- **Scheduled jobs are now bot routines.** On first start, each scheduled job moves into a bot named after its project folder, with its schedule, paused state and last run. Trace keeps a backup of the old jobs first, and nothing runs twice. The Scheduled jobs page is gone; routines can run as tasks, exactly as jobs did.
+- **A new look.** Trace keeps its navy but is calmer and flatter: no gradients and fewer boxes, each channel's state shown as a coloured left edge with one word, underlined tabs, and new fonts built into the app (Instrument Sans, and IBM Plex Mono in terminals and code). Context and plan limits are now **level meters** that turn orange from 75% and red from 90%, in each channel's footer, the status bar and Usage. Claude Code's context stays a token count, since Claude doesn't report its window. Higher contrast still draws frames for anyone who needs them. Your phone matches.
+- **Hermes, more completely.** Your Nous plan's day, week and month limits show as meters. Turns your subscription already pays for (including your Claude plan through Hermes) aren't counted as spending. Trace shows which model actually answered a turn, and says when Hermes fell back to another. Hermes' helper agents show as steps in the chat. Suggested replies with Hermes are about ten times faster and can be stopped properly.
+- **Fixed: Hermes token counts.** In 1.61.0, a Hermes chat counted its earlier turns again from the second turn on, so its usage was too high. Each turn now counts only its own tokens.
+- **Fixed: saving a custom agent.** An agent whose settings left out one permission level (often one drafted for you or pasted in) wouldn't save ("permissions.edits: Invalid input"). A level left out now simply has no extra arguments.
+
+1.61.0 adds Hermes Agent, lets you switch off engines you don't use, and shows screenshots sent from your phone in the chat.
+
+- **Hermes Agent.** Hermes (by Nous Research) runs Claude, GPT, Gemini and many other models under one plan. Add it in one click under **Agents → Add an agent → Ready-made**. It works as a terminal or a chat channel and at a Round Table, with a model picker listing every model your Hermes plan offers. Its usage is counted like Claude's and Codex's: in Sessions, Today, the daily chart and the engine split, priced by each model's own rate, and synced to your other computers. Use outside Trace counts too. Suggested replies, side questions, the context meter, the handoff near the limit, Session history and resume all work with Hermes. Accounts & connections shows whether Hermes is signed in and warns when its setup has a problem.
+- **Call a Hermes model into a chat.** Start a message with `@Hermes-Opus-5.5` (or any model your plan offers) and Hermes joins the chat on that model. A list of your models appears as you type `@Hermes-`. Name several, like `@Hermes-Opus-5.5 @Hermes-GPT-5.5`, to get answers from different models side by side.
+- **What Hermes can't do here.** Hermes runs commands it considers safe without asking, and its terminal never asks before editing files, so use Hermes as a chat when you want approvals. Its chats start again on their conversation when Trace reopens, rather than running on while Trace is closed. It doesn't show what its helper agents are doing. Plan-limit meters appear only for providers that report them; Nous Portal doesn't, so ask Hermes `/usage` in a chat for its credits.
+- **Stopping Hermes stops its work.** Hermes runs each turn in a background process of its own. Stopping or closing a Hermes channel, or quitting Trace, now stops that turn too, and after a crash Trace stops any turn it left running the next time it opens.
+- **Switch off engines you don't use.** Under **Settings → Agents**, turn off **Use Codex** or **Use Gemini CLI** (or Claude Code). An engine that's off disappears from New channel, Round Table seats, Accounts and the status bar's plan limits, and Trace stops checking it. Channels already open keep working until you close them, and your past usage and conversations stay.
+- **Screenshots from your phone show in the chat.** Images sent from your phone or another computer now appear as small previews in the chat history everywhere, including after the phone reloads, and in conversations you reopen. Before, Claude received them but the chat showed only your text.
+- **Scrolling up during a reply stays put.** A small scroll up while Claude was writing could pull you back to the bottom. Now any scroll up stops following until you scroll back down or press **Latest**.
+
+1.60.0 brings a real Projects page, suggested replies, chats that keep running when Trace closes, a view of what Claude's subagents are doing, and more accurate usage counts.
+
+- **Projects page.** Projects now lists your projects, one card each. Every card shows its Git branch and changed files, the channels running there, open tasks and tasks ready for review, this week's usage, when you last opened it, and its worktrees. Projects from your other computers have a **Clone here** button. Each card can open the project, start a new channel there, show the folder, be removed from the list (your files stay; **Show hidden projects** brings it back), clean up its finished worktrees, and hold the project's settings. Search appears once you have more than five projects. Opening, creating and cloning a project are under **Add project**.
+- **Suggested replies.** After a reply, a "Suggested" chip above the message box offers a likely next message. Press Tab or click it to put it in the box to edit; it's never sent by itself. Claude chats get Claude Code's own suggestions. Codex and Gemini chats can get them too, under **Settings → Agents**; that's off by default, because it costs a little usage per reply. Suggestion runs see only your last message and the end of the reply, never your project, and can't change anything.
+- **Chats keep running when Trace closes.** Turn on **Settings → Preferences → Keep chats running after Trace quits too**, and Claude and Codex chats carry on in the background through a quit, a crash or a Windows update. When Trace opens again it picks each one back up: the conversation, a reply still being written, and an approval still waiting. Gemini and custom-agent chats still start again on their conversation, as before. On a Mac, an update still stops them; that's fixed in the next release.
+- **See what subagents are doing.** In a Claude chat, each subagent Claude starts shows under its card, with a live line such as "Reading src/app.ts". Open it to see every step it took.
+- **Side questions in Codex chats.** The **?** button and `/btw` now work in Codex chats too, read-only, as in Claude chats.
+- **Your typing stays intact.** What Trace sends into a terminal channel by itself (tasks, scheduled jobs, the automatic handoff, review comments) now waits while you have a half-typed line, as agents' messages already did.
+- **Check failures go to the right agent.** When two agents share a folder, a failed automatic check goes only to the agent whose turn changed the files. If no agent's turn changed them, it's shown on the tile for you, and no agent is asked to fix it.
+- **Setup steps for new worktrees.** Under **Create isolated worktree** in a channel's settings, or on a project's card, you can have Trace copy files from your main folder (a `.env`, say) and run one command in every new worktree. Trace asks you to confirm the command. If a step fails, the agent still starts and is told what didn't finish. Files Trace copied, left unchanged, don't stop automatic clean-up.
+- **Phone settings.** **Watch each task's pull request** and **Clean up finished work by itself** are now in the phone's Settings.
+- **Pages fit your screen.** On large screens, pages such as Accounts, Agents and Memory use the space and sit centred, and chats sit in one centred column. On smaller or highly scaled screens, a grid of 4 or 8 channels always fits without scrolling.
+- **Zoom keys.** Ctrl+= and Ctrl+- (Cmd on a Mac) now change **Settings → Interface scale**, and Ctrl+0 resets it, so the size you pick is shown and kept. Before, they zoomed Trace without Settings knowing, and the zoom stuck after a restart.
+- **Laptop font.** The smaller terminal font now applies only on a laptop's own screen, not on a desktop monitor with display scaling.
+- **Playful working words.** A chat's working line shows a word such as "Razzle-dazzling…" or "Pondering…", picked again for each reply.
+- **Profiles on one account.** Accounts & connections tells you when two Claude profiles are signed in to the same account, since they then share its limits, and how to fix it.
+- **Updates install the newest version.** A Trace left open for days used to install the first update it had downloaded, even after newer ones came out. It now keeps checking, and Restart to install checks once more first.
+- **More accurate usage.**
+  - Codex days that showed 0 now count: Trace reads Codex's compressed records.
+  - Gemini's helper agents count toward their chat.
+  - Suggestions count in the daily totals.
+  - The Model column shows the conversation's own model, not a subagent's, so costs on your other computers are right.
+  - Custom agents' sessions appear in Sessions, with their tokens when the agent reports them.
+  - The Usage page now says plainly what each engine counts and what it can't. Claude's `/compact` summaries and its suggested replies leave no usage record to read.
+
+1.59.2 is a bug-fix release from a full review of Trace. The one change you'll notice: linking another computer now always needs a code.
+
+- **Linking another computer needs a code.** Before, two computers signed in to the same Google Drive could link by themselves. Now you always enter the code the other computer shows. Removing a phone also withdraws every key made from it, including on your linked computers, and a computer that's off when you unlink it is told the next time it starts.
+- **Undo and Redo are safer.** **Undo last turn** goes back to just before the turn, not to the end of the turn before it, so changes you made yourself in between stay. Redo won't overwrite a file you changed after the undo. Undo and Redo never delete ignored files, such as `.env` or installed packages, when a file and a folder swap places. An Undo that's refused leaves nothing behind for Redo.
+- **Task pull requests send only the task's work.** A task's commit holds only that task's files, and new files that look like secrets (`.env`, keys) are left out even when an agent had already staged them. Later changes go to the pull request's own branch, never a new one. The pull request watch tells a channel about failed checks once per commit, after all the checks have finished.
+- **Quitting behaves.** **Try stopping again**, **Keep Trace open** and closing the window during the clean-up no longer lose channels or end Trace early. If you choose Keep Trace open, the channels kept running in the background come back to their tiles.
+- **Backups and updates wait for work in progress.** A backup or an update restart now waits until settings, memory, tasks, agents' task tools, plugins and scheduled jobs have finished writing, so nothing is half-saved.
+- **Round Table.** Stop and the working line show as soon as an `@name` turn starts. An agent called in with `@` gets the lead's summary even when you press Stop right after it, and a failed summary is never passed on as one. The other seats' catch-up notes survive a restart. Changing Rounds or seats mid-turn no longer revives a finished turn or loses a seat.
+- **Chats.** A refused message no longer ends the reply under way. Gemini and custom agent chats take one message at a time and say so. Drafts of a new task, a handoff and your answers to questions stay when you switch pages.
+- **Phone and linked computers.** Stop, answers and approvals always get through, even while messages are still being sent. What a phone may do is checked again at every connection.
+- **Background channels.** Channels kept running through a restart redraw correctly, report it when they ended while Trace was closed, and no longer hang Trace if the background helper stops answering.
+- **Screen sharing as administrator.** The older administrator part from before 1.46 is removed, because it ran from files your account can change. If you used **Also control apps running as administrator**, turn it on again and choose Yes when Windows asks.
+- **Smaller fixes.**
+  - Plan-limit warnings come once per account, not once per sign-in.
+  - Gemini CLI usage syncs to your other computers.
+  - Settings saved in one window no longer undo a change made in another.
+  - Deleting your only template, or all of them, now sticks on your other computers.
+  - Resolving a conflict in a shared memory note settles it on every computer.
+  - Scheduled jobs that couldn't start are recorded instead of disappearing.
+  - A worktree is never removed while a channel or its setup is starting in it.
+
+1.59.1 lets you talk to one agent at a Round Table, and call another agent into a chat with @.
+
+- **@name a seat.** Start a Round Table message with an agent's name, like `@Codex is this safe?`, and only that agent gets it and answers. The others aren't asked and there's no discussion round. You can name more than one (`@Claude @Gemini compare these`). `@Claude` reaches every Claude seat; a seat you've named, like `@Reviewer`, is reached by its own name. The other agents still see what you asked and what was answered, at the start of their next message, so they don't lose track. A name no seat has is refused, with the seats' names, instead of going to everyone. Without an `@` at the start, a message goes to everyone as before. This works on the phone too.
+- **Call an agent in with @.** In a Claude chat, start a message with `@Codex` (or `@Gemini`, or an agent you've added) and Trace brings that agent into the chat: the chat becomes a Round Table, Claude writes the newcomer a short summary of the conversation so far, and the newcomer answers your message with that summary and the latest messages in view. Claude stays the one that edits files. At a Round Table, `@` an agent that isn't seated yet and it takes a new seat the same way. Wait for a reply under way to finish first: Trace says so if one is. On this computer for now; on the phone, an `@name` for an agent that isn't there isn't added.
+
+1.59.0 brings ideas from T3 Code and herdr, two other open-source apps for running coding agents: side questions, pull requests watched for you, worktrees set up and cleaned up by themselves, and messages that wait while you type.
+
+- **Agents' messages wait while you type.** When an agent sends a message to a terminal channel where you have half-typed a line, it now waits instead of being mixed into your line. It goes in once you press Enter or clear the line, or a minute after your last key. In Claude Code and Codex, Ctrl+C also clears the line; Gemini CLI keeps the line on Ctrl+C, so there it waits for Enter or the minute.
+- **Talk to Codex while it works.** In a Codex chat, Send now stays on during a reply. Your message joins the reply under way, as it already did with Claude.
+- **Side questions.** In a Claude chat, press the **?** button beside the message box, or type `/btw` and your question, to ask something without adding to the main conversation. The side question starts from a copy of the conversation and can only look, never change files. **Add to chat** sends its answer into the main chat as your message. Side questions aren't offered for Codex yet.
+- **Pull requests watched for you.** After Trace opens a pull request for a finished task, it checks it every 2 minutes. When its checks fail, the task's channel is told which ones, with a few lines of the failure, and asked to fix them. When the checks pass, a review arrives, or the pull request is merged or closed, you get a notice. Each thing is said once. Turn it off under Settings → Agents → **Watch each task's pull request**.
+- **Finished work tidied up.** When a task's pull request is merged, the task moves to Done by itself. Its worktree is removed when nothing in it would be lost: no changes, no commits missing from GitHub, and nothing extra apart from installed packages. Otherwise it's kept, and the task says why. Turn it off under Settings → Agents → **Clean up finished work by itself**.
+- **New worktrees are ready to build.** When Trace starts a task in a new worktree, it first installs the project's packages from its lockfile (npm, pnpm, yarn or bun), so the agent's first build or test doesn't fail. If that fails, the agent still starts and is told why. Installing runs the project's own install scripts. Turn it off under Settings → Agents → **Set up new worktrees before their agent starts**.
+- **Seen on one screen, seen everywhere.** A channel marked Done that you look at on your phone, or on another computer's tab, is no longer marked Done on this computer, and the other way round.
+- **Layout backups.** Trace keeps copies of your channel layout, at most one every 15 minutes, the last 48. If the saved layout can ever not be read, Trace offers the newest copy that reads. It asks first, and only while no channel runs.
+- **Quote part of a reply.** Select words in an agent's reply and press **Quote** (or Alt+Q) to put them in your message as a quote, ready for your comment. This works on the phone too.
+- **Claude Code's background sessions keep working after Trace restarts.** A channel that kept running through a Trace restart or update lost a file Trace had made for it, so Claude Code's new background sessions (`claude agents`) started from it failed at once with "MCP config file not found". Trace now keeps the files of channels that are still running.
+- **Fewer "busy" notices.** When Claude's service is busy, a chat now says it is retrying once per reply instead of once per attempt.
+
+1.58.2 tidies the recent projects list.
+
+- **Deleted projects leave the list.** A project folder you deleted or moved stayed in the project menu's recent projects, and choosing it failed. Trace now drops it by itself, when it opens and within two minutes after. A project on a drive that is unplugged, or a network share that is away, stays in the list.
+
+1.58.1 fixes the idle compact offer, and a set of smaller bugs in chats, usage and linked computers.
+
+- **Compact is offered only when a chat really was idle.** A long Claude chat offered **Compact** ("idle for over an hour") after nearly every reply once it had been open an hour: it counted from when the chat started, not from Claude's last reply. It now counts from the last reply, and **Keep** stays kept when you maximize the tile or open another page.
+- **Coming back to a long chat.** A chat that continues its conversation after Trace restarts now knows the conversation's size and last reply at once. So the compact offer, the near-limit warning and the automatic handoff work before Claude answers again.
+- **Another computer's custom agents.** Custom agent channels (such as OpenCode) running on a linked computer were missing from its tab and from your phone. They now show.
+- **Usage limit alerts kept coming.** When a plan limit's reset was given only as a time ("resets 11pm"), its alert was shown once and then never again on later days. Each day's window is now warned about.
+- **Gemini usage on your other computers.** Gemini CLI usage now syncs to your other computers' Usage pages. Computers on an older Trace still read the rest of this computer's usage.
+- **Codex past midnight.** A Codex channel that worked across midnight counted all of its tokens as today. Each day now gets what was used on it.
+- **Round Table from the phone.** Giving a hierarchy Round Table a task from the phone no longer leaves its builder showing "working" while the planner plans.
+- **Declining with a message.** If Claude withdrew its request just as you sent a message to decline it, your text was lost. It now goes back in the box.
+- **Smaller fixes.**
+  - Stopping a reply and sending a message at once says "Stopped", not that the reply failed.
+  - The coaching page puts evening runs on the right day.
+  - The phone says why the screen did not open in plain words.
+  - Asking for an AI review of a prompt from another device needs **Can start and stop agents**, since it runs an agent on this computer.
+  - A helper agent's transcript removed while Trace read it no longer delays usage updates or the session token limit.
+
+1.58.0 makes Settings shorter and easier to find your way around, on the computer and on the phone.
+
+- **One section at a time.** Settings was one long page. It now has six sections in a list on the left: **General**, **Agents**, **Alerts and budget**, **Phone and computers**, **Backup and data**, and **Updates and support**. Everyday settings come first, and the technical details are at the end.
+- **Find a setting.** Type in the box at the top of Settings, for example "phone", "update", "budget" or "backup", and choose a result to go straight to that setting. It finds advanced settings too, and turns on **Show advanced tools** when you choose one.
+- **Tidier rows.** Each setting shows its name and a line about it on the left, with its control on the right. Unsaved changes stay when you move between sections, and the save bar says which sections hold them.
+- **Settings on the phone.** The phone has **More → Settings**, with the same sections and search. It can change the everyday settings: alerts, the daily budgets and the warning share, and (on a phone that may start and stop agents) what agents may do without asking. Everything else, such as backups, sync, pairing, hooks and updates, is changed on the computer only; the phone's search lists those with **Change this on your computer**.
+
+1.57.1 makes chats end their turns cleanly with every agent.
+
+- **No more cards stuck on "running".** When a reply ends, or a chat stops, a tool step that never reported back now shows as ended with no result, instead of spinning forever.
+- **Claude's helpers keep their approvals.** When Claude ends its own turn while one of its helper agents is still waiting for your approval, that approval stays open instead of being closed early.
+- **OpenCode and other added agents.** An approval left open when the agent's turn ends is withdrawn, so a late click can't answer something the agent no longer waits for. And when an agent offers only lasting choices (always allow, always deny), Allow now allows instead of being refused.
+- **Codex.** Reports that arrive after Codex has finished a turn no longer add text to the next one.
+- **Gemini.** The help for a Gemini chat's **Allow edits** now says that Trace also lets it run safe commands (looking at the project, its tests and build) unless Preferences turn that off.
+
+1.57.0 brings ideas from T3 Code, another open-source app for running coding agents, to Trace's chats.
+
+- **Chats pick up after an update.** Running chats no longer stop an update from installing. Trace closes them and starts them again on their conversations, and a chat that was in the middle of a reply is asked to check what it had done and carry on. This is skipped for a chat waiting for your approval or answer, one you stopped, and a Round Table (which still has to be stopped before an update). It needs **Start channels again when Trace opens** (Settings → Preferences), which is on unless you turned it off.
+- **Auto permissions for Claude.** Claude Code chats and channels have a new level between **Allow edits** and **Full access**: **Auto**, Claude Code's own auto mode. Claude does routine work without asking and asks you about anything risky. If Claude's settings turn Auto off, the chat says so and Claude asks as usual. Other agents don't offer Auto; at a Round Table, a seat that isn't Claude takes it as Ask.
+- **Usage limits, said plainly.** When Claude nears or reaches a usage limit, its chat says which limit (5-hour or weekly) and when it resets, on your computer's clock.
+- **Answer an approval with words.** While Claude waits for your approval or answer in a chat, typing a message and sending it declines the request and tells Claude what you wrote, for example "Don't delete dist; clean build/ instead." This works on the computer, the phone and another computer's tab.
+- **Undo tells the agent.** After **Undo last turn** (or **Redo**) on a chat, your next message to that agent starts with a short note that its last reply's changes were undone, so it doesn't build on work that is gone.
+- **Compact a long chat you come back to.** A Claude chat over 200,000 tokens whose last reply is more than an hour old offers **Compact** or **Keep** above the message box. Compacting first makes your next message much smaller.
+- **Clearer errors from Share this screen's administrator helper.** When Trace can't update the helper that controls apps running as administrator, it now says Windows' own reason instead of "code 1", and it waits for the old helper to close before replacing it.
+
+1.56.0 lets you answer Claude's questions in a chat, and send Claude a message while it is still replying.
+
+- **Answer Claude's questions.** When Claude Code asked you something in a chat channel (its multiple-choice questions), Trace showed it as an approval with Allow and Deny. Allow sent no answer, so Claude was told you had not answered. Now the question shows with its options: choose one (or several, where Claude allows it), or choose **Other** and type your own, then **Send answer**. **Skip** tells Claude you won't answer. This also works on the phone, and the alert says the question instead of "Approve AskUserQuestion".
+  - **Full access still shows questions.** At Full access Claude Code asks no approvals, but its questions need you, so they still appear. A Round Table seat at Full access no longer answers them for you.
+- **Send while Claude works.** In a Claude Code chat, Send stays on while Claude replies. Your message joins the reply under way, as in Claude Code's own terminal, and the chat says working until Claude has answered everything you sent. If you press Stop with a message waiting, Claude stops the current step and then answers that message; the chat says so. Codex, Gemini and agents you added still take one message at a time.
+
+1.55.0 lets you choose OpenCode's model in Trace.
+
+- **Choose OpenCode's model.** An OpenCode chat's settings now have a **Model** list: the models `opencode models` prints, or another typed in. Trace sets it when the chat starts, the way OpenCode's chat accepts it, and stops with the reason if OpenCode doesn't confirm it. Leave it on **OpenCode's default** to keep the model from OpenCode's own settings. OpenCode's terminal channel still has no model setting, since its terminal takes none.
+  - **To get the list,** add `"models": { "listArgs": ["models"] }` to OpenCode's definition under **Agent setup → Agents** (docs/custom-agents.md). Any custom agent with a chat can now list models for its chat alone, without a terminal model argument.
+
+1.54.0 fixes blank gaps in terminal channels on Windows, and explains how to add OpenCode as an agent.
+
+- **Fewer blank gaps in Windows terminals.** Trace's terminals did not know they ran on Windows' console. When a channel grew taller, for example when a notice under it closed or the window got bigger, the new rows stayed empty instead of showing earlier lines again. They now show those lines.
+  - **Text can still repeat.** When a reply is taller than its channel, Claude Code reprints all of it as it changes, in any terminal. A taller or maximized channel makes that less likely.
+- **OpenCode as an agent.** OpenCode can be added under **Agent setup → Agents** as a custom agent, with no Trace update needed. Its chat channel gets permission levels (Ask runs in OpenCode's read-only Plan mode), shared memory, the channel tools and Round Table seats. Its terminal channel can continue conversations, but has no shared memory or permission levels, since OpenCode's terminal takes no options for them. For now OpenCode uses the model set in its own settings.
+
+1.53.3 keeps shared memory working through Trace updates on Windows, and keeps the administrator helper of Share this screen up to date.
+
+- **Shared memory survives updates.** After Trace updated, channels that kept running lost their shared memory tools (and the channel tools), and had to be ended and resumed to get them back. On Windows these now run from the background runner's own copy of Trace, which updates don't stop. Channels open while you install 1.53.3 still started the old way: end and resume them once after this update.
+- **The administrator helper updates with Trace.** With **Also control apps running as administrator** on, Trace's updates left the helper in Program Files as it was, so a fix to it (like 1.53.2's, which stopped the `trace-input.exe` window) needed the option turned off and on. Now, when Trace starts after an update that ships a different helper, it sets the new one up itself: Windows asks permission once. If you choose No, the older helper keeps working, Trace says so, and it asks again the next time it starts.
+
+1.53.2 stops Ctrl+Z from stranding agent channels on a Mac, and removes the window the administrator part of Share this screen opened on Windows.
+
+- **Ctrl+Z no longer stops an agent channel on a Mac.** In a Claude Code, Codex, Gemini or custom agent channel on a Mac (or Linux), Ctrl+Z stopped the CLI ("Claude Code is suspended. Run `fg` to bring it back."). A channel has no shell to run `fg` in, so it stayed stopped, and what you typed showed under the last screen until you pressed Restart. Ctrl+Z now does nothing there, also when you type from another computer or the phone. Claude Code's undo is Ctrl+_. Terminal channels keep Ctrl+Z.
+- **No more trace-input.exe window.** With **Also control apps running as administrator** on, a window titled `trace-input.exe` kept opening; closing it stopped the helper until Windows started it again. The helper now runs without a window.
+  - **Turn the option off and on once** under Settings → Other computers after updating: Trace's updates never replace the helper Windows keeps in Program Files.
+
+1.53.1 fixes turning off the administrator option of Share this screen on some Windows computers.
+
+- **Turning off "Also control apps running as administrator" no longer fails with code 1.** On a computer where the option was first set up before 1.46, turning it off said "Windows could not remove the administrator screen service (code 1)", although everything had been removed. Trace now reports success when nothing is left, and still shows a real error when one stops the removal.
+- **Dependency updates** with security fixes (follow-redirects, joi, vite).
+
+1.53.0 lets you change a channel's settings from another computer, and shows a clearer reason when the administrator part of Share this screen cannot be set up or removed.
+
+- **Channel settings on linked computers.** A channel on a linked computer's tab now has **Settings**: its name and, for an agent, its permissions, its model and Codex's reasoning effort, as on the phone. The same rules apply: permissions reach a running chat at once, and the model and effort change only while the channel is stopped. The Claude account, folder and budgets are still changed on that computer. It needs 1.27.0 or later there.
+- **A readable reason when Windows' permission step fails.** Turning **Also control apps running as administrator** on or off under Settings → Other computers could fail with PowerShell's progress text ("Preparing modules for first use") shown as the reason. Trace now shows PowerShell's own error (or its exit code when it gives none), and says so when Windows' permission prompt was not answered within 2 minutes (it may open behind other windows).
+
 1.52.0 sends long requests to terminal channels reliably, and adds a trial: terminal channels held by herdr-core.
 
 - **Long requests are sent, not left in the prompt.** A request Trace types into a terminal channel (from another agent's channel tools, a task, a handoff or compact request, Start in order, a scheduled job) now goes in as a paste when the CLI asks for one, as Claude Code and Codex do, so its Enter sends it however long it is. A long one could be left unsent in Codex's prompt.

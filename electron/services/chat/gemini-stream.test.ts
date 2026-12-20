@@ -26,6 +26,26 @@ function setup(confirmMs?: number) {
   return { stream, written, events, answer, feed, open };
 }
 
+describe('a message sent while a Gemini turn runs', () => {
+  it('waits for that turn to end, then goes as a turn of its own; Stop drops it', () => {
+    const { stream, written, events, feed, open } = setup(); open();
+    const prompts = () => written.filter((item) => item.method === 'session/prompt');
+    stream.send('First', []); stream.send('Second', []);
+    // One prompt at a time: the second is not sent beside the first.
+    expect(prompts()).toHaveLength(1);
+    feed({ jsonrpc: '2.0', id: prompts()[0].id, result: { stopReason: 'end_turn' } });
+    expect(events.filter((event) => event.type === 'done')).toEqual([{ type: 'done', isError: false, error: null }]);
+    expect(prompts()).toHaveLength(2); expect(prompts()[1]).toMatchObject({ params: { prompt: [{ type: 'text', text: 'Second' }] } });
+    feed({ jsonrpc: '2.0', id: prompts()[1].id, result: { stopReason: 'end_turn' } });
+    expect(events.filter((event) => event.type === 'done')).toHaveLength(2);
+    // Stop ends the turn and the message behind it.
+    stream.send('Third', []); stream.send('Fourth', []); stream.interrupt();
+    expect(events.at(-1)).toMatchObject({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
+    feed({ jsonrpc: '2.0', id: prompts()[2].id, result: { stopReason: 'cancelled' } });
+    expect(prompts()).toHaveLength(3);
+  });
+});
+
 describe('Gemini seat over ACP (agy acp)', () => {
   it('opens a session in the folder, sets the one allowed model and plan mode, and is ready only once agy reports both', () => {
     const { stream, written, events, answer, feed } = setup();
@@ -89,6 +109,8 @@ describe('Gemini seat over ACP (agy acp)', () => {
     // As agy sent them on 2026-11-25: 0 as the session opens, then the turn's total.
     usage({ used: 0, size: 1_048_576 }); stream.send('Reply ok', []); usage({ used: 14_986, size: 1_048_576 }); answer('session/prompt');
     expect(events.filter((event) => event.type === 'context-window')).toEqual([{ type: 'context-window', size: 1_048_576, used: 0 }, { type: 'context-window', size: 1_048_576, used: 14_986 }]);
+    // agy's tokens and cost are read from its conversation files: its prompt response's `usage` is not passed on as well.
+    expect(events.some((event) => event.type === 'agent-usage')).toBe(false);
     // No window, or numbers that are not counts: no share is made up.
     const before = events.length; usage({ used: 500, size: 0 }); usage({ used: 500 }); usage({ used: '500', size: 1000 }); usage({ used: -1, size: 1000 });
     expect(events.slice(before).some((event) => event.type === 'context-window')).toBe(false);
@@ -100,6 +122,8 @@ describe('Gemini seat over ACP (agy acp)', () => {
     expect(stream.compact()).toBe(false); expect(prompts()).toHaveLength(0);
     feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'goal' }, { name: 'compact', description: 'Compact the conversation now' }] } } });
     expect(stream.compact()).toBe(true); expect(prompts().at(-1)).toMatchObject({ params: { prompt: [{ type: 'text', text: '/compact' }] } });
+    // The window's command list has them too (shared/chat-commands.ts).
+    expect(events.filter((event) => event.type === 'commands').at(-1)).toEqual({ type: 'commands', commands: [{ name: 'goal', description: '', source: 'agent' }, { name: 'compact', description: 'Compact the conversation now', source: 'agent' }] });
     answer('session/prompt', { jsonrpc: '2.0', result: { stopReason: 'end_turn' } }); expect(events.at(-1)).toEqual({ type: 'done', isError: false, error: null });
     // A list without it again: not sent.
     feed({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'goal' }] } } });
@@ -127,7 +151,12 @@ describe('Gemini seat over ACP (agy acp)', () => {
     // agy's reply to the cancelled prompt (log3): stopReason cancelled.
     const stopped = recorded.find((item) => item.file === 'log3' && (item.message.result as { stopReason?: string } | undefined)?.stopReason === 'cancelled')!.message;
     answer('session/prompt', stopped);
-    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
+  });
+  it('says a turn Trace stopped (a Round Table seat that ended) was not stopped by the person (B1)', () => {
+    const { stream, events, answer, open } = setup(); open(); stream.send('Count slowly', []); stream.interrupt('trace');
+    answer('session/prompt', recorded.find((item) => item.file === 'log3' && (item.message.result as { stopReason?: string } | undefined)?.stopReason === 'cancelled')!.message);
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'trace' });
   });
   it('refuses requests it does not serve (file system, terminal), so agy uses its own', () => {
     const { written, feed, open } = setup(); open();
@@ -138,7 +167,7 @@ describe('Gemini seat over ACP (agy acp)', () => {
     const { stream, written, events, answer, feed } = setup();
     stream.start(); answer('initialize'); stream.send('Challenge this plan', []);
     stream.interrupt();
-    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.' });
+    expect(events.at(-1)).toEqual({ type: 'done', isError: true, error: 'Stopped.', stopped: 'you' });
     expect(written.some((item) => item.method === 'session/cancel')).toBe(false);
     answer('session/new'); answer('session/set_model'); answer('session/set_mode'); for (const update of updates('config_option_update')) feed(update);
     expect(events.some((event) => event.type === 'ready')).toBe(true);
@@ -210,6 +239,17 @@ describe('a Gemini chat that may edit (lead or driver)', () => {
     full.reply('session/prompt', { stopReason: 'end_turn' }); full.stream.setReadOnly(true); full.switched(); full.stream.send('Review.', []);
     full.ask(9); expect(full.events.at(-1)).toMatchObject({ type: 'permission', toolName: 'Shell' });
   });
+  it('answers with the lasting option when that is all the agent offers, and withdraws approvals a finished turn left open (T3 Code checklist)', () => {
+    const lasting = peer(); lasting.open(); lasting.stream.send('Check.', []);
+    lasting.push({ id: 11, method: 'session/request_permission', params: { ...REQUEST, toolCall: { ...REQUEST.toolCall, rawInput: { CommandLine: 'npm install left-pad' }, title: 'npm install left-pad' }, options: [{ optionId: 'always', name: 'Always allow', kind: 'allow_always' }, { optionId: 'never', name: 'Never', kind: 'reject_always' }] } });
+    const asked = lasting.events.find((event) => event.type === 'permission') as Extract<ChatEvent, { type: 'permission' }>;
+    lasting.stream.answer(asked.requestId, true); expect(lasting.written.at(-1)).toEqual({ jsonrpc: '2.0', id: 11, result: { outcome: { outcome: 'selected', optionId: 'always' } } });
+    const left = peer(); left.open(); left.stream.send('Check.', []);
+    left.ask(12, { CommandLine: 'npm install left-pad' }); expect(left.stream.awaiting()).toBe(true);
+    left.reply('session/prompt', { stopReason: 'end_turn' });
+    expect(left.stream.awaiting()).toBe(false); expect(left.written.find((item) => item.id === 12)).toEqual({ jsonrpc: '2.0', id: 12, result: { outcome: { outcome: 'cancelled' } } });
+    expect(left.events.some((event) => event.type === 'permission-done')).toBe(true);
+  });
   it('at Allow edits runs a safe command written exactly and Trace’s own tools without asking, as a Gemini terminal does (1.44.1)', () => {
     const edits = peer(); edits.open(); edits.stream.send('Check.', []);
     const allowed = (id: number) => edits.written.at(-1)?.id === id && JSON.stringify(edits.written.at(-1)).includes('"optionId":"allow"');
@@ -263,7 +303,8 @@ describe('a Gemini chat that may edit (lead or driver)', () => {
     expect(lost.events.at(-1)).toMatchObject({ type: 'notice', text: expect.stringContaining('could not open this conversation again (conversation not found)') });
     const stuck = peer(); stuck.stream.start(); stuck.reply('initialize'); stuck.reply('session/new', OPENED); stuck.stream.send('Hi', []);
     stuck.push({ id: stuck.sent('session/set_mode')[0].id, error: { code: -32602, message: 'unknown mode' } });
-    expect(stuck.events.slice(-2)).toEqual([{ type: 'notice', text: 'Gemini would not switch to accept-edits mode (unknown mode).' }, { type: 'done', isError: true, error: 'Gemini would not switch to accept-edits mode (unknown mode).' }]);
+    // Said once (the waiting message's error), not also as a notice.
+    expect(stuck.events.slice(-1)).toEqual([{ type: 'done', isError: true, error: 'Gemini would not switch to accept-edits mode (unknown mode).' }]); expect(stuck.events.filter((event) => event.type === 'notice')).toEqual([]);
   });
   it('stops using a session that does not report the new mode in time', async () => {
     const { stream, events, open, reply, sent } = peer({ confirmMs: 10 }); open();

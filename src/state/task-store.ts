@@ -18,7 +18,7 @@ import { isAgentConfig, isChatEngineConfig, isChatRun, readsFromScreen } from '.
 export const TASK_COLUMNS: { status: Task['status']; label: string; hint: string }[] = [
   { status: 'queued', label: 'To do', hint: 'Not sent yet' },
   { status: 'active', label: 'Working', hint: 'The agent has it' },
-  { status: 'review', label: 'Ready for review', hint: 'The agent said TASK COMPLETE' },
+  { status: 'review', label: 'Ready for review', hint: 'The agent says it is finished' },
   { status: 'done', label: 'Done', hint: 'You checked it' },
 ];
 /**
@@ -46,9 +46,11 @@ export function newTaskFor(sessionId: string) { useTaskStore.setState({ draftFor
 
 /**
  * Sends a task to its channel: Trace notes what was already changed in the project, then types the task into the agent
- * (as one message: the goal, its files, and to report what it changed). The channel must be running.
+ * (as one message: the goal, its files, and to report what it changed). The channel must be running, in the task's
+ * project (the host refuses task-send otherwise, before anything is typed: bindingProblem). `note`: one line
+ * added after the task (a new worktree whose setup failed says so to its agent).
  */
-export async function sendTask(id: string) {
+export async function sendTask(id: string, note = '') {
   const task = useTaskStore.getState().tasks.find((item) => item.id === id); if (!task?.sessionId) throw new Error('Choose the channel to give this task to first.');
   const session = useWorkspaceStore.getState().sessions.find((item) => item.id === task.sessionId);
   if (!session || session.status !== 'running' || !session.runId) throw new Error('Start that channel first, then send the task.');
@@ -60,7 +62,7 @@ export async function sendTask(id: string) {
   const detached = hierarchyDetached(session.id); if (detached) throw new Error(detached);
   const { prompt } = await workbench<TaskSent>({ action: 'task-send', id });
   // A chat leading a Round Table passes the task to both agents, as a message typed there would (sendToChannel).
-  const sent = await sendToChannel(session, prompt);
+  const sent = await sendToChannel(session, note ? `${prompt} ${note}` : prompt);
   if (!sent) { await setTaskStatus(id, 'queued'); throw new Error('The task could not be typed into that channel. It is back in To do.'); }
   // A scheduled run's Send first request for this task (scheduled-run.ts) is done with: pressed later, it would send it twice.
   dropPreparedTask(session.id, id);
@@ -90,8 +92,6 @@ function chatOf(sessionId: string): Said[] {
 }
 /** The newest reply to a task in a channel's conversation as the CLI recorded it. */
 async function lastReply(sessionId: string, task: Task): Promise<string | null> { const said = await taskTranscriptOf(sessionId, task); return said ? replyToTask(said, task) : null; }
-/** The newest reply to a task that a chat channel drew. */
-export function chatReply(sessionId: string, task: Task): string | null { return replyToTask(chatOf(sessionId), task); }
 
 /** A channel's working tasks, the one sent last first. */
 function activeOn(sessionId: string) {

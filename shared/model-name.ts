@@ -1,5 +1,8 @@
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
+/** What a channel, a seat or a saved run with no model named runs on, in one wording everywhere (a tile, a table's seat, Session history, a template). */
+export const DEFAULT_MODEL = 'Default model';
+
 /**
  * A model id as people say it: "claude-opus-5-5" → "Opus 5.5", "claude-haiku-5-5-20260101" → "Haiku 5.5",
  * "gpt-6.1-sol" → "GPT-6.1 Sol", "opus" → "Opus", "sonnet[1m]" → "Sonnet (1M)". Anything else is shown as it is.
@@ -19,3 +22,16 @@ export function modelLabel(id: string): string {
  * aliases: Claude Code runs the alias `haiku` on Sonnet in plan mode.
  */
 export const CLAUDE_MODELS = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
+
+/** A model to choose by name: what a phone's channel settings (main.ts, `channelSettings`) and the bot editor list. */
+export interface ModelChoice { id: string; name: string; efforts?: string[] }
+/**
+ * An engine's models as Trace reads them, to choose by name: Claude Code's from the catalog, Codex's and Gemini CLI's as
+ * the CLI lists them, a custom agent's as its definition or ACP server offers them (IDs such as Hermes' `provider:model`,
+ * shown as they are). Codex's additional (hidden) models only when one is already chosen, as its picker shows them.
+ */
+export function modelChoices(list: { engine: 'claude' | 'custom'; ids: readonly string[] } | { engine: 'codex'; models: readonly import('./workbench').CodexModel[] } | { engine: 'gemini'; models: readonly { model: string; displayName: string }[] }, current = ''): ModelChoice[] {
+  if ('ids' in list) { const named = list.engine === 'claude'; return list.ids.map((id) => ({ id, name: named ? modelLabel(id) : id })); }
+  if (list.engine === 'gemini') return list.models.map((item) => ({ id: item.model, name: item.displayName || item.model }));
+  return list.models.filter((item) => !item.hidden || item.model === current).map((item) => ({ id: item.model, name: item.displayName || modelLabel(item.model), ...(item.reasoningEfforts.length ? { efforts: item.reasoningEfforts } : {}) }));
+}

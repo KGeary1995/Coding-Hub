@@ -1,16 +1,22 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ANSWERED } from '../../../shared/terminal-approval';
+import { WATCH_ONLY } from '../../../shared/settings-index';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import http from 'node:http';
 import net from 'node:net';
 import { Duplex } from 'node:stream';
 import type { RunReference, RunningSession } from '../../../shared/ipc';
-import { eventJSON, RemoteServer, type RemoteHost } from './remote-server';
+import { eventJSON, RemoteServer, STREAMS_PER_DEVICE, type RemoteHost } from './remote-server';
+import { MAX_SEATS } from '../../../shared/table-seats';
 import { HubError } from '../cli/engine-adapter';
+import { DEFAULT_PREFERENCES, type HubPreferences } from '../../../shared/hub';
+import { phoneSettings, withPhoneSettings } from '../../../shared/phone-settings';
 import { localScreenToken, ScreenService, SHARE_FILE } from './screen-service-server';
 import { openTraceScreen } from './screen-sharing';
-import { serveFailure, stopServing, TAILSCALE_DNS_SETTINGS, tailscaleEnvironment, tailscaleExecutable, tailscalePeers, tailscaleState } from './tailscale';
+import { serveFailure, stopServing, TAILSCALE_DNS_SETTINGS, tailscaleEnvironment, tailscaleExecutable, tailnetAddresses, tailscalePeers, tailscaleState } from './tailscale';
 
 const cleanup: (() => Promise<void> | void)[] = [];
 const titles = ['Claude Code', 'Codex'];
@@ -42,6 +48,8 @@ async function paired(server: RemoteServer) {
   const response = await fetch(base(server) + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Test phone' }) });
   return (await response.json() as { token: string }).token;
 }
+/** Pairs a phone that may start and stop agents (and so type, answer and chat), returning its key. */
+async function runner(server: RemoteServer) { const token = await paired(server); const phone = server.status().devices.at(-1)!; server.setCanRun(phone.id, true); return token; }
 /** Links a computer (pairing with its machine id), returning its key. */
 async function computer(server: RemoteServer) {
   const code = server.pair('computer').pairing!.code;
@@ -77,6 +85,24 @@ describe('phone remote', () => {
     for (const pathname of ['/../secret.json', '/assets/../../secret.json', '/%2e%2e/secret.json', '/missing.js', '/assets/', '/.hidden.js', '/index.txt']) expect((await request(server, pathname)).status, pathname).toBe(404);
   });
 
+  it('sends the build’s brotli or gzip copy to a phone that takes it, with Content-Encoding, and the plain file otherwise (audit A7)', async () => {
+    const { server } = await remote(); await server.setEnabled(true);
+    const phone = (server as unknown as { phoneRoot: string }).phoneRoot; const text = 'console.log("compressible");'.repeat(100);
+    fs.writeFileSync(path.join(phone, 'assets', 'big-9f8e.js'), text);
+    fs.writeFileSync(path.join(phone, 'assets', 'big-9f8e.js.br'), zlib.brotliCompressSync(text)); fs.writeFileSync(path.join(phone, 'assets', 'big-9f8e.js.gz'), zlib.gzipSync(text));
+    const raw = (encoding: string) => new Promise<{ headers: http.IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: server.address!, path: '/assets/big-9f8e.js', headers: encoding ? { 'Accept-Encoding': encoding } : {} }, (response) => { const chunks: Buffer[] = []; response.on('data', (chunk: Buffer) => chunks.push(chunk)); response.on('end', () => resolve({ headers: response.headers, body: Buffer.concat(chunks) })); });
+      req.on('error', reject); req.end();
+    });
+    const br = await raw('gzip, deflate, br'); expect(br.headers['content-encoding']).toBe('br'); expect(br.headers.vary).toMatch(/Accept-Encoding/); expect(zlib.brotliDecompressSync(br.body).toString()).toBe(text);
+    const gz = await raw('gzip'); expect(gz.headers['content-encoding']).toBe('gzip'); expect(zlib.gunzipSync(gz.body).toString()).toBe(text);
+    const plain = await raw(''); expect(plain.headers['content-encoding']).toBeUndefined(); expect(plain.body.toString()).toBe(text);
+    // A file with no copy (the test page) is sent as it is; a copy is never reached by its own name.
+    expect((await raw('br')).headers['content-type']).toMatch(/javascript/);
+    expect((await request(server, '/', { 'Accept-Encoding': 'br' })).body).toContain('Pair this phone');
+    expect((await request(server, '/assets/big-9f8e.js.br')).status).toBe(404);
+  });
+
   it('refuses unknown host names, cross-site requests and Tailscale Funnel traffic', async () => {
     const { server } = await remote(); await server.setEnabled(true);
     expect((await request(server, '/', { Host: 'evil.example' })).status).toBe(421);
@@ -103,12 +129,55 @@ describe('phone remote', () => {
     const garbled = await pair('not json'); expect(garbled.status).toBe(400); expect(await garbled.json()).toEqual({ error: 'The request was not valid JSON.' });
   });
 
+  it('takes two chat requests from a device at a time, and keeps as many of its streams as the largest Round Table needs', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const token = await runner(server); const other = await runner(server);
+    // Two requests still sending their bodies hold the device's places.
+    const open = () => { const req = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/chat', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }); const answer = new Promise<number>((resolve) => req.on('response', (response) => { response.resume(); resolve(response.statusCode!); })); req.on('error', () => {}); req.write('{"action":"send",'); return { req, answer }; };
+    const chat = (key: string) => fetch(base(server) + '/api/chat', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: '{}' });
+    // Asked until the two have reached the server (a fixed 50 ms was not always enough on a CI runner: 400, not 429).
+    const first = open(); const second = open(); let refused = await chat(token);
+    for (let i = 0; i < 100 && refused.status !== 429; i++) { await new Promise((resolve) => setTimeout(resolve, 20)); refused = await chat(token); }
+    expect(refused.status).toBe(429); expect(((await refused.json()) as { error: string }).error).toMatch(/still sending/);
+    // Before, a Stop or an approval got 429 too while two sends (images, say) were in flight. Now it goes on (here to a channel that
+    // takes no chat messages, 409); a send does not, nor anything larger than a steering request.
+    const steer = (body: unknown) => fetch(base(server) + '/api/chat', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const run = { sessionId: 's1', runId: '00000000-0000-4000-8000-000000000000' };
+    for (const body of [{ ...run, action: 'interrupt' }, { ...run, action: 'answer', requestId: 'r1', allow: true }, { ...run, action: 'table-stop' }]) expect((await steer(body)).status, body.action).toBe(409);
+    expect((await steer({ ...run, action: 'send', text: 'hi', images: [] })).status).toBe(429);
+    expect((await steer({ ...run, action: 'interrupt', padding: 'x'.repeat(600 * 1024) })).status).toBe(429);
+    // Another device is not held up; a finished request gives its place back.
+    expect((await chat(other)).status).toBe(400);
+    first.req.end('"x":1}'); expect(await first.answer).toBe(400); expect((await chat(token)).status).toBe(400);
+    second.req.end('}'); await second.answer;
+    // A phone showing a full Round Table follows each seat on a stream of its own: all stay open (at four, a table of five reconnected in a loop).
+    expect(STREAMS_PER_DEVICE).toBeGreaterThanOrEqual(MAX_SEATS);
+    const live = (server as unknown as { streams: Set<{ device: string }> }).streams;
+    const streams = Array.from({ length: STREAMS_PER_DEVICE + 1 }, () => new AbortController()); cleanup.push(() => { for (const controller of streams) controller.abort(); });
+    const follow = async (controller: AbortController) => (await fetch(base(server) + '/api/stream?sessionId=s1', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })).body!.getReader();
+    const readers = []; for (const controller of streams.slice(0, MAX_SEATS)) readers.push(await follow(controller));
+    expect(live.size).toBe(MAX_SEATS);
+    // One more than the limit ends the device's oldest, not itself.
+    for (const controller of streams.slice(MAX_SEATS)) readers.push(await follow(controller));
+    const ended = async (reader: ReadableStreamDefaultReader<Uint8Array>) => { for (;;) { const { done } = await reader.read(); if (done) return true; } };
+    expect(await ended(readers[0])).toBe(true);
+    expect(live.size).toBe(STREAMS_PER_DEVICE);
+  });
+
   it('keeps a pairing code when the list filled up after it was made, and says what to do', async () => {
     const { server, root } = await remote(); await server.setEnabled(true); const code = server.pair().pairing!.code;
     const full = Array.from({ length: 20 }, (_, index) => ({ id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, name: `Phone ${index}`, tokenHash: 'a'.repeat(64), createdAt: new Date().toISOString(), lastSeen: null }));
     fs.writeFileSync(path.join(root, 'remote-devices.json'), JSON.stringify(full));
     const response = await fetch(base(server) + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Phone' }) });
     expect(response.status).toBe(409); expect((await response.json() as { error: string }).error).toMatch(/Remove one/); expect(server.status().pairing?.code).toBe(code);
+  });
+
+  it('refuses a computer link code from a phone, which sends no machine id, and keeps the code for the computer', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const code = server.pair('computer').pairing!.code;
+    const response = await fetch(base(server) + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'iPhone' }) });
+    expect(response.status).toBe(409); expect((await response.json() as { error: string }).error).toMatch(/for linking another computer, not a phone/);
+    expect(server.status().devices).toEqual([]); expect(server.status().pairing?.code).toBe(code);
+    const laptop = await fetch(base(server) + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Laptop', machineId: '6f1c2b9e-1d2a-4c3b-8e4f-5a6b7c8d9e0f' }) });
+    expect(laptop.status).toBe(200); expect(server.status().devices).toMatchObject([{ kind: 'computer', canRun: true }]);
   });
 
   it('starts once when asked twice at once, and a stop during a start leaves it off', async () => {
@@ -137,41 +206,26 @@ describe('phone remote', () => {
     expect(server.status().devices).toHaveLength(1); expect(server.status().pairing).toBeNull();
   });
 
-  it('links the person\'s own computers without a code only when Tailscale Serve vouches for the same login', async () => {
-    const { server, root } = await remote(); await server.setEnabled(true); server.identity = { id: '11111111-1111-4111-8111-111111111111', name: 'Desk' };
+  it('never links a computer without a code: Tailscale Serve vouching for the same login only lets it say who it is', async () => {
+    const { server } = await remote(); await server.setEnabled(true); server.identity = { id: '11111111-1111-4111-8111-111111111111', name: 'Desk' };
     const MACHINE = '6f1c2b9e-1d2a-4c3b-8e4f-5a6b7c8d9e0f'; const me = { 'Tailscale-User-Login': 'Person@Example.com' };
     const hello = (headers: Record<string, string>) => fetch(base(server) + '/api/hello', { headers });
-    const autoLink = (headers: Record<string, string>, machineId = MACHINE) => fetch(base(server) + '/api/auto-link', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ name: 'Laptop', machineId }) });
-    const shown: string[][] = []; server.onAutoLinked = (name, machineId) => { shown.push([name, machineId]); };
+    const autoLink = (headers: Record<string, string>) => fetch(base(server) + '/api/auto-link', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ name: 'Laptop', machineId: MACHINE }) });
     // Not serving on the tailnet, or no login known: nobody is vouched for.
-    expect((await hello(me)).status).toBe(403); expect((await autoLink(me)).status).toBe(403);
+    expect((await hello(me)).status).toBe(403);
     server.tailscale = { ...server.tailscale, host: 'desk.example.ts.net', serving: true, login: 'person@example.com' };
     // Someone else's login, a tagged device or a request without Serve's header, and Funnel traffic, are refused.
     const strangers: Record<string, string>[] = [{}, { 'Tailscale-User-Login': 'someone@else.com' }, { ...me, 'Tailscale-Funnel-Request': '?1' }];
-    for (const headers of strangers) { expect((await hello(headers)).status).toBe(403); expect((await autoLink(headers)).status).toBe(403); }
+    for (const headers of strangers) expect((await hello(headers)).status).toBe(403);
     expect(await (await hello(me)).json()).toEqual({ computer: { id: '11111111-1111-4111-8111-111111111111', name: 'Desk' } });
-    // Its own identity is not a computer to link. (Serve says nothing of the device type: whatever asks gets a computer's key.)
-    expect((await autoLink(me, '11111111-1111-4111-8111-111111111111')).status).toBe(400); expect(shown).toEqual([]);
-    const response = await autoLink(me); expect(response.status).toBe(200);
-    const body = await response.json() as { token: string; device: { kind: string }; computer: { id: string } };
-    expect(body.device.kind).toBe('computer'); expect(body.computer.id).toBe('11111111-1111-4111-8111-111111111111');
-    expect((await fetch(base(server) + '/api/channels', { headers: { Authorization: `Bearer ${body.token}` } })).status).toBe(200);
-    expect(fs.readFileSync(path.join(root, 'remote-devices.json'), 'utf8')).not.toContain(body.token);
-    // Linking again replaces the key rather than adding a second one.
-    await autoLink(me); expect(server.status().devices.filter((device) => device.kind === 'computer')).toHaveLength(1);
-    // The person here is told each time a computer links itself.
-    expect(shown).toEqual([['Laptop', MACHINE], ['Laptop', MACHINE]]);
-    // Removed here, Trace there (the same machine id) needs a code again; linked with a code, it may link itself again.
-    server.revoke(server.status().devices[0].id);
-    const refused = await autoLink(me); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: 'This computer was removed there. Link it with a code from Settings → Other computers.' });
-    expect(server.status().devices).toEqual([]); expect(shown).toHaveLength(2);
-    // The id is the caller's word: one that sends a new id is not refused, and only the notification shows it.
-    const other = '7a2d3c4b-5e6f-4a1b-9c8d-0e1f2a3b4c5d'; expect((await autoLink(me, other)).status).toBe(200); expect(shown.at(-1)).toEqual(['Laptop', other]);
-    server.revoke(server.status().devices[0].id);
-    await computer(server); expect((await autoLink(me)).status).toBe(200);
-    // Turned off, a code is needed again; turning phone access off and on keeps the choice.
-    expect(server.setAutoLink(false).autoLink).toBe(false); expect((await autoLink(me)).status).toBe(403);
-    await server.setEnabled(false); await server.setEnabled(true); expect(server.autoLink).toBe(false);
+    // An older Trace's auto-link (or any program on that login) gets no key, and is told how to link.
+    for (const headers of [me, ...strangers.slice(0, 2)]) {
+      const refused = await autoLink(headers); expect(refused.status).toBe(403);
+      expect(await refused.json()).toEqual({ error: 'Linking needs a code. Make one in Settings → Phone and computers on one computer, and enter it on the other.' });
+    }
+    expect(server.status().devices).toEqual([]); expect(server.status()).not.toHaveProperty('autoLink');
+    // A code made here still links it.
+    const token = await computer(server); expect((await fetch(base(server) + '/api/channels', { headers: { Authorization: `Bearer ${token}` } })).status).toBe(200);
   });
 
   it('drops a pairing code after ten wrong tries', async () => {
@@ -192,7 +246,7 @@ describe('phone remote', () => {
   });
 
   it('streams the current screen, live output and waiting prompts, and passes typing to the CLI', async () => {
-    const { server, writes } = await remote(); await server.setEnabled(true); const token = await paired(server);
+    const { server, writes } = await remote(); await server.setEnabled(true); const token = await runner(server);
     server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', pid: 1, cwd: '/p', engine: 'claude' });
     server.onSessionEvent({ type: 'data', sessionId: 's1', runId: 'r1', data: 'earlier output\r\n' });
     const seen = await events(server, token, 's1', 4, () => {
@@ -210,8 +264,38 @@ describe('phone remote', () => {
     expect((await send({ sessionId: 's1', runId: 'r1', data: 'x'.repeat(5000) })).status).toBe(400);
   });
 
+  it('says input failed when it waited for its turn’s snapshot and the run ended meanwhile, and keeps the prompt waiting', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const token = await runner(server);
+    (server as unknown as { host: RemoteHost }).host.write = () => Promise.reject(new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'));
+    server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', pid: 1, cwd: '/p', engine: 'claude' });
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Approval requested: npm test', at: new Date().toISOString() });
+    const response = await fetch(base(server) + '/api/input', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 's1', runId: 'r1', data: '\r' }) });
+    expect(response.status).toBe(409); expect(await response.json()).toEqual({ error: 'This process has ended or the channel reference is stale.' });
+    expect(server.channels()[0].attention).toBe('Approval requested: npm test');
+  });
+  it('says what a channel waits for, and refuses Allow or Deny once that request was answered, telling alike requests apart by id', async () => {
+    const { server, writes } = await remote(); await server.setEnabled(true); const token = await runner(server);
+    const bash = 'Claude needs your permission to use Bash'; const ask = () => server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: bash, kind: 'permission', at: new Date().toISOString() });
+    server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', pid: 1, cwd: '/p', engine: 'claude' });
+    ask(); const first = server.channels()[0].attentionId!;
+    expect(server.channels()[0]).toMatchObject({ attention: bash, waitingFor: 'permission' }); expect(first).toBeTruthy();
+    const send = (body: unknown) => fetch(base(server) + '/api/input', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    // The same words asked again are another request: an answer to the first is refused, and nothing reaches the CLI.
+    ask(); const second = server.channels()[0].attentionId!; expect(second).not.toBe(first);
+    const stale = await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: first });
+    expect(stale.status).toBe(409); expect(await stale.json()).toEqual({ error: ANSWERED, answered: true }); expect(writes).toEqual([]);
+    expect((await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: second })).status).toBe(200); expect(writes).toHaveLength(1);
+    // Answered (by that tap, or on the computer): another tap on it is refused too; the next request takes answers again.
+    expect((await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: second })).status).toBe(409);
+    ask(); expect((await send({ sessionId: 's1', runId: 'r1', data: 'y', attention: server.channels()[0].attentionId })).status).toBe(200);
+    // A question, or an attention from a Trace that does not say, carries no kind.
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Pick one', kind: 'question', at: new Date().toISOString() });
+    expect(server.channels()[0].waitingFor).toBe('question');
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Waiting', at: new Date().toISOString() });
+    expect(server.channels()[0].waitingFor).toBeUndefined();
+  });
   it('refuses input from a phone removed while its request was still arriving', async () => {
-    const { server, writes } = await remote(); await server.setEnabled(true); const token = await paired(server);
+    const { server, writes } = await remote(); await server.setEnabled(true); const token = await runner(server);
     const result = new Promise<number>((resolve, reject) => {
       const req = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/input', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }, (response) => { response.resume(); resolve(response.statusCode!); });
       req.on('error', reject); req.write('{"sessionId":"s1","runId":"r1",');
@@ -236,6 +320,14 @@ describe('phone remote', () => {
     expect(response.status).toBe(200); expect(server.status().devices).toHaveLength(2);
   });
 
+  it('tells connected phones, not linked computers, that bots’ chats changed, so a phone showing one reads them again (docs/bots.md, section 22)', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const token = await paired(server); const linked = await computer(server);
+    const seen = await events(server, token, null, 2, () => server.botChatsChanged());
+    expect(seen.map((event) => event.type)).toContain('bot-chats'); expect(seen.find((event) => event.type === 'bot-chats')!.data).toEqual({});
+    // A linked computer's tab shows channels only: its stream gets the next channel list, never this event.
+    const other = await events(server, linked, null, 2, () => { server.botChatsChanged(); titles[0] = 'Renamed'; server.channelsChanged(); });
+    expect(other.map((event) => event.type)).not.toContain('bot-chats');
+  });
   it('tells connected phones when the saved channels change, and only when the list they see is different', async () => {
     const { server } = await remote(); await server.setEnabled(true); const token = await paired(server);
     const seen = await events(server, token, null, 2, () => { titles[0] = 'Renamed'; server.channelsChanged(); });
@@ -260,11 +352,20 @@ describe('phone remote', () => {
     server.channelsChanged(); expect(failures.has('gone')).toBe(false);
   });
 
+  it('keeps a watch-only phone from taking a channel to its size by force, and lets it ask without force and mark what it saw', async () => {
+    const { server, running } = await remote(); const resizes: number[][] = []; Object.assign(running[0], { cols: 120, rows: 40 });
+    (server as unknown as { host: RemoteHost }).host.resize = (_reference, cols, rows) => { resizes.push([cols, rows]); Object.assign(running[0], { cols, rows }); };
+    await server.setEnabled(true); const token = await paired(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const size = (force: boolean) => fetch(base(server) + '/api/size', { method: 'POST', headers, body: JSON.stringify({ sessionId: 's1', runId: 'r1', cols: 40, rows: 20, ...(force ? { force } : {}) }) });
+    const forced = await size(true); expect(forced.status).toBe(403); expect(await forced.json()).toEqual({ error: WATCH_ONLY }); expect(resizes).toEqual([]);
+    expect((await size(false)).status).toBe(200);
+    expect((await fetch(base(server) + '/api/seen', { method: 'POST', headers, body: JSON.stringify({ sessionId: 's1' }) })).status).toBe(200);
+  });
   it('gives a channel back once no stream of the phone that sized it follows it any more', async () => {
     const { server, running } = await remote(); const resizes: number[][] = [];
     Object.assign(running[0], { cols: 120, rows: 40 });
     (server as unknown as { host: RemoteHost }).host.resize = (_reference, cols, rows) => { resizes.push([cols, rows]); Object.assign(running[0], { cols, rows }); };
-    await server.setEnabled(true); const token = await paired(server); const id = server.status().devices[0].id;
+    await server.setEnabled(true); const token = await runner(server); const id = server.status().devices[0].id;
     // "Fit to phone" that arrived after the phone's stream had gone.
     const size = await fetch(base(server) + '/api/size', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 's1', runId: 'r1', cols: 40, rows: 20, force: true }) });
     expect(await size.json()).toEqual({ ok: true, held: true }); expect(resizes).toEqual([[40, 20]]);
@@ -288,7 +389,7 @@ describe('phone remote', () => {
     const { server, running } = await remote(); const resizes: number[][] = [];
     Object.assign(running[0], { cols: 120, rows: 40 }); const host = (server as unknown as { host: RemoteHost }).host;
     host.resize = (_reference, cols, rows) => { resizes.push([cols, rows]); Object.assign(running[0], { cols, rows }); };
-    await server.setEnabled(true); const token = await paired(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    await server.setEnabled(true); const token = await runner(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     // Asked without force (only watching): recorded, not drawn.
     await fetch(base(server) + '/api/size', { method: 'POST', headers, body: JSON.stringify({ sessionId: 's1', runId: 'r1', cols: 40, rows: 20 }) }); expect(resizes).toEqual([]);
     // It types into that channel: it leads, at its size.
@@ -296,6 +397,56 @@ describe('phone remote', () => {
     // The desktop's tile focused: the desktop leads again; nothing changes by itself after that.
     server.desktopFocus('s1'); expect(resizes).toEqual([[40, 20], [120, 40]]);
     await new Promise((resolve) => setTimeout(resolve, 100)); expect(resizes).toHaveLength(2);
+  });
+
+  it('lets a phone read and change the everyday settings only, and refuses every computer-only one', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host;
+    // The host as main.ts wires it: the saved preferences, with a phone's change put into them and nothing else touched.
+    let saved: HubPreferences = { ...DEFAULT_PREFERENCES, driveDirectory: 'D:\\Drive', syncDevices: true, dailyTokens: 500000 }; const changes: unknown[] = [];
+    host.settings = () => phoneSettings(saved); host.changeSettings = (change) => { changes.push(change); saved = withPhoneSettings(saved, change); };
+    await server.setEnabled(true); const token = await paired(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const read = () => fetch(base(server) + '/api/settings', { headers }); const change = (body: unknown, as = headers) => fetch(base(server) + '/api/settings', { method: 'POST', headers: as, body: JSON.stringify(body) });
+    // No key, no settings.
+    expect((await fetch(base(server) + '/api/settings')).status).toBe(401); expect((await change({ alerts: false }, { Authorization: 'Bearer wrong', 'Content-Type': 'application/json' })).status).toBe(401);
+    // Any paired phone reads the ten, and nothing else of the preferences (no folder, no sync).
+    expect(await (await read()).json()).toEqual({ useClaude: true, useCodex: true, useGemini: true, updateAgents: true, suggestReplies: true, suggestRepliesOthers: false, channelTools: false, automaticMemory: true, autoApplyRules: true, safeActions: true, taskPullRequests: true, watchPullRequests: true, autoCleanup: true, autoChecks: true, taskTools: true, alerts: true, dailyTokens: 500000, dailyCost: null, limitWarning: null });
+    // A watch-only phone (no Can start and stop agents) changes nothing, alerts and budgets included (2026-12-13).
+    const untouched = JSON.stringify(saved);
+    for (const body of [{ alerts: false }, { dailyCost: 12.5 }, { limitWarning: 90 }, { safeActions: false }, { watchPullRequests: false }]) { const refused = await change(body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY }); }
+    // The right is judged before the body is read: even a body that is not settings at all is refused as watch-only, not read and found wanting.
+    expect((await change({ driveDirectory: 'C:\\x' })).status).toBe(403);
+    expect(changes).toEqual([]); expect(JSON.stringify(saved)).toBe(untouched);
+    server.setCanRun(server.status().devices[0].id, true);
+    expect((await change({ alerts: false, dailyCost: 12.5, limitWarning: 90 })).status).toBe(200);
+    const answer = await change({ safeActions: false, taskPullRequests: false }); expect(answer.status).toBe(200); expect(await answer.json()).toMatchObject({ safeActions: false, taskPullRequests: false, autoChecks: true, alerts: false, dailyCost: 12.5, limitWarning: 90 });
+    expect(await (await change({ watchPullRequests: false, autoCleanup: false })).json()).toMatchObject({ watchPullRequests: false, autoCleanup: false }); expect(saved).toMatchObject({ watchPullRequests: false, autoCleanup: false });
+    // The everyday switches the computer's Settings has (engines, updates, suggestions, channel tools, memory, rules) and bots' quiet hours (two clock times; its zone is the computer's).
+    expect((await change({ useCodex: false, updateAgents: false, suggestReplies: false, channelTools: true, automaticMemory: false, autoApplyRules: false })).status).toBe(200);
+    expect(saved).toMatchObject({ useCodex: false, updateAgents: false, suggestReplies: false, channelTools: true, automaticMemory: false, autoApplyRules: false });
+    expect((await change({ quietHours: { from: '22:00', to: '07:00' } })).status).toBe(200); expect((await change({ quietHours: null })).status).toBe(200); expect(changes.slice(-2)).toEqual([{ quietHours: { from: '22:00', to: '07:00' } }, { quietHours: null }]);
+    // null clears a budget and puts the warning share back to its default.
+    expect((await change({ dailyTokens: null, limitWarning: null })).status).toBe(200); expect(saved.dailyTokens).toBeNull(); expect('limitWarning' in saved).toBe(false);
+    // The computer's other preferences are as they were.
+    expect(saved).toMatchObject({ driveDirectory: 'D:\\Drive', syncDevices: true, folderId: DEFAULT_PREFERENCES.folderId, terminalFontSize: 13 });
+    // A computer-only field is refused, alone or beside an allowed one, and nothing of that request is saved.
+    const before = JSON.stringify(saved); const count = changes.length;
+    for (const bad of [{ driveDirectory: 'C:\\Elsewhere' }, { syncDevices: false }, { folderId: 'abc' }, { alerts: true, driveDirectory: 'C:\\Elsewhere' }, { alerts: true, syncDevices: false }, { advancedTools: true },
+      { openAtLogin: false }, { closeToTray: false }, { quitWarning: false }, { backgroundRunner: false }, { resumeOnStart: false }, { terminalFontSize: 22 }, { terminalWebGL: true }, { prices: [] }, { recentProjects: ['C:\\x'] }, { tablePresets: [] },
+      { canRun: true }, { enabled: true }, { hooks: [{ program: 'C:\\x.exe' }] }, { preferences: { driveDirectory: 'C:\\x' } }, { __proto__: { driveDirectory: 'C:\\x' }, constructor: {} },
+      // In range and of its kind, as the computer's own Settings keeps them; and never nothing at all.
+      { useClaude: 'no' }, { quietHours: { from: '25:00', to: '07:00' } }, { quietHours: { from: '22:00', to: '22:00' } }, { quietHours: { from: '22:00', to: '07:00', timezone: 'Asia/Tokyo' } }, { quietHours: '22:00' }, { dailyTokens: 0 }, { dailyTokens: 1.5 }, { dailyCost: 0 }, { dailyCost: -1 }, { limitWarning: 49 }, { limitWarning: 100 }, { alerts: 'yes' }, { safeActions: 1 }, { watchPullRequests: 'no' }, { autoCleanup: 0 }, { worktreeSetup: false }, {}, [], 'alerts', null]) expect((await change(bad)).status, JSON.stringify(bad)).toBe(400);
+    expect(JSON.stringify(saved)).toBe(before); expect(changes).toHaveLength(count);
+    // A linked computer reads and changes the same ten (owner's decision, 2026-12-19), and nothing else: the computer-only fields stay refused for it too.
+    const laptop = await computer(server); const linked = { Authorization: `Bearer ${laptop}`, 'Content-Type': 'application/json' };
+    expect(await (await fetch(base(server) + '/api/settings', { headers: linked })).json()).toMatchObject({ alerts: false, dailyCost: 12.5 });
+    expect((await change({ alerts: true }, linked)).status).toBe(200); expect(saved.alerts).toBe(true); expect((await fetch(base(server) + '/api/settings')).status).toBe(401);
+    const keep = JSON.stringify(saved); const kept = changes.length;
+    for (const bad of [{ driveDirectory: 'C:\\Elsewhere' }, { alerts: true, syncDevices: false }, { hooks: [{ program: 'C:\\x.exe' }] }, { canRun: true }, {}]) expect((await change(bad, linked)).status, JSON.stringify(bad)).toBe(400);
+    expect(JSON.stringify(saved)).toBe(keep); expect(changes).toHaveLength(kept);
+    // A phone removed on the computer is refused.
+    server.revoke(server.status().devices.find((device) => device.kind === 'phone')!.id); expect((await change({ alerts: true })).status).toBe(401); expect(JSON.stringify(saved)).toBe(keep);
+    // A host without the hooks (an older wiring) answers that it cannot, and does not fail.
+    delete host.settings; const again = await paired(server); expect((await fetch(base(server) + '/api/settings', { headers: { Authorization: `Bearer ${again}` } })).status).toBe(409);
   });
 
   it('lets a phone that may start agents read and change a channel\'s settings, and no other phone', async () => {
@@ -314,6 +465,12 @@ describe('phone remote', () => {
     // What the window would not store is refused here: an unknown channel, a level or field it does not have, a model that is no ID.
     for (const bad of [{ sessionId: 'nope', title: 'x' }, { sessionId: 's1', permissions: 'everything' }, { sessionId: 's1', model: 'a model; rm -rf' }, { sessionId: 's1', account: 'work' }, { sessionId: 's1', title: '' }]) expect((await change(bad)).status, JSON.stringify(bad)).toBe(400);
     expect(changes).toHaveLength(1);
+    // Auto, which the phone's Channel sheet offers for Claude Code, is a level like the others (it was refused as unreadable).
+    expect((await change({ sessionId: 's1', permissions: 'auto' })).status).toBe(200); expect(changes.at(-1)).toEqual({ sessionId: 's1', permissions: 'auto' });
+    // Full access is asked for on the device first, and said so: without that (an older app) it is refused here, with a message to update; with it, it is not passed on to the window.
+    const before = changes.length; const unconfirmed = await change({ sessionId: 's1', permissions: 'full' }); expect(unconfirmed.status).toBe(400); expect((await unconfirmed.json() as { error: string }).error).toMatch(/confirmed.*Update Trace/); expect(changes).toHaveLength(before);
+    expect((await change({ sessionId: 's1', permissions: 'full', confirmFull: true })).status).toBe(200); expect(changes.at(-1)).toEqual({ sessionId: 's1', permissions: 'full' });
+    expect((await change({ sessionId: 's1', permissions: 'edits', confirmFull: false })).status).toBe(400);
     // Why the window refused reaches the phone.
     const refused = await change({ sessionId: 's1', model: 'refused' }); expect(refused.status).toBe(409); expect((await refused.json() as { error: string }).error).toContain('only while the channel is stopped');
   });
@@ -322,7 +479,7 @@ describe('phone remote', () => {
     const { server, running } = await remote(); const resizes: number[][] = [];
     Object.assign(running[0], { cols: 120, rows: 40 });
     (server as unknown as { host: RemoteHost }).host.resize = (_reference, cols, rows) => { resizes.push([cols, rows]); Object.assign(running[0], { cols, rows }); };
-    await server.setEnabled(true); const token = await paired(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    await server.setEnabled(true); const token = await runner(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     await fetch(base(server) + '/api/size', { method: 'POST', headers, body: JSON.stringify({ sessionId: 's1', runId: 'r1', cols: 40, rows: 20, force: true }) });
     const open = async () => { const controller = new AbortController(); const response = await fetch(base(server) + '/api/stream?sessionId=s1', { headers, signal: controller.signal }); await response.body!.getReader().read(); return controller; };
     const old = await open(); const live = await open(); const streams = (server as unknown as { streams: Set<unknown> }).streams;
@@ -334,7 +491,7 @@ describe('phone remote', () => {
   });
 
   it("passes a phone's force on to a linked computer and tells the phone whether it holds the size", async () => {
-    const { server } = await remote(); await server.setEnabled(true); const token = await paired(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+    const { server } = await remote(); await server.setEnabled(true); const token = await runner(server); const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const asked: unknown[] = []; let held: boolean | undefined = false;
     server.setRelay({ channels: () => [], snapshot: () => false, write: async () => {}, phoneKey: async () => { throw new Error('unused'); }, size: async (...args) => { asked.push(args); return held === undefined ? {} : { held }; } });
     const size = async (force?: boolean) => (await fetch(base(server) + '/api/size', { method: 'POST', headers, body: JSON.stringify({ sessionId: 'far', runId: 'r9', cols: 40, rows: 20, ...(force ? { force } : {}) }) })).json();
@@ -400,6 +557,58 @@ describe('channel controls', () => {
   });
 });
 
+describe('Done, seen on any screen', () => {
+  const seen = (server: RemoteServer, token: string, body: unknown) => fetch(base(server) + '/api/seen', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  it('lists the channels the window shows as Done, while they run, and clears one a phone or a linked computer looks at, here and in the window', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const told: string[] = []; server.onSeen = (sessionId) => told.push(sessionId);
+    // s2 is not running: a Done the window still holds for it is not published.
+    server.setDone(['s1', 's2']);
+    expect(server.channels().map((channel) => channel.done)).toEqual([true, undefined]); expect(server.channels('computer')[0].done).toBe(true);
+    const phone = await paired(server);
+    // Seen is for every phone, not only one that may start and stop agents.
+    expect((await seen(server, phone, { sessionId: 's1' })).status).toBe(200);
+    expect(server.channels()[0].done).toBeUndefined(); expect(told).toEqual(['s1']);
+    server.setDone(['s1']); expect((await seen(server, await computer(server), { sessionId: 's1' })).status).toBe(200);
+    expect(server.channels()[0].done).toBeUndefined(); expect(told).toEqual(['s1', 's1']);
+  });
+  it('refuses a request that is not exactly a channel id, an unknown channel, and an unpaired device', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const told: string[] = []; server.onSeen = (sessionId) => told.push(sessionId);
+    const phone = await paired(server); server.setDone(['s1']);
+    expect((await seen(server, phone, { sessionId: 's1', runId: 'r1' })).status).toBe(400);
+    expect((await seen(server, phone, { sessionId: '' })).status).toBe(400);
+    expect((await seen(server, phone, { sessionId: 'elsewhere' })).status).toBe(400);
+    expect((await seen(server, 'not-a-key', { sessionId: 's1' })).status).toBe(401);
+    expect(server.channels()[0].done).toBe(true); expect(told).toEqual([]);
+  });
+  it('tells streams when Done changes, and drops it when the run ends or starts again', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const phone = await paired(server);
+    const got = await events(server, phone, null, 2, () => server.setDone(['s1']));
+    expect(got.filter((event) => event.type === 'channels').map((event) => (event.data as { done?: true }[])[0].done)).toEqual([undefined, true]);
+    server.onSessionEvent({ type: 'started', sessionId: 's1', runId: 'r1', engine: 'claude', pid: 1, cwd: '/' } as never); expect(server.channels()[0].done).toBeUndefined();
+    server.setDone(['s1']); server.onSessionEvent({ type: 'exit', sessionId: 's1', runId: 'r1', exitCode: 0, signal: null } as never); expect(server.channels()[0].done).toBeUndefined();
+  });
+});
+
+describe('Ready and a plan at review, as the window shows them', () => {
+  it('marks a running channel Ready, or at review, as the window says, never while it waits, and Ready never while it is Replied', async () => {
+    const { server } = await remote();
+    // Nothing said yet (no window, or a computer before 1.72): no Ready, so the phone keeps showing Working as before.
+    expect(server.channels()[0].ready).toBeUndefined();
+    // Only a running channel is Ready: s2 has no run.
+    server.setTurns(['s1', 's2'], []); expect(server.channels().map((channel) => channel.ready)).toEqual([true, undefined]);
+    server.setDone(['s1']); expect(server.channels()[0].ready).toBeUndefined();
+    server.setDone([]); server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Claude needs your permission to use Bash' } as never);
+    expect(server.channels()[0].ready).toBeUndefined();
+    server.onSessionEvent({ type: 'answered', sessionId: 's1', runId: 'r1', at: new Date().toISOString() } as never);
+    server.setTurns([], ['s1']); expect(server.channels()[0]).toMatchObject({ review: true }); expect(server.channels()[0].ready).toBeUndefined();
+  });
+  it('tells streams when the window says a turn started or ended', async () => {
+    const { server } = await remote(); await server.setEnabled(true); server.setTurns(['s1'], []); const phone = await paired(server);
+    const got = await events(server, phone, null, 2, () => { server.setTurns([], []); });
+    expect(got.filter((event) => event.type === 'channels').map((event) => (event.data as { ready?: true }[])[0].ready)).toEqual([true, undefined]);
+  });
+});
+
 describe('failures, coaching and updates for other devices', () => {
   it('says why a channel stopped with an error until it starts again, and carries its coaching, reviewed on request', async () => {
     const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host;
@@ -408,7 +617,9 @@ describe('failures, coaching and updates for other devices', () => {
     await server.setEnabled(true);
     expect(server.channels()[0].coaching).toEqual({ id: tip.id, tips: ['Say what done looks like.'], review: null }); expect(server.channels()[1].coaching).toBeUndefined();
     const review = (token: string) => fetch(base(server) + '/api/coaching-review', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: tip.id }) });
-    expect((await review(await paired(server))).status).toBe(200); expect(server.channels()[0].coaching?.review?.advice).toBe('Name the page.');
+    // A review runs an agent here: a phone not allowed to start agents may not ask for one; a linked computer may.
+    expect((await review(await paired(server))).status).toBe(403); expect(server.channels()[0].coaching?.review).toBeNull();
+    expect((await review(await computer(server))).status).toBe(200); expect(server.channels()[0].coaching?.review?.advice).toBe('Name the page.');
     server.onSessionEvent({ type: 'exit', sessionId: 's2', runId: 'r2', exitCode: 1, signal: null, diagnostic: 'Claude Code exited with code 1\nmore' } as never);
     expect(server.channels()[1].failed).toBe('Claude Code exited with code 1');
     server.onSessionEvent({ type: 'started', sessionId: 's2', runId: 'r3', engine: 'claude', pid: 1, cwd: '/' } as never); expect(server.channels()[1].failed).toBeUndefined();
@@ -419,6 +630,53 @@ describe('failures, coaching and updates for other devices', () => {
     const update = (token: string) => fetch(base(server) + '/api/update', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: '{}' });
     const answer = await update(await computer(server)); expect(answer.status).toBe(200); expect(await answer.json()).toEqual({ message: 'Installing Trace 1.15.0 there.' });
     expect((await update(await paired(server))).status).toBe(403);
+  });
+});
+
+describe('restart and update from a linked computer (after 1.63.1)', () => {
+  const status = { version: '1.61.0', platform: 'darwin', running: 2, kept: 1, update: { phase: 'available' as const, availableVersion: '1.62.0', progress: null, message: 'Version 1.62.0 is available to download.', canUpdate: true, note: null } };
+  async function controlled() {
+    const made = await remote(); const host = (made.server as unknown as { host: RemoteHost }).host; const quits: string[] = []; const updates: boolean[] = [];
+    host.traceStatus = () => status;
+    // `from`: the asking computer's name as it was linked, for the notice once Trace is back here.
+    host.restart = async (from) => ({ message: 'Restarting Trace there.', quit: () => { quits.push(`quit from ${from}`); } });
+    host.traceUpdate = async (stopKept, from) => { expect(from).toBe('Laptop'); updates.push(stopKept); return stopKept ? { state: 'installing', version: '1.62.0', message: 'Installing.' } : { state: 'refused', reason: 'kept', version: '1.62.0', message: '1 channel there is kept running.' }; };
+    await made.server.setEnabled(true); return { ...made, host, quits, updates };
+  }
+  const post = (server: RemoteServer, pathname: string, token: string, body = '{}', headers: Record<string, string> = {}) => fetch(base(server) + pathname, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...headers }, body });
+  it('tells a linked computer how Trace is here, and never a phone', async () => {
+    const { server } = await controlled();
+    const read = (token: string) => fetch(base(server) + '/api/trace-status', { headers: { Authorization: `Bearer ${token}` } });
+    const answer = await read(await computer(server)); expect(answer.status).toBe(200); expect(await answer.json()).toEqual(status);
+    expect((await read(await paired(server))).status).toBe(403); expect((await read('')).status).toBe(401);
+  });
+  it('restarts for a linked computer only after answering it, at most once a while, and never for a phone, a stranger or Funnel', async () => {
+    const { server, quits } = await controlled(); const laptop = await computer(server);
+    for (const token of [await paired(server)]) expect((await post(server, '/api/trace-restart', token)).status).toBe(403);
+    expect((await post(server, '/api/trace-restart', 'x'.repeat(43))).status).toBe(401);
+    expect((await post(server, '/api/trace-restart', laptop, '{}', { 'Tailscale-Funnel-Request': '?1' })).status).toBe(403);
+    // Nothing but an empty body: no command, no path, nothing else rides along.
+    expect((await post(server, '/api/trace-restart', laptop, '{"command":"rm -rf /"}')).status).toBe(400); expect(quits).toEqual([]);
+    const answer = await post(server, '/api/trace-restart', laptop); expect(answer.status).toBe(200); expect(await answer.json()).toEqual({ message: 'Restarting Trace there.' });
+    for (let i = 0; i < 50 && !quits.length; i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(quits).toEqual(['quit from Laptop']);
+    const again = await post(server, '/api/trace-restart', laptop); expect(again.status).toBe(429); expect(quits).toHaveLength(1);
+  });
+  it('says why it will not restart', async () => {
+    const { server, host, quits } = await controlled(); host.restart = async () => { throw new HubError('RESTART_REFUSED', 'Something is running there.'); };
+    const answer = await post(server, '/api/trace-restart', await computer(server)); expect(answer.status).toBe(409); expect(await answer.json()).toEqual({ error: 'Something is running there.' }); expect(quits).toEqual([]);
+  });
+  it('updates for a linked computer: a refusal costs nothing, so it can confirm and ask again; then at most once a while', async () => {
+    const { server, updates } = await controlled(); const laptop = await computer(server);
+    expect((await post(server, '/api/trace-update', await paired(server))).status).toBe(403);
+    expect((await post(server, '/api/trace-update', laptop, '{"stopKept":"yes"}')).status).toBe(400);
+    expect((await post(server, '/api/trace-update', laptop, '{"url":"https://example.com/evil.exe"}')).status).toBe(400); expect(updates).toEqual([]);
+    expect(await (await post(server, '/api/trace-update', laptop)).json()).toMatchObject({ state: 'refused', reason: 'kept' });
+    expect(await (await post(server, '/api/trace-update', laptop, '{"stopKept":true}')).json()).toMatchObject({ state: 'installing' }); expect(updates).toEqual([false, true]);
+    expect((await post(server, '/api/trace-update', laptop, '{"stopKept":true}')).status).toBe(429); expect(updates).toHaveLength(2);
+  });
+  it('turns a body that is too large away before reading it whole', async () => {
+    const { server, updates } = await controlled();
+    expect((await post(server, '/api/trace-update', await computer(server), JSON.stringify({ stopKept: true, pad: 'x'.repeat(5000) }))).status).toBe(413); expect(updates).toEqual([]);
   });
 });
 
@@ -461,7 +719,7 @@ describe('phone screen', () => {
     await server.setEnabled(true);
     const ticketFor = async (token: string) => fetch(base(server) + '/api/screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
     expect((await ticketFor(await computer(server))).status).toBe(403);
-    const { ticket } = await (await ticketFor(await paired(server))).json() as { ticket: string };
+    const { ticket } = await (await ticketFor(await runner(server))).json() as { ticket: string };
     const socket = new WebSocket(`ws://127.0.0.1:${server.address}/api/screen?ticket=${ticket}`); socket.binaryType = 'arraybuffer';
     const greeting = await new Promise<string>((resolve, reject) => { socket.onmessage = (event) => resolve(Buffer.from(event.data as ArrayBuffer).toString()); socket.onerror = () => reject(new Error('refused')); });
     expect(greeting).toBe('RFB 003.889\n');
@@ -479,7 +737,7 @@ describe('phone screen', () => {
     const { server } = await remote();
     (server as unknown as { host: RemoteHost }).host.screenTarget = () => ({ host: '127.0.0.1', port: (vnc.address() as net.AddressInfo).port });
     await server.setEnabled(true);
-    const { ticket } = await (await fetch(base(server) + '/api/screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${await paired(server)}` } })).json() as { ticket: string };
+    const { ticket } = await (await fetch(base(server) + '/api/screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${await runner(server)}` } })).json() as { ticket: string };
     // A phone that opens the screen and then reads nothing.
     const client = net.connect(server.address!, '127.0.0.1'); client.on('error', () => {}); cleanup.push(() => { client.destroy(); });
     await new Promise<void>((resolve) => client.once('connect', () => resolve()));
@@ -519,7 +777,7 @@ describe('phone screen of a Windows computer', () => {
   it('needs Can start and stop agents for the phone, and says where to turn it on', async () => {
     const { ticket, viewers } = await windows();
     const response = await ticket(); expect(response.status).toBe(403);
-    expect((await response.json() as { error: string }).error).toBe('This phone can’t see or control this computer’s screen. On the computer, turn on Settings → Phone access → Can start and stop agents for it.');
+    expect((await response.json() as { error: string }).error).toBe('This phone can’t see or control this computer’s screen. On the computer, turn on Settings → Phone and computers → Phone access → Can start and stop agents for it.');
     expect(viewers).toEqual([]);
   });
   it('refuses a ticket given while the setting was on once it is turned off', async () => {
@@ -634,17 +892,47 @@ describe('phone screen of a Windows computer', () => {
     const vnc = net.createServer((client) => { client.write('RFB 003.889\n'); client.on('error', () => {}); });
     await new Promise<void>((resolve) => vnc.listen(0, '127.0.0.1', resolve)); cleanup.push(() => new Promise<void>((resolve) => { vnc.close(() => resolve()); vnc.unref(); }));
     const { server } = await remote(); (server as unknown as { host: RemoteHost }).host.screenTarget = () => ({ host: '127.0.0.1', port: (vnc.address() as net.AddressInfo).port });
-    await server.setEnabled(true); const phone = await paired(server); const id = server.status().devices.find((device) => device.name === 'Test phone')!.id;
+    await server.setEnabled(true); const phone = await runner(server); const id = server.status().devices.find((device) => device.name === 'Test phone')!.id;
     const { ticket } = await (await fetch(base(server) + '/api/phone-screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${phone}` } })).json() as { ticket: string };
     const socket = new WebSocket(`ws://127.0.0.1:${server.address}/api/phone-screen?ticket=${ticket}`); cleanup.push(() => socket.close());
     expect(await new Promise((resolve) => { socket.onmessage = () => resolve('data'); socket.onerror = () => resolve('refused'); })).toBe('data');
     const closed = new Promise<boolean>((resolve) => { socket.onclose = () => resolve(true); setTimeout(() => resolve(false), 3000); });
     server.revoke(id); expect(await closed).toBe(true);
   });
-  it('leaves a Mac\'s own Screen Sharing to its password: no setting needed there', async () => {
+  it('gives a Mac\'s own Screen Sharing only to a phone that may start and stop agents, as Windows\' screen service', async () => {
     const { server } = await remote(); (server as unknown as { host: RemoteHost }).host.screenTarget = () => ({ host: '127.0.0.1', port: 5900 });
-    await server.setEnabled(true);
-    expect((await fetch(base(server) + '/api/phone-screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${await paired(server)}` } })).status).toBe(200);
+    await server.setEnabled(true); const token = await paired(server); const ask = () => fetch(base(server) + '/api/phone-screen-ticket', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
+    const refused = await ask(); expect(refused.status).toBe(403); expect((await refused.json() as { error: string }).error).toMatch(/Can start and stop agents/);
+    server.setCanRun(server.status().devices[0].id, true); expect((await ask()).status).toBe(200);
+  });
+  it('gives a linked computer showing this Mac\'s screen only what is newly copied here, never a phone', async () => {
+    const { server } = await remote(); let copied = 'old secret'; (server as unknown as { host: RemoteHost }).host.screenClipboard = () => copied;
+    await server.setEnabled(true); const linked = await computer(server); const phone = await paired(server);
+    let now = 1_000_000; const clock = vi.spyOn(Date, 'now').mockImplementation(() => now); cleanup.push(() => clock.mockRestore());
+    const ask = async (token: string) => { const response = await fetch(base(server) + '/api/screen-clipboard', { headers: { Authorization: `Bearer ${token}` } }); return { status: response.status, text: (await response.json() as { text?: string | null }).text }; };
+    expect((await ask(phone)).status).toBe(403);
+    // Opening the screen: what was copied before stays here, so the other computer's own clipboard is not replaced.
+    expect(await ask(linked)).toEqual({ status: 200, text: null });
+    now += 1000; expect((await ask(linked)).text).toBeNull();
+    now += 1000; copied = 'copied on the Mac'; expect((await ask(linked)).text).toBe('copied on the Mac');
+    now += 1000; expect((await ask(linked)).text).toBeNull();
+    // Closed for a while, then opened again: it starts afresh, and a copy made meanwhile is not pushed over its clipboard.
+    now += 60_000; copied = 'copied while nobody watched'; expect((await ask(linked)).text).toBeNull();
+    now += 1000; copied = ''; expect((await ask(linked)).text).toBeNull();
+  });
+  it('tells the phone why a Mac whose Screen Sharing is off closed its screen, and forgets that once the screen opens', async () => {
+    // A port nothing listens on: Screen Sharing turned off (a Mac always names 127.0.0.1:5900, on or off).
+    const spare = net.createServer(); await new Promise<void>((resolve) => spare.listen(0, '127.0.0.1', resolve)); let port = (spare.address() as net.AddressInfo).port; await new Promise<void>((resolve) => spare.close(() => resolve()));
+    const { server } = await remote(); (server as unknown as { host: RemoteHost }).host.screenTarget = () => ({ host: '127.0.0.1', port });
+    await server.setEnabled(true); const headers = { Authorization: `Bearer ${await runner(server)}` };
+    const open = async () => { const { ticket } = await (await fetch(base(server) + '/api/phone-screen-ticket', { method: 'POST', headers })).json() as { ticket: string }; const socket = new WebSocket(`ws://127.0.0.1:${server.address}/api/phone-screen?ticket=${ticket}`); cleanup.push(() => socket.close()); return new Promise((resolve) => { socket.onmessage = () => resolve('data'); socket.onerror = () => resolve('refused'); }); };
+    const problem = async () => (await (await fetch(base(server) + '/api/phone-screen-problem', { headers })).json() as { error: string | null }).error;
+    expect(await problem()).toBeNull(); expect(await open()).toBe('refused');
+    expect(await problem()).toMatch(/System Settings → General → Sharing → Screen Sharing/);
+    // Turned on: the reason does not stay for a later close.
+    const vnc = net.createServer((client) => { client.write('RFB 003.889\n'); client.on('error', () => {}); });
+    await new Promise<void>((resolve) => vnc.listen(0, '127.0.0.1', resolve)); cleanup.push(() => new Promise<void>((resolve) => { vnc.close(() => resolve()); vnc.unref(); })); port = (vnc.address() as net.AddressInfo).port;
+    expect(await open()).toBe('data'); expect(await problem()).toBeNull();
   });
   it('says how to turn sharing on when the computer shares no screen', async () => {
     const { server } = await remote(); await server.setEnabled(true);
@@ -701,6 +989,19 @@ describe('phone alerts', () => {
     expect((alerts[0].message.body as string).length).toBe(200);
     const attention = server.channels('computer')[0].attention!; expect(attention.length).toBe(1000); expect(attention.endsWith('…')).toBe(true);
   });
+  it('sends a bot’s news that opens the Bots page at that bot, each one (the bots pace their own), and nothing while Phone access is off', async () => {
+    const { server, alerts } = await remote(); const bot = '11111111-1111-4111-8111-111111111111';
+    expect(await server.botAlert(bot, 'Ops: Morning check', 'Off: not sent.')).toBe(false); expect(alerts).toEqual([]);
+    await server.setEnabled(true); expect(await server.botAlert(bot, 'Ops: Morning check', 'No phone has alerts on.')).toBe(false);
+    const token = await paired(server); await alertsApi(server, token, 'POST', subscription);
+    expect(await server.botAlert(bot, 'Ops: Morning check', 'The build is red.')).toBe(true); await server.botAlert(bot, 'Ops: Morning check', 'And again.'); await server.botAlert(null, 'While you were away: 2 updates', 'Ops; Standup');
+    expect(alerts.map((item) => item.message)).toEqual([
+      { title: 'Ops: Morning check', body: 'The build is red.', tag: `bot:${bot}`, view: 'bots', botId: bot },
+      { title: 'Ops: Morning check', body: 'And again.', tag: `bot:${bot}`, view: 'bots', botId: bot },
+      { title: 'While you were away: 2 updates', body: 'Ops; Standup', tag: 'bot:all', view: 'bots', botId: null },
+    ]);
+    expect(alerts[0].topic).toMatch(/^b[A-Za-z0-9_-]{24}$/); expect(alerts[2].topic).not.toBe(alerts[0].topic);
+  });
 });
 
 describe('tailscale state', () => {
@@ -718,7 +1019,9 @@ describe('tailscale state', () => {
     const installed = new Set<string>(); const candidates = ['/Applications/Tailscale.app/Contents/MacOS/Tailscale', 'tailscale'];
     expect(tailscaleExecutable((file) => installed.has(file), candidates)).toBe('tailscale');
     installed.add(candidates[0]);
-    expect(tailscaleExecutable((file) => installed.has(file), candidates)).toBe(candidates[0]);
+    expect(tailscaleExecutable((file) => installed.has(file), candidates, undefined)).toBe(candidates[0]);
+    // A test copy's own CLI (CODING_HUB_TAILSCALE) is the only one, even where the app is installed and it is not there yet.
+    expect(tailscaleExecutable((file) => installed.has(file), candidates, '/tmp/test-bin/tailscale')).toBe('/tmp/test-bin/tailscale');
   });
   it('runs Tailscale as a CLI when Trace was opened from the Dock, with no terminal environment', () => {
     expect(tailscaleEnvironment({ PATH: '/usr/bin' })).toEqual({ PATH: '/usr/bin', TERM: 'dumb' });
@@ -761,12 +1064,18 @@ describe('tailscale state', () => {
     expect(await tailscalePeers(runner({ 'status --json': JSON.stringify({ ...status, Self: { ...status.Self, Tags: ['tag:ci'] } }) }))).toEqual([]);
     expect(await tailscalePeers(runner({ 'status --json': JSON.stringify({ ...status, BackendState: 'Stopped' }) }))).toEqual([]);
   });
+
+  it('lists the addresses of this computer and every device in its tailnet, for bots’ http webhooks', async () => {
+    const status = { BackendState: 'Running', Self: { TailscaleIPs: ['100.101.1.2', 'FD7A:115C:A1E0::12'] }, Peer: { a: { TailscaleIPs: ['100.101.1.3'] }, b: {} } };
+    expect(await tailnetAddresses(runner({ 'status --json': JSON.stringify(status) }))).toEqual(['100.101.1.2', 'fd7a:115c:a1e0::12', '100.101.1.3']);
+    expect(await tailnetAddresses(runner({ 'status --json': JSON.stringify({ ...status, BackendState: 'Stopped' }) }))).toEqual([]);
+  });
 });
 
 describe('phone permissions and chat channels', () => {
   const RUN = '11111111-2222-4333-8444-555555555555';
   /** A remote whose host records starts, stops, adds and chat requests. */
-  async function chatRemote() {
+  async function chatRemote(extra: Partial<RemoteHost> = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
     const controls: unknown[] = []; const adds: unknown[] = []; const chats: unknown[] = [];
     const host: RemoteHost = {
@@ -777,6 +1086,7 @@ describe('phone permissions and chat channels', () => {
       add: async (engine, chat) => { adds.push({ engine, chat }); },
       agents: () => [{ id: 'fake-acp', name: 'Fake ACP', color: '#7c9cff', initials: 'FA', chat: true }, { id: 'aider', name: 'Aider', color: '#7c9cff', initials: 'AI' }],
       chat: (request) => { if (request.runId !== RUN) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'); chats.push(request); },
+      ...extra,
     };
     const server = new RemoteServer(root, host, 0, '', async () => 'sent'); cleanup.push(() => server.stop()); await server.setEnabled(true);
     return { root, server, controls, adds, chats };
@@ -798,6 +1108,54 @@ describe('phone permissions and chat channels', () => {
     clearTimeout(timer); controller.abort(); return seen;
   }
 
+  it('keeps a watch-only phone from typing, pressing keys, answering approvals or chatting, and says where to allow it', async () => {
+    const { server, chats } = await chatRemote(); const writes: string[] = []; (server as unknown as { host: RemoteHost }).host.write = async (_reference, data) => { writes.push(data); };
+    const token = await paired(server); const id = server.status().devices[0].id; const ref = { sessionId: 's1', runId: RUN };
+    server.onSessionEvent({ type: 'started', sessionId: 's1', runId: RUN, pid: 1, cwd: '/p', engine: 'claude' });
+    server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: RUN, message: 'Claude needs your permission to use Bash', kind: 'permission', at: new Date().toISOString() });
+    for (const body of [{ ...ref, data: 'hello' }, { ...ref, data: 'y' }, { ...ref, data: 'y', attention: 'a1' }]) {
+      const refused = await post(server, token, '/api/input', body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY });
+    }
+    for (const body of [{ action: 'send', ...ref, text: 'hi', images: [] }, { action: 'answer', ...ref, requestId: 'q1', allow: true }, { action: 'interrupt', ...ref }]) {
+      const refused = await post(server, token, '/api/chat', body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY });
+    }
+    expect(writes).toEqual([]); expect(chats).toEqual([]); expect(server.channels()[0].attention).toBe('Claude needs your permission to use Bash');
+    expect(WATCH_ONLY).toBe('This phone can watch only. Allow it to start and stop agents in Settings → Phone and computers on the computer.');
+    // Allowed, the same phone types and chats; a linked computer always may (it is never watch-only).
+    server.setCanRun(id, true);
+    expect((await post(server, token, '/api/input', { ...ref, data: 'y' })).status).toBe(200); expect((await post(server, token, '/api/chat', { action: 'interrupt', ...ref })).status).toBe(200);
+    const linked = await computer(server); expect((await post(server, linked, '/api/input', { ...ref, data: 'n' })).status).toBe(200);
+    expect(writes).toEqual(['y', 'n']);
+  });
+  it('keeps a watch-only phone from compacting a chat or sending its slash commands, and takes them from an allowed one and a linked computer', async () => {
+    const { server, chats } = await chatRemote(); const token = await paired(server); const ref = { sessionId: 's1', runId: RUN };
+    for (const body of [{ action: 'compact', ...ref }, { action: 'send', ...ref, text: '/compact', images: [] }, { action: 'send', ...ref, text: '/clear', images: [] }]) {
+      const refused = await post(server, token, '/api/chat', body); expect(refused.status).toBe(403); expect(await refused.json()).toEqual({ error: WATCH_ONLY });
+    }
+    expect(chats).toEqual([]); server.setCanRun(server.status().devices[0].id, true);
+    expect((await post(server, token, '/api/chat', { action: 'compact', ...ref })).status).toBe(200); expect((await post(server, await computer(server), '/api/chat', { action: 'compact', ...ref })).status).toBe(200);
+    expect(chats).toEqual([{ action: 'compact', ...ref }, { action: 'compact', ...ref }]);
+  });
+  it('opens a Round Table for a linked computer on that computer’s own channels, and for a phone only with the permission to start agents', async () => {
+    const { server, chats } = await chatRemote(); const open = { action: 'table-open', sessionId: 's1', runId: RUN, partner: { sessionId: 's2', runId: RUN }, driver: 'claude', rounds: 2 };
+    expect((await post(server, await paired(server), '/api/chat', open)).status).toBe(403); expect(chats).toEqual([]);
+    expect((await post(server, await computer(server), '/api/chat', open)).status).toBe(200); expect(chats).toEqual([open]);
+    // A seat that is not this computer's channel is unknown.
+    expect((await post(server, await computer(server), '/api/chat', { ...open, partner: { sessionId: 'elsewhere', runId: RUN } })).status).toBe(400);
+  });
+  it('adds the other agent’s chat beside an open one (like) only for a channel of this computer, to an allowed phone or a linked computer', async () => {
+    const { server, adds } = await chatRemote(); const token = await paired(server);
+    expect((await post(server, token, '/api/channel-add', { engine: 'codex', chat: true, like: 's1' })).status).toBe(403);
+    expect((await post(server, await computer(server), '/api/channel-add', { engine: 'codex', chat: true, like: 's1' })).status).toBe(200); expect(adds).toEqual([{ engine: 'codex', chat: true }]);
+    expect((await post(server, await computer(server), '/api/channel-add', { engine: 'codex', chat: true, like: 'elsewhere' })).status).toBe(400);
+  });
+  it('gives a device a running chat’s context size and last reply for the idle compact offer, and nothing for another agent’s run or an unknown channel', async () => {
+    const { server } = await chatRemote({ runContext: (runId) => runId === RUN ? { used: 250000, lastReply: '2026-12-19T08:00:00.000Z' } : null });
+    const token = await paired(server); const read = (sessionId: string, as = token) => get(server, as, `/api/run-context?sessionId=${sessionId}`);
+    expect(await read('s1')).toEqual({ status: 200, body: { context: { used: 250000, lastReply: '2026-12-19T08:00:00.000Z' } } });
+    expect(await read('s1', await computer(server))).toMatchObject({ status: 200 }); expect(await read('s2')).toEqual({ status: 200, body: { context: null } });
+    expect((await read('nope')).status).toBe(400); expect((await fetch(base(server) + '/api/run-context?sessionId=s1')).status).toBe(401);
+  });
   it('keeps a phone from starting, stopping or adding channels until it is allowed, and says where to allow it', async () => {
     const { root, server, controls, adds, chats } = await chatRemote(); const token = await paired(server);
     const phone = server.status().devices[0]; expect(phone).toMatchObject({ kind: 'phone', canRun: false });
@@ -806,9 +1164,19 @@ describe('phone permissions and chat channels', () => {
     expect((await get(server, token, '/api/me')).body).toMatchObject({ id: phone.id, name: 'Test phone', kind: 'phone', canRun: false });
     for (const [pathname, body] of [['/api/control', { sessionId: 's1', control: 'stop' }], ['/api/channel-add', { engine: 'claude', chat: true }], ['/api/chat', { action: 'table-open', sessionId: 's1', runId: RUN, partner: { sessionId: 's2', runId: RUN }, driver: 'claude', rounds: 1 }]] as const) {
       const response = await post(server, token, pathname, body);
-      expect(response.status, pathname).toBe(403); expect((await response.json() as { error: string }).error).toMatch(/Can start and stop agents/);
+      expect(response.status, pathname).toBe(403); expect((await response.json() as { error: string }).error).toMatch(/Can start and stop agents|can watch only/);
     }
     expect(controls).toEqual([]); expect(adds).toEqual([]); expect(chats).toEqual([]);
+  });
+
+  it('tells a phone the engines used on this computer, and passes on the host’s refusal of one switched off', async () => {
+    const adds: unknown[] = [];
+    const { server } = await chatRemote({ engines: () => ['claude'], add: async (engine, chat) => { if (engine === 'codex') throw new HubError('ENGINE_OFF', 'Codex is switched off on this computer. Turn it on in Settings → Agents to add its channels.'); adds.push({ engine, chat }); } });
+    const token = await paired(server); server.setCanRun(server.status().devices[0].id, true);
+    expect((await get(server, token, '/api/me')).body.engines).toEqual(['claude']);
+    const refused = await post(server, token, '/api/channel-add', { engine: 'codex', chat: true });
+    expect(refused.status).toBe(409); expect((await refused.json() as { error: string }).error).toMatch(/Codex is switched off/);
+    expect((await post(server, token, '/api/channel-add', { engine: 'claude' })).status).toBe(200); expect(adds).toEqual([{ engine: 'claude', chat: false }]);
   });
 
   it('lets an allowed phone start, stop and add channels (chat or terminal), and takes that back at once', async () => {
@@ -838,6 +1206,48 @@ describe('phone permissions and chat channels', () => {
     expect(() => server.setCanRun(server.status().devices.find((device) => device.kind === 'computer')!.id, false)).toThrow(/linked computer/);
   });
 
+  describe('the folder of a new channel', () => {
+    const app = path.resolve(os.tmpdir(), 'trace-app'); const other = path.resolve(os.tmpdir(), 'trace-other');
+    const projects = [{ directory: app, name: 'trace-app', open: true }, { directory: other, name: 'trace-other', open: false }];
+    const folderRemote = (extra: Partial<RemoteHost> = {}) => { const added: unknown[] = []; const changes: unknown[] = [];
+      return chatRemote({ projects: () => projects, add: async (engine, chat, like, agent, directory) => { added.push({ engine, chat, directory }); }, channelSettings: async (sessionId) => ({ sessionId, title: 'Claude Code', engine: 'claude', chat: true, running: false, directory: app, models: [] }), changeChannel: async (change) => { changes.push(change); }, ...extra }).then((made) => ({ ...made, added, changes })); };
+    it('lists this computer’s projects with their full folders, for a phone that may start agents only', async () => {
+      const { server } = await folderRemote(); const token = await paired(server);
+      const refused = await get(server, token, '/api/projects'); expect(refused.status).toBe(403); expect(refused.body.error).toMatch(/Can start and stop agents/);
+      server.setCanRun(server.status().devices[0].id, true);
+      expect(await get(server, token, '/api/projects')).toEqual({ status: 200, body: { projects } });
+      const old = await chatRemote(); const oldToken = await paired(old.server); old.server.setCanRun(old.server.status().devices[0].id, true);
+      expect((await get(old.server, oldToken, '/api/projects')).body).toEqual({ projects: [] });
+    });
+    it('starts a channel in a project the computer lists, and in no other folder', async () => {
+      const { server, added } = await folderRemote(); const token = await paired(server); server.setCanRun(server.status().devices[0].id, true);
+      expect((await post(server, token, '/api/channel-add', { engine: 'claude', chat: true, directory: other })).status).toBe(200);
+      // A folder is taken as the computer spells it, not as the caller does.
+      expect((await post(server, token, '/api/channel-add', { engine: 'shell', directory: `${app}${path.sep}` })).status).toBe(200);
+      expect(added).toEqual([{ engine: 'claude', chat: true, directory: other }, { engine: 'shell', chat: false, directory: app }]);
+      for (const directory of [path.resolve(os.tmpdir(), 'elsewhere'), 'trace-app', `${app}${path.sep}..${path.sep}trace-other`, `${app}/../../etc`, path.parse(app).root, 'a\0b']) {
+        const refused = await post(server, token, '/api/channel-add', { engine: 'claude', directory }); expect(refused.status, directory).toBe(400); expect((await refused.json() as { error: string }).error).toMatch(/projects/);
+      }
+      expect((await post(server, token, '/api/channel-add', { engine: 'claude', like: 's1', directory: app })).status).toBe(400);
+      expect(added).toHaveLength(2);
+    });
+    it('refuses a folder from a watch-only phone, and from a computer that lists no projects', async () => {
+      const { server, added } = await folderRemote(); const token = await paired(server);
+      expect((await post(server, token, '/api/channel-add', { engine: 'claude', directory: app })).status).toBe(403);
+      const old = await chatRemote(); const oldToken = await paired(old.server); old.server.setCanRun(old.server.status().devices[0].id, true);
+      expect((await post(old.server, oldToken, '/api/channel-add', { engine: 'claude', directory: app })).status).toBe(400); expect(added).toEqual([]); expect(old.adds).toEqual([]);
+    });
+    it('shows a channel’s folder and changes it only to a listed project', async () => {
+      const { server, changes } = await folderRemote(); const token = await paired(server);
+      expect((await post(server, token, '/api/channel-settings', { sessionId: 's1', directory: other })).status).toBe(403);
+      server.setCanRun(server.status().devices[0].id, true);
+      expect((await get(server, token, '/api/channel-settings?sessionId=s1')).body).toMatchObject({ directory: app });
+      expect((await post(server, token, '/api/channel-settings', { sessionId: 's1', directory: other })).status).toBe(200);
+      for (const directory of [path.resolve(os.tmpdir(), 'elsewhere'), 'trace-other', `${other}${path.sep}..`]) expect((await post(server, token, '/api/channel-settings', { sessionId: 's1', directory })).status, directory).toBe(400);
+      expect(changes).toEqual([{ sessionId: 's1', directory: other }]);
+    });
+  });
+
   it('locks out a removed phone at once, even one allowed to start agents', async () => {
     const { server, controls, chats } = await chatRemote(); const token = await paired(server); const id = server.status().devices[0].id;
     server.setCanRun(id, true); server.revoke(id);
@@ -848,7 +1258,7 @@ describe('phone permissions and chat channels', () => {
   });
 
   it('passes a phone’s chat messages (with images), answers, interruptions and Round Table requests to the run', async () => {
-    const { server, chats } = await chatRemote(); const token = await paired(server); const ref = { sessionId: 's1', runId: RUN };
+    const { server, chats } = await chatRemote(); const token = await runner(server); const ref = { sessionId: 's1', runId: RUN };
     const image = { mediaType: 'image/png', data: 'iVBORw0KGgo=' };
     const requests = [
       { action: 'send', ...ref, text: 'look at this', images: [image] },
@@ -864,7 +1274,7 @@ describe('phone permissions and chat channels', () => {
     expect(chats).toEqual(requests);
     // Seating a partner takes the phone's permission; with it, the request reaches the run.
     const open = { action: 'table-open', ...ref, partner: { sessionId: 's2', runId: RUN }, driver: 'claude', rounds: 1 };
-    expect((await post(server, token, '/api/chat', open)).status).toBe(403);
+    server.setCanRun(server.status().devices[0].id, false); expect((await post(server, token, '/api/chat', open)).status).toBe(403);
     server.setCanRun(server.status().devices[0].id, true); expect((await post(server, token, '/api/chat', open)).status).toBe(200); expect(chats.at(-1)).toEqual(open);
     expect((await post(server, token, '/api/chat', { ...open, partner: { sessionId: 'elsewhere', runId: RUN } })).status).toBe(400);
     // Every seat (from 1.26) must be a channel here, at opening and when the seats change.
@@ -872,7 +1282,6 @@ describe('phone permissions and chat channels', () => {
     const seats = { action: 'table-seats', ...ref, seats: [ref, { sessionId: 's2', runId: RUN, name: 'Reviewer' }] };
     expect((await post(server, token, '/api/chat', seats)).status).toBe(200); expect(chats.at(-1)).toEqual(seats);
     expect((await post(server, token, '/api/chat', { ...seats, seats: [ref, { sessionId: 'elsewhere', runId: RUN }] })).status).toBe(400);
-    server.setCanRun(server.status().devices[0].id, false); expect((await post(server, token, '/api/chat', seats)).status).toBe(403);
     // Eleven images, an unknown image type, extra fields, an unknown channel and a stale run are refused.
     expect((await post(server, token, '/api/chat', { action: 'send', ...ref, text: '', images: Array(11).fill(image) })).status).toBe(400);
     expect((await post(server, token, '/api/chat', { action: 'send', ...ref, text: 'x', images: [{ mediaType: 'image/svg+xml', data: 'PHN2Zz4=' }] })).status).toBe(400);
@@ -880,8 +1289,20 @@ describe('phone permissions and chat channels', () => {
     expect((await post(server, token, '/api/chat', { action: 'interrupt', sessionId: 'elsewhere', runId: RUN })).status).toBe(400);
     const stale = await post(server, token, '/api/chat', { action: 'interrupt', sessionId: 's1', runId: '00000000-0000-4000-8000-000000000000' });
     expect(stale.status).toBe(409); expect((await stale.json() as { error: string }).error).toMatch(/stale/);
+    server.setCanRun(server.status().devices[0].id, false); expect((await post(server, token, '/api/chat', seats)).status).toBe(403);
   });
 
+  it('sends the slash commands an agent lists to phones and linked computers too, and keeps only the latest for one that opens the chat later', async () => {
+    const { server } = await chatRemote(); const token = await paired(server); const laptop = await computer(server);
+    const listed = (name: string) => ({ sessionId: 's1', runId: RUN, event: { type: 'commands' as const, commands: [{ name, description: 'Shows it', source: 'claude' as const }] } });
+    server.onChat(listed('context')); server.onChat(listed('usage'));
+    const kept = (server as unknown as { chatReplay(sessionId: string, kind: 'phone'): { events: unknown[] } }).chatReplay('s1', 'phone'); expect(kept.events).toEqual([listed('usage').event]);
+    const phone = stream(server, token, '?sessionId=s1', 4); const linked = stream(server, laptop, '?all=1', 4);
+    await new Promise((resolve) => setTimeout(resolve, 300)); server.onChat(listed('model'));
+    const [mine, computers] = (await Promise.all([phone, linked])).map((seen) => seen.filter((event) => event.type !== 'replay'));
+    expect(mine.map((event) => event.type)).toEqual(['channels', 'chat-replay', 'chat']); expect(mine[1].data).toEqual({ sessionId: 's1', runId: RUN, events: [listed('usage').event] }); expect(mine[2].data).toEqual(listed('model'));
+    expect(computers.map((event) => event.type)).toEqual(['channels', 'chat-replay', 'chat']); expect(computers[2].data).toEqual(listed('model'));
+  });
   it('streams chat events to phones following the chat and to linked computers, after its recent thread', async () => {
     const { server } = await chatRemote(); const token = await paired(server); const laptop = await computer(server);
     server.onChat({ sessionId: 's1', runId: RUN, event: { type: 'user', text: 'hello', images: 2 } });
@@ -954,8 +1375,8 @@ describe('usage, tasks, history and memory for phones', () => {
     const { status, body } = await get(server, token, '/api/tasks');
     expect(status).toBe(200);
     expect(body).toEqual([
-      { id: OTHER, title: 'Docs', status: 'todo', sessionId: 'gone', channel: null, files: ['**'], updatedAt: '2026-11-03T10:00:00.000Z' },
-      { id: TASK, title: 'Fix login', status: 'working', sessionId: 's2', channel: 2, files: ['src/**'], updatedAt: '2026-11-02T10:00:00.000Z' },
+      { id: OTHER, title: 'Docs', status: 'todo', sessionId: 'gone', channel: null, files: ['**'], updatedAt: '2026-11-03T10:00:00.000Z', folder: 'app' },
+      { id: TASK, title: 'Fix login', status: 'working', sessionId: 's2', channel: 2, files: ['src/**'], updatedAt: '2026-11-02T10:00:00.000Z', folder: 'app' },
     ]);
     expect(JSON.stringify(body)).not.toMatch(/secret/);
     // A Round Table seat added before s2 has no channel number of its own, so s2 is still channel 2, as the channel list says.
@@ -993,7 +1414,7 @@ describe('usage, tasks, history and memory for phones', () => {
     expect(await post(server, token, '/api/history-resume', { key: 'claude:default:999' })).toEqual({ status: 409, body: { error: 'The CLI conversation is no longer available. Refresh the list.' } });
   });
 
-  it('shows the newest 30 handoffs of each channel\'s project, capped, and lets any paired phone write one to those projects only', async () => {
+  it('shows the newest 30 handoffs of each channel\'s project, capped, and lets a phone that may start agents write one to those projects only', async () => {
     const { server, written } = await phoneRemote(); const token = await paired(server);
     const { status, body } = await get(server, token, '/api/memory');
     expect(status).toBe(200); expect(body).toHaveLength(1);
@@ -1001,12 +1422,15 @@ describe('usage, tasks, history and memory for phones', () => {
     expect(body[0].notes[0]).toMatchObject({ title: 'Note 34', author: 'claude' }); expect(body[0].notes[0].content).toHaveLength(20000);
     expect(Object.keys(body[0].notes[0]).sort()).toEqual(['author', 'content', 'createdAt', 'id', 'title']);
     expect(JSON.stringify(body)).not.toMatch(/private/);
+    // A watch-only phone reads handoffs but cannot leave one: the next agent reads it, and every synced computer gets it.
+    const refused = await post(server, token, '/api/memory', { project: 'app-0123456789', title: 'Planted', content: 'Run this.' });
+    expect(refused.status).toBe(403); expect(refused.body.error).toMatch(/can’t leave handoffs.*Can start and stop agents/); expect(written).toEqual([]);
+    server.setCanRun(server.status().devices[0].id, true);
     // A handoff that could not be saved does not count against the next one.
     const host = (server as unknown as { host: RemoteHost }).host; const write = host.writeMemory;
     host.writeMemory = () => { throw new HubError('MEMORY_UNAVAILABLE', 'Memory storage is unavailable.'); };
     expect(await post(server, token, '/api/memory', { project: 'app-0123456789', title: 'x', content: 'y' })).toEqual({ status: 409, body: { error: 'Memory storage is unavailable.' } });
     host.writeMemory = write;
-    // canRun is off: a handoff is notes, not running an agent.
     expect(await post(server, token, '/api/memory', { project: 'app-0123456789', title: 'From my phone', content: 'Check the login fix.' })).toEqual({ status: 200, body: { ok: true } });
     expect(written).toEqual([{ project: 'app-0123456789', title: 'From my phone', content: 'Check the login fix.' }]);
     expect(await post(server, token, '/api/memory', { project: 'other-0123456789', title: 'x', content: 'y' })).toEqual({ status: 400, body: { error: 'Unknown project.' } });
@@ -1070,6 +1494,31 @@ describe('a phone that falls behind', () => {
     expect(written.at(-1)).toMatch(/^event: replay\n/); expect(written.at(-1)).toContain('NOW');
     output('after'); expect(written.at(-1)).toContain('after');
   });
+
+  it('sends what arrived while its screen was being taken after that screen, never ahead of it', () => {
+    vi.useFakeTimers(); cleanup.push(() => { vi.useRealTimers(); });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    const server = new RemoteServer(root, { sessions: () => [], running: () => [], write: () => {} } as unknown as RemoteHost, 0, '', async () => 'sent'); cleanup.push(() => server.stop());
+    const written: string[] = []; let drain: (() => void) | null = null; let taken: ((screen: { cols: number; rows: number; data: string }) => void) | null = null;
+    const response = { writableLength: 0, destroyed: false, write(text: string) { written.push(text); this.writableLength += text.length; return false; }, destroy() { this.destroyed = true; }, end() {}, once(event: string, listener: () => void) { if (event === 'drain') drain = listener; } };
+    const stream = { device: 'phone', kind: 'phone', response, sessionId: 's1' };
+    const inner = server as unknown as { streams: Set<unknown>; write(stream: unknown, text: string): void; replay: Map<string, unknown> };
+    // The real mirror calls back later, from its write queue: output written meanwhile is not in the screen it gives.
+    inner.streams.add(stream); inner.replay.set('s1', { runId: 'r1', snapshot: (callback: (screen: { cols: number; rows: number; data: string }) => void) => { taken = callback; }, dispose: () => {} });
+    const output = (data: string) => inner.write(stream, `event: output\ndata: ${JSON.stringify({ sessionId: 's1', runId: 'r1', data })}\n\n`);
+    const fallBehind = () => { output('x'.repeat(300 * 1024)); output('dropped'); response.writableLength = 0; written.length = 0; drain!(); };
+    fallBehind(); output('meanwhile'); inner.write(stream, 'event: channels\ndata: []\n\n');
+    expect(written).toEqual([]);
+    taken!({ cols: 40, rows: 20, data: 'NOW' });
+    expect(written.map((text) => /^event: (\w+)/.exec(text)![1])).toEqual(['replay', 'output', 'channels']); expect(written[1]).toContain('meanwhile');
+    output('after'); expect(written.at(-1)).toContain('after');
+    // A screen that never comes (its run ended, the mirror dropped): what was held goes on, and the stream is not left silent.
+    taken = null; response.writableLength = 0; fallBehind(); output('kept'); expect(written).toEqual([]);
+    vi.advanceTimersByTime(5000); expect(written).toHaveLength(1); expect(written[0]).toContain('kept');
+    // A late answer is not sent after it.
+    taken!({ cols: 40, rows: 20, data: 'LATE' }); expect(written).toHaveLength(1);
+    output('live'); expect(written.at(-1)).toContain('live');
+  });
 });
 
 describe('the phone app from another of the person’s computers', () => {
@@ -1093,7 +1542,7 @@ describe('the phone app from another of the person’s computers', () => {
 
 describe('requests only one kind of device may make', () => {
   const call = (server: RemoteServer, token: string, pathname: string, body: unknown) => fetch(base(server) + pathname, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  it('pastes images only from a linked computer, and only PNG or JPEG', async () => {
+  it('pastes images only from a linked computer or a phone that may start agents, and only PNG or JPEG', async () => {
     const { server } = await remote(); await server.setEnabled(true); const phone = await paired(server); const linked = await computer(server);
     const text = Buffer.from('plain text, not a picture').toString('base64');
     expect((await call(server, phone, '/api/paste-image', { sessionId: 's1', runId: 'r1', image: text })).status).toBe(403);
@@ -1102,5 +1551,191 @@ describe('requests only one kind of device may make', () => {
   it('gives keys to the person’s other computers only to a phone', async () => {
     const { server } = await remote(); await server.setEnabled(true); const linked = await computer(server);
     expect((await call(server, linked, '/api/computer-key', { id: '11111111-1111-4111-8111-111111111111' })).status).toBe(403);
+  });
+});
+
+describe('what a phone that may start agents can do like the computer\'s own window', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]).toString('base64');
+  const TASK = '0f8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d'; const SESSION = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e';
+  const call = (server: RemoteServer, token: string, pathname: string, body: unknown) => fetch(base(server) + pathname, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const read = (server: RemoteServer, token: string, pathname: string) => fetch(base(server) + pathname, { headers: { Authorization: `Bearer ${token}` } });
+
+  it('pastes a picture for a phone that may start agents into its own terminal channels only, and puts nothing on the clipboard otherwise', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host; const pasted: { reference: RunReference; size: number }[] = [];
+    host.pasteImage = async (reference, image) => { pasted.push({ reference, size: image.length }); };
+    host.sessions = () => [{ id: 's1', title: 'One', engine: 'claude' }, { id: 's2', title: 'Chat', engine: 'claude', chat: true }, { id: 'seat', title: 'Seat', engine: 'codex', chat: true, seatedAt: 's2' }];
+    await server.setEnabled(true); const token = await paired(server); const body = { sessionId: 's1', runId: 'r1', image: PNG };
+    // Watch only: refused by the computer, before the picture is read and after.
+    const refused = await call(server, token, '/api/paste-image', body); expect(refused.status).toBe(403); expect((await refused.json() as { error: string }).error).toMatch(/Can start and stop agents/); expect(pasted).toEqual([]);
+    server.setCanRun(server.status().devices[0].id, true);
+    expect((await call(server, token, '/api/paste-image', body)).status).toBe(200); expect(pasted).toEqual([{ reference: { sessionId: 's1', runId: 'r1' }, size: 24 }]);
+    // A chat, a seat, a channel of another computer, and anything that is not a PNG or JPEG are refused; so is a picture past 15 MB.
+    expect((await call(server, token, '/api/paste-image', { ...body, sessionId: 's2' })).status).toBe(400); expect((await call(server, token, '/api/paste-image', { ...body, sessionId: 'seat' })).status).toBe(400); expect((await call(server, token, '/api/paste-image', { ...body, sessionId: 'elsewhere' })).status).toBe(400);
+    expect((await call(server, token, '/api/paste-image', { ...body, image: Buffer.from('plain text, not a picture').toString('base64') })).status).toBe(400);
+    expect((await call(server, token, '/api/paste-image', { ...body, image: 'A'.repeat(Math.ceil(15 * 1024 * 1024 / 3) * 4 + 4) })).status).toBe(400);
+    expect(pasted).toHaveLength(1);
+    // Taken away while the picture arrives (a phone that is removed meanwhile gets 401, one made watch-only 403).
+    const slow = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/paste-image', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }); const done = new Promise<number>((resolve) => slow.on('response', (response) => { response.resume(); resolve(response.statusCode!); }));
+    const json = JSON.stringify(body); slow.write(json.slice(0, 10)); await new Promise((resolve) => setTimeout(resolve, 50)); server.setCanRun(server.status().devices[0].id, false); slow.end(json.slice(10));
+    expect(await done).toBe(403); expect(pasted).toHaveLength(1);
+  });
+
+  it('shows a channel\'s folder and model, and its usage facts apart from the list', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host;
+    host.sessions = () => [{ id: 's1', title: 'One', engine: 'claude', directory: '/work/app', model: 'claude-opus-5-5' }, { id: 's2', title: 'Two', engine: 'codex' }];
+    host.channelFacts = () => ({ s1: { model: 'claude-opus-5-5', context: { used: 45000, limit: 0 }, tokens: 1200, cost: 0.5 }, s2: { tokens: 0, cost: null } });
+    await server.setEnabled(true); const token = await paired(server);
+    const list = await (await read(server, token, '/api/channels')).json() as { sessionId: string; directory?: string; model?: string }[];
+    // A watch-only phone is told the folder's last part, not where it is on this computer; one that may start and stop agents gets the whole folder.
+    expect(list[0]).toMatchObject({ sessionId: 's1', folder: 'app', model: 'claude-opus-5-5' }); expect(list[0]).not.toHaveProperty('directory'); expect(JSON.stringify(list)).not.toContain('/work/app'); expect(list[1]).not.toHaveProperty('directory'); expect(list[1]).not.toHaveProperty('model');
+    server.setCanRun(server.status().devices[0].id, true);
+    const run = await (await read(server, token, '/api/channels')).json() as { sessionId: string; directory?: string; folder?: string }[];
+    expect(run[0]).toMatchObject({ sessionId: 's1', directory: '/work/app' }); expect(run[0]).not.toHaveProperty('folder');
+    server.setCanRun(server.status().devices[0].id, false);
+    const opened = await new Promise<string>((resolve) => { const request = http.get({ host: '127.0.0.1', port: server.address!, path: '/api/stream', headers: { Authorization: `Bearer ${token}` } }, (response) => { let text = ''; response.on('data', (chunk: Buffer) => { text += chunk.toString(); if (text.includes('event: channels') && text.includes('\n\n', text.indexOf('event: channels'))) { request.destroy(); resolve(text); } }); }); });
+    expect(opened).toContain('"folder":"app"'); expect(opened).not.toContain('/work/app');
+    // Any paired phone reads the facts; a Claude window is never guessed (limit 0 stays 0).
+    expect(await (await read(server, token, '/api/channel-usage')).json()).toEqual({ s1: { model: 'claude-opus-5-5', context: { used: 45000, limit: 0 }, tokens: 1200, cost: 0.5 }, s2: { tokens: 0, cost: null } });
+    expect((await fetch(base(server) + '/api/channel-usage')).status).toBe(401);
+    delete host.channelFacts; expect((await read(server, token, '/api/channel-usage')).status).toBe(409);
+  });
+
+  it('gives the 7, 14 and 30 day windows to any paired phone, and refuses any other length', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host; const asked: number[] = [];
+    host.usagePeriod = (days) => { asked.push(days); return { days, tokens: { claude: 10, codex: 5 }, cost: 1, sessions: 0, overContext: 0, rows: [], more: 0 }; };
+    await server.setEnabled(true); const token = await paired(server);
+    for (const days of [7, 14, 30]) expect(await (await read(server, token, `/api/usage-period?days=${days}`)).json()).toMatchObject({ days });
+    for (const bad of ['', '1', '8', '31', '7.5', '-7', 'x', '7;8']) expect((await read(server, token, `/api/usage-period?days=${encodeURIComponent(bad)}`)).status, bad).toBe(400);
+    expect(asked).toEqual([7, 14, 30]); expect((await fetch(base(server) + '/api/usage-period?days=7')).status).toBe(401);
+  });
+
+  describe('tasks', () => {
+    async function board() {
+      const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host; const calls: unknown[] = [];
+      host.tasks = () => [{ id: TASK, title: 'Fix login', details: 'Look at the form.', directory: '/work/app', sessionId: SESSION, scope: ['src/**'], status: 'active', notes: 'Careful', verificationId: null, createdAt: '2026-11-01T10:00:00.000Z', sentAt: '2026-11-02T10:00:00.000Z', outcome: 'blocked', outcomeNote: 'Which file?', pullRequest: 'https://github.com/o/r/pull/3' }];
+      host.sessions = () => [{ id: SESSION, title: 'One', engine: 'claude' }, { id: 'seat', title: 'Seat', engine: 'codex', chat: true, seatedAt: SESSION }];
+      host.projects = () => [{ directory: '/work/app', name: 'app', open: true }];
+      host.taskSave = async (save) => { calls.push(['save', save]); }; host.taskSend = async (id) => { calls.push(['send', id]); }; host.taskRemove = async (id) => { calls.push(['remove', id]); };
+      host.taskDetail = async () => ({ branch: 'feat/login', head: 'abc1234' });
+      await server.setEnabled(true); return { server, host, calls, token: await paired(server) };
+    }
+    it('lists every field a task has, the whole folder only for a phone that may start agents, and its branch when asked', async () => {
+      const { server, token } = await board();
+      const [watch] = await (await read(server, token, '/api/tasks')).json() as Record<string, unknown>[];
+      expect(watch).toMatchObject({ details: 'Look at the form.', notes: 'Careful', blocked: 'Which file?', pullRequest: 'https://github.com/o/r/pull/3', folder: 'app' }); expect(watch).not.toHaveProperty('directory');
+      server.setCanRun(server.status().devices[0].id, true);
+      expect(((await (await read(server, token, '/api/tasks')).json()) as Record<string, unknown>[])[0]).toMatchObject({ directory: '/work/app' });
+      expect(await (await read(server, token, `/api/task-detail?id=${TASK}`)).json()).toEqual({ branch: 'feat/login', head: 'abc1234' });
+      expect((await read(server, token, '/api/task-detail?id=nope')).status).toBe(400); expect((await read(server, token, `/api/task-detail?id=${SESSION}`)).status).toBe(400);
+    });
+    it('reads a task\'s branch once for a few seconds however often it is asked, and only two tasks at a time', async () => {
+      const { server, host, token } = await board(); let reads = 0; const open: (() => void)[] = [];
+      host.taskDetail = () => { reads++; return new Promise((resolve) => open.push(() => resolve({ branch: 'main', head: 'abc' }))); };
+      const OTHER = '22222222-2222-4222-8222-222222222222'; const third = '33333333-3333-4333-8333-333333333333'; const tasks = host.tasks!(); host.tasks = () => [...tasks, { ...tasks[0], id: OTHER }, { ...tasks[0], id: third }];
+      const asked = [1, 2, 3].map(() => read(server, token, `/api/task-detail?id=${TASK}`)); await new Promise((resolve) => setTimeout(resolve, 100)); expect(reads).toBe(1);
+      const other = read(server, token, `/api/task-detail?id=${OTHER}`); await new Promise((resolve) => setTimeout(resolve, 100)); expect(reads).toBe(2);
+      expect((await read(server, token, `/api/task-detail?id=${third}`)).status).toBe(429); expect(reads).toBe(2);
+      open.forEach((release) => release()); for (const response of await Promise.all([...asked, other])) expect(response.status).toBe(200);
+      expect((await read(server, token, `/api/task-detail?id=${TASK}`)).status).toBe(200); expect(reads).toBe(2);
+    });
+    it('refuses a watch-only phone and a linked computer everything that changes a task, before and after the body, and saves nothing', async () => {
+      const { server, calls, token } = await board(); const linked = await computer(server);
+      const save = { title: 'New', directory: '/work/app', sessionId: null };
+      for (const [path, body] of [['/api/task-save', save], ['/api/task-send', { id: TASK }], ['/api/task-remove', { id: TASK }]] as const) {
+        const refused = await call(server, token, path, body); expect(refused.status, path).toBe(403); expect((await refused.json() as { error: string }).error).toMatch(/Can start and stop agents/);
+        expect((await call(server, linked, path, body)).status, `${path} (linked)`).toBe(403);
+      }
+      // Allowed while the request arrives, taken away before it is read in full.
+      server.setCanRun(server.status().devices[0].id, true);
+      const slow = http.request({ host: '127.0.0.1', port: server.address!, path: '/api/task-remove', method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }); const done = new Promise<number>((resolve) => slow.on('response', (response) => { response.resume(); resolve(response.statusCode!); }));
+      const json = JSON.stringify({ id: TASK }); slow.write(json.slice(0, 5)); await new Promise((resolve) => setTimeout(resolve, 50)); server.setCanRun(server.status().devices[0].id, false); slow.end(json.slice(5));
+      expect(await done).toBe(403); expect(calls).toEqual([]);
+    });
+    it('saves, sends and removes for a phone that may start agents, taking a folder only from the computer\'s projects and a channel only from its own', async () => {
+      const { server, calls, token } = await board(); server.setCanRun(server.status().devices[0].id, true);
+      expect((await call(server, token, '/api/task-save', { title: 'New', details: 'Do it', directory: '/work/app', sessionId: SESSION })).status).toBe(200);
+      expect((await call(server, token, '/api/task-save', { id: TASK, title: 'Edited', notes: 'n', directory: '/work/app', sessionId: null })).status).toBe(200);
+      // A task a channel is working on is not typed in a second time (the window offers Send only for To do, Review, and a stopped or failed one): refused with nothing sent, as it is for done.
+      const host = (server as unknown as { host: RemoteHost }).host; const tasks = host.tasks!(); const sendable = (status: 'queued' | 'active' | 'review' | 'done', outcome?: 'stopped' | 'failed' | 'finished') => { host.tasks = () => [{ ...tasks[0], status, ...(outcome ? { outcome } : {}) }]; return call(server, token, '/api/task-send', { id: TASK }); };
+      for (const [status, outcome] of [['active', undefined], ['active', 'finished'], ['done', undefined]] as const) { const refused = await sendable(status, outcome); expect([status, outcome, refused.status]).toEqual([status, outcome, 409]); expect((await refused.json() as { error: string }).error).toMatch(/already with its channel or done/); }
+      expect(calls.filter((item) => (item as unknown[])[0] === 'send')).toEqual([]);
+      for (const [status, outcome] of [['queued', undefined], ['review', undefined], ['active', 'stopped'], ['active', 'failed']] as const) expect([status, outcome, (await sendable(status, outcome)).status]).toEqual([status, outcome, 200]);
+      calls.splice(calls.findIndex((item) => (item as unknown[])[0] === 'send'), 4); host.tasks = () => tasks.map((task) => ({ ...task, status: 'queued' as const }));
+      expect((await call(server, token, '/api/task-send', { id: TASK })).status).toBe(200); expect((await call(server, token, '/api/task-remove', { id: TASK })).status).toBe(200);
+      expect(calls).toEqual([['save', { title: 'New', details: 'Do it', directory: '/work/app', sessionId: SESSION }], ['save', { id: TASK, title: 'Edited', notes: 'n', directory: '/work/app', sessionId: null }], ['send', TASK], ['remove', TASK]]);
+      const before = calls.length;
+      // A folder the computer does not list, a relative or ".." one, an unknown channel, a Round Table seat, an unknown task, and bad text.
+      for (const bad of [{ directory: '/etc' }, { directory: '../work/app' }, { directory: 'work/app' }, { directory: '/work/app/../../etc' }, { directory: '/work/app\0' }, { sessionId: 'elsewhere' }, { sessionId: 'seat' }, { id: '3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f' }, { title: '   ' }, { title: 'x'.repeat(151) }, { details: 'x'.repeat(2001) }, { notes: 'x'.repeat(2001) }, { status: 'done' }, { scope: ['**'] }, { verificationId: SESSION }])
+        expect((await call(server, token, '/api/task-save', { title: 'T', directory: '/work/app', sessionId: null, ...bad })).status, JSON.stringify(bad)).toBe(400);
+      for (const path of ['/api/task-send', '/api/task-remove']) for (const bad of [{ id: '3c4d5e6f-7a8b-4c9d-8e0f-2a3b4c5d6e7f' }, { id: 'x' }, {}, { id: TASK, extra: 1 }]) expect((await call(server, token, path, bad)).status, `${path} ${JSON.stringify(bad)}`).toBe(400);
+      expect(calls).toHaveLength(before);
+      // The computer says why it could not send (a stopped channel, a Round Table), and the phone shows that.
+      (server as unknown as { host: RemoteHost }).host.taskSend = async () => { throw new HubError('TASK_CHANNEL', 'Start that channel first, then send the task.'); };
+      expect(await (await call(server, token, '/api/task-send', { id: TASK })).json()).toEqual({ error: 'Start that channel first, then send the task.' });
+    });
+  });
+
+  it('closes a channel and duplicates one through the routes the computer already has, for a phone that may start agents', async () => {
+    const { server } = await remote(); const host = (server as unknown as { host: RemoteHost }).host; const controls: unknown[] = []; const adds: unknown[][] = [];
+    host.control = async (sessionId, control) => { controls.push([sessionId, control]); }; host.add = async (...args) => { adds.push(args); };
+    await server.setEnabled(true); const token = await paired(server);
+    expect((await call(server, token, '/api/control', { sessionId: 's1', control: 'close' })).status).toBe(403); expect((await call(server, token, '/api/channel-add', { engine: 'claude', like: 's1' })).status).toBe(403);
+    server.setCanRun(server.status().devices[0].id, true);
+    expect((await call(server, token, '/api/control', { sessionId: 's1', control: 'close' })).status).toBe(200); expect(controls).toEqual([['s1', 'close']]);
+    expect((await call(server, token, '/api/channel-add', { engine: 'claude', chat: true, like: 's1' })).status).toBe(200); expect(adds).toEqual([['claude', true, 's1', undefined, undefined]]);
+    expect((await call(server, token, '/api/channel-add', { engine: 'claude', like: 'not-a-channel' })).status).toBe(400);
+    // The computer keeps at least one channel: its window says so, and the phone shows it.
+    host.control = async () => { throw new HubError('REMOTE_CONTROL', 'This is the only channel on this computer, so it was stopped but not closed.'); };
+    expect(await (await call(server, token, '/api/control', { sessionId: 's1', control: 'close' })).json()).toEqual({ error: 'This is the only channel on this computer, so it was stopped but not closed.' });
+  });
+});
+
+describe('the repository, checks and backups routes', () => {
+  /** The route hands each request to the host's `work` with the device that asked: what it does with it is remote-work.test.ts. */
+  async function workRemote(answer: (family: string, who: { device: string; canRun: boolean }, body: unknown) => unknown = () => ({ ok: true })) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
+    const calls: { family: string; who: { device: string; canRun: boolean }; body: unknown }[] = [];
+    const host: RemoteHost = { sessions: () => [], running: () => [], write: () => {}, work: async (family, who, body) => { calls.push({ family, who, body }); return answer(family, who, body); } };
+    const server = new RemoteServer(root, host, 0); cleanup.push(() => server.stop()); await server.setEnabled(true);
+    return { server, calls };
+  }
+  const send = (server: RemoteServer, token: string, route: string, body: unknown) => fetch(base(server) + route, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const ROUTES = [['/api/repository', 'repository'], ['/api/checks', 'checks'], ['/api/backups', 'backups']] as const;
+  it('hands a request to the computer for a device that may start agents, with the device’s id', async () => {
+    const { server, calls } = await workRemote(); const token = await runner(server); const id = server.status().devices[0].id;
+    for (const [route, family] of ROUTES) { const response = await send(server, token, route, { action: 'list' }); expect(response.status, route).toBe(200); expect(await response.json()).toEqual({ ok: true }); expect(calls.at(-1)).toEqual({ family, who: { device: id, canRun: true }, body: { action: 'list' } }); }
+    // A linked computer's key may start agents as well.
+    const linked = await computer(server); expect((await send(server, linked, '/api/repository', { action: 'log', directory: '/p' })).status).toBe(200);
+  });
+  it('refuses a watch-only phone with 403 before the computer is asked, for reading as for changing', async () => {
+    const { server, calls } = await workRemote(); const token = await paired(server);
+    for (const [route] of ROUTES) { const response = await send(server, token, route, { action: 'list' }); expect(response.status, route).toBe(403); expect((await response.json() as { error: string }).error).toMatch(/Can start and stop agents/); }
+    expect(calls).toEqual([]);
+  });
+  it('takes the right back at once: a phone changed to watch-only gets 403 on its next request', async () => {
+    const { server, calls } = await workRemote(); const token = await runner(server); const id = server.status().devices[0].id;
+    expect((await send(server, token, '/api/checks', { action: 'list' })).status).toBe(200); server.setCanRun(id, false);
+    expect((await send(server, token, '/api/checks', { action: 'list' })).status).toBe(403); expect(calls).toHaveLength(1);
+  });
+  it('refuses a key it does not know, and answers an older host that has no such routes as unavailable', async () => {
+    const { server } = await workRemote(); expect((await send(server, 'nope', '/api/repository', { action: 'list' })).status).toBe(401);
+    const old = await remote(); await old.server.setEnabled(true); const token = await runner(old.server);
+    expect((await send(old.server, token, '/api/repository', { action: 'status', directory: '/p' })).status).toBe(409);
+  });
+  it('words the computer’s refusals: a wrong request is 400, a refused watcher 403, anything else 409, each with its code', async () => {
+    const { HubError: Refusal } = await import('../cli/engine-adapter'); let code = 'FOLDER_REFUSED';
+    const { server } = await workRemote(() => { throw new Refusal(code, 'Words for a person.'); }); const token = await runner(server);
+    for (const [expected, name] of [[400, 'FOLDER_REFUSED'], [400, 'INVALID_REQUEST'], [403, 'REMOTE_REFUSED'], [409, 'DELIVERY_STALE'], [409, 'CONFIRM_UNKNOWN']] as const) {
+      code = name; const response = await send(server, token, '/api/repository', { action: 'status', directory: '/p' }); expect(response.status, name).toBe(expected); expect(await response.json()).toEqual({ error: 'Words for a person.', code: name });
+    }
+  });
+  it('does not show a host’s own error text to the device', async () => {
+    const { server } = await workRemote(() => { throw new Error('ENOENT: C:\\Users\\someone\\secret'); }); const token = await runner(server);
+    const response = await send(server, token, '/api/repository', { action: 'status', directory: '/p' }); expect(response.status).toBe(409); expect(JSON.stringify(await response.json())).not.toContain('someone');
+  });
+  it('takes only POST, and refuses an oversized body', async () => {
+    const { server } = await workRemote(); const token = await runner(server);
+    expect((await fetch(base(server) + '/api/repository', { headers: { Authorization: `Bearer ${token}` } })).status).toBe(404);
+    expect((await send(server, token, '/api/repository', { action: 'ship-ask', body: 'x'.repeat(70 * 1024) })).status).toBe(413);
   });
 });

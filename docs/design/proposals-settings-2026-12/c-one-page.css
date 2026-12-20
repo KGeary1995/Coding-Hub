@@ -1,0 +1,70 @@
+/* Option C, "One page": every setting on one page that scrolls, each section's title held at the top while it is in
+   view, a table of contents that follows the scroll, and a search that leaves only what matches. Where there is room,
+   a column at the right says how each section stands now. */
+.c { display: grid; grid-template-columns: 232px minmax(0, 1fr); height: 100%; }
+.c-toc { background: var(--tr-panel); padding: 16px 12px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+.c-toc .c-found { font: var(--tr-t-small); color: var(--tr-fg-dim); padding: 0 4px; margin-top: -4px; }
+.c-toc h2 { font: 600 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); padding: 8px 8px 4px; }
+.c-toc ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; position: relative; }
+.c-toc ul::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; border-radius: 2px; background: var(--tr-line-faint); }
+.c-link { width: 100%; display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 4px 8px 4px 14px; border: 0; border-radius: 0 8px 8px 0; background: none; color: var(--tr-fg-dim); font: 500 13px/18px var(--tr-font-ui); text-align: left; position: relative; }
+.c-link:hover { color: var(--tr-fg-strong); background: var(--tr-hover); }
+.c-link[aria-current=true] { color: var(--tr-fg-strong); font-weight: 600; }
+.c-link[aria-current=true]::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; border-radius: 2px; background: var(--tr-accent); }
+.c-link .c-count { margin-left: auto; min-width: 22px; height: 18px; padding: 0 6px; border-radius: 999px; display: grid; place-items: center; background: var(--tr-accent-soft); color: var(--tr-accent); font: var(--tr-t-micro); }
+.c.searching .c-link.miss { display: none; }
+
+.c-body { display: grid; grid-template-columns: minmax(0, 760px) minmax(260px, 320px); gap: 24px; min-height: 0; overflow: auto; padding: 0 32px; align-items: start; scroll-behavior: smooth; }
+.c-bar { display: none; }
+.c-flow { min-width: 0; padding-bottom: 50vh; }
+.c-flow > .c-intro { padding: 24px 0 8px; }
+.c-flow > .c-intro h1 { font: var(--tr-t-title); letter-spacing: -0.01em; color: var(--tr-fg-strong); }
+.c-flow > .c-intro p { font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); margin-top: 4px; }
+.c-sec { padding-bottom: 24px; }
+.c-sec > header { position: sticky; top: 0; z-index: 2; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 16px 0 12px; background: var(--tr-window); box-shadow: 0 1px 0 var(--tr-line-faint); }
+.c-sec > header h2 { font: var(--tr-t-section); color: var(--tr-fg-strong); display: flex; gap: 8px; align-items: center; }
+.c-sec > header h2 svg.i { color: var(--tr-accent); }
+.c-sec > header p { font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.c-cards { display: grid; gap: 12px; margin-top: 12px; }
+.c-glance { position: sticky; top: 24px; margin-top: 24px; display: grid; gap: 12px; }
+.c-glance ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; }
+.c-glance li button { width: 100%; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 0 10px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; text-align: left; color: var(--tr-fg); }
+.c-glance li button:hover { background: var(--tr-hover); }
+.c-glance li svg.i { grid-row: span 2; margin-top: 2px; color: var(--tr-fg-dim); }
+.c-glance li strong { font: 600 13px/18px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.c-glance li small { font: var(--tr-t-small); color: var(--tr-fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-glance .card-head svg.i { color: var(--tr-accent); }
+.c-filter { display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-top: 12px; border-radius: 8px; background: var(--tr-accent-soft); font: var(--tr-t-control); color: var(--tr-fg); }
+.c-filter svg.i { color: var(--tr-accent); }
+.c-filter button { margin-left: auto; }
+.c.searching .s-row.miss, .c.searching .card.miss, .c.searching .c-sec.miss { display: none; }
+.c.searching .s-row.hit { background: none; box-shadow: none; padding-left: 8px; }
+.s-row { padding-left: 8px; padding-right: 8px; margin: 0 -8px; }
+.s-row:hover, .s-row:focus-within { background: color-mix(in srgb, var(--tr-hover) 45%, transparent); border-radius: 8px; }
+.mini { display: inline-flex; align-items: center; gap: 8px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-muted); }
+body.simple .is-adv { display: none !important; }
+
+/* Wide: each section's cards in two columns, beside the column of how things stand. */
+@media (min-width: 1860px) {
+  .c-body { grid-template-columns: minmax(0, 1532px) minmax(300px, 380px); }
+  .c-cards { display: block; columns: 2; column-gap: 12px; }
+  .c-cards > .card { break-inside: avoid; margin-bottom: 12px; }
+}
+@media (min-width: 2400px) { .c { grid-template-columns: 260px minmax(0, 1fr); } .c-body { grid-template-columns: 1532px 420px; gap: 32px; padding: 0 48px; } }
+@media (max-width: 1239px) { .c-body { grid-template-columns: minmax(0, 760px); } .c-glance { display: none; } }
+/* Small: the contents become a menu in a bar that stays at the top, with the search beside it. */
+@media (max-width: 999px) {
+  .c { grid-template-columns: minmax(0, 1fr); }
+  .c-toc { display: none; position: absolute; z-index: 6; top: 52px; left: 16px; width: 280px; max-height: calc(100% - 64px); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); }
+  .c.toc-open .c-toc { display: flex; }
+  .c-toc > .find, .c-toc > .c-found { display: none; }
+  .c-body { padding: 0 16px; }
+  .c-bar { display: flex; gap: 8px; align-items: center; position: absolute; z-index: 5; top: 0; left: 0; right: 10px; padding: 8px 16px; background: var(--tr-window); }
+  .c-bar .c-jump { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--tr-line-control); background: none; color: var(--tr-fg-strong); font: 600 13px/16px var(--tr-font-ui); white-space: nowrap; }
+  .c-bar .c-jump svg.i:first-child { color: var(--tr-accent); }
+  .c-bar .find { flex: 1; max-width: 420px; }
+  .c-flow { padding-top: 48px; }
+  .c-sec > header { top: 48px; }
+  .c-sec > header h2 { font: 600 15px/20px var(--tr-font-ui); }
+  .c-sec > header p { display: none; }
+}

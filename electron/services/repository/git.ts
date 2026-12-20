@@ -1,7 +1,9 @@
 import { execFile } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
-import type { GitChange, GitCommit, GitCommitDetail, GitCommitFile, GitFileDiff, GitLog, GitRef, GitStatus } from '../../../shared/types';
-import { gitCommitSchema, gitDiffSchema } from '../../../shared/schemas';
+import { realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
+import type { GitChange, GitCommit, GitCommitDetail, GitCommitFile, GitCommitFileDiff, GitFileDiff, GitLog, GitRef, GitStatus } from '../../../shared/types';
+import { gitCommitFileSchema, gitCommitSchema, gitDiffSchema } from '../../../shared/schemas';
+import type { ProjectGitSummary } from '../../../shared/projects';
 import { HubError } from '../cli/engine-adapter';
 import { hostEnvironment } from '../cli/discovery';
 import { readTextFile, RepositoryFiles, validateRelativePath } from './filesystem';
@@ -100,6 +102,28 @@ export function parseNumstat(output: Buffer): { files: GitCommitFile[]; limited:
   return { files, limited };
 }
 
+const STATUS_ARGS = ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--ignore-submodules=dirty'];
+/**
+ * A project's branch and how many files differ, as Changes counts them (the Projects page's cards): the same read-only
+ * status, without opening a repository view. Not a Git repository: `git: false`; a repository Git could not read (timed
+ * out, not trusted, Git missing): `unavailable` too.
+ */
+export async function gitSummary(directory: string): Promise<ProjectGitSummary> {
+  try { const status = parseStatus(await git(directory, STATUS_ARGS), directory); return { directory, git: true, branch: status.branch, changed: status.changes.length, limited: status.limited }; }
+  catch { return await inRepository(directory) ? { directory, git: false, unavailable: true } : { directory, git: false }; }
+}
+/** The address of the repository's `origin`, read with the same read-only Git options; null when there is none or Git cannot read it. */
+export async function gitOrigin(directory: string): Promise<string | null> {
+  try { return (await git(directory, ['remote', 'get-url', 'origin'])).toString('utf8').trim() || null; } catch { return null; }
+}
+/** Whether this folder or one above it holds a `.git` (a working tree's folder, or a worktree's file); one that cannot be looked at counts. */
+async function inRepository(directory: string): Promise<boolean> {
+  for (let folder = path.resolve(directory); ;) {
+    try { await stat(path.join(folder, '.git')); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && (error as NodeJS.ErrnoException).code !== 'ENOTDIR') return true; }
+    const up = path.dirname(folder); if (up === folder) return false; folder = up;
+  }
+}
+
 export class RepositoryGit {
   constructor(private files: RepositoryFiles) {}
 
@@ -117,7 +141,7 @@ export class RepositoryGit {
 
   async status(owner: number, payload: unknown): Promise<GitStatus> {
     const root = await this.root(owner, payload);
-    const output = await git(root, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all', '--ignore-submodules=dirty']);
+    const output = await git(root, STATUS_ARGS);
     return parseStatus(output, root);
   }
 
@@ -192,5 +216,21 @@ export class RepositoryGit {
     const stat = await git(root, parents.length ? ['diff', ...DIFF_OPTIONS, parents[0], sha, '--'] : ['diff-tree', '--root', '-r', '--no-commit-id', ...DIFF_OPTIONS, sha, '--'])
       .then(parseNumstat, (error: unknown) => { if (error instanceof HubError && error.code === 'GIT_OUTPUT_LIMIT') return { files: [], limited: true }; throw error; });
     return { sha, parents, author: author.slice(0, 100), date, message: message.join(' ').replace(/\s+$/, '').slice(0, 20000), ...stat };
+  }
+
+  /** One file's diff in a commit, against its first parent; a first commit's file as added. Read-only, as History is. */
+  async commitFile(owner: number, payload: unknown): Promise<GitCommitFileDiff> {
+    const parsed = gitCommitFileSchema.safeParse(payload);
+    if (!parsed.success) throw new HubError('INVALID_COMMIT', 'Invalid commit request.');
+    const { repositoryId, sha, path: pathname } = parsed.data; validateRelativePath(pathname); const root = await this.root(owner, { repositoryId });
+    let parents: string[];
+    try { parents = (await git(root, ['show', '-s', ...HISTORY_OPTIONS, '--format=%P', `${sha}^{commit}`, '--'])).toString('utf8').trim().split(' ').filter(Boolean); }
+    catch (error) { if (error instanceof HubError && error.code === 'GIT_FAILED') throw new HubError('COMMIT_UNAVAILABLE', 'This commit is no longer in the repository. Refresh the history.'); throw error; }
+    const options = ['--no-ext-diff', '--no-textconv', '--no-color', '--src-prefix=a/', '--dst-prefix=b/', '--unified=3', '-M'];
+    const output = await git(root, parents.length ? ['diff', ...options, parents[0], sha, '--', pathname] : ['diff-tree', '--root', '-p', '--no-commit-id', ...options, sha, '--', pathname]);
+    let patch: string;
+    try { patch = new TextDecoder('utf-8', { fatal: true }).decode(output); }
+    catch { throw new HubError('DIFF_ENCODING', 'This Git diff uses an unsupported text encoding. Inspect it with your local Git tools.'); }
+    return { sha, path: pathname, patch, binary: /^Binary files .* differ$/m.test(patch) };
   }
 }

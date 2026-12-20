@@ -1,13 +1,16 @@
 const assert = require('node:assert/strict');
-const { realpath, mkdtemp, mkdir, readFile, writeFile } = require('node:fs/promises');
+const { realpath, mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
+const { existsSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
 const { waitForPage } = require('./lib/wait.cjs');
-const { openView, addChannel, tileControl, setCodexModel, showAdvanced } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced, arrange, toggleExplorer } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { botChatSmoke } = require('./lib/bot-chat-smoke.cjs');
+const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
 
 (async () => {
   // Canonical long form: Windows temp paths can use 8.3 short names (RUNNER~1) that the app resolves.
@@ -73,6 +76,9 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('heading', { name: 'Open a project', exact: true }).waitFor();
     await page.locator('.tr-engine-row').first().waitFor();
     assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
+    // The sandboxed preload reads the Windows build for xterm's ConPTY handling (windowsPty); nothing elsewhere.
+    const build = await page.evaluate(() => window.codingHub.windowsBuild);
+    if (process.platform === 'win32') assert.ok(Number.isInteger(build) && build > 10000, `Windows build ${build}`); else assert.equal(build, null);
     // NO_DRIVE: until the Drive folder is chosen below, notes written here must not reach the person's real Drive.
     assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'preferences' }))).value.driveDirectory, '');
     await page.evaluate(() => {
@@ -82,15 +88,16 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     // Account login works before selecting a project; fixture output is never saved as a coding run.
     await openView(page, 'Accounts & connections');
     await page.waitForFunction(() => document.querySelectorAll('.account-card button.button.primary:not(:disabled)').length >= 2);
-    await page.getByRole('heading', { name: 'Accounts & connections', exact: true }).waitFor();
+    await page.locator('#settings-section-title').filter({ hasText: /^Accounts$/ }).waitFor();
     const initialAccounts = await page.evaluate(() => window.codingHub.accounts({ action: 'status' }));
     assert.equal(initialAccounts.ok, true); assert.equal(initialAccounts.value.find((item) => item.provider === 'claude').state, 'not-authenticated');
     for (const provider of ['claude', 'codex']) {
-      await page.getByRole('button', { name: provider === 'claude' ? 'Connect Claude Code' : 'Connect OpenAI Codex', exact: true }).click();
+      await page.getByRole('button', { name: provider === 'claude' ? 'Connect Claude Code' : 'Connect Codex', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.account-terminal')?.textContent.includes('READY'));
       await page.locator('.account-terminal .xterm-helper-textarea').focus();
       await page.keyboard.type('complete-login'); await page.keyboard.press('Enter');
-      await page.waitForFunction((name) => [...document.querySelectorAll('.account-card')].some((card) => card.textContent.includes(name) && card.textContent.includes('Connected through local CLI')), provider === 'claude' ? 'Claude Code' : 'OpenAI Codex');
+      // One name per agent and one word for its state across Settings (2026-12-12): Codex, Signed in.
+      await page.waitForFunction((name) => [...document.querySelectorAll('.account-card')].some((card) => card.querySelector('.ui-row-main strong')?.textContent === name && card.querySelector('.account-state')?.textContent === 'Signed in'), provider === 'claude' ? 'Claude Code' : 'Codex');
     }
     assert.equal((await page.evaluate(() => window.codingHub.listHistory())).value.length, 0);
     assert.equal((await page.evaluate(() => window.codingHub.loadWorkspace())).value.workspace, null);
@@ -111,6 +118,17 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await second.getByRole('button', { name: 'Start channel', exact: true }).click();
     await page.waitForFunction(() => window.testEvents.filter((event) => event.type === 'started').length === 2);
     pids.push(...await page.evaluate(() => window.testEvents.filter((event) => event.type === 'started').map((event) => event.pid)));
+    // The Claude plan cell holds still while the pointer is on the status bar, also when its limits arrive after it was
+    // drawn empty (audit-all A3: the bar was watched only if the cell existed on mount). Empty first, then limits, then hover.
+    const pushLimits = (limits) => app.evaluate(({ BrowserWindow }, value) => { for (const win of BrowserWindow.getAllWindows()) win.webContents.send('coding-hub:plan-limits-changed', value); }, limits);
+    await pushLimits([]); await page.waitForFunction(() => !document.querySelector('.tr-sb-plan'));
+    const smokeLimits = [{ engine: 'claude', account: 'Default', windows: [{ label: 'Session', usedPercent: 12, resets: null }, { label: 'Week', usedPercent: 30, resets: null }], plan: null, checkedAt: new Date().toISOString(), error: null }];
+    // The app's own check may answer meanwhile and replace them: sent again until the cell shows them.
+    for (let tries = 0; tries < 20 && !(await page.evaluate(() => /30%/.test(document.querySelector('.tr-sb-plan')?.textContent ?? ''))); tries++) { await pushLimits(smokeLimits); await page.waitForTimeout(250); }
+    await page.locator('.app-statusbar').hover({ position: { x: 4, y: 4 } });
+    await page.waitForFunction(() => document.querySelector('.tr-sb-plan')?.dataset.held === 'true', null, { timeout: 5000 });
+    await page.mouse.move(400, 300);
+    await page.waitForFunction(() => document.querySelector('.tr-sb-plan') && !document.querySelector('.tr-sb-plan').dataset.held, null, { timeout: 5000 });
     await page.waitForFunction(() => window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join('').includes('READY'));
     const first = page.locator('.session-tile').nth(0);
     await first.locator('.xterm').evaluate((element) => { window.firstTerminalElement = element; });
@@ -162,7 +180,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const appServer = require('node:http').createServer((_request, response) => { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<title>Fixture app</title><h1>Fixture app</h1>'); });
     await new Promise((resolve) => appServer.listen(0, '127.0.0.1', resolve)); const appPort = appServer.address().port;
     await first.locator('.xterm-helper-textarea').focus(); await page.keyboard.type(`serve-at http://127.0.0.1:${appPort}/`); await page.keyboard.press('Enter');
-    await first.getByRole('button', { name: `Open the app at 127.0.0.1:${appPort} from channel 1`, exact: true }).waitFor();
+    await first.getByRole('button', { name: `Preview: open the app at 127.0.0.1:${appPort} from channel 1`, exact: true }).waitFor();
     await page.locator('.app-preview-page[data-status="ready"]').waitFor({ timeout: 15000 });
     const previewPage = (script) => app.evaluate(async ({ webContents }, [port, code]) => { const found = webContents.getAllWebContents().find((item) => item.getURL().startsWith(`http://127.0.0.1:${port}/`)); if (!found) return null; if (code) { await found.executeJavaScript(code).catch(() => {}); await new Promise((resolve) => setTimeout(resolve, 500)); } return { url: found.getURL(), title: found.getTitle(), node: await found.executeJavaScript('typeof require + typeof process') }; }, [appPort, script ?? null]);
     assert.deepEqual(await previewPage(), { url: `http://127.0.0.1:${appPort}/`, title: 'Fixture app', node: 'undefinedundefined' });
@@ -174,13 +192,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.locator('.app-preview-page[data-status="stopped"]').filter({ hasText: 'The app stopped.' }).waitFor({ timeout: 15000 });
     await page.getByRole('button', { name: 'Close the app preview', exact: true }).click();
     await page.locator('.app-preview').waitFor({ state: 'detached' });
-    // A turn that ends while the person is in another channel shows Done until they look at it (1.32.1).
+    // A turn that ends while the person is in another channel shows Replied (Done until 1.72) until they look at it (1.32.1).
     const turns = () => page.evaluate(() => (window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join('').match(/TURN:ended/g) ?? []).length);
     await first.locator('.xterm-helper-textarea').focus(); await page.keyboard.type('end-turn-later'); await page.keyboard.press('Enter');
     await second.locator('.xterm-helper-textarea').focus();
     await page.waitForFunction(() => document.querySelector('.session-tile')?.getAttribute('data-state') === 'done');
-    assert.equal(await first.getAttribute('data-state'), 'done'); assert.equal(await first.getByRole('status', { name: 'Channel 1 done', exact: true }).textContent(), 'Done');
-    await page.locator('.needs-you-cell').click(); await page.locator('.needs-you-list li', { hasText: 'CH1 finished its turn' }).waitFor(); await page.keyboard.press('Escape');
+    assert.equal(await first.getAttribute('data-state'), 'done'); assert.equal(await first.getByRole('status', { name: 'Channel 1 replied', exact: true }).textContent(), 'Replied');
+    await page.locator('.needs-you-cell').click(); await page.locator('.needs-you-list li', { hasText: 'CH1 replied' }).waitFor(); await page.keyboard.press('Escape');
     // Looking at it (a click, or moving into its terminal) clears it.
     await first.locator('.xterm-helper-textarea').focus(); await page.waitForFunction(() => document.querySelector('.session-tile')?.getAttribute('data-state') !== 'done');
     // A turn that ends while the person is in that channel, with Trace in front, does not.
@@ -259,7 +277,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(metadata.ok, false);
     await page.evaluate((repositoryId) => window.codingHub.closeRepository({ repositoryId }), context.value.id);
     await page.getByRole('button', { name: 'Changes', exact: true }).click();
-    await page.getByRole('button', { name: 'Unstaged src/main.ts', exact: true }).click();
+    await page.getByRole('button', { name: /^src\/main\.ts, .+, Not included$/ }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"] .addition')?.textContent.includes('working desktop edit'));
     // A comment on a diff line goes to the agent working in this repository, in one message, typed in (1.32.2).
     const commented = page.locator('[aria-label="Git diff"] .diff-line.addition').filter({ hasText: 'working desktop edit' }).first();
@@ -270,28 +288,34 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.match(await page.getByLabel('Channel to send the comments to', { exact: true }).locator('option:checked').textContent(), /^CH1 · /);
     await page.getByRole('button', { name: 'Send to channel', exact: true }).click();
     await page.getByText('Sent the comment to CH1.', { exact: true }).waitFor();
-    await page.waitForFunction(() => { const data = window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join(''); return data.includes('ECHO:Review comments on your changes (one comment, from Changes in Trace):') && data.includes('Use the saved value here.'); });
+    // Compared without escapes or spacing: on Windows, ConPTY wraps a line longer than the channel is wide (a window fitted
+    // to a small screen, 1.71.0), so the echo arrives broken across lines with cursor moves between.
+    await page.waitForFunction(() => {
+      const flat = (text) => text.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, '').replace(/\s+/g, '');
+      const data = flat(window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join(''));
+      return data.includes(flat('ECHO:Review comments on your changes (one comment, from Changes in Trace):')) && data.includes(flat('Use the saved value here.'));
+    });
     assert.equal(await page.locator('.diff-comment').count(), 0, 'sent comments are cleared');
-    await page.getByRole('button', { name: 'Staged src/main.ts', exact: true }).click();
+    await page.getByRole('button', { name: /^src\/main\.ts, .+, Included$/ }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"] .addition')?.textContent.includes('"staged"'));
     assert.ok(await page.locator('.diff-line.deletion').count());
     if (process.env.CODING_HUB_TEST_DIFF_SCREENSHOT) await page.screenshot({ path: process.env.CODING_HUB_TEST_DIFF_SCREENSHOT, fullPage: true });
-    await page.getByRole('button', { name: 'Untracked scratch.md', exact: true }).click();
+    await page.getByRole('button', { name: /^scratch\.md, New file$/ }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"]')?.textContent.includes('An untracked note.'));
-    await page.getByRole('button', { name: 'Unstaged binary.bin', exact: true }).click();
+    await page.getByRole('button', { name: /^binary\.bin, .+, Not included$/ }).click();
     await page.getByRole('heading', { name: 'Binary file changed', exact: true }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Binary file changed', exact: true }).isVisible(), true);
     await writeFile(path.join(projects[0], 'later.md'), 'Added while the view was open.\n');
     await page.getByRole('button', { name: 'Refresh changes', exact: true }).click();
-    await page.getByRole('button', { name: 'Untracked later.md', exact: true }).waitFor();
+    await page.getByRole('button', { name: /^later\.md, New file$/ }).waitFor();
     // The page's Refresh reaches the delivery reading too (before 1.30.3 it kept the files it had read before): the list offers to stage the new file.
-    await page.getByRole('button', { name: 'Stage later.md', exact: true }).waitFor({ timeout: 15000 });
+    await page.getByRole('button', { name: 'Include later.md', exact: true }).waitFor({ timeout: 15000 });
     // History reads the commits and the chosen one's files, and only reads (the index is checked below).
     await page.getByRole('button', { name: 'History', exact: true }).click();
-    await page.getByRole('button', { name: /^HEAD, main: Desktop fixture baseline, [0-9a-f]{7} by Fixture, / }).waitFor({ timeout: 15000 });
+    await page.getByRole('button', { name: /^Current, main: Desktop fixture baseline, [0-9a-f]{7} · Fixture · / }).waitFor({ timeout: 15000 });
     await page.locator('.commit-files li').first().waitFor();
     await page.getByRole('button', { name: 'Uncommitted', exact: true }).click();
-    await page.getByRole('button', { name: 'Untracked later.md', exact: true }).waitFor();
+    await page.getByRole('button', { name: /^later\.md, New file$/ }).waitFor();
     // A file opened from the command menu shows in the Files tree, its folder opened to it (1.31.1).
     await page.keyboard.press('Control+Shift+P'); await page.getByLabel('Search commands', { exact: true }).fill('/working desktop edit');
     await page.getByRole('option').filter({ hasText: 'main.ts' }).first().click();
@@ -300,7 +324,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'Changes', exact: true }).click();
     const codexSession = starts.find((run) => run.engine === 'codex').sessionId;
     await page.getByLabel('Repository context', { exact: true }).selectOption(codexSession);
-    await page.getByRole('heading', { name: 'Working tree is clean', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Nothing has changed', exact: true }).waitFor();
     await openView(page, 'Files');
     await page.getByRole('treeitem', { name: 'File README.md', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="File contents"]')?.textContent.includes('Second repository independent.'));
@@ -318,27 +342,55 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.mouse.move(grip.x + 112, grip.y + 58, { steps: 10 });
     await page.mouse.up();
     await page.waitForFunction(() => window.testEvents.filter((event) => event.type === 'data' && event.data.includes('SIZE:')).length >= 3);
-    await page.getByRole('button', { name: 'Split vertically: columns', exact: true }).click();
+    await arrange(page, 'Columns');
     await page.keyboard.press('Control+Shift+P');
     await page.getByLabel('Search commands', { exact: true }).fill('settings');
     await page.keyboard.press('Enter');
-    await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
-    await page.getByRole('heading', { name: 'Application updates', exact: true }).waitFor();
+    await page.locator('.tr-settings').waitFor();
+    // Settings shows one section at a time: each card is looked for in its section.
+    await openSettings(page, 'Updates and support', false); await page.getByRole('heading', { name: 'Application updates', exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.codingHub.updates({ action: 'status' }))).value.phase, 'disabled');
-    // Model pricing and the other advanced settings show with Settings → Show advanced tools (simple mode, 1.38.0).
+    // Model pricing and the other advanced settings show with Show advanced tools (simple mode, 1.38.0).
     await showAdvanced(page);
     assert.equal((await page.evaluate(() => window.codingHub.updates({ action: 'check' }))).error.code, 'UPDATES_DISABLED');
     assert.equal((await page.evaluate(() => window.codingHub.updates({ action: 'check', url: 'https://untrusted.invalid' }))).error.code, 'INVALID_UPDATE_REQUEST');
-    await page.getByLabel('Local Drive folder', { exact: true }).fill(driveFolder);
+    // Every setting saves as it is changed (1.65): your own rate once the table is left with the row filled in.
+    await openSettings(page, 'Alerts and budget', false);
     await page.getByRole('button', { name: 'Add my own rate', exact: true }).click();
     await page.getByLabel('Rate model 1', { exact: true }).fill('fixture-model');
     await page.getByLabel('input price 1', { exact: true }).fill('2');
     await page.getByLabel('output price 1', { exact: true }).fill('10');
     await page.getByLabel('cacheRead price 1', { exact: true }).fill('1');
     await page.getByLabel('cacheWrite price 1', { exact: true }).fill('2');
-    await page.getByRole('checkbox', { name: 'Sync settings, rules, templates and usage between computers', exact: true }).check();
-    await page.getByRole('button', { name: 'Save preferences', exact: true }).click();
-    await page.getByRole('status').filter({ hasText: 'Preferences saved locally.' }).waitFor();
+    await page.locator('#settings-section-title').focus();
+    await waitForPage(page, async () => (await window.codingHub.hub({ action: 'preferences' })).value.prices.some((rate) => rate.model === 'fixture-model'), undefined, 'Your own rate was not saved when the table was left.');
+    // Remove agent, in words in an added agent's title and on its card: its question belongs to that agent's page (another
+    // agent's tab closes it), Remove sends agent-remove for that agent and goes back to Agents, and a failed removal says why
+    // until another agent is opened. stuck-agent is a folder where its definition should be: listed, and it can't be removed.
+    const agentsFolder = path.join(env.CODING_HUB_STORAGE_DIR, 'agents'); await mkdir(path.join(agentsFolder, 'stuck-agent.json'), { recursive: true });
+    for (const [id, name] of [['alpha-agent', 'Alpha Agent'], ['beta-agent', 'Beta Agent']]) await writeFile(path.join(agentsFolder, `${id}.json`), JSON.stringify({ schema: 1, id, name, program: { command: 'node' }, status: { quietSeconds: 4 } }));
+    await openSettings(page, 'Agents', false); await page.getByRole('button', { name: 'Alpha Agent settings', exact: true }).click();
+    const agentTitle = page.locator('header.tr-agent-title'); const question = (name) => agentTitle.getByRole('group', { name: `Remove ${name}? Its channels can no longer start.`, exact: true });
+    await agentTitle.getByRole('button', { name: 'Remove agent Alpha Agent', exact: true }).click(); await question('Alpha Agent').waitFor();
+    assert.equal(await question('Alpha Agent').getByRole('button', { name: 'Keep', exact: true }).evaluate((button) => button === document.activeElement), true, 'Keep has focus in Remove agent’s question.');
+    await page.getByRole('navigation', { name: 'Agents', exact: true }).getByRole('button', { name: 'Beta Agent', exact: false }).click(); await agentTitle.getByRole('heading', { name: /^Beta Agent/ }).waitFor();
+    assert.equal(await agentTitle.locator('.confirm-step').count(), 0, 'Remove agent’s question for Alpha Agent stayed open on Beta Agent’s page.');
+    await agentTitle.getByRole('button', { name: 'Remove agent Beta Agent', exact: true }).click(); await question('Beta Agent').getByRole('button', { name: 'Remove agent', exact: true }).click();
+    await page.locator('#settings-section-title').filter({ hasText: /^Agents$/ }).waitFor();
+    await page.locator('.tr-agent-card').filter({ hasText: 'Beta Agent' }).waitFor({ state: 'detached' });
+    assert.deepEqual([existsSync(path.join(agentsFolder, 'alpha-agent.json')), existsSync(path.join(agentsFolder, 'beta-agent.json'))], [true, false], 'Remove agent removed another agent than the one asked.');
+    await page.getByRole('button', { name: 'stuck-agent settings', exact: true }).click();
+    await agentTitle.getByRole('button', { name: 'Remove agent stuck-agent', exact: true }).click(); await question('stuck-agent').getByRole('button', { name: 'Remove agent', exact: true }).click();
+    await agentTitle.getByRole('alert').filter({ hasText: 'The agent could not be removed.' }).waitFor();
+    await page.getByRole('navigation', { name: 'Agents', exact: true }).getByRole('button', { name: 'Alpha Agent', exact: false }).click(); await agentTitle.getByRole('heading', { name: /^Alpha Agent/ }).waitFor();
+    assert.equal(await agentTitle.getByRole('alert').count(), 0, 'stuck-agent’s removal error stayed on Alpha Agent’s page.');
+    await openSettings(page, 'Agents', false); const alphaCard = page.locator('.tr-agent-card').filter({ hasText: 'Alpha Agent' });
+    await alphaCard.getByRole('button', { name: 'Remove agent Alpha Agent', exact: true }).click(); await alphaCard.getByRole('button', { name: 'Remove agent', exact: true }).click(); await alphaCard.waitFor({ state: 'detached' });
+    assert.equal(existsSync(path.join(agentsFolder, 'alpha-agent.json')), false); await rm(path.join(agentsFolder, 'stuck-agent.json'), { recursive: true });
+    await openSettings(page, 'Phone and computers', false); const folderField = page.getByLabel('Local Drive folder', { exact: true }); await folderField.fill(driveFolder); await folderField.press('Enter');
+    await waitForPage(page, async (folder) => (await window.codingHub.hub({ action: 'preferences' })).value.driveDirectory === folder, driveFolder, 'The Local Drive folder was not saved on Enter.');
+    await page.getByRole('switch', { name: 'Sync settings, rules, templates and usage between computers', exact: true }).click();
+    await page.locator('.tr-setting').filter({ hasText: 'Sync settings, rules, templates and usage between computers' }).getByText('Saved', { exact: true }).waitFor();
     // Sync between computers publishes this computer's settings to the Drive folder and shows the card as on.
     await page.locator('.device-sync .storage-status').filter({ hasText: 'On' }).waitFor();
     const syncedSettings = JSON.parse(await readFile(path.join(driveFolder, 'AI-Coding-Hub-Sync', 'settings.json'), 'utf8'));
@@ -381,20 +433,19 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'Enable memory for both CLIs', exact: false }).click();
     await page.getByRole('button', { name: 'Install local memory server', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Memory configured for both CLIs.' }).waitFor();
+    // Settings → Tools is one grid (option B, 2026-12-12): a tool per row, each agent's own switch in its column. A
+    // server is turned off from what the grid read, with no Refresh first (each read used to void the other's handles).
     await openView(page, 'MCP servers');
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.server-card').length === 2);
-    await page.locator('.server-card').first().getByRole('button', { name: 'Disable', exact: true }).click();
-    await page.getByRole('status').filter({ hasText: 'Configuration saved' }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.tools-row [role="switch"]').length >= 2);
+    await page.locator('.tools-row').filter({ has: page.locator('strong', { hasText: /^coding-hub-memory$/ }) }).first().getByRole('switch').first().click();
+    await page.getByRole('status').filter({ hasText: 'Saved: coding-hub-memory off' }).waitFor();
     const inventory = await page.evaluate((directory) => window.codingHub.hub({ action: 'inventory', directory }), projects[0]);
     assert.equal(inventory.ok, true);
     assert.equal(inventory.value.servers.filter((s) => !s.enabled).length, 1);
     await openView(page, 'Skills & plugins');
-    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.extension-row').length >= 2);
-    // By name: rows from the CLIs' own folders (and a developer's ~/.agents skills) come before the project's.
-    await page.locator('.extension-row').filter({ has: page.locator('strong', { hasText: /^CLAUDE\.md$/ }) }).filter({ hasText: 'memory · project' }).first().click();
-    await page.waitForFunction(() => document.querySelector('.hub-preview pre')?.textContent.includes('coding-hub-memory'));
+    // The project's CLAUDE.md is an Instructions row from This project; its text is read when it is chosen.
+    await page.locator('.tools-row').filter({ has: page.locator('strong', { hasText: /^CLAUDE\.md$/ }) }).filter({ hasText: 'Project' }).first().locator('.tools-name').click();
+    await page.waitForFunction(() => document.querySelector('.tools-details pre')?.textContent.includes('coding-hub-memory'));
     assert.deepEqual(await readFile(path.join(projects[0], '.git/index')), indexBeforeReview);
     await openView(page, 'Help & AI guide');
     await page.getByRole('heading', { name: 'How Trace works', exact: true }).waitFor();
@@ -409,8 +460,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     for (const checkbox of await ruleTargets.all()) await checkbox.uncheck();
     await page.getByRole('button', { name: 'Save and apply', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Shared rules saved locally.' }).waitFor();
+    // With Apply shared rules automatically off (on unless off), a start in a folder without the rules is refused as before.
+    assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { autoApplyRules: false } }))).ok, true);
     const blockedRules = await page.evaluate((cwd) => window.codingHub.startSession({ sessionId: 'rules-unapplied', cwd, config: { engine: 'codex', model: '', reasoningEffort: null }, cols: 80, rows: 24 }), projects[0]);
     assert.equal(blockedRules.ok, false); assert.equal(blockedRules.error.code, 'RULES_NOT_APPLIED');
+    assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: {}, unset: ['autoApplyRules'] }))).ok, true);
     for (const checkbox of await ruleTargets.all()) await checkbox.check();
     await page.getByRole('button', { name: 'Save and apply', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'applied to both engines in 2 projects' }).waitFor();
@@ -429,7 +483,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('button', { name: 'Open Shared rules', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('#shared-rules-editor')?.value === 'Run relevant tests. Preserve public APIs. Save a handoff.');
     await page.getByRole('button', { name: 'Workspace', exact: true }).click();
-    await page.getByRole('button', { name: 'Show explorer', exact: true }).click();
+    await toggleExplorer(page);
     await page.getByRole('treeitem', { name: 'Folder src', exact: true }).click();
     await page.getByRole('treeitem', { name: 'File src/main.ts', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.explorer-preview')?.textContent.includes('working desktop edit'));
@@ -484,15 +538,15 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const invalidLog = await page.evaluate(() => window.codingHub.readRunLog({ runId: '../../other' }));
     assert.equal(invalidLog.ok, false);
     await openView(page, 'Workspace');
-    // + Channel (1.43.0): Terminal, one row each for Claude Code, Codex and Gemini with CLI and Chat, then Round Table with
-    // Discussion and Hierarchy (two channels are open, so a table fits). Each choice keeps its full name.
+    // + Channel (1.43.0): Terminal, one row each for Claude Code, Codex and Gemini with Terminal and Chat (CLI and Chat until
+    // 1.72), then Round Table with Discuss and Plan and build (two channels are open, so a table fits). Each choice keeps its full name.
     await page.getByRole('button', { name: 'New channel', exact: true }).click();
     assert.deepEqual(await page.locator('.tr-new-channel [role="group"]').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))), ['Claude Code', 'Codex', 'Gemini', 'Round Table']);
-    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Terminal', 'CLI', 'Chat', 'CLI', 'Chat', 'CLI', 'Chat', 'Discussion', 'Hierarchy']);
-    assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Terminal', 'Claude Code', 'Claude Code chat', 'Codex', 'Codex chat', 'Gemini', 'Gemini chat', 'Round Table', 'Round Table (hierarchy)']);
+    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['TerminalYour own shell, no agent', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Discuss', 'Plan and build']);
+    assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.querySelector(':scope > span:not([aria-hidden])')?.textContent ?? item.textContent)), ['Terminal', 'Claude Code terminal', 'Claude Code chat', 'Codex terminal', 'Codex chat', 'Gemini terminal', 'Gemini chat', 'Round Table: discuss', 'Round Table: plan and build']);
     await page.keyboard.press('Escape');
     // Deliberately close immediately after a layout change; the host requests a final snapshot.
-    await page.getByRole('button', { name: 'Split horizontally: rows', exact: true }).click();
+    await arrange(page, 'Rows');
     assert.deepEqual(errors, []);
     // With Start channels again when Trace opens off (1.32.0), every channel comes back stopped, as before it. The
     // productivity smoke test checks it on.
@@ -561,10 +615,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await restored.getByRole('button', { name: 'Start channel', exact: true }).count(), 3);
     await restored.keyboard.press('F1');
     await restored.getByRole('heading', { name: 'Help & AI guide', exact: true }).waitFor();
-    await openView(restored, 'Settings');
+    await openSettings(restored, 'Appearance and keyboard');
     await restored.getByLabel('Interface scale', { exact: true }).selectOption('110');
     await restored.getByLabel('Information density', { exact: true }).selectOption('compact');
-    await restored.getByLabel('Higher contrast', { exact: true }).check();
+    await restored.getByRole('switch', { name: 'Higher contrast', exact: true }).click();
     assert.equal(await restored.evaluate(() => document.documentElement.dataset.density), 'compact');
     assert.equal(await restored.evaluate(() => document.documentElement.dataset.contrast), 'high');
     await restored.getByLabel('Interface scale', { exact: true }).selectOption('100');
@@ -580,6 +634,13 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(check.ok, true); assert.equal(check.value.exitCode, 0); assert.ok(check.value.output.includes('456'));
     const audit = await restored.evaluate((directory) => window.codingHub.projectChecks({ action: 'inspect', directory }), projects[0]);
     assert.equal(audit.ok, true); assert.equal(audit.value.rulesApplied, true);
+    // Apply shared rules automatically (on): a start in a folder without them applies them there and says so in its reply.
+    // Here, after the counts of runs in history: its run is one more.
+    const autoRules = path.join(root, 'auto-rules-project'); await mkdir(autoRules);
+    const autoStart = await restored.evaluate((cwd) => window.codingHub.startSession({ sessionId: 'rules-auto', cwd, config: { engine: 'codex', model: '', reasoningEffort: null }, cols: 80, rows: 24 }), autoRules);
+    assert.equal(autoStart.ok, true, JSON.stringify(autoStart.error)); assert.equal(path.basename(autoStart.value.rulesApplied.directory), 'auto-rules-project'); assert.equal(autoStart.value.rulesApplied.removed, undefined);
+    for (const name of ['CLAUDE.md', 'AGENTS.md']) assert.match(await readFile(path.join(autoRules, name), 'utf8'), /Save a handoff\./);
+    assert.equal((await restored.evaluate((runId) => window.codingHub.stopSession({ sessionId: 'rules-auto', runId }), autoStart.value.runId)).ok, true);
     await openView(restored, 'Shared memory');
     await restored.getByLabel('Search handoffs', { exact: true }).fill('no-such-handoff');
     // The list filters as the person types; wait for that render rather than checking at once.
@@ -600,18 +661,35 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await restored.keyboard.press('Enter');
     await restored.waitForFunction(() => document.querySelector('.memory-history .hub-preview pre')?.textContent === 'Revised handoff from desktop smoke.');
     assert.ok(restoredUsage.value.every((usage) => usage.source && usage.confidence === 'reported'));
-    await restored.getByRole('button', { name: 'Projects', exact: true }).click();
+    // Projects is the project menu's Manage projects (the top bar of 2026-12-09 has no Projects tab).
+    await openView(restored, 'Projects');
+    // The page lists the projects first (here, from the channels' folders); the forms are behind Add project.
+    await restored.getByRole('article', { name: `Project ${path.basename(projects[0])}`, exact: true }).waitFor();
+    await restored.getByRole('button', { name: 'Add project', exact: true }).click();
     await restored.getByLabel('Existing folder path', { exact: true }).fill(projects[0]);
-    await restored.getByRole('button', { name: 'Open this path', exact: true }).click();
-    // Opening a project, the open one too, ends All projects: the channel in the second repository is hidden again.
+    await restored.getByRole('button', { name: 'Add this path', exact: true }).click();
+    // Adding a project (here the open one) lists it and opens nothing (2026-12-07), so All projects stays on; its own menu item turns it off,
+    // and the channel in the second repository is hidden again.
+    await restored.getByRole('status').filter({ hasText: `${path.basename(projects[0])} is the open project, and on your list.` }).waitFor();
+    assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), 'Project All projects');
+    await restored.getByRole('button', { name: /^Project /, exact: false }).first().click(); await restored.getByRole('menuitem', { name: /^All projects/ }).click();
+    await restored.getByRole('button', { name: 'Workspace', exact: true }).click();
     await restored.waitForFunction(() => document.querySelectorAll('.session-tile').length === 2);
     assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), `Project ${path.basename(projects[0])}`);
-    await restored.getByRole('button', { name: 'Projects', exact: true }).click();
+    await openView(restored, 'Projects');
+    await restored.getByRole('button', { name: 'Add project', exact: true }).click();
+    // One way to add at a time (2026-12 audit): New project's form shows once it is chosen.
+    await restored.getByRole('group', { name: 'How to add a project' }).getByRole('button', { name: 'New project', exact: true }).click();
     await restored.getByLabel('Project parent folder', { exact: true }).fill(root);
     await restored.getByLabel('New project name', { exact: true }).fill('new-desktop-project');
     await restored.getByLabel('Initialize a Git repository (requires Git)', { exact: true }).uncheck();
-    await restored.getByRole('button', { name: 'Create and open project', exact: true }).click();
-    // It opens (1.46.0: the channels already open stay with their own project instead of moving to it).
+    await restored.getByRole('button', { name: 'Create project', exact: true }).click();
+    // It is listed, and the open project stays open; its card's Open opens it (1.46.0: the channels already open stay with
+    // their own project instead of moving to it).
+    const created = restored.getByRole('article', { name: 'Project new-desktop-project', exact: true });
+    await created.waitFor();
+    assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), `Project ${path.basename(projects[0])}`);
+    await created.getByRole('button', { name: 'Open', exact: true }).click();
     await restored.getByRole('button', { name: 'Project new-desktop-project', exact: true }).waitFor();
     // The workspace is saved once changes settle.
     await waitForPage(restored, async (expected) => (await window.codingHub.loadWorkspace()).value.workspace.rootDirectory === expected, path.join(root, 'new-desktop-project'), 'The new project was not saved as the workspace root.');
@@ -635,12 +713,21 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await app.close();
     assert.equal(await readFile(blockedStorage, 'utf8'), 'Preserve this existing file.');
     assert.deepEqual(errors, []);
+    // Bots' chats on the Bots page (docs/bots.md, section 22), in a Trace of their own with the stand-in chat CLI.
+    await botChatSmoke();
+    // A team's room (docs/bots.md, section 23), likewise: a named bot, the lead's hand-off, Stop, a busy bot's queue.
+    await botRoomSmoke();
     console.log('PASS: desktop/preload, real PTYs, input/resize/retention/cleanup, SQLite restoration/history, unavailable storage, native file tree/preview/refresh, path rejection, staged/unstaged/untracked/binary Git review, independent repositories, an unchanged Git index, live structured usage/cost, MCP toggles, skill inspection, local handoffs, Drive folder sync, restored integration state, searchable AI help, shared rules for both engines, launch blocking for unapplied rules, update bridge/source edition status, isolated worktrees, recovery settings, project checks, memory revisions/search, usage provenance, accessibility controls, account login without a workspace, private login output excluded from history, typed folder selection, and new local project setup.');
   } catch (error) {
     // Print what the visible terminals and alerts said, so a CI failure shows the CLI's own error.
     try {
       const windows = app ? app.windows() : [];
       for (const window of windows) console.error('Visible state at failure:\n' + await window.evaluate(() => [...document.querySelectorAll('.account-terminal, .xterm-rows, [role="alert"], .session-error')].map((node) => `[${node.className || node.getAttribute('role')}] ${node.textContent.trim().slice(-1500)}`).join('\n')));
+    } catch { /* The window may already be gone. */ }
+    // The terminal output Trace received last, escapes shown, so a missing echo shows what came instead.
+    try {
+      const window = app && app.windows()[0];
+      if (window) console.error('Last terminal output:', JSON.stringify(await window.evaluate(() => (window.testEvents ?? []).filter((event) => event.type === 'data').map((event) => event.data).join('').slice(-4000))));
     } catch { /* The window may already be gone. */ }
     // Resize diagnostics: size reports so far, then a direct resize of the first running session.
     try {

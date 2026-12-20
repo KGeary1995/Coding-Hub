@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { BuiltInRunningSession, EngineInfo } from '../../../shared/ipc';
-import { AutoMemory, isSessionSummary, lastAssistantMessage, memoryContext, memoryEntries, normalizeRemote, projectMemoryKey, useAutomaticKey } from './auto-memory';
+import { AutoMemory, codexInstructions, isSessionSummary, lastAssistantMessage, memoryContext, memoryEntries, normalizeRemote, projectMemoryKey, useAutomaticKey } from './auto-memory';
 import { MemoryService } from './memory';
 import type { MemoryNote } from '../../../shared/hub';
 /** Many real Git commands in each test: a busy Windows runner can take longer than the 5 s default. */
@@ -47,6 +47,24 @@ describe('memory keys', () => {
 });
 
 describe('launch context', () => {
+  // Before, both files were read with the guard for edits, which refuses a symbolic link anywhere on the way: a linked
+  // home or a config.toml kept in a dotfiles folder lost the person's instructions, with no notice.
+  it('keeps the person\'s own Codex developer_instructions, also when their Codex home is reached through a link', () => {
+    const root = temp(); const real = path.join(root, 'dotfiles', 'codex'); fs.mkdirSync(real, { recursive: true }); const project = path.join(root, 'project'); fs.mkdirSync(path.join(project, '.codex'), { recursive: true });
+    fs.writeFileSync(path.join(real, 'config.toml'), '\uFEFFdeveloper_instructions = "Always run the linter."\nmodel = "gpt"\n'); fs.writeFileSync(path.join(project, '.codex', 'config.toml'), 'developer_instructions = "Use pnpm."\n');
+    // A junction on Windows (no Developer Mode needed), a symbolic link elsewhere.
+    const home = path.join(root, 'home-codex'); fs.symlinkSync(real, home, 'junction'); expect(fs.lstatSync(home).isSymbolicLink()).toBe(true);
+    const before = process.env.CODEX_HOME; process.env.CODEX_HOME = home;
+    try {
+      expect(codexInstructions(project, 'CONTEXT')).toBe('Always run the linter.\n\nUse pnpm.\n\nCONTEXT');
+      // A project's own `.codex` that is a link is not followed: a cloned repository controls it.
+      const cloned = path.join(root, 'cloned'); fs.mkdirSync(cloned); fs.symlinkSync(path.join(project, '.codex'), path.join(cloned, '.codex'), 'junction');
+      expect(codexInstructions(cloned, 'CONTEXT')).toBe('Always run the linter.\n\nCONTEXT');
+      // Missing, unparseable or the same text twice: theirs once, or the context alone.
+      fs.writeFileSync(path.join(project, '.codex', 'config.toml'), 'developer_instructions = "Always run the linter."\n'); expect(codexInstructions(project, 'CONTEXT')).toBe('Always run the linter.\n\nCONTEXT');
+      fs.writeFileSync(path.join(real, 'config.toml'), 'not = [toml'); fs.rmSync(path.join(project, '.codex', 'config.toml')); expect(codexInstructions(project, 'CONTEXT')).toBe('CONTEXT');
+    } finally { if (before === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = before; }
+  });
   it('lists newest notes within the size limit and labels them as history, not instructions', () => {
     const notes = Array.from({ length: 12 }, (_, index) => ({ id: randomUUID(), project: 'app-1', title: `Note ${index}`, content: 'x'.repeat(2000), author: 'claude' as const, createdAt: new Date().toISOString() }));
     const text = memoryContext('app-1', notes);
@@ -59,6 +77,8 @@ describe('launch context', () => {
     const decided = randomUUID(); const withDecision = memoryContext('app-1', [item(decided, 'Decision: Barrett only'), ...notes.slice(0, 2)]);
     expect(withDecision.indexOf(`## Decisions (pinned until retired)\n- ${decided} · Barrett only`)).toBeGreaterThan(0); expect(withDecision.indexOf('Decisions')).toBeLessThan(withDecision.indexOf('Note 0'));
     expect(memoryContext('app-1', [item(decided, 'Decision: Barrett only'), item(randomUUID(), 'Retired decision: Barrett only', decided)])).not.toContain('Barrett only');
+    // A bot's undone lesson: neither the lesson nor the note that retires it (docs/bots.md, section 12).
+    const lesson = randomUUID(); expect(memoryContext('bot-1', [item(lesson, 'Lesson: Morning check 2026-12-07'), item(randomUUID(), 'Retired lesson: Lesson: Morning check 2026-12-07', lesson)])).not.toContain('Morning check');
     expect(withItems).toContain(`## Open items (id · item)\n- ${open} · Delete the exported CSV`); expect(withItems).not.toContain('Deploy the web app'); expect(withItems.indexOf('Open items')).toBeLessThan(withItems.indexOf('Note 0'));
   });
   it('lists curated notes before automatic session summaries, and at most two summaries', () => {
@@ -92,6 +112,57 @@ describe('launch context', () => {
     expect(chosen.args).toContain(`mcp_servers.coding-hub-memory.args=${JSON.stringify(['/app/memory-server.js', memory.root, 'chosen-project', 'codex', project])}`);
     expect(chosen.args.find((arg) => arg.startsWith('developer_instructions='))).toContain('Chosen note'); expect(chosen.args.find((arg) => arg.startsWith('developer_instructions='))).not.toContain('Earlier decision');
     expect((await memory.projectsLater()).map((item) => item.key).sort()).toEqual(['chosen-project', key].sort());
+  });
+  it('starts the memory server with the program given for launches (the runner’s kit on Windows, which an update does not stop)', () => {
+    const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory'));
+    const auto = track(new AutoMemory({ memory, enabled: () => true, server: '/app/memory-server.js', executable: '/app/electron', program: () => '/kit/Trace Runner.exe', scratch: path.join(root, 'scratch') }));
+    const claude = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), claude);
+    expect(JSON.parse(fs.readFileSync(claude.args.at(-1)!, 'utf8')).mcpServers['coding-hub-memory'].command).toBe('/kit/Trace Runner.exe');
+    const codex = { args: [] as string[] }; auto.prepare(run('codex', project), '', info('codex'), codex);
+    expect(codex.args).toContain(`mcp_servers.coding-hub-memory.command=${JSON.stringify('/kit/Trace Runner.exe')}`);
+    expect(auto.customMemory(project)?.server.command).toBe('/kit/Trace Runner.exe');
+  });
+  it('names the script given for launches (a copy in that kit, which an update does not replace), also for a project entry Trace wrote', () => {
+    const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory'));
+    fs.writeFileSync(path.join(root, 'memory-server.js'), ''); fs.writeFileSync(path.join(root, 'electron'), '');
+    const server = path.join(root, 'memory-server.js'); const executable = path.join(root, 'electron'); const script = path.join(root, 'kit', 'servers', 'abc', 'memory-server.js');
+    const auto = track(new AutoMemory({ memory, enabled: () => true, server, executable, program: () => '/kit/Trace Runner.exe', script: () => script, scratch: path.join(root, 'scratch') }));
+    const key = projectMemoryKey(project);
+    const claude = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), claude);
+    expect(JSON.parse(fs.readFileSync(claude.args.at(-1)!, 'utf8')).mcpServers['coding-hub-memory'].args).toEqual([script, memory.root, key, 'claude', project]);
+    const codex = { args: [] as string[] }; auto.prepare(run('codex', project), '', info('codex'), codex);
+    expect(codex.args).toContain(`mcp_servers.coding-hub-memory.args=${JSON.stringify([script, memory.root, key, 'codex', project])}`);
+    expect(auto.customMemory(project)?.server.args).toEqual([script]);
+    const bot = auto.botServer(path.join(root, 'bot', 'memory.mcp.json'), key, project, true)!;
+    expect(JSON.parse(fs.readFileSync(bot, 'utf8')).mcpServers['coding-hub-memory'].args[0]).toBe(script);
+    // The project's own entry (Trace wrote it, with the install's paths) is passed to Codex whole: its key, the launch's script.
+    fs.mkdirSync(path.join(project, '.codex')); fs.writeFileSync(path.join(project, '.codex', 'config.toml'), `[mcp_servers.coding-hub-memory]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify([server, memory.root, 'project-key'])}\n`);
+    const own = { args: [] as string[] }; auto.prepare(run('codex', project), '', info('codex'), own);
+    expect(own.args).toContain(`mcp_servers.coding-hub-memory.args=${JSON.stringify([script, memory.root, 'project-key'])}`);
+    // The project's file is not touched: sessions started outside Trace keep the install's paths.
+    expect(fs.readFileSync(path.join(project, '.codex', 'config.toml'), 'utf8')).toContain(JSON.stringify(server));
+  });
+  it('always gives a bot kept to its own its memory file, which --strict-mcp-config would otherwise drop with the project’s .mcp.json', () => {
+    const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory'));
+    fs.writeFileSync(path.join(root, 'memory-server.js'), ''); fs.writeFileSync(path.join(root, 'electron'), '');
+    const server = path.join(root, 'memory-server.js'); const executable = path.join(root, 'electron');
+    const auto = track(new AutoMemory({ memory, enabled: () => true, server, executable, scratch: path.join(root, 'scratch') }));
+    // The project's .mcp.json has the entry Trace wrote: a channel leaves it to the project; a bot kept to its own gets its own file with that entry's key.
+    fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { 'coding-hub-memory': { command: executable, args: [server, memory.root, 'project-key'] } } }));
+    const channel = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), channel); expect(channel.args).not.toContain('--mcp-config');
+    const strict = { ...info('claude'), supportsStrictMcpConfig: true };
+    // A Claude Code without --strict-mcp-config keeps the project's entry, so no second one is added.
+    const loose = { args: [] as string[] }; auto.prepare(run('claude', project), '', info('claude'), loose, undefined, true); expect(loose.args).not.toContain('--mcp-config');
+    const bot = { args: [] as string[] }; auto.prepare(run('claude', project), '', strict, bot, undefined, true);
+    expect(bot.args.at(-2)).toBe('--mcp-config'); expect(JSON.parse(fs.readFileSync(bot.args.at(-1)!, 'utf8')).mcpServers['coding-hub-memory'].args).toEqual([server, memory.root, 'project-key']);
+    // An entry Trace did not write: the bot gets Trace's own server (the other one is dropped by --strict-mcp-config, so they do not clash).
+    fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { 'coding-hub-memory': { command: 'other', args: [] } } }));
+    const foreign = { args: [] as string[] }; auto.prepare(run('claude', project), '', strict, foreign, undefined, true);
+    expect(JSON.parse(fs.readFileSync(foreign.args.at(-1)!, 'utf8')).mcpServers['coding-hub-memory'].args.slice(0, 3)).toEqual([server, memory.root, projectMemoryKey(project)]);
+    // A run on its own: a kept file; none when the bot lets in the project's own and the project has one.
+    const file = path.join(root, 'bots', 'b', 'memory.mcp.json');
+    expect(auto.botServer(file, 'bot-1', project, true)).toBe(file); expect(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers['coding-hub-memory'].args.slice(0, 3)).toEqual([server, memory.root, 'bot-1']);
+    expect(auto.botServer(file, 'bot-1', project, false)).toBeNull();
   });
   it('gives a Gemini launch the run’s notes in its environment, for Trace’s agy plugin, with no arguments', () => {
     const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory'));
@@ -132,6 +203,17 @@ describe('launch context', () => {
     const stale = path.join(scratch, `${randomUUID()}.mcp.json`); const other = path.join(scratch, 'notes.txt'); fs.writeFileSync(stale, '{}'); fs.writeFileSync(other, 'kept');
     track(new AutoMemory({ memory, enabled: () => true, server: '/s', executable: '/e', scratch }));
     return vi.waitFor(() => { expect(fs.existsSync(stale)).toBe(false); expect(fs.existsSync(other)).toBe(true); });
+  });
+  it('keeps the config files of runs the background runner kept going, and removes none when the runner cannot say', async () => {
+    const root = temp(); const scratch = path.join(root, 'scratch'); fs.mkdirSync(scratch); const memory = new MemoryService(path.join(root, 'memory'));
+    const running = randomUUID(); const ended = randomUUID(); const file = (runId: string) => path.join(scratch, `${runId}.mcp.json`);
+    fs.writeFileSync(file(running), '{}'); fs.writeFileSync(file(ended), '{}');
+    // A channel's CLI that kept running reads its file again (Claude Code's background sessions start from its arguments).
+    track(new AutoMemory({ memory, enabled: () => true, server: '/s', executable: '/e', scratch, kept: async () => [running] }));
+    await vi.waitFor(() => { expect(fs.existsSync(file(ended))).toBe(false); }); expect(fs.existsSync(file(running))).toBe(true);
+    fs.writeFileSync(file(ended), '{}');
+    track(new AutoMemory({ memory, enabled: () => true, server: '/s', executable: '/e', scratch, kept: () => Promise.reject(new Error('no runner')) }));
+    await new Promise((resolve) => setTimeout(resolve, 50)); expect(fs.existsSync(file(running))).toBe(true); expect(fs.existsSync(file(ended))).toBe(true);
   });
   it('pulls newer shared notes before building the launch context and starts without them when sync fails', () => {
     const root = temp(); const project = repository(root, 'project'); const memory = new MemoryService(path.join(root, 'memory')); const key = projectMemoryKey(project);

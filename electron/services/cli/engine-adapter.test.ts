@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineInfo } from '../../../shared/ipc';
-import { startSessionSchema } from '../../../shared/schemas';
+import { permissionLevel, startSessionSchema } from '../../../shared/schemas';
 import { buildLaunch, launchedLevel } from './engine-adapter';
 
 const info = (engine: 'claude' | 'codex'): EngineInfo => ({ engine, available: true, executable: '/cli', version: '2.1.296', supportsModel: true, supportsConfig: true, supportsNoDaemon: false, error: null });
@@ -10,6 +10,16 @@ describe('engine-specific CLI launch policy', () => {
   it('inherits local defaults without adding authentication or permission overrides', () => {
     expect(buildLaunch(claude, info('claude'))).toEqual({ args: [], env: {} });
     expect(buildLaunch({ engine: 'codex', model: '', reasoningEffort: null }, info('codex'))).toEqual({ args: [], env: {} });
+  });
+  it('starts a side chat on a copy of the conversation (Claude Code 2.1.337\'s --resume with --fork-session), only as a chat and where the CLI says it can', () => {
+    const conversation = '11111111-2222-4333-8444-555555555555'; const forking = { ...info('claude'), supportsPermissions: true, supportsResume: true, supportsFork: true, supportsSessionId: true };
+    const side = { ...claude, chat: true, permissions: 'ask' as const, forkOf: conversation };
+    expect(buildLaunch(side, forking).args).toEqual(['--allow-dangerously-skip-permissions', '--resume', conversation, '--fork-session']);
+    expect(startSessionSchema.safeParse({ sessionId: 'side-1', cwd: '/p', config: side, cols: 80, rows: 24 }).success).toBe(true);
+    expect(startSessionSchema.safeParse({ sessionId: 'side-1', cwd: '/p', config: { ...side, forkOf: '--resume' }, cols: 80, rows: 24 }).success).toBe(false);
+    expect(() => buildLaunch({ ...side, chat: false }, forking)).toThrow(/chat of its own/);
+    expect(() => buildLaunch({ ...side, resumeId: conversation }, forking)).toThrow(/chat of its own/);
+    expect(() => buildLaunch(side, { ...forking, supportsFork: false })).toThrow(/--fork-session/);
   });
   it('maps the channel’s permission level to each CLI’s flags, and refuses a level the CLI cannot take', () => {
     const allowed = { supportsPermissions: true };
@@ -24,6 +34,15 @@ describe('engine-specific CLI launch policy', () => {
     expect(buildLaunch({ engine: 'codex', model: '', reasoningEffort: null, permissions: 'edits' }, { ...info('codex'), ...allowed }).args).toEqual(['--ask-for-approval', 'on-request', '--sandbox', 'workspace-write']);
     expect(buildLaunch({ engine: 'codex', model: '', reasoningEffort: null, permissions: 'full', resumeId: '6f9619ff-8b86-4011-b42d-00cf4fc964ff' }, { ...info('codex'), ...allowed, supportsResume: true }).args).toEqual(['resume', '6f9619ff-8b86-4011-b42d-00cf4fc964ff', '--ask-for-approval', 'never', '--sandbox', 'danger-full-access']);
     expect(() => buildLaunch({ ...claude, permissions: 'full' }, info('claude'))).toThrow('permission flags');
+  });
+  it('starts Claude in its own Auto mode, and never gives another agent more than Ask for Auto', () => {
+    const allowed = { supportsPermissions: true };
+    expect(buildLaunch({ ...claude, permissions: 'auto' }, { ...info('claude'), ...allowed }).args).toEqual(['--permission-mode', 'auto']);
+    expect(buildLaunch({ ...claude, chat: true, permissions: 'auto' }, { ...info('claude'), ...allowed }).args).toEqual(['--allow-dangerously-skip-permissions', '--permission-mode', 'auto']);
+    // A Round Table sets one level for every seat: Codex has no Auto, so it keeps its own settings (Ask), not full access.
+    expect(buildLaunch({ engine: 'codex', model: '', reasoningEffort: null, permissions: 'auto' }, { ...info('codex'), ...allowed }).args).toEqual([]);
+    expect(launchedLevel({ engine: 'codex', model: '', reasoningEffort: null, permissions: 'auto' }, { ...info('codex'), ...allowed })).toBe('ask');
+    expect(permissionLevel({ engine: 'custom', permissions: 'auto' })).toBe('ask'); expect(permissionLevel({ engine: 'claude', permissions: 'auto' })).toBe('auto');
   });
   it('turns on Claude in Chrome only when asked and only on a Claude Code that advertises --chrome', () => {
     expect(buildLaunch({ ...claude, chrome: true }, { ...info('claude'), supportsChrome: true }).args).toEqual(['--chrome']);
@@ -68,6 +87,9 @@ it('passes an explicitly selected catalog model and raw reasoning effort exactly
 describe('Gemini CLI launch', () => {
   const gemini = { engine: 'gemini' as const, model: '' };
   const agy: EngineInfo = { engine: 'gemini', available: true, executable: '/agy', version: '1.5.12', supportsModel: true, supportsConfig: false, supportsNoDaemon: false, supportsPermissions: true, supportsResume: true, error: null };
+  it('gives Gemini Ask (plan mode) for Auto, which is Claude’s alone', () => {
+    expect(buildLaunch({ ...gemini, permissions: 'auto' }, agy).args).toEqual(['--mode', 'plan']);
+  });
   it('turns on its status reports, and names a model only when one is chosen', () => {
     expect(buildLaunch({ ...gemini, permissions: 'edits' }, agy)).toEqual({ args: ['--mode', 'accept-edits'], env: { AGY_CLI_OSC7501: 'on' } });
     expect(buildLaunch({ ...gemini, model: 'gemini-4-neon-xhigh', permissions: 'edits' }, agy).args).toEqual(['--model', 'gemini-4-neon-xhigh', '--mode', 'accept-edits']);

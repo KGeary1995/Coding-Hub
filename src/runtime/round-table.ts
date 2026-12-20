@@ -1,13 +1,18 @@
 import { MAX_CHANNELS } from '../../shared/schemas';
 import type { ChatImage, RoundTableState } from '../../shared/chat';
 import type { SeatEngine, Session } from '../../shared/types';
-import { BUILT_IN_PRESETS, checkSeats, MAX_SEATS, savedSeats, type SavedSeat, type SeatReference, type SeatSettings, type TablePreset, type TablePresetSeat } from '../../shared/table-seats';
+import { BUILT_IN_PRESETS, checkSeats, leadingMentions, MAX_SEATS, mentionedEngine, mentionedSeats, numberedMentions, savedSeats, seatNames, type SavedSeat, type SeatReference, type SeatSettings, type TablePreset, type TablePresetSeat } from '../../shared/table-seats';
 import { createSession, fitTiles, hiddenSeats, seatsOf, useWorkspaceStore } from '../state/workspace-store';
 import { tableOpenFailed } from '../state/hierarchy-state';
-import { lookOf, useAgentStore } from '../state/agent-store';
+import { agentModels, lookOf, mentionedAgent, useAgentModels, useAgentStore } from '../state/agent-store';
+/** Kept in agent-store so the terminal's @name note (state/terminal-mentions.ts) reads it without loading this module. */
+export { mentionedAgent } from '../state/agent-store';
+import { matchModel, modelMatchProblem, modelSeatName } from '../../shared/hermes';
 export { hierarchyDetached, tableDetached } from '../state/hierarchy-state';
 import { checkPreset, leadIndex } from '../state/table-presets';
 import { useChatStore } from '../state/chat-store';
+import { presentSeats } from '../state/table-address';
+export { leadAnswers } from '../state/table-address';
 import { hubCall } from '../state/hub-store';
 import { itemTitle } from '../../shared/memory-items';
 import type { Finding } from '../../shared/findings';
@@ -20,8 +25,6 @@ const NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', custom: 
 const agentLabel = (seat: TablePresetSeat) => seat.engine === 'custom' && seat.agent ? lookOf(useAgentStore.getState().agents, seat.agent).name : NAME[seat.engine];
 /** The custom agent a preset seat names, as a new channel takes it. */
 const agentOf = (seat: TablePresetSeat) => seat.engine === 'custom' && seat.agent ? { id: seat.agent, name: agentLabel(seat) } : undefined;
-/** Rounds a new table discusses after each message: both answer, then each replies to the other twice at most. */
-export const DEFAULT_ROUNDS = 2;
 /** The person sees one channel for a Round Table, but each seat is a CLI process of its own, so each counts toward the eight. */
 export const TABLE_FULL = `Close a channel first: a Round Table runs several agents in one channel, and Trace runs at most ${MAX_CHANNELS} agents and terminals at once.`;
 const tableFull = (seats: number) => seats <= 2 ? TABLE_FULL : `A Round Table of ${seats} agents runs ${seats} CLIs, and Trace runs at most ${MAX_CHANNELS} agents and terminals at once. Close a channel first, or take a seat away.`;
@@ -33,6 +36,8 @@ export const tableOf = (sessionId: string): RoundTableState | null => useChatSto
 
 /** Leads whose seats are being added and started here, so restoreTables does not seat it a second time meanwhile. */
 const opening = new Set<string>();
+/** Leads whose seats changeSeats is changing: the host's table events do not replace the seats it saves (rememberTable). */
+const changing = new Set<string>();
 const live = (session: Session | null | undefined) => session?.status === 'running' || session?.status === 'starting';
 
 /** What the person set for a seat, as saved with the table: nothing is written for an empty field (the schema refuses an empty string). */
@@ -107,6 +112,83 @@ export const openRoundTable = (leadId: string): Promise<string | null> => {
   const engine = engineOf(useWorkspaceStore.getState().sessions.find((session) => session.id === leadId));
   return openTable(leadId, { ...builtIn('discussion'), seats: [{ engine, model: '' }, { engine: engine === 'claude' ? 'codex' : 'claude', model: '' }] });
 };
+
+/**
+ * What a message's leading @names call: the seats to add, the first reason one cannot be (a model the agent does not
+ * offer, or one that could be several), and the agents whose model lists are needed and not yet known (`needs`).
+ * `called`: how many @names call an agent not at the chat, seated or not.
+ */
+function plannedSeats(leadId: string, text: string, models: Record<string, string[]>): { seats: TablePresetSeat[]; problem: string | null; needs: string[]; called: number } {
+  const none = { seats: [], problem: null, needs: [], called: 0 };
+  const tokens = leadingMentions(text); if (!tokens.length) return none;
+  const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId); if (!lead || !isAgentConfig(lead.config)) return none;
+  const agents = useAgentStore.getState().agents;
+  const seated = presentSeats(lead); const names = seatNames(seated, 'discussion'); const wanted: TablePresetSeat[] = []; const needs = new Set<string>(); let problem: string | null = null; let called = 0;
+  for (const token of tokens) {
+    const found = mentionedSeats(`@${token}`, seated, names); if (found && 'seats' in found) continue;
+    const engine = mentionedEngine(token); const custom = engine ? null : mentionedAgent(token, agents); if (!engine && !custom) continue;
+    called++; let seat: TablePresetSeat;
+    if (engine) seat = { engine, model: '' };
+    else if (!custom!.model) seat = { engine: 'custom', agent: custom!.entry.id, model: '' };
+    else {
+      // @Hermes-Opus-5.5: the model its name means among those the agent offers, the seat named after it ("Hermes · Opus 5.5"), which later @Hermes-Opus-5.5 messages reach.
+      const offered = models[custom!.entry.id]; if (!offered) { needs.add(custom!.entry.id); continue; }
+      const match = matchModel(custom!.model, offered);
+      if (!('model' in match)) { problem ??= modelMatchProblem(custom!.agent, custom!.model, match); continue; }
+      seat = { engine: 'custom', agent: custom!.entry.id, model: match.model, name: modelSeatName(custom!.agent, custom!.model) };
+    }
+    if (!wanted.some((each) => each.engine === seat.engine && each.agent === seat.agent && each.model === seat.model)) wanted.push(seat);
+  }
+  return { seats: wanted, problem, needs: [...needs], called };
+}
+/**
+ * The agents a message's leading @names call that are not at this chat yet (from 1.59.1): Claude Code, Codex or Gemini by
+ * name, or an added agent that is turned on and can chat, by its name or id, and from 1.61 on a model ("@Hermes-Opus-5.5",
+ * once its models are known: agentsToSeatChecked asks for them). A name that is already at the chat (its own agent, or a
+ * seat of its table) adds nothing; one that is neither stays for the table to refuse.
+ */
+export function agentsToSeat(leadId: string, text: string): TablePresetSeat[] { return plannedSeats(leadId, text, useAgentModels.getState()).seats; }
+/** agentsToSeat once the models of every agent an @name gives a model are known (asked for here), or why it cannot seat them. */
+export async function agentsToSeatChecked(leadId: string, text: string): Promise<{ seats: TablePresetSeat[]; problem: string | null }> {
+  let planned = plannedSeats(leadId, text, useAgentModels.getState());
+  if (planned.needs.length) {
+    try { await Promise.all(planned.needs.map(agentModels)); }
+    catch (error) { return { seats: [], problem: `Trace could not ask ${lookOf(useAgentStore.getState().agents, planned.needs[0]).name} for its models: ${(error as Error).message}` }; }
+    planned = plannedSeats(leadId, text, useAgentModels.getState());
+    // Still not known: the agent gave no list (it did not answer in time, or failed), which is not "offers no model called …".
+    const unread = planned.needs[0]; if (unread) return { seats: [], problem: `Trace couldn't read ${lookOf(useAgentStore.getState().agents, unread).name}'s models (it did not answer in time). Send again to ask once more.` };
+  }
+  return { seats: planned.seats, problem: planned.problem };
+}
+const REOPEN_FIRST = 'Reopen the Round Table first: it is not open while one of its agents is stopped, so a message to another agent cannot reach it. Without an @name, a message goes to this agent alone.';
+/**
+ * Why a message cannot be sent from a chat whose saved discussion table is not open, or null: one whose @names call
+ * another seat, or an agent to seat, would otherwise go to the lead alone, or start a seat no table takes.
+ */
+export function tableClosedFor(leadId: string, text: string): string | null {
+  const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId);
+  const tokens = numberedMentions(text); if (!lead?.roundTable || lead.roundTable.kind === 'hierarchy' || tableOf(leadId) || !tokens.length) return null;
+  const seats = presentSeats(lead); const names = seatNames(seats, 'discussion');
+  const others = tokens.some((token) => { const found = mentionedSeats(`@${token}`, seats, names); return found !== null && 'seats' in found && found.seats.some((index) => index > 0); });
+  return others || plannedSeats(leadId, text, useAgentModels.getState()).called ? REOPEN_FIRST : null;
+}
+/**
+ * Seats the agents a message called (agentsToSeat) at this chat: a table opened from it, the chat's own agent driving, or
+ * new seats at its open discussion table. The new agents are given the conversation so far: at a new table the leading
+ * agent sums it up for them (RoundTables.open), at an open one they get its latest messages. The error message, or null.
+ */
+export async function seatAgents(leadId: string, seats: TablePresetSeat[]): Promise<string | null> {
+  const lead = useWorkspaceStore.getState().sessions.find((session) => session.id === leadId); if (!lead) return 'This chat is gone.';
+  // A saved table that is not open (a seat stopped) has nothing to send the message to: a seat started for it would run unseen.
+  if (lead.roundTable && lead.roundTable.kind !== 'hierarchy' && !tableOf(leadId)) return REOPEN_FIRST;
+  if (!lead.roundTable) {
+    const own = isAgentConfig(lead.config) ? { engine: engineOf(lead), model: lead.config.model, ...(lead.config.engine === 'custom' ? { agent: lead.config.agentId } : {}) } : { engine: engineOf(lead), model: '' };
+    return openTable(leadId, { ...builtIn('discussion'), seats: [own, ...seats], driver: 0 });
+  }
+  if (lead.roundTable.kind === 'hierarchy') return 'A hierarchy Round Table keeps its seats: change them with Seats.';
+  const current = tableSeats(leadId);
+  return changeSeats(leadId, { seats: [...current.map(({ session, lead: _lead, driver: _driver, status: _status, ...seat }) => ({ ...seat, session })), ...seats] });
+}
 
 /**
  * The lead forgets its table, and its hidden partner is stopped and removed. A partner that would not stop is kept,
@@ -205,13 +287,17 @@ function sameRecord(a: TableRecord, b: TableRecord) {
 }
 /** The leading channel remembers its table (seats, driver, rounds) whenever the table changes. */
 export function rememberTable(leadId: string, table: RoundTableState) {
-  // The review record and a waiting message are kept with it, so a restart loses neither.
+  // The review record, a waiting message and the seats' catch-up notes are kept with it, so a restart loses none.
   const seats = table.seats?.map(({ sessionId, name, instructions, duties }) => ({ session: sessionId, ...(name ? { name } : {}), ...(instructions ? { instructions } : {}), ...(duties?.length ? { duties } : {}) }));
-  const saved = { partner: table.partner.sessionId, driver: table.driver, rounds: table.rounds, ...(seats?.length ? { seats } : {}), ...(table.driverSeat ? { driverSeat: table.driverSeat } : {}), ...(table.kind === 'hierarchy' ? { kind: 'hierarchy' as const, ...(table.planner ? { planner: table.planner.sessionId } : {}), ...(table.chain ? { chain: table.chain } : {}) } : {}), ...(table.findings?.length ? { findings: table.findings } : {}), ...(table.waiting !== undefined ? { waiting: table.waiting } : {}), ...(table.waitingImages?.length ? { waitingImages: table.waitingImages } : {}) };
+  const saved = { partner: table.partner.sessionId, driver: table.driver, rounds: table.rounds, ...(seats?.length ? { seats } : {}), ...(table.driverSeat ? { driverSeat: table.driverSeat } : {}), ...(table.kind === 'hierarchy' ? { kind: 'hierarchy' as const, ...(table.planner ? { planner: table.planner.sessionId } : {}), ...(table.chain ? { chain: table.chain } : {}) } : {}), ...(table.findings?.length ? { findings: table.findings } : {}), ...(table.waiting !== undefined ? { waiting: table.waiting } : {}), ...(table.waitingImages?.length ? { waitingImages: table.waitingImages } : {}), ...(table.missed?.length ? { missed: table.missed } : {}) };
   useWorkspaceStore.setState((state) => {
-    const lead = state.sessions.find((session) => session.id === leadId);
-    if (!lead || (lead.roundTable && sameRecord(lead.roundTable, saved))) return state;
-    const sessions = state.sessions.map((session) => session.id === leadId ? { ...session, roundTable: saved } : session);
+    const lead = state.sessions.find((session) => session.id === leadId); const was = lead?.roundTable;
+    // While changeSeats is under way the host publishes the new seats before it replies: the seats stay as that change
+    // keeps them until it saves them itself, so a removed seat still running stays hidden and no tile moves meanwhile.
+    const record: TableRecord = was && changing.has(leadId) ? { ...saved, partner: was.partner, seats: was.seats, driverSeat: was.driverSeat, planner: was.planner } : saved;
+    for (const key of ['seats', 'driverSeat', 'planner'] as const) if (record[key] === undefined) delete record[key];
+    if (!lead || (was && sameRecord(was, record))) return state;
+    const sessions = state.sessions.map((session) => session.id === leadId ? { ...session, roundTable: record } : session);
     // A seat added as a channel (a table opened from a phone) is hidden now: its tile goes.
     return { sessions, tiles: fitTiles(sessions, state.tiles, state.layoutMode) };
   });
@@ -244,7 +330,7 @@ export function restoreTables() {
     const leadId = lead.id; const runId = lead.runId;
     const failed = (why: string) => tableOpenFailed(leadId, runId, why);
     const seats = record.seats?.length ? savedSeats(record, lead.id).map((seat) => seatReference(seat, seat.session === lead.id ? lead : sessions.find((session) => session.id === seat.session)!)) : null;
-    void window.codingHub?.chat({ action: 'table-open', rejoin: true, sessionId: lead.id, runId: lead.runId, partner: { sessionId: partner.id, runId: partner.runId! }, driver: record.driver, rounds: record.rounds, ...(hierarchy && planner?.runId ? { kind: 'hierarchy' as const, planner: { sessionId: planner.id, runId: planner.runId }, ...(record.chain ? { chain: record.chain } : {}) } : {}), ...(seats ? { seats, ...(record.driverSeat ? { driverSeat: record.driverSeat } : {}) } : {}), ...(record.findings?.length ? { findings: record.findings } : {}), ...(record.waiting !== undefined ? { waiting: record.waiting } : {}), ...(record.waitingImages?.length ? { waitingImages: record.waitingImages } : {}) })
+    void window.codingHub?.chat({ action: 'table-open', rejoin: true, sessionId: lead.id, runId: lead.runId, partner: { sessionId: partner.id, runId: partner.runId! }, driver: record.driver, rounds: record.rounds, ...(hierarchy && planner?.runId ? { kind: 'hierarchy' as const, planner: { sessionId: planner.id, runId: planner.runId }, ...(record.chain ? { chain: record.chain } : {}) } : {}), ...(seats ? { seats, ...(record.driverSeat ? { driverSeat: record.driverSeat } : {}) } : {}), ...(record.findings?.length ? { findings: record.findings } : {}), ...(record.waiting !== undefined ? { waiting: record.waiting } : {}), ...(record.waitingImages?.length ? { waitingImages: record.waitingImages } : {}), ...(record.missed?.length ? { missed: record.missed } : {}) })
       .then((result) => { if (result && !result.ok) failed(result.error.message); }, (error: unknown) => failed(error instanceof Error ? error.message : 'Trace could not reach the Round Table.'));
   }
 }
@@ -268,13 +354,6 @@ export async function startTable(preset: TablePreset): Promise<string | null> {
   if (started?.status !== 'running') return started?.error ?? `${agentLabel(seat)} could not be started.`;
   return openTable(lead.id, preset);
 }
-/** + Channel → Round Table: Claude Code with Codex (the built-in discussion table). Claude drives first; the person can swap. */
-export const startRoundTable = (): Promise<string | null> => startTable(builtIn('discussion'));
-/**
- * + Channel → Round Table (hierarchy): the built-in table, a Claude chat that builds (Opus 5.5 by default), with a hidden
- * Claude planner and final reviewer (Fable 5.2 by default) and a hidden Codex reviewer, who also challenges the plan.
- */
-export const startHierarchyTable = (): Promise<string | null> => startTable(builtIn('hierarchy'));
 /** Seats the planner and the reviewer of the built-in hierarchy table at a running chat channel (the builder). */
 export const openHierarchy = (leadId: string): Promise<string | null> => openTable(leadId, builtIn('hierarchy'));
 
@@ -288,8 +367,6 @@ export async function reopenTable(leadId: string): Promise<string | null> {
   const failed = hidden.map(({ seat }) => useWorkspaceStore.getState().sessions.find((session) => session.id === seat.session)).find((seat) => !live(seat));
   return failed ? failed.error ?? 'A seat of the Round Table could not be started.' : null;
 }
-/** The same as reopenTable, under the name a hierarchy's Reopen button already uses. */
-export const reopenHierarchy = reopenTable;
 
 /** A seat of an open or saved table as an editor shows it: what the person set, its agent and model, and who it is. */
 export type EditableSeat = TablePresetSeat & { session: string; lead: boolean; driver: boolean; status: Session['status'] };
@@ -352,6 +429,7 @@ export async function changeSeats(leadId: string, plan: SeatPlan): Promise<strin
     useWorkspaceStore.setState((state) => ({ sessions: [...state.sessions, ...added].map((session) => session.id === leadId && session.roundTable ? { ...session, roundTable: { ...session.roundTable, seats: [...savedSeats(session.roundTable, leadId), ...added.map((seat) => ({ session: seat.id }))] } } : session) }));
     opening.add(leadId);
   }
+  changing.add(leadId);
   try {
     if (added.length) {
       await Promise.all(added.map((session) => startSession(session.id)));
@@ -382,7 +460,7 @@ export async function changeSeats(leadId: string, plan: SeatPlan): Promise<strin
     const restart = seats.flatMap((seat) => { const session = seat.session ? known.get(seat.session) : null; return session && isAgentConfig(session.config) && session.config.model !== seat.model ? [{ session, model: seat.model }] : []; });
     if (!problem && restart.length) problem = await restartWithModels(leadId, restart);
     return problem;
-  } finally { if (added.length) { opening.delete(leadId); restoreTables(); } }
+  } finally { changing.delete(leadId); if (added.length) { opening.delete(leadId); restoreTables(); } }
 }
 
 /** Stops each of these seats, sets its model and starts it again (the lead's restart takes every hidden seat with it). The error message, or null. */

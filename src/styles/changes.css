@@ -1,7 +1,6 @@
 /* Changes and Files (Midnight): the repository page, the review card beside the delivery card, the file browser, the
    tree, the diff, the workspace explorer and worktrees. Cards, rows, badges, banners and empty states are the shared
    parts in ui.css; what is here is only layout, the tree, the code and diff wells and the delivery stepper. */
-.tr-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* The page fills the window; its cards scroll inside. The heading is the shared page heading, with the folder as its line. */
 .app-shell .main-shell:has(> .tr-repo) { padding: 0; overflow: hidden; }
@@ -19,7 +18,9 @@
 /* Changes: the review card (branch line above it) and the delivery card side by side; stacked in a narrow window. */
 .tr-changes-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; }
 /* No repository, so no delivery card: the message takes the whole width instead of leaving that column empty. */
-.tr-changes-grid:not(:has(> .tr-delivery)) { grid-template-columns: minmax(0, 1fr); }
+.tr-changes-grid:not(:has(> .tr-delivery:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
+/* History is read-only: the Ship card stays mounted (a commit message being written is kept) but out of sight. */
+.delivery-panel.tr-delivery[hidden] { display: none; }
 /* The two cards start on one line: the delivery card begins below the branch line (a 20 px badge and the 12 px gap). */
 .tr-changes-grid:has(.git-context) > .tr-delivery { margin-top: 32px; }
 .tr-changes-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -33,7 +34,7 @@
 
 /* The browser card: a list at the left, the code or diff at the right on the terminal well. */
 .repository-workbench { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); padding: 0; overflow: hidden; }
-.repository-sidebar { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--tr-line); }
+.repository-sidebar { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--tr-line-faint); }
 .repository-sidebar > header { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 16px; border-bottom: 1px solid var(--tr-line-faint); }
 .repository-sidebar > header > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-sidebar > header small { color: var(--tr-fg-dim); }
@@ -46,23 +47,28 @@
 /* The list stages too (1.31.3): a filter above it, Stage all / Unstage all on each group, + or − at each file's end. */
 .change-filter { flex: none; display: flex; align-items: center; gap: 8px; margin: 8px 8px 0; padding: 0 8px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-dim); }
 .change-filter input { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; background: none; outline: none; color: var(--tr-fg); font: 400 13px/16px var(--tr-font-ui); }
-.change-filter:focus-within { border-color: var(--tr-accent); }
+/* Focused, the field takes the shared ring, as every other field does: a border's colour alone changed 1.14:1 in Higher contrast (audit A1). */
+.change-filter:focus-within { border-color: var(--tr-accent); outline: var(--tr-focus); outline-offset: 2px; }
 .change-group h3 .ui-count { margin-right: auto; margin-left: 8px; }
 .change-group-action { height: 22px; }
 .change-item { display: flex; align-items: center; gap: 4px; }
 .change-item > .change-entry { flex: 1; min-width: 0; }
+/* The chosen file is the raised tint and aria-pressed, with no side stripe (the detector's finding of 2026-12-12). */
+.change-entry.ui-row:is(.selected, [aria-pressed="true"]) { box-shadow: none; }
 .change-stage { flex: none; width: 28px; height: 28px; }
 .change-letter { min-width: 20px; justify-content: center; padding: 0 4px; font-family: var(--tr-font-mono); }
+/* The status letter is drawn, not read: the row's name says the status in words (DiffViewer changeLabel). */
+.change-letter::before { content: attr(data-letter); }
 
 /* The tree: dense rows indented 16 px a level; the selected file is the shared selected row's form. */
 .file-tree { list-style: none; margin: 0; padding: 0; }
 .file-tree-entry { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 calc(8px + var(--depth, 0) * 16px); border: 0; border-radius: var(--tr-r-control); background: none; color: var(--tr-fg-muted); text-align: left; font: var(--tr-t-control); }
 .file-tree-entry > svg, .tree-spacer { flex-shrink: 0; }
 .file-tree-entry > span:not(.tree-spacer) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-tree-entry small { margin-left: auto; font-size: 11px; color: var(--tr-fg-dim); }
+.file-tree-entry small { margin-left: auto; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .file-tree-entry:hover { background: var(--tr-hover); color: var(--tr-fg); }
 .file-tree-entry.selected { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg-strong); }
-.file-tree-entry:disabled { opacity: .45; }
+.file-tree-entry[aria-disabled="true"] { opacity: .45; cursor: default; }
 .folder-icon { color: var(--tr-fg-dim); }
 .tree-spacer { width: 12px; }
 .tree-message { display: flex; align-items: center; gap: 8px; padding: 8px 12px; font: var(--tr-t-small); color: var(--tr-fg-faint); }
@@ -72,8 +78,11 @@
 .file-preview { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--tr-well); }
 .file-preview > .ui-banner { flex: none; margin: 12px 16px 0; }
 .file-preview > .ui-banner + :not(.ui-banner) { margin-top: 12px; }
-.code-heading { flex: none; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px; border-bottom: 1px solid var(--tr-line-faint); }
-.code-heading h2 { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 500 13px/20px var(--tr-font-mono); }
+.code-heading { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 52px; padding: 8px 16px; border-bottom: 1px solid var(--tr-line-faint); }
+/* The file's name keeps room (12 characters at least) and is cut with an ellipsis in its own span; the view controls wrap
+   under it instead. text-overflow on the flex h2 itself did nothing, and the name shrank to nothing at Interface 125%. */
+.code-heading h2 { flex: 1 1 12ch; display: flex; align-items: center; gap: 8px; min-width: min(12ch, 100%); font: 500 13px/20px var(--tr-font-mono); }
+.code-heading h2 > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* Nothing chosen yet: the heading is a label ("File preview"), not a path, so it is not mono. */
 .code-heading h2:not([title]) { font-family: var(--tr-font-ui); font-weight: 600; }
 .code-heading h2 svg { flex-shrink: 0; color: var(--tr-accent); }
@@ -132,11 +141,10 @@
 .tr-step-head { display: flex; flex-direction: column; gap: 4px; }
 .tr-step-head > h3 { line-height: 24px; }
 .tr-step-meta { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
-.tr-step-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tr-delivery .delivery-form { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0; }
 .tr-delivery .delivery-form > :is(input, textarea, select, .ui-field) { align-self: stretch; }
 /* A long label wraps in the narrow column instead of being cut. */
-.tr-delivery :is(.tr-step-actions, .delivery-form, .tr-delivery-result) > .button { max-width: 100%; padding: 8px 12px; white-space: normal; text-align: center; }
+.tr-delivery :is(.delivery-form, .tr-delivery-result) > .button { max-width: 100%; padding: 8px 12px; white-space: normal; text-align: center; }
 .tr-step-note { flex: none; }
 .tr-delivery-result { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .tr-delivery-result pre { align-self: stretch; max-height: 160px; }
@@ -148,7 +156,7 @@
 .commit-scroll { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 4px 0; list-style: none; }
 .commit-row { width: 100%; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 8px; border: 0; background: none; color: var(--tr-fg); text-align: left; font: var(--tr-t-control); }
 .commit-row:hover { background: var(--tr-hover); }
-.commit-row.selected { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg-strong); }
+.commit-row:is(.selected, [aria-pressed="true"]) { background: var(--tr-raised); color: var(--tr-fg-strong); }
 .commit-row:focus-visible { outline: 2px solid var(--tr-accent); outline-offset: -2px; }
 /* Many lanes are cut at a third of the row rather than squeezing the subject out. */
 .commit-graph { flex: none; align-self: stretch; height: 100%; max-width: 33%; overflow: hidden; }
@@ -175,6 +183,15 @@
 .commit-files { margin: 0; padding: 0 8px 12px; list-style: none; }
 .commit-files li { display: flex; align-items: center; gap: 12px; min-height: 28px; padding: 0 8px; border-radius: var(--tr-r-small); }
 .commit-files li:hover { background: var(--tr-hover); }
+/* Each changed file opens its diff: the row is a button, as wide as the list. */
+.commit-file { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; text-align: left; font: inherit; cursor: pointer; }
+.commit-file:focus-visible { outline: 2px solid var(--tr-accent); outline-offset: 2px; border-radius: var(--tr-r-small); }
+.commit-file-diff { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; }
+.commit-file-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.commit-file-head code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-meta); color: var(--tr-fg-muted); background: none; }
+.commit-file-diff .diff-code { border-radius: var(--tr-r-small); }
+/* Go to commit, on the branch line: only when the Ship card is below the review card (a narrow window). */
+.tr-jump-ship { display: none; }
 .commit-file-path { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font: var(--tr-t-meta); color: var(--tr-fg-muted); }
 .commit-file-path > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commit-file-path > span:first-child:not(:last-child) { color: var(--tr-fg-faint); }
@@ -189,9 +206,12 @@
   .tr-changes-main { height: 480px; }
   .tr-changes-grid:has(.git-context) > .tr-delivery { margin-top: 0; }
   .tr-delivery-scroll { overflow-y: visible; }
+  .tr-jump-ship { display: inline-flex; margin-left: auto; }
+  /* The branch line, with its Commit link, stays pinned at the top while the page scrolls past the review card to Ship. */
+  .tr-changes .git-context { position: sticky; top: 0; z-index: 2; margin: -8px 0 0; padding: 8px 0; background: var(--tr-window); }
   /* History: the commit list above the chosen commit, each with the width for its text. */
   .repository-workbench.commit-workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
-  .commit-list { border-right: 0; border-bottom: 1px solid var(--tr-line); }
+  .commit-list { border-right: 0; border-bottom: 1px solid var(--tr-line-faint); }
 }
 
 /* The workspace explorer beside the tiles; over them in a narrow window. */
@@ -215,7 +235,8 @@
 .app-preview-note p { margin: 0; }
 p.app-preview-note { flex-direction: row; }
 .app-preview-error { flex: none; margin: 0; padding: 8px 16px; border-top: 1px solid var(--tr-line-faint); }
-@media (max-width: 1180px) { .workspace-explorer { position: absolute; z-index: 4; inset: 0 auto 0 0; box-shadow: var(--tr-shadow-overlay); } }
+/* The shell's width, not the viewport's: CSS zoom (Interface scale) moves it with the room really there. */
+@container shell (max-width: 1180px) { .workspace-explorer { position: absolute; z-index: 4; inset: 0 auto 0 0; box-shadow: var(--tr-shadow-overlay); } }
 
 /* Worktrees: the controls in a tile's settings (src/tile.css lays them out there) and the list in Settings. */
 .worktree-controls { display: grid; gap: 8px; }
@@ -242,3 +263,12 @@ p.app-preview-note { flex-direction: row; }
 .review-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border-bottom: 1px solid var(--tr-line-faint); }
 .review-target { display: inline-flex; align-items: center; gap: 8px; }
 .review-target select { min-width: 0; max-width: 260px; }
+
+/* Show more lines, under a long diff (DiffViewer ROW_PAGE). */
+.tr-diff-more { flex: none; align-self: center; margin: 8px; }
+/* A disclosure's line is a target: 24 px tall at least (WCAG 2.5.8). */
+.tr-changes summary { min-height: 24px; }
+/* A Windows contrast theme draws no fills: what is chosen (a file, a commit, a view) takes a Highlight outline instead. */
+@media (forced-colors: active) {
+  .tr-changes :is(.change-entry, .commit-row, .commit-file).selected, .tr-changes :is(.change-entry, .commit-row)[aria-pressed="true"], .tr-changes .tr-seg > button[aria-pressed="true"], .tr-changes .quiet-button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}

@@ -30,4 +30,29 @@ describe('ScreenReader', () => {
       reader.write('\x1b[?2004l'); await settled(); expect(reader.bracketedPaste).toBe(false);
     } finally { reader.dispose(); }
   });
+  describe('an approval form closed (ScreenWatch closed)', () => {
+    const form = (cols: number) => `\x1b[2J\x1b[H${'─'.repeat(cols)}\r\n Do you want to run npm test?\r\n ❯ 1. Yes\r\n   2. Yes, and don't ask again\r\n   3. No\r\n Enter to select · Tab/Arrow keys to navigate · Esc to cancel`;
+    const idle = (cols: number) => `\x1b[2J\x1b[H ◐ medium · /effort\r\n${'─'.repeat(cols)}\r\n❯ Try "fix lint errors"\r\n${'─'.repeat(cols)}\r\n  ⏵⏵ auto mode on (shift+tab to cycle)`;
+    /** Writes `data` now and again every 300 ms for `ms`, as a CLI redrawing does, so the reader keeps reading. */
+    const keep = async (reader: ScreenReader, data: string, ms: number) => { for (let at = 0; at < ms; at += 300) { reader.write(data); await new Promise((resolve) => setTimeout(resolve, 300)); } };
+    const watching = (cols: number) => { const changes: string[] = []; const reader = new ScreenReader('claude', cols, 30, () => 'Claude Code', (change) => changes.push(change)); return { reader, changes }; };
+    it('says so once the idle input box is back', async () => {
+      const { reader, changes } = watching(120);
+      try { await keep(reader, form(120), 1800); expect(changes).toEqual(['blocked']); await keep(reader, idle(120), 1800); expect(changes).toEqual(['blocked', 'closed']); } finally { reader.dispose(); }
+    }, 15_000);
+    it('closes nothing when a narrow screen wraps the form, even once the box is back', async () => {
+      const { reader, changes } = watching(120);
+      try {
+        await keep(reader, form(120), 1800); reader.resize(40, 30);
+        // At 40 columns the footer wraps and reads as no form; the form is still open.
+        await keep(reader, form(40), 1800); expect(changes).toEqual(['blocked']);
+        // Declined after the resize: the box back does not count, since the form was forgotten with the resize.
+        await keep(reader, idle(40), 1800); expect(changes).toEqual(['blocked']);
+      } finally { reader.dispose(); }
+    }, 15_000);
+    it('closes nothing when a program draws over the form on the other screen', async () => {
+      const { reader, changes } = watching(100);
+      try { await keep(reader, form(100), 1800); await keep(reader, `\x1b[?1049h${idle(100)}`, 1800); expect(changes).toEqual(['blocked']); } finally { reader.dispose(); }
+    }, 15_000);
+  });
 });

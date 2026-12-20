@@ -1,5 +1,8 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useState } from 'react';
-import { CircleAlert, Cpu, Folder, FolderOpen, FolderPlus, Github, History, type LucideIcon } from 'lucide-react';
+import { Bot, CircleAlert, Cpu, Folder, FolderOpen, FolderPlus, Github, History, type LucideIcon } from 'lucide-react';
+import { GettingStarted } from '../GettingStarted';
+import { useStartScreen } from '../../state/start-screen';
 import type { AccountConnection } from '../../../shared/accounts';
 import type { SessionHistoryRun } from '../../../shared/types';
 import { useWorkspaceStore } from '../../state/workspace-store';
@@ -15,7 +18,7 @@ const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolea
 
 /** True until a project (or a channel's own folder) is chosen, unless the person skipped setup. */
 export function useProjectSetup() {
-  const { rootDirectory, sessions } = useWorkspaceStore();
+  const { rootDirectory, sessions } = useWorkspaceStore(useShallow((s) => ({ rootDirectory: s.rootDirectory, sessions: s.sessions })));
   const [skipped, setSkipped] = useState(() => { try { return localStorage.getItem(SETUP_KEY) === 'true'; } catch { return false; } });
   const hasProject = Boolean(rootDirectory || sessions.some((session) => session.binding.mode === 'independent' && absolute(session.binding.cwd)));
   const skip = () => { setSkipped(true); try { localStorage.setItem(SETUP_KEY, 'true'); } catch { /* This window still skips. */ } };
@@ -39,13 +42,14 @@ export function recentProjects(runs: SessionHistoryRun[], limit = 5) {
   return [...latest].sort((a, b) => b[1].localeCompare(a[1])).slice(0, limit).map(([directory, at]) => ({ directory, at }));
 }
 
-const ENGINE_NAMES: Record<AccountConnection['provider'], string> = { claude: 'Claude Code', codex: 'Codex CLI', gemini: 'Gemini', github: 'GitHub CLI' };
+const ENGINE_NAMES: Record<AccountConnection['provider'], string> = { claude: 'Claude Code', codex: 'Codex CLI', gemini: 'Gemini', github: 'GitHub CLI', hermes: 'Hermes Agent' };
 /** The same marks and tones as the new-channel menu (Topbar.tsx); GitHub is not an engine, so it stays neutral. */
-const ENGINE_MARKS: Record<AccountConnection['provider'], { icon: LucideIcon; tone: string }> = { claude: { icon: ENGINE_ICONS.claude, tone: 'claude' }, codex: { icon: ENGINE_ICONS.codex, tone: 'codex' }, gemini: { icon: ENGINE_ICONS.gemini, tone: 'gemini' }, github: { icon: Github, tone: 'neutral' } };
+const ENGINE_MARKS: Record<AccountConnection['provider'], { icon: LucideIcon; tone: string }> = { claude: { icon: ENGINE_ICONS.claude, tone: 'claude' }, codex: { icon: ENGINE_ICONS.codex, tone: 'codex' }, gemini: { icon: ENGINE_ICONS.gemini, tone: 'gemini' }, github: { icon: Github, tone: 'neutral' }, hermes: { icon: Bot, tone: 'neutral' } };
 
 /** Workspace with no project: a centred welcome with the ways in, then recent folders and what is installed. */
 export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
-  const { setView } = useWorkspaceStore();
+  const { setView } = useWorkspaceStore(useShallow((s) => ({ setView: s.setView })));
+  useEffect(() => { useStartScreen.setState({ shown: true }); return () => useStartScreen.setState({ shown: false }); }, []);
   /** null while loading; the browser preview has no history, so it starts empty. */
   const [recent, setRecent] = useState<{ directory: string; at: string }[] | null>(() => window.codingHub ? null : []);
   const [engines, setEngines] = useState<AccountConnection[] | null>(null);
@@ -77,12 +81,12 @@ export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
       <span className="tr-start-mark" aria-hidden="true"><TraceMark size={48} /></span>
       <h1 id="tr-empty-title">Open a project</h1>
       <p className="tr-start-lead">Every channel runs inside a local folder.</p>
+      {/* One name for one action: "Open project", as the top bar says. Cloning and creating are both on Projects, behind one button. */}
       <div className="ui-actions tr-start-actions">
-        <button className="button primary large" onClick={open}><FolderOpen size={16} aria-hidden="true" />Open folder</button>
-        <button className="button large" onClick={() => setView('projects')}><Github size={16} aria-hidden="true" />Clone from GitHub{github && !githubReady && <span className="ui-badge warning">Sign-in needed</span>}</button>
-        <button className="button large" onClick={() => setView('projects')}><FolderPlus size={16} aria-hidden="true" />New project</button>
+        <button className="button primary large" onClick={open}><FolderOpen size={16} aria-hidden="true" />Open project</button>
+        <button className="button large" onClick={() => setView('projects')} title={github && !githubReady ? 'Cloning from GitHub needs a GitHub CLI sign-in first (Accounts).' : 'Clone a repository from GitHub, or create a new project folder'}><FolderPlus size={16} aria-hidden="true" />Clone or create</button>
       </div>
-      <p className="tr-start-keys"><span><kbd>{MOD_KEY} O</kbd> Open folder</span><span><kbd>{MOD_KEY} ⇧ N</kbd> New project</span></p>
+      <p className="tr-start-keys"><span><kbd>{MOD_KEY} O</kbd> Open project</span><span><kbd>{MOD_KEY} ⇧ N</kbd> Clone or create</span></p>
       {error && <div role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></div>}
     </div>
     <div className="ui-grid">
@@ -98,13 +102,14 @@ export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
         {engines ? <ul className="ui-list">{engines.map((item) => { const { icon: Mark, tone } = ENGINE_MARKS[item.provider]; return <li key={item.provider} className="ui-row tr-engine-row">
           <span className={`ui-avatar ${tone}`} aria-hidden="true"><Mark /></span>
           <span className="ui-row-main"><strong>{ENGINE_NAMES[item.provider]}</strong><small>{item.installed ? item.version ?? 'Installed' : 'Not installed'}</small></span>
-          {item.state === 'authenticated' ? <span className="ui-badge success dot">Signed in</span> : <button className="button small" onClick={() => setView('accounts')} aria-label={`Sign in to ${ENGINE_NAMES[item.provider]}`}>{item.installed ? 'Sign in' : 'Set up'}</button>}
+          {item.state === 'authenticated' ? <span className="ui-badge success dot">Signed in</span> : <button className="button small" onClick={() => setView('accounts')} aria-label={`${item.installed ? 'Sign in to' : 'Set up'} ${ENGINE_NAMES[item.provider]}`}>{item.installed ? 'Sign in' : 'Set up'}</button>}
         </li>; })}</ul>
           : enginesError ? <div className="ui-empty danger" role="alert"><CircleAlert aria-hidden="true" /><h3>Engines not checked</h3><p>{enginesError}</p><button className="button secondary" onClick={() => setView('accounts')}>Open Accounts & connections</button></div>
           : window.codingHub ? <div className="ui-empty" role="status"><Cpu aria-hidden="true" /><h3>Checking engines</h3><p>Looking for Claude Code, Codex, Gemini and GitHub CLI.</p></div>
           : <div className="ui-empty"><Cpu aria-hidden="true" /><h3>Engines not checked</h3><p>The desktop app checks local CLIs.</p></div>}
       </section>
     </div>
+    <GettingStarted inline />
     <button className="quiet-button tr-empty-skip" onClick={onSkip}>Use channels without a project</button>
   </section>;
 }

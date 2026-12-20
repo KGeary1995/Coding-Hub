@@ -88,6 +88,16 @@ describe('the phone app’s saved copy', () => {
     expect(await (await next.open(asset(script.slice(8))).response).text()).toBe('new script');
   });
 
+  it('keeps the files the same page loads later (the terminal, the chat), and forgets them only at an update', async () => {
+    vi.useFakeTimers();
+    const network = async (request: Page | string) => { const url = typeof request === 'string' ? request : new URL(request.url).pathname; return url === '/' ? new Response(page('app.js')) : new Response('script'); };
+    const sw = worker(network, { '/': page('app.js'), '/assets/app.js': 'app', '/assets/xterm.js': 'terminal' });
+    const again = sw.open(PAGE); await (await again.response).text(); await Promise.all(again.waits);
+    expect(sw.store.has('/assets/xterm.js')).toBe(true);
+    const updated = worker(async (request) => { const url = typeof request === 'string' ? request : new URL(request.url).pathname; return url === '/' ? new Response(page('app2.js')) : new Response('script'); }, sw.store);
+    const next = updated.open(PAGE); await (await next.response).text(); await Promise.all(next.waits);
+    expect(sw.store.has('/assets/xterm.js')).toBe(false); expect(sw.store.has('/assets/app.js')).toBe(false);
+  });
   it('keeps the saved page and its files when a late newer page’s files cannot be saved', async () => {
     vi.useFakeTimers(); let answer: (response: Response) => void = () => {};
     const network = async (request: Page | string) => typeof request !== 'string' && request.mode === 'navigate' ? new Promise<Response>((resolve) => { answer = resolve; }) : offline();

@@ -25,6 +25,10 @@ export function backupFolder(file: string) {
 export function keepBackup(file: string, text: string) {
   const folder = backupFolder(file); fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   const note = path.join(folder, ORIGINAL_NOTE); if (!fs.existsSync(note)) fs.writeFileSync(note, path.resolve(file) + '\n', { mode: 0o600 });
+  // The same text as the newest copy is that copy: an edit retried after a rollback (a channel's start that keeps failing
+  // to apply the shared rules) would otherwise push older, different copies out of the KEEP_BACKUPS.
+  const newest = fs.readdirSync(folder).filter((entry) => entry !== ORIGINAL_NOTE).sort().at(-1);
+  if (newest) try { if (fs.readFileSync(path.join(folder, newest), 'utf8') === text) return path.join(folder, newest); } catch { /* Unreadable: a new copy is made. */ }
   // Named to sort oldest first: the time, then a count, so two copies made in the same millisecond keep their order.
   const name = `${new Date().toISOString().replace(/[:.]/g, '-')}-${String(++made % 1e6).padStart(6, '0')}-${randomUUID().slice(0, 8)}${path.extname(file)}`;
   fs.writeFileSync(path.join(folder, name), text, { mode: 0o600, flag: 'wx' });

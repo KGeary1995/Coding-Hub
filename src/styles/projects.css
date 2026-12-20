@@ -1,0 +1,62 @@
+/* Projects: Your projects, one card per project (ProjectsPanel.tsx). Built from the shared parts in ui.css; the page's
+   Add project forms keep their layout in start.css. */
+.tr-projects-add { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-bottom: 24px; }
+/* Add project: one way at a time, chosen above its form, so the page asks one thing (audit 2026-12; it showed three cards). */
+.tr-projects-add > .ui-card { align-self: stretch; max-width: 960px; }
+.tr-projects-kind { flex-wrap: wrap; }
+.tr-projects-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; }
+.tr-projects-list-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
+.tr-projects-search { flex: 0 1 320px; min-height: 32px; margin: 0 0 0 auto; }
+.tr-projects-refresh { flex: none; }
+.tr-projects-list-head > .ui-count + .tr-projects-refresh { margin-left: auto; }
+.tr-projects-more { align-self: flex-start; }
+/* Show hidden projects: the removed ones, each with Show again. */
+.tr-projects-hidden { margin-top: 0; }
+.tr-projects-hidden > :is(.ui-list, .error-message) { margin-top: 8px; }
+.tr-projects-hidden .ui-row > svg { flex: none; color: var(--tr-fg-dim); }
+/* Cards share the width (auto-fit: a lone project's card fills the row, not a third of it); one across on a narrow page. */
+.tr-projects-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); align-items: start; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.tr-projects-cards > li { min-width: 0; }
+.tr-project-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.tr-projects .tr-project-card .ui-card-head { flex-wrap: wrap; margin-bottom: 0; }
+.tr-project-card .ui-card-head h3 { flex: 0 1 auto; }
+/* The open project: the accent along its card's left edge, as a channel's state is along its tile's. */
+.tr-project-card.open { box-shadow: inset var(--tr-edge) 0 0 var(--tr-accent); }
+/* New channel here stands at the card's right edge: its menu opens leftward, inside the card. */
+.tr-project-card .tr-menu-list { left: auto; right: 0; }
+.tr-project-path { min-width: 0; margin: -4px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-project-path code { font: var(--tr-t-meta); color: var(--tr-fg-dim); }
+.tr-project-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 16px; margin: 0; padding: 0; list-style: none; }
+.tr-project-facts > li { display: flex; align-items: center; gap: 8px; min-width: 0; font: var(--tr-t-control); color: var(--tr-fg); }
+.tr-project-facts > li > svg { flex: none; color: var(--tr-fg-dim); }
+.tr-project-facts > li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-project-card.missing .tr-project-facts > li:first-child { color: var(--tr-danger); }
+.tr-project-worktrees, .tr-project-settings { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+.tr-project-settings .worktree-project-setup { display: flex; flex-direction: column; gap: 8px; }
+.tr-project-card h4 { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--tr-t-control); font-weight: 600; color: var(--tr-fg-strong); }
+.tr-project-worktrees .ui-row > svg { flex: none; color: var(--tr-fg-dim); }
+.tr-project-confirm, .tr-project-cleanup { display: flex; flex-direction: column; gap: 8px; }
+.tr-project-cleanup ul { margin: 0; padding-left: 16px; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-project-actions { padding-top: 12px; border-top: 1px solid var(--tr-line-faint); }
+/* Why a button of the card is off, under the buttons (a disabled button takes no focus, so a tooltip alone is not enough). */
+.tr-project-why { margin: -4px 0 0; }
+@container shell (max-width: 760px) { .tr-projects-cards { grid-template-columns: minmax(0, 1fr); } .tr-projects-search { flex-basis: 100%; margin-left: 0; } }
+/* Project templates: one row per template from the shared parts; with none, a single line rather than a big empty card. */
+.tr-templates .ui-card-head { margin-bottom: 0; }
+.tr-template-list { margin: 0; padding: 0; list-style: none; }
+.tr-template { align-items: flex-start; }
+.tr-template h3 { margin: 0; font: var(--tr-t-control); font-weight: 600; color: var(--tr-fg-strong); }
+.tr-template .ui-how { margin-top: 4px; }
+.tr-template-summary { margin: 4px 0 0; padding-left: 16px; font: var(--tr-t-small); color: var(--tr-fg-muted); }
+.tr-template > .ui-actions { flex: none; }
+.tr-template-none { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-template-save { margin-top: 0; }
+.tr-template-apply { margin-top: 12px; }
+/* Form lines stay readable on a wide window: 72 characters at most (Midnight section 7), not the card's whole width. */
+.tr-template-save .ui-field, .tr-template-apply > :is(.ui-banner, .ui-field) { max-width: 72ch; }
+/* A disclosure's line is a target: 24 px tall at least (WCAG 2.5.8), not the 16 px of its text. */
+.tr-projects summary { min-height: 24px; }
+/* A check box's label is part of its target: 24 px tall, so the 16 px box with its words is a 24 px target. */
+.tr-projects .update-checkbox { min-height: 24px; align-items: center; }
+/* A Windows contrast theme draws no fills: the chosen way to add a project takes a Highlight outline instead. */
+@media (forced-colors: active) { .tr-projects-kind > button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }

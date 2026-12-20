@@ -65,11 +65,11 @@ const checks = []; const check = (name, ok, detail) => { checks.push({ name, ok:
     const formText = (await form.innerText()).replace(/\s+/g, ' ');
     check('fetched', /From KGeary1995\/trace-agent-test|From .*trace-agent-test/.test(formText) && await page.getByLabel('Agent program', { exact: true }).inputValue() === 'claude-agent-acp', formText.slice(0, 400));
     check('modes-in-form', await page.getByLabel('Ask mode', { exact: true }).inputValue() === 'plan' && await page.getByLabel('Full access mode', { exact: true }).inputValue() === 'bypassPermissions', null);
-    check('nothing-saved-on-fetch', !(await page.locator('.agents-panel .ui-row').filter({ hasText: 'Claude ACP' }).count()), null);
+    check('nothing-saved-on-fetch', !(await page.locator('.tr-agent-card').filter({ hasText: 'Claude ACP' }).count()), null);
     await form.getByRole('button', { name: 'Test start', exact: true }).click(); await page.waitForTimeout(4000);
-    note('test-start', { text: (await page.locator('.agents-panel').innerText()).replace(/\s+/g, ' ').match(/.{0,80}0\.112\.0.{0,80}/)?.[0] ?? null });
+    note('test-start', { text: (await page.locator('.tr-settings').innerText()).replace(/\s+/g, ' ').match(/.{0,80}0\.112\.0.{0,80}/)?.[0] ?? null });
     await form.getByRole('button', { name: 'Save agent', exact: true }).click();
-    await page.locator('.agents-panel .ui-row').filter({ hasText: 'Claude ACP' }).filter({ hasText: 'On' }).waitFor({ timeout: 30000 }); await shot(page, '02-saved');
+    await page.locator('.tr-agent-card').filter({ hasText: 'Claude ACP' }).locator('.ui-badge').filter({ hasText: /^On$/ }).waitFor({ timeout: 30000 }); await shot(page, '02-saved');
     check('saved-on', true, null);
     // 2. A chat from + Channel, with Trace's shared memory over ACP.
     await openView(page, 'Workspace'); await addChannel(page, 'Claude ACP chat');
@@ -102,14 +102,14 @@ const checks = []; const check = (name, ok, detail) => { checks.push({ name, ok:
     note('seat-agents', { options: await setup.getByLabel('Seat 2 agent', { exact: true }).locator('option').allTextContents() });
     await setup.getByLabel('Seat 2 agent', { exact: true }).selectOption('custom:claude-acp');
     await setup.getByRole('button', { name: 'Start Round Table', exact: true }).click(); await setup.waitFor({ state: 'detached', timeout: 120000 });
-    await tile.locator('.table-roles').filter({ hasText: /drives/ }).waitFor({ state: 'attached', timeout: 180000 });
+    await tile.locator('.table-roles').filter({ hasText: /edits files/ }).waitFor({ state: 'attached', timeout: 180000 });
     note('table-roles', { roles: (await tile.locator('.table-roles').innerText().catch(() => '')).replace(/\s+/g, ' ') });
     const tableBox = tile.getByRole('textbox', { name: 'Message to the Round Table', exact: true }); await tableBox.fill('Do not change any file. In one sentence: what is this project about, going by README.md?'); await tableBox.press('Enter');
     const end = Date.now() + 8 * 60000; let status = '';
     while (Date.now() < end) { const now = (await tile.locator('.table-status').last().innerText().catch(() => '')).trim(); if (now !== status) { status = now; note('table-status', { status }); } if (/Your turn/i.test(status)) break; await page.waitForTimeout(3000); }
     const table = await tile.locator('.chat-thread').innerText().catch(() => ''); await shot(page, '07-table');
     check('table-finished', /Your turn/i.test(status), status); check('reviewer-answered', /Claude ACP 2/.test(table) && /lighthouse/i.test(table), table.slice(-1500));
-    await tile.getByRole('button', { name: 'Close the Round Table', exact: true }).click().catch(() => {}); await page.waitForTimeout(3000);
+    await tile.getByRole('button', { name: 'Close the Round Table', exact: true }).click().catch(() => {}); await tile.getByRole('button', { name: 'Close table', exact: true }).click().catch(() => {}); await page.waitForTimeout(3000);
   } catch (error) { failed = String(error).slice(0, 600); await shot(page, 'failed'); note('at-failure', { thread: (await page.locator('.chat-thread').last().innerText().catch(() => '')).slice(-1200) }); }
   finally {
     note('page-errors', { errors }); fs.writeFileSync(path.join(out, 'log.json'), JSON.stringify(log, null, 2));

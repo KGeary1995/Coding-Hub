@@ -57,6 +57,13 @@ export function buildLaunch(config: CLIEngineConfig, engine: EngineInfo): { args
     }
   }
   args.push(...permissionArgs(config, engine));
+  // A side chat: Claude copies the conversation into a new one (its id is the run's, telemetry's --session-id) and
+  // answers there; the conversation it came from is not written to (checked with Claude Code 2.1.337).
+  if (config.engine === 'claude' && config.forkOf) {
+    if (!config.chat || config.resumeId) throw new HubError('INVALID_FORK', 'A side chat is a chat of its own that starts from a copy of the conversation.');
+    if (!engine.supportsResume || !engine.supportsFork || !engine.supportsSessionId) throw new HubError('FORK_UNAVAILABLE', 'This Claude Code version cannot copy a conversation (--fork-session). Update Claude Code to ask side questions.');
+    args.push('--resume', config.forkOf, '--fork-session');
+  }
   if (config.resumeId) { if (!engine.supportsResume) throw new HubError('RESUME_UNAVAILABLE', 'This CLI does not advertise conversation resume. Update it before resuming.'); if (config.engine === 'claude') args.push('--resume', config.resumeId); else if (config.engine === 'gemini') args.push('--conversation', config.resumeId); else args.unshift('resume', config.resumeId); }
   return { args, env };
 }
@@ -66,7 +73,7 @@ export function launchedLevel(config: CLIEngineConfig, engine: EngineInfo): Perm
   return config.permissions === undefined && !engine.supportsPermissions ? 'ask' : permissionLevel(config);
 }
 /** Claude's modes per level; `ask` keeps the person's own settings. Codex chats take theirs in the app-server protocol. */
-export const CLAUDE_MODE = { edits: 'acceptEdits', full: 'bypassPermissions' } as const;
+export const CLAUDE_MODE = { edits: 'acceptEdits', auto: 'auto', full: 'bypassPermissions' } as const;
 /**
  * The launch flags for a channel's permission level. A Claude chat may also be switched to full access while it runs,
  * which Claude allows only when started with --allow-dangerously-skip-permissions (that flag alone changes nothing).

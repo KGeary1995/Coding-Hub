@@ -3,7 +3,7 @@ import { CircleAlert, MonitorSmartphone, RefreshCw } from 'lucide-react';
 import type { DeviceSyncStatus, SyncedComputer, SyncedDocument } from '../../shared/hub';
 import type { LinkedComputer } from '../../shared/remote';
 import { useLinkedStore } from '../state/linked-store';
-import { hubCall, useHubStore } from '../state/hub-store';
+import { hubCall, updatePreferences } from '../state/hub-store';
 import { refreshSynced } from '../runtime/use-native-host';
 
 const DOCUMENT_LABEL: Record<SyncedDocument, string> = { settings: 'Settings', rules: 'Shared rules' };
@@ -21,7 +21,9 @@ export function outsideSyncFolder(linked: LinkedComputer[], status: Pick<DeviceS
 }
 
 export function DeviceSyncCard() {
-  const [status, setStatus] = useState<DeviceSyncStatus | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [status, setStatus] = useState<DeviceSyncStatus | null>(null); const [busy, setBusy] = useState(false); const [actionError, setError] = useState('');
+  /** A background read's failure, kept apart from an action's: the next read that works clears it, and never a failed Sync now's message. */
+  const [pollError, setPollError] = useState(''); const error = actionError || pollError;
   const linked = useLinkedStore((state) => state.computers);
   const run = async (request: Parameters<typeof hubCall>[0]) => {
     setBusy(true); setError('');
@@ -31,24 +33,25 @@ export function DeviceSyncCard() {
   const useFolder = async (directory: string) => {
     setBusy(true); setError('');
     try {
-      const preferences = { ...useHubStore.getState().preferences, driveDirectory: directory };
-      await hubCall({ action: 'save-preferences', preferences }); useHubStore.getState().setPreferences(preferences);
+      await updatePreferences({ driveDirectory: directory });
       setStatus(await hubCall<DeviceSyncStatus>({ action: 'device-sync-now' })); await refreshSynced();
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   // The sync also runs in the background every 30 seconds; follow it so connection, conflicts and errors stay current.
   useEffect(() => {
-    const load = () => void hubCall<DeviceSyncStatus>({ action: 'device-sync-status' }).then(setStatus).catch((e) => setError(e.message));
+    const load = () => void hubCall<DeviceSyncStatus>({ action: 'device-sync-status' }).then((value) => { setStatus(value); setPollError(''); }).catch((e) => setPollError(e.message));
     load(); const timer = setInterval(load, 15000); return () => clearInterval(timer);
   }, []);
   const head = (state: string, tone: string) => <div className="ui-card-head"><MonitorSmartphone aria-hidden="true" /><h3 id="device-sync-title">Sync between computers</h3>
     <span className={`ui-badge dot storage-status ${tone}`}>{state}</span></div>;
   // Before the first answer the card is already there, so the Sync section is never a heading over nothing.
   if (!status) return <article className="storage-card ui-card settings-card device-sync" aria-labelledby="device-sync-title">{error ? <>{head('Unavailable', 'danger')}<p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p></> : <>{head('Checking', 'neutral')}<p className="ui-hint">Checking sync…</p></>}</article>;
+  // Off, the switch in the Google Drive folder card says it all: no second card saying Off (2026-12-12).
+  if (!status.enabled && !error) return null;
   const outside = outsideSyncFolder(linked, status);
   return <article className="storage-card ui-card settings-card device-sync" aria-labelledby="device-sync-title">
     {head(!status.enabled ? 'Off' : status.connected ? 'On' : 'Drive folder unavailable', status.enabled && status.connected ? 'saved success' : status.enabled ? 'warning' : 'neutral')}
-    <p>Settings, rules, templates, custom agents and usage follow you through the Drive folder above.</p>
+    <p>Settings, rules, templates, custom agents and usage follow you through your Google Drive folder.</p>
     <p className="ui-hint">Running channels, recorded output and the project list stay on each computer.</p>
     {status.enabled && <>
       <dl className="settings-facts">
@@ -75,7 +78,7 @@ export function DeviceSyncCard() {
       {status.error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{status.error}</span></p>}
       <div className="ui-actions"><button className="button secondary" disabled={busy} onClick={() => void run({ action: 'device-sync-now' })}><RefreshCw size={14} />Sync now</button></div>
     </>}
-    {!status.enabled && <p className="ui-hint">Turn on sync between computers above, with the same Drive folder on each computer.</p>}
+    {!status.enabled && <p className="ui-hint">Turn on Sync settings in the Google Drive folder card, with the same folder on each computer.</p>}
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
   </article>;
 }

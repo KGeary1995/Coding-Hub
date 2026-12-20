@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../../shared/workbench';
 
-const calls: Record<string, unknown>[] = []; let failStatus = 0; let listed: Task[] = []; let transcript: unknown = null; let taskPart: unknown = null;
-vi.mock('../runtime/workbench', () => ({ workbench: vi.fn(async (request: Record<string, unknown>) => { if (request.action === 'task-status' && failStatus > 0) { failStatus--; throw new Error('disk full'); } calls.push(request); if (request.action === 'channel-task-transcript' && taskPart === 'refuse') throw new Error('Invalid request.'); return request.action === 'channel-transcript' ? transcript : request.action === 'channel-task-transcript' ? taskPart : request.action === 'task-list' ? listed : request.action === 'task-send' ? { task: listed[0], prompt: 'Task: Fix it.' } : null; }) }));
+const calls: Record<string, unknown>[] = []; let failStatus = 0; let listed: Task[] = []; let transcript: unknown = null; let taskPart: unknown = null; let refuseSend = '';
+vi.mock('../runtime/workbench', () => ({ workbench: vi.fn(async (request: Record<string, unknown>) => { if (request.action === 'task-status' && failStatus > 0) { failStatus--; throw new Error('disk full'); } calls.push(request); if (request.action === 'task-send' && refuseSend) throw new Error(refuseSend); if (request.action === 'channel-task-transcript' && taskPart === 'refuse') throw new Error('Invalid request.'); return request.action === 'channel-transcript' ? transcript : request.action === 'channel-task-transcript' ? taskPart : request.action === 'task-list' ? listed : request.action === 'task-send' ? { task: listed[0], prompt: 'Task: Fix it.' } : null; }) }));
 vi.mock('../runtime/terminals', () => ({ writeTerminal: vi.fn(async () => true) }));
 
 const { chainTasks, returnTasks, sendTask, startTaskAutomation, taskTurnDone, useTaskStore } = await import('./task-store');
@@ -137,6 +137,17 @@ describe('sending a task to a Round Table', () => {
     useChatStore.setState({ threads: { lead: { runId: lead.runId, items: [], results: {}, busy: false, model: null, table: { partner: { sessionId: 'p', runId: crypto.randomUUID(), engine: 'codex' }, driver: 'claude', rounds: 2, round: 0, phase: 'idle', agreed: false } } } });
     await sendTask(task.id); expect(chats.at(-1)).toMatchObject({ action: 'table-send', sessionId: 'lead', text: 'Task: Fix it.' });
     useChatStore.setState({ threads: {} }); await sendTask(task.id); expect(chats.at(-1)).toMatchObject({ action: 'send', sessionId: 'lead' });
+  });
+});
+
+describe('sending a task to a channel working in another project', () => {
+  it('types nothing when the host refuses it, and says how to fix it', async () => {
+    const chats: Record<string, unknown>[] = []; (globalThis as { window?: unknown }).window = { codingHub: { chat: vi.fn(async (request: Record<string, unknown>) => { chats.push(request); return { ok: true, value: null }; }) } };
+    const chat = { id: 'moved', status: 'running', runId: crypto.randomUUID(), config: { engine: 'claude', chat: true } };
+    useWorkspaceStore.setState({ sessions: [chat] as never }); useChatStore.setState({ threads: {} }); const task = working('moved', { status: 'queued', sentAt: undefined }); listed = [task]; useTaskStore.setState({ tasks: [task] });
+    refuseSend = 'Not sent: this task is for /app, but its channel works in /academy. Edit the task to choose the channel\'s folder or another channel, or open the channel in the task\'s folder.';
+    try { await expect(sendTask(task.id)).rejects.toThrow(/^Not sent: this task is for \/app, but its channel works in \/academy\./); } finally { refuseSend = ''; }
+    expect(chats).toEqual([]);
   });
 });
 

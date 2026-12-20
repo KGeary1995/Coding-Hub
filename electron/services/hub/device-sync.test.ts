@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_PREFERENCES, type HubPreferences, type UsageRecord } from '../../../shared/hub';
+import { DEFAULT_PREFERENCES, type DayUsage, type HubPreferences, type UsageRecord } from '../../../shared/hub';
 import type { ProjectTemplate } from '../../../shared/productivity';
 import { DeviceSync, githubRepository, SYNC_FOLDER } from './device-sync';
 import { execFileSync } from 'node:child_process';
 import { RulesService } from './rules';
+import { repriced } from './telemetry';
 import { load, save } from '../workbench/local-store';
 import { templateSchema } from '../workbench/workflows';
 import { z } from 'zod';
@@ -78,7 +79,7 @@ describe('device sync', () => {
     a.sync.sync(); const status = b.sync.sync();
     // A computer that never changed its own settings takes the other's instead of reporting a conflict.
     expect(b.preferences).toMatchObject({ terminalFontSize: 16, driveDirectory: drive, syncDevices: true }); expect(b.preferences.prices).toHaveLength(1);
-    expect(b.rules.content()).toBe('Run the tests.'); expect(status.conflicts).toEqual([]); expect(status.rulesFrom?.name).toBe('desk');
+    expect(b.rules.content()).toBe('Run the tests.'); expect(status.conflicts).toEqual([]); expect(status.rulesFrom?.name).toBe('desk'); /* They wait for approval here before a start applies them (rules.ts adopt). */ expect(b.rules.read([]).pending?.from).toBe('desk');
     // Then a change on the laptop reaches the desk.
     b.preferences = { ...b.preferences, terminalFontSize: 12 }; b.sync.sync(); a.sync.sync();
     expect(a.preferences.terminalFontSize).toBe(12);
@@ -191,6 +192,18 @@ describe('device sync', () => {
     expect(fs.existsSync(path.join(drive, SYNC_FOLDER, 'templates', first.id + '.json'))).toBe(false);
   });
 
+  // Before, the other computer took every known template missing at once for a lost folder and wrote its copies back.
+  it('passes on the deletion of the only template, or of every one, instead of taking it for a lost folder', () => {
+    const drive = temporary(); const a = computer(drive, 'desk'); const b = computer(drive, 'laptop'); const only = template('Web app');
+    const files = () => fs.readdirSync(path.join(drive, SYNC_FOLDER, 'templates')).filter((name) => name.endsWith('.json'));
+    save(a.root, 'project-templates.json', [only]); a.sync.sync(); b.sync.sync(); expect(templates(b.root).map((item) => item.id)).toEqual([only.id]);
+    save(a.root, 'project-templates.json', []); a.sync.sync(); b.sync.sync(); a.sync.sync();
+    expect(templates(b.root)).toEqual([]); expect(templates(a.root)).toEqual([]); expect(files()).toEqual([]);
+    const one = template('API'); const two = template('CLI');
+    save(b.root, 'project-templates.json', [one, two]); b.sync.sync(); a.sync.sync(); expect(templates(a.root)).toHaveLength(2);
+    save(b.root, 'project-templates.json', []); b.sync.sync(); a.sync.sync(); b.sync.sync();
+    expect(templates(a.root)).toEqual([]); expect(templates(b.root)).toEqual([]); expect(files()).toEqual([]);
+  });
   it('shares usage labelled with the computer it came from, and never rewrites another computer’s file', () => {
     const drive = temporary(); const a = computer(drive, 'desk', [record('run-a')]); const b = computer(drive, 'laptop', [record('run-b'), { ...record('run-c'), incomplete: true }]);
     a.sync.sync(); b.sync.sync(); a.sync.sync();
@@ -201,6 +214,31 @@ describe('device sync', () => {
     a.preferences = { ...a.preferences, syncDevices: false }; expect(a.sync.otherUsage()).toEqual([]);
   });
 
+  it('shares Gemini CLI runs in their own file, so an older version still reads the rest', () => {
+    const drive = temporary(); const gemini = { ...record('run-g'), engine: 'gemini' as const, source: 'cli-logs' as const };
+    const usage = [record('run-a'), gemini]; const a = computer(drive, 'desk', usage); const b = computer(drive, 'laptop');
+    a.sync.sync(); b.sync.sync();
+    expect(b.sync.otherUsage().map((item) => [item.runId, item.engine, item.machine]).sort()).toEqual([['run-a', 'claude', 'desk'], ['run-g', 'gemini', 'desk']]);
+    // The Claude and Codex file holds no Gemini record, which an older version's schema would refuse whole.
+    const id = JSON.parse(fs.readFileSync(path.join(a.root, 'machine.json'), 'utf8')).id as string;
+    const main = JSON.parse(fs.readFileSync(path.join(drive, SYNC_FOLDER, 'usage', id + '.json'), 'utf8')) as { value: { engine: string }[] };
+    expect(main.value.map((item) => item.engine)).toEqual(['claude']);
+    // Its Gemini runs gone, the file is emptied, not left to show them.
+    usage.splice(1); a.sync.sync(true); b.sync.sync();
+    expect(b.sync.otherUsage().map((item) => item.runId)).toEqual(['run-a']);
+  });
+  it('shares Hermes Agent’s runs in their own file too (docs/hermes.md)', () => {
+    const drive = temporary(); const hermes = { ...record('run-h'), engine: 'hermes' as const, source: 'acp' as const, agent: 'Hermes Agent', model: 'nous:openai/gpt-5.5', models: [{ model: 'nous:openai/gpt-5.5', input: 1, output: 2, cached: 0, cacheWrite: 0 }] };
+    const custom = { ...record('run-c'), engine: 'custom' as const, source: 'acp' as const };
+    const a = computer(drive, 'desk', [record('run-a'), hermes, custom]); const b = computer(drive, 'laptop');
+    a.sync.sync(); b.sync.sync();
+    expect(b.sync.otherUsage().map((item) => [item.runId, item.engine, item.machine]).sort()).toEqual([['run-a', 'claude', 'desk'], ['run-h', 'hermes', 'desk']]);
+    expect(b.sync.otherUsage().find((item) => item.runId === 'run-h')!.models).toEqual(hermes.models);
+    const id = JSON.parse(fs.readFileSync(path.join(a.root, 'machine.json'), 'utf8')).id as string;
+    expect(fs.readdirSync(path.join(drive, SYNC_FOLDER, 'usage')).filter((name) => name.startsWith(id)).sort()).toEqual([`${id}.hermes.json`, `${id}.json`]);
+    const main = JSON.parse(fs.readFileSync(path.join(drive, SYNC_FOLDER, 'usage', id + '.json'), 'utf8')) as { value: { engine: string }[] };
+    expect(main.value.map((item) => item.engine)).toEqual(['claude']);
+  });
   it('gathers and publishes this computer’s usage every few minutes, not on every tick, and at once for Sync now', () => {
     const drive = temporary(); const usage = [record('run-a')]; let gathered = 0;
     const root = temporary(); fs.writeFileSync(path.join(root, 'machine.json'), JSON.stringify({ id: randomUUID(), name: 'desk' }));
@@ -221,11 +259,41 @@ describe('device sync', () => {
     const written = fs.readFileSync(own, 'utf8'); fs.rmSync(path.join(root, 'device-sync.json'));
     expect(sync.sync(true).error).toBeNull(); expect(fs.readFileSync(own, 'utf8')).toBe(written);
   });
+  it('shares each computer’s total for the day, at most once a minute, only once its logs are read, and only for the same day', () => {
+    const drive = temporary(); const desk = computer(drive, 'desk'); const mac = computer(drive, 'mac');
+    let totals: DayUsage = { day: '2026-12-12', claude: 500_000, codex: 67_170, cost: 2.5, complete: false }; desk.sync.dayTotals = () => totals;
+    const own = path.join(drive, SYNC_FOLDER, 'usage', desk.sync.machine.id + '.days.json');
+    // A long day still being read is not published: the others would see too little.
+    desk.sync.sync(true); expect(fs.existsSync(own)).toBe(false);
+    totals = { ...totals, complete: true }; desk.sync.sync(true);
+    expect(JSON.parse(fs.readFileSync(own, 'utf8')).value).toEqual({ day: '2026-12-12', tokens: 567_170, cost: 2.5 });
+    mac.sync.sync(); expect(mac.sync.otherDays('2026-12-12')).toEqual([{ machine: 'desk', tokens: 567_170, cost: 2.5, updatedAt: expect.any(String) }]);
+    // Another day (one computer past midnight), or sync turned off: not counted. An older Trace's usage list skips the file.
+    expect(mac.sync.otherDays('2026-12-13')).toEqual([]); expect(mac.sync.otherUsage()).toEqual([]);
+    mac.preferences = { ...mac.preferences, syncDevices: false }; expect(mac.sync.otherDays('2026-12-12')).toEqual([]); mac.preferences = { ...mac.preferences, syncDevices: true };
+    // Growing: a plain tick within the minute writes nothing; after it, or for Sync now, the new total goes out.
+    totals = { ...totals, claude: 600_000 }; desk.sync.sync(); expect(JSON.parse(fs.readFileSync(own, 'utf8')).value.tokens).toBe(567_170);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    try { desk.sync.sync(); expect(JSON.parse(fs.readFileSync(own, 'utf8')).value.tokens).toBe(667_170); } finally { clock.mockRestore(); }
+    // An unreadable file from another computer is skipped, not an error; a removed one is forgotten.
+    fs.writeFileSync(own, '{'); mac.sync.sync(); expect(mac.sync.otherDays('2026-12-12')).toHaveLength(1);
+    fs.rmSync(own); mac.sync.sync(); expect(mac.sync.otherDays('2026-12-12')).toEqual([]);
+  });
   it('reads another computer’s usage records that carry fields a newer version added', () => {
     const drive = temporary(); const a = computer(drive, 'desk'); const b = computer(drive, 'laptop', [record('run-b')]); b.sync.sync();
     const file = fs.readdirSync(path.join(drive, SYNC_FOLDER, 'usage')).map((name) => path.join(drive, SYNC_FOLDER, 'usage', name))[0];
     const document = JSON.parse(fs.readFileSync(file, 'utf8')); document.value[0].addedLater = 1; fs.writeFileSync(file, JSON.stringify(document));
     a.sync.sync(); expect(a.sync.otherUsage()).toEqual([expect.objectContaining({ runId: 'run-b', machine: 'laptop' })]);
+  });
+  it('shares a run’s tokens by model, so the other computer prices each at its own rate, and still reads a run without them', () => {
+    const drive = temporary(); const a = computer(drive, 'desk');
+    const mixed = { ...record('run-m'), model: 'claude-opus-5-5', input: 1000, output: 100, models: [{ model: 'claude-opus-5-5', input: 900, output: 90, cached: 0, cacheWrite: 0 }, { model: 'claude-haiku-5-5', input: 100, output: 10, cached: 0, cacheWrite: 0 }] };
+    const b = computer(drive, 'laptop', [mixed, record('run-old')]); b.sync.sync(); a.sync.sync();
+    const synced = a.sync.otherUsage(); expect(synced.find((item) => item.runId === 'run-m')?.models).toEqual(mixed.models);
+    const rates = [{ model: 'claude-opus-5-5', input: 10, output: 50, cacheRead: 0, cacheWrite: 0 }, { model: 'claude-haiku-5-5', input: 1, output: 5, cacheRead: 0, cacheWrite: 0 }, { model: 'm', input: 2, output: 2, cacheRead: 0, cacheWrite: 0 }];
+    expect(repriced(synced.find((item) => item.runId === 'run-m')!, rates).cost).toBeCloseTo((900 * 10 + 90 * 50 + 100 * 1 + 10 * 5) / 1e6, 12);
+    // An older Trace's record has totals only: priced at its model.
+    expect(repriced(synced.find((item) => item.runId === 'run-old')!, rates).cost).toBeCloseTo(30 / 1e6, 12);
   });
   it('takes the shared templates back when this computer’s template file is missing, instead of deleting them for everyone', () => {
     const drive = temporary(); const a = computer(drive, 'desk'); const b = computer(drive, 'laptop'); const item = template('Web app');
@@ -319,18 +387,23 @@ describe('projects between computers (several projects; the owner’s choice of 
     expect(githubRepository('https://github.com/KGeary1995/Coding-Hub.git')).toBe('KGeary1995/Coding-Hub');
     expect(githubRepository('git@github.com:acme/web-app.git\n')).toBe('acme/web-app'); expect(githubRepository('https://github.com/acme/x')).toBe('acme/x');
     expect(githubRepository('https://gitlab.com/acme/x.git')).toBeNull(); expect(githubRepository('/local/bare.git')).toBeNull();
+    // Only from the address's start: not github.com named inside another host's path or name.
+    for (const remote of ['https://evil.example/github.com/acme/x.git', 'https://notgithub.com/acme/x', 'git@evil.example:github.com/acme/x', 'https://github.com.evil.example/acme/x', 'ftp://github.com/acme/x']) expect(githubRepository(remote), remote).toBeNull();
+    // Every form Git writes for GitHub: http, git://, www., a port, any SSH user.
+    for (const remote of ['http://github.com/acme/x', 'git://github.com/acme/x.git', 'https://www.github.com/acme/x', 'ssh://git@github.com:22/acme/x.git', 'ssh://deploy@github.com/acme/x', 'deploy@github.com:acme/x.git']) expect(githubRepository(remote), remote).toBe('acme/x');
+    expect(githubRepository('https://user@github.com/acme/x')).toBe('acme/x'); expect(githubRepository('ssh://git@github.com/acme/x.git')).toBe('acme/x');
   });
   it('offers the other computer\'s projects with a GitHub remote, and not one this computer has opened', async () => {
     const drive = temporary(); const mac = computer(drive, 'Mac'); const pc = computer(drive, 'PC');
-    mac.preferences = { ...mac.preferences, recentProjects: [repo('https://github.com/acme/web-app.git'), repo(null), repo('https://gitlab.com/acme/other.git')] };
+    mac.preferences = { ...mac.preferences, recentProjects: [repo('https://github.com/acme/web-app.git'), repo(null), repo('https://gitlab.com/acme/other.git'), repo('ssh://git@github.com:22/acme/api.git'), repo('https://evil.example/github.com/acme/trap.git')] };
     // The origins are read in the background: shared from the sync after.
     mac.sync.sync(true); pc.sync.sync(true); expect(await pc.sync.syncedProjects()).toEqual([]);
     await mac.sync.remotesRead(); mac.sync.sync(true); pc.sync.sync(true);
-    expect(await pc.sync.syncedProjects()).toEqual([{ name: expect.any(String), repository: 'acme/web-app', machine: 'Mac' }]);
+    expect(await pc.sync.syncedProjects()).toEqual([{ name: expect.any(String), repository: 'acme/web-app', machine: 'Mac' }, { name: expect.any(String), repository: 'acme/api', machine: 'Mac' }]);
     // Sync turned off on the PC: nothing is offered.
     pc.preferences = { ...pc.preferences, syncDevices: false }; expect(await pc.sync.syncedProjects()).toEqual([]); pc.preferences = { ...pc.preferences, syncDevices: true };
     // Once the PC has its own clone of it, it is not offered there again.
-    pc.preferences = { ...pc.preferences, recentProjects: [repo('git@github.com:acme/web-app.git')] }; pc.sync.sync(true); await pc.sync.remotesRead();
+    pc.preferences = { ...pc.preferences, recentProjects: [repo('git@github.com:acme/web-app.git'), repo('git://github.com/acme/api')] }; pc.sync.sync(true); await pc.sync.remotesRead();
     expect(await pc.sync.syncedProjects()).toEqual([]);
     expect(await mac.sync.syncedProjects()).toEqual([]);
   });

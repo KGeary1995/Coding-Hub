@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { claudeProjectKey, ConfigService, readConfig, updateConfig } from './config';
+import { claudeProjectKey, ConfigService, publicArgs, readConfig, updateConfig } from './config';
 import { MemoryService } from './memory';
 import { COMPARED_FILE, DriveMirror } from './drive';
 import { decisions, decisionTitle, itemTitle, openItems, resolvedTitle, retiredTitle } from '../../../shared/memory-items';
@@ -17,6 +17,11 @@ const roots: string[] = [];
 function setup() { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-integrations-')); roots.push(root); const project = path.join(root, 'project'); fs.mkdirSync(project); return { root, project }; }
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 describe('native configuration management', () => {
+  it('counts a Codex server’s bearer token variable as a header it signs in with, and hides its address’s query values', () => {
+    const { root, project } = setup(); fs.mkdirSync(path.join(root, '.codex')); fs.writeFileSync(path.join(root, '.codex', 'config.toml'), '[mcp_servers.remote]\nurl="https://mcp.example.com/mcp?key=sk-live-1"\nbearer_token_env_var="REMOTE_TOKEN"\n');
+    const server = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')).inventory(project).servers[0];
+    expect(server.transport).toEqual({ type: 'http', url: 'https://mcp.example.com/mcp?key=%5Bredacted%5D', headerSecretNames: ['Authorization'] });
+  });
   it('redacts environment/header credentials, preserves unknown TOML fields, toggles and backs up', () => {
     const { root, project } = setup(); fs.mkdirSync(path.join(root, '.codex')); const file = path.join(root, '.codex', 'config.toml'); fs.writeFileSync(file, 'model="custom"\n[mcp_servers.private]\ncommand="server"\nargs=["--token", "credential-value"]\nenv={API_KEY="credential-value"}\nenv_vars=["OTHER_KEY"]\ncustom_field=42\n');
     const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project); const server = inventory.servers[0]; expect(JSON.stringify(inventory)).not.toContain('credential-value'); expect(server.transport.type === 'stdio' && server.transport.envVariableNames).toEqual(['API_KEY', 'OTHER_KEY']);
@@ -24,6 +29,16 @@ describe('native configuration management', () => {
   });
   it('rejects stale inspection instead of overwriting CLI changes', () => {
     const { root, project } = setup(); const file = path.join(project, '.mcp.json'); fs.writeFileSync(file, '{"mcpServers":{"server":{"command":"old"}}}'); const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const server = service.inventory(project).servers[0]; fs.writeFileSync(file, '{"mcpServers":{"server":{"command":"new"}}}'); expect(() => service.mutate({ action: 'remove-server', id: server.id })).toThrow('changed'); expect(readConfig(file).data.mcpServers.server.command).toBe('new');
+  });
+  it('keeps a handle while another panel reads the inventory, up to a few reads', () => {
+    // Settings → Tools shows MCP servers and Skills & plugins at once, each reading the inventory when it opens.
+    const { root, project } = setup(); const file = path.join(project, '.mcp.json'); fs.writeFileSync(file, '{"mcpServers":{"one":{"command":"a"},"two":{"command":"b"}}}');
+    const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const servers = service.inventory(project).servers; service.inventory(project);
+    service.mutate({ action: 'remove-server', id: servers.find((s) => s.name === 'one')!.id }); expect(Object.keys(readConfig(file).data.mcpServers)).toEqual(['two']);
+    // The file changed since that read: its other handle is refused, as any stale one is.
+    expect(() => service.mutate({ action: 'remove-server', id: servers.find((s) => s.name === 'two')!.id })).toThrow('changed');
+    const fresh = service.inventory(project).servers[0]; for (let read = 0; read < 4; read++) service.inventory(project);
+    expect(() => service.mutate({ action: 'remove-server', id: fresh.id })).toThrow('Refresh configuration');
   });
   it('uses Claude project disable settings and user project-scoped disable lists', () => {
     const { root, project } = setup(); fs.writeFileSync(path.join(project, '.mcp.json'), '{"mcpServers":{"project-server":{"command":"x"}}}'); fs.writeFileSync(path.join(root, '.claude.json'), '{"mcpServers":{"user-server":{"command":"y"}},"unknown":true}'); const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project);
@@ -42,13 +57,98 @@ describe('native configuration management', () => {
   it.skipIf(!canSymlink)('rejects config files reached through symbolic links', () => {
     const { root, project } = setup(); const file = path.join(project, '.mcp.json'); fs.symlinkSync(path.join(root, 'outside.json'), file); expect(() => readConfig(file)).toThrow('symbolic');
   });
+  // Before, `Authorization: Bearer <token>` (mcp-remote --header) was shown whole and the argument after it hidden instead.
+  it('hides a key in a server argument wherever its value is: the next argument, the same one, or a header', () => {
+    expect(publicArgs(['-y', 'mcp-remote', 'https://mcp.example.com/sse', '--header', 'Authorization: Bearer sk-live-abc123'])).toEqual(['-y', 'mcp-remote', 'https://mcp.example.com/sse', '--header', 'Authorization: [redacted]']);
+    expect(publicArgs(['-H', 'X-API-Key: k123', '--verbose'])).toEqual(['-H', 'X-API-Key: [redacted]', '--verbose']);
+    // A header under a name that does not look like a key, a value with base64 padding, and one with no flag before it.
+    expect(publicArgs(['--header', 'X-Custom-Auth: abc', '--header=Authorization: Basic dXNlcjpwYXNz=='])).toEqual(['--header', 'X-Custom-Auth: [redacted]', '--header=Authorization: [redacted]']);
+    expect(publicArgs(['Authorization: Bearer YWJj=='])).toEqual(['Authorization: [redacted]']); expect(publicArgs(['Bearer-token abc'])).toEqual(['[redacted]']);
+    expect(publicArgs(['--api-key', 'v', '--token=v', 'server.js'])).toEqual(['--api-key', '[redacted]', '--token=[redacted]', 'server.js']);
+    expect(publicArgs(['https://mcp.example.com/sse?token=abc', '-H', 'localhost'])).toEqual(['https://mcp.example.com/sse?token=[redacted]', '-H', 'localhost']);
+    // A server's own file in a folder with a space in its name is no key, though a word in its path looks like one.
+    expect(publicArgs(['C:\\Users\\John Smith\\mcp\\secrets-mcp\\index.js'])).toEqual(['C:\\Users\\John Smith\\mcp\\secrets-mcp\\index.js']);
+    expect(publicArgs(['/Users/john smith/token-server/index.js', '--port=1'])).toEqual(['/Users/john smith/token-server/index.js', '[redacted]']);
+    // An address's user and password are never shown, alone or after a flag; nor the value after a short key flag.
+    expect(publicArgs(['postgresql://app:s3cr3t@db.example.com:5432/main', '--url=redis://:pw@cache:6379/0', 'https://mcp.example.com/sse'])).toEqual(['postgresql://[redacted]@db.example.com:5432/main', '--url=redis://[redacted]@cache:6379/0', 'https://mcp.example.com/sse']);
+    expect(publicArgs(['--key', 'k1', '--pat=p1', '--keyboard', 'us', 'monkey'])).toEqual(['--key', '[redacted]', '--pat=[redacted]', '--keyboard', 'us', 'monkey']);
+    // Through the inventory, as the Tools page gets it.
+    const { root, project } = setup(); fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { remote: { command: 'npx', args: ['mcp-remote', 'https://mcp.example.com/sse', '--header', 'Authorization: Bearer sk-live-abc123'] } } }));
+    expect(JSON.stringify(new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')).inventory(project))).not.toContain('sk-live-abc123');
+  });
   it('discovers instruction/skill files and disables a Codex skill without disturbing other settings', () => {
     const { root, project } = setup(); fs.writeFileSync(path.join(project, 'AGENTS.md'), 'Project instructions'); const skill = path.join(root, '.codex', 'skills', 'review'); fs.mkdirSync(skill, { recursive: true }); fs.writeFileSync(path.join(skill, 'SKILL.md'), '# Review skill'); fs.writeFileSync(path.join(root, '.codex', 'config.toml'), 'model="custom"\n'); const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project); expect(inventory.extensions.some((s) => s.kind === 'memory' && s.preview === 'Project instructions')).toBe(true); const found = inventory.extensions.find((s) => s.kind === 'skill')!; service.mutate({ action: 'toggle-extension', id: found.id, enabled: false }); const cfg = readConfig(path.join(root, '.codex', 'config.toml')).data; expect(cfg.model).toBe('custom'); expect(cfg.skills.config).toEqual([{ path: skill, enabled: false }]);
+  });
+  it('says where each tool comes from: Trace, the project, this computer, plugins with their skills, Claude.ai and ChatGPT, with names only', () => {
+    const { root, project } = setup(); const claude = path.join(root, '.claude'); const codex = path.join(root, '.codex');
+    const write = (file: string, text: string) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); };
+    write(path.join(root, '.claude.json'), JSON.stringify({ mcpServers: { 'coding-hub-memory': { command: 'node', args: ['/app/memory-server.js', '/notes', 'key'] }, mine: { command: 'y' } }, claudeAiMcpEverConnected: ['claude.ai Gmail', 'claude.ai Google Drive'], oauthAccount: { emailAddress: 'secret@example.com' } }));
+    write(path.join(project, '.mcp.json'), '{"mcpServers":{"db":{"command":"z"}}}');
+    write(path.join(claude, 'skills', 'mine', 'SKILL.md'), '---\nname: mine\ndescription: My own skill.\n---\nDo it.');
+    write(path.join(claude, 'skills', 'synced', 'acct', 'morning', 'SKILL.md'), '---\nname: morning\ndescription: A brief.\n---\nText.');
+    const synced = path.join(claude, 'plugins', 'synced', 'acct', '2ca4e30e'); write(path.join(synced, '.claude-plugin', 'plugin.json'), '{"name":"frontend-design","description":"Design help."}');
+    write(path.join(synced, 'skills', 'frontend-design', 'SKILL.md'), '---\nname: frontend-design\n---\nText.'); write(path.join(synced, '.mcp.json'), '{"mcpServers":{"design":{"url":"https://d.example/mcp","headers":{"Authorization":"Bearer hidden-token"}}}}');
+    const inline = path.join(claude, 'plugins', 'synced', 'acct', 'inline'); write(path.join(inline, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'inline', mcpServers: { db: { command: 'db', args: ['--token', 'inline-secret'], env: { API_KEY: 'inline-env-secret' } }, web: { url: 'https://w.example/mcp?key=inline-query-secret', headers: { Authorization: 'inline-header-secret' } } } }));
+    const cached = path.join(claude, 'plugins', 'cache', 'market', 'linter', '1.2.0'); write(path.join(cached, '.claude-plugin', 'plugin.json'), '{"name":"linter"}');
+    write(path.join(codex, 'config.toml'), '[mcp_servers.aws]\ncommand = "a"\n[apps.connector_1.tools."github.create_commit"]\napproval_mode = "approve"\n');
+    write(path.join(root, '.agents', 'skills', 'synced', 'acct', 'morning', 'SKILL.md'), '---\nname: morning\n---\nText.');
+    const inventory = new ConfigService(root, claude, codex).inventory(project);
+    const origin = (name: string, kind?: string) => [...inventory.servers.map((item) => ({ ...item, kind: 'server' })), ...inventory.extensions].find((item) => item.name === name && (!kind || item.kind === kind))?.origin;
+    expect([origin('coding-hub-memory'), origin('mine', 'server'), origin('db'), origin('mine', 'skill'), origin('morning', 'skill'), origin('frontend-design', 'plugin'), origin('linter'), origin('aws')]).toEqual(['trace', 'claude-computer', 'claude-project', 'claude-computer', 'claude-account', 'claude-account', 'claude-plugins', 'codex-computer']);
+    const plugin = inventory.extensions.find((item) => item.name === 'frontend-design' && item.kind === 'plugin')!;
+    expect(plugin).toMatchObject({ description: 'Design help.', note: 'Its MCP servers: design' }); expect(inventory.extensions.find((item) => item.kind === 'skill' && item.parent === plugin.id)?.name).toBe('frontend-design');
+    expect(inventory.extensions.find((item) => item.engine === 'codex' && item.name === 'morning')).toMatchObject({ origin: 'codex-computer', note: 'Copied from your Claude.ai account' });
+    expect(inventory.notes?.find((note) => note.origin === 'claude-account')).toMatchObject({ names: ['Gmail', 'Google Drive'], link: { url: 'https://claude.ai/customize/connectors' } });
+    expect(inventory.notes?.find((note) => note.origin === 'codex-account')?.names).toEqual(['github']);
+    expect(JSON.stringify(inventory)).not.toMatch(/hidden-token|secret@example\.com|inline-/);
+    // An entry named as Trace's memory that Trace did not write is not Trace's.
+    write(path.join(project, '.mcp.json'), '{"mcpServers":{"coding-hub-memory":{"command":"other"}}}');
+    const service = new ConfigService(root, claude, codex); const again = service.inventory(project, false);
+    expect(again.servers.find((item) => item.source.path.endsWith('.mcp.json'))?.origin).toBe('claude-project');
+    // Without previews, each file's text is read when it is chosen, a plugin's servers redacted there too.
+    const skill = again.extensions.find((item) => item.name === 'mine' && item.kind === 'skill')!; expect(skill.preview).toBe(''); expect(skill.description).toBe('My own skill.');
+    expect(service.preview(skill.id)).toContain('Do it.'); const shown = service.preview(again.extensions.find((item) => item.name === 'inline')!.id);
+    expect(shown).toContain('"db"'); expect(shown).not.toContain('inline-'); expect(() => service.preview(randomUUID())).toThrow(/Refresh/);
+    // A plugin.json past 32,000 characters is parsed whole before it is cut, so a secret late in it is still hidden; one that is not JSON shows nothing of itself.
+    const long = path.join(claude, 'plugins', 'synced', 'acct', 'long'); write(path.join(long, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'long', description: 'x'.repeat(40000), mcpServers: { late: { command: 'x', env: { KEY: 'late-secret' } } } }));
+    const broken = path.join(claude, 'plugins', 'synced', 'acct', 'broken'); write(path.join(broken, '.claude-plugin', 'plugin.json'), '{"name":"broken","mcpServers":{"a":{"env":{"K":"broken-secret"}}}');
+    const third = service.inventory(project);
+    expect(JSON.stringify(third)).not.toMatch(/late-secret|broken-secret/);
+    expect(service.preview(third.extensions.find((item) => item.path.includes(`${path.sep}broken${path.sep}`))!.id)).toBe('This plugin.json is not valid JSON, so its text is not shown.');
   });
   it('validates IPC inputs, model rates, project keys, and protocol URLs', () => {
     expect(hubRequestSchema.safeParse({ action: 'memory-list', project: '../other' }).success).toBe(false); expect(hubRequestSchema.safeParse({ action: 'inventory', directory: '/tmp', executable: 'arbitrary' }).success).toBe(false); expect(hubRequestSchema.safeParse({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, prices: [{ model: 'x', input: -1, output: 1, cacheRead: 1, cacheWrite: 1 }] } }).success).toBe(false);
   });
 });
+describe('Gemini CLI tools (agy 1.5.18)', () => {
+  it('lists its servers and plugins, switches and removes them in its own files, and adds one for you only', () => {
+    const { root, project } = setup(); const before = process.env.CODING_HUB_GEMINI_HOME; const gemini = path.join(root, 'gemini'); process.env.CODING_HUB_GEMINI_HOME = gemini;
+    try {
+      const config = path.join(gemini, 'config'); fs.mkdirSync(path.join(config, 'plugins', 'trace'), { recursive: true }); fs.mkdirSync(path.join(config, 'plugins', 'deck'), { recursive: true });
+      fs.writeFileSync(path.join(config, 'mcp_config.json'), JSON.stringify({ mcpServers: { web: { serverUrl: 'https://example.com/mcp?token=secret', headers: { Authorization: 'Bearer x' }, disabled: false }, local: { command: 'node', args: ['srv.js'], env: { TOKEN: 'env-value-xyz' }, disabled: true } } }));
+      fs.writeFileSync(path.join(config, 'plugins', 'trace', 'plugin.json'), '{"name":"trace"}'); fs.writeFileSync(path.join(config, 'plugins', 'deck', 'plugin.json'), '{"name":"deck"}');
+      fs.writeFileSync(path.join(config, 'config.json'), JSON.stringify({ plugins: { deck: { enabled: false } } }));
+      const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project);
+      const servers = inventory.servers.filter((s) => s.engine === 'gemini');
+      expect(servers.map((s) => [s.name, s.enabled, s.origin])).toEqual([['web', true, 'gemini-computer'], ['local', false, 'gemini-computer']]);
+      // Names only: no header value, no environment value, no token in the address.
+      // The values are ones a random id cannot hold ("abc" once matched a server's UUID).
+      expect(JSON.stringify(servers)).not.toMatch(/Bearer x|env-value-xyz|secret/);
+      expect(inventory.extensions.filter((e) => e.engine === 'gemini').map((e) => [e.name, e.enabled, e.origin]).sort()).toEqual([['deck', false, 'gemini-computer'], ['trace', true, 'trace']]);
+      service.mutate({ action: 'toggle-server', id: servers[1].id, enabled: true });
+      expect(JSON.parse(fs.readFileSync(path.join(config, 'mcp_config.json'), 'utf8')).mcpServers.local).toEqual({ command: 'node', args: ['srv.js'], env: { TOKEN: 'env-value-xyz' }, disabled: false });
+      const deck = service.inventory(project).extensions.find((e) => e.name === 'deck')!; service.mutate({ action: 'toggle-extension', id: deck.id, enabled: true });
+      expect(JSON.parse(fs.readFileSync(path.join(config, 'config.json'), 'utf8')).plugins.deck.enabled).toBe(true);
+      const web = service.inventory(project).servers.find((s) => s.name === 'web')!; service.mutate({ action: 'remove-server', id: web.id });
+      expect(Object.keys(JSON.parse(fs.readFileSync(path.join(config, 'mcp_config.json'), 'utf8')).mcpServers)).toEqual(['local']);
+      service.add({ action: 'add-server', directory: project, engine: 'gemini', scope: 'user', name: 'playwright', command: 'npx', args: ['-y', '@playwright/mcp'], envNames: [] });
+      expect(JSON.parse(fs.readFileSync(path.join(config, 'mcp_config.json'), 'utf8')).mcpServers.playwright).toEqual({ command: 'npx', args: ['-y', '@playwright/mcp'], disabled: false });
+      expect(() => service.add({ action: 'add-server', directory: project, engine: 'gemini', scope: 'project', name: 'x', command: 'x', args: [], envNames: [] })).toThrow(/Only me/);
+      expect(() => service.add({ action: 'add-server', directory: project, engine: 'gemini', scope: 'user', name: 'y', command: 'y', args: [], envNames: ['TOKEN'] })).toThrow(/agy mcp add -e/);
+    } finally { if (before === undefined) delete process.env.CODING_HUB_GEMINI_HOME; else process.env.CODING_HUB_GEMINI_HOME = before; }
+  });
+});
+
 describe('shared handoff memory and Drive mirror', () => {
   it('syncs immutable notes in both directions and retries without duplication', async () => {
     const { root } = setup(); const folder = path.join(root, 'drive'); fs.mkdirSync(folder); const local = new MemoryService(path.join(root, 'local')); const remote = new MemoryService(path.join(folder, 'AI-Coding-Hub-Memory')); local.write('shared', 'Claude', 'Next task', 'claude'); remote.write('shared', 'Codex', 'Tests passed', 'codex'); const drive = new DriveMirror(local, () => ({ ...DEFAULT_PREFERENCES, driveDirectory: folder })); expect(await drive.syncLater('shared')).toEqual({ uploaded: 1, downloaded: 1 }); expect(await drive.syncLater('shared')).toEqual({ uploaded: 0, downloaded: 0 }); expect(local.list('shared')).toHaveLength(2); expect(remote.list('shared')).toHaveLength(2);
@@ -206,6 +306,59 @@ describe('structured telemetry', () => {
       fs.appendFileSync(file, usage('after', 40, 5)); vi.advanceTimersByTime(750); expect(published.at(-1)?.context).toEqual({ used: 45, limit: 1_000_000 });
     } finally { telemetry.close(); vi.useRealTimers(); }
   });
+  it('publishes what subagents wrote when another subagent’s transcript was removed meanwhile, and reports no error', async () => {
+    vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
+    const published: UsageRecord[] = []; const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
+    const errors: string[] = []; telemetry.onError = (_run, message) => errors.push(message);
+    try {
+      const usage = (id: string, input: number) => JSON.stringify({ type: 'assistant', message: { id, model: 'm', usage: { input_tokens: input, output_tokens: 1 } } }) + '\n';
+      fs.writeFileSync(file, usage('main', 100)); const subagents = path.join(dir, run.runId, 'subagents'); fs.mkdirSync(subagents, { recursive: true });
+      fs.writeFileSync(path.join(subagents, 'agent-a.jsonl'), usage('a-1', 10)); fs.writeFileSync(path.join(subagents, 'agent-b.jsonl'), usage('b-1', 20));
+      telemetry.start(run, { engine: 'claude', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } });
+      vi.advanceTimersByTime(750); expect(published.at(-1)).toMatchObject({ input: 130 });
+      // Between full walks, only recently grown transcripts are read: one grows, the other is gone.
+      vi.advanceTimersByTime(1500); fs.appendFileSync(path.join(subagents, 'agent-b.jsonl'), usage('b-2', 5)); fs.rmSync(path.join(subagents, 'agent-a.jsonl'));
+      vi.advanceTimersByTime(750); expect(published.at(-1)).toMatchObject({ input: 135 });
+      vi.advanceTimersByTime(5000); expect(errors).toEqual([]);
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
+  it('records when the conversation last replied or compacted, not when the run started or a subagent replied', async () => {
+    vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
+    const published: UsageRecord[] = []; const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
+    try {
+      const reply = (id: string, timestamp: string) => JSON.stringify({ type: 'assistant', timestamp, message: { id, model: 'm', usage: { input_tokens: 100, output_tokens: 10 } } }) + '\n';
+      fs.writeFileSync(file, reply('first', '2026-12-04T09:00:00.000Z'));
+      telemetry.start(run, { engine: 'claude', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } });
+      vi.advanceTimersByTime(750); expect(published.at(-1)?.lastReply).toBe('2026-12-04T09:00:00.000Z');
+      fs.appendFileSync(file, reply('second', '2026-12-04T10:30:00.000Z')); vi.advanceTimersByTime(750);
+      expect(published.at(-1)?.lastReply).toBe('2026-12-04T10:30:00.000Z'); expect(published.at(-1)?.timestamp).not.toBe('2026-12-04T10:30:00.000Z');
+      // A subagent works inside a turn of the conversation; its replies are not the conversation's.
+      const subagents = path.join(dir, run.runId, 'subagents'); fs.mkdirSync(subagents, { recursive: true });
+      fs.writeFileSync(path.join(subagents, 'agent-a1.jsonl'), reply('sub', '2026-12-04T11:00:00.000Z')); vi.advanceTimersByTime(750);
+      expect(published.at(-1)).toMatchObject({ input: 300, lastReply: '2026-12-04T10:30:00.000Z' });
+      fs.appendFileSync(file, JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'c1', timestamp: '2026-12-04T12:00:00.000Z', compactMetadata: { trigger: 'manual', preTokens: 110, postTokens: 30 } }) + '\n'); vi.advanceTimersByTime(750);
+      expect(published.at(-1)?.lastReply).toBe('2026-12-04T12:00:00.000Z');
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
+  it('starts a resumed conversation with its context and last reply, without counting its tokens again', async () => {
+    vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
+    const published: UsageRecord[] = []; const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], (usage) => published.push(usage), () => {}, home, path.join(root, 'codex'));
+    const config = { engine: 'claude' as const, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } };
+    try {
+      const reply = (id: string, input: number, timestamp: string) => JSON.stringify({ type: 'assistant', timestamp, message: { id, model: 'm', usage: { input_tokens: input, output_tokens: 10 } } }) + '\n';
+      fs.writeFileSync(file, reply('old-1', 100, '2026-12-03T09:00:00.000Z') + reply('old-2', 250_000, '2026-12-03T18:00:00.000Z'));
+      // Trace restarted the next day: the chat resumes its conversation as a new run.
+      const resumed = { ...run, runId: randomUUID() }; telemetry.setResumeSource(resumed.runId, file, 'claude', '');
+      telemetry.start(resumed, { ...config, resumeId: run.runId } as never);
+      expect(published.at(-1)).toMatchObject({ runId: resumed.runId, input: 0, output: 0, context: { used: 250_010, limit: 0 }, lastReply: '2026-12-03T18:00:00.000Z' });
+      // Its next reply counts as usual, and is the last reply now.
+      fs.appendFileSync(file, reply('new', 7, '2026-12-04T08:00:00.000Z')); vi.advanceTimersByTime(750);
+      expect(telemetry.runUsage(resumed.runId)).toMatchObject({ input: 7, output: 10, context: { used: 17, limit: 0 }, lastReply: '2026-12-04T08:00:00.000Z' });
+      // A second resume carries its own start, not hidden as the first resume's.
+      const again = { ...run, runId: randomUUID() }; telemetry.setResumeSource(again.runId, file, 'claude', ''); telemetry.start(again, { ...config, resumeId: run.runId } as never);
+      expect(telemetry.runUsage(again.runId)).toMatchObject({ input: 0, context: { used: 17, limit: 0 }, lastReply: '2026-12-04T08:00:00.000Z' });
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
   it('does not count a resumed conversation’s earlier subagent usage again, and counts a reply once across runs', async () => {
     vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
     const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
@@ -241,6 +394,18 @@ describe('structured telemetry', () => {
       expect(telemetry.backfillDays([home])).toBe(2);
       expect(telemetry.runUsage(run.runId)!.days).toEqual({ '2026-10-26': { tokens: 100, cost: null }, '2026-10-27': { tokens: 100, cost: null } });
       expect(telemetry.backfillDays([home])).toBe(0);
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
+  it('tries the day backfill again at the next start when no Claude home could be read', async () => {
+    vi.useFakeTimers(); const { root } = setup(); const home = path.join(root, 'claude'); const dir = path.join(home, 'projects', '-project'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, run.runId + '.jsonl');
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex'));
+    try {
+      const reply = (id: string, at?: string) => JSON.stringify({ type: 'assistant', ...(at ? { timestamp: at } : {}), message: { id, model: 'm', usage: { input_tokens: 10, output_tokens: 90 } } }) + '\n';
+      fs.writeFileSync(file, reply('only'));
+      telemetry.start(run, { engine: 'claude', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }); vi.advanceTimersByTime(750); await telemetry.end(run.runId);
+      fs.writeFileSync(file, reply('only', new Date(2026, 9, 26, 12).toISOString()));
+      expect(telemetry.backfillDays([path.join(root, 'offline')])).toBe(0);
+      expect(telemetry.backfillDays([home])).toBe(1); expect(telemetry.runUsage(run.runId)!.days).toEqual({ '2026-10-26': { tokens: 100, cost: null } });
     } finally { telemetry.close(); vi.useRealTimers(); }
   });
   it('hands over a short run’s transcript found only by the last read, for its memory summary', async () => {
@@ -280,6 +445,21 @@ describe('structured telemetry', () => {
       const event = (id: string, at: Date, output: number) => JSON.stringify({ type: 'assistant', timestamp: at.toISOString(), message: { id, model: 'm', usage: { input_tokens: 100, output_tokens: output, cache_read_input_tokens: 5000 } } }) + '\n';
       fs.writeFileSync(path.join(dir, run.runId + '.jsonl'), event('a', yesterday, 10) + event('b', today, 30) + event('c', today, 20)); vi.advanceTimersByTime(750);
       expect(telemetry.list()[0].days).toEqual({ [localDay(yesterday)]: { tokens: 110, cost: 0.00011 }, [localDay(today)]: { tokens: 250, cost: 0.00025 } });
+    } finally { telemetry.close(); vi.useRealTimers(); }
+  });
+  it('counts a Codex run over midnight on each day by what its running total grew then', () => {
+    vi.useFakeTimers(); const { root } = setup(); const codex = path.join(root, 'codex'); const now = new Date(); const dir = path.join(codex, 'sessions', String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), String(now.getUTCDate()).padStart(2, '0')); fs.mkdirSync(dir, { recursive: true });
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, path.join(root, 'claude'), codex); const a = { ...run, runId: randomUUID(), engine: 'codex' as const };
+    try {
+      const today = new Date(); today.setHours(12, 0, 0, 0); const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
+      const total = (at: Date, input: number, output: number) => JSON.stringify({ type: 'event_msg', timestamp: at.toISOString(), payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, output_tokens: output } } } }) + '\n';
+      telemetry.start(a, { engine: 'codex', model: '', reasoningEffort: null } as never); const file = path.join(dir, `rollout-${randomUUID()}.jsonl`);
+      fs.writeFileSync(file, JSON.stringify({ type: 'session_meta', timestamp: new Date().toISOString(), payload: { id: randomUUID(), cwd: a.cwd } }) + '\n' + total(yesterday, 2_000_000, 1000)); vi.advanceTimersByTime(750);
+      fs.appendFileSync(file, total(today, 2_009_000, 2000)); vi.advanceTimersByTime(750);
+      expect(telemetry.list()[0]).toMatchObject({ input: 2_009_000, output: 2000, days: { [localDay(yesterday)]: { tokens: 2_001_000 }, [localDay(today)]: { tokens: 10_000 } } });
+      // Later reports the same day add to that day only.
+      fs.appendFileSync(file, total(today, 2_010_000, 2500)); vi.advanceTimersByTime(750);
+      expect(telemetry.list()[0].days).toMatchObject({ [localDay(yesterday)]: { tokens: 2_001_000 }, [localDay(today)]: { tokens: 11_500 } });
     } finally { telemetry.close(); vi.useRealTimers(); }
   });
   it('correlates Codex thread IDs and refuses ambiguous same-directory sessions', () => {
@@ -326,7 +506,21 @@ describe('memory revisions and Drive conflict review', () => {
     await mirror.resolve('shared', original.id, conflict.localHash, conflict.remoteHash);
     expect(await mirror.conflicts('shared')).toHaveLength(0); await mirror.syncLater('shared');
     expect(memory.list('shared').map((note) => note.content).sort()).toEqual(['Drive content, edited', 'Local content', 'Revised content']);
-    expect(remote.list('shared')).toHaveLength(3); expect(fs.readdirSync(remote.directory('shared')).some((name) => name.includes('conflict-backup'))).toBe(true);
+    expect(remote.list('shared')).toHaveLength(3); expect(fs.readdirSync(memory.directory('shared')).some((name) => name.includes('conflict-backup'))).toBe(true);
+    // Drive's version keeps the ID; this computer's is the new note.
+    expect(memory.note('shared', original.id)?.content).toBe('Drive content, edited'); expect(remote.note('shared', original.id)?.content).toBe('Drive content, edited');
+  });
+  // Before, resolving replaced Drive's copy, so the computer that wrote it found a conflict, and resolving it there moved it back.
+  it('settles a conflict for every computer: the one that wrote Drive’s version syncs without a conflict afterwards', async () => {
+    const { root } = setup(); const folder = path.join(root, 'drive'); fs.mkdirSync(folder);
+    const desk = new MemoryService(path.join(root, 'desk')); const laptop = new MemoryService(path.join(root, 'laptop'));
+    const mirror = (memory: MemoryService) => new DriveMirror(memory, () => ({ ...DEFAULT_PREFERENCES, driveDirectory: folder }));
+    const note = laptop.write('shared', 'Decision', 'Laptop content', 'claude'); await mirror(laptop).syncLater('shared');
+    desk.import({ ...note, content: 'Desk content, longer' }); await expect(mirror(desk).syncLater('shared')).rejects.toThrow('conflicting');
+    const conflict = (await mirror(desk).conflicts('shared'))[0]; await mirror(desk).resolve('shared', note.id, conflict.localHash, conflict.remoteHash);
+    await mirror(desk).syncLater('shared'); await expect(mirror(laptop).syncLater('shared')).resolves.toBeDefined();
+    expect(await mirror(laptop).conflicts('shared')).toEqual([]); expect(await mirror(desk).conflicts('shared')).toEqual([]);
+    for (const memory of [desk, laptop]) expect(memory.list('shared').map((item) => item.content).sort()).toEqual(['Desk content, longer', 'Laptop content']);
   });
   it('leaves missing or invalid primary token counts unknown rather than displaying zero', () => {
     expect(parseUsage('claude', { type: 'assistant', message: { id: 'a', usage: { output_tokens: 20 } } }, 'm')).toBeNull();
@@ -452,7 +646,7 @@ it('never guesses a rollout after overlapping same-directory Codex runs exit', (
  const a={runId:randomUUID(),sessionId:'a',engine:'codex' as const,cwd:project,pid:1};const b={...a,runId:randomUUID(),sessionId:'b'};const id=randomUUID();
  try {telemetry.start(a,{engine:'codex',model:'',reasoningEffort:null});telemetry.start(b,{engine:'codex',model:'',reasoningEffort:null});
  fs.writeFileSync(path.join(folder,`rollout-${id}.jsonl`),JSON.stringify({type:'session_meta',timestamp:now.toISOString(),payload:{id,cwd:project}})+'\n'+JSON.stringify({type:'event_msg',payload:{type:'token_count',info:{total_token_usage:{input_tokens:500,output_tokens:200}}}})+'\n');
- telemetry.end(a.runId);telemetry.end(b.runId);expect(telemetry.list()).toEqual([]);
+ telemetry.end(a.runId);telemetry.end(b.runId);expect(telemetry.list().map((r)=>[r.input,r.output,r.incomplete])).toEqual([[0,0,true],[0,0,true]]);
  }finally{telemetry.close();}
 });
 describe('telemetry regressions', () => {
@@ -565,5 +759,58 @@ describe('a project full of notes', () => {
     const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 2);
     memory.import(note('Open item: one', 1)); memory.import(note('Decision: two', 2));
     expect(() => memory.import(note('A handoff', 3))).toThrow(/Resolve or retire/);
+  });
+  it('still lists a project past its limit, and says how to bring it back when it is opened', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });
+    for (const [title, minute] of [['One', 1], ['Two', 2], ['Three', 3], ['Four', 4]] as const) { const each = note(title, minute); fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each)); }
+    memory.write('other', 'Other', 'Body', 'human');
+    expect((await memory.projectsLater()).map((item) => [item.key, item.notes]).sort()).toEqual([['full', 4], ['other', 1]]);
+    await expect(memory.listLater('full')).rejects.toThrow(/Save a handoff to it/);
+    memory.write('full', 'Five', 'Body', 'human'); fs.utimesSync(dir, new Date(), new Date(Date.now() + 5000));
+    expect((await memory.projectsLater()).find((item) => item.key === 'full')?.notes).toBe(3);
+  });
+  it('lets the open items of a project full of them be resolved, and resolving makes room for handoffs', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3);
+    const one = note('Open item: one', 1); const two = note('Open item: two', 2); const three = note('Decision: three', 3);
+    for (const each of [one, two, three]) memory.import(each);
+    expect(() => memory.write('full', 'A handoff', 'Body', 'human')).toThrow(/Resolve or retire/);
+    // Before: resolving was refused too, with the same advice. Now its item moves to the archive once it is resolved.
+    memory.write('full', resolvedTitle(one), 'Done', 'human', one.id);
+    expect(openItems(memory.list('full')).map((item) => item.id)).toEqual([two.id]); expect((await memory.listing('full')).archived).toEqual(new Set([one.id]));
+    // The resolution is no longer needed to keep its item closed, so it makes room for the next handoff.
+    memory.write('full', 'A handoff', 'Body', 'human');
+    expect(memory.list('full').map((n) => n.title).sort()).toEqual(['A handoff', 'Decision: three', 'Open item: two']);
+  });
+  it('shows and resolves the open items of a project past its limit, and brings it back under it', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });
+    const items = [note('Open item: a', 1), note('Open item: b', 2), note('Open item: c', 3), note('Decision: d', 4)];
+    for (const each of items) fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each));
+    expect(() => memory.list('full')).toThrow('exceeds'); expect(() => memory.write('full', 'A handoff', 'Body', 'human')).toThrow(/Resolve or retire/);
+    expect(openItems(memory.items('full')).map((item) => item.text)).toEqual(['c', 'b', 'a']); expect(decisions(await memory.itemsLater('full')).map((item) => item.text)).toEqual(['d']);
+    memory.write('full', resolvedTitle(items[0]), 'Done', 'human', items[0].id);
+    expect(openItems(memory.items('full')).map((item) => item.text)).toEqual(['c', 'b']);
+    memory.write('full', retiredTitle({ text: 'd' }), 'Changed', 'human', items[3].id);
+    expect(decisions(memory.items('full'))).toEqual([]); expect(memory.list('full').map((n) => n.title).sort()).toEqual(['Open item: b', 'Open item: c', 'Retired decision: d']);
+    // Resolving the same item again is no way past the limit: it is archived, so not a revision that can be written.
+    expect(() => memory.write('full', resolvedTitle(items[0]), 'Again', 'human', items[0].id)).toThrow(/unavailable/);
+    // Twice the limit is not read at all.
+    for (let i = 0; i < 4; i++) { const each = note(`Open item: more ${i}`, 10 + i); fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each)); }
+    expect(() => memory.items('full')).toThrow('exceeds');
+  });
+  it('writes a resolution copied from Drive into a project full of open items', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 2);
+    const item = note('Open item: one', 1); memory.import(item); memory.import(note('Decision: two', 2));
+    const resolution = { ...note(resolvedTitle(item), 3), supersedes: item.id };
+    const result = await memory.importLater('full', [resolution, note('A handoff', 4)]);
+    expect(result.imported).toBe(1); expect(String(result.failure)).toMatch(/Resolve or retire/);
+    expect(openItems(memory.list('full'))).toEqual([]); expect((await memory.listing('full')).archived).toEqual(new Set([item.id])); expect(memory.list('full')).toHaveLength(2);
+  });
+  it('moves no handoff to the archive when too few can move to take the note', async () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'local'), 3); const dir = memory.directory('full'); fs.mkdirSync(dir, { recursive: true });
+    // Past its limit by one, with a single handoff: the next note needs two places and only one can be made.
+    const handoff = note('Only handoff', 1);
+    for (const each of [handoff, note('Open item: one', 2), note('Open item: two', 3), note('Decision: three', 4)]) fs.writeFileSync(path.join(dir, each.id + '.json'), JSON.stringify(each));
+    expect(() => memory.write('full', 'Refused', 'Body', 'human')).toThrow(/Resolve or retire/);
+    expect((await memory.listing('full')).archived.size).toBe(0); expect(fs.existsSync(path.join(dir, handoff.id + '.json'))).toBe(true);
   });
 });

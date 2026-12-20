@@ -44,6 +44,15 @@ describe('Claude attention endpoint', () => {
     expect((await post(url, { notification_type: 'idle_prompt', message: 'Claude is waiting for your input' })).status).toBe(200);
     expect(seen).toEqual([[runId, 'Claude needs your permission to use Bash']]);
   });
+  it('says which kind of wait each notification is: a permission, a plan, or a question', async () => {
+    const kinds: [string, string][] = [];
+    const server = new AttentionServer((_runId, message, kind) => kinds.push([kind, message])); servers.push(server); await server.start();
+    const url = server.register(randomUUID())!;
+    await post(url, { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' });
+    await post(url, { notification_type: 'permission_prompt', message: 'Claude Code needs your approval for the plan' });
+    await post(url, { notification_type: 'elicitation_dialog', message: 'Pick one' });
+    expect(kinds).toEqual([['permission', 'Claude needs your permission to use Bash'], ['plan', 'Claude Code needs your approval for the plan'], ['question', 'Pick one']]);
+  });
   it('takes the context window from a terminal’s status line and answers with the model and how full the context is', async () => {
     const windows: [string, number][] = [];
     const server = new AttentionServer(() => {}, () => {}, () => {}, (runId, size) => windows.push([runId, size])); servers.push(server); await server.start();
@@ -139,25 +148,25 @@ describe('Gemini CLI status (OSC 7501)', () => {
   const ask = (text: string) => `state=blocked:kind=permission:app=antigravity:msg=${Buffer.from(text).toString('base64')}`;
   it('reads working, idle, done and failed, and a blocked one with its question', () => {
     const reader = new GeminiStatusReader();
-    expect(reader.push(`a${status(ask('Trust this folder?'))}b${status('state=idle:app=antigravity')}`)).toEqual([{ state: 'blocked', message: 'Trust this folder?' }, { state: 'idle' }]);
+    expect(reader.push(`a${status(ask('Trust this folder?'))}b${status('state=idle:app=antigravity')}`)).toEqual([{ state: 'blocked', message: 'Trust this folder?', kind: 'permission' }, { state: 'idle' }]);
     expect(reader.push(status('state=working:app=antigravity') + status('state=done') + status('state=failed') + status('state=sleeping'))).toEqual([{ state: 'working' }, { state: 'done' }, { state: 'failed' }]);
   });
   it('joins a status split across chunks, also inside its opening bytes, and ends at ST too', () => {
     const reader = new GeminiStatusReader(); const whole = status(ask('Approve Bash: git rm --cached hello.txt'));
     // The first chunk ends inside the opening (ESC ] 7 5); the rest of it starts the next.
     expect(reader.push('x\x1b]75')).toEqual([]); expect(reader.push(whole.slice(4, 20))).toEqual([]);
-    expect(reader.push(whole.slice(20))).toEqual([{ state: 'blocked', message: 'Approve Bash: git rm --cached hello.txt' }]);
+    expect(reader.push(whole.slice(20))).toEqual([{ state: 'blocked', message: 'Approve Bash: git rm --cached hello.txt', kind: 'permission' }]);
     expect(new GeminiStatusReader().push('\x1b]7501;state=idle\x1b\x5c')).toEqual([{ state: 'idle' }]);
   });
   it('says what it waits for when the question is missing or unreadable, and cleans what it shows', () => {
     const reader = new GeminiStatusReader();
-    expect(reader.push(status('state=blocked:kind=question'))).toEqual([{ state: 'blocked', message: 'Gemini has a question for you.' }]);
-    expect(reader.push(status('state=blocked:kind=permission:msg='))).toEqual([{ state: 'blocked', message: 'Gemini is waiting for your approval.' }]);
-    expect(reader.push(status(ask('Run\x1b[31m rm\nnow')))).toEqual([{ state: 'blocked', message: 'Run [31m rm now' }]);
+    expect(reader.push(status('state=blocked:kind=question'))).toEqual([{ state: 'blocked', message: 'Gemini has a question for you.', kind: 'question' }]);
+    expect(reader.push(status('state=blocked:kind=permission:msg='))).toEqual([{ state: 'blocked', message: 'Gemini is waiting for your approval.', kind: 'permission' }]);
+    expect(reader.push(status(ask('Run\x1b[31m rm\nnow')))).toEqual([{ state: 'blocked', message: 'Run [31m rm now', kind: 'permission' }]);
   });
   it('keeps a long question split across chunks (a long command to approve)', () => {
     const reader = new GeminiStatusReader(); const command = 'Approve Bash: ' + 'x'.repeat(4000); const whole = status(ask(command));
-    expect(reader.push(whole.slice(0, 3000))).toEqual([]); expect(reader.push(whole.slice(3000))).toEqual([{ state: 'blocked', message: command.slice(0, 200) }]);
+    expect(reader.push(whole.slice(0, 3000))).toEqual([]); expect(reader.push(whole.slice(3000))).toEqual([{ state: 'blocked', message: command.slice(0, 200), kind: 'permission' }]);
   });
   it('leaves other codes alone, and OSC 9 notifications still read as before', () => {
     expect(new OscSequences('7501').push('\x1b]9;hello\x07\x1b]75010;x\x07')).toEqual([]);

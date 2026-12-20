@@ -1,31 +1,37 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { RunReference, RunningSession } from '../../../shared/ipc';
 import type { ChannelControl, LinkedComputerEvent } from '../../../shared/remote';
+import type { AgentLook } from '../../../shared/agent-look';
+import type { RemoteBotChat } from '../../../shared/bot-chat';
 import { RemoteServer, type RemoteHost } from './remote-server';
-import { INPUT_TIMEOUT, LINK_LIMIT, LinkedComputers, linkableAddress, tailnetOf } from './linked-computers';
+import { INPUT_TIMEOUT, LINK_LIMIT, LinkFailed, LinkedComputers, connectionError, isOldTrace, linkableAddress, siblingOrigin, tailnetOf } from './linked-computers';
+import { HubError } from '../cli/engine-adapter';
 import { ChatReplayBuffer } from './chat-replay';
 import { save } from '../workbench/local-store';
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const item of cleanup.splice(0).reverse()) await item(); });
+// The computers here are Traces on this one computer, reached on loopback; Trace itself never takes such an address from Drive.
+beforeEach(() => { LinkedComputers.loopback = true; });
 const until = async (check: () => boolean, what: string) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); if (!check()) throw new Error('Timed out waiting for ' + what); };
 const temporary = () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'linked-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true })); return root; };
 
 /** A computer's remote with one running Claude channel, standing in for Trace on the other computer. */
-async function computer(id: string, name: string, sessionId: string, idle?: { seconds: number }, screen?: { locked: boolean | null }, agents?: RemoteHost['agents']) {
+async function computer(id: string, name: string, sessionId: string, idle?: { seconds: number }, screen?: { locked: boolean | null }, agents?: RemoteHost['agents'], agent?: AgentLook) {
   const running: RunningSession[] = [{ sessionId, runId: 'run-' + sessionId, pid: 1, cwd: '/p', engine: 'claude' }];
   const writes: { reference: RunReference; data: string }[] = []; const controls: { sessionId: string; control: ChannelControl }[] = []; const adds: string[] = [];
   const size = { cols: 100, rows: 30 }; const sizes: string[] = []; const images: { reference: RunReference; image: Buffer }[] = [];
   const host: RemoteHost = {
-    sessions: () => [{ id: sessionId, title: 'Claude Code', engine: 'claude', account: { name: 'Work', tone: 1 } }],
+    sessions: () => [agent ? { id: sessionId, title: agent.name, engine: 'custom', agent } : { id: sessionId, title: 'Claude Code', engine: 'claude', account: { name: 'Work', tone: 1 } }],
     running: () => running.map((run) => ({ ...run, ...size })),
     resize: (_reference, cols, rows) => { Object.assign(size, { cols, rows }); sizes.push(`${cols}x${rows}`); },
     write: (reference, data) => { writes.push({ reference, data }); },
     control: async (target, control) => { controls.push({ sessionId: target, control }); },
-    add: async (engine, _chat, _like, agent) => { adds.push(agent ? `${engine}:${agent}` : engine); },
+    add: async (engine, _chat, like, agent) => { adds.push(`${agent ? `${engine}:${agent}` : engine}${like ? `@${like}` : ''}`); },
+    runContext: (runId) => runId === 'run-' + sessionId ? { used: 300000, lastReply: '2026-12-19T07:00:00.000Z' } : null,
     pasteImage: async (reference, image) => { images.push({ reference, image }); },
     ...(idle ? { idleSeconds: () => idle.seconds } : {}),
     ...(screen ? { screenLocked: () => screen.locked } : {}),
@@ -39,10 +45,34 @@ async function phoneToken(server: RemoteServer) {
   const code = server.pair('phone').pairing!.code;
   return (await (await fetch(`http://127.0.0.1:${server.address}/api/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, name: 'Phone' }) })).json() as { token: string }).token;
 }
+/** A phone that may start and stop agents, so it may type and chat (a watch-only phone may not). */
+async function runningPhone(server: RemoteServer) { const token = await phoneToken(server); server.setCanRun(server.status().devices.filter((device) => device.kind === 'phone').at(-1)!.id, true); return token; }
 
 const PC = '11111111-1111-4111-8111-111111111111'; const MAC = '22222222-2222-4222-8222-222222222222';
 
 describe('linked computers', () => {
+  it('reads another computer’s running bot chats for its tab with one small read: names and a team’s name only, a chat that is a channel left out (docs/bots.md, section 24)', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host;
+    const chat = (botId: string, name: string | undefined, more: Partial<RemoteBotChat>): RemoteBotChat => ({ botId, sessionId: `chat-${botId}`, running: true, runId: 'r', busy: false, waiting: null, workspace: false, queued: 0, engine: 'claude', ...(name ? { name } : {}), ...more });
+    // Its whole list of bots (their pictures, a read of each one's lessons) is never asked for.
+    let lists = 0; host.bots = () => { lists++; return { pausedAll: false, bots: [] }; };
+    host.botChatList = () => [chat('b1', 'Vera', { team: 'Coding-Hub', waiting: 'x'.repeat(500) }), chat('b2', 'Scout', { team: 'Coding-Hub', busy: true }), chat('b3', 'Solo', {}), chat('b4', 'Tile', { workspace: true }), chat('b5', 'Idle', { running: false, runId: null })];
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    const paths: string[] = []; const real = (mac as unknown as { fetcher: typeof fetch }).fetcher; (mac as unknown as { fetcher: typeof fetch }).fetcher = async (input, init) => { paths.push(new URL(String(input)).pathname); return real(input, init); };
+    // Running and hosted there only: one still a channel is among its channels already, and a stopped one is left out.
+    expect(await mac.botChats(PC)).toEqual({ bots: 5, running: [{ botId: 'b1', name: 'Vera', team: 'Coding-Hub', busy: false, waiting: 'x'.repeat(300) }, { botId: 'b2', name: 'Scout', team: 'Coding-Hub', busy: true, waiting: null }, { botId: 'b3', name: 'Solo', busy: false, waiting: null }] });
+    expect(paths).toEqual(['/api/bot-chats']); expect(lists).toBe(0);
+    // Nothing is added to its channels: the tab's tiles, and what this computer passes on to its phones, are as before.
+    expect(mac.channels().map((item) => item.sessionId)).toEqual(['pc-1']);
+    // An earlier Trace there names no chat's bot: nothing is said of them, rather than chats with no names. One that sends something else is refused in words.
+    host.botChatList = () => [chat('b1', undefined, {})]; expect(await mac.botChats(PC)).toEqual({ bots: 0, running: [] });
+    host.botChatList = () => [{ nope: true }] as never; await expect(mac.botChats(PC)).rejects.toMatchObject({ code: 'LINK_FAILED', message: 'Obsidian-Halo sent a list of bots’ chats Trace could not read.' });
+    // A computer that cannot show its bots' chats answers so; one before bots' chats says to update it.
+    delete host.botChatList; await expect(mac.botChats(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 }); await expect(mac.botChats(PC)).rejects.toMatchObject({ code: 'LINK_OLD' });
+  });
+
   it('offers the custom agents turned on there, and adds a channel for one (docs/custom-agents.md)', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1', undefined, undefined, () => [{ id: 'aider', name: 'Aider', color: '#7c9cff', initials: 'AI' }]);
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
@@ -52,6 +82,15 @@ describe('linked computers', () => {
     await mac.add(PC, 'custom', false, 'aider'); expect(pc.adds).toEqual(['custom:aider']);
     // One not turned on there is refused by that computer.
     await expect(mac.add(PC, 'custom', false, 'goose')).rejects.toMatchObject({ message: expect.stringContaining('not turned on') });
+  });
+  it('shows a custom agent’s channel there, with how its agent looks', async () => {
+    const aider = { id: 'aider', name: 'Aider', color: '#7c9cff', initials: 'AI' };
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1', undefined, undefined, undefined, aider);
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop());
+    await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    await until(() => mac.status()[0].connected && mac.status()[0].channels.length === 1, 'the custom channel');
+    expect(mac.status()[0].channels[0]).toMatchObject({ sessionId: 'pc-1', engine: 'custom', agent: aider });
   });
   it('offers no custom agents from a computer that has none to offer', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
@@ -78,6 +117,33 @@ describe('linked computers', () => {
     // A Trace there without these routes says to update it.
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
     await expect(mac.history(PC)).rejects.toMatchObject({ code: 'LINK_OLD' }); await expect(mac.resumeHistory(PC, 'codex:def')).rejects.toMatchObject({ code: 'LINK_OLD' });
+    // Only the status says so: a 404 with any words is an old Trace; "not found" in another answer's words is that answer, said as it is.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Gone.' }), { status: 404 });
+    await expect(mac.history(PC)).rejects.toMatchObject({ code: 'LINK_OLD' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Conversation not found.' }), { status: 400 });
+    await expect(mac.resumeHistory(PC, 'codex:def')).rejects.toMatchObject({ code: 'LINK_FAILED', status: 400, message: 'Conversation not found.' });
+  });
+  it("reads and changes a channel's settings there, as its phones that may start agents do, refusing what it cannot read", async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const changes: unknown[] = [];
+    const host = (pc.server as unknown as { host: RemoteHost }).host;
+    let now = { sessionId: 'pc-1', title: 'Claude Code', engine: 'claude' as const, chat: false, running: false, permissions: 'edits' as const, model: 'claude-opus-5-5', models: [{ id: 'claude-opus-5-5', name: 'Opus 5.5' }, { id: 'claude-fable-5-2', name: 'Fable 5.2' }] };
+    host.channelSettings = async (sessionId) => sessionId === 'pc-1' ? now : null;
+    host.changeChannel = async (change) => { changes.push(change); now = { ...now, ...change } as typeof now; };
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    expect(await mac.settings(PC, 'pc-1')).toMatchObject({ title: 'Claude Code', permissions: 'edits', model: 'claude-opus-5-5' });
+    // A linked computer's key may change them: it may always start and stop channels there.
+    expect(await mac.changeSettings(PC, { sessionId: 'pc-1', title: 'Review', permissions: 'ask', model: 'claude-fable-5-2' })).toMatchObject({ title: 'Review', permissions: 'ask', model: 'claude-fable-5-2' });
+    expect(changes).toEqual([{ sessionId: 'pc-1', title: 'Review', permissions: 'ask', model: 'claude-fable-5-2' }]);
+    // That computer refuses one of another computer's channels, or one it does not have.
+    await expect(mac.settings(PC, 'not-here')).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    // Settings that are not settings (a broken or newer Trace there) are refused, not shown.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ sessionId: 'pc-1', title: 'x', engine: 'aider' }), { status: 200 });
+    await expect(mac.settings(PC, 'pc-1')).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    // A Trace there before 1.27 says to update it.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
+    await expect(mac.settings(PC, 'pc-1')).rejects.toMatchObject({ code: 'LINK_OLD', message: expect.stringContaining('Obsidian-Halo') });
+    await expect(mac.changeSettings(PC, { sessionId: 'pc-1', title: 'x' })).rejects.toMatchObject({ code: 'LINK_OLD' });
   });
   it('opens Trace on a computer where it is closed, through its screen service, and says why when it cannot', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
@@ -88,11 +154,35 @@ describe('linked computers', () => {
     answer(200, { ok: true }); await mac.openTrace(PC);
     expect(asked[0].url).toBe(new URL('api/screen/open-trace', pc.url).toString()); expect(asked[0].auth).toMatch(/^Bearer [A-Za-z0-9_-]{43}$/);
     // Nothing answers there (a Mac, sharing off, asleep), an older Trace, a refusal with its reason, a removed link.
-    answer(502, {}); await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'OPEN_UNAVAILABLE', message: expect.stringContaining('Share this screen') });
+    answer(502, {}); await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'OPEN_UNAVAILABLE', message: expect.stringContaining('Let my other computers start Trace here') });
     answer(404, { error: 'Not found.' }); await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'LINK_OLD' });
     answer(403, { error: 'Share this screen is off on Obsidian-Halo, so Trace can\'t be opened from here.' }); await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'OPEN_REFUSED', message: expect.stringContaining('Share this screen is off') });
     answer(401, {}); await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'LINK_REVOKED' });
     (mac as unknown as { fetcher: unknown }).fetcher = async () => { throw new TypeError('fetch failed'); }; await expect(mac.openTrace(PC)).rejects.toMatchObject({ code: 'LINK_UNREACHABLE' });
+  });
+  it('restarts and updates Trace there, checks what comes back, and falls back to the older Update', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    const asked: { path: string; body?: string }[] = []; const routes: Record<string, { status: number; body: unknown }> = {};
+    (mac as unknown as { fetcher: unknown }).fetcher = async (input: string | URL, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname; asked.push({ path, ...(init?.body ? { body: String(init.body) } : {}) });
+      const route = routes[path] ?? { status: 404, body: { error: 'Not found.' } }; return new Response(JSON.stringify(route.body), { status: route.status });
+    };
+    const status = { version: '1.61.0', platform: 'darwin', running: 1, kept: 1, update: { phase: 'idle', availableVersion: null, progress: null, message: 'Ready.', canUpdate: true, note: null } };
+    routes['/api/trace-status'] = { status: 200, body: { ...status, extra: 'dropped' } }; expect(await mac.traceStatus(PC)).toEqual(status);
+    // Whether an update there stops its kept channels: kept when said, absent from an earlier Trace.
+    routes['/api/trace-status'] = { status: 200, body: { ...status, keptStop: false } }; expect(await mac.traceStatus(PC)).toEqual({ ...status, keptStop: false });
+    routes['/api/trace-status'] = { status: 200, body: { ...status, running: -1 } }; await expect(mac.traceStatus(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    routes['/api/trace-restart'] = { status: 200, body: { message: 'Restarting Trace there.' } }; expect(await mac.restart(PC)).toEqual({ message: 'Restarting Trace there.' });
+    routes['/api/trace-update'] = { status: 200, body: { state: 'refused', reason: 'kept', version: '1.62.0', message: 'Kept.' } }; expect(await mac.traceUpdate(PC)).toMatchObject({ state: 'refused', reason: 'kept' });
+    await mac.traceUpdate(PC, true); expect(asked.filter((item) => item.path === '/api/trace-update').map((item) => item.body)).toEqual(['{}', '{"stopKept":true}']);
+    routes['/api/trace-update'] = { status: 200, body: { state: 'rebooting', version: null, message: 'x' } }; await expect(mac.traceUpdate(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    // A Trace there from 1.63.1 or before: no status (null), no restart, and the older Update, which answers once it has downloaded.
+    for (const path of ['/api/trace-status', '/api/trace-restart', '/api/trace-update']) delete routes[path];
+    expect(await mac.traceStatus(PC)).toBeNull(); await expect(mac.restart(PC)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to restart it from here.' });
+    routes['/api/update'] = { status: 200, body: { message: 'Installing Trace 1.61.0 there.' } }; expect(await mac.traceUpdate(PC)).toEqual({ state: 'installing', version: null, message: 'Installing Trace 1.61.0 there.' });
+    routes['/api/trace-restart'] = { status: 409, body: { error: 'Something is running there.' } }; await expect(mac.restart(PC)).rejects.toMatchObject({ code: 'LINK_FAILED', message: 'Something is running there.' });
   });
   it('connects again at once when this computer wakes from sleep (1.35.1)', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
@@ -139,6 +229,9 @@ describe('linked computers', () => {
     expect(pc.controls).toEqual([{ sessionId: 'pc-1', control: 'restart' }]);
     // + Channel on the PC's tab adds the channel on the PC, in its own workspace.
     await mac.add(PC, 'codex'); expect(pc.adds).toEqual(['codex']);
+    // A Round Table's other agent opens in the same folder as the chat it joins (`like`), and a chat's context size is read from there.
+    await mac.add(PC, 'codex', true, undefined, undefined, 'pc-1'); expect(pc.adds).toEqual(['codex', 'codex@pc-1']);
+    expect(await mac.runContext(PC, 'pc-1')).toEqual({ used: 300000, lastReply: '2026-12-19T07:00:00.000Z' }); await expect(mac.runContext(PC, 'not-a-channel')).rejects.toMatchObject({ code: 'LINK_FAILED' });
     await expect(mac.control(PC, 'not-a-channel', 'stop')).rejects.toMatchObject({ code: 'LINK_FAILED' });
 
     // The desktop opening the tab gets the screen as it is now.
@@ -160,17 +253,39 @@ describe('linked computers', () => {
     await link.link(PC, pc.server.pair('computer').pairing!.code);
     await until(() => link.channels().length === 1, 'the PC channels');
 
-    const phone = await phoneToken(mac.server);
+    const phone = await runningPhone(mac.server);
     const channels = await (await fetch(`${mac.url}api/channels`, { headers: { Authorization: `Bearer ${phone}` } })).json() as { sessionId: string; computer?: { name: string } }[];
     expect(channels.map((channel) => [channel.sessionId, channel.computer?.name ?? null])).toEqual([['mac-1', 'MacBook'], ['pc-1', 'Obsidian-Halo']]);
     // Typing on the phone into the PC's channel goes through the Mac to the PC.
     const typed = await fetch(`${mac.url}api/input`, { method: 'POST', headers: { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'pc-1', runId: 'run-pc-1', data: 'n' }) });
     expect(typed.status).toBe(200); expect(pc.writes.map((write) => write.data)).toEqual(['n']); expect(mac.writes).toEqual([]);
-    // A phone cannot start or stop channels, or follow every channel at once.
+    // A watch-only phone of the Mac types into neither computer's channels: the Mac refuses it before relaying.
+    mac.server.setCanRun(mac.server.status().devices.find((device) => device.kind === 'phone')!.id, false);
+    const watching = await fetch(`${mac.url}api/input`, { method: 'POST', headers: { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'pc-1', runId: 'run-pc-1', data: 'y' }) });
+    expect(watching.status).toBe(403); expect(pc.writes.map((write) => write.data)).toEqual(['n']);
+    // Nor can a phone without that permission start or stop channels, or follow every channel at once.
     expect((await fetch(`${mac.url}api/control`, { method: 'POST', headers: { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'mac-1', control: 'stop' }) })).status).toBe(403);
     expect((await fetch(`${mac.url}api/stream?all=1`, { headers: { Authorization: `Bearer ${phone}` } })).status).toBe(403);
     // What the Mac gives a linked computer holds only its own channels, so nothing loops back to the PC.
     expect(mac.server.channels('computer').map((channel) => channel.sessionId)).toEqual(['mac-1']);
+  });
+
+  it('shares Done: the other computer’s tab and phones see it, and looking at it here or on a phone clears it there; an older Trace there is left as it is', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const mac = await computer(MAC, 'MacBook', 'mac-1'); const cleared: string[] = []; pc.server.onSeen = (sessionId) => cleared.push(sessionId);
+    const link = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => mac.server.relayChanged() });
+    cleanup.push(() => link.stop()); mac.server.setRelay(link);
+    await link.link(PC, pc.server.pair('computer').pairing!.code); await until(() => link.channels().length === 1, 'the PC channels');
+    pc.server.setDone(['pc-1']); await until(() => link.status()[0].channels[0]?.done === true, 'Done on the tab');
+    // The tab here: looking at the tile clears it on the PC (its window is told, and every device).
+    await link.seen(PC, 'pc-1'); expect(cleared).toEqual(['pc-1']); await until(() => link.status()[0].channels[0]?.done === undefined, 'Done cleared on the tab');
+    // A phone of the Mac looking at the PC's channel: through the Mac to the PC.
+    pc.server.setDone(['pc-1']); await until(() => link.channels()[0]?.done === true, 'Done again');
+    const phone = await phoneToken(mac.server);
+    const answer = await fetch(`${mac.url}api/seen`, { method: 'POST', headers: { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: 'pc-1' }) });
+    expect(answer.status).toBe(200); expect(cleared).toEqual(['pc-1', 'pc-1']);
+    // A Trace there before seen state answers 404: nothing to clear, and no error for the person.
+    (link as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
+    await expect(link.seen(PC, 'pc-1')).resolves.toBeUndefined();
   });
 
   it('gives a phone on one computer its own key to the other, so it can reach that one directly when the first is off', async () => {
@@ -247,6 +362,70 @@ describe('linked computers', () => {
     await until(() => !owed().includes(phoneId), 'the revocation to be sent'); expect(await works()).toBe(false);
   });
 
+  it('tells a computer unlinked while it was off once it answers, keeping what it is owed until then', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const mac = await computer(MAC, 'MacBook', 'mac-1'); const root = temporary(); let off = false;
+    const fetcher = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => off ? Promise.reject(new TypeError('off')) : fetch(input, init)) as typeof fetch;
+    const link = new LinkedComputers(root, () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }, fetcher);
+    cleanup.push(() => link.stop()); mac.server.setRelay(link);
+    await link.link(PC, pc.server.pair('computer').pairing!.code);
+    const phone = await phoneToken(mac.server); const key = (await (await fetch(`${mac.url}api/computer-key`, { method: 'POST', headers: { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: PC }) })).json() as { token: string }).token;
+    const works = async () => (await fetch(`${pc.url}api/channels`, { headers: { Authorization: `Bearer ${key}` } })).status === 200;
+    const file = (name: string) => fs.existsSync(path.join(root, name)) ? fs.readFileSync(path.join(root, name), 'utf8') : '';
+    // The PC is off: the phone is removed here, then the PC unlinked. Neither reaches it, and both are kept.
+    off = true; const phoneId = mac.server.status().devices.find((device) => device.kind === 'phone')!.id; mac.server.revoke(phoneId);
+    await until(() => file('linked-revocations.json').includes(phoneId), 'the revocation to be kept');
+    await link.unlink(PC); expect(link.status()[0]).toMatchObject({ id: PC, linked: false });
+    expect(file('linked-revocations.json')).toContain(phoneId); expect(file('linked-unlinking.json')).toContain(PC); expect(await works()).toBe(true);
+    // Back on: the next look for computers tells it, and it forgets this computer and the phone's key.
+    off = false; await link.discover();
+    await until(() => !file('linked-unlinking.json').includes(PC), 'the unlink to be delivered');
+    expect(await works()).toBe(false); expect(pc.server.status().devices).toEqual([]); expect(file('linked-revocations.json')).not.toContain(phoneId);
+  });
+
+  it('gives a phone removed here no new key through its own computer, until it is paired again there', async () => {
+    const HOME = '55555555-5555-4555-8555-555555555555';
+    const home = await computer(HOME, 'Home', 'home-1'); const mac = await computer(MAC, 'MacBook', 'mac-1');
+    const fromHome = new LinkedComputers(temporary(), () => ({ id: HOME, name: 'Home' }), () => [{ id: MAC, name: 'MacBook', url: mac.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }); cleanup.push(() => fromHome.stop()); home.server.setRelay(fromHome);
+    await fromHome.link(MAC, mac.server.pair('computer').pairing!.code);
+    const ask = (token: string) => fetch(`${home.url}api/computer-key`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: MAC }) });
+    const phone = await phoneToken(home.server); expect((await ask(phone)).status).toBe(200);
+    const passedOn = () => mac.server.status().devices.filter((device) => device.kind === 'phone');
+    mac.server.revoke(passedOn()[0].id); expect(passedOn()).toEqual([]);
+    // The phone app asks its own computer again by itself: refused there, and said why.
+    const refused = await ask(phone); expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: 'This phone was removed on MacBook. To reach MacBook from it again, pair it again on its own computer.' });
+    expect(passedOn()).toEqual([]);
+    // Home linked again with a code (a new key, the same computer): still refused.
+    await fromHome.link(MAC, mac.server.pair('computer').pairing!.code); expect((await ask(phone)).status).toBe(409);
+    // Paired again on its own computer, it is a new phone there, and is passed on.
+    const again = await phoneToken(home.server); expect((await ask(again)).status).toBe(200); expect(passedOn()).toHaveLength(1);
+  });
+
+  it('removing a phone, or replacing its key, reaches every key derived from it, however many computers it passed through', async () => {
+    const HOME = '55555555-5555-4555-8555-555555555555'; const sink = { output: () => {}, resize: () => {}, changed: () => {} };
+    const home = await computer(HOME, 'Home', 'home-1'); const mac = await computer(MAC, 'MacBook', 'mac-1'); const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
+    const fromHome = new LinkedComputers(temporary(), () => ({ id: HOME, name: 'Home' }), () => [{ id: MAC, name: 'MacBook', url: mac.url }], () => {}, sink); cleanup.push(() => fromHome.stop()); home.server.setRelay(fromHome);
+    const fromMac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, sink); cleanup.push(() => fromMac.stop()); mac.server.setRelay(fromMac);
+    await fromHome.link(MAC, mac.server.pair('computer').pairing!.code); await fromMac.link(PC, pc.server.pair('computer').pairing!.code);
+    const keyFor = async (url: string, token: string, id: string) => (await (await fetch(`${url}api/computer-key`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) })).json() as { token: string }).token;
+    const works = async (url: string, token: string) => (await fetch(`${url}api/channels`, { headers: { Authorization: `Bearer ${token}` } })).status === 200;
+    const gone = async (url: string, token: string) => { for (let i = 0; i < 200; i++) { if (!await works(url, token)) return true; await new Promise((resolve) => setTimeout(resolve, 10)); } return false; };
+    // A phone paired at home gets a key to the Mac through home, and with it one to the PC through the Mac.
+    const phone = await phoneToken(home.server); const atMac = await keyFor(home.url, phone, MAC); const atPc = await keyFor(mac.url, atMac, PC);
+    expect(await works(mac.url, atMac)).toBe(true); expect(await works(pc.url, atPc)).toBe(true);
+    // Its key at the Mac replaced (asked for again): the PC key it got with the old one stops working too.
+    const again = await keyFor(home.url, phone, MAC); expect(await gone(pc.url, atPc)).toBe(true); expect(await works(mac.url, again)).toBe(true);
+    const atPcAgain = await keyFor(mac.url, again, PC); expect(await works(pc.url, atPcAgain)).toBe(true);
+    // Removed at home: its key at the Mac goes, and so does the one the Mac gave on for it at the PC.
+    home.server.revoke(home.server.status().devices.find((device) => device.kind === 'phone')!.id);
+    expect(await gone(mac.url, again)).toBe(true); expect(await gone(pc.url, atPcAgain)).toBe(true);
+    // The home computer removed at the Mac: the phones it passed on go with it, and so do their keys at the PC.
+    const second = await phoneToken(home.server); const viaMac = await keyFor(home.url, second, MAC); const viaPc = await keyFor(mac.url, viaMac, PC);
+    expect(await works(pc.url, viaPc)).toBe(true);
+    mac.server.revoke(mac.server.status().devices.find((device) => device.kind === 'computer')!.id);
+    expect(await works(mac.url, viaMac)).toBe(false); expect(await gone(pc.url, viaPc)).toBe(true);
+  });
+
   it('drops a link the other computer removed, offers a code instead, and does not link it again by itself', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const root = temporary();
     const make = () => new LinkedComputers(root, () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
@@ -255,10 +434,9 @@ describe('linked computers', () => {
     pc.server.revoke(pc.server.status().devices.find((device) => device.kind === 'computer')!.id);
     for (let i = 0; i < 400 && link.status()[0].linked; i++) await new Promise((resolve) => setTimeout(resolve, 25));
     expect(link.status()).toEqual([expect.objectContaining({ id: PC, linked: false, connected: false, error: 'Removed on Obsidian-Halo. Enter a code from Obsidian-Halo to link again.' })]);
-    // After a restart the dead key is gone, not retried: the computer is just not linked, and is not auto-linked.
+    // After a restart the dead key is gone, not retried: the computer is just not linked.
     const restarted = make(); cleanup.push(() => restarted.stop()); restarted.start();
     expect(restarted.status()).toEqual([expect.objectContaining({ id: PC, linked: false })]);
-    expect(fs.readFileSync(path.join(root, 'linked-computers-declined.json'), 'utf8')).toContain(PC);
     // A new code links it again straight from that row.
     await restarted.link(PC, pc.server.pair('computer').pairing!.code);
     expect(restarted.status()).toEqual([expect.objectContaining({ id: PC, linked: true, error: null })]);
@@ -282,7 +460,7 @@ describe('linked computers', () => {
     const link = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => mac.server.relayChanged() });
     cleanup.push(() => link.stop()); mac.server.setRelay(link);
     await link.link(PC, pc.server.pair('computer').pairing!.code); await until(() => link.channels().length === 1, 'the PC channels');
-    const phone = await phoneToken(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
+    const phone = await runningPhone(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
     // The phone app asks only when it is used there, always with force.
     const size = (sessionId: string, cols: number, rows: number) => fetch(`${mac.url}api/size`, { method: 'POST', headers: auth, body: JSON.stringify({ sessionId, runId: 'run-' + sessionId, cols, rows, force: true }) });
     const release = (sessionId: string) => fetch(`${mac.url}api/size`, { method: 'DELETE', headers: auth, body: JSON.stringify({ sessionId }) });
@@ -318,7 +496,7 @@ describe('linked computers', () => {
 
   it('draws a channel at the size of whoever last used it: a phone that touched it, or the desktop when its tile is used (1.35.2)', async () => {
     const mac = await computer(MAC, 'MacBook', 'mac-1');
-    const phone = await phoneToken(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
+    const phone = await runningPhone(mac.server); const auth = { Authorization: `Bearer ${phone}`, 'Content-Type': 'application/json' };
     const size = async (cols: number, rows: number, force?: boolean) => (await (await fetch(`${mac.url}api/size`, { method: 'POST', headers: auth, body: JSON.stringify({ sessionId: 'mac-1', runId: 'run-mac-1', cols, rows, ...(force ? { force } : {}) }) })).json());
     // Asked without being used there (no force): only watched, so nothing changes, however long the computer is idle.
     expect(await size(44, 30)).toEqual({ ok: true, held: false }); expect(mac.sizes).toEqual([]);
@@ -360,6 +538,18 @@ describe('linked computers', () => {
     expect(refused.status).toBe(403); expect(pc.images).toHaveLength(1);
   });
 
+  it('brings text copied on the other computer (a Mac) while its screen shows here, and nothing copied before', async () => {
+    const pc = await computer(PC, 'MacBook-Air', 'pc-1'); let copied = 'copied before';
+    (pc.server as unknown as { host: { screenClipboard?: () => string } }).host.screenClipboard = () => copied;
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'Obsidian-Halo' }), () => [{ id: PC, name: 'MacBook-Air', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    expect(await mac.screenClipboard(PC)).toBeNull();
+    copied = 'a line copied on the Mac'; expect(await mac.screenClipboard(PC)).toBe('a line copied on the Mac');
+    expect(await mac.screenClipboard(PC)).toBeNull();
+    // A Trace there older than this (or closed) is not an error: nothing is copied.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
+    expect(await mac.screenClipboard(PC)).toBeNull();
+  });
   it('asks whether the other computer is locked, from linked computers only', async () => {
     const screen = { locked: true as boolean | null };
     const pc = await computer(PC, 'MacBook-Air', 'pc-1', undefined, screen);
@@ -389,6 +579,82 @@ describe('linked computers', () => {
     await expect(mac.pasteImage(PC, 'pc-1', 'run', 'iVBORw0KGgo=')).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to paste images there from here.' });
   });
 
+  it('lists the other computer’s projects and starts a channel in one of them, and says so when that Trace takes no folder', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host;
+    const app = path.resolve(os.tmpdir(), 'trace-app'); const projects = [{ directory: app, name: 'trace-app', open: true }, { directory: path.resolve(os.tmpdir(), 'site'), name: 'site', open: false }];
+    const started: unknown[] = []; host.projects = () => projects; host.add = async (engine, chat, _like, _agent, directory) => { started.push({ engine, chat, directory }); };
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    expect(await mac.projects(PC)).toEqual(projects);
+    await mac.add(PC, 'claude', false, undefined, projects[1].directory); await mac.add(PC, 'shell');
+    expect(started).toEqual([{ engine: 'claude', chat: false, directory: projects[1].directory }, { engine: 'shell', chat: false, directory: undefined }]);
+    // A folder that computer does not list is refused there, with its reason.
+    await expect(mac.add(PC, 'claude', false, undefined, path.resolve(os.tmpdir(), 'elsewhere'))).rejects.toMatchObject({ message: expect.stringMatching(/not one of this computer’s projects/) });
+    // A Trace before the list: no projects, and a folder sent to it is told to update.
+    (mac as unknown as { fetcher: unknown }).fetcher = async (input: string | URL | Request, init?: RequestInit) => String(input).endsWith('api/projects') ? new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 }) : String(input).endsWith('api/channel-add') && String(init?.body).includes('directory') ? new Response(JSON.stringify({ error: 'Invalid channel.' }), { status: 400 }) : fetch(input, init);
+    expect(await mac.projects(PC)).toEqual([]);
+    await expect(mac.add(PC, 'claude', false, undefined, app)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to choose its folder from here.' });
+    // A list that is not a list of folders is no list.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ projects: [{ directory: 5 }] }), { status: 200 });
+    expect(await mac.projects(PC)).toEqual([]);
+  });
+  it('passes a repository, checks or backups request to the other computer as it is, and says to update a Trace that has none of the routes', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host; const seen: unknown[] = [];
+    host.work = async (family, who, body) => { seen.push({ family, who: who.canRun, body }); if ((body as { action: string }).action === 'refused') throw new HubError('FOLDER_REFUSED', 'That folder is not one of this computer’s projects.'); if (family === 'backups') return { backups: [], restartRequired: false }; if (family === 'checks') return { profiles: [], results: [], running: false, fresh: {}, failure: null }; return { token: 'a'.repeat(64), title: 'Review Git delivery', detail: 'Push main', confirm: 'Push', expiresAt: '2026-12-19T10:00:00.000Z' }; };
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    const ask = { action: 'ship-ask', directory: '/p', step: 'push', remote: 'origin' };
+    expect(await mac.work(PC, 'repository', ask)).toMatchObject({ title: 'Review Git delivery', confirm: 'Push' });
+    await mac.work(PC, 'checks', { action: 'list' }); await mac.work(PC, 'backups', { action: 'list' });
+    // A linked computer's key may start agents there, so it is let through; the computer there still checks the folder and the request.
+    expect(seen).toEqual([{ family: 'repository', who: true, body: ask }, { family: 'checks', who: true, body: { action: 'list' } }, { family: 'backups', who: true, body: { action: 'list' } }]);
+    await expect(mac.work(PC, 'repository', { action: 'refused' })).rejects.toMatchObject({ code: 'LINK_FAILED', message: 'That folder is not one of this computer’s projects.' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
+    await expect(mac.work(PC, 'repository', ask)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to use its repository from here.' });
+    await expect(mac.work(PC, 'checks', { action: 'list' })).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to use its project checks from here.' });
+    await expect(mac.work(PC, 'backups', { action: 'list' })).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to use its backups from here.' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response('"text"', { status: 200 });
+    await expect(mac.work(PC, 'repository', ask)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+  });
+  it('does not trust what the other computer answers to a repository, checks or backups request: the wrong shape, a list or text far past its limit, or a body of any size', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    const answers = (body: string | object) => { (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status: 200 }); };
+    // A status that is another action's answer, or has a field of another type, is not drawn.
+    answers({ backups: [], restartRequired: false }); await expect(mac.work(PC, 'repository', { action: 'status', directory: '/p' })).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    answers({ root: '/p', branch: 5, head: null, changes: [], limited: false }); await expect(mac.work(PC, 'repository', { action: 'status', directory: '/p' })).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    // A list of a million changes, or a diff of 100 MB, is more than a screen shows.
+    answers({ root: '/p', branch: 'main', head: null, changes: Array.from({ length: 20_000 }, () => ({ path: 'a', originalPath: null, indexStatus: ' ', worktreeStatus: 'M', untracked: false, conflicted: false, submodule: false })), limited: false });
+    await expect(mac.work(PC, 'repository', { action: 'status', directory: '/p' })).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    answers(JSON.stringify({ path: 'a', area: 'working', patch: 'x'.repeat(7 * 1024 * 1024), binary: false, truncated: false, conflicted: false })); await expect(mac.work(PC, 'repository', { action: 'diff', directory: '/p', path: 'a', area: 'working' })).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    answers({ profiles: [], results: [], running: false, fresh: { a: 'sure' }, failure: null }); await expect(mac.work(PC, 'checks', { action: 'list' })).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    // A body past the cap is refused as it arrives, whatever it says.
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode('"' + 'x'.repeat(1024 * 1024))); for (let i = 0; i < 20; i++) controller.enqueue(new Uint8Array(1024 * 1024).fill(120)); controller.close(); } }), { status: 200 });
+    await expect(mac.work(PC, 'repository', { action: 'status', directory: '/p' })).rejects.toMatchObject({ code: 'LINK_TOO_LARGE' });
+    await expect(mac.usage(PC)).rejects.toMatchObject({ code: 'LINK_TOO_LARGE' });
+    // A well-formed answer, with a field it was not asked for dropped, is still taken.
+    answers({ backups: [{ id: 'b', createdAt: '2026-12-19T07:00:00.000Z', appVersion: '1.86.0', files: 3, bytes: 9, includesLogs: false, extra: 'x' }], restartRequired: false, extra: 1 });
+    expect(await mac.work(PC, 'backups', { action: 'list' })).toEqual({ backups: [{ id: 'b', createdAt: '2026-12-19T07:00:00.000Z', appVersion: '1.86.0', files: 3, bytes: 9, includesLogs: false }], restartRequired: false });
+  });
+  it('takes a chat’s last reply only as a timestamp, and a quiet-hours time only as a clock time', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    const answers = (body: unknown) => { (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify(body), { status: 200 }); };
+    answers({ context: { used: 5, lastReply: 'x'.repeat(100_000) } }); expect(await mac.runContext(PC, 'pc-1')).toBeNull();
+    answers({ context: { used: 5, lastReply: 'not a time' } }); expect(await mac.runContext(PC, 'pc-1')).toBeNull();
+    const prefs = { useClaude: true, useCodex: true, useGemini: true, updateAgents: true, safeActions: false, suggestReplies: false, suggestRepliesOthers: false, taskTools: false, channelTools: false, automaticMemory: false, autoApplyRules: false, taskPullRequests: false, watchPullRequests: false, autoCleanup: false, autoChecks: false, alerts: false, dailyTokens: null, dailyCost: null, limitWarning: null };
+    answers({ ...prefs, quietHours: { from: '22:00', to: '07:30' } }); expect((await mac.prefs(PC)).quietHours).toEqual({ from: '22:00', to: '07:30' });
+    answers({ ...prefs, quietHours: { from: '25:99', to: '07:30' } }); expect((await mac.prefs(PC)).quietHours).toBeUndefined();
+  });
+  it('shows a channel’s folder there and changes it through its settings', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host; const folder = path.resolve(os.tmpdir(), 'trace-app'); const changes: unknown[] = [];
+    host.projects = () => [{ directory: folder, name: 'trace-app', open: true }]; host.channelSettings = async (sessionId) => ({ sessionId, title: 'Claude Code', engine: 'claude', chat: false, running: false, directory: folder, models: [] }); host.changeChannel = async (change) => { changes.push(change); };
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    expect((await mac.settings(PC, 'pc-1')).directory).toBe(folder);
+    expect((await mac.changeSettings(PC, { sessionId: 'pc-1', directory: folder })).directory).toBe(folder); expect(changes).toEqual([{ sessionId: 'pc-1', directory: folder }]);
+  });
+
   it('only sends codes and keys to tailnet HTTPS addresses (or loopback in tests)', () => {
     expect(linkableAddress('https://desk.tail1234.ts.net/')).toBe('https://desk.tail1234.ts.net/');
     expect(linkableAddress('https://desk.tail1234.ts.net/some/path')).toBe('https://desk.tail1234.ts.net/');
@@ -399,33 +665,31 @@ describe('linked computers', () => {
     expect(linkableAddress(null)).toBeNull();
   });
 
-  it('finds the person\'s computers on the tailnet and links them without a code, but not one they unlinked', async () => {
+  it('lets in, as another computer’s phone app, only a tailnet HTTPS name from a record, never loopback', () => {
+    expect(siblingOrigin('https://Desk.tail1234.ts.net/')).toBe('https://desk.tail1234.ts.net');
+    for (const value of ['http://localhost:5173/', 'http://127.0.0.1:47821/', 'http://desk.tail1234.ts.net/', 'https://evil.example.com/', null]) expect(siblingOrigin(value), String(value)).toBeNull();
+  });
+
+  it('finds the person\'s computers on the tailnet to link with a code, and never links one without it', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
     pc.server.tailscale = { ...pc.server.tailscale, host: 'pc.example.ts.net', serving: true, login: 'person@example.com' };
     // Tailscale Serve writes who is connecting; here the requests come from the same login.
-    let login = 'someone@else.com';
-    const serve: typeof fetch = (input, init) => fetch(input, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), 'Tailscale-User-Login': login } });
+    let login = 'someone@else.com'; const asked: string[] = [];
+    const serve: typeof fetch = (input, init) => { asked.push(String(input)); return fetch(input, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), 'Tailscale-User-Login': login } }); };
     // Not in Drive at all (the Drive folders differ): found only through Tailscale.
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }, serve);
     mac.peers = async () => [pc.url]; cleanup.push(() => mac.stop());
 
     // Another person's login gets nothing, not even the computer's name.
-    await mac.autoLink(); expect(mac.status()).toEqual([]); expect(pc.server.status().devices).toEqual([]);
-    login = 'person@example.com'; await mac.autoLink();
-    expect(mac.status()[0]).toMatchObject({ id: PC, name: 'Obsidian-Halo', linked: true });
+    await mac.discover(); expect(mac.status()).toEqual([]); expect(pc.server.status().devices).toEqual([]);
+    // The same login: listed, to link with a code, but not linked, and no key is asked for.
+    login = 'person@example.com'; await mac.discover();
+    expect(mac.status()).toEqual([expect.objectContaining({ id: PC, name: 'Obsidian-Halo', linked: false })]);
+    expect(pc.server.status().devices).toEqual([]); expect(asked.some((url) => url.endsWith('api/auto-link'))).toBe(false);
+    // A code made there links it.
+    await mac.link(PC, pc.server.pair('computer').pairing!.code); expect(mac.status()[0].linked).toBe(true);
     expect(pc.server.status().devices).toEqual([expect.objectContaining({ name: 'MacBook', kind: 'computer' })]);
     await until(() => mac.status()[0].connected && mac.status()[0].channels.length === 1, 'the stream');
-
-    // Unlinked by the person: still listed, never linked again by itself, and a code links it again.
-    await mac.unlink(PC); await mac.autoLink();
-    expect(mac.status()[0]).toMatchObject({ id: PC, linked: false }); expect(pc.server.status().devices).toEqual([]);
-    await mac.link(PC, pc.server.pair('computer').pairing!.code); expect(mac.status()[0].linked).toBe(true);
-    await mac.unlink(PC);
-
-    // With auto-link off there, it is listed only once linked with a code.
-    pc.server.setAutoLink(false); const other = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }, serve);
-    other.peers = async () => [pc.url]; cleanup.push(() => other.stop());
-    await other.autoLink(); expect(other.status()).toEqual([]);
   });
 
   it('passes a linked computer’s chat channels to this window’s tab and this computer’s phones, and their requests back', async () => {
@@ -453,7 +717,7 @@ describe('linked computers', () => {
     expect(here.channels('phone').find((channel) => channel.sessionId === 'pc-chat')).toMatchObject({ chat: true, table: 'codex' });
 
     // A phone of this computer reads the thread, and its messages reach the run there; it cannot seat a partner there.
-    const token = await phoneToken(here); const call = (pathname: string, body?: unknown) => fetch(`http://127.0.0.1:${here.address}${pathname}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const token = await runningPhone(here); const call = (pathname: string, body?: unknown) => fetch(`http://127.0.0.1:${here.address}${pathname}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
     expect((here as unknown as { chatReplay(sessionId: string, kind: 'phone'): unknown }).chatReplay('pc-chat', 'phone')).toMatchObject({ sessionId: 'pc-chat', runId: RUN, events: [{ type: 'user' }, { type: 'delta', text: 'Hello' }] });
     const send = { action: 'send', sessionId: 'pc-chat', runId: RUN, text: 'from the phone', images: [] };
     expect((await call('/api/chat', send)).status).toBe(200); expect(chats).toEqual([send]);
@@ -483,7 +747,7 @@ describe('linked computers', () => {
     // Before this computer's tailnet is known, an unlinked computer is offered where Drive says.
     expect(mac.status().find((item) => item.id === SPARE)?.url).toBe('https://spare.tail9999.ts.net/');
     // Tailscale lists the PC under a new name: its key moves there; the other tailnet's names are no longer offered or asked.
-    mac.peers = async () => ['https://pc2.tail1234.ts.net/']; await mac.autoLink();
+    mac.peers = async () => ['https://pc2.tail1234.ts.net/']; await mac.discover();
     expect(mac.status().find((item) => item.id === SPARE)?.url).toBeNull();
     expect(asked.some((url) => url.includes('tail9999'))).toBe(false);
     expect(mac.access(PC)?.url).toBe('https://pc2.tail1234.ts.net/');
@@ -529,12 +793,12 @@ describe('linked computers', () => {
     const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input); asked.push(`${url} ${new Headers(init?.headers).get('Authorization') ?? ''}`.trim());
       if (url.endsWith('api/hello')) return new Response(JSON.stringify({ computer: { id: PC, name: 'Obsidian-Halo' } }));
-      if (url.endsWith('api/pair') || url.endsWith('api/auto-link')) return new Response(JSON.stringify({ token, device: { kind: 'computer' }, computer: { id: PC } }));
+      if (url.endsWith('api/pair')) return new Response(JSON.stringify({ token, device: { kind: 'computer' }, computer: { id: PC } }));
       return new Response('{}');
     }) as typeof fetch;
     const mac = new LinkedComputers(root, () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: 'https://pc.tail1234.ts.net/' }], () => {}, quiet, fetcher); cleanup.push(() => mac.stop());
     await expect(mac.link(PC, 'CODE123456')).rejects.toMatchObject({ code: 'LINK_LIMIT' });
-    mac.peers = async () => ['https://pc.tail1234.ts.net/']; await mac.autoLink();
+    mac.peers = async () => ['https://pc.tail1234.ts.net/']; await mac.discover();
     expect(asked).toEqual(['https://pc.tail1234.ts.net/api/hello']);
     // With room again, a key in a format this Trace cannot use is given back to the computer that made it.
     await mac.unlink(id(0)); asked.length = 0;
@@ -564,8 +828,17 @@ describe('linked computers', () => {
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => advertised, () => {}, quiet, (async (input: string | URL | Request) => { asked.push(String(input)); return new Response('{}', { status: 503 }); }) as typeof fetch);
     cleanup.push(() => mac.stop()); mac.tailnet = () => 'tail1234.ts.net';
     expect(mac.status().find((item) => item.id === SPARE)?.url).toBeNull(); expect(mac.status().find((item) => item.id === PC)?.url).toBe('https://pc.tail1234.ts.net/');
-    await mac.autoLink(); await expect(mac.link(SPARE, '123456')).rejects.toMatchObject({ code: 'LINK_ADDRESS' });
+    await mac.discover(); await expect(mac.link(SPARE, '123456')).rejects.toMatchObject({ code: 'LINK_ADDRESS' });
     expect(asked.some((url) => url.includes('tail9999'))).toBe(false); expect(asked).toContain('https://pc.tail1234.ts.net/api/hello');
+  });
+
+  // Before, a Drive record naming http://localhost:<port> was asked who it is, and sent a typed link code, as siblingOrigin already refused it.
+  it('never asks, or sends a link code to, a loopback address from the Drive folder', async () => {
+    LinkedComputers.loopback = false; const asked: string[] = [];
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: 'http://localhost:5173/' }, { id: '44444444-4444-4444-8444-444444444444', name: 'Spare', url: 'http://127.0.0.1:8080/' }], () => {}, quiet, (async (input: string | URL | Request) => { asked.push(String(input)); return new Response(JSON.stringify({ computer: { id: PC, name: 'Obsidian-Halo' } })); }) as typeof fetch);
+    cleanup.push(() => mac.stop());
+    await mac.discover(); expect(asked).toEqual([]); expect(mac.status().map((item) => item.url)).toEqual([null, null]);
+    await expect(mac.link(PC, 'CODE123456')).rejects.toMatchObject({ code: 'LINK_ADDRESS' }); expect(asked).toEqual([]);
   });
 
   it('gives a phone’s typing to a linked computer a time limit, but not the window’s, which queues keys behind each other', async () => {
@@ -601,5 +874,21 @@ describe('linked computers', () => {
     mac.watch(PC); expect((mac as unknown as { activeTimer: unknown }).activeTimer).not.toBeNull();
     mac.unwatchAll(); expect((mac as unknown as { activeTimer: unknown }).activeTimer).toBeNull();
     expect((mac as unknown as { watching: Set<string> }).watching.size).toBe(0);
+  });
+});
+
+describe('a linked computer that answers not found (audit F11)', () => {
+  it('says to update Trace there instead of showing its words', () => {
+    for (const message of ['Not found.', 'Test-Mac did not accept the request (404).', 'Gone.']) {
+      expect(isOldTrace(new LinkFailed(message, 404))).toBe(true);
+      expect(connectionError(new LinkFailed(message, 404), 'Test-Mac')).toBe('Update Trace on Test-Mac: it answered, but is too old to show its channels here.');
+    }
+  });
+  it('keeps other answers and failures as they were, whatever their words say (the status decides, never the message)', () => {
+    expect(isOldTrace(new LinkFailed('Test-Mac did not accept the request (500).', 500))).toBe(false);
+    for (const message of ['Not found.', 'Channel not found.', 'Test-Mac did not accept the request (404).']) { expect(isOldTrace(new LinkFailed(message, 400))).toBe(false); expect(isOldTrace(new HubError('LINK_FAILED', message))).toBe(false); }
+    expect(connectionError(new LinkFailed('Channel not found.', 409), 'Test-Mac')).toBe('Channel not found.');
+    expect(connectionError(new HubError('LINK_REVOKED', 'Test-Mac no longer accepts this computer.'), 'Test-Mac')).toBe('Test-Mac no longer accepts this computer.');
+    expect(connectionError(new Error('socket'), 'Test-Mac')).toBe('Test-Mac could not be reached.');
   });
 });

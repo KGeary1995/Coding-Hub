@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../shared/types';
 
-const fake = vi.hoisted(() => ({ watchers: new Map<string, (data: string) => void>(), typed: [] as [string, string][], started: [] as string[], fail: new Set<string>(), asked: [] as (string | undefined)[], prompted: false }));
-vi.mock('./terminals', () => ({ watchOutput: (id: string, watch: (data: string) => void) => { fake.watchers.set(id, watch); return () => fake.watchers.delete(id); }, writeTerminal: async (id: string, data: string) => { fake.typed.push([id, data]); return true; },
+const fake = vi.hoisted(() => ({ watchers: new Map<string, (data: string) => void>(), typed: [] as [string, string][], started: [] as string[], fail: new Set<string>(), asked: [] as (string | undefined)[], prompted: false, screens: new Map<string, string[]>() }));
+vi.mock('./terminals', () => ({ terminalLines: (id: string) => fake.screens.get(id) ?? null, watchOutput: (id: string, watch: (data: string) => void) => { fake.watchers.set(id, watch); return () => fake.watchers.delete(id); }, writeTerminal: async (id: string, data: string) => { fake.typed.push([id, data]); return true; },
   // A request and its Enter (sent on its own by the real one) are recorded as one, as these tests read them.
   submitTerminal: async (id: string, text: string) => { fake.typed.push([id, text + '\r']); return true; } }));
 vi.mock('./use-native-host', async () => {
@@ -14,12 +14,12 @@ vi.mock('./use-native-host', async () => {
   } };
 });
 const { createSession, useWorkspaceStore } = await import('../state/workspace-store');
-const { cancelStartOrder, startInOrder, useStartOrder } = await import('./start-order');
+const { cancelStartOrder, runningOutput, startInOrder, useStartOrder } = await import('./start-order');
 
 function workspace(...sessions: Session[]) { useWorkspaceStore.setState({ sessions, tiles: sessions.map((session, i) => ({ sessionId: session.id, x: (i % 2) * 6, y: Math.floor(i / 2) * 10, w: 6, h: 10, minW: 3, minH: 10 })) }); }
 const until = async (check: () => boolean) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 5)); };
 
-beforeEach(() => { fake.watchers.clear(); fake.typed = []; fake.started = []; fake.fail.clear(); fake.asked = []; fake.prompted = false; useStartOrder.setState({ progress: null, notice: null }); });
+beforeEach(() => { fake.watchers.clear(); fake.typed = []; fake.started = []; fake.fail.clear(); fake.asked = []; fake.prompted = false; fake.screens.clear(); useStartOrder.setState({ progress: null, notice: null }); });
 
 describe('Start in order', () => {
   it('starts by step, types the shell command, waits for the text, and sends the agent its request', async () => {
@@ -57,6 +57,33 @@ describe('Start in order', () => {
     cancelStartOrder(); await run;
     expect(fake.started).toEqual([server.id]); expect(useStartOrder.getState().notice).toMatch(/was stopped/);
   });
+  it('goes on past a channel that already runs and already shows the text, and still waits for one that does not yet', async () => {
+    const server = { ...createSession('shell'), status: 'running' as const, runId: 'r0', startup: { order: 1, command: 'npm run dev', waitFor: 'ready' } }; const next = { ...createSession('shell'), startup: { order: 2 } };
+    workspace(server, next); fake.screens.set(server.id, ['$ npm run dev', 'VITE Ready in 300 ms', 'GET /']);
+    await startInOrder();
+    // Not started or typed into again, and the text it printed before the press is not waited for (it timed out, and the rest never started).
+    expect(fake.started).toEqual([next.id]); expect(fake.typed).toEqual([]); expect(useStartOrder.getState()).toEqual({ progress: null, notice: null });
+    // Started by hand a moment ago and not ready yet: the next step is still held until the text comes.
+    useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((item) => item.id === next.id ? { ...item, status: 'idle' as const, runId: null } : item) })); fake.started = []; fake.screens.set(server.id, ['$ npm run dev']);
+    const run = startInOrder(); await until(() => Boolean(useStartOrder.getState().progress?.waiting)); expect(fake.started).toEqual([]);
+    fake.watchers.get(server.id)!('ready'); await run; expect(fake.started).toEqual([next.id]);
+  });
+  it('does not take text a command printed before it ended: a server stopped since, or started again and not ready yet', async () => {
+    const server = { ...createSession('shell'), status: 'running' as const, runId: 'r0', startup: { order: 1, command: 'npm run dev', waitFor: 'ready' } }; const next = { ...createSession('shell'), startup: { order: 2 } };
+    // Stopped with Ctrl+C: the shell is back at its prompt with "Ready" still in the scrollback (the next step started against a server that was down).
+    for (const screen of [['$ npm run dev', 'VITE Ready in 300 ms', '^C', 'user@host:~/app$', ''], ['PS C:\\app> npm run dev', 'VITE Ready in 300 ms', 'PS C:\\app> ', ''], ['$ npm run dev', 'VITE Ready in 300 ms', '^C', '$ npm run dev', '> app@1.0.0 dev', '']]) {
+      workspace(server, next); fake.screens.set(server.id, screen); fake.started = [];
+      const run = startInOrder(); await until(() => Boolean(useStartOrder.getState().progress?.waiting)); expect(fake.started).toEqual([]);
+      fake.watchers.get(server.id)!('Ready in 200 ms'); await run; expect(fake.started).toEqual([next.id]);
+    }
+  });
+  it('reads a running shell’s screen from its last command on, and as nothing at a prompt', () => {
+    expect(runningOutput(['$ npm run dev', 'Ready', 'GET /', '', ''], 'npm run dev')).toBe('Ready\nGET /');
+    expect(runningOutput(['$ npm run dev', 'Ready', '^C', '$ npm run dev', 'starting'], 'npm run dev')).toBe('starting');
+    expect(runningOutput(['Ready', 'GET /'])).toBe('Ready\nGET /'); expect(runningOutput(['$ make', 'Ready'], 'npm run dev')).toBe('$ make\nReady');
+    for (const prompt of ['user@host:~$ ', 'root# ', 'me% ', 'PS C:\\app> ', 'C:\\app>', '~/app ❯']) expect(runningOutput(['Ready', prompt, ''], undefined)).toBe('');
+    expect(runningOutput([])).toBe(''); expect(runningOutput(['', ''])).toBe('');
+  });
 });
 
 describe('the first request', () => {
@@ -78,6 +105,9 @@ describe('the first request', () => {
       const busy = { ...createSession('codex'), status: 'running' as const, runId: 'r2', attention: { message: 'Approve?', at: '' } }; workspace(busy);
       const offered = sendWhenReady(busy.id, 'Hello'); await vi.advanceTimersByTimeAsync(READY_LIMIT_MS + 1000); await offered;
       expect(fake.typed).toEqual([]); expect(useWorkspaceStore.getState().sessions[0].preparedRequest).toEqual({ prompt: 'Hello', label: 'Send first request' });
+      // A failed worktree setup's note is offered under its own button.
+      const note = sendWhenReady(busy.id, '[Trace setup] …', undefined, undefined, 'Tell the agent about the setup'); await vi.advanceTimersByTimeAsync(READY_LIMIT_MS + 1000); await note;
+      expect(useWorkspaceStore.getState().sessions[0].preparedRequest).toEqual({ prompt: '[Trace setup] …', label: 'Tell the agent about the setup' });
     } finally { vi.useRealTimers(); }
   });
   it('is offered again on the tile when a startup question shows soon after it was typed (it was not taken)', async () => {

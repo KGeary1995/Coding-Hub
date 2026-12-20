@@ -1,29 +1,39 @@
-import '@fontsource/inter/400.css';
-import '@fontsource/inter/500.css';
-import '@fontsource/inter/600.css';
-import '@fontsource/inter/700.css';
-import '@fontsource/plus-jakarta-sans/700.css';
-import '@fontsource/plus-jakarta-sans/800.css';
-import '@fontsource/ibm-plex-mono/400.css';
+// The desktop's fonts, shipped with the app (src/fonts): the phone never fetches one.
+import '../src/fonts/fonts.css';
 import '@xterm/xterm/css/xterm.css';
 import '../src/tokens.css';
 import './phone.css';
-import { mountChat, receiveChat, receiveReplay } from './chat';
-import { ENGINE_ICON, iconSvg, mountScreen } from './screens';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
+import { ENGINE_ICON, iconSvg } from './icons';
+import type { PhoneScreen, ScreenLinks } from './screens';
+import { closeSheets, openSheet } from './sheets';
+import { drawKeyed } from './keyed';
+import { wireMenu } from '../src/runtime/menu-keys';
+import { followTextScale } from './text-scale';
+import type { Terminal } from '@xterm/xterm';
+import type { FitAddon } from '@xterm/addon-fit';
 import { measureLikeTheCLIs } from '../shared/terminal-width';
 import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME } from '../src/runtime/terminal-theme';
 import { unlockKeys, type KeyStroke } from '../src/runtime/screen-channel';
 import type RFB from '@novnc/novnc';
-import type { ChannelEngine } from '../shared/types';
-import { PAIRING_PREFIX, type ChannelControl, type ChannelTranscript, type RemoteChannel, type RemoteChannelChange, type RemoteMe, type RemoteTask } from '../shared/remote';
+import type { ChannelEngine, SeatEngine } from '../shared/types';
+import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
+import { PAIRING_PREFIX, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
 import { modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, chat, control, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
-import { dictationSupported, startDictation, withSpoken } from '../src/runtime/dictation';
+import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
+import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
+import { BOT_CHATS_EVENT, chosenFolder, folderOptions, channelState, pruneAnswered, repliesSeen, waitingAnswer, needsFullAccessConfirm, fullAccessWords, contextOf, duplicates, factWords, pastesPicture, pictureProblem, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
+import { dictationSupported, listenInto, withSpoken } from '../src/runtime/dictation';
+import { openSimpleTable } from '../src/runtime/remote-table';
+
+/** The phone has no Higher contrast switch: it follows the phone's own setting (iOS Increase Contrast), as it changes. */
+const moreContrast = matchMedia('(prefers-contrast: more)');
+const followContrast = () => { document.documentElement.dataset.contrast = moreContrast.matches ? 'high' : 'normal'; };
+followContrast(); moreContrast.addEventListener('change', followContrast);
+followTextScale();
 
 /** Keys a CLI prompt usually needs, which a phone keyboard does not offer. */
 /** In three rows, all in view without scrolling and each key at least 44 px wide: the named keys, the arrows, the usual answers. */
@@ -32,7 +42,7 @@ type Key = { label: string; name?: string; data: string };
 const MAIN_KEYS: Key[] = [{ label: 'Enter', data: '\r' }, { label: 'Esc', data: '\x1b' }, { label: 'Ctrl C', data: '\x03' }, { label: '↑', name: 'Up', data: '\x1b[A' }, { label: '↓', name: 'Down', data: '\x1b[B' }];
 /** Under More. Shift+Tab switches Claude Code's mode (plan, auto-accept); a phone keyboard has neither it nor a reliable Backspace here. */
 const MORE_KEYS: Key[][] = [
-  [{ label: 'Tab', data: '\t' }, { label: '⇧Tab', name: 'Shift Tab', data: '\x1b[Z' }, { label: '⌫', name: 'Backspace', data: '\x7f' }, { label: '←', name: 'Left', data: '\x1b[D' }, { label: '→', name: 'Right', data: '\x1b[C' }],
+  [{ label: 'Tab', data: '\t' }, { label: 'Shift Tab', data: '\x1b[Z' }, { label: '⌫', name: 'Backspace', data: '\x7f' }, { label: '←', name: 'Left', data: '\x1b[D' }, { label: '→', name: 'Right', data: '\x1b[C' }],
   [{ label: '1', data: '1' }, { label: '2', data: '2' }, { label: '3', data: '3' }, { label: 'y', data: 'y' }, { label: 'n', data: 'n' }],
 ];
 const MORE_KEY = 'trace-remote-more';
@@ -55,6 +65,19 @@ const app = document.getElementById('app')!;
  */
 { const view = window.visualViewport; if (view) { const set = () => document.documentElement.style.setProperty('--seen-height', `${Math.round(view.height)}px`); view.addEventListener('resize', set); set(); } }
 let channels: RemoteChannel[] = []; let current: string | null = null; let run: string | null = null;
+/**
+ * xterm and the chat view load when a channel first needs them, not before the channel list (the bundle was one 683 kB
+ * file: audit P2), and are fetched in the background once the list is shown (preloadChannels), so a channel still opens at once.
+ */
+type ChatModule = typeof import('./chat'); type XtermModule = { Terminal: typeof import('@xterm/xterm').Terminal; FitAddon: typeof import('@xterm/addon-fit').FitAddon };
+let chatModule: ChatModule | null = null; let xtermModule: XtermModule | null = null;
+const loadChat = () => import('./chat').then((module) => { chatModule = module; return module; });
+const loadXterm = () => Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]).then(([xterm, fit]) => { xtermModule = { Terminal: xterm.Terminal, FitAddon: fit.FitAddon }; return xtermModule; });
+/** Usage, Tasks, History and More (React) load when a tab first opens them, not with the channel list (audit A6: React was a third of the first file). */
+type ScreensModule = typeof import('./screens'); let screensModule: ScreensModule | null = null;
+const loadScreens = () => import('./screens').then((module) => { screensModule = module; return module; });
+let preloaded = false;
+function preloadChannels() { if (preloaded) return; preloaded = true; setTimeout(() => { void loadXterm().catch(() => {}); void loadChat().catch(() => {}); void loadScreens().catch(() => {}); }, 2000); }
 let stop: (() => void) | null = null; let terminal: Terminal | null = null; let fit: FitAddon | null = null; let connected = false;
 /** The other computer the phone is talking to directly while this app's own computer is off, if any. */
 let via: string | null = null;
@@ -69,7 +92,15 @@ let unmountChat: (() => void) | null = null;
 const closeChat = () => { unmountChat?.(); unmountChat = null; };
 /** Removes the React screen shown under a tab (Usage, Tasks, History, More), when there is one. */
 let unmountScreen: (() => void) | null = null;
-const closeScreen = () => { unmountScreen?.(); unmountScreen = null; };
+/**
+ * The tab's screen as mounted: whether this phone could start agents then, and how to mount it again. A screen opened
+ * before the computer said (a bot's alert opening the app), or shown while the setting changed there, stayed watch-only
+ * until the person left the tab: nothing drew it again.
+ */
+let shownTab: { canRun: boolean; again: () => void } | null = null;
+const closeScreen = () => { unmountScreen?.(); unmountScreen = null; shownTab = null; };
+/** What this phone may do became known or changed: the tab shown is mounted again, only when that differs from what it was mounted with (it loses what was typed in it). */
+function tabAgain() { if (shownTab && tabOutdated(shownTab.canRun, me)) shownTab.again(); }
 
 /** The phone's sections, along the bottom as on the redesign: each a stroke icon and a word. */
 type Tab = 'channels' | 'usage' | 'tasks' | 'history' | 'more';
@@ -89,28 +120,60 @@ function tabBar(active: Tab) {
     return button;
   }));
 }
+/** More holds three pages, Memory, Bots (docs/bots.md) and Settings: the one shown is pressed. */
+type MorePage = 'memory' | 'bots' | 'project' | 'settings';
+const MORE_PAGES: { id: MorePage; label: string }[] = [{ id: 'memory', label: 'Memory' }, { id: 'bots', label: 'Bots' }, { id: 'project', label: 'Project' }, { id: 'settings', label: 'Settings' }];
+function morePages(shown: MorePage) {
+  // Underlined tabs, as the computer's (Midnight, section 3), not three outlined buttons.
+  const page = (item: { id: MorePage; label: string }) => h('button', { type: 'button', className: item.id === shown ? 'active' : '', aria: { current: item.id === shown ? 'page' : 'false' }, onclick: () => { if (item.id !== shown) showTab('more', item.id); } }, item.label);
+  return h('nav', { className: 'more-pages', aria: { label: 'More' } }, ...MORE_PAGES.map(page));
+}
 /** Usage, Tasks, History or More: a screen of this computer's state (phone/screens.tsx) above the tabs. */
-function showTab(tab: Exclude<Tab, 'channels'>) {
-  leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
+/** `bot`: the bot an alert was about, shown first on the Bots page (docs/bots.md, section 14). */
+function showTab(tab: Exclude<Tab, 'channels'>, page: MorePage = 'memory', bot: string | null = null) {
+  closeSheets(); leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
   const label = TABS.find((item) => item.id === tab)!.label;
   const screen = h('div', { className: 'screen-host' });
   // With more than one computer, which one these are from: the one the phone is connected to, whichever the channel
   // list is showing (before 1.31.6 nothing said so, and picking another computer for the list did not change them).
   const from = activeTarget().name ?? homeName(); const many = new Set(channels.flatMap((channel) => channel.computer ? [channel.computer.id] : [])).size > 1;
-  const main = h('main', { className: 'list' }, h('h1', {}, tab === 'more' ? 'Memory' : label), many && from ? h('p', { className: 'dim tab-computer' }, `From ${from}, the computer this phone is connected to`) : '', directNotice(), screen);
-  if (tab === 'more') main.append(h('section', { className: 'phone-card' }, h('h2', {}, 'This computer'), h('button', { type: 'button', onclick: () => void showScreen() }, 'Screen')));
+  const main = h('main', { className: 'list' }, h('h1', {}, label), tab === 'more' ? morePages(page) : '', many && from ? h('p', { className: 'dim tab-computer' }, `From ${from}, the computer this phone is connected to`) : '', directNotice(), screen);
   app.replaceChildren(header(), main, tabBar(tab));
-  unmountScreen = mountScreen(screen, tab === 'more' ? 'memory' : tab, me?.canRun ?? false);
+  // A bot's chat opens as any channel does, once the channel list has it.
+  const which: PhoneScreen = tab !== 'more' ? tab : page;
+  const links: ScreenLinks = { hasChannel: (sessionId) => channels.some((channel) => channel.sessionId === sessionId), channelChoices: () => channels.filter((channel) => !channel.computer || channel.computer.id === me?.computer).map((channel) => ({ sessionId: channel.sessionId, label: `CH${channel.channel} · ${channel.title}` })), openAlerts: () => { showList(); requestAnimationFrame(() => document.getElementById('alerts-title')?.scrollIntoView({ block: 'center' })); } };
+  const mount = (module: ScreensModule) => {
+    const canRun = me?.canRun ?? false;
+    unmountScreen = module.mountScreen(screen, which, canRun, (sessionId) => { if (channels.some((channel) => channel.sessionId === sessionId)) showChannel(sessionId); }, bot, links, (botId, name) => void showBotChat(botId, name));
+    shownTab = { canRun, again: () => { if (!screen.isConnected) return; closeScreen(); mount(module); } };
+  };
+  if (screensModule) mount(screensModule);
+  else {
+    screen.append(h('p', { className: 'dim', aria: { role: 'status' } }, 'Loading…'));
+    void loadScreens().then((module) => { if (screen.isConnected && !unmountScreen) { screen.replaceChildren(); mount(module); } }, () => { if (screen.isConnected) screen.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, 'This page could not be opened. Check the connection, then try again.')); });
+  }
   listen(null);
 }
 /** The chat shown, as it was when it was drawn: it is drawn again when that chat starts, stops or restarts. */
 let shownChat: string | null = null;
+/** What a shown chat is drawn for: its run, whether it runs, and whether this phone may only watch (a change draws it again). */
+const chatKey = (channel: RemoteChannel) => `${channel.sessionId}:${channel.runId}:${channel.running}:${watchesOnly(me)}`;
 
-const state = (channel: RemoteChannel) => channel.attention ? 'waiting' : channel.running ? 'running' : channel.failed ? 'failed' : 'idle';
-/** The state in the words the computer's tiles use (src/state/channel-state.ts); the phone knows four of the seven. */
-const word = { waiting: 'Needs you', running: 'Working', failed: 'Failed', idle: 'Idle' } as const;
-/** The state as a badge in its colour: working in the engine's, as on the computer's tiles. */
-const badge = (channel: RemoteChannel, className = '') => { const now = state(channel); return h('span', { className: `badge ${{ waiting: 'waiting', running: channel.engine, failed: 'danger', idle: 'neutral' }[now]} ${className}` }, word[now]); };
+/** The card's state class: Working and Ready both draw the running edge in the engine's colour (phone.css). */
+const state = (channel: RemoteChannel) => { const now = channelState(channel); return now === 'working' || now === 'ready' ? `running ${now}` : now; };
+/** The state as one coloured word with its dot (Midnight: a word, not a badge), the same in the list, a channel's header and the switcher. */
+const badge = (channel: RemoteChannel, className = '') => h('span', { className: `badge tag ${stateTone(channel)} ${className}` }, STATE_WORD[channelState(channel)]);
+/**
+ * Showing a channel marked Done, with the phone in front, is looking at it: its Done clears on the computer and every
+ * other screen (herdr's shared "seen"). Once per run while it stays Done; a failed request is tried at the next change.
+ */
+let seenAsked = '';
+function seenHere() {
+  const channel = current ? channels.find((item) => item.sessionId === current) : undefined;
+  if (!channel?.done || document.visibilityState !== 'visible') { if (!channel?.done) seenAsked = ''; return; }
+  const key = `${channel.sessionId}:${channel.runId}`; if (key === seenAsked) return; seenAsked = key;
+  void seeChannel(channel.sessionId).catch(() => { seenAsked = ''; });
+}
 /** An engine's avatar, as on the computer's tiles. The SVG is fixed markup, not data. */
 /** A custom agent's is its initials on its colour (1.40.0), as on the computer's tiles; text, never markup. */
 function avatar(engine: RemoteChannel['engine'], agent?: RemoteChannel['agent']) {
@@ -126,11 +189,18 @@ function mark(big = false) {
   element.innerHTML = '<svg width="20" height="20" viewBox="34 33 188 188" aria-hidden="true"><path transform="translate(0 16)" fill-rule="evenodd" class="mark-lip" d="M101 35H155c19.570 0 29.354 0 37.073 3.197a42 42 0 0 1 22.730 22.730c3.197 7.718 3.197 17.503 3.197 37.073V140.000c0 19.570 0 29.354 -3.197 37.073a42 42 0 0 1 -22.730 22.730c-7.718 3.197 -17.503 3.197 -37.073 3.197H101c-19.570 0 -29.354 0 -37.073 -3.197a42 42 0 0 1 -22.730 -22.730c-3.197 -7.718 -3.197 -17.503 -3.197 -37.073V98.000c0 -19.570 0 -29.354 3.197 -37.073a42 42 0 0 1 22.730 -22.730c7.718 -3.197 17.503 -3.197 37.073 -3.197ZM76 50H180A8 8 0 0 1 188 58V78A8 8 0 0 1 180 86H154A6 6 0 0 0 148 92V150A8 8 0 0 1 140 158H116A8 8 0 0 1 108 150V92A6 6 0 0 0 102 86H76A8 8 0 0 1 68 78V58A8 8 0 0 1 76 50Z"/><path class="mark-face" fill-rule="evenodd" d="M101 35H155c19.570 0 29.354 0 37.073 3.197a42 42 0 0 1 22.730 22.730c3.197 7.718 3.197 17.503 3.197 37.073V140.000c0 19.570 0 29.354 -3.197 37.073a42 42 0 0 1 -22.730 22.730c-7.718 3.197 -17.503 3.197 -37.073 3.197H101c-19.570 0 -29.354 0 -37.073 -3.197a42 42 0 0 1 -22.730 -22.730c-3.197 -7.718 -3.197 -17.503 -3.197 -37.073V98.000c0 -19.570 0 -29.354 3.197 -37.073a42 42 0 0 1 22.730 -22.730c7.718 -3.197 17.503 -3.197 37.073 -3.197ZM76 66H180A8 8 0 0 1 188 74V94A8 8 0 0 1 180 102H154A6 6 0 0 0 148 108V166A8 8 0 0 1 140 174H116A8 8 0 0 1 108 166V108A6 6 0 0 0 102 102H76A8 8 0 0 1 68 94V74A8 8 0 0 1 76 66Z"/></svg><span>Trace</span>';
   return element;
 }
+/** The top bar's drawn height, which grows with the text size: the chat is sized to the window under it (phone.css --bar-h). */
+const barHeight = new ResizeObserver((entries) => { const bar = entries.at(-1)?.target as HTMLElement | undefined; if (bar?.isConnected) document.documentElement.style.setProperty('--bar-h', `${bar.offsetHeight}px`); });
 function header(back?: () => void, title?: Node, ...tools: Node[]) {
+  const bar = drawHeader(back, title, ...tools); barHeight.disconnect(); barHeight.observe(bar); return bar;
+}
+function drawHeader(back?: () => void, title?: Node, ...tools: Node[]) {
   return h('header', { className: 'bar' },
     back ? h('button', { className: 'icon', onclick: back, aria: { label: 'Back to channels' } }, '‹') : mark(),
     title ?? h('span'), ...tools,
-    h('span', { className: `link ${connected ? 'on' : ''}`, aria: { live: 'polite' } }, linkText()));
+    // The word is its own box: beside a channel's buttons only the dot shows, and the word stays for screen readers
+    // (phone.css) instead of a box clipped 8 px wide with its word running past it.
+    h('span', { className: `link ${connected ? 'on' : ''}`, aria: { live: 'polite' } }, h('span', { className: 'link-text' }, linkText())));
 }
 
 /** The version this app was built with (vite.phone.config.ts); '' in a build that does not say. */
@@ -149,32 +219,35 @@ function computerVersion(version: string) {
   newer = version; reloadWhenIdle();
 }
 function reloadWhenIdle() {
-  if (!newer || current || viewer || drafts.size || document.querySelector('.copy-sheet')) return false;
+  if (!newer || current || viewer || drafts.size || chatModule?.hasChatDrafts() || document.querySelector('.copy-sheet')) return false;
   sessionStorage.setItem(RELOADED_KEY, newer); newer = null; location.reload(); return true;
 }
 /** A link's encoded part; a mistyped or cut-off link gives '' rather than a blank page. */
 function decoded(value: string) { try { return decodeURIComponent(value); } catch { return ''; } }
 
 function showPair(error = '') {
-  leaveScreen(); stop?.(); stop = null; disposeTerminal(); current = null;
+  closeSheets(); leaveScreen(); stop?.(); stop = null; disposeTerminal(); current = null;
   const code = location.hash.startsWith(PAIRING_PREFIX) ? decoded(location.hash.slice(PAIRING_PREFIX.length)) : '';
   const agent = navigator.userAgent; const name = /iPhone/.test(agent) ? 'iPhone' : /iPad/.test(agent) ? 'iPad' : /Android/.test(agent) ? 'Android phone' : 'Phone';
-  const codeInput = h('input', { id: 'code', value: code, autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true });
+  const codeInput = h('input', { id: 'code', value: code, autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true, aria: { describedby: 'pair-error' } });
   const nameInput = h('input', { id: 'name', value: name, maxLength: 60 });
-  const message = h('p', { className: 'error', aria: { role: 'alert' } }, error);
+  const message = h('p', { id: 'pair-error', className: 'error', aria: { role: 'alert' } }, error);
+  // The code field is marked wrong while an error stands, and says which (WCAG 3.3.1).
+  const failed = (text: string) => { message.textContent = text; if (text) codeInput.setAttribute('aria-invalid', 'true'); else codeInput.removeAttribute('aria-invalid'); };
+  failed(error);
   const form = h('form', { className: 'pair' },
     mark(true),
     h('div', { className: 'pair-card' },
       h('h1', {}, 'Pair this phone'),
-      h('p', { className: 'dim' }, 'Enter the code from Settings → Phone access in Trace on your computer.'),
+      h('p', { className: 'dim' }, `Enter the code from ${PHONE_ACCESS_PLACE} in Trace on your computer.`),
       h('label', {}, 'Pairing code', codeInput), h('label', {}, 'Name for this phone', nameInput),
       h('button', { className: 'primary', type: 'submit' }, 'Pair'), message));
   form.onsubmit = async (event) => {
-    event.preventDefault(); message.textContent = '';
+    event.preventDefault(); failed('');
     try { await pair(codeInput.value.trim(), nameInput.value.trim()); history.replaceState(null, '', '/'); showList(); }
-    catch (e) { message.textContent = (e as Error).message; }
+    catch (e) { failed((e as Error).message); }
   };
-  app.replaceChildren(form);
+  app.replaceChildren(h('main', { className: 'pair-main' }, form));
 }
 
 const linkText = () => !connected ? 'Reconnecting…' : via ? `Live · ${via}` : 'Live';
@@ -184,16 +257,17 @@ function listen(sessionId: string | null) {
     connected = value; if (value) via = target.id ? target.name : null;
     // While no computer answers, the last screen stays, dimmed, and typing waits (herdr's cached panes).
     document.body.classList.toggle('offline', !value);
-    for (const link of document.querySelectorAll('.link')) { link.className = `link ${value ? 'on' : ''}`; link.textContent = linkText(); }
+    for (const link of document.querySelectorAll('.link')) { link.className = `link ${value ? 'on' : ''}`; link.replaceChildren(h('span', { className: 'link-text' }, linkText())); }
+    for (const note of document.querySelectorAll<HTMLElement>('.offline-note')) note.hidden = value;
     // While nothing is connected, the list says which computer this app is asking for and why it does not answer.
     const text = !value && problem ? problem : via ? `${homeName() ?? 'This app’s computer'} can’t be reached, so this phone is connected straight to ${via}. It switches back by itself.` : '';
     const notice = document.getElementById('direct'); if (notice) { notice.hidden = !text; notice.querySelector('.banner-text')!.textContent = text; }
     showEmpty();
     // On its own computer, the phone picks up keys to the others, so it can still reach them when this one is off.
     if (value && !target.id) void collectKeys().catch(() => {});
-    // Opened while the computer could not be reached, the phone did not know what it may do (start, stop, + Channel)
-    // until the list was opened again: it asks once a connection is made (1.31.4).
-    if (value && !me) void whoAmI().then((found) => { me = found; if (!current) renderList(); else renderChannel(); }).catch(() => {});
+    // What the phone may do (start, stop, + Channel) is asked at every connection: before 2026-12-06 only while unknown
+    // (1.31.4), so it stayed the first computer's after a failover, or as it was before a setting changed while away.
+    if (value) void meOn(target).then((found) => { if (!found || JSON.stringify(found) === JSON.stringify(me)) return; me = found; tabAgain(); const bot = botShown(); if (bot) void showBotChat(bot.botId, bot.name); else if (!current) renderList(); else showChannel(current); }).catch(() => {});
   }, () => showPair('This phone was removed on the computer. Pair it again to continue.'));
 }
 
@@ -219,7 +293,7 @@ function showPreview(channel: RemoteChannel) {
   const picture = h('img', { className: 'preview-picture', alt: `The app at ${previewLabel(channel.preview ?? '')}`, hidden: true });
   const problem = h('p', { className: 'error', hidden: true, aria: { role: 'alert' } });
   let timer: ReturnType<typeof setTimeout> | null = null; let open = true;
-  const close = () => { open = false; if (timer) clearTimeout(timer); sheet.remove(); };
+  let close = () => {};
   const take = async () => {
     if (timer) { clearTimeout(timer); timer = null; } if (!open) return;
     if (document.visibilityState === 'visible') try {
@@ -231,31 +305,50 @@ function showPreview(channel: RemoteChannel) {
     timer = setTimeout(() => void take(), 2000);
   };
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'App preview' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, 'App preview'), status, h('button', { className: 'icon small', type: 'button', onclick: () => { status.textContent = 'Taking a picture…'; void take(); } }, 'Reload'), h('button', { className: 'icon small', type: 'button', onclick: close }, 'Done')),
+    h('div', { className: 'copy-bar' }, h('strong', {}, 'App preview'), status, h('button', { className: 'icon small', type: 'button', onclick: () => { status.textContent = 'Taking a picture…'; void take(); } }, 'Reload'), h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')),
     h('p', { className: 'dim' }, 'A picture of the app on the computer. It updates by itself.'), problem, h('div', { className: 'preview-frame' }, picture));
-  document.body.append(sheet); void take();
+  close = openSheet(sheet, () => { open = false; if (timer) clearTimeout(timer); }); void take();
 }
-/** Start, Stop and Restart for a channel on this computer, when this phone may start and stop agents. */
+/**
+ * Start (stopped) or Channel (running or not) for a channel on this computer, when this phone may start and stop agents.
+ * Restart and Stop live in the Channel sheet, each asking once more (2026-12 critique: two 36 px icons side by side in
+ * the header, acting at once, so one stray tap stopped an agent mid-task). Start is safe and stays one tap.
+ */
 function channelControls(channel: RemoteChannel): Node[] {
   // Only this computer's own channels: the server does not start or stop another computer's.
   if (!me?.canRun || (channel.computer && channel.computer.id !== me.computer)) return [];
-  const press = (value: ChannelControl) => async (event: Event) => {
+  const start = async (event: Event) => {
     const button = event.currentTarget as HTMLButtonElement; button.disabled = true;
-    try { await control(channel.sessionId, value); } catch (e) { alertText((e as Error).message); } finally { button.disabled = false; }
+    try { await control(channel.sessionId, 'start'); } catch (e) { alertText((e as Error).message); } finally { button.disabled = false; }
   };
-  // Restart and Stop are icons with their names, leaving the channel's name room beside them in the header. Fixed markup, not data.
-  const iconButton = (className: string, value: ChannelControl, label: string, paths: string) => { const button = h('button', { className: `small icon-only ${className}`, type: 'button', title: label, onclick: press(value), aria: { label: `${label} CH${channel.channel}` } }); button.innerHTML = iconSvg(paths); return button; };
-  // Fixed markup: lucide's Settings2.
-  const settings = h('button', { className: 'small icon-only', type: 'button', title: 'Channel settings', onclick: () => void showSettings(channel), aria: { label: `Settings for CH${channel.channel}` } }); settings.innerHTML = iconSvg('<path d="M14 17H5"/><path d="M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>');
-  return [settings, ...startStop()];
-  function startStop() { return channel.running
-    ? [iconButton('', 'restart', 'Restart', '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>'), iconButton('stop', 'stop', 'Stop', '<rect width="14" height="14" x="5" y="5" rx="2"/>')]
-    : [h('button', { className: 'primary small', type: 'button', onclick: press('start'), aria: { label: `Start CH${channel.channel}` } }, 'Start')]; }
+  // Fixed markup: lucide's Settings2. A word beside it, so it is not a bare icon.
+  const sheet = h('button', { className: 'small channel-menu', type: 'button', onclick: () => void showSettings(channel), aria: { label: `Channel CH${channel.channel}: settings, restart and stop`, haspopup: 'dialog' } });
+  sheet.innerHTML = iconSvg('<path d="M14 17H5"/><path d="M19 7h-9"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>'); sheet.append(h('span', {}, 'Channel'));
+  return channel.running ? [sheet] : [h('button', { className: 'primary small', type: 'button', onclick: start, aria: { label: `Start CH${channel.channel}` } }, 'Start'), sheet];
+}
+/**
+ * Restart or Stop, asked once more in place: the first press says what will happen and offers the action and Keep
+ * running, so a mis-tap costs nothing. `done` closes the sheet once the computer has it.
+ */
+function guardedControl(channel: RemoteChannel, value: 'restart' | 'stop' | 'close', done: () => void) {
+  const label = value === 'stop' ? 'Stop' : value === 'close' ? 'Close' : 'Restart';
+  const box = h('div', { className: 'guarded' });
+  const ask = () => {
+    const go = h('button', { className: value === 'restart' ? 'primary' : 'stop', type: 'button', onclick: async () => {
+      go.disabled = true; try { await control(channel.sessionId, value); done(); } catch (e) { line.textContent = (e as Error).message; go.disabled = false; }
+    } }, value === 'stop' ? 'Stop now' : value === 'close' ? 'Close now' : 'Restart now');
+    const line = h('p', { className: 'error', aria: { role: 'alert' } });
+    box.replaceChildren(h('p', { className: 'guard-note' }, value === 'stop' ? `Stop CH${channel.channel}? Its agent stops at once, and whatever it is doing is cut off.` : value === 'close' ? `Close CH${channel.channel}? It stops if it is running, and it is removed from the computer. The computer keeps at least one channel.` : `Restart CH${channel.channel}? Its agent stops what it is doing and starts again.`),
+      h('div', { className: 'row' }, go, h('button', { type: 'button', onclick: idle }, value === 'close' ? 'Keep it' : 'Keep running')), line);
+    go.focus();
+  };
+  const idle = () => box.replaceChildren(h('button', { className: value === 'restart' ? '' : 'stop', type: 'button', onclick: ask, aria: { label: `${label} CH${channel.channel}` } }, label));
+  idle(); return box;
 }
 
-const PERMISSIONS = [['ask', 'Ask'], ['edits', 'Allow edits'], ['full', 'Full access']] as const;
+const PERMISSIONS = [['ask', 'Ask'], ['edits', 'Allow edits'], ['auto', 'Auto'], ['full', 'Full access']] as const;
 /** What a permission level lets the agent do, in a line (the computer's settings say more). */
-const PERMISSION_NOTE = { ask: 'The agent asks before edits and commands.', edits: 'The agent edits files in the project without asking.', full: 'The agent never asks: any command, any file. Use it only for work you trust.' } as const;
+const PERMISSION_NOTE = { ask: 'The agent asks before edits and commands.', edits: 'The agent edits files in the project without asking.', auto: 'Claude decides: routine work without asking, and it asks about anything risky.', full: 'The agent never asks: any command, any file. Use it only for work you trust.' } as const;
 /**
  * A channel's settings, as on its tile on the computer: its name and, for an agent, what it may do without asking, its
  * model (chosen by name from what its CLI lists) and Codex's reasoning effort. Saved on the computer, which applies
@@ -263,17 +356,25 @@ const PERMISSION_NOTE = { ask: 'The agent asks before edits and commands.', edit
  */
 async function showSettings(channel: RemoteChannel) {
   const status = h('span', { className: 'dim', aria: { live: 'polite' } }, 'Reading…'); const body = h('form', { className: 'settings-form' });
-  const close = () => sheet.remove();
+  let close = () => {};
+  /** What would be saved: nothing until the settings are read. Closing with something changed asks before dropping it. */
+  let pending = () => 0;
+  const leave = () => { const count = pending(); if (count && !confirm(`Discard your ${count === 1 ? 'change' : 'changes'} to CH${channel.channel}?`)) return; close(); };
+  const actions = h('div', { className: 'channel-actions' });
   const sheet = h('div', { className: 'copy-sheet settings-sheet', aria: { role: 'dialog', modal: 'true', label: 'Channel settings' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, `CH${channel.channel} settings`), status, h('button', { className: 'icon small', type: 'button', onclick: close }, 'Done')), body);
-  document.body.append(sheet);
+    h('div', { className: 'copy-bar' }, h('strong', {}, `CH${channel.channel} · ${channel.title}`), status, h('button', { className: 'icon small', type: 'button', onclick: leave }, 'Close')), actions, body);
+  close = openSheet(sheet, undefined, leave);
+  // Duplicate: a new channel of the same kind in the same folder (the computer's `like`), its name, model and permissions the defaults. Close asks once more.
+  const duplicate = async (button: HTMLButtonElement) => { button.disabled = true; try { await addChannel(channel.engine, channel.chat === true, channel.sessionId, channel.agent?.id); alertText(`CH${channel.channel} duplicated. Start the new channel from its page.`); close(); } catch (e) { status.textContent = (e as Error).message; button.disabled = false; } };
+  const more = h('div', { className: 'row' }, ...(duplicates(channel, me) ? [h('button', { type: 'button', title: 'A new channel of the same kind, in the same folder', onclick: (event: Event) => void duplicate(event.currentTarget as HTMLButtonElement) }, 'Duplicate')] : []), guardedControl(channel, 'close', () => close()));
+  actions.replaceChildren(...(channel.running ? [h('h2', {}, 'Run'), h('div', { className: 'row' }, guardedControl(channel, 'restart', () => close()), guardedControl(channel, 'stop', () => close()))] : []), h('h2', {}, 'Channel'), more);
   try {
     const now = await channelSettings(channel.sessionId); status.textContent = '';
     const name = h('input', { value: now.title, maxLength: 100, autocomplete: 'off', aria: { label: 'Channel name' } });
     const fields: Node[] = [h('label', { className: 'field' }, 'Name', name)];
     const agent = now.engine !== 'shell';
     const note = h('small', { className: 'dim' }, now.permissions ? PERMISSION_NOTE[now.permissions] : '');
-    const permissions = h('select', { aria: { label: 'Permissions' }, onchange: () => { note.textContent = PERMISSION_NOTE[permissions.value as keyof typeof PERMISSION_NOTE]; } }, ...PERMISSIONS.map(([value, label]) => h('option', { value, selected: value === now.permissions }, label)));
+    const permissions = h('select', { aria: { label: 'Permissions' }, onchange: () => { note.textContent = PERMISSION_NOTE[permissions.value as keyof typeof PERMISSION_NOTE]; } }, ...PERMISSIONS.filter(([value]) => value !== 'auto' || now.engine === 'claude').map(([value, label]) => h('option', { value, selected: value === now.permissions }, label)));
     const cli = now.agent?.name ?? ENGINE[now.engine]; const listed = now.models.some((item) => item.id === now.model);
     const model = h('select', { aria: { label: 'Model' }, disabled: now.running, onchange: () => fillEfforts() },
       h('option', { value: '', selected: !now.model }, `${cli}’s default`), ...now.models.map((item) => h('option', { value: item.id, selected: item.id === now.model }, item.name)),
@@ -294,50 +395,50 @@ async function showSettings(channel: RemoteChannel) {
       if (now.engine === 'codex') { fillEfforts(); fields.push(h('label', { className: 'field' }, 'Reasoning effort', effort)); }
       if (now.running && (levels || takesModel)) fields.push(h('p', { className: 'dim' }, `The model${now.engine === 'codex' ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.${now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}`));
     }
+    // The folder it works in, changed only while it is stopped and only to a project the computer lists (a Trace that lists none shows it, unchanged).
+    const places = now.directory ? await projects() : []; const folder = h('select', { aria: { label: 'Folder' }, disabled: now.running },
+      ...folderOptions(places).map((item) => h('option', { value: item.value, selected: item.value === now.directory }, item.label)), places.some((item) => item.directory === now.directory) ? null : h('option', { value: now.directory ?? '', selected: true }, now.directory ?? ''));
+    if (now.directory) fields.push(places.length ? h('label', { className: 'field' }, 'Folder', folder, now.running ? h('small', { className: 'dim' }, 'The folder changes only while the channel is stopped.') : null) : h('p', { className: 'dim' }, `Folder: ${now.directory}`));
     const problem = h('p', { className: 'error', aria: { role: 'alert' } }); const save = h('button', { className: 'primary', type: 'submit' }, 'Save');
-    body.replaceChildren(...fields, problem, save);
-    body.onsubmit = async (event) => {
-      event.preventDefault(); problem.textContent = '';
-      // Only what was changed is sent, so a setting changed on the computer meanwhile is not put back.
+    body.replaceChildren(h('h2', {}, 'Settings'), ...fields, problem, save);
+    // Only what was changed is sent, so a setting changed on the computer meanwhile is not put back.
+    const changed = () => {
       const change: RemoteChannelChange = { sessionId: now.sessionId };
       if (name.value.trim() && name.value.trim() !== now.title) change.title = name.value.trim();
       if (agent && levels && permissions.value !== now.permissions) change.permissions = permissions.value as RemoteChannelChange['permissions'];
       if (agent && takesModel && now.models.length && !now.running && model.value !== (now.model ?? '')) change.model = model.value;
       if (now.engine === 'codex' && !now.running && (effort.value || null) !== (now.effort ?? null)) change.effort = effort.value || null;
+      if (places.length && !now.running && folder.value && folder.value !== (now.directory ?? '')) change.directory = folder.value;
+      return change;
+    };
+    pending = () => Object.keys(changed()).length - 1;
+    let asked = false;
+    body.onsubmit = async (event) => {
+      event.preventDefault(); problem.textContent = '';
+      const change = changed();
       if (Object.keys(change).length === 1) { close(); return; }
+      // Full access asks once more, in the computer's words, before it is sent (the host takes it as it is).
+      if (needsFullAccessConfirm(change.permissions, now.permissions) && !asked) {
+        body.querySelector('[role="alertdialog"]')?.remove();
+        const yes = h('button', { className: 'danger', type: 'button', onclick: () => { asked = true; ask.remove(); body.requestSubmit(); } }, 'Turn on Full access');
+        const no = h('button', { type: 'button', onclick: () => { ask.remove(); permissions.value = now.permissions ?? 'edits'; note.textContent = PERMISSION_NOTE[permissions.value as keyof typeof PERMISSION_NOTE]; save.focus(); } }, 'Cancel');
+        const ask = h('div', { className: 'guard-note', aria: { role: 'alertdialog', label: 'Turn on Full access?' }, onkeydown: (key: KeyboardEvent) => { if (key.key === 'Escape') { key.preventDefault(); key.stopPropagation(); no.click(); } } },
+          h('p', {}, h('strong', {}, 'Turn on Full access? '), fullAccessWords(now.engine as SeatEngine, now.chat, now.agent?.name)), h('div', { className: 'row' }, yes, no));
+        body.insertBefore(ask, problem); no.focus(); return;
+      }
       save.disabled = true; status.textContent = 'Saving…';
-      try { await changeChannel(change); status.textContent = 'Saved.'; setTimeout(close, 600); }
-      catch (error) { status.textContent = ''; problem.textContent = (error as Error).message; save.disabled = false; }
+      try { await changeChannel(asked && change.permissions === 'full' ? { ...change, confirmFull: true } : change); pending = () => 0; status.textContent = 'Saved.'; setTimeout(close, 600); }
+      catch (error) { status.textContent = ''; problem.textContent = (error as Error).message; save.disabled = false; asked = false; }
     };
   } catch (error) { status.textContent = ''; body.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, (error as Error).message)); }
 }
-/** Waits until `find` returns something from the channel list as the computer updates it; null after `ms`. */
-async function channelWhere<T>(find: () => T | undefined | null, ms: number): Promise<T | null> {
-  for (const end = Date.now() + ms; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 300))) { const found = find(); if (found) return found; }
-  return null;
-}
-/**
- * Round Table from the phone: the other agent as a chat channel in the same folder on this computer, started, then
- * seated at this chat's table (this chat's agent drives first, two rounds), as the desktop's people button does.
- */
-async function openTableHere(channel: RemoteChannel): Promise<string | null> {
-  if ((channel.engine !== 'claude' && channel.engine !== 'codex') || !channel.runId) return 'This chat is not running.';
-  const other = channel.engine === 'claude' ? 'codex' : 'claude'; const before = new Set(channels.map((item) => item.sessionId));
-  try {
-    await addChannel(other, true, channel.sessionId);
-    const added = await channelWhere(() => channels.find((item) => !before.has(item.sessionId) && item.engine === other && item.chat), 15000);
-    if (!added) return 'The other agent’s channel did not appear. Check the computer.';
-    await control(added.sessionId, 'start');
-    const partner = await channelWhere(() => { const item = channels.find((candidate) => candidate.sessionId === added.sessionId); return item?.running && item.runId ? item : null; }, 60000);
-    if (!partner?.runId) return `${other === 'codex' ? 'Codex' : 'Claude Code'} did not start. Check its channel.`;
-    await chat({ action: 'table-open', sessionId: channel.sessionId, runId: channel.runId, partner: { sessionId: partner.sessionId, runId: partner.runId }, driver: channel.engine, rounds: 2 });
-    return null;
-  } catch (e) { return (e as Error).message; }
-}
+/** Round Table from the phone (src/runtime/remote-table.ts): the other agent as a chat channel in the same folder, seated at this chat's table. */
+const openTableHere = (channel: RemoteChannel) => openSimpleTable(channel, { channels: () => channels, add: async (engine, like) => { await addChannel(engine, true, like); }, start: (sessionId) => control(sessionId, 'start'), open: chat });
 /** A short message in the page's live region (the phone has no toast); inside a channel, in that channel's own error line. */
 function alertText(text: string) {
   const line = document.getElementById('phone-alert') ?? document.getElementById('send-error') ?? document.getElementById('control-error'); if (!line) return;
-  line.textContent = text; line.hidden = false; setTimeout(() => { if (line.textContent === text) { line.textContent = ''; if (line.id === 'control-error') line.hidden = true; } }, 6000);
+  line.textContent = text; line.hidden = false; if (line.id === 'phone-alert') line.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  setTimeout(() => { if (line.textContent === text) { line.textContent = ''; if (line.id === 'control-error') line.hidden = true; } }, 6000);
 }
 
 /**
@@ -349,16 +450,29 @@ function addMenu() {
   type Kind = { label: string; engine: ChannelEngine; chat: boolean; agent?: string };
   // Then the custom agents turned on there (1.40.0), each by its name; one that speaks ACP as a chat too (phase 2).
   const rows: { label: string; ways: Kind[] }[] = [
-    { label: 'Terminal', ways: [{ label: 'Terminal', engine: 'shell', chat: false }] },
-    ...([['Claude Code', 'claude'], ['Codex', 'codex'], ['Gemini', 'gemini']] as const).map(([label, engine]) => ({ label, ways: [{ label, engine, chat: false }, { label: `${label} chat`, engine, chat: true }] })),
-    ...(me?.agents ?? []).map((agent) => ({ label: agent.chatOnly ? `${agent.name} chat` : agent.name, ways: [...(agent.chatOnly ? [] : [{ label: agent.name, engine: 'custom' as const, chat: false, agent: agent.id }]), ...(agent.chat ? [{ label: `${agent.name} chat`, engine: 'custom' as const, chat: true, agent: agent.id }] : [])] }))];
-  const add = (kind: Kind) => async () => { menu.hidden = true; try { await addChannel(kind.engine, kind.chat, undefined, kind.agent); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { alertText((e as Error).message); } };
+    { label: 'Plain terminal', ways: [{ label: 'Plain terminal', engine: 'shell', chat: false }] },
+    // Only the engines used on the computer (Settings → Agents); an older Trace says none, and all three are offered.
+    ...([['Claude Code', 'claude'], ['Codex', 'codex'], ['Gemini', 'gemini']] as const).filter(([, engine]) => !me?.engines || me.engines.includes(engine)).map(([label, engine]) => ({ label, ways: [{ label: `${label} chat`, engine, chat: true }, { label, engine, chat: false }] })),
+    ...(me?.agents ?? []).map((agent) => ({ label: agent.chatOnly ? `${agent.name} chat` : agent.name, ways: [...(agent.chat ? [{ label: `${agent.name} chat`, engine: 'custom' as const, chat: true, agent: agent.id }] : []), ...(agent.chatOnly ? [] : [{ label: agent.name, engine: 'custom' as const, chat: false, agent: agent.id }])] }))];
+  let unwire: (() => void) | null = null;
+  const hide = () => { menu.hidden = true; button.setAttribute('aria-expanded', 'false'); unwire?.(); unwire = null; };
+  // The folder the new channel works in, listed from the computer's own projects (its full folders); hidden when that Trace lists none, or only the open project.
+  let places: RemoteProject[] = [];
+  const add = (kind: Kind) => async () => { const directory = chosenFolder(places, folder.value); hide(); try { await addChannel(kind.engine, kind.chat, undefined, kind.agent, directory); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { alertText((e as Error).message); } };
+  // Plain words first (2026-12 critique: "CLI" meant nothing to someone who does not use one): Chat, then Terminal, with a line on each.
+  const folder = h('select', { aria: { label: 'Folder' } }); const folderField = h('label', { className: 'field add-folder', hidden: true }, 'Folder', folder);
   const menu = h('div', { className: 'add-menu', hidden: true, aria: { role: 'menu', label: 'New channel' } },
-    ...rows.map((row) => row.ways.length === 1
-      ? h('button', { type: 'button', aria: { role: 'menuitem' }, onclick: add(row.ways[0]) }, row.label)
-      : h('div', { className: 'add-row', aria: { role: 'group', label: row.label } }, h('span', {}, row.label),
-        ...row.ways.map((kind) => h('button', { type: 'button', className: 'add-way', aria: { role: 'menuitem', label: kind.label }, onclick: add(kind) }, kind.chat ? 'Chat' : 'CLI')))));
-  const button = h('button', { id: 'add-channel', className: 'fab', type: 'button', aria: { label: 'New channel', haspopup: 'menu' }, onclick: () => { menu.hidden = !menu.hidden; } }, '+');
+    h('p', { className: 'add-hint' }, 'Chat: messages and approval cards. Terminal: the agent’s own screen.'), folderField,
+    // Every row is its name and its ways as outlined buttons, the plain terminal too (it was a bare word that did not
+    // look pressable). Each button's name holds its word (Claude Code chat, Claude Code terminal), as WCAG 2.5.3 asks.
+    ...rows.map((row) => h('div', { className: 'add-row', aria: { role: 'group', label: row.label } }, h('span', {}, row.label),
+      ...row.ways.map((kind) => h('button', { type: 'button', className: 'add-way', aria: { role: 'menuitem', label: kind.chat ? kind.label : kind.engine === 'shell' ? kind.label : `${kind.label} terminal` }, onclick: add(kind) }, kind.chat ? 'Chat' : 'Terminal')))));
+  const button = h('button', { id: 'add-channel', className: 'fab', type: 'button', aria: { label: 'New channel', haspopup: 'menu', expanded: 'false' }, onclick: () => {
+    if (!menu.hidden) { hide(); return; }
+    // As every menu: focus on its first choice, the arrow keys, Escape back to +, a press outside closes it (audit A3).
+    menu.hidden = false; button.setAttribute('aria-expanded', 'true'); unwire = wireMenu(menu, button, hide);
+    void projects().then((listed) => { places = listed; const kept = folder.value; folder.replaceChildren(...folderOptions(listed).map((item) => h('option', { value: item.value }, item.label))); folder.value = listed.some((item) => item.directory === kept) ? kept : listed.find((item) => item.open)?.directory ?? listed[0]?.directory ?? ''; folderField.hidden = listed.length < 2; });
+  } }, '+');
   return h('div', { id: 'add-wrap', className: 'add-wrap', hidden: !me?.canRun }, menu, button);
 }
 
@@ -382,20 +496,28 @@ let inner = false;
 function enterInner() { if (!inner) { inner = true; history.pushState({ trace: 'inner' }, ''); } }
 window.addEventListener('popstate', () => { if (inner) { inner = false; showList(); } });
 function showList() {
+  preloadChannels();
   if (inner) { inner = false; if (history.state?.trace === 'inner') history.back(); }
-  leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
+  // A sheet belongs to the view it was opened on: left open (Android's Back), it covered the list and kept the page under it inert.
+  closeSheets(); leaveScreen(); leaveChannel(); disposeTerminal(); closeChat(); closeScreen(); current = null; run = null; shownChat = null;
   if (reloadWhenIdle()) return;
-  void whoAmI().then((value) => { me = value; renderList(); }).catch(() => {});
+  void whoAmI().then((value) => { me = value; renderList(); tabAgain(); }).catch(() => {});
   const list = h('ul', { id: 'channel-list', className: 'channels' });
-  const remove = h('button', { className: 'quiet', onclick: async () => { if (!confirm('Remove this phone from all your computers? You will need a new pairing code to use it again.')) return; await unpair().catch(() => {}); showPair(); } }, 'Remove this phone');
-  app.replaceChildren(header(undefined, undefined, h('button', { className: 'quiet', type: 'button', onclick: () => void showScreen(), title: 'See and control this computer\'s screen' }, 'Screen')), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, emptyList(), alertsPanel()), h('footer', {}, remove));
-  app.append(addMenu(), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), tabBar('channels'));
+  const remove = h('button', { className: 'quiet', onclick: async () => { if (!confirm('Remove this device from all your computers? You will need a new pairing code to use it again.')) return; await unpair().catch(() => {}); showPair(); } }, 'Remove this device');
+  app.replaceChildren(header(undefined, undefined, screenButton()), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, emptyList(), alertsPanel(), addMenu()), h('footer', {}, remove));
+  // + Channel sits in the page's main landmark (it is fixed at the thumb wherever it is in the page), so all of it is in a landmark (audit A12).
+  app.append(tabBar('channels'));
   renderList(); listen(null);
 }
 
+/** The computer's screen, from the channel list's header: a button that looks like one, with a monitor (lucide's Monitor), its one place. */
+function screenButton() {
+  const button = h('button', { className: 'small screen-open', type: 'button', onclick: () => void showScreen(), title: 'See and control this computer’s screen', aria: { label: 'Screen' } });
+  button.innerHTML = iconSvg('<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>'); button.append(h('span', {}, 'Screen')); return button;
+}
 /** Keys a phone keyboard lacks, as X keysyms. */
 /** Two rows of four, so each key is at least 44 px wide on a phone. */
-const SCREEN_KEYS: [string, number, string][][] = [[['Esc', 0xff1b, 'Escape'], ['Tab', 0xff09, 'Tab'], ['⌫', 0xff08, 'Backspace'], ['⏎', 0xff0d, 'Enter']], [['←', 0xff51, 'ArrowLeft'], ['↑', 0xff52, 'ArrowUp'], ['↓', 0xff54, 'ArrowDown'], ['→', 0xff53, 'ArrowRight']]];
+const SCREEN_KEYS: [string, number, string, string?][][] = [[['Esc', 0xff1b, 'Escape'], ['Tab', 0xff09, 'Tab'], ['⌫', 0xff08, 'Backspace', 'Backspace'], ['⏎', 0xff0d, 'Enter', 'Enter']], [['←', 0xff51, 'ArrowLeft', 'Left'], ['↑', 0xff52, 'ArrowUp', 'Up'], ['↓', 0xff54, 'ArrowDown', 'Down'], ['→', 0xff53, 'ArrowRight', 'Right']]];
 let viewer: RFB | null = null;
 /**
  * The phone's Screen choices (1.31.7), kept through reconnects: which display of a Windows computer (0: all side by side;
@@ -413,13 +535,13 @@ function leaveScreen() { viewer?.disconnect(); viewer = null; }
  * viewer. (These paths are not /api/screen, which a Windows computer that shares its screen passes to that service.)
  */
 async function showScreen() {
-  enterInner(); closeChat(); closeScreen();
+  enterInner(); closeSheets(); closeChat(); closeScreen();
   leaveChannel(); disposeTerminal(); current = null; run = null; leaveScreen();
   const status = h('p', { className: 'dim', aria: { live: 'polite' } }, 'Connecting…');
   const user = h('input', { autocomplete: 'username', autocapitalize: 'none', placeholder: 'Mac user name', aria: { label: 'User name' } });
   const password = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Password', aria: { label: 'Password' } });
   const signin = h('form', { className: 'compose screen-signin', hidden: true }, user, password, h('button', { className: 'primary', type: 'submit' }, 'Sign in'));
-  const view = h('div', { className: 'screen-view', aria: { label: 'Computer screen' } });
+  const view = h('div', { className: 'screen-view', aria: { role: 'application', label: 'Computer screen' } });
   const display = h('select', { className: 'screen-display', hidden: true, aria: { label: 'Display' }, onchange: () => { screenDisplay = Number(display.value); void showScreen(); } });
   const zoom = h('button', { type: 'button', aria: { pressed: String(screenActual) }, onclick: () => { screenActual = !screenActual; zoom.setAttribute('aria-pressed', String(screenActual)); fit(); } }, 'Actual size');
   const only = h('button', { type: 'button', aria: { pressed: String(screenViewOnly) }, onclick: () => { screenViewOnly = !screenViewOnly; only.setAttribute('aria-pressed', String(screenViewOnly)); if (viewer) viewer.viewOnly = screenViewOnly; } }, 'View only');
@@ -430,9 +552,9 @@ async function showScreen() {
   // What the phone's keyboard inserts goes over as key presses; the field itself stays empty.
   typing.addEventListener('input', () => { if (typing.value) { send(unlockKeys(typing.value).filter((key) => key.keysym !== 0xff0d)); typing.value = ''; } });
   typing.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === 'Backspace') { event.preventDefault(); send([{ keysym: event.key === 'Enter' ? 0xff0d : 0xff08, code: event.key, down: true }, { keysym: event.key === 'Enter' ? 0xff0d : 0xff08, code: event.key, down: false }]); } });
-  const keys = h('div', { className: 'keys screen-keys', aria: { role: 'group', label: 'Keys' } }, ...SCREEN_KEYS.map((row) => h('div', {}, ...row.map(([label, keysym, code]) => h('button', { type: 'button', onclick: () => send([{ keysym, code, down: true }, { keysym, code, down: false }]), aria: { label: code } }, label)))));
+  const keys = h('div', { className: 'keys screen-keys', aria: { role: 'group', label: 'Keys' } }, ...SCREEN_KEYS.map((row) => h('div', {}, ...row.map(([label, keysym, code, name]) => h('button', { type: 'button', onclick: () => send([{ keysym, code, down: true }, { keysym, code, down: false }]), ...(name ? { aria: { label: name } } : {}) }, label)))));
   const back = () => { leaveScreen(); showList(); };
-  app.replaceChildren(header(back, h('span', { className: 'title' }, `Screen${activeTarget().name ? ` · ${activeTarget().name}` : ''}`)), h('main', { className: 'screen' }, status, signin, tools, view, typing, keys));
+  app.replaceChildren(header(back, h('h1', { className: 'title' }, `Screen${activeTarget().name ? ` · ${activeTarget().name}` : ''}`)), h('main', { className: 'screen' }, status, signin, tools, view, typing, keys));
   try {
     const { ticket } = await (await api('/api/phone-screen-ticket', { method: 'POST' })).json() as { ticket: string };
     const { default: Viewer } = await import('@novnc/novnc');
@@ -487,13 +609,24 @@ function computerSwitcher() {
   // A computer that is off (or unlinked) is not offered; the list falls back to every computer.
   if (shownComputer && !computers.some(([id]) => id === shownComputer)) shownComputer = '';
   const choose = (id: string) => { shownComputer = id; localStorage.setItem(COMPUTER_KEY, id); renderList(); };
-  switcher.replaceChildren(...[['', 'All'] as const, ...computers].map(([id, name]) => h('button', { className: id === shownComputer ? 'active' : '', aria: { pressed: String(id === shownComputer) }, onclick: () => choose(id) }, name,
-    h('span', { className: 'count' }, String(channels.filter((channel) => (!id || channel.computer?.id === id) && channel.attention).length || '')))));
+  drawKeyed(switcher, [['', 'All'] as const, ...computers].map(([id, name]) => ({ key: id, element: h('button', { className: id === shownComputer ? 'active' : '', aria: { pressed: String(id === shownComputer) }, onclick: () => choose(id) }, name,
+    h('span', { className: 'count' }, String(channels.filter((channel) => (!id || channel.computer?.id === id) && channelState(channel) === 'waiting').length || ''))) })));
 }
 
 /** Whose Claude account a channel runs on (personal, work…), in that account's colour, as on the computer's tiles. */
 const tone = (channel: RemoteChannel): Record<string, string> => channel.account ? { account: String(channel.account.tone % 4) } : {};
 const account = (channel: RemoteChannel) => channel.account ? h('span', { className: 'account', dataset: tone(channel) }, channel.account.name) : '';
+/** Each channel's model, context and tokens today, read at most every 30 s while the list is shown (apart from the channel list, which is sent on every change). */
+let channelFacts: RemoteChannelFactsMap = {}; let factsRead = 0;
+function readFacts() {
+  if (Date.now() - factsRead < 30000) return; factsRead = Date.now();
+  void api('/api/channel-usage').then((response) => response.json()).then((value: RemoteChannelFactsMap) => { if (value && typeof value === 'object' && !Array.isArray(value)) { channelFacts = value; renderList(); } }).catch(() => { /* Shown without them. */ });
+}
+/** What a card says beyond its name (model, context with its meter where a window is reported, tokens and cost today) and the folder it works in. */
+function factsLines(channel: RemoteChannel): Node[] {
+  const facts = channelFacts[channel.sessionId]; const words = factWords(channel, facts); const context = contextOf(facts?.context);
+  return [words.length || context?.ratio != null ? h('span', { className: 'facts' }, h('small', {}, words.join(' · ')), context?.ratio != null ? h('span', { className: 'ctx-meter', aria: { role: 'img', label: `${context.text} of the window` } }, h('i', { style: `width:${Math.round(context.ratio * 100)}%` })) : null) : null, channel.directory ? h('span', { className: 'folder mono', title: channel.directory }, channel.directory) : null].filter((node): node is HTMLElement => node !== null);
+}
 /** The tasks of the computer shown, read at most every 30 s for Needs you. */
 let phoneTasks: RemoteTask[] = []; let tasksRead = 0;
 function readTasks() {
@@ -504,12 +637,20 @@ function readTasks() {
 function renderNeeds() {
   const box = document.getElementById('needs-you'); if (!box) return;
   const asking = channels.filter((channel) => channel.attention && (!shownComputer || channel.computer?.id === shownComputer));
-  const flagged = phoneTasks.filter((task) => task.status === 'review' || (task.status === 'working' && task.outcome && task.outcome !== 'finished'));
-  const why = (task: RemoteTask) => task.status === 'review' ? 'ready for review' : task.outcome === 'failed' ? 'channel failed' : task.outcome === 'stopped' ? 'channel stopped' : task.outcome === 'blocked' ? 'waiting for you' : task.outcome === 'unconfirmed' ? 'not confirmed done' : 'gone quiet';
-  box.hidden = !asking.length && !flagged.length;
-  box.replaceChildren(h('h2', {}, 'Needs you ', h('span', { className: 'count waiting' }, String(asking.length + flagged.length))), h('ul', {},
-    ...asking.map((channel) => h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel} needs approval`), h('span', {}, channel.attention ?? '')))),
-    ...flagged.map((task) => h('li', {}, h('button', { type: 'button', className: `need ${task.outcome ?? 'review'}`, onclick: () => showTab('tasks') }, h('strong', {}, task.title), h('span', {}, `${task.channel ? `CH${task.channel} · ` : ''}${why(task)}`))))));
+  // A hierarchy Round Table's plan waiting for approval is Needs you too, as on the computer (needs-you.ts, plan-review).
+  const planned = channels.filter((channel) => channel.review && !channel.attention && (!shownComputer || channel.computer?.id === shownComputer));
+  const flagged = phoneTasks.filter((task) => taskFlag(task));
+  const why = (task: RemoteTask) => taskFlag(task) ?? '';
+  box.hidden = !asking.length && !planned.length && !flagged.length;
+  // Its heading and list are kept and updated in place (audit A2), so a focused request keeps the focus.
+  const count = String(asking.length + planned.length + flagged.length);
+  let heading = box.querySelector<HTMLElement>(':scope > h2'); let items = box.querySelector<HTMLElement>(':scope > ul');
+  if (!heading || !items) { heading = h('h2', {}, 'Needs you ', h('span', { className: 'count waiting' })); items = h('ul'); box.replaceChildren(heading, items); }
+  const badge = heading.querySelector('.count')!; if (badge.textContent !== count) badge.textContent = count;
+  drawKeyed(items, [
+    ...asking.map((channel) => ({ key: `ask:${channel.sessionId}`, element: h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel} needs approval`), h('span', {}, channel.attention ?? ''))) })),
+    ...planned.map((channel) => ({ key: `plan:${channel.sessionId}`, element: h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel}: a Round Table plan waits for your approval`), h('span', {}, channel.title))) })),
+    ...flagged.map((task) => ({ key: `task:${task.id}`, element: h('li', {}, h('button', { type: 'button', className: `need ${task.outcome ?? 'review'}`, onclick: () => showTab('tasks') }, h('strong', {}, task.title), h('span', {}, `${task.channel ? `CH${task.channel} · ` : ''}${why(task)}`))) }))]);
 }
 /** What a channel is, under its name: the engine (unless that is its name), a chat or a Round Table (two agents in one channel), and whose computer. */
 const meta = (channel: RemoteChannel, several: boolean) => [channel.engine === 'custom' ? (channel.agent && channel.title !== channel.agent.name ? channel.agent.name : null) : channel.title !== ENGINE[channel.engine] ? ENGINE[channel.engine] : null, channel.table ? 'Round Table' : channel.chat ? 'Chat' : null, several && !shownComputer ? channel.computer?.name : null].filter(Boolean).join(' · ');
@@ -517,20 +658,25 @@ const meta = (channel: RemoteChannel, several: boolean) => [channel.engine === '
 function showEmpty() { const empty = document.getElementById('empty'); if (empty) empty.hidden = channels.length > 0 || !connected; }
 function renderList() {
   const list = document.getElementById('channel-list'); if (!list) return;
-  renderNeeds(); readTasks();
+  renderNeeds(); readTasks(); readFacts();
   computerSwitcher();
   const shown = channels.filter((channel) => !shownComputer || channel.computer?.id === shownComputer);
   const several = new Set(channels.map((channel) => channel.computer?.id)).size > 1;
-  list.replaceChildren(...shown.map((channel) => h('li', {},
-    h('button', { className: `channel ${state(channel)}`, dataset: tone(channel), onclick: () => showChannel(channel.sessionId) },
+  // Each card is kept while it looks the same and drawn again in its place when it changes (audit A2/A8): an update that
+  // changes nothing on screen (most do: one per input or output) touches nothing, and a focused card keeps the focus.
+  drawKeyed(list, shown.map((channel) => ({ key: channel.sessionId, element: h('li', {},
+    h('button', { className: `channel ${state(channel)}`, dataset: { ...tone(channel), engine: channel.engine }, onclick: () => showChannel(channel.sessionId) },
       avatar(channel.engine, channel.agent),
       h('span', { className: 'main' }, h('span', { className: 'line' }, h('span', { className: 'chip', dataset: { engine: channel.engine } }, `CH${channel.channel}`), h('strong', {}, channel.title)), (meta(channel, several) || channel.account) && h('span', { className: 'line' }, meta(channel, several) && h('small', {}, meta(channel, several)), account(channel))),
       badge(channel, 'tag'),
+      ...factsLines(channel),
       channel.topic && h('span', { className: 'topic' }, channel.topic),
-      channel.attention ? h('span', { className: 'ask' }, channel.attention) : !channel.running && channel.failed && h('span', { className: 'ask failed' }, channel.failed)))));
+      // An approval is listed once, in Needs you above (with its exact request); the card keeps its colour and word.
+      !channel.attention && !channel.running && channel.failed && h('span', { className: 'ask failed' }, channel.failed))) })));
   showEmpty();
-  // Built again when who this phone is (its custom agents among it) is known or changes.
-  const add = document.getElementById('add-wrap'); if (add && add.dataset.agents !== JSON.stringify(me?.agents ?? [])) { const fresh = addMenu(); fresh.dataset.agents = JSON.stringify(me?.agents ?? []); add.replaceWith(fresh); } else if (add) add.hidden = !me?.canRun;
+  // Built again when who this phone is (its custom agents and the engines used there among it) is known or changes.
+  const offered = JSON.stringify([me?.agents ?? [], me?.engines ?? null]);
+  const add = document.getElementById('add-wrap'); if (add && add.dataset.agents !== offered) { const fresh = addMenu(); fresh.dataset.agents = offered; add.replaceWith(fresh); } else if (add) add.hidden = !me?.canRun;
 }
 
 function disposeTerminal() { terminal?.dispose(); terminal = null; fit = null; }
@@ -585,12 +731,13 @@ function requestSize(wait = 200) {
     const key = `${current}:${run}:${cols}x${rows}`;
     if (key === sentSize && !again) return; sentSize = key; askedBefore = asked; asked = { cols, rows };
     const channel = current; const asking = run;
-    // Always with force: the phone asks only while the person holds it, and an unforced request waits for the computer to go unused.
-    void sizeChannel(channel, asking, cols, rows, true).then((held) => { if (current === channel && run === asking) { granted = held; fitText(); } }).catch(() => { sentSize = ''; });
+    // With force: the phone asks only while the person holds it. A watch-only phone may not take a channel by force (the
+    // computer refuses), so it asks without, which the computer only records: it always sees the computer's size.
+    void sizeChannel(channel, asking, cols, rows, !watchesOnly(me)).then((held) => { if (current === channel && run === asking) { granted = held; fitText(); } }).catch(() => { sentSize = ''; });
   }, wait);
 }
 /** Gives the channel being left back to the desktop's size. */
-function leaveChannel() { stopDictation?.(); if (current) void releaseChannel(current).catch(() => {}); sentSize = ''; holding = false; asked = null; askedBefore = null; granted = false; }
+function leaveChannel() { dictation.current?.(); if (current) void releaseChannel(current).catch(() => {}); sentSize = ''; holding = false; asked = null; askedBefore = null; granted = false; }
 function resizeText(step: number) {
   textSize = Math.max(9, Math.min(20, textSize + step)); localStorage.setItem(SIZE_KEY, String(textSize));
   if (terminal) { terminal.options.fontSize = textSize; holding = true; fitText(); requestSize(); }
@@ -603,9 +750,41 @@ function fitText() {
   if (terminal.options.fontSize !== textSize) { terminal.options.fontSize = textSize; requestSize(); }
 }
 
+/**
+ * A channel's screen. From 768 px (a tablet, or a phone on its side wide enough) the channels stay listed beside it, so
+ * one tap moves between them; narrower, the channel takes the screen and the switcher in its header lists them.
+ */
+const wide = matchMedia('(min-width: 768px)');
+wide.addEventListener('change', () => { if (current && !viewer && !botShown()) showChannel(current); });
+function frame(top: Node, ...rest: Node[]) {
+  if (!wide.matches) { app.replaceChildren(top, ...rest); return; }
+  app.replaceChildren(top, h('nav', { id: 'side-list', className: 'side-list', aria: { label: 'Channels' } }), h('div', { className: 'split-main' }, ...rest)); renderSide();
+}
+/** The channels beside the one shown, in the list's order, each a row that opens it. */
+function renderSide() {
+  const side = document.getElementById('side-list'); if (!side) return;
+  let rows = side.querySelector<HTMLElement>(':scope > .side-rows'); if (!rows) { rows = h('div', { className: 'side-rows' }); side.replaceChildren(h('h2', {}, 'Channels'), rows); }
+  drawKeyed(rows, channels.map((item) => ({ key: item.sessionId, element: h('button', { type: 'button', className: `switch-row${item.sessionId === current ? ' current' : ''}`, aria: { current: item.sessionId === current ? 'page' : 'false' }, onclick: () => { if (item.sessionId !== current) showChannel(item.sessionId); } },
+    h('span', { className: 'chip', dataset: { engine: item.engine } }, `CH${item.channel}`), h('span', { className: 'switch-name' }, item.title), badge(item)) })));
+}
+/** While no computer answers: said in words over the channel, not only by the header's dot turning amber. */
+function offlineNote() {
+  const where = activeTarget().name ?? homeName() ?? 'the computer';
+  return h('p', { className: 'banner warning offline-note', hidden: connected, aria: { role: 'status' } }, `Reconnecting to ${where}… The last screen stays, and typing waits until it answers.`);
+}
 function showChannel(sessionId: string) {
-  enterInner(); leaveScreen();
-  if (current !== sessionId) leaveChannel();
+  // What this channel draws with, loaded first: shown again once it is here, if it is still the channel asked for.
+  const wanted = channels.find((item) => item.sessionId === sessionId); const isChat = Boolean(wanted?.chat && wanted.engine !== 'shell');
+  if (isChat ? !chatModule : !xtermModule) {
+    // The channel shown before is left now, as below: once `current` names this one, the second pass would not leave it.
+    enterInner(); leaveScreen(); if (current !== sessionId) { leaveChannel(); closeSheets(); } disposeTerminal(); closeChat(); closeScreen(); shownChat = null; current = sessionId;
+    app.replaceChildren(h('p', { className: 'dim', aria: { role: 'status' } }, 'Opening…'));
+    void (isChat ? loadChat() : loadXterm()).then(() => { if (current === sessionId) showChannel(sessionId); }, () => { if (current === sessionId) app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, 'This channel could not be opened. Check the connection, then try again.')); });
+    return;
+  }
+  enterInner(); leaveScreen(); closeScreen();
+  // Another channel: the sheets of the one left go with it. The same one drawn again (its state changed) keeps its open sheet.
+  if (current !== sessionId) { leaveChannel(); closeSheets(); }
   current = sessionId; run = null; holding = true; granted = false; freshScreen = true; disposeTerminal();
   const channel = channels.find((item) => item.sessionId === sessionId);
   // Set again below if this one is a chat, so a terminal shown after a chat is not taken for that chat.
@@ -614,18 +793,23 @@ function showChannel(sessionId: string) {
   // A Gemini chat too (one that leads a Round Table, from 1.39), and a custom agent's ACP chat (phase 2); only Claude Code
   // and Codex chats open a table from here.
   if (channel?.chat && channel.engine !== 'shell') {
-    holding = false; shownChat = `${channel.sessionId}:${channel.runId}:${channel.running}`;
+    holding = false; shownChat = chatKey(channel);
     const container = h('main', { className: 'chat-host' });
     // Where Start, Stop and Restart say why they failed: a chat has no send-error line of its own here.
-    app.replaceChildren(header(showList, h('span', { className: 'title', id: 'channel-title' }), controlsBox(channel)), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
-    unmountChat = mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(channel.agent ? { agentName: channel.agent.name } : {}),
+    frame(header(showList, h('h1', { className: 'title', id: 'channel-title' }), switcherButton(), controlsBox(channel)), offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
+    unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
       ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
-      follow: (id) => follow(id, (event) => { if (event.type === 'chat') receiveChat(event.data); else if (event.type === 'chat-replay') receiveReplay(event.data); }, () => {}, () => {}) });
+      // The whole conversation from inside the chat (a custom agent's chat has no transcript on the computer).
+      ...(channel.engine !== 'custom' ? { transcript: () => readTranscript(sessionId) } : {}),
+      ...(channel.engine === 'claude' ? { context: () => readContext(sessionId) } : {}),
+      follow: (id) => follow(id, (event) => { if (event.type === 'chat') chatModule?.receiveChat(event.data); else if (event.type === 'chat-replay') chatModule?.receiveReplay(event.data); }, () => {}, () => {}, false) });
     renderChannel(); listen(sessionId);
     return;
   }
-  const title = h('span', { className: 'title', id: 'channel-title' });
-  const waiting = h('p', { id: 'waiting', className: 'banner waiting', hidden: true, aria: { role: 'status' } });
+  const title = h('h1', { className: 'title', id: 'channel-title' });
+  const waiting = h('div', { id: 'waiting', className: 'banner waiting', hidden: true, aria: { role: 'status' } });
+  const stopped = h('p', { id: 'stopped', className: 'banner neutral', hidden: true, aria: { role: 'status' } });
+  const watchNote = h('p', { id: 'watch-only', className: 'banner neutral', hidden: true, aria: { role: 'note' } }, WATCH_ONLY);
   const output = h('div', { id: 'output', className: 'terminal', aria: { label: 'Channel output' } });
   const problem = h('p', { id: 'send-error', className: 'error', aria: { role: 'alert' } });
   const sendingLine = h('p', { id: 'sending', className: 'dim sending', hidden: true, aria: { role: 'status' } }, 'Sending…');
@@ -651,14 +835,16 @@ function showChannel(sessionId: string) {
   // The channel's tools sit with the keys, under the thumb, leaving the header room for the channel's name.
   const tools = h('div', { className: 'tools', hidden: localStorage.getItem(MORE_KEY) !== 'open', aria: { role: 'toolbar', label: 'Channel' } }, h('button', { type: 'button', onclick: () => showCopy(), aria: { label: 'Copy text from the channel' } }, 'Copy'),
     channel && (channel.engine === 'claude' || channel.engine === 'codex' || channel.engine === 'gemini') ? h('button', { type: 'button', onclick: () => void showConversation(sessionId), title: 'The whole conversation, including what was said before restarts' }, 'Conversation') : null,
-    h('button', { type: 'button', onclick: () => resizeText(-1), aria: { label: 'Smaller text' } }, 'A−'), h('button', { type: 'button', onclick: () => resizeText(1), aria: { label: 'Larger text' } }, 'A+'));
+    pictureButton(sessionId),
+    h('button', { type: 'button', onclick: () => resizeText(-1), aria: { label: 'A− smaller text' } }, 'A−'), h('button', { type: 'button', onclick: () => resizeText(1), aria: { label: 'A+ larger text' } }, 'A+'));
   // Touching anything in the channel (the screen, the keys, the message box) is using it.
   const selected = h('div', { className: 'select-bar', hidden: true, aria: { role: 'toolbar', label: 'Selected text' } });
   const computerSize = h('p', { id: 'computer-size', className: 'dim computer-size', hidden: true, aria: { role: 'status' } }, 'Shown at the computer’s size, where it was last used. Touch the screen to bring it to this phone.');
-  app.replaceChildren(header(showList, title, switcherButton(), ...(channel ? [controlsBox(channel)] : [])), h('main', { className: 'channel-view', onpointerdown: useChannel }, waiting, computerSize, output, selected, problem, sendingLine, extra, tools, keys, form));
-  terminal = new Terminal({ cols: channel?.cols ?? 80, rows: channel?.rows ?? 24, fontFamily: TERMINAL_FONT, fontSize: textSize, lineHeight: 1.2, scrollback: 3000, cursorBlink: false, allowProposedApi: true,
+  frame(header(showList, title, switcherButton(), ...(channel ? [controlsBox(channel)] : [])), h('main', { className: 'channel-view', id: 'channel-view', onpointerdown: useChannel }, offlineNote(), waiting, stopped, watchNote, computerSize, output, selected, problem, sendingLine, extra, tools, keys, form));
+  // Always readable by VoiceOver or TalkBack: a phone shows one terminal at a time, so the accessibility tree costs little (audit P1).
+  terminal = new xtermModule!.Terminal({ cols: channel?.cols ?? 80, rows: channel?.rows ?? 24, fontFamily: TERMINAL_FONT, fontSize: textSize, lineHeight: 1.2, scrollback: 3000, screenReaderMode: true, cursorBlink: false, allowProposedApi: true,
     theme: { ...TERMINAL_THEME, cursor: channel ? ENGINE_CURSOR[channel.engine] : TERMINAL_THEME.cursor } });
-  measureLikeTheCLIs(terminal); fit = new FitAddon(); terminal.loadAddon(fit);
+  measureLikeTheCLIs(terminal); fit = new xtermModule!.FitAddon(); terminal.loadAddon(fit);
   terminal.open(output);
   // The terminal only shows the channel. Typed straight into it, a phone keyboard's autocorrect and predictions rewrite
   // words as they are typed and every rewrite reaches the CLI, garbling the text; so tapping the terminal opens the
@@ -778,29 +964,33 @@ function showCopy() {
   const text = lines.join('\n');
   const body = h('pre', { className: 'copy-text', tabIndex: 0 }, text || '(Nothing to copy yet.)');
   const status = h('span', { className: 'dim', aria: { live: 'polite' } });
-  const close = () => sheet.remove();
+  let close = () => {};
   const copyAll = h('button', { className: 'primary', type: 'button', onclick: async () => {
     try { await navigator.clipboard.writeText(text); status.textContent = 'Copied.'; }
     catch { const range = document.createRange(); range.selectNodeContents(body); const selection = getSelection(); selection?.removeAllRanges(); selection?.addRange(range); status.textContent = 'Selected: use Copy from the menu.'; }
   } }, 'Copy all');
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'Copy text' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, 'Copy text'), status, copyAll, h('button', { className: 'icon small', type: 'button', onclick: close }, 'Done')),
+    h('div', { className: 'copy-bar' }, h('strong', {}, 'Copy text'), status, copyAll, h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')),
     h('p', { className: 'dim' }, 'Press and hold to select part of it, or copy it all.'), body);
-  document.body.append(sheet); body.scrollTop = body.scrollHeight;
+  close = openSheet(sheet); body.scrollTop = body.scrollHeight;
 }
 
 /**
  * A Claude Code, Codex or Gemini channel's whole conversation, from its CLI's transcript on the computer: the screen shows only
  * the current run, so this is where what was said before a restart can be read again.
  */
+/** A channel's whole conversation from its CLI's transcript on its computer (null when there is none). */
+async function readTranscript(sessionId: string) { return (await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript }).transcript; }
+/** How full a chat's context is and when it last replied (null from a computer that cannot say), for the idle compact offer. */
+async function readContext(sessionId: string) { return (await (await api(`/api/run-context?sessionId=${encodeURIComponent(sessionId)}`)).json() as { context: RunContext }).context; }
 async function showConversation(sessionId: string) {
   const status = h('span', { className: 'dim', aria: { live: 'polite' } }, 'Reading…');
   const body = h('div', { className: 'copy-text conversation', tabIndex: 0 });
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'Conversation' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, 'Conversation'), status, h('button', { className: 'icon small', type: 'button', onclick: () => sheet.remove() }, 'Done')), body);
-  document.body.append(sheet);
+    h('div', { className: 'copy-bar' }, h('strong', {}, 'Conversation'), status, h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')), body);
+  const close = openSheet(sheet);
   try {
-    const { transcript } = await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript };
+    const transcript = await readTranscript(sessionId);
     if (!transcript?.messages.length) { status.textContent = ''; body.append(h('p', { className: 'dim' }, 'No saved conversation yet. It appears once the agent has answered in this channel.')); return; }
     status.textContent = transcript.messages.length === 200 ? 'Latest 200 messages' : '';
     for (const message of transcript.messages) {
@@ -816,18 +1006,64 @@ async function showConversation(sessionId: string) {
 
 function renderChannel() {
   const channel = channels.find((item) => item.sessionId === current); if (!channel) return;
-  updateSwitcher();
+  updateSwitcher(); seenHere(); renderSide();
   const title = document.getElementById('channel-title');
-  // Two lines, so the name keeps its room beside the channel's buttons: CH2 and the name, then the state and the account.
-  title?.replaceChildren(h('span', { className: 'title-line' }, h('span', { className: 'chip', dataset: { engine: channel.engine } }, `CH${channel.channel}`), h('span', { className: 'title-name' }, channel.title)), h('span', { className: 'title-line' }, badge(channel, `state-${state(channel)}`), account(channel)));
+  // Two lines, so the name keeps the most room beside the channel's buttons: the name, then CH2, the state and the account.
+  title?.replaceChildren(h('span', { className: 'title-line' }, h('span', { className: 'title-name' }, channel.title)), h('span', { className: 'title-line' }, h('span', { className: 'chip', dataset: { engine: channel.engine } }, `CH${channel.channel}`), badge(channel), account(channel)));
   const controls = document.getElementById('channel-controls'); if (controls && controls.dataset.key !== controlsKey(channel)) controls.replaceWith(controlsBox(channel));
-  const waiting = document.getElementById('waiting');
-  if (waiting) { waiting.hidden = !channel.attention; waiting.textContent = channel.attention ? `Waiting for you: ${channel.attention}` : ''; }
+  renderWaiting(channel); renderStopped(channel);
   // A chat has no screen to size or reset: its view follows the conversation itself.
   if (channel.chat) return;
   // A restarted channel is a new process: its screen starts afresh, as on the desktop, at the desktop's size until the phone's is granted.
   if (channel.runId && channel.runId !== run) { run = channel.runId; granted = false; inOrder((screen) => screen.reset()); requestSize(); }
   if (channel.cols && channel.rows) resizeTo(channel.cols, channel.rows);
+}
+
+/**
+ * What the channel waits for, and, for an approval this phone may answer, Allow and Deny: they send the CLI's own answer
+ * (shared/terminal-approval.ts) through the same input as the keys. A watch-only phone, a question the agent asks and a
+ * plain terminal get the words alone. Drawn again only when what it waits for changes, so a press is not lost.
+ */
+function renderWaiting(channel: RemoteChannel) {
+  const box = document.getElementById('waiting'); if (!box) return;
+  const offered = waitingAnswer(channel, me, answered);
+  const key = channel.attention ? `${channel.runId}|${channel.attentionId ?? channel.attention}|${offered}` : '';
+  box.hidden = !channel.attention; if (box.dataset.key === key) return; box.dataset.key = key;
+  if (!channel.attention) { box.replaceChildren(); return; }
+  const text = h('span', { className: 'banner-text' }, h('strong', {}, 'Needs you: '), channel.attention);
+  if (offered === 'answered') { box.replaceChildren(h('div', { className: 'banner-body' }, text, h('span', { className: 'dim', role: 'status' }, ANSWERED))); return; }
+  // An approval whose keys Trace does not know (Gemini, a custom agent): answered on the screen, with its own keys.
+  if (offered === 'keys') { box.replaceChildren(h('div', { className: 'banner-body' }, text, h('small', { className: 'dim' }, 'Answer it on the screen below, with the keys it shows.'))); return; }
+  const keys = offered === 'buttons' ? approvalKeys(channel.engine, channel.waitingFor) : null;
+  if (!keys) { box.replaceChildren(text); return; }
+  const asked = channel.attentionId!;
+  const answer = (data: string, said: string) => async () => {
+    for (const button of buttons.querySelectorAll('button')) button.disabled = true; sent.textContent = 'Sending…';
+    // Answered meanwhile (on the computer, another phone): said, and the request is shown as answered, without buttons.
+    if (await type(data, asked, () => { answered.add(asked); delete box.dataset.key; renderChannel(); })) sent.textContent = said;
+    else if (!answered.has(asked)) { sent.textContent = ''; for (const button of buttons.querySelectorAll('button')) button.disabled = false; }
+  };
+  const sent = h('span', { className: 'dim', aria: { live: 'polite' } });
+  const buttons = h('div', { className: 'row approval' }, h('button', { type: 'button', className: 'allow primary', onclick: answer(keys.allow, 'Allowed. Waiting for the agent…') }, 'Allow'), h('button', { type: 'button', onclick: answer(keys.deny, 'Denied. Waiting for the agent…') }, 'Deny'), sent);
+  box.replaceChildren(h('div', { className: 'banner-body' }, text, buttons));
+}
+/** Requests this phone heard were already answered (their attention ids): shown so, without buttons, until the channel moves on (pruneAnswered). */
+const answered = new Set<string>();
+/**
+ * A terminal channel that is not running says so, and why it cannot be typed into from here: Start is in the header for
+ * a phone that may start agents; otherwise it is started on the computer, or the phone allowed to start it there.
+ */
+function renderStopped(channel: RemoteChannel) {
+  const line = document.getElementById('stopped'); const view = document.getElementById('channel-view'); if (!line || !view) return;
+  const mine = Boolean(me?.canRun && (!channel.computer || channel.computer.id === me.computer));
+  line.hidden = channel.running;
+  line.textContent = channel.running ? '' : mine ? 'Not running. Start it with Start at the top to type into it.' : `Not running. Start it in Trace on the computer. To start it from this phone, turn on Can start and stop agents for it in ${PHONE_ACCESS_PLACE}.`;
+  view.classList.toggle('not-running', !channel.running);
+  for (const control of view.querySelectorAll<HTMLButtonElement | HTMLInputElement>('.keys button, .compose input, .compose button')) control.disabled = !channel.running;
+  // A watch-only phone gets no keys and no message box, only the line saying how to allow it (More keeps Copy and the text size).
+  const watching = watchesOnly(me); const note = document.getElementById('watch-only'); if (note) note.hidden = !watching;
+  for (const control of view.querySelectorAll<HTMLElement>('.keys button:not(.more), .compose')) control.hidden = watching;
+  const picture = document.getElementById('paste-picture'); if (picture) picture.hidden = !pastesPicture(channel, me);
 }
 
 /**
@@ -841,8 +1077,11 @@ function resizeTo(cols: number, rows: number) {
   inOrder((screen) => { if (screen.cols !== cols || screen.rows !== rows) screen.resize(cols, rows); fitText(); });
 }
 
-/** Sends input to the channel being shown; true once the computer has taken it. */
-async function type(data: string) {
+/**
+ * Sends input to the channel being shown; true once the computer has taken it. `attention`: an approval's answer names
+ * the request; refused because it was answered meanwhile, `answered` is called instead of showing an error.
+ */
+async function type(data: string, attention?: string, answered?: () => void) {
   const channel = channels.find((item) => item.sessionId === current); const problem = document.getElementById('send-error');
   if (problem) problem.textContent = '';
   if (!channel?.runId || channel.runId !== run) { if (problem) problem.textContent = 'This channel is not running. Start it in Trace on your computer.'; return false; }
@@ -850,24 +1089,48 @@ async function type(data: string) {
   // A slow network: say the key is on its way, so a tap that shows nothing yet is not taken for one that was lost.
   // A status, not the alert line; it stays while any key is still on its way.
   sending++; const slow = setTimeout(() => { const line = document.getElementById('sending'); if (line && sending) line.hidden = false; }, 1000);
-  try { await send(channel.sessionId, run, data); return true; }
+  try { await send(channel.sessionId, run, data, attention); return true; }
   // Only this app's own computer unpairing the phone means pairing again; another computer's key being removed does not.
-  catch (e) { if (e instanceof Unpaired && e.home) showPair(e.message); else if (problem) problem.textContent = e instanceof Unpaired ? 'That computer no longer accepts this phone. Remove and add it again under Settings → Phone access there.' : (e as Error).message; return false; }
+  catch (e) { if (answered && (e as { status?: number }).status === 409 && (e as Error).message === ANSWERED) answered();
+    else if (e instanceof Unpaired && e.home) showPair(e.message); else if (problem) problem.textContent = e instanceof Unpaired ? `That computer no longer accepts this phone. Remove and add it again under ${PHONE_ACCESS_PLACE} there.` : (e as Error).message; return false; }
   finally { clearTimeout(slow); const line = document.getElementById('sending'); if (!--sending && line) line.hidden = true; }
 }
+/**
+ * A picture from this phone for the channel shown (a Claude Code or Codex terminal on this computer): the computer puts it on ITS clipboard,
+ * replacing what was copied there, and pastes it with the CLI's image key. Asked first, as that side effect is the computer's person's too.
+ */
+function pictureButton(sessionId: string) {
+  const input = h('input', { type: 'file', accept: 'image/png,image/jpeg', hidden: true, aria: { label: 'Choose a picture' } });
+  const button = h('button', { type: 'button', id: 'paste-picture', hidden: true, title: 'Paste a picture into this channel through the computer’s clipboard', onclick: () => input.click() }, 'Picture');
+  input.onchange = async () => {
+    const file = input.files?.[0]; input.value = ''; const line = document.getElementById('send-error'); if (!file || !line) return; line.textContent = '';
+    const refused = pictureProblem(file.type, file.size); if (refused) { line.textContent = refused; return; }
+    const channel = channels.find((item) => item.sessionId === sessionId);
+    if (!channel?.runId || channel.runId !== run) { line.textContent = 'This channel is not running. Start it in Trace on your computer.'; return; }
+    if (!confirm(`Paste this picture into CH${channel.channel}? It is put on the computer’s clipboard, replacing whatever was copied there, and pasted into the channel.`)) return;
+    button.disabled = true; line.textContent = '';
+    try {
+      const image = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(',')[1] ?? ''); reader.onerror = () => reject(new Error('That picture could not be read.')); reader.readAsDataURL(file); });
+      await api('/api/paste-image', { method: 'POST', body: JSON.stringify({ sessionId, runId: channel.runId, image }) });
+    } catch (e) { if (e instanceof Unpaired && e.home) showPair(e.message); else line.textContent = (e as Error).message; }
+    finally { button.disabled = false; }
+  };
+  return h('span', {}, button, input);
+}
 /** Stops the dictation that is listening, if any (leaving the channel stops it). */
-let stopDictation: (() => void) | null = null;
+const dictation: { current: (() => void) | null } = { current: null };
 const MIC = '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>';
 /** Speak instead of typing: the words fill the message box (after what is there), and Send still sends them. */
 function micButton(field: HTMLInputElement, sessionId: string) {
   const button = h('button', { type: 'button', className: 'mic icon-only', title: 'Speak a message', aria: { label: 'Speak a message', pressed: 'false' } }); button.innerHTML = iconSvg(MIC);
   const listening = (on: boolean) => { button.classList.toggle('listening', on); button.setAttribute('aria-pressed', String(on)); field.placeholder = on ? 'Listening… tap the microphone to stop' : 'Type here, then Send'; };
   button.onclick = () => {
-    if (stopDictation) { stopDictation(); return; }
+    if (dictation.current) { dictation.current(); return; }
     const problem = document.getElementById('send-error'); if (problem) problem.textContent = '';
     const before = field.value; listening(true);
-    stopDictation = startDictation((spoken) => { if (current !== sessionId) return; field.value = withSpoken(before, spoken); drafts.set(sessionId, field.value); },
-      (error) => { stopDictation = null; listening(false); const line = document.getElementById('send-error'); if (error && line && current === sessionId) line.textContent = error; });
+    // A start that failed at once is not kept (listenInto): its stop does nothing, and every later tap only "stopped" it.
+    listenInto(dictation, (spoken) => { if (current !== sessionId) return; field.value = withSpoken(before, spoken); drafts.set(sessionId, field.value); },
+      (error) => { listening(false); const line = document.getElementById('send-error'); if (error && line && current === sessionId) line.textContent = error; });
   };
   return button;
 }
@@ -875,17 +1138,20 @@ function micButton(field: HTMLInputElement, sessionId: string) {
 let sending = 0;
 
 function onEvent(event: StreamEvent) {
-  if (event.type === 'chat') { receiveChat(event.data); return; }
-  if (event.type === 'chat-replay') { receiveReplay(event.data); return; }
-  if (event.type === 'me') { me = event.data; renderList(); if (current) showChannel(current); return; }
+  // A chat's events come only while its view (and so the chat module) is shown.
+  if (event.type === 'chat') { chatModule?.receiveChat(event.data); return; }
+  if (event.type === 'chat-replay') { chatModule?.receiveReplay(event.data); return; }
+  // A bot's chat is no channel: drawn again as itself when what this phone may do changes (its message box comes or goes).
+  if (event.type === 'me') { me = event.data; renderList(); tabAgain(); const bot = botShown(); if (bot) void showBotChat(bot.botId, bot.name); else if (current) showChannel(current); return; }
+  if (event.type === 'bot-chats') { botShown()?.again(); window.dispatchEvent(new Event(BOT_CHATS_EVENT)); return; }
   if (event.type === 'version') { computerVersion(event.data); return; }
   if (event.type === 'channels') {
-    channels = event.data; renderList(); renderChannel();
+    channels = event.data; pruneAnswered(answered, channels); renderList(); renderChannel();
     // A chat shown here that started, stopped or restarted is drawn again for its new run.
     const shown = channels.find((item) => item.sessionId === current);
     // Drawn again when the chat starts, stops or restarts, and when the channel turns out to be a chat (or not) after it
     // was opened as the other kind: opened from an alert before the list arrived, it was drawn as a terminal and stayed one.
-    const wanted = shown?.chat && shown.engine !== 'shell' ? `${shown.sessionId}:${shown.runId}:${shown.running}` : null;
+    const wanted = shown?.chat && shown.engine !== 'shell' ? chatKey(shown) : null;
     if (shown && wanted !== shownChat) showChannel(shown.sessionId);
     // The list that arrives after an alert was tapped (on connecting, or just after) decides whether its channel opens.
     if (opening) { const id = opening; opening = null; if (channels.some((item) => item.sessionId === id)) showChannel(id); }
@@ -925,7 +1191,7 @@ window.addEventListener('resize', () => requestSize()); window.visualViewport?.a
 document.addEventListener('visibilitychange', () => {
   if (!current) return;
   // Coming back asks for nothing until the phone is touched (herdr: only use moves the size).
-  if (document.visibilityState === 'visible') { sentSize = ''; fitText(); }
+  if (document.visibilityState === 'visible') { sentSize = ''; fitText(); seenHere(); }
   else { void releaseChannel(current).catch(() => {}); sentSize = ''; holding = false; granted = false; }
 });
 /** Back at the front, or back online: a stream that died while the phone slept is replaced (after a moment for what was held up to arrive). */
@@ -934,32 +1200,86 @@ document.addEventListener('visibilitychange', wake); window.addEventListener('on
 // Alerts arrive through the service worker; tapping one opens its channel.
 if ('serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/sw.js').catch(() => {});
-  navigator.serviceWorker.addEventListener('message', (event) => { const id = (event.data as { open?: string }).open; if (id && token.get()) openChannel(id); });
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const data = event.data as { open?: string; view?: string; botId?: string | null }; if (!token.get()) return;
+    if (data.view === 'bots') showTab('more', 'bots', data.botId ?? null); else if (data.open) openChannel(data.open);
+  });
 }
 /**
  * The switcher in a channel's header (herdr's mobile switch): how many other channels need you, and a list with those
  * first, then the running ones, then the rest; one tap opens a channel without going back to the list.
  */
+/** Its own class: `.switcher` is the list's computer picker, whose bottom margin pushed this button to the top of the bar. Fixed markup: lucide's Layers. */
+const LAYERS = '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>';
 function switcherButton() {
-  return h('button', { id: 'switcher', type: 'button', className: 'switcher', onclick: () => showSwitcher(), aria: { label: 'Switch channel' } }, '☰');
+  const button = h('button', { id: 'switcher', type: 'button', className: 'small channel-switcher', onclick: () => showSwitcher(), aria: { label: 'Switch channel', haspopup: 'dialog' } }); button.innerHTML = iconSvg(LAYERS); return button;
 }
 function updateSwitcher() {
   const button = document.getElementById('switcher'); if (!button) return;
-  const waiting = channels.filter((item) => item.sessionId !== current && Boolean(item.attention)).length;
-  button.replaceChildren('☰', ...(waiting ? [h('span', { className: 'count waiting', aria: { label: `${waiting} need you` } }, String(waiting))] : []));
+  const waiting = channels.filter((item) => item.sessionId !== current && channelState(item) === 'waiting').length;
+  // Drawn again only when the count changes (audit A8), not at every update.
+  if (button.dataset.waiting === String(waiting)) return; button.dataset.waiting = String(waiting);
+  button.innerHTML = iconSvg(LAYERS); if (waiting) button.append(h('span', { className: 'count waiting', aria: { hidden: 'true' } }, String(waiting)));
   button.setAttribute('aria-label', waiting ? `Switch channel, ${waiting} need you` : 'Switch channel');
 }
 function showSwitcher() {
   document.getElementById('switch-sheet')?.remove();
-  const close = () => sheet.remove();
-  const rows = switcherOrder(channels).map((item) => h('button', { type: 'button', className: `switch-row${item.sessionId === current ? ' current' : ''}`, onclick: () => { close(); if (item.sessionId !== current) showChannel(item.sessionId); } },
+  let close = () => {};
+  const rows = switcherOrder(channels).map((item) => h('button', { type: 'button', className: `switch-row${item.sessionId === current ? ' current' : ''}`, aria: { current: item.sessionId === current ? 'true' : 'false' }, onclick: () => { close(); if (item.sessionId !== current) showChannel(item.sessionId); } },
     h('span', { className: 'chip', dataset: { engine: item.engine } }, `CH${item.channel}`), h('span', { className: 'switch-name' }, item.title), badge(item)));
-  const sheet = h('div', { id: 'switch-sheet', className: 'switch-sheet', aria: { role: 'dialog', label: 'Switch channel' } },
-    h('div', { className: 'switch-panel' }, h('div', { className: 'switch-head' }, h('strong', {}, 'Channels'), h('button', { type: 'button', onclick: close }, 'Close')), ...rows));
+  const sheet = h('div', { id: 'switch-sheet', className: 'switch-sheet', aria: { role: 'dialog', modal: 'true', label: 'Switch channel' } },
+    h('div', { className: 'switch-panel' }, h('div', { className: 'switch-head' }, h('strong', {}, 'Channels'), h('button', { type: 'button', onclick: () => close() }, 'Close')), ...rows));
   sheet.addEventListener('click', (event) => { if (event.target === sheet) close(); });
-  document.body.append(sheet);
+  close = openSheet(sheet);
 }
 
+/**
+ * A bot's chat the computer runs on its Bots page (docs/bots.md, section 22): no channel, so it opens from Bots, by its bot.
+ * Running, it is followed, written to and answered as a channel's chat (the computer counts it as one of its own for that);
+ * stopped, its saved conversation shows and a message to it starts it there (POST /api/bot-chat). A watch-only phone
+ * reads it and writes nothing (the computer refuses with 403 all the same).
+ */
+async function showBotChat(botId: string, name: string) {
+  enterInner(); leaveScreen(); closeScreen(); leaveChannel(); closeSheets(); disposeTerminal(); closeChat(); shownChat = null; current = null; shownBot = null;
+  // Another screen opened while this one was being read (a tab, a channel): it stays, and this chat is not drawn over it.
+  const opening = h('p', { className: 'dim', aria: { role: 'status' } }, 'Opening…'); app.replaceChildren(opening);
+  const read = async () => (await (await api('/api/bot-chats')).json() as RemoteBotChat[]).find((chat) => chat.botId === botId);
+  let module: ChatModule; let entry: RemoteBotChat | undefined;
+  try { module = chatModule ?? await loadChat(); entry = await read(); } catch (error) { if (opening.isConnected) app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, (error as Error).message)); return; }
+  if (!opening.isConnected) return;
+  if (!entry) { app.replaceChildren(h('p', { className: 'error', aria: { role: 'alert' } }, `${name} has no chat on the computer now.`)); return; }
+  // Still a channel in the computer's workspace (docs/bots.md, section 22.6): opened as that channel, which the phone lists while it runs.
+  if (entry.workspace) {
+    if (channels.some((channel) => channel.sessionId === entry!.sessionId)) { showChannel(entry.sessionId); return; }
+    app.replaceChildren(header(() => showTab('more', 'bots', botId), h('h1', { className: 'title' }, `${name}’s chat`)), h('p', { className: 'dim', aria: { role: 'status' } }, `${name}’s chat is a channel on the computer, and it is not running. It opens here once it runs there.`)); return;
+  }
+  const sessionId = entry.sessionId; let drawn = '';
+  // Stopped: its saved conversation, read on the computer. Either way its next run goes on in this thread.
+  let saved: ChannelTranscript = null; if (!entry.running) try { saved = (await (await api(`/api/transcript?sessionId=${encodeURIComponent(sessionId)}`)).json() as { transcript: ChannelTranscript }).transcript; } catch { /* Shown without it. */ }
+  if (!opening.isConnected) return;
+  current = sessionId;
+  const container = h('main', { className: 'chat-host' }); const bar = header(() => showTab('more', 'bots', botId), h('h1', { className: 'title' }, h('span', { className: 'title-line' }, h('span', { className: 'title-name' }, `${name}’s chat`))));
+  bar.querySelector('button.icon')?.setAttribute('aria-label', 'Back to Bots');
+  app.replaceChildren(bar, offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
+  const agent = entry.agentName ?? (entry.engine === 'codex' ? 'Codex' : entry.engine === 'claude' ? 'Claude' : 'Agent');
+  module.showSaved(sessionId, saved, agent);
+  const mount = (now: RemoteBotChat) => { if (current !== sessionId) return; drawn = `${now.runId}:${now.running}`; closeChat(); unmountChat = module.mountChat(container, { sessionId, runId: now.runId, engine: now.engine, running: now.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(now.agentName ? { agentName: now.agentName } : {}),
+    // A message to it while it is stopped: the computer starts it and sends it; drawn again once it runs.
+    wake: async (text, images) => {
+      const answer = await (await api('/api/bot-chat', { method: 'POST', body: JSON.stringify({ botId, text, images }) })).json() as { queued?: true };
+      if (answer.queued) alertText(`All ${BOT_CHAT_LIMIT} of the computer’s bots’ chats are busy: your message goes as soon as one is free.`);
+      for (let tries = 0; tries < 60 && current === sessionId; tries++) { const next = await read().catch(() => undefined); if (next?.running) { if (`${next.runId}:${next.running}` !== drawn) mount(next); return; } await new Promise((resolve) => setTimeout(resolve, 1000)); }
+    } }); };
+  // Its replies so far are read on this phone, and each that ends while it is on the screen (docs/bots.md, section 24).
+  mount(entry); listen(sessionId); repliesSeen.mark(botId, entry.replies);
+  // Its chat starts and stops by itself on the computer (a routine, its idle stop): drawn again for its new run, so a
+  // message goes to the run there is now, or starts one. Its thread stays (showSaved).
+  shownBot = { botId, name, sessionId, again: () => { void read().then((next) => { if (!next || current !== sessionId) return; if (document.visibilityState === 'visible') repliesSeen.mark(botId, next.replies); if (`${next.runId}:${next.running}` !== drawn) mount(next); }, () => {}); } };
+}
+/** The bot's chat shown now (showBotChat), which is no channel: what leaves it is `current` changing. */
+let shownBot: { botId: string; name: string; sessionId: string; again: () => void } | null = null;
+/** The bot whose chat is on the screen, or null once another screen took its place. */
+const botShown = () => shownBot && shownBot.sessionId === current ? shownBot : null;
 /** Opens the channel an alert was for: now if the phone knows it, otherwise once the next channel list includes it. */
 function openChannel(id: string) {
   if (channels.some((item) => item.sessionId === id)) { opening = null; showChannel(id); return; }
@@ -967,5 +1287,8 @@ function openChannel(id: string) {
   opening = id; showList();
 }
 const linked = location.hash.startsWith('#channel=') ? decoded(location.hash.slice(9)) || null : null;
+/** A bot's alert opened the app: `#bots`, or `#bots=<bot id>` for one bot. */
+const botsLink = location.hash === '#bots' || location.hash.startsWith('#bots=') ? { bot: location.hash.startsWith('#bots=') ? decoded(location.hash.slice(6)) || null : null } : null;
 if (!token.get() || location.hash.startsWith(PAIRING_PREFIX)) showPair();
+else if (botsLink) { history.replaceState(null, '', '/'); showList(); showTab('more', 'bots', botsLink.bot); }
 else { if (linked) history.replaceState(null, '', '/'); showList(); if (linked) openChannel(linked); }

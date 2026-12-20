@@ -1,9 +1,22 @@
 /** Gemini is Google's Gemini CLI (`agy`), from 1.43.0. */
-export type AccountProvider = 'claude' | 'codex' | 'gemini' | 'github';
+/**
+ * How Gemini CLI (`agy`) is installed, as Google's own page says it (https://antigravity.google/docs/getting-started?tab=cli,
+ * checked 2026-12-13): its installer script for macOS and Linux, and for PowerShell on Windows. Accounts shows the line and
+ * opens the page (until 2026-12-13 it had neither for Gemini, and Agents' How to install led nowhere).
+ */
+export const GEMINI_INSTALL = { page: 'https://antigravity.google/docs/getting-started?tab=cli', mac: 'curl -fsSL https://antigravity.google/cli/install.sh | bash', windows: 'irm https://antigravity.google/cli/install.ps1 | iex' } as const;
+/** `hermes`: Hermes Agent (Nous Research), a ready-made custom agent (shared/agent-catalog.ts): checked and listed only once that agent is added and turned on here. */
+export type AccountProvider = 'claude' | 'codex' | 'gemini' | 'github' | 'hermes';
+/** The choice of no named profile, in every account list (a channel's, a bot's, Accounts'): the sign-in the CLI already has. */
+export const DEFAULT_ACCOUNT = 'Default account (the CLI’s own sign-in)';
 export interface ClaudeAccountProfile { id: string; name: string; createdAt: string }
 /** What a Claude sign-in is called on its channels, and which of the account colours it gets. */
 export interface AccountLabel { name: string; tone: number }
-export interface AccountLabels { default: AccountLabel | null; profiles: Record<string, AccountLabel> }
+/**
+ * `sameAccount`: named profiles signed in to one Claude account (its email and organization, and the profiles' names), so they share its
+ * limits; usually a profile meant for another account that the browser signed in to the one it already had.
+ */
+export interface AccountLabels { default: AccountLabel | null; profiles: Record<string, AccountLabel>; sameAccount?: { email: string; organization: string | null; names: string[] }[] }
 export interface AccountConnection {
   profileId?: string;
   provider: AccountProvider;
@@ -14,6 +27,8 @@ export interface AccountConnection {
   message: string;
   canLogin: boolean;
   checkedAt: string;
+  /** A problem the CLI reports with a working sign-in (Hermes: Nous Portal credits used up, or a provider it cannot reach), shown under the account. */
+  warning?: string;
 }
 export type AccountRequest = { action: 'status'; profileId?: string } | { action: 'profile-list' } | { action: 'labels' } | { action: 'profile-create'; name: string } | { action: 'profile-rename'; profileId: string; name: string } | { action: 'login'; provider: AccountProvider; profileId?: string; cols: number; rows: number } | { action: 'stop'; runId?: string } | { action: 'write'; runId: string; data: string } | { action: 'resize'; runId: string; cols: number; rows: number } | { action: 'install-guide'; provider: AccountProvider };
 export interface AccountLogin { profileId?: string; runId: string; provider: AccountProvider }

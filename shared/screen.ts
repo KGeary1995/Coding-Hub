@@ -8,8 +8,6 @@ export const SCREEN_PORT = 5900;
 /** Where the Windows screen service listens, on this computer only. */
 export const SCREEN_SERVICE_PORT = 47822;
 export const SCREEN_SERVICE_PATH = '/api/screen';
-/** Where the administrator input helper listens, on this computer only (electron/services/remote/input-relay.ts). */
-export const SCREEN_INPUT_PORT = 47823;
 /**
  * The protected administrator helper (native/trace-input.c, from 1.46): the pipe it listens on for this Windows user, and
  * where Settings copies it (a folder only administrators can change). The user's name keeps two accounts' pipes apart.
@@ -38,7 +36,16 @@ export type ScreenRequest =
   | { action: 'screen-forget-credentials'; id: string }
   /** This computer's own screen, served to linked computers (Windows only). */
   | { action: 'screen-share-status' }
-  | { action: 'screen-share-set'; enabled: boolean; /** Left out: as it was. */ elevated?: boolean };
+  | { action: 'screen-share-set'; enabled: boolean; /** Left out: as it was. */ elevated?: boolean }
+  /** Let my other computers start Trace here (TraceStartStatus), on Windows and a Mac. */
+  | { action: 'trace-start-status' }
+  | { action: 'trace-start-set'; enabled: boolean };
+/**
+ * Let my other computers start Trace here: a small service that runs from sign-in (Windows: the screen service; a Mac: a
+ * LaunchAgent) starts Trace for a linked computer that finds it closed. `linked`: a computer is linked to this one, without
+ * which nothing runs. `running`: the service answers now.
+ */
+export interface TraceStartStatus { supported: boolean; enabled: boolean; linked: boolean; running: boolean }
 /** `displays` and `display`: from a Trace screen service, how many displays it has and which one it shows (0 for all). */
 export interface ScreenOpened { kind: ScreenKind; displays?: number; display?: number }
 /** The most displays one can be picked from. */
@@ -61,7 +68,7 @@ export function fitPaste(text: string, limit = SCREEN_CLIPBOARD_LIMIT): string {
   }
   return text;
 }
-export type ScreenResponse = ScreenOpened | ScreenCredentials | ScreenShareStatus | null;
+export type ScreenResponse = ScreenOpened | ScreenCredentials | ScreenShareStatus | TraceStartStatus | null;
 export type ScreenEvent =
   | { type: 'data'; streamId: string; data: Uint8Array }
   /** `error` says why, in words the person can act on; a close the window asked for has none. */

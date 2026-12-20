@@ -1,4 +1,4 @@
-/* Insight tools: Workflow center, AI coaching (live coaching, experiments), Verification profiles, More tools and Help.
+/* Activity tools (until 2026-12-09 the Insight menu's): Workflow center, AI coaching (live coaching, experiments), Verification profiles, More tools and Help.
    Loaded last. Built from the shared parts in ui.css; what is here is only the layout of these screens. */
 
 /* An error above the cards keeps their distance. */
@@ -10,8 +10,8 @@
 /* A form inside a card is part of that card, not a second card in it. */
 .workbench-page :is(.storage-card, .workflow-record) .hub-form { margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
 /* A well inside a card: search results, templates, prompt examples, coached prompts. */
-.workbench-page :is(.search-results > article, .template-list > article, .coaching-examples > article, .live-feed > article) { min-width: 0; padding: 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); }
-[data-contrast="high"] .workbench-page :is(.search-results > article, .template-list > article, .coaching-examples > article, .live-feed > article) { border-color: var(--tr-line-strong); }
+.workbench-page :is(.search-results > article, .coaching-examples > article, .live-feed > article) { min-width: 0; padding: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); }
+[data-contrast="high"] .workbench-page :is(.search-results > article, .coaching-examples > article, .live-feed > article) { border-color: var(--tr-line-strong); }
 /* A card's line of text keeps its distance from the field or button after it. */
 .workbench-page .storage-card > p { margin: 0 0 12px; }
 .workbench-page .storage-card > p:last-child { margin-bottom: 0; }
@@ -35,14 +35,11 @@
 /* A failed run, opened: its folder, output, note and action, 8 px apart. */
 .workflow-record > :not(summary) + * { margin-top: 8px; }
 .search-results { display: grid; gap: 8px; margin-top: 12px; }
-.search-results header, .template-list header { display: flex; gap: 8px; align-items: center; min-width: 0; margin-bottom: 8px; }
-.search-results header strong, .template-list h3 { min-width: 0; overflow-wrap: anywhere; color: var(--tr-fg-strong); }
-.search-results header .quiet-button, .template-list header > span { flex-shrink: 0; margin-left: auto; }
+.search-results header { display: flex; gap: 8px; align-items: center; min-width: 0; margin-bottom: 8px; }
+.search-results header strong { min-width: 0; overflow-wrap: anywhere; color: var(--tr-fg-strong); }
+.search-results header .quiet-button { flex-shrink: 0; margin-left: auto; }
 .search-results pre { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--tr-fg-muted); line-height: 20px; }
-.template-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
-.template-list header > span { font: var(--tr-t-small); color: var(--tr-fg-dim); }
-.template-list .hub-toolbar { margin-bottom: 0; }
-@container shell (max-width: 1180px) { .workflow-columns, .template-list { grid-template-columns: minmax(0, 1fr); } }
+@container shell (max-width: 1180px) { .workflow-columns { grid-template-columns: minmax(0, 1fr); } }
 @container shell (max-width: 1000px) { .search-form { grid-template-columns: minmax(0, 1fr); } .search-form > .button { justify-self: start; } }
 
 /* AI coaching */
@@ -96,6 +93,14 @@
 @container shell (max-width: 1000px) { .trial-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Verification profiles */
+/* The commands as rows: label, program and the words after it (audit F12; they were one JSON field). */
+.verification-steps { display: flex; flex-direction: column; align-items: start; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.verification-steps > legend { padding: 0; margin-bottom: 4px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.verification-steps > label { align-self: stretch; }
+.verification-step-list { display: flex; flex-direction: column; gap: 8px; align-self: stretch; margin: 0; padding: 0; list-style: none; }
+.verification-step { display: grid; grid-template-columns: minmax(100px, 180px) minmax(90px, 120px) minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.verification-step input.mono, .verification-steps textarea.mono { font-family: var(--tr-font-mono); }
+@container shell (max-width: 760px) { .verification-step { grid-template-columns: minmax(0, 1fr) minmax(90px, 120px) auto; } .verification-step > label:nth-child(3) { grid-column: 1 / -2; grid-row: 2; } }
 .verification-detail { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .verification-profile ol { margin: 12px 0; padding-left: 20px; list-style: decimal; font: var(--tr-t-meta); color: var(--tr-fg-muted); }
 .verification-profile ol li + li { margin-top: 4px; }
@@ -106,7 +111,7 @@
 
 /* Help: a 240 px topic list beside the topic, whose text keeps a readable measure. */
 .help-search { display: flex; align-items: center; gap: 8px; min-height: 40px; margin-bottom: 12px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-dim); }
-.help-search:focus-within { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); }
+.help-search:focus-within { border-color: var(--tr-accent); outline: var(--tr-focus); }
 .help-search > svg { flex: none; width: 16px; height: 16px; }
 .help-search > small { flex: none; color: var(--tr-fg-dim); font-variant-numeric: tabular-nums; }
 [data-contrast="high"] .help-search { border-color: var(--tr-fg-dim); }
@@ -117,13 +122,15 @@
 /* The pressed chip takes the accent itself, as a chosen tab does (ui.css): the tint's own line is dimmer than its neighbours' border. */
 .help-categories > button[aria-pressed="true"] { border-color: var(--tr-accent); background: var(--tr-accent-soft); color: var(--tr-accent); font-weight: 600; }
 .help-workbench { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
-.help-topics { position: sticky; top: 16px; max-height: calc(100vh - 140px); overflow-y: auto; }
+/* Help is read: its lines stop at 72ch, so a page wider than 1200 px only widened the empty side of the article's card. */
+.help-panel { max-width: 1200px; }
+.help-topics { position: sticky; top: 16px; max-height: calc(100dvh / var(--display-scale, 1) - 140px); overflow-y: auto; }
 .help-topics .ui-row-main { gap: 0; }
 /* The list scrolls; its rows keep their height rather than shrink to fit it. */
 .help-topics > * { flex: none; }
 .help-topics .ui-row-main > strong { white-space: normal; }
 .help-topics > .ui-empty { padding: 24px 8px; }
-.help-article header { display: flex; flex-direction: column; align-items: start; gap: 8px; padding-bottom: 20px; margin-bottom: 4px; border-bottom: 1px solid var(--tr-line); }
+.help-article header { display: flex; flex-direction: column; align-items: start; gap: 8px; padding-bottom: 20px; margin-bottom: 4px; border-bottom: 1px solid var(--tr-line-faint); }
 /* The topic's title, 16 px over its summary (the header's gap and this margin). */
 .help-article header h2 { margin-bottom: 8px; font: var(--tr-t-title); letter-spacing: -.01em; }
 /* The topic's own text only (its header and sections): the empty state in this card keeps the shared form. */
@@ -133,11 +140,15 @@
 .help-article :is(header, section) p { margin: 0 0 12px; }
 .help-article ul { max-width: 72ch; margin: 0 0 12px; padding-left: 20px; list-style: disc; }
 .help-article li + li { margin-top: 4px; }
-.help-article pre { max-width: 80ch; margin: 0 0 12px; padding: 12px; overflow: auto; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg-muted); font: 400 12px/20px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.help-article footer { display: flex; flex-direction: column; align-items: start; gap: 12px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--tr-line); }
+.help-article pre { max-width: 80ch; margin: 0 0 12px; padding: 12px; overflow: auto; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); color: var(--tr-fg-muted); font: 400 12px/20px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.help-article footer { display: flex; flex-direction: column; align-items: start; gap: 12px; margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--tr-line-faint); }
 .help-article footer > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .help-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 20px 0 4px; color: var(--tr-fg-dim); }
-.help-flow > span { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); }
+.help-flow > span { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); }
 .help-flow > svg { width: 16px; height: 16px; }
 .help-article .help-comparison { max-width: 80ch; margin: 20px 0 4px; }
-@container shell (max-width: 1000px) { .help-workbench { grid-template-columns: minmax(0, 1fr); } .help-topics { position: static; max-height: 320px; } }
+/* The topic choice that stands in for the list in a narrow window (audit F4): there the list stacked above the article
+   and, at 853 x 480, pushed the article out of view. */
+.help-topic-pick { display: none; align-items: center; gap: 8px; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.help-topic-pick select { flex: 1; min-width: 0; }
+@container shell (max-width: 1000px) { .help-workbench { grid-template-columns: minmax(0, 1fr); gap: 12px; } .help-topics { display: none; } .help-topic-pick { display: flex; } }

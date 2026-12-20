@@ -25,10 +25,10 @@ const healthy = () => fetch(`http://127.0.0.1:${PORT}/health`).then((response) =
   await fs.writeFile(path.join(viewerRoot, 'linked-computers.json'), JSON.stringify([{ id: PC, name: 'Test-PC', url: `http://127.0.0.1:${PORT}/`, token: TOKEN, linkedAt: new Date().toISOString() }]));
   const log = path.join(root, 'input.log'); const crash = path.join(root, 'crash');
   const base = { ...process.env, ...NO_DRIVE }; delete base.ELECTRON_RUN_AS_NODE;
-  // The administrator side (started by its scheduled task) quits at once when its option is off, and never takes the service's port.
+  // A run a task from before 1.46 starts as administrator (--elevated, the retired relay) quits at once, and never takes the service's port.
   const wrongKind = spawn(require('electron'), ['--user-data-dir=' + path.join(root, 'wrong-profile'), path.resolve(__dirname, '..'), '--screen-service', `--storage=${serviceRoot}`, '--name=Test-PC', '--elevated'], { env: { ...base, CODING_HUB_TEST_SCREEN_SERVICE_PORT: String(PORT) }, stdio: 'ignore' });
   const quit = await new Promise((resolve) => { const timer = setTimeout(() => resolve(false), 20000); wrongKind.once('exit', () => { clearTimeout(timer); resolve(true); }); });
-  if (!quit) wrongKind.kill(); assert.ok(quit && !(await healthy()), 'The administrator side quits without listening when its option is off');
+  if (!quit) wrongKind.kill(); assert.ok(quit && !(await healthy()), 'A run with --elevated (the retired relay) quits without listening');
   const service = spawn(require('electron'), ['--user-data-dir=' + path.join(root, 'service-profile'), path.resolve(__dirname, '..'), '--screen-service', `--storage=${serviceRoot}`, '--name=Test-PC'], { env: { ...base, CODING_HUB_TEST_SCREEN_SERVICE_PORT: String(PORT), CODING_HUB_TEST_SCREEN_INPUT_LOG: log, CODING_HUB_TEST_RELAUNCH_AFTER: '1000', CODING_HUB_TEST_SCREEN_SERVICE_CRASH: crash }, stdio: 'ignore' });
   let app;
   try {
@@ -89,7 +89,7 @@ const healthy = () => fetch(`http://127.0.0.1:${PORT}/health`).then((response) =
       await until(async () => (await canvas.evaluate((element) => element.width)) === size[0], 'all displays again');
     } else console.log('one display here: the display choice is not checked');
     // Back to the channels: the service lets go of the viewer.
-    await page.getByRole('button', { name: 'Channels', exact: true }).click();
+    await page.getByRole('button', { name: 'Screen', exact: true, pressed: true }).click();
     await until(async () => (await fs.readFile(log, 'utf8')).includes('close'), 'the viewer to leave');
     // An error nothing caught, five times: each time the service starts itself again (it has run longer than the test's
     // 1 s), and answers again within 15 s. The relaunched one must get past the single-instance lock the old one held.
@@ -102,8 +102,14 @@ const healthy = () => fetch(`http://127.0.0.1:${PORT}/health`).then((response) =
       restarts.push(Date.now() - begun);
     }
     console.log('restarted after', restarts.join(', '), 'ms');
-    // Turning sharing off stops the service.
+    // Turning sharing off leaves the service for starting Trace (a computer is linked, and that is on unless turned off,
+    // after 1.63.1), and it shows the screen to nobody; turning that off too stops it.
     await fs.writeFile(path.join(serviceRoot, 'screen-share.json'), JSON.stringify({ enabled: false }));
+    await new Promise((resolve) => setTimeout(resolve, 4000)); assert.ok(await healthy(), 'The service stays for starting Trace');
+    await page.getByRole('button', { name: 'Screen', exact: true }).click();
+    await panel.getByText(/Screen sharing is off on Test-PC/).first().waitFor();
+    await page.getByRole('button', { name: 'Screen', exact: true, pressed: true }).click();
+    await fs.writeFile(path.join(serviceRoot, 'trace-start.json'), JSON.stringify({ enabled: false }));
     await until(async () => !(await healthy()), 'the service to quit', 100);
     console.log('screen service smoke passed');
   } finally {

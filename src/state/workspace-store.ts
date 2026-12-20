@@ -1,16 +1,19 @@
 import { create } from 'zustand';
-import type { AgentConfig, ChannelEngine, CLIEngine, CLIEngineConfig, GridTile, Session, WorkspaceBinding, SavedWorkspace, StorageInfo, SessionHistoryRun } from '../../shared/types';
-import type { EngineInfo, SessionEvent } from '../../shared/ipc';
+import type { AgentConfig, ChannelEngine, CLIEngine, CLIEngineConfig, GridTile, LayoutBackup, Session, WorkspaceBinding, SavedWorkspace, StorageInfo, SessionHistoryRun } from '../../shared/types';
+import type { EngineInfo, RunningSession, SessionEvent } from '../../shared/ipc';
 import { MAX_CHANNELS, type LegacySavedWorkspace } from '../../shared/schemas';
 import { isAgentConfig } from '../../shared/types';
 import { DEFAULT_TITLES } from '../../shared/channel-name';
 import { arrangeChannels, migrateWorkspace, widenShortRow } from '../../shared/workspace-migration';
 import { hiddenSeatIds, savedSeats, type SavedSeat } from '../../shared/table-seats';
 
-export type NavigationView = 'computer' | 'workspace' | 'agents' | 'coaching' | 'tasks' | 'verification' | 'projects' | 'accounts' | 'history' | 'files' | 'diff' | 'usage' | 'connectors' | 'skills' | 'memory' | 'rules' | 'help' | 'settings' | 'search';
+export type NavigationView = 'computer' | 'workspace' | 'agents' | 'bots' | 'coaching' | 'tasks' | 'verification' | 'projects' | 'accounts' | 'history' | 'files' | 'diff' | 'usage' | 'connectors' | 'skills' | 'memory' | 'rules' | 'help' | 'settings' | 'search';
 export type LayoutMode = 'columns' | 'rows' | 'grid';
 
 /** A channel's settings for resuming a CLI's own conversation (from Session history, here or on a phone). */
+/** Asked before setView changes the view (settings-section.ts: unsaved Shared rules ask first); true keeps the view. */
+let viewGuard: ((view: NavigationView) => boolean) | null = null;
+export const guardView = (guard: ((view: NavigationView) => boolean) | null) => { viewGuard = guard; };
 export function resumeConfig(engine: CLIEngine, id: string, profileId?: string): CLIEngineConfig {
   return engine === 'claude' ? { engine, resumeId: id, ...(profileId ? { accountProfileId: profileId } : {}), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }
     : engine === 'codex' ? { engine, resumeId: id, model: '', reasoningEffort: null } : { engine, resumeId: id, model: '' };
@@ -60,8 +63,6 @@ export const hiddenSeats = (sessions: Session[], id: string) => { const lead = s
 export const seatsOf = (sessions: Session[], leadId: string): { seat: SavedSeat; session: Session | null }[] => { const lead = sessions.find((session) => session.id === leadId); return lead?.roundTable ? savedSeats(lead.roundTable, leadId).map((seat) => ({ seat, session: sessions.find((session) => session.id === seat.session) ?? null })) : []; };
 /** A session's channel number as the person sees it (a Round Table's partner goes by its lead's), or 0 for none. */
 export const channelNumber = (sessions: Session[], id: string | null) => id ? channelsOf(sessions).findIndex((session) => session.id === (leadOf(sessions, id)?.id ?? id)) + 1 : 0;
-/** The hidden partner (the first other seat) of a channel that leads a Round Table. */
-export const partnerOf = (sessions: Session[], id: string) => { const lead = sessions.find((session) => session.id === id); return lead?.roundTable ? sessions.find((session) => session.id === lead.roundTable!.partner && session.id !== id) ?? null : null; };
 /**
  * The folder a Round Table's lead must start in: a hidden seat's, when it has a folder of its own. Hidden seats
  * keep the folder they were seated in; a lead that follows the workspace root would otherwise start elsewhere after the
@@ -84,6 +85,15 @@ export function channelsFullNote(sessions: Session[]) {
 }
 
 /** The channels the person sees, laid out as the host lays out a migrated workspace (one copy of the rule). */
+/** A tile and its neighbour in reading order (top to bottom, then left to right) trade places and sizes; the same array when there is none. */
+export function moveTileIn(tiles: GridTile[], id: string, step: -1 | 1): GridTile[] {
+  const order = [...tiles].sort((a, b) => a.y - b.y || a.x - b.x); const at = order.findIndex((tile) => tile.sessionId === id); const other = order[at + step];
+  if (at < 0 || !other) return tiles; const self = order[at];
+  const place = (tile: GridTile) => ({ x: tile.x, y: tile.y, w: tile.w, h: tile.h });
+  return tiles.map((tile) => tile.sessionId === self.sessionId ? { ...tile, ...place(other) } : tile.sessionId === other.sessionId ? { ...tile, ...place(self) } : tile);
+}
+/** The place of a channel's tile in reading order and how many tiles there are, for Move earlier and Move later. */
+export function tilePlace(tiles: GridTile[], id: string) { const order = [...tiles].sort((a, b) => a.y - b.y || a.x - b.x); return { at: order.findIndex((tile) => tile.sessionId === id), count: order.length }; }
 export function arrangeTiles(all: Session[], mode: LayoutMode): GridTile[] {
   return arrangeChannels(channelsOf(all).map((session) => session.id), mode);
 }
@@ -119,6 +129,8 @@ interface WorkspaceState {
   persistenceStatus: 'loading' | 'saving' | 'saved' | 'error' | 'browser';
   persistenceError: string | null;
   logError: string | null;
+  /** The newest automatic layout backup that reads, offered while the saved workspace cannot be read. */
+  layoutBackup: LayoutBackup | null;
   storageInfo: StorageInfo | null;
   /**
    * Takes a saved workspace in. One saved by 1.20 can hold hidden Gemini seats, which are dropped (migrateWorkspace)
@@ -145,6 +157,8 @@ interface WorkspaceState {
   openFilePath: string | null;
   /** A verification profile to run once Verification profiles opens (from the command menu, 1.33.1); cleared there. */
   runVerificationId: string | null;
+  /** What Search should look for as it opens (the command field's Search files and context); cleared once Search reads it. */
+  searchQuery: string | null;
   /** A memory note Shared memory should show next (from the command menu); cleared once Shared memory reads it. */
   openMemoryNote: { project: string; id: string } | null;
   engines: EngineInfo[];
@@ -171,6 +185,8 @@ interface WorkspaceState {
   resetCodexConfig: (id: string) => void;
   updateBinding: (id: string, binding: WorkspaceBinding) => void;
   setTiles: (tiles: GridTile[]) => void;
+  /** Swaps a tile's place with the one before or after it in reading order: dragging, for the keyboard (WCAG 2.1.1). */
+  moveTile: (id: string, step: -1 | 1) => void;
   arrange: (mode: LayoutMode) => void;
   toggleFocus: (id: string) => void;
   /** A turn ended in a channel the person is not looking at: it shows Done until they do (`seen`). */
@@ -178,14 +194,21 @@ interface WorkspaceState {
   markSeen: (id: string) => void;
 }
 
+/** A Claude channel's config with the account and conversation the host started it with (a bot chat's account, docs/bots.md 15.5). */
+function imposedConfig(config: Extract<Session['config'], { engine: 'claude' }>, imposed: NonNullable<RunningSession['imposed']>): Session['config'] {
+  const { accountProfileId: _account, resumeId: _resume, ...rest } = config;
+  return { ...rest, ...(imposed.accountProfileId ? { accountProfileId: imposed.accountProfileId } : {}), ...(imposed.resumeId ? { resumeId: imposed.resumeId } : {}) };
+}
 /** A session after one of its events; the same object when the event changes nothing. */
 function applied(session: Session, event: Exclude<SessionEvent, { type: 'data' }>): Session {
   if (session.id !== event.sessionId) return session;
-  if (event.type === 'started') return session.status === 'starting' ? { ...session, status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false } : session;
+  if (event.type === 'started') return session.status === 'starting' ? { ...session, ...(event.imposed && session.config.engine === 'claude' ? { config: imposedConfig(session.config, event.imposed) } : {}), status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false, turnOpen: false } : session;
   if (event.runId !== session.runId) return session;
   if (event.type === 'answered') return session.attention && session.attention.at <= event.at ? { ...session, attention: null } : session;
+  // The host's own check of a turn under way (PtyManager.midTurn), the one phones are given as `ready`: Working, else Ready.
+  if (event.type === 'turn') return Boolean(session.turnOpen) === event.open ? session : { ...session, turnOpen: event.open };
   if (event.type === 'attention') return session.status === 'running' ? { ...session, attention: { message: event.message, at: event.at } } : session;
-  if (event.type === 'exit') return { ...session, unseen: false, status: 'exited', pid: null, /* An input error from while it ran (a write that failed) does not make a stopped channel a failed one. */ error: event.diagnostic ?? null, exitCode: event.exitCode, endedAt: new Date().toISOString(), attention: null };
+  if (event.type === 'exit') return { ...session, unseen: false, turnOpen: false, status: 'exited', pid: null, /* An input error from while it ran (a write that failed) does not make a stopped channel a failed one. */ error: event.diagnostic ?? null, exitCode: event.exitCode, endedAt: new Date().toISOString(), attention: null };
   if (event.type === 'error') return session.error === event.message ? session : { ...session, error: event.message };
   // A terminal run writes to another conversation (Claude after /clear or /resume), or Gemini CLI said which one as it ended.
   if (event.type === 'conversation') return ((session.config.engine === 'gemini' && !session.config.chat) || (session.config.engine === 'claude' && !session.config.chat)) && session.config.resumeId !== event.conversationId ? { ...session, config: { ...session.config, resumeId: event.conversationId } } : session;
@@ -199,6 +222,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   persistenceStatus: 'loading',
   persistenceError: null,
   logError: null,
+  layoutBackup: null,
   storageInfo: null,
   loadNotice: null,
   hydrate: (saved, storageInfo, removedByHost = 0, keptRoot) => {
@@ -223,7 +247,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   focusedSessionId: null,
   activeView: 'workspace',
   helpTopicId: 'overview',
-  historyMode: 'runs', recoverySessionId: null, computerId: null, reviewSessionId: null, openFilePath: null, runVerificationId: null, openMemoryNote: null,
+  historyMode: 'runs', recoverySessionId: null, computerId: null, reviewSessionId: null, openFilePath: null, runVerificationId: null, searchQuery: null, openMemoryNote: null,
   engines: [],
   discovering: false,
   discoveryError: null,
@@ -244,7 +268,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setRootDirectory: (rootDirectory) => set((state) => { const before = state.rootDirectory; const pin = before && before !== rootDirectory;
     const sessions = state.sessions.map((session) => session.binding.mode !== 'workspace' ? session : pin ? { ...session, binding: { mode: 'independent' as const, cwd: before } } : session.status !== 'running' && session.status !== 'starting' ? { ...session, error: null, runningCwd: null, status: session.status === 'error' ? 'idle' as const : session.status } : session);
     return { rootDirectory, sessions, ...(before !== rootDirectory ? { tiles: arrangeTiles(sessions, state.layoutMode), focusedSessionId: null } : {}) }; }),
-  setView: (activeView) => set({ activeView }),
+  setView: (activeView) => { if (viewGuard?.(activeView)) return; set({ activeView }); },
   restoreRun: (run) => {
     const state = get();
     // Only a channel the person sees, and never one that leads a Round Table (its seats and saved findings would go with it).
@@ -299,6 +323,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     sessions: state.sessions.map((session) => session.id === id && session.status !== 'running' && session.status !== 'starting' ? { ...session, binding, error: null, runningCwd: null, status: session.status === 'error' ? 'idle' as const : session.status } : session),
   })),
   setTiles: (tiles) => set({ tiles }),
+  moveTile: (id, step) => set((state) => { const tiles = moveTileIn(state.tiles, id, step); return tiles === state.tiles ? {} : { tiles }; }),
   arrange: (layoutMode) => set((state) => ({ layoutMode, tiles: arrangeTiles(state.sessions, layoutMode) })),
   toggleFocus: (id) => set((state) => ({ focusedSessionId: state.focusedSessionId === id ? null : id })),
   markDone: (id) => set((state) => state.sessions.some((session) => session.id === id && session.status === 'running' && !session.unseen) ? { sessions: state.sessions.map((session) => session.id === id ? { ...session, unseen: true } : session) } : state),

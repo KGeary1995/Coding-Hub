@@ -4,19 +4,23 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { workbench } from './workbench';
 import type { Session } from '../../shared/types';
-import { isAgentConfig, isChatEngineConfig, isChatRun, submitDelay, typedRequest } from '../../shared/types';
+import { isAgentConfig, isChatEngineConfig, isChatRun } from '../../shared/types';
 import type { RunReference, SessionEvent } from '../../shared/ipc';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { useHubStore } from '../state/hub-store';
-import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME, terminalFontSize } from './terminal-theme';
+import { ENGINE_CURSOR, laptopScreen, TERMINAL_FONT, TERMINAL_THEME, terminalFontSize, windowsPty } from './terminal-theme';
 import { forgetActivity, isPersonInput, recordActivity } from '../state/activity-store';
 import { exitNotice } from '../../shared/terminal-input';
 import { measureLikeTheCLIs } from '../../shared/terminal-width';
 import { addPastedImage, clearPastedImages, markPastedImagesSent, quotePath } from '../state/pasted-images';
 import { clearTerminalTitle, setTerminalTitle } from '../state/channel-names';
 import { forgetChatsExcept } from '../state/chat-store';
+import { forgetAutoChecksExcept } from '../state/auto-check-store';
+import { forgetUndoExcept } from '../state/undo-store';
 import { osc52Text, unwrapCopied, type CopiedRow } from './copy-text';
-import { inputPieces } from './input-pieces';
+import { inputPieces } from '../../shared/input-pieces';
+import { forgetTerminalInput, noteTerminalInput } from '../state/terminal-mentions';
+import { onScreenReader, screenReaderOn } from '../state/screen-reader';
 
 const MAC = /Mac/.test(navigator.userAgent);
 const WINDOWS = /Windows/.test(navigator.userAgent);
@@ -95,14 +99,22 @@ function attachDrop(id: string, element: HTMLElement, shell: boolean) {
   });
 }
 
-interface TerminalEntry { terminal: Terminal; element: HTMLDivElement; fit: FitAddon; run: RunReference | null; inputQueue: Promise<void>; webgl?: WebglAddon; webglRetry?: ReturnType<typeof setTimeout> }
+interface TerminalEntry { terminal: Terminal; element: HTMLDivElement; fit: FitAddon; run: RunReference | null; inputQueue: Promise<void>; webgl?: WebglAddon; webglRetry?: ReturnType<typeof setTimeout>; sizeTimer?: ReturnType<typeof setTimeout> }
 const terminals = new Map<string, TerminalEntry>();
+// Screen reader support (state/screen-reader.ts) reaches open terminals at once, not only new ones.
+onScreenReader((on) => { for (const entry of terminals.values()) entry.terminal.options.screenReaderMode = on; });
 useHubStore.subscribe((state, previous) => {
   // Terminals made before the preferences loaded, or before the setting changed, follow it now.
   if (state.preferences.terminalWebGL !== previous.preferences.terminalWebGL) for (const entry of terminals.values()) setWebGL(entry, webglWanted());
-  if (state.preferences.terminalFontSize === previous.preferences.terminalFontSize && state.preferences.terminalFontFit === previous.preferences.terminalFontFit) return;
-  for (const entry of terminals.values()) { entry.terminal.options.fontSize = terminalFontSize(state.preferences.terminalFontSize, state.preferences.terminalFontFit !== false); try { entry.fit.fit(); } catch { /* Hidden terminal fits on remount. */ } }
+  // So do they when the window moves between the computer's own screen and a monitor (Smaller on a laptop's screen).
+  if (state.preferences.terminalFontSize === previous.preferences.terminalFontSize && state.preferences.terminalFontFit === previous.preferences.terminalFontFit && state.builtInScreen === previous.builtInScreen) return;
+  for (const entry of terminals.values()) { entry.terminal.options.fontSize = terminalFont(); try { entry.fit.fit(); } catch { /* Hidden terminal fits on remount. */ } }
 });
+/** The terminals' font size now: Settings' size, and whether the window is on a laptop's screen (the host says; else its width). */
+export function terminalFont() {
+  const { preferences, builtInScreen } = useHubStore.getState();
+  return terminalFontSize(preferences.terminalFontSize, preferences.terminalFontFit !== false, laptopScreen(builtInScreen, typeof window === 'undefined' ? Infinity : window.screen?.width ?? Infinity));
+}
 
 /**
  * WebGL drawing (Settings). When the graphics context is lost (a driver reset, the GPU process restarting), the addon
@@ -148,6 +160,17 @@ export function openTerminalLink(event: Pick<MouseEvent, 'ctrlKey' | 'metaKey'>,
 /** While the pointer is on a link the terminal's tooltip says how to open it. */
 const linkHover = (element: HTMLElement) => ({ hover: () => { element.title = LINK_HINT; }, leave: () => { element.removeAttribute('title'); } });
 
+/** The hidden sentence (App.tsx) that tells a screen reader how keys work in a terminal. */
+export const TERMINAL_KEYS_ID = 'terminal-keys';
+/**
+ * A terminal is not a Tab stop: Tab inside it is the CLI's, so Tab through the channels used to stop in the first terminal
+ * for good (audit 1.72 A1). Enter on the channel's tile goes in, F6 comes out (AccessibilityControls); a click still goes in.
+ */
+export function untabTerminal(textarea: HTMLTextAreaElement | undefined) {
+  if (!textarea) return;
+  textarea.tabIndex = -1; textarea.setAttribute('aria-describedby', TERMINAL_KEYS_ID);
+}
+
 /** Terminal instances outlive React tiles so navigation and isolation keep scrollback. */
 export function getTerminal(session: Session, container?: HTMLElement): TerminalEntry {
   const existing = terminals.get(session.id);
@@ -156,9 +179,10 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   element.className = 'terminal-surface';
   container?.appendChild(element);
   const terminal = new Terminal({
-    disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true,
+    disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true, screenReaderMode: screenReaderOn(),
+    windowsPty: windowsPty(WINDOWS, window.codingHub?.windowsBuild),
     fontFamily: TERMINAL_FONT,
-    fontSize: terminalFontSize(useHubStore.getState().preferences.terminalFontSize, useHubStore.getState().preferences.terminalFontFit !== false), lineHeight: 1.45,
+    fontSize: terminalFont(), lineHeight: 1.45,
     theme: { ...TERMINAL_THEME, cursor: ENGINE_CURSOR[session.config.engine] },
     // Links a CLI marks itself (OSC 8), such as a file name that points at a pull request.
     linkHandler: { activate: openTerminalLink, ...linkHover(element) },
@@ -169,6 +193,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   // Addresses written out in the output.
   terminal.loadAddon(new WebLinksAddon(openTerminalLink, linkHover(element)));
   terminal.open(element);
+  untabTerminal(terminal.textarea);
   const entry: TerminalEntry = { terminal, element, fit, run: null, inputQueue: Promise.resolve() };
   terminals.set(session.id, entry);
   if (webglWanted()) setWebGL(entry, true);
@@ -177,6 +202,8 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   terminal.onData((data) => {
     // Enter on its own is the person sending their message, and with it any images they attached.
     if (data === '\r') markPastedImagesSent(session.id);
+    // A line starting with @Hermes or @Codex seats an agent only in a chat: here the tile says so, and the line still goes to the CLI.
+    noteTerminalInput(session.id, data);
     void writeTerminal(session.id, data);
   });
   // The CLI's terminal title says what it is working on (Claude Code's task summary).
@@ -205,7 +232,9 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   }, true);
   attachDrop(session.id, element, session.config.engine === 'shell');
   attachCopy(terminal, element, () => { const config = useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)?.config; return Boolean(config && isAgentConfig(config)); });
-  terminal.onResize(({ cols, rows }) => sendSize(session.id, entry, cols, rows));
+  // Dragging the window or a tile resizes the grid many times a second; the CLI is told the size once it settles
+  // (each resize makes it redraw its whole screen, up to eight CLIs at once: audit P2).
+  terminal.onResize(() => { clearTimeout(entry.sizeTimer); entry.sizeTimer = setTimeout(() => sendSize(session.id, entry, entry.terminal.cols, entry.terminal.rows), SIZE_SETTLE_MS); });
   terminal.writeln(`\x1b[38;2;${{ claude: '241;211;93', codex: '92;208;234', gemini: '140;156;255', custom: '196;181;253', shell: '195;210;204' }[session.config.engine]}m${session.title}\x1b[0m  ·  local interactive terminal`);
   terminal.writeln('');
   terminal.writeln('Choose a project, then start this channel.');
@@ -215,18 +244,28 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   return entry;
 }
 
+/** How long a terminal's size must hold before the CLI is told it. */
+export const SIZE_SETTLE_MS = 100;
 function sendSize(id: string, entry: TerminalEntry, cols: number, rows: number) {
+  clearTimeout(entry.sizeTimer);
   if (entry.run && window.codingHub) void window.codingHub.resizeSession({ ...entry.run, cols: Math.min(500, Math.max(2, cols)), rows: Math.min(300, Math.max(1, rows)) }).then((result) => {
     if (!result.ok && result.error.code !== 'STALE_SESSION') reportInputError(id, result.error.message);
   }).catch(() => reportInputError(id, 'The native terminal connection was lost.'));
 }
 
-/** Types a request into an agent's terminal and sends it: the text (typedRequest), then its Enter on its own (submitDelay). */
+/**
+ * Trace's own request (a task, a bot task routine's, the handoff request, review comments) typed into an agent's terminal
+ * and sent. The host types it (the text, then its Enter: PtyManager.submitRemote) and holds it while the person has a
+ * half-typed line there (electron/services/cli/drafts.ts), so it is not mixed into their line. True once sent or held.
+ */
 export async function submitTerminal(id: string, text: string): Promise<boolean> {
-  const bracketed = Boolean(terminals.get(id)?.terminal.modes.bracketedPasteMode);
-  if (!await writeTerminal(id, typedRequest(text, bracketed))) return false;
-  await new Promise((resolve) => setTimeout(resolve, submitDelay(text, bracketed)));
-  return writeTerminal(id, '\r');
+  const entry = terminals.get(id); const run = entry?.run;
+  if (!entry || !run || !window.codingHub) return false;
+  try {
+    const result = await window.codingHub.submitSession({ ...run, text, bracketed: Boolean(entry.terminal.modes.bracketedPasteMode) });
+    if (!result.ok && entry.run?.runId === run.runId) reportInputError(id, result.error.message);
+    return result.ok;
+  } catch { reportInputError(id, 'The native terminal connection was lost.'); return false; }
 }
 export function writeTerminal(id: string, data: string): Promise<boolean> {
   const entry = terminals.get(id);
@@ -323,14 +362,19 @@ export function terminalDimensions(id: string) {
   const terminal = terminals.get(id)?.terminal;
   return { cols: Math.min(500, Math.max(2, terminal?.cols ?? 100)), rows: Math.min(300, Math.max(1, terminal?.rows ?? 24)) };
 }
-export function focusTerminal(id: string) {
+/** How many frames focusTerminal waits for a chat view still loading (SessionTile draws ChatView lazily): about 2 s. */
+const CHAT_WAIT_FRAMES = 120;
+export function focusTerminal(id: string, frames = CHAT_WAIT_FRAMES, from = document.activeElement) {
   // A chat channel has no terminal: go to its waiting approval (its Allow button), or else its message box.
   const chat = document.querySelector<HTMLElement>(`[data-chat-session="${CSS.escape(id)}"]`);
   if (chat) { const target = chat.querySelector<HTMLElement>('.chat-permission.open button') ?? chat.querySelector<HTMLElement>('textarea'); target?.scrollIntoView({ block: 'nearest' }); target?.focus(); return; }
-  terminals.get(id)?.terminal.focus();
+  const entry = terminals.get(id); if (entry) { entry.terminal.focus(); return; }
+  // Neither yet: a chat whose view is still loading, the first time one is drawn. Tried again each frame until it is, unless
+  // the focus has moved on meanwhile (the person went elsewhere) or it never comes (audit-all; the jump focused nothing).
+  if (frames > 0 && document.activeElement === from) requestAnimationFrame(() => { if (document.activeElement === from) focusTerminal(id, frames - 1, from); });
 }
 export function releaseRemovedTerminals(ids: string[]) {
   const retained = new Set(ids);
-  for (const [id, entry] of terminals) if (!retained.has(id)) { setWebGL(entry, false); entry.terminal.dispose(); terminals.delete(id); forgetActivity(id); clearPastedImages(id); clearTerminalTitle(id); }
-  forgetChatsExcept(retained);
+  for (const [id, entry] of terminals) if (!retained.has(id)) { clearTimeout(entry.sizeTimer); setWebGL(entry, false); entry.terminal.dispose(); terminals.delete(id); forgetActivity(id); clearPastedImages(id); clearTerminalTitle(id); forgetTerminalInput(id); }
+  forgetChatsExcept(retained); forgetAutoChecksExcept(retained); forgetUndoExcept(retained);
 }

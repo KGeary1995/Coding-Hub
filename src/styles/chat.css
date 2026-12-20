@@ -3,28 +3,36 @@
    thread it shows is drawn here, field focus included. */
 
 /* A pasted image, enlarged (desktop chat): an overlay. */
-.pasted-viewer { max-width: min(92vw, 1600px); max-height: 92vh; padding: 0; overflow: hidden; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
+.pasted-viewer { max-width: min(calc(92vw / var(--display-scale, 1)), 1600px); max-height: calc(92dvh / var(--display-scale, 1)); padding: 0; overflow: hidden; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
 .pasted-viewer::backdrop { background: var(--tr-scrim); }
 .pasted-viewer header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 4px 16px; border-bottom: 1px solid var(--tr-line); font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
-.pasted-viewer img { display: block; max-width: min(92vw, 1600px); max-height: calc(92vh - 38px); object-fit: contain; background: var(--tr-term); }
+.pasted-viewer img { display: block; max-width: min(calc(92vw / var(--display-scale, 1)), 1600px); max-height: calc(92dvh / var(--display-scale, 1) - 38px); object-fit: contain; background: var(--tr-term); }
+
+/* Read out, not drawn: a view's first heading where its look needs none, "Writing a reply…", who wrote each message. The
+   app's one hidden-text rule (it was three: .tr-sr-only, .tr-visually-hidden and .tr-sr). Here rather than in ui.css, so the
+   phone, which loads this file and not ui.css, hides it too: there it was drawn under every reply being written (1.72 audit). */
+.tr-sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ---------- The thread ---------- */
 /* A conversation is read, not a terminal: it stands on the card's own lower surface inside the well's frame, as a
    channel that has not started does, and --tr-term stays the colour of a real terminal. */
-.chat-view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--tr-surface-2); }
+.chat-view { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--tr-surface-2); }
+/* Quote, under words selected in a reply (Quote.tsx); named with the view so the phone's positioned small button does not move it. */
+.chat-view .chat-quote { position: absolute; z-index: 2; top: var(--quote-top); left: var(--quote-left); gap: 4px; border: 1px solid var(--tr-line-control); background: var(--tr-surface); box-shadow: var(--tr-shadow-card); }
 /* Back to the newest message: held at the foot of the thread while scrolled up. */
 .chat-latest { position: sticky; bottom: 0; align-self: center; flex: none; margin-top: -8px; gap: 4px; border: 1px solid var(--tr-line-control); background: var(--tr-surface); box-shadow: var(--tr-shadow-card); }
-.chat-thread { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 16px 8px; display: flex; flex-direction: column; gap: 16px; color: var(--tr-fg); font: 400 14px/22px var(--tr-font-ui); }
+.chat-thread { flex: 1; min-height: 0; overflow-y: auto; padding: 16px max(16px, (100% - var(--tr-chat-max)) / 2) 8px; display: flex; flex-direction: column; gap: 16px; color: var(--tr-fg); font: 400 14px/22px var(--tr-font-ui); }
+.chat-earlier { align-self: center; flex: none; }
 /* Before the first message: an empty state in the middle of the thread. */
 .chat-empty { margin: auto; max-width: 360px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); }
 .chat-empty > svg { flex: none; width: 44px; height: 44px; padding: 12px; border-radius: 50%; background: var(--tr-accent-soft); color: var(--tr-accent); }
 .chat-empty p { margin: 0; }
 /* A title over the one line, as the shared empty state (the phone has no ui.css, so it is drawn here). */
-.chat-empty > strong { color: var(--tr-fg-strong); font: 600 15px/20px var(--tr-font-ui); }
+.chat-empty > strong { color: var(--tr-fg-strong); font: var(--tr-t-heading); }
 /* A conversation that could not be read: the danger tone, so it does not read as an empty one. */
 .chat-empty.error > svg { background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-danger); }
 .chat-message.user { align-self: flex-end; max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
-.chat-user-text { margin: 0; padding: 8px 12px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-raised); color: var(--tr-fg-strong); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-user-text { margin: 0; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-panel); background: var(--tr-raised); color: var(--tr-fg-strong); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-images { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .chat-image { padding: 0; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); overflow: hidden; background: none; cursor: zoom-in; }
 .chat-image img { display: block; max-width: 260px; max-height: 200px; object-fit: contain; }
@@ -38,18 +46,18 @@
 .chat-markdown ul { list-style: disc; }
 .chat-markdown ol { list-style: decimal; }
 /* # to ####: 18, 16, 15 and 14 px (before 1.31.2 all were 15 px, so a section and its parts looked alike). */
-.chat-markdown h3, .chat-markdown h4, .chat-markdown h5, .chat-markdown h6 { margin: 16px 0 8px; color: var(--tr-fg-strong); font: 600 15px/20px var(--tr-font-ui); }
+.chat-markdown h3, .chat-markdown h4, .chat-markdown h5, .chat-markdown h6 { margin: 16px 0 8px; color: var(--tr-fg-strong); font: var(--tr-t-heading); }
 .chat-markdown h3 { font-size: 18px; line-height: 24px; }
 .chat-markdown h4 { font-size: 16px; line-height: 22px; }
 .chat-markdown h6 { font-size: 14px; }
 .chat-markdown code { padding: 0 4px; border-radius: var(--tr-r-small); background: var(--tr-well); font: 400 12px var(--tr-font-mono); }
 .chat-markdown blockquote { padding-left: 12px; border-left: 3px solid var(--tr-line); color: var(--tr-fg-muted); }
 /* A code block: its language and Copy on a strip, then the code, framed as one. */
-.chat-code-block { margin: 0 0 8px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); overflow: hidden; }
-.chat-code-head { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--tr-line-faint); color: var(--tr-fg-dim); font: 500 11px/16px var(--tr-font-mono); }
+.chat-code-block { margin: 0 0 8px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); overflow: hidden; }
+.chat-code-head { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 4px 0 12px; border-bottom: 1px solid var(--tr-line-faint); color: var(--tr-fg-dim); font: var(--tr-t-meta); }
 .chat-code-head > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-code-block > .chat-code { margin: 0; border: 0; border-radius: 0; }
-.chat-code { margin: 0 0 8px; padding: 8px 12px; overflow-x: auto; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 12px/20px var(--tr-font-mono); }
+.chat-code { margin: 0 0 8px; padding: 8px 12px; overflow-x: auto; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 12px/20px var(--tr-font-mono); }
 .chat-code code { padding: 0; background: none; }
 /* A link is a button: it shows its address, with Copy and (for web addresses) Open in browser, under the text. Its
    text stays part of a selection, so a copied paragraph keeps its addresses. */
@@ -67,7 +75,7 @@
 .chat-thinking summary { width: max-content; cursor: pointer; color: var(--tr-fg-dim); }
 .chat-thinking p { margin: 4px 0 0; white-space: pre-wrap; }
 /* A tool call: a row in a well; it opens to its input and result. */
-.chat-tool { border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 13px/20px var(--tr-font-ui); }
+.chat-tool { border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 13px/20px var(--tr-font-ui); }
 .chat-tool summary { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; padding: 0 12px; cursor: pointer; list-style: none; color: var(--tr-fg); }
 .chat-tool summary::-webkit-details-marker { display: none; }
 .chat-tool summary strong { color: var(--tr-fg-strong); font-weight: 600; }
@@ -77,16 +85,38 @@
 /* Its state in the state's colour: running is active (the accent), done finished, failed failed. */
 .chat-tool-state { flex: none; color: var(--tr-success); font: 500 12px/16px var(--tr-font-ui); }
 .chat-tool.running .chat-tool-state { color: var(--tr-accent); }
+/* A call whose turn ended without its result (Stop): "no result" is not a success, so it is dim, not green (1.72 audit). */
+.chat-tool.ended .chat-tool-state { color: var(--tr-fg-dim); }
+/* The person's answer to the request this call asked (requestLinks): said on the call, not on a second card (1.72). */
+.chat-tool-decided { flex: none; color: var(--tr-fg-dim); font: var(--tr-t-small); }
+/* The request's own words under the call's line, folded or open (requestLinks). */
+.chat-tool summary:has(.chat-tool-request) { flex-wrap: wrap; row-gap: 2px; padding-block: 8px; }
+.chat-tool-request { flex-basis: 100%; padding-left: 22px; color: var(--tr-fg-muted); font: var(--tr-t-small); overflow-wrap: anywhere; }
+/* A question from a resumed transcript, with its recorded answer (QuestionRecord). */
+.chat-question-record { padding: 8px 12px; }
+.chat-question-record p { margin: 0; }
+.chat-question-head strong { color: var(--tr-fg-strong); font-weight: 600; }
+.chat-question-text { color: var(--tr-fg); }
+.chat-question-record .chat-question-answer { margin-top: 4px; color: var(--tr-fg-muted); }
 .chat-tool.error { border-color: color-mix(in srgb, var(--tr-danger) 40%, transparent); }
 .chat-tool.error .chat-tool-state { color: var(--tr-danger); }
 .chat-tool pre { margin: 0; padding: 8px 12px; max-height: 280px; overflow: auto; border-top: 1px solid var(--tr-line-faint); font: 400 12px/18px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-diff .removed { background: var(--tr-del-bg); }
 .chat-diff .added { background: var(--tr-add-bg); }
+/* A subagent's steps: a tool card set in under its Agent call's card, its latest action on the folded line. */
+.chat-subagent { margin: 4px 0 0 16px; border-left: 2px solid var(--tr-line); }
+.chat-subagent-steps { margin: 0; padding: 4px 12px 8px 28px; border-top: 1px solid var(--tr-line-faint); font: 400 12px/18px var(--tr-font-ui); }
+.chat-subagent-steps li { margin: 4px 0; overflow-wrap: anywhere; }
+.chat-subagent-steps li.error strong { color: var(--tr-danger); }
+.chat-subagent-summary { color: var(--tr-fg-muted); font-family: var(--tr-font-mono); }
+.chat-subagent-text { white-space: pre-wrap; }
+.chat-subagent-earlier { list-style: none; color: var(--tr-fg-dim); }
+.chat-subagent-steps pre { margin: 4px 0 0; padding: 4px 8px; max-height: 160px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); }
 /* An approval: a card that needs the person, framed and glowing in the waiting colour as a tile is. */
-.chat-permission { position: relative; padding: 12px 16px; border: 1px solid var(--tr-st-waiting); border-radius: var(--tr-r-panel); background: linear-gradient(180deg, var(--tr-surface), var(--tr-surface-2)); box-shadow: var(--tr-shadow-card), var(--tr-glow-waiting); }
+.chat-permission { position: relative; padding: 12px 16px; border: 1px solid var(--tr-st-waiting); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card), var(--tr-glow-waiting); }
 .chat-permission p { margin: 0 0 8px; }
 .chat-permission p strong { color: var(--tr-fg-strong); }
-.chat-permission pre { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 12px/18px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-permission pre { margin: 0 0 12px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 12px/18px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* What an edit changes, scrolled within the card when long so its buttons stay near; answered, it folds away. */
 .chat-permission-changes { max-height: 320px; margin: 0 0 12px; overflow: auto; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); }
 .chat-permission-changes pre { margin: 0; border: 0; border-radius: 0; }
@@ -94,41 +124,133 @@
 .chat-permission-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .chat-permission.allowed, .chat-permission.denied, .chat-permission.closed { border-color: var(--tr-line); box-shadow: var(--tr-shadow-card); }
 .chat-permission-answer { color: var(--tr-fg-dim); font: 500 12px/16px var(--tr-font-ui); }
-.chat-notice { margin: 0; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); text-align: center; }
+/* Claude's questions: each a group of options to choose, with Other to type an answer. */
+.chat-question { margin: 0 0 12px; padding: 0; border: 0; min-width: 0; }
+.chat-question legend { margin: 0 0 8px; padding: 0; color: var(--tr-fg-strong); font: 500 13px/20px var(--tr-font-ui); }
+.chat-question-header { display: inline-block; margin-right: 8px; padding: 0 8px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-chip); color: var(--tr-fg-dim); font: var(--tr-t-micro); line-height: 18px; }
+.chat-question-option { display: flex; align-items: flex-start; gap: 8px; padding: 4px 0; cursor: pointer; font: 400 13px/20px var(--tr-font-ui); }
+.chat-question-option input { margin-top: 4px; }
+.chat-question-option span { display: flex; flex-direction: column; }
+.chat-question-option small { color: var(--tr-fg-dim); font: var(--tr-t-small); }
+.chat-question-other { width: 100%; margin: 4px 0 0; }
+.chat-question:disabled .chat-question-option { cursor: default; }
+.chat-question-answer { margin: 4px 0 0; color: var(--tr-fg-strong); font: 500 13px/20px var(--tr-font-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-notice { margin: 0; color: var(--tr-fg-dim); font: var(--tr-t-small); text-align: center; }
 .chat-notice.error { color: var(--tr-danger); }
+.chat-idle-compact { align-items: center; }
+.chat-idle-compact p { margin: 0; flex: 1; font: var(--tr-t-small); }
 .chat-working { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); }
+/* A request waits for the person: the line says so in the waiting colour, with no working dots (1.72). */
+.chat-working.waiting { color: var(--tr-st-waiting); }
+/* A table reply's closing step word (PLAN READY, NO FINDINGS …) as a small chip, not a line of capitals (protocol-marker.ts). */
+.chat-marker { margin: 0; }
+.chat-marker span { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--tr-r-chip); background: var(--tr-well); color: var(--tr-fg-muted); font: 500 12px/16px var(--tr-font-ui); }
+[data-contrast="high"] .chat-marker span { border: 1px solid var(--tr-line-strong); color: var(--tr-fg); }
+/* A hierarchy's plan waiting for the person: Approve plan at the end of the thread, under the plan it approves. */
+.chain-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); }
+/* Send again, under a reply that ended in an error. */
+.chat-retry { display: flex; justify-content: center; margin-top: -8px; }
+.chat-retry .quiet-button { gap: 4px; }
+/* A phone's or another computer's chat: the whole conversation, above the thread. */
+.chat-tools { display: flex; flex: none; justify-content: flex-end; padding: 2px 8px; }
+.chat-tools .quiet-button { gap: 4px; }
 .chat-dots { display: inline-flex; gap: 4px; }
 .chat-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--tr-accent); animation: chat-pulse 1.2s infinite; }
 .chat-dots i:nth-child(2) { animation-delay: .2s; }
 .chat-dots i:nth-child(3) { animation-delay: .4s; }
 
 /* ---------- The composer: the shared field and buttons, 40 px tall ---------- */
-.chat-composer { flex-shrink: 0; padding: 12px; border-top: 1px solid var(--tr-line); background: var(--tr-surface); display: flex; flex-direction: column; gap: 8px; }
+.chat-composer { flex-shrink: 0; padding: 12px max(12px, (100% - var(--tr-chat-max)) / 2); border-top: 1px solid var(--tr-line-faint); background: var(--tr-surface); display: flex; flex-direction: column; gap: 8px; }
+/* A watch-only phone (no Can start and stop agents): where the message box would be, the line saying how to allow it. */
+.chat-watch-only { flex-shrink: 0; margin: 0; padding: 12px max(12px, (100% - var(--tr-chat-max)) / 2); border-top: 1px solid var(--tr-line-faint); background: var(--tr-surface); color: var(--tr-fg-muted); font: 400 13px/18px var(--tr-font-ui); }
+/* A Round Table's bar on a watch-only phone: its buttons shown turned off, the line under it (RemoteChat TableControls). */
+.table-locked { min-width: 0; margin: 0; padding: 0; border: 0; }
+.table-locked .chat-watch-only { border-top: 0; padding-block: 4px 8px; }
 /* In a short tile (four in a grid on a 900 x 700 window) its padding closes to 4 px above and below, so the conversation
    over it keeps half the tile under a folded hierarchy bar. */
 @container (max-height: 240px) { .chat-composer { padding-top: 4px; padding-bottom: 4px; } }
+/* A short chat (three tiles on a 1280 x 720 screen at 150%, or Interface scale 125): the box and its buttons are 32 px, not
+   40, and the thread's padding closes, so the conversation keeps more of the tile; Latest keeps to the right, off the text
+   it would cover in a thread a few lines tall (1.72 audit: 30 px of conversation were left). */
+@container (max-height: 300px) {
+  .chat-composer { padding-top: 4px; padding-bottom: 4px; }
+  .chat-thread { padding-top: 8px; padding-bottom: 4px; gap: 8px; }
+  .chat-input-row .chat-icon { width: 32px; height: 32px; }
+  .chat-input-row .chat-permissions { height: 32px; }
+  /* Named with the composer: the box's own rule comes later in this file and would win. */
+  .chat-composer .chat-input-row textarea { min-height: 32px; padding-top: 4px; padding-bottom: 4px; }
+  .chat-latest { align-self: flex-end; }
+}
+/* Shorter still (three tiles at 150% with Interface scale 125): the thread's own padding goes too, so the bar, which no
+   longer shrinks away, and the message box both fit in the well. */
+@container (max-height: 160px) { .chat-thread { padding-top: 0; padding-bottom: 0; } .chat-composer { padding-top: 2px; padding-bottom: 2px; } }
 /* A message or answer that did not go through: a danger banner above the box, not a faint centred line. */
 .chat-composer > .chat-notice.error { padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--tr-danger) 40%, transparent); border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); text-align: left; }
+/* A suggested next message (1.60): one quiet line above the box, the text greyed as the box's own hint is. */
+.chat-suggestion { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; border: 1px dashed var(--tr-line); border-radius: var(--tr-r-control); background: transparent; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); text-align: left; cursor: pointer; }
+.chat-suggestion:hover, .chat-suggestion:focus-visible { border-color: var(--tr-accent); color: var(--tr-fg); }
+.chat-suggestion-label { flex-shrink: 0; font: var(--tr-t-micro); line-height: 18px; }
+.chat-suggestion-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
+.chat-suggestion kbd { flex-shrink: 0; padding: 0 4px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-small); font: var(--tr-t-micro); }
+/* No Tab key on a touch screen: tapping it is the way. */
+@media (pointer: coarse) { .chat-suggestion kbd { display: none; } }
 .chat-attachments { display: flex; gap: 8px; margin: 0; padding: 8px 0 0; list-style: none; overflow-x: auto; }
 .chat-attachments li { position: relative; flex-shrink: 0; }
 .chat-attachments img { display: block; height: 56px; max-width: 110px; object-fit: cover; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); }
 .chat-attachments button { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--tr-line-strong); border-radius: 50%; background: var(--tr-surface); color: var(--tr-fg-muted); }
+.chat-attachments button::after { content: ""; position: absolute; inset: -6px; } /* a 32 px area to hit (WCAG 2.5.8), as on the phone */
 .chat-input-row { display: flex; align-items: flex-end; gap: 8px; }
+/* The models after @Hermes- (MentionModels.tsx): a short list above the box, the chosen one marked. */
+.chat-mention-models { margin: 0; padding: 4px; list-style: none; max-height: 220px; overflow-y: auto; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); font: var(--tr-t-term); }
+.chat-mention-models li { padding: 4px 8px; border-radius: var(--tr-r-control); color: var(--tr-fg); cursor: pointer; }
+.chat-mention-models li[aria-selected="true"] { background: color-mix(in srgb, var(--tr-accent) 18%, transparent); color: var(--tr-fg-strong); }
+/* Slash commands (CommandMenu.tsx): the name and what it takes, a line on what it does, and where it comes from; a terminal-only one greyed. */
+.chat-commands { margin: 0; padding: 4px; list-style: none; max-height: 264px; overflow-y: auto; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); }
+.chat-commands li { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto; align-items: baseline; column-gap: 12px; padding: 4px 8px; border-radius: var(--tr-r-control); color: var(--tr-fg-muted); font: 400 12px/20px var(--tr-font-ui); cursor: pointer; }
+.chat-commands li[aria-selected="true"] { background: color-mix(in srgb, var(--tr-accent) 18%, transparent); color: var(--tr-fg); }
+.chat-command-name { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-strong); font: 500 13px/20px var(--tr-font-mono); }
+.chat-command-hint { color: var(--tr-fg-dim); font-weight: 400; }
+.chat-command-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-command-from { color: var(--tr-fg-dim); font: var(--tr-t-small); white-space: nowrap; }
+.chat-commands li.trace-command .chat-command-from { color: var(--tr-accent); }
+.chat-commands li.terminal-only { cursor: default; }
+.chat-commands li.terminal-only .chat-command-name, .chat-commands li.terminal-only .chat-command-text { color: var(--tr-fg-dim); }
+/* A narrow tile: what it does goes under the name. */
+@container (max-width: 520px) { .chat-commands li { grid-template-columns: minmax(0, 1fr) auto; } .chat-command-text { grid-column: 1 / -1; grid-row: 2; } }
+/* A short tile keeps some of its conversation in view above the list. */
+@container (max-height: 480px) { .chat-commands { max-height: 148px; } }
+/* A side question: a panel over the message box, framed apart from the conversation, at most half the chat's height. */
+.side-chat { flex-shrink: 0; max-height: 50%; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 12px; border-top: 1px solid var(--tr-line-strong); background: var(--tr-surface); box-shadow: var(--tr-shadow-card); }
+.side-chat-head { display: flex; align-items: center; gap: 8px; color: var(--tr-accent); }
+.side-chat-head strong { color: var(--tr-fg-strong); font: 600 13px/20px var(--tr-font-ui); white-space: nowrap; }
+.side-chat-head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-dim); font: var(--tr-t-small); }
+.side-chat-thread { flex: 1 1 auto; min-height: 48px; padding: 8px; gap: 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-surface-2); font-size: 13px; line-height: 20px; }
+.side-chat-add { display: flex; justify-content: flex-end; }
+.side-chat-add .button { gap: 4px; }
 /* What the agent may do without asking; full access stands out, since nothing is asked then. */
 /* Full access asks once more, above the message box. */
 .chat-confirm { margin-bottom: 8px; }
 .chat-confirm p { margin: 0 0 8px; }
-.chat-permissions { flex-shrink: 0; height: 40px; max-width: 132px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg-muted); font: 500 13px/16px var(--tr-font-ui); }
-.chat-permissions.edits { color: var(--tr-fg); }
+/* The level with its mark (ShieldCheck), so it reads as permissions; the mark stands over the select's left padding. */
+.chat-permissions-wrap { position: relative; flex-shrink: 0; display: inline-flex; color: var(--tr-fg-dim); }
+/* Centred on the select at any height (40 px, or 32 in a short tile). */
+.chat-permissions-wrap > svg { position: absolute; left: 12px; top: 50%; translate: 0 -50%; pointer-events: none; }
+.chat-permissions-wrap.full > svg { color: var(--tr-st-limit); }
+.chat-permissions { flex-shrink: 0; height: 40px; max-width: 152px; padding: 0 12px 0 32px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg-muted); font: var(--tr-t-control); }
+.chat-permissions.edits, .chat-permissions.auto { color: var(--tr-fg); }
 .chat-permissions.full { color: var(--tr-st-limit); border-color: var(--tr-st-limit); }
 /* In a tile of 420 px or less (columns) the message box and Send take a row of their own under the other buttons
    (48 px is Send and its gap). Beside them the level was cut to "Allow e" and, under 300 px, the hint to four letters. */
-@container (max-width: 420px) { .chat-input-row:has(> .chat-permissions) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions) textarea { flex-basis: calc(100% - 48px); } }
+/* In a tile of 420 px or less the level shows only its mark (40 px, the level is its tooltip and name), so the box and Send
+   keep one row: wrapped under the buttons (before 1.72) they took two rows and a chat in a small grid kept 40 px of its
+   conversation. Under 300 px they still wrap. */
+@container (max-width: 420px) { .chat-permissions-wrap > select.chat-permissions { width: 40px; padding: 0; color: transparent; } .chat-permissions option { color: var(--tr-fg); } .chat-permissions-wrap > svg { left: 13px; } }
+@container (max-width: 300px) { .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions-wrap) textarea { flex-basis: calc(100% - 48px); } }
 .chat-input-row textarea { flex: 1; min-height: 40px; resize: none; padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-strong); font: 400 14px/22px var(--tr-font-ui); }
 .chat-input-row textarea::placeholder { color: var(--tr-fg-faint); opacity: 1; }
 /* A long hint stays on one line in a narrow tile: wrapped, it made the empty box grow and show a scroll bar. */
 .chat-input-row textarea:placeholder-shown { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.chat-input-row :is(textarea, select):focus { border-color: var(--tr-accent); outline: 3px solid var(--tr-accent-soft); outline-offset: 0; }
+.chat-input-row :is(textarea, select):focus { border-color: var(--tr-accent); outline: var(--tr-focus); outline-offset: 0; }
 /* The composer's buttons: secondary icon buttons; Send is the one primary; Stop is the danger form. */
 .chat-icon { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; padding: 0; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-hover); color: var(--tr-fg); }
 .chat-icon:hover:not(:disabled) { border-color: var(--tr-line-strong); background: var(--tr-raised); color: var(--tr-fg-strong); }
@@ -138,10 +260,13 @@
 .chat-icon.listening { border-color: var(--tr-danger); color: var(--tr-danger); }
 .chat-icon.stop, .chat-icon.stop:hover:not(:disabled) { border-color: var(--tr-danger); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-danger); }
 .chat-icon:disabled { opacity: .45; }
+/* A word beside an icon button's mark where the tile has room ("Add agents"); in a narrower tile the mark alone, its name and tooltip saying it. */
+.chat-icon-label { display: none; }
+@container (min-width: 760px) { .chat-icon:has(> .chat-icon-label) { width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; } .chat-icon-label { display: inline; font: var(--tr-t-control); } }
 @keyframes chat-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .chat-dots i, .chat-streaming .chat-markdown > :last-child::after { animation: none; } :is(.chat-chevron, .chain-fold-toggle svg) { transition: none; } }
+/* Reduced motion: the dots and the streaming mark are opacity, not movement, so they keep pulsing as the loading cue; the chevrons' turn is a transform, which tokens.css leaves out of every transition then. */
 /* A terminal channel's whole conversation (TranscriptView), shown in place of its terminal. */
-.transcript-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--tr-line); background: var(--tr-surface); color: var(--tr-fg-muted); font: var(--tr-t-small); }
+.transcript-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--tr-line-faint); background: var(--tr-surface); color: var(--tr-fg-muted); font: var(--tr-t-small); }
 
 /* ---------- Round Table: the person, Claude Code and Codex in one thread ---------- */
 /* Each seat's colour is one property, so its dot, its avatar and its name always agree. */
@@ -151,8 +276,16 @@
 .seat-gemini { --tone: var(--tr-ch-gemini); }
 .seat-custom { --tone: var(--tr-ch-custom); }
 .seat-planner { --tone: var(--tr-ch-planner); }
+/* A second seat of the same colour (withShades in seat-view.ts): a lighter shade of it, so two Codex seats are told apart. */
+:is(.seat-claude, .table-claude).shade { --tone: color-mix(in srgb, var(--tr-ch-claude) 55%, var(--tr-fg-strong)); }
+:is(.seat-codex, .table-codex).shade { --tone: color-mix(in srgb, var(--tr-ch-codex) 55%, var(--tr-fg-strong)); }
+:is(.seat-gemini, .table-gemini).shade { --tone: color-mix(in srgb, var(--tr-ch-gemini) 55%, var(--tr-fg-strong)); }
+:is(.seat-custom, .table-custom).shade { --tone: color-mix(in srgb, var(--tr-ch-custom) 55%, var(--tr-fg-strong)); }
+:is(.seat-planner, .table-planner).shade { --tone: color-mix(in srgb, var(--tr-ch-planner) 55%, var(--tr-fg-strong)); }
 /* With its lists open (challenges, findings) the bar scrolls in itself past 60% of the chat, so the thread keeps its room in a small tile. */
-.table-bar { max-height: 60%; overflow-y: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; border-bottom: 1px solid var(--tr-line); background: var(--tr-surface); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); }
+/* It never shrinks below what it holds (up to 60%): as a flex item that scrolls, its least height was 0, and in a very
+   short tile the thread took all of it, status, Stop and Close included (1.72 audit). */
+.table-bar { flex-shrink: 0; max-height: 60%; overflow-y: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; border-bottom: 1px solid var(--tr-line-faint); background: var(--tr-surface); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); }
 .table-bar strong { color: var(--tr-fg-strong); font-weight: 600; }
 /* A Round Table bar wraps by whole groups (TableBar); a group wraps inside only when it is wider than the bar. Where
    the table is, and its buttons, keep to the right. */
@@ -163,7 +296,7 @@
 .table-seats { display: inline-flex; padding-left: 4px; }
 .table-seats i { width: 14px; height: 14px; margin-left: -4px; border: 2px solid var(--tr-surface); border-radius: 50%; background: var(--tone); }
 .table-roles { color: var(--tr-fg-muted); }
-.table-partner, .table-tokens { color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); font-variant-numeric: tabular-nums; }
+.table-partner, .table-tokens { color: var(--tr-fg-dim); font: var(--tr-t-small); font-variant-numeric: tabular-nums; }
 /* Who runs in the background is the news, in bold; the token counts are a caption, so their names stay at the text's weight
    (bold too, the bar read as one run of names: 1.47.0 review). */
 .table-partner b { font-weight: 600; }
@@ -181,6 +314,8 @@
    icon stands only where its words have left: beside them it took the room that kept a maximised chat's busy bar on
    one line in an 1100 px window. */
 .table-bar .quiet-button > svg:has(+ .table-label) { display: none; }
+/* Seats keeps its mark beside its word: a borderless word beside Show's label read as a label, not a button (1.72 audit). */
+.table-bar .quiet-button.table-seats-button > svg { display: block; }
 @container (max-width: 400px) { .table-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } .table-bar .quiet-button > svg:has(+ .table-label) { display: block; } }
 @container (max-width: 300px) { .table-group > strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; } }
 /* The hidden partner's state: it has no tile, so a request waiting on it shows here in the waiting colour. */
@@ -189,11 +324,20 @@
 .seat-text-codex { color: var(--tr-ch-codex); }
 .seat-text-gemini { color: var(--tr-ch-gemini); }
 .seat-text-custom { color: var(--tr-ch-custom); }
+.seat-text-claude.shade { color: color-mix(in srgb, var(--tr-ch-claude) 55%, var(--tr-fg-strong)); }
+.seat-text-codex.shade { color: color-mix(in srgb, var(--tr-ch-codex) 55%, var(--tr-fg-strong)); }
+.seat-text-gemini.shade { color: color-mix(in srgb, var(--tr-ch-gemini) 55%, var(--tr-fg-strong)); }
+.seat-text-custom.shade { color: color-mix(in srgb, var(--tr-ch-custom) 55%, var(--tr-fg-strong)); }
+.seat-text-planner.shade { color: color-mix(in srgb, var(--tr-ch-planner) 55%, var(--tr-fg-strong)); }
 .table-rounds { display: inline-flex; align-items: center; gap: 8px; color: var(--tr-fg-muted); font: 500 12px/16px var(--tr-font-ui); }
 .table-rounds select { height: 24px; min-height: 24px; padding: 0 8px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-small); background-color: var(--tr-well); color: var(--tr-fg); font: 500 12px/16px var(--tr-font-ui); font-variant-numeric: tabular-nums; }
-.table-status { margin-left: auto; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); }
+.table-status { margin-left: auto; color: var(--tr-fg-dim); font: var(--tr-t-small); }
+/* A discussion's status leads its bar, in the strong colour: "Your turn", "Round 1 of 2" is what the bar is for (1.72). */
+.table-lead > .table-status { margin-left: 0; color: var(--tr-fg-strong); font: 600 13px/20px var(--tr-font-ui); }
+/* Its token counts are the first group's tooltip and are read out, never drawn: the bar held 13 items. */
+.table-lead > .table-tokens { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .table-waiting { color: var(--tr-fg-muted); font: 400 12px/20px var(--tr-font-ui); }
-.table-seated { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--tr-line); background: var(--tr-surface); color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); }
+.table-seated { margin: 0; padding: 8px 12px; border-bottom: 1px solid var(--tr-line-faint); background: var(--tr-surface); color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); }
 /* A message's author: a small avatar and the name in the seat's colour. The words below line up with the name. */
 .chat-author { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--tone, var(--tr-fg)); font: 600 13px/20px var(--tr-font-ui); }
 .table-you { --tone: var(--tr-you); }
@@ -221,43 +365,64 @@
 .table-findings ol { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 4px; }
 .table-findings small, .chain-challenges small { display: block; color: var(--tr-fg-dim); }
 .table-findings .finding-open strong { color: var(--tr-st-limit); }
-.table-findings .finding-verified { opacity: .7; }
-.table-findings code { font-size: 11px; }
+/* Settled findings recede by colour, not opacity, which took their small text under 4.5:1. */
+.table-findings .finding-verified, .table-findings .finding-verified :is(strong, small) { color: var(--tr-fg-faint); }
+.table-findings code { font: var(--tr-t-meta); }
 /* A hierarchy Round Table: its steps (the current one is active, in the accent), and its seats' models. */
-.chain-steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; font: 500 12px/16px var(--tr-font-ui); }
-.chain-steps li { height: 20px; display: inline-flex; align-items: center; padding: 0 8px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-chip); color: var(--tr-fg-dim); }
+/* A stepper, not pills that look pressable (1.72): words joined by chevrons; the current step in the strong colour on an
+   accent underline, as a chosen tab is; the steps done in the body colour, the rest dim. */
+.chain-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; padding: 0; list-style: none; font: 500 12px/16px var(--tr-font-ui); }
+.chain-steps li { height: 20px; display: inline-flex; align-items: center; gap: 4px; color: var(--tr-fg-dim); }
+.chain-steps li + li::before { content: "›" / ""; color: var(--tr-fg-faint); font-weight: 400; }
 .chain-steps li.past { color: var(--tr-fg-muted); }
-.chain-steps li.current { border-color: var(--tr-accent-line); background: var(--tr-accent-soft); color: var(--tr-fg-strong); font-weight: 600; }
+.chain-steps li.current { color: var(--tr-fg-strong); font-weight: 600; text-decoration: underline 2px var(--tr-accent); text-underline-offset: 4px; }
 /* Folded in a tile too short for it (ChainFold): one line of the dots, what is running and who sits at each level, the
    step's buttons and Close; the chevron opens the rest under the title. A message that waits to go stays in view on a
    line of its own under them: the summary does not name it, and Send now and Drop it are the person's to press. */
 .chain-fold { display: none; }
-.chain-bar.folded { padding-top: 4px; padding-bottom: 4px; }
-.chain-bar.folded > .chain-fold { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 0; }
+.table-bar.folded { padding-top: 4px; padding-bottom: 4px; }
+.table-bar.folded > .chain-fold { display: flex; flex: 1 1 0; align-items: center; gap: 4px; min-width: 0; }
 /* What waits stays in view folded: a message to send, and tasks queued from Tasks (hidden before 1.31.1). */
-.chain-bar.folded:not(.open) > :not(.chain-fold, .chain-act, .table-seats, .table-waiting) { display: none; }
-.chain-bar.folded:not(.open) > .table-waiting { flex-basis: 100%; }
-.chain-bar.folded > .table-seats { order: -2; }
-.chain-bar.folded > strong { order: -1; }
-.chain-bar.open > .chain-fold { flex: none; }
-.chain-bar.open .chain-summary { display: none; }
-.chain-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-muted); font: 400 12px/16px var(--tr-font-ui); }
+/* A discussion's bar folds too (1.72): there Stop and Close stand in a group, which stays with only them in it. */
+.table-bar.folded:not(.open) > :not(.chain-fold, .chain-act, .table-seats, .table-waiting, :has(.chain-act)) { display: none; }
+.table-bar.folded:not(.open) > :has(.chain-act) > :not(.chain-act) { display: none; }
+.table-bar.folded:not(.open) > .table-waiting { flex-basis: 100%; }
+.table-bar.folded > .table-seats { order: -2; }
+.table-bar.folded > strong { order: -1; }
+.table-bar.open > .chain-fold { flex: none; }
+.table-bar.open .chain-summary { display: none; }
+.chain-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-muted); font: var(--tr-t-small); }
 .chain-summary b { font-weight: 600; }
 /* The plan waits for the person: its challenges in the waiting colour, as Approve plan is. */
 .chain-summary .chain-fold-challenges { color: var(--tr-st-waiting); }
 .chain-summary .chain-fold-findings { color: var(--tr-warning); }
 .seat-text-planner { color: var(--tr-ch-planner); }
 .chain-fold-toggle svg { transition: transform var(--tr-d-fast) var(--tr-ease); }
-.chain-bar.open .chain-fold-toggle svg { transform: rotate(180deg); }
+.table-bar.open .chain-fold-toggle svg { transform: rotate(180deg); }
 .chain-bar > :is(.chain-challenges, .table-waiting, .chain-seats, .table-findings) { order: 2; }
+/* Close keeps to the bar's right edge, also when it wraps alone (1.72: it stood mid-tile on a line of its own). */
+.chain-bar > .chain-close { margin-left: auto; }
+/* Close asks first (CloseTable); the phone has no ui.css, so the question and its buttons are drawn here too. */
+.table-close-ask .confirm-step { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.table-close-ask .confirm-step-question { min-width: 0; color: var(--tr-fg-strong); font: 500 12px/16px var(--tr-font-ui); }
+/* A bar's "?": its words open under it in the bar (the bar scrolls in itself, so a floating note would be cut off). */
+.table-bar .ui-help { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 1px solid var(--tr-line-control); border-radius: 50%; background: none; color: var(--tr-fg-dim); font: var(--tr-t-micro); cursor: help; }
+.table-bar .ui-help:empty::before { content: "?"; }
+.table-bar .ui-help-wrap:has(.ui-help-note) { flex-basis: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.table-bar .ui-help-note { position: static; transform: none; width: auto; max-width: 72ch; padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); box-shadow: none; color: var(--tr-fg); font: 400 12px/18px var(--tr-font-ui); }
 /* Who sits at a hierarchy table and what each is doing now. */
 .chain-seats { display: flex; flex-wrap: wrap; gap: 4px 16px; width: 100%; margin: 0; padding: 0; list-style: none; font: 400 12px/20px var(--tr-font-ui); color: var(--tr-fg-dim); font-variant-numeric: tabular-nums; }
 .chain-seats li { display: flex; align-items: center; gap: 8px; }
 .chain-seats strong { font-weight: 600; color: var(--tone, var(--tr-fg)); }
+.chain-seats .seat-claude.shade + strong { --tone: color-mix(in srgb, var(--tr-ch-claude) 55%, var(--tr-fg-strong)); }
 .chain-seats .seat-claude + strong { --tone: var(--tr-ch-claude); }
+.chain-seats .seat-codex.shade + strong { --tone: color-mix(in srgb, var(--tr-ch-codex) 55%, var(--tr-fg-strong)); }
 .chain-seats .seat-codex + strong { --tone: var(--tr-ch-codex); }
+.chain-seats .seat-gemini.shade + strong { --tone: color-mix(in srgb, var(--tr-ch-gemini) 55%, var(--tr-fg-strong)); }
 .chain-seats .seat-gemini + strong { --tone: var(--tr-ch-gemini); }
+.chain-seats .seat-custom.shade + strong { --tone: color-mix(in srgb, var(--tr-ch-custom) 55%, var(--tr-fg-strong)); }
 .chain-seats .seat-custom + strong { --tone: var(--tr-ch-custom); }
+.chain-seats .seat-planner.shade + strong { --tone: color-mix(in srgb, var(--tr-ch-planner) 55%, var(--tr-fg-strong)); }
 .chain-seats .seat-planner + strong { --tone: var(--tr-ch-planner); }
 .chain-seats .working { color: var(--tr-fg-strong); }
 /* Codex's challenges to the plan, with the planner's answers. */
@@ -270,16 +435,28 @@
 [data-contrast="high"] :is(.table-status, .table-partner, .table-tokens, .chain-seats, .chain-steps li, .chat-thinking, .chat-notice:not(.error), .chat-working, .chat-tool-summary) { color: var(--tr-fg); }
 [data-contrast="high"] :is(.chat-tool, .chat-code-block, .chat-code-head, .chain-steps li) { border-color: var(--tr-line-strong); }
 
+/* Windows high contrast: colours become the system's, so what colour alone said is drawn another way. Seats keep their
+   colours (each mark is small, framed, and its name is beside it); a request waiting is framed thick, its primary button
+   too; a failed call is dashed and its state underlined; Waiting for your answer is bold (1.72 audit). */
+@media (forced-colors: active) {
+  .table-seats i, .seat-hex { forced-color-adjust: none; }
+  .chat-permission.open { border-width: 3px; border-color: Highlight; }
+  .chat-permission.open .button.primary { border-width: 2px; border-color: Highlight; }
+  .chat-tool.error { border: 2px dashed CanvasText; }
+  .chat-tool.error .chat-tool-state { text-decoration: underline; }
+  .chat-working.waiting { font-weight: 600; }
+}
+
 /* The Round Table setup panel (TableSetup.tsx): a modal over the window, the preset and the seats, then Start or Apply. */
-.table-setup { width: min(720px, 94vw); max-height: 90vh; padding: 0; overflow: hidden; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
+.table-setup { width: min(720px, calc(94vw / var(--display-scale, 1))); max-height: calc(90dvh / var(--display-scale, 1)); padding: 0; overflow: hidden; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); }
 .table-setup::backdrop { background: var(--tr-scrim); }
-.table-setup > form { display: flex; flex-direction: column; max-height: 90vh; }
+.table-setup > form { display: flex; flex-direction: column; max-height: calc(90dvh / var(--display-scale, 1)); }
 .table-setup header, .table-setup footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px 16px; }
 .table-setup header { justify-content: space-between; border-bottom: 1px solid var(--tr-line); }
 .table-setup h2 { margin: 0; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
 .table-setup footer { justify-content: flex-end; border-top: 1px solid var(--tr-line); }
 .table-setup-messages { flex: 1; min-width: 0; }
-.table-setup-messages p { margin: 0; font: 400 12px/16px var(--tr-font-ui); }
+.table-setup-messages p { margin: 0; font: var(--tr-t-small); }
 .table-setup-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px 16px; }
 /* Nothing in the scrolling body is squeezed to fit: it scrolls, and the last control keeps its gap above the footer. */
 .table-setup-body > * { flex-shrink: 0; }
@@ -293,9 +470,18 @@
 .table-setup-seats textarea { min-height: 64px; }
 .table-setup-seats .ui-hint.error-message { margin-top: -4px; }
 .table-setup-duties { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+/* A seat's duties (or Edits files) and Remove seat share a line, Remove at its end. */
+.table-setup-seat-foot { align-self: stretch; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+/* A seat's instructions, folded unless they hold words. */
+.table-setup-more { align-self: stretch; }
+.table-setup-more summary { width: max-content; cursor: pointer; color: var(--tr-fg-muted); font: 500 12px/20px var(--tr-font-ui); }
+.table-setup-more[open] summary { margin-bottom: 4px; }
 .table-setup-add { align-items: center; }
 .table-setup-rounds { max-width: 360px; }
 .table-setup-rounds select { align-self: flex-start; min-width: 80px; }
-.table-setup-presets { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--tr-line); }
+.table-setup-presets { padding-top: 12px; border-top: 1px solid var(--tr-line); }
+/* Folded until wanted (1.72 audit): its summary as a seat's Instructions are. */
+.table-setup-presets > summary { width: max-content; cursor: pointer; color: var(--tr-fg-muted); font: 500 12px/20px var(--tr-font-ui); }
+.table-setup-presets-body { display: grid; gap: 8px; margin-top: 8px; }
 .table-setup-presets .ui-field { max-width: 360px; }
-@media (max-width: 520px) { .table-setup { width: 100vw; max-width: 100vw; max-height: 100vh; border-radius: 0; } .table-setup > form { max-height: 100vh; } }
+@media (max-width: 520px) { .table-setup { width: calc(100vw / var(--display-scale, 1)); max-width: calc(100vw / var(--display-scale, 1)); max-height: calc(100dvh / var(--display-scale, 1)); border-radius: 0; } .table-setup > form { max-height: calc(100dvh / var(--display-scale, 1)); } }

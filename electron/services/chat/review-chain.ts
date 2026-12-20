@@ -1,7 +1,7 @@
 import { late, MAX_FINAL_ROUNDS, type ChainStep, type ChatEnvelope, type ChatImage, type PlanChallenge, type RoundTableState, type SavedChain } from '../../../shared/chat';
 import { HubError } from '../cli/engine-adapter';
 import { apply, type Finding, findingsFor, makeRoomForFinding, MAX_FINDINGS, parseAnswers, parseChallengeAnswers, parseChallenges, parseFindings, unreadLines, unreadNotice } from '../../../shared/findings';
-import { allowAtFull, checkTable, checkWaiting, cut, instructionsFor, isEdit, KEEP_IMAGES, agentName, leadFirst, list, settings, type SeatInput, type TableHost } from './round-table';
+import { allowAtFull, checkTable, checkWaiting, cut, instructionsFor, isEdit, KEEP_IMAGES, KEPT_IMAGES_LOST, keptWaiting, agentName, leadFirst, list, settings, type SeatInput, type TableHost } from './round-table';
 import { BLOCKED_LINE, SIGNAL_INSTRUCTION, taskSignal } from '../../../shared/task-signal';
 import { defaultSeatName, LEGACY_DUTIES, seatNames, type SeatDuty } from '../../../shared/table-seats';
 import type { SeatEngine } from '../../../shared/types';
@@ -115,6 +115,8 @@ export class ReviewChains {
   constructor(private host: TableHost) {}
 
   has(leadRunId: string) { return this.chains.has(leadRunId); }
+  /** The run ids of a hierarchy's seats, its builder's included (none when it leads no hierarchy). */
+  seats(leadRunId: string) { return this.chains.get(leadRunId)?.seats.map((seat) => seat.runId) ?? []; }
   /** Whether a run sits at a hierarchy table (as its builder or another seat). */
   isSeated(runId: string) { return this.chainOf(runId) !== null; }
   private chainOf(runId: string): Chain | null {
@@ -336,11 +338,12 @@ export class ReviewChains {
     else if (chain.step === 'stopped' && before?.blocked) chain.blocked = before.blocked === 'builder' ? builder : before.blocked === 'planner' ? this.planner(chain) : this.having(chain, 'review')[0] ?? this.having(chain, 'challenge')[0] ?? null;
     // Whose turn a challenge or review was, so Continue gives it to the same challenger or reviewer.
     if (before?.turnSeat) chain.turn = made.find((seat) => seat.sessionId === before.turnSeat) ?? null;
-    if (saved.waiting !== undefined || saved.waitingImages?.length) { chain.queued = { text: saved.waiting ?? '', images: (saved.waitingImages ?? []).slice(0, MAX_IMAGES) }; chain.kept = true; }
+    chain.queued = keptWaiting(saved); chain.kept = Boolean(chain.queued);
+    if (saved.waiting !== undefined && !chain.queued) this.host.emit(owner, { sessionId: builder.sessionId, runId: builder.runId, event: { type: 'notice', text: KEPT_IMAGES_LOST } });
     this.chains.set(leadRunId, chain);
     for (const seat of made) this.host.setReadOnly(seat.runId, seat !== builder);
     // A seat still at work from before is stopped; the table waits (Stopping…) until its old turn has ended.
-    for (const seat of made) if (seat.stale) { try { this.host.interrupt(seat.runId); } catch { /* Ended. */ } }
+    for (const seat of made) if (seat.stale) { try { this.host.interrupt(seat.runId, 'trace'); } catch { /* Ended. */ } }
     this.publish(chain); return this.state(chain);
   }
 
@@ -368,7 +371,7 @@ export class ReviewChains {
     chain.seats = made;
     if (chain.turn && !made.includes(chain.turn)) chain.turn = null;
     if (chain.blocked && !made.includes(chain.blocked)) chain.blocked = null;
-    for (const seat of made) { this.host.setReadOnly(seat.runId, seat !== chain.builder); seat.briefed = false; if (seat.stale) { try { this.host.interrupt(seat.runId); } catch { /* Ended. */ } } }
+    for (const seat of made) { this.host.setReadOnly(seat.runId, seat !== chain.builder); seat.briefed = false; if (seat.stale) { try { this.host.interrupt(seat.runId, 'trace'); } catch { /* Ended. */ } } }
     this.publish(chain); return this.state(chain);
   }
   /** Review rounds from now on (1 to MAX_REVIEW_ROUNDS), while the table is at rest. */
@@ -382,9 +385,12 @@ export class ReviewChains {
   send(leadRunId: string, text: string, images: ChatImage[]) {
     const chain = this.leading(leadRunId);
     if (chain.kept) throw new HubError('TABLE_KEPT', 'A message from before Trace restarted is waiting. Send it or drop it first (on the Round Table bar).');
+    const blocked = chain.step === 'stopped' && chain.blocked && chain.stoppedAt && !this.busy(chain);
+    // A task from Tasks is not the person's note on the plan, nor their answer to a seat that asked: it waits its turn.
+    if ((chain.step === 'plan-review' || blocked) && fromTasks(text, images)) { this.waitTask(chain, text); return; }
     if (chain.step === 'plan-review') { this.plan(leadRunId, false, text, images); return; }
     // A seat that asked the person (TASK BLOCKED) gets the answer and goes on with its step.
-    if (chain.step === 'stopped' && chain.blocked && chain.stoppedAt && !this.busy(chain)) {
+    if (blocked && chain.blocked && chain.stoppedAt) {
       const seat = chain.blocked; chain.blocked = null; chain.note = ''; const answer = `[The person answers] ${text}\n\nGo on with your step.`;
       // At or after the final review, a message still waiting is not this answer: it is planned again once the step ends.
       this.turn(chain, seat, chain.stoppedAt, answer, images, late(chain, chain.stoppedAt));
@@ -395,10 +401,7 @@ export class ReviewChains {
     if (this.busy(chain) || !RESTING.includes(chain.step)) {
       // A task from Tasks waits on its own, never merged with what the person types (that goes to the next step, or to
       // the planner after the final review): it starts once the current task is approved.
-      if (fromTasks(text, images)) {
-        if (chain.nextTasks.length >= MAX_NEXT_TASKS) throw new HubError('TABLE_TASKS_FULL', `${MAX_NEXT_TASKS} tasks from Tasks already wait for this Round Table. Send this one once it is done.`);
-        chain.nextTasks.push(text); this.publish(chain); return;
-      }
+      if (fromTasks(text, images)) { this.waitTask(chain, text); return; }
       if (chain.queued && chain.queued.images.length + images.length > MAX_IMAGES) throw new HubError('TABLE_IMAGES', `The waiting messages already have ${chain.queued.images.length} images and a message carries at most ${MAX_IMAGES}.`);
       checkWaiting(chain.queued, text);
       chain.queued = chain.queued ? { text: [chain.queued.text, text].filter(Boolean).join('\n\n'), images: [...chain.queued.images, ...images] } : { text, images };
@@ -413,6 +416,11 @@ export class ReviewChains {
     chain.task = text.replace(SIGNAL_INSTRUCTION, '').trim(); chain.images = images; chain.plan = ''; chain.report = ''; chain.reviewRound = 0; chain.finalRound = 0; chain.verdict = null; chain.note = '';
     chain.challenges = []; chain.challenged = false; chain.replan = null; chain.revision = null;
     this.turn(chain, this.planner(chain), 'planning', this.planPrompt(chain), images);
+  }
+  /** A task from Tasks that arrived while the table works on another: it starts once that one is approved. */
+  private waitTask(chain: Chain, text: string) {
+    if (chain.nextTasks.length >= MAX_NEXT_TASKS) throw new HubError('TABLE_TASKS_FULL', `${MAX_NEXT_TASKS} tasks from Tasks already wait for this Round Table. Send this one once it is done.`);
+    chain.nextTasks.push(text); this.publish(chain);
   }
   /**
    * The person's reply while the table waits for them: with no plan yet, to the planner with the task; a step stopped
@@ -527,7 +535,7 @@ export class ReviewChains {
     // A message the person already sent stays: it goes with the step when it continues (it was shown as sent).
     const chain = this.leading(leadRunId); chain.blocked = null;
     if (!RESTING.includes(chain.step)) { chain.stoppedAt = chain.step; chain.step = 'stopped'; }
-    for (const seat of chain.seats) if (seat.busy) this.host.interrupt(seat.runId);
+    for (const seat of chain.seats) if (seat.busy) this.host.interrupt(seat.runId, 'you');
     this.publish(chain);
   }
   /**
@@ -554,7 +562,7 @@ export class ReviewChains {
    */
   ended(runId: string) {
     const chain = this.chainOf(runId); if (!chain) return;
-    for (const seat of chain.seats) if (seat.busy && seat.runId !== runId) { try { this.host.interrupt(seat.runId); } catch { /* Ended. */ } }
+    for (const seat of chain.seats) if (seat.busy && seat.runId !== runId) { try { this.host.interrupt(seat.runId, 'trace'); } catch { /* Ended. */ } }
     this.close(chain.builder.runId, false);
   }
 
@@ -568,7 +576,7 @@ export class ReviewChains {
       return `Trace declined ${event.toolName} for ${this.called(chain, seat)}: only ${this.called(chain, chain.builder)} edits files.`;
     }
     // At Full access a read-only seat's commands run without an approval card, as the person's level says.
-    if (event.type === 'permission' && seat !== chain.builder && allowAtFull(this.host, runId, event.requestId)) return '';
+    if (event.type === 'permission' && seat !== chain.builder && allowAtFull(this.host, runId, event)) return '';
     if (event.type !== 'done' || !seat.busy) return null;
     // The end of a turn from before this table opened: the seat is free now, and no step moves on it.
     // What was queued while it was busy starts now if the table is free.

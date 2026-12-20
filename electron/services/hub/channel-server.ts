@@ -1,19 +1,21 @@
 // Standalone local MCP process launched by the user's CLI (1.33.0): the channel tools. Unlike the memory server it talks
-// to Trace, over the loopback address Trace gave this run (CODING_HUB_CHANNEL_TOOLS_URL), which says which run asks.
+// to Trace, over the loopback address Trace gave this run (CODING_HUB_CHANNEL_TOOLS_URL, or for Codex the private file
+// CODING_HUB_CHANNEL_TOOLS_FILE names: channel-address.ts), which says which run asks.
 // It also serves the task tools; each group is listed only while its setting is on (Trace says which, `tools`).
 import readline from 'node:readline';
+import { channelToolsAddress } from './channel-address';
 
-const base = process.env.CODING_HUB_CHANNEL_TOOLS_URL ?? '';
+const base = channelToolsAddress(process.env);
 // Gemini (agy) starts it from Trace's agy plugin (gemini-plugin.ts) whether or not Trace started that agy: without the
 // address (agy started elsewhere, or the tools are off) it starts all the same and offers no tools.
 const idle = !base;
-if (!idle && !/^http:\/\/127\.0\.0\.1:\d+\/channels\/[0-9a-f-]{36}\/[0-9a-f]{64}$/.test(base)) { process.stderr.write('channel-server needs CODING_HUB_CHANNEL_TOOLS_URL from Trace.\n'); process.exit(2); }
+if (!idle && !/^http:\/\/127\.0\.0\.1:\d+\/channels\/[0-9a-f-]{36}\/[0-9a-f]{64}$/.test(base)) { process.stderr.write('channel-server needs its address from Trace (CODING_HUB_CHANNEL_TOOLS_URL, or the file CODING_HUB_CHANNEL_TOOLS_FILE names).\n'); process.exit(2); }
 const send = (value: unknown) => process.stdout.write(JSON.stringify(value) + '\n');
 const channel = { type: 'integer', minimum: 1, maximum: 64, description: 'The channel number, as CH1, CH2… in Trace (list_channels).' };
 const TOOLS = [
   { name: 'list_channels', description: 'List the channels open in Trace on this computer: number, name, CLI, whether it runs, what it waits for, its folder, and which one is yours.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'read_channel', description: 'Read the last replies of another channel\'s agent (Claude Code, Codex or Gemini; a terminal or an agent you added has none to read).', inputSchema: { type: 'object', properties: { channel, replies: { type: 'integer', minimum: 1, maximum: 20, description: 'How many of its last replies. Default 3.' } }, required: ['channel'], additionalProperties: false } },
-  { name: 'send_to_channel', description: 'Send another channel\'s agent a message, typed in as the person would, marked as coming from your channel. Refused for your own channel, a stopped one, or one waiting for the person to answer an approval.', inputSchema: { type: 'object', properties: { channel, text: { type: 'string', minLength: 1, maxLength: 8000 } }, required: ['channel', 'text'], additionalProperties: false } },
+  { name: 'send_to_channel', description: 'Send another channel\'s agent a message, typed in as the person would, marked as coming from your channel. Refused for your own channel, a stopped one, or one waiting for the person to answer an approval. While the person is typing in that channel the message is held (sent: false, held: true) and goes in once they send or clear what they typed, or a minute after their last key; if that channel stops first, you are told in yours.', inputSchema: { type: 'object', properties: { channel, text: { type: 'string', minLength: 1, maxLength: 8000 } }, required: ['channel', 'text'], additionalProperties: false } },
   { name: 'wait_for_channel', description: 'Wait until another channel\'s agent ends its turn, asks the person for an approval, or stops, or until the time given. Says which. Read it afterwards with read_channel.', inputSchema: { type: 'object', properties: { channel, timeoutSeconds: { type: 'integer', minimum: 1, maximum: 1800, description: 'Default 600.' } }, required: ['channel'], additionalProperties: false } },
 ] as const;
 const TASK_TOOLS = [

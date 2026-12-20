@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings, option B: around the agents</title>
+<link rel="stylesheet" href="../../../src/fonts/fonts.css">
+<link rel="stylesheet" href="../../../src/tokens.css">
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="b-agents.css">
+</head>
+<body>
+<script src="settings-data.js"></script>
+<script>
+TS.start(() => {
+  const { SECTIONS, AGENTS, I, card, sw, sel, block, item, btn, avatar, level, frame, params } = TS;
+
+  /* ---- An agent's own page: everything about it in one place ---- */
+  function agentCards(a) {
+    const cards = [];
+    const signin = a.id === 'hermes'
+      ? item('<strong>Signs in on its own</strong><small>Trace never sees its credentials. Plan limits come from Nous Portal.</small>', '<span class="word ok">Nous Portal</span>', { lead: avatar(a), s: 'hermes sign in account nous' })
+      : item(`<strong>${a.name} CLI</strong><small>${a.account} · credentials stay with the CLI on this computer</small>`, `<span class="word ok">Signed in</span>${btn('Reconnect', 'secondary')}`, { lead: avatar(a), s: `${a.name} sign in account login connect reconnect` });
+    cards.push(card({ id: `acct-${a.id}`, title: 'Account', icon: 'user', rows: [block('', `<ul class="list">${signin}</ul>`, { words: `${a.name} account sign in login credentials`, help: 'A login does not prove billing, model access or repository rights.' })] }));
+    const rows = [sel(`model-${a.id}`, 'Model for new channels', a.models, { value: a.model, isNew: true, hint: 'Each channel can still choose its own in its settings.', words: `${a.name} model default` })];
+    if (a.safe) rows.push(sw('safe', 'Run safe commands without asking', { hint: 'Look-only commands, tests and builds skip the prompt. One switch for Claude Code and Gemini CLI.', applies: 'New channels use this', words: `${a.name} permissions approvals prompts allow safe commands` }));
+    else rows.push(block('Safe commands', `<p class="fact-line">${a.id === 'codex' ? 'Codex already runs look-only commands, tests and builds without asking.' : 'Chosen in each channel\u2019s settings: Hermes Agent asks, or not, as its own settings say.'}</p>`, { words: `${a.name} permissions safe commands` }));
+    if (a.id === 'claude') rows.push(sw('suggest', 'Suggest your next message after each reply', { hint: 'One more small request per reply, from your plan\u2019s usage.', applies: 'New Claude chats use this', words: 'suggestions predicted prompt reply chat' }));
+    if (a.id === 'codex' || a.id === 'gemini') rows.push(sw('suggest-others', 'Suggest your next message after each reply', { on: false, hint: a.id === 'codex' ? 'About 24,000 tokens (under $0.002) a reply. One switch for Codex and Gemini chats.' : 'About 16,500 tokens (about $0.03) a reply. One switch for Codex and Gemini chats.', words: 'suggestions predicted prompt reply chat cost' }));
+    cards.push(card({ id: `new-${a.id}`, title: 'In new channels', icon: 'sliders', rows }));
+    if (a.id === 'claude') cards.push(TS.profilesCard());
+    if (a.id === 'claude' || a.id === 'codex') cards.push(card({ id: `tools-${a.id}`, title: 'What Trace gives it', icon: 'plug', caption: 'The same for Claude Code and Codex.', rows: [
+      sw('memory', 'Automatic shared memory', { hint: 'Recent handoff notes at the start, a summary at the end.', applies: 'New channels use this', words: 'memory handoff notes' }),
+      sw('task-tools', 'Read and update Tasks', { applies: 'New channels use this', words: 'tasks tools board' }),
+      sw('channel-tools', 'See and message other channels', { on: false, adv: true, applies: 'New channels use this', words: 'channel tools' }),
+    ] }));
+    if (a.id === 'hermes') cards.push(card({ id: 'def-hermes', title: 'Definition', icon: 'term', caption: 'Added from Ready-made agents. Trace runs it without a shell.', rows: [block('', `<dl class="facts"><dt>Program</dt><dd><code>${a.program}</code></dd><dt>Chat and Round Tables</dt><dd>Yes, through its ACP server</dd><dt>Colour</dt><dd><span class="avatar small c-hermes">H</span></dd></dl><div class="row-actions">${btn('Edit definition', 'secondary', 'pencil')}${btn('Test start', 'secondary')}${btn('Remove agent', 'danger')}</div>`, { words: 'hermes definition program edit remove test' })] }));
+    cards.push(card({ id: `inst-${a.id}`, title: 'Installed', icon: 'monitor', actions: btn('Check again', 'secondary', 'update'), rows: [block('', `<dl class="facts"><dt>Version</dt><dd>${a.version}</dd><dt>Found at</dt><dd><code>${a.id === 'hermes' ? 'C:\\Users\\you\\AppData\\Local\\hermes\\bin\\hermes.exe' : a.id === 'gemini' ? 'C:\\Users\\you\\AppData\\Roaming\\npm\\agy.cmd' : `C:\\Users\\you\\AppData\\Roaming\\npm\\${a.id}.cmd`}</code></dd></dl>`, { words: `${a.name} version installed engine local engines` })] }));
+    return cards;
+  }
+  function glance(a) {
+    const lim = a.limits.length ? `<div class="card"><div class="card-head">${I('chart')}<h3>Plan limits</h3></div><div class="lims">${a.limits.map(([n, p]) => `<div class="lim-row"><span>${n}</span>${level(p, 20)}<b>${p}%</b></div>`).join('')}</div></div>` : '';
+    const chans = { claude: [['CH1', 'Working', 'var(--tr-ch-claude)'], ['CH3', 'Needs you', 'var(--tr-st-waiting)']], codex: [['CH2', 'Idle', 'var(--tr-fg-dim)']], gemini: [], hermes: [['CH4', 'Working', 'var(--tr-ch-hermes)']] }[a.id];
+    return `<aside class="b-glance" aria-label="${a.name} now"><div class="card"><div class="card-head">${I('bot')}<h3>Now</h3></div><div class="stats"><div class="stat"><small>Today</small><b>${{ claude: '820k', codex: '310k', gemini: '0', hermes: '110k' }[a.id]}</b><small>tokens</small></div><div class="stat"><small>Cost today</small><b>${{ claude: '$5.10', codex: '$2.20', gemini: '$0', hermes: '$1.10' }[a.id]}</b><small>estimated</small></div></div>
+      <div class="fact-line">${chans.length ? chans.map(([c, w, col]) => `<span class="b-chan" style="color:${col}"><span class="sb-dot"></span><b style="color:var(--tr-fg)">${c}</b> ${w}</span>`).join('') : 'No channels running'}</div></div>${lim}</aside>`;
+  }
+  const tabs = (id) => `<div class="b-tabs" role="tablist" aria-label="Agents">${AGENTS.map((a) => `<button role="tab" type="button" data-go="agent:${a.id}" aria-selected="${a.id === id}">${avatar(a, 'small')}${a.name}</button>`).join('')}<button type="button" class="b-tab-add" data-go="home">${I('plus')}Add an agent</button></div>`;
+  const agentPage = (a) => `<div class="b-page" data-page="agent:${a.id}" hidden>${tabs(a.id)}
+    <div class="b-agent-page"><div class="b-col"><div class="b-agent-title c-${a.id}" data-saved-scope>${avatar(a, 'big')}<div><h1>${a.name} <span class="badge">${a.kind}</span></h1><p>${a.note}</p></div>
+      <span class="b-on"><span class="saved" aria-live="polite">${I('check')}<span>Saved</span></span><label for="use-${a.id}-p">Use ${a.name}</label><button class="sw" role="switch" id="use-${a.id}-p" data-k="use-${a.id}" aria-checked="${a.on}"></button></span></div>
+      <div class="b-cards">${agentCards(a).join('')}</div></div>${glance(a)}</div></div>`;
+
+  /* ---- Home: the agents first, then the tiles for every agent and for Trace ---- */
+  const B_SECTIONS = [
+    { id: 'may-do', group: 'every', title: 'What agents may do', icon: 'shield', about: 'Permissions and tools that reach every agent.', glance: 'Safe commands on · Tasks tools on', cards: () => [card({ id: 'may-do', title: 'What agents may do', icon: 'shield', rows: TS.mayDo() })] },
+    ...SECTIONS.filter((s) => ['memory', 'tools', 'tasks'].includes(s.id)).map((s) => ({ ...s, group: 'every', cards: s.id === 'tasks' ? () => [...s.cards(), card({ id: 'github', title: 'GitHub', icon: 'github', caption: 'For pull requests and cloning.', rows: [block('', `<ul class="list">${item('<strong>Signed in</strong><small>Connecting GitHub never pushes or publishes a project by itself.</small>', `<span class="word ok">Signed in</span>${btn('Reconnect', 'secondary')}`, { s: 'github sign in' })}</ul>`, { words: 'github account sign in gh' })] })] : s.cards })),
+    ...SECTIONS.filter((s) => s.group !== 'Agents').map((s) => ({ ...s, group: 'trace' })),
+  ];
+  const agentCard = (a) => `<article class="b-agent c-${a.id}${a.on ? '' : ' off'}" data-agent-card="${a.id}"><div class="b-agent-head" data-saved-scope>${avatar(a, 'big')}<div><strong>${a.name}</strong><small>${a.kind}</small></div><span class="b-on"><span class="saved" aria-live="polite">${I('check')}<span>Saved</span></span><button class="sw" role="switch" data-k="use-${a.id}" aria-checked="${a.on}" aria-label="Use ${a.name}"></button></span></div>
+    <dl class="b-agent-facts"><dt>Account</dt><dd>${a.short === 'Signed in' ? `<span class="word ok">Signed in</span>` : `<span class="word ok">${a.short}</span>`}</dd><dt>Channels</dt><dd>${a.channels ? `${a.channels} running` : 'None running'}</dd>${a.limits.length ? `<dt>Limits</dt><dd>${a.limits.map(([n, p]) => `<span class="lim">${n} ${level(p, 6)} ${p}%</span>`).join('')}</dd>` : ''}<dt>Version</dt><dd>${a.version}</dd></dl>
+    <button type="button" class="button secondary small b-open" data-go="agent:${a.id}">${a.name} settings${I('right')}</button></article>`;
+  const tile = (s) => `<button type="button" class="b-tile" data-go="${s.id}"><span class="b-tile-icon">${I(s.icon)}</span><strong>${s.title}</strong><small>${s.glance}</small>${I('right')}</button>`;
+  const home = `<div class="b-page" data-page="home"><div class="b-title"><h1>Settings</h1><p>Your agents first; then what applies to every agent, and Trace itself. Every change saves at once.</p></div>
+    <section aria-labelledby="b-h-agents"><div class="b-h"><h2 id="b-h-agents">Agents</h2><p>Switch one off and new channels stop offering it; its open channels keep working.</p><span class="b-h-end"><button type="button" class="button secondary">${I('plus')}Add an agent</button></span></div><div class="b-agents" style="margin-top:12px">${AGENTS.map(agentCard).join('')}</div></section>
+    <section aria-labelledby="b-h-every"><div class="b-h"><h2 id="b-h-every">For every agent</h2></div><div class="b-tiles" style="margin-top:12px">${B_SECTIONS.filter((s) => s.group === 'every').map(tile).join('')}</div></section>
+    <section aria-labelledby="b-h-trace"><div class="b-h"><h2 id="b-h-trace">Trace on this computer</h2></div><div class="b-tiles" style="margin-top:12px">${B_SECTIONS.filter((s) => s.group === 'trace').map(tile).join('')}</div></section></div>`;
+  /** Beside a section, where there is room: the other places in Settings, so the next one is one click away. */
+  const more = (here) => `<aside class="b-more card" aria-label="Other settings"><div class="card-head">${I('gear')}<h3>Other settings</h3></div><ul>${AGENTS.map((a) => `<li><button type="button" data-go="agent:${a.id}">${avatar(a, 'small')}${a.name}</button></li>`).join('')}${B_SECTIONS.map((x) => `<li><button type="button" data-go="${x.id}"${x.id === here ? ' aria-current="page"' : ''}>${I(x.icon)}${x.title}</button></li>`).join('')}</ul></aside>`;
+  const sectionPage = (s) => `<div class="b-page b-section" data-page="${s.id}" hidden><div class="b-title"><h1>${s.title}</h1><p>${s.about}</p></div><div class="b-sec-grid"><div class="b-cards">${s.cards().join('')}</div>${more(s.id)}</div></div>`;
+  const results = `<div class="b-page" data-page="results" hidden><div class="b-results" id="b-results" aria-live="polite"></div></div>`;
+  document.body.insertAdjacentHTML('beforeend', frame(`<div class="b" id="b"><div class="b-top"><nav class="b-trail" aria-label="Where you are" id="b-trail"></nav><div class="find">${I('search')}<input type="search" id="b-find" placeholder="Find a setting" aria-label="Find a setting"></div></div>
+    ${home}${AGENTS.map(agentPage).join('')}${B_SECTIONS.map(sectionPage).join('')}${results}</div>`));
+
+  const root = document.getElementById('b'); const trail = document.getElementById('b-trail'); const findBox = document.getElementById('b-find');
+  const titleOf = (id) => id === 'home' ? 'Settings' : id.startsWith('agent:') ? AGENTS.find((a) => `agent:${a.id}` === id).name : id === 'results' ? 'Found' : B_SECTIONS.find((s) => s.id === id).title;
+  let current = 'home';
+  function go(id, { keepSearch = false } = {}) {
+    current = id; root.querySelectorAll('[data-page]').forEach((p) => { p.hidden = p.dataset.page !== id; });
+    trail.innerHTML = id === 'home' ? `<span class="here">Settings</span>` : `<button type="button" data-go="home">${I('left')}Settings</button>${I('right')}<span class="here">${titleOf(id)}</span>`;
+    if (!keepSearch) findBox.value = ''; root.scrollTop = 0;
+  }
+  root.addEventListener('click', (e) => { const t = e.target.closest('[data-go]'); if (t) go(t.dataset.go); });
+  TS.bind(root, { change: (k, on) => { const m = k.match(/^use-(.+)$/); if (m) { root.querySelectorAll(`[data-agent-card="${m[1]}"]`).forEach((c) => c.classList.toggle('off', !on)); } } });
+
+  /* Find a setting: every match, grouped by its page, with the control itself, so it is changed right there. */
+  function find(q) {
+    if (!q.trim()) { go(current === 'results' ? 'home' : current); return; }
+    const groups = new Map();
+    root.querySelectorAll('[data-page]:not([data-page=results]) .s-row').forEach((r) => { if (!TS.matches(r, q)) return; const page = r.closest('[data-page]').dataset.page; if (!groups.has(page)) groups.set(page, []); if (!groups.get(page).some((x) => x.dataset.label === r.dataset.label)) groups.get(page).push(r); });
+    const box = document.getElementById('b-results'); let n = 0;
+    box.innerHTML = groups.size ? '' : `<div class="nothing"><span class="ring">${I('search')}</span><strong>Nothing matches \u201c${TS.esc(q.trim())}\u201d</strong><span>Try another word for it, such as phone, update, budget or backup.</span></div>`;
+    groups.forEach((rows, page) => {
+      const wrap = document.createElement('section'); wrap.innerHTML = `<h3>${titleOf(page)}<button type="button" class="link b-where" data-go="${page}">Open ${titleOf(page)}${I('right')}</button></h3><div class="card"></div>`;
+      rows.forEach((r) => { const c = r.cloneNode(true); c.querySelectorAll('[id]').forEach((el) => { el.id += '-found'; }); c.querySelectorAll('[for]').forEach((el) => { el.htmlFor += '-found'; }); c.querySelectorAll('[aria-describedby]').forEach((el) => el.setAttribute('aria-describedby', el.getAttribute('aria-describedby') + '-found')); c.removeAttribute('id'); c.classList.remove('hit'); TS.mark(c, q); wrap.querySelector('.card').append(c); n++; });
+      box.append(wrap);
+    });
+    if (groups.size) box.insertAdjacentHTML('afterbegin', `<div class="b-h"><h2>${n} ${n === 1 ? 'setting' : 'settings'} found</h2><p>Change them here, or open the page they are on.</p></div>`);
+    root.querySelectorAll('[data-page]').forEach((p) => { p.hidden = p.dataset.page !== 'results'; });
+    trail.innerHTML = `<button type="button" data-go="home">${I('left')}Settings</button>${I('right')}<span class="here">Found for \u201c${TS.esc(q.trim())}\u201d</span>`;
+  }
+  findBox.addEventListener('input', () => find(findBox.value));
+  findBox.addEventListener('keydown', (e) => { if (e.key === 'Escape') { findBox.value = ''; find(''); } });
+
+  go(params.get('page') || 'home');
+  if (params.get('simple')) root.querySelector('.sw[data-k="advanced"]').click();
+  if (params.get('toggle')) params.get('toggle').split(',').forEach((k) => root.querySelector(`[data-page]:not([hidden]) .sw[data-k="${k}"]`)?.click());
+  if (params.get('q')) { findBox.value = params.get('q'); find(params.get('q')); }
+});
+</script>
+</body>
+</html>

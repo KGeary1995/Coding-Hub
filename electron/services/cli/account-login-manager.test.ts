@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { IPty } from 'node-pty';
 import type { AccountEvent, AccountProvider } from '../../../shared/accounts';
 import { AccountLoginManager } from './account-login-manager';
-import { githubAuthentication, LOGIN_ARGUMENTS } from './account-connections';
+import { githubAuthentication, hermesProvider, hermesSignIn, hermesWarning, LOGIN_ARGUMENTS } from './account-connections';
 class FakePty {
   pid = 99999999; data = (_value: string) => {}; exit = (_value: { exitCode: number }) => {};
   write = vi.fn(); resize = vi.fn(); kill = vi.fn(() => queueMicrotask(() => this.exit({ exitCode: 1 })));
@@ -22,6 +22,13 @@ function fixture(inspect = async (provider: AccountProvider) => discovery(provid
   return { manager, pty, spawn, events, openGuide };
 }
 describe('account setup independent of project sessions', () => {
+  it('refuses a sign-in for an engine whose CLI is updating, and never asks for GitHub', async () => {
+    const pty = new FakePty(); const spawn = vi.fn(() => pty as unknown as IPty); const asked: string[] = [];
+    const manager = new AccountLoginManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, inspect: async (provider) => discovery(provider), spawn, openGuide: async () => {}, refuseUpdating: (engine) => { asked.push(engine); if (engine === 'claude') throw Object.assign(new Error('Claude Code is updating.'), { code: 'ENGINE_UPDATING' }); } });
+    await expect(manager.execute(7, { action: 'login', provider: 'claude', cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'ENGINE_UPDATING' });
+    expect(spawn).not.toHaveBeenCalled(); expect(manager.active).toBe(false);
+    await manager.execute(7, { action: 'login', provider: 'github', cols: 80, rows: 24 }); expect(spawn).toHaveBeenCalledTimes(1); expect(asked).toEqual(['claude']);
+  });
   it('starts only official login arguments, routes private input/output, and cancels without session storage', async () => {
     const { manager, pty, spawn, events } = fixture();
     const login = await manager.execute(7, { action: 'login', provider: 'claude', cols: 80, rows: 24 });
@@ -70,12 +77,13 @@ describe('account setup independent of project sessions', () => {
       await expect(manager.execute(7, { action: 'login', provider: 'codex', profileId: profile.id, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'INVALID_ACCOUNT_REQUEST' });
     } finally { await manager.close(); fs.rmSync(root, { recursive: true, force: true }); }
   });
-  it('lists Gemini (agy) with the others, signs in by starting it plainly, and has no installation page to open (1.43.0)', async () => {
+  it('lists Gemini (agy) with the others, signs in by starting it plainly, and opens the install page Google gives (2026-12-13)', async () => {
     const { manager, spawn, openGuide } = fixture();
     expect(((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider)).toEqual(['claude', 'codex', 'gemini', 'github']);
     await manager.execute(7, { action: 'login', provider: 'gemini', cols: 80, rows: 24 }); expect(spawn.mock.calls[0][1]).toEqual([]);
     await manager.close();
-    const other = fixture(); await expect(other.manager.execute(7, { action: 'install-guide', provider: 'gemini' })).rejects.toMatchObject({ code: 'NO_INSTALL_GUIDE' }); expect(other.openGuide).not.toHaveBeenCalled(); expect(openGuide).not.toHaveBeenCalled();
+    const other = fixture(); await other.manager.execute(7, { action: 'install-guide', provider: 'gemini' }); expect(other.openGuide).toHaveBeenCalledWith('https://antigravity.google/docs/getting-started?tab=cli'); expect(openGuide).not.toHaveBeenCalled();
+    await expect(other.manager.execute(7, { action: 'install-guide', provider: 'hermes' })).rejects.toMatchObject({ code: 'NO_INSTALL_GUIDE' });
     await other.manager.close();
   });
   it('keeps GitHub status redacted and opens only fixed official installation guides', async () => {
@@ -98,5 +106,46 @@ describe('GitHub multi-account status', () => {
     const output = 'github.com\n  ✓ Logged in to github.com account alice (keyring)\n  - Active account: true\n  - Git operations protocol: https\n  X Failed to log in to github.com account old (keyring)\n  - Active account: false\n  - The token in keyring is invalid.\n';
     expect(githubAuthentication(output, '', 1)).toBe('authenticated'); expect(githubAuthentication(output, '', 0)).toBe('authenticated');
     expect(githubAuthentication('', 'github.com\n  X Failed to log in to github.com account alice (keyring)\n  - Active account: true\n', 1)).toBe('not-authenticated');
+  });
+});
+
+describe('engines switched off, and Hermes Agent', () => {
+  it('neither checks nor lists an engine switched off in Settings → Agents', async () => {
+    const inspect = vi.fn(async (provider: AccountProvider) => discovery(provider));
+    const manager = new AccountLoginManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, inspect, spawn: vi.fn(), openGuide: async () => {}, engines: () => ({ claude: true, codex: false, gemini: false }) });
+    expect(((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider)).toEqual(['claude', 'github']);
+    expect(inspect.mock.calls.map(([provider]) => provider)).toEqual(['claude', 'github']);
+    await manager.close();
+  });
+  it('runs Hermes only once its agent is added and turned on here, and lists it only where it is installed', async () => {
+    let added = false; let installed = true; const inspect = vi.fn(async (provider: AccountProvider, _env?: Record<string, string>, _program?: unknown) => discovery(provider, provider !== 'hermes' || installed));
+    // The program the person confirmed for the agent (as plan limits use), not whichever hermes PATH finds first.
+    const confirmed = { file: '/opt/hermes/bin/hermes', prefixArgs: [], extraEnv: {}, displayPath: '/opt/hermes/bin/hermes' };
+    const manager = new AccountLoginManager(() => {}, { stopDependencies: { platform: 'linux', signalGroup: () => {} }, inspect, spawn: vi.fn(), openGuide: async () => {}, hermes: async () => added ? confirmed : null });
+    const listed = async () => ((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider);
+    expect(await listed()).toEqual(['claude', 'codex', 'gemini', 'github']); expect(inspect.mock.calls.some(([provider]) => provider === 'hermes')).toBe(false);
+    added = true; expect(await listed()).toEqual(['claude', 'codex', 'gemini', 'github', 'hermes']);
+    expect(inspect.mock.calls.find(([provider]) => provider === 'hermes')?.[2]).toBe(confirmed);
+    installed = false; expect(await listed()).toEqual(['claude', 'codex', 'gemini', 'github']);
+    await manager.close();
+  });
+  it('signs in to Hermes with hermes portal', async () => {
+    const { manager, spawn } = fixture(); expect(LOGIN_ARGUMENTS.hermes).toEqual(['portal']);
+    await manager.execute(7, { action: 'login', provider: 'hermes', cols: 80, rows: 24 }); expect(spawn.mock.calls[0][1]).toEqual(['portal']);
+    await manager.close();
+  });
+  it('reads Hermes’ sign-in from the three lines of hermes status that carry no secret', () => {
+    // As Hermes Agent 0.23.6 printed it (2026-12-06).
+    const status = '┌──┐\n│  ☤ Hermes Agent Status  │\n└──┘\n\n  Model:        anthropic/claude-opus-4.6\n  Provider:     AWS Bedrock\n  Providers:    Nous Portal, AWS Bedrock, Anthropic\n  Gateway:      ✓ running\n  Platforms:    none configured\n  Jobs:         0\n';
+    expect(hermesSignIn(status)).toEqual({ state: 'authenticated', message: 'Hermes is signed in to Nous Portal, AWS Bedrock, Anthropic. It uses anthropic/claude-opus-4.6 through AWS Bedrock; change it with hermes model.' });
+    expect(hermesSignIn('  Model:        (not set)\n  Platforms:    none configured\n')).toMatchObject({ state: 'unknown', message: expect.stringContaining('hermes portal') });
+  });
+  it('says what hermes status --full reports wrong with the sign-in: Nous Portal credits, and a model run through Bedrock', () => {
+    // The entitlement line as Hermes Agent 0.23.6 words it (nous_account.py), under its Nous Tool Gateway section.
+    const full = '◆ Environment\n  Model:        anthropic/claude-opus-4.6\n  Provider:     AWS Bedrock\n\n◆ Nous Tool Gateway\n  Your Nous Portal account has no usable paid credits, so managed web, image, TTS, STT, browser, and Modal tools is unavailable. Add credits or update billing at https://portal.nousresearch.com/billing.\n';
+    const warning = hermesWarning(full)!;
+    expect(warning).toMatch(/^Hermes says: Your Nous Portal account has no usable paid credits, so managed web/); expect(warning).toMatch(/runs through AWS Bedrock\. If its chats fail asking for pip install "botocore\[crt\]"/);
+    expect(hermesProvider(full)).toBe('AWS Bedrock');
+    expect(hermesWarning('  Provider:     Nous Portal\n  Nous Portal   ✓ managed tools available\n')).toBeNull();
   });
 });

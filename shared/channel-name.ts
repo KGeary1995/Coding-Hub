@@ -8,12 +8,20 @@ export const isDefaultTitle = (engine: ChannelEngine, title: string) => title ==
 
 export const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolean).at(-1) || directory;
 
+/** A folder path as it is compared: separators, a trailing separator and (as on Windows and macOS) case aside. Two paths with one key name one folder. */
+export const folderKey = (path: string) => path.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
+/** Whether two folder paths name the same folder (`folderKey`). */
+export const sameFolder = (a: string, b: string) => folderKey(a) === folderKey(b);
+
 /**
- * What a channel is called: the name the person gave it, or, while it still has its engine's default name, the folder
- * (repository) it works in. The engine is shown separately (badge colour and model), so it need not be in the name.
+ * What a channel is called: the name the person gave it, or, while it still has its engine's default name, that name
+ * ("Claude Code", beside its CH number). The folder names it only where it says something: when the channel works
+ * outside the open project `root`. Without a `root` (none open, or not known) the folder names it, as before 1.72.
  */
-export function channelName(channel: { engine: ChannelEngine; title: string; cwd: string | null }): string {
-  return isDefaultTitle(channel.engine, channel.title) && channel.cwd ? folderName(channel.cwd) : channel.title;
+export function channelName(channel: { engine: ChannelEngine; title: string; cwd: string | null }, root?: string | null): string {
+  if (!isDefaultTitle(channel.engine, channel.title)) return channel.title;
+  if (!channel.cwd || (root && sameFolder(channel.cwd, root))) return DEFAULT_TITLES[channel.engine];
+  return folderName(channel.cwd);
 }
 
 /**
@@ -37,5 +45,28 @@ export function sessionTopic(raw: string, engine: ChannelEngine, name: string): 
   if (!text) return null;
   const plain = text.toLowerCase();
   if ([DEFAULT_TITLES[engine], 'claude', 'codex', name].some((item) => item.toLowerCase() === plain)) return null;
+  // A program's path ("C:\Program Files\nodejs\node.exe", "/usr/bin/node"), which a terminal shows as its title before the CLI sets one, is not a topic.
+  if (programPath(text)) return null;
   return text;
+}
+
+/**
+ * A title that is only a program, as a terminal shows before its CLI names it: an absolute path to an executable (a drive's
+ * "C:\Program Files\nodejs\node.exe", or POSIX "/usr/local/bin/node", a bin folder's file without an extension), or a
+ * launcher's bare name ("codex.cmd"). A topic that only mentions a file ("Fix scripts/build.ps1") or a site
+ * ("example.com") is not one.
+ */
+export const programPath = (text: string) => /^[a-z]:[\\/](?:[^\\/:*?"<>|]+[\\/])*[^\\/:*?"<>|\s][^\\/:*?"<>|]*\.(?:exe|cmd|bat|com|ps1)$/i.test(text)
+  || /^(?:\/[\w.+@-]+)*\/s?bin\/[\w.+-]+$/.test(text) || /^[\w.-]+\.(?:exe|cmd|bat)$/i.test(text);
+
+/**
+ * A long path cut from the left, so the end that names the place (the project folder) stays: "…\Temp\demo\tour-project".
+ * Whole folder names only; the last one is kept even when it alone is longer than `max`. The full path goes in a tooltip.
+ */
+export function pathTail(directory: string, max = 40): string {
+  if (directory.length <= max) return directory;
+  const separator = directory.includes('\\') ? '\\' : '/'; const parts = directory.split(/[\\/]/).filter(Boolean);
+  let tail = parts.pop() ?? directory;
+  while (parts.length && parts.at(-1)!.length + tail.length + 3 <= max) tail = `${parts.pop()}${separator}${tail}`;
+  return `…${separator}${tail}`;
 }

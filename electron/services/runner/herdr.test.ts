@@ -31,6 +31,8 @@ describe.skipIf(!hc)('channels held by herdr-core (trial)', () => {
       const again = new HerdrTerminals(hc!);
       try {
         expect(await again.kept()).toContain(sessionId);
+        // Its run, whose memory config file auto-memory must keep (keptRuns).
+        expect(await again.keptRuns()).toContain(runId);
         const taken = await again.take(sessionId); expect(taken).not.toBeNull();
         expect(taken!.meta).toMatchObject({ session: { sessionId, runId }, attention: 'token-a' });
         expect(taken!.pty.pid).toBe(pty.pid);
@@ -53,6 +55,11 @@ describe('a herdr-core terminal (no hc needed)', () => {
     pty.wrote('last screen'); pty.end({ exitCode: 4 });
     let seen = ''; pty.onData((text) => { seen += text; }); const exit = await new Promise((resolve) => pty.onExit(resolve));
     expect(exit).toEqual({ exitCode: 4 }); expect(seen).toBe('last screen');
+  });
+  it('says the runs it kept are unknown, not none, when hc cannot be reached (auto-memory then removes no file)', async () => {
+    const terminals = new HerdrTerminals(path.join(os.tmpdir(), `no-hc-${randomUUID()}`, 'hc'));
+    await expect(terminals.keptRuns()).rejects.toThrow(); await expect(terminals.keptRuns()).rejects.toThrow();
+    terminals.close();
   });
 });
 

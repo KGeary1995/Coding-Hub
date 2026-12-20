@@ -1,5 +1,5 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import path from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { killWindowsTree } from '../cli/windows-tree';
 
 /**
  * Ends a process and everything it started. Node's own execFile timeout ends only the direct child, so a Git hook,
@@ -8,7 +8,8 @@ import path from 'node:path';
 export function stopTree(pid: number | undefined) {
   // Never PID 0 or 1, or Trace itself (a negative PID would signal a whole process group).
   if (!pid || pid <= 1 || pid === process.pid) return;
-  if (process.platform === 'win32') { execFile(path.win32.join(process.env.SystemRoot ?? process.env.WINDIR ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, timeout: 6000 }, () => { /* Already gone. */ }); return; }
+  // Not `taskkill /T`, which can take Trace itself for the program's child (windows-tree.ts).
+  if (process.platform === 'win32') { void killWindowsTree(pid).catch(() => { /* Already gone. */ }); return; }
   // SIGTERM first: Git removes its *.lock files on it, and SIGKILL would leave .git/index.lock behind (as stop-process.ts).
   const signal = (name: NodeJS.Signals) => { try { process.kill(-pid, name); } catch { try { process.kill(pid, name); } catch { /* Already gone. */ } } };
   signal('SIGTERM'); setTimeout(() => signal('SIGKILL'), 1500).unref();

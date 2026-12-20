@@ -20,6 +20,8 @@ const RETRY_DELAYS = [1000, 3000, 6000];
 const RETRY_RESET_MS = 30000;
 /** How often an open screen asks whether that computer is locked, so the note comes and goes with it. */
 const LOCK_CHECK_MS = 5000;
+/** How often a Mac's clipboard is asked for while its screen shows here (Trace's own Windows screen checks as often). */
+export const CLIPBOARD_CHECK_MS = 1000;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * The modifier each side copies and pastes with differs, so one local key stands in for the other's: on Windows (whose
@@ -117,6 +119,15 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
 
   useEffect(() => { if (rfb.current) rfb.current.viewOnly = !control; }, [control]);
 
+  // macOS Screen Sharing sends what is copied on the Mac only to Apple's own viewer: Trace there is asked while its screen
+  // shows here, one ask at a time, and new text lands on this computer's clipboard (main.ts writes it; the page never sees it).
+  useEffect(() => {
+    if (status !== 'connected' || kind !== 'system') return;
+    let asking = false;
+    const timer = setInterval(() => { if (asking) return; asking = true; void workbench({ action: 'linked-screen-clipboard', id: computer.id }).catch(() => {}).finally(() => { asking = false; }); }, CLIPBOARD_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [status, kind, computer.id]);
+
   // A locked Mac sends its screen black to every viewer but Apple's, and a locked Windows computer takes no keys or clicks
   // from Trace at its lock screen: ask Trace there, and say so here instead.
   const checkLock = () => workbench<LinkedScreenState>({ action: 'linked-screen-state', id: computer.id }).then((state) => { setLocked(state.locked); return state.locked; }, () => null);
@@ -187,13 +198,13 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
       <strong>Screen</strong>
       <span className="linked-computer-status" role="status">{status === 'connected' ? (control ? 'Controlling' : 'Viewing') : status === 'signin' ? 'Sign in' : status === 'connecting' ? 'Connecting…' : status === 'reconnecting' ? 'Reconnecting…' : 'Disconnected'}</span>
       <span className="tr-spacer" />
-      <button className="tr-detail-button" aria-pressed={control} title={control ? 'Mouse and keyboard reach the other computer' : 'Only watching: nothing is sent'} onClick={() => setControl((value) => !value)}><MousePointer2 size={13} className="tr-detail-icon" /><span className="tr-detail-label">{control ? 'Control' : 'View only'}</span></button>
-      {lockUnknown && <button className="tr-detail-button" aria-pressed={unlockOpen} title={`Wake ${computer.name} and type your password at its lock screen`} onClick={() => setUnlockOpen((value) => !value)}><LockKeyhole size={13} className="tr-detail-icon" /><span className="tr-detail-label">Unlock</span></button>}
+      <button className="tr-detail-button" title={control ? 'Mouse and keyboard reach the other computer' : 'Only watching: nothing is sent'} onClick={() => setControl((value) => !value)}><MousePointer2 size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">{control ? 'Control' : 'View only'}</span></button>
+      {lockUnknown && <button className="tr-detail-button" aria-expanded={showUnlock} title={`Wake ${computer.name} and type your password at its lock screen`} onClick={() => setUnlockOpen((value) => !value)}><LockKeyhole size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Unlock</span></button>}
       {displays !== undefined && displays > 1 && <label className="linked-screen-toggle" title="All displays side by side, or one of them at full size"><select aria-label="Display" value={shownDisplay} onChange={(event) => showDisplay(Number(event.target.value))}><option value={0}>All displays</option>{Array.from({ length: displays }, (_, index) => <option key={index + 1} value={index + 1}>Display {index + 1}</option>)}</select></label>}
       {swap && <label className="linked-screen-toggle" title={swap.title}><input type="checkbox" checked={command} onChange={(event) => setCommand(event.target.checked)} /> {swap.label}</label>}
       {hasSaved && <button className="tr-detail-button" title={`Forget the password saved for ${computer.name}`} onClick={forget}><span className="tr-detail-label">Forget password</span></button>}
-      <button className="tr-detail-button" onClick={retry}><RotateCcw size={13} className="tr-detail-icon" /><span className="tr-detail-label">Reconnect</span></button>
-      <button className="tr-detail-button icon" title="Close the screen" aria-label="Close the screen" onClick={onClose}><X size={13} /></button>
+      <button className="tr-detail-button" onClick={retry}><RotateCcw size={13} className="tr-detail-icon" aria-hidden="true" /><span className="tr-detail-label">Reconnect</span></button>
+      <button className="tr-detail-button icon" title="Close the screen" aria-label="Close the screen" onClick={onClose}><X size={13} aria-hidden="true" /></button>
     </header>
     {message && <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>{message}</span></p>}
     {/* What cannot work stays in the banner; how to keep it from locking is behind the help mark. */}

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { Session } from '../../shared/types';
 import { isChatEngineConfig } from '../../shared/types';
+import { isHermesChat } from '../../shared/hermes';
 import type { HubPreferences, UsageRecord } from '../../shared/hub';
 import { LIMIT_THRESHOLD } from './channel-state';
 import { leadOf } from './workspace-store';
@@ -29,10 +30,11 @@ export const tableLeadOf = (sessions: Session[], session: Session) => session.ro
  * Whether Trace handles this agent's handoff: a Claude Code or Codex channel, or from 1.47 a Claude Code, Codex or
  * Gemini seat (lead or hidden) of a discussion Round Table, which the table asks on its own while it rests. Not a
  * hierarchy's seat (its steps hand every turn to the next seat), a custom agent, or a Gemini terminal (no context window).
+ * Hermes Agent's chat is handled like Claude's and Codex's (docs/hermes.md): it reports its window (`usage_update`).
  */
 export function handoffHandled(session: Session, sessions: Session[]): boolean {
-  const lead = tableLeadOf(sessions, session); if (!lead) return isChatEngineConfig(session.config);
-  return lead.roundTable?.kind !== 'hierarchy' && (isChatEngineConfig(session.config) || (session.config.engine === 'gemini' && session.config.chat === true));
+  const lead = tableLeadOf(sessions, session); if (!lead) return isChatEngineConfig(session.config) || isHermesChat(session.config);
+  return lead.roundTable?.kind !== 'hierarchy' && (isChatEngineConfig(session.config) || isHermesChat(session.config) || (session.config.engine === 'gemini' && session.config.chat === true));
 }
 
 /**

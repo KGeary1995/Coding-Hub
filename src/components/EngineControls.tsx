@@ -1,14 +1,16 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import type { MemoryProject } from '../../shared/hub';
 import { hubCall, useHubStore } from '../state/hub-store';
 import { refreshClaudeProfiles, useAccountStore } from '../state/account-store';
 import type { AgentConfig, ChatEngineConfig, ClaudeCLIEngineConfig, CLIEngineConfig, PermissionLevel } from '../../shared/types';
 import { CustomAgentControls } from './agents/CustomAgentControls';
-import { PERMISSION_LABEL, PERMISSION_LEVELS, permissionHelp, withPermissions } from '../runtime/permissions';
+import { PERMISSION_LABEL, levelsFor, permissionHelp, withPermissions } from '../runtime/permissions';
 import { CodexModelPicker } from './CodexModelPicker';
 import { GeminiModelPicker } from './GeminiModelPicker';
 import { MAX_MODEL_LENGTH, MAX_TOKEN_SETTING, modelValue, permissionLevel } from '../../shared/schemas';
 import { modelLabel } from '../../shared/model-name';
+import { DEFAULT_ACCOUNT } from '../../shared/accounts';
 
 /** Claude Code's model, chosen by name; "Another model" takes an exact ID or alias for one not listed. */
 function ClaudeModelControl({ config, onChange }: { config: ClaudeCLIEngineConfig; onChange: (config: CLIEngineConfig) => void }) {
@@ -64,11 +66,11 @@ function MemoryProjectControl({ config, directory, onChange }: { config: ChatEng
 }
 
 /** A custom agent's channel has its own settings (docs/custom-agents.md); the built-in CLIs have theirs below. */
-export function EngineControls({ id, config, directory = null, onChange }: { id: string; config: AgentConfig; directory?: string | null; onChange: (config: AgentConfig) => void }) {
-  return config.engine === 'custom' ? <CustomAgentControls config={config} directory={directory} onChange={onChange} /> : <BuiltInControls id={id} config={config} directory={directory} onChange={onChange} />;
+export function EngineControls({ config, directory = null, onChange }: { config: AgentConfig; directory?: string | null; onChange: (config: AgentConfig) => void }) {
+  return config.engine === 'custom' ? <CustomAgentControls config={config} directory={directory} onChange={onChange} /> : <BuiltInControls config={config} directory={directory} onChange={onChange} />;
 }
-function BuiltInControls({ id, config, directory, onChange }: { id: string; config: CLIEngineConfig; directory: string | null; onChange: (config: CLIEngineConfig) => void }) {
-  const { profiles, error } = useAccountStore();
+function BuiltInControls({ config, directory, onChange }: { config: CLIEngineConfig; directory: string | null; onChange: (config: CLIEngineConfig) => void }) {
+  const { profiles, error } = useAccountStore(useShallow((s) => ({ profiles: s.profiles, error: s.error })));
   useEffect(() => { void refreshClaudeProfiles(); }, []);
   const permissions = permissionLevel(config);
   /** Conversations set aside by an account change, by account, while Settings is open. */
@@ -78,16 +80,16 @@ function BuiltInControls({ id, config, directory, onChange }: { id: string; conf
     <div className="engine-controls">
       <label className="model-control ui-field">Permissions
         <select aria-label={`${config.engine} permissions`} value={permissions} onChange={(event) => onChange(withPermissions(config, event.target.value as PermissionLevel))}>
-          {PERMISSION_LEVELS.map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
+          {levelsFor(config.engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
         </select>
         <small className="ui-hint">{permissionHelp(config.engine, permissions, config.chat === true)} {config.chat ? 'A running chat can also change this from its message box.' : 'Applies when the channel starts.'}</small>
       </label>
-      {config.engine === 'gemini' ? <GeminiModelPicker id={id} config={config} onChange={onChange} /> : <MemoryProjectControl config={config} directory={directory} onChange={onChange} />}
+      {config.engine === 'gemini' ? <GeminiModelPicker config={config} onChange={onChange} /> : <MemoryProjectControl config={config} directory={directory} onChange={onChange} />}
       {config.engine === 'claude' && <ClaudeModelControl config={config} onChange={onChange} />}
       {config.engine === 'claude' ? <>
         <label className="model-control ui-field">Claude account profile
-          <select aria-label="Claude account profile" value={config.accountProfileId ?? ''} onChange={(event) => onChange(withProfile(config, event.target.value, kept.current))}><option value="">Default · existing CLI login</option>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}{config.accountProfileId && !profiles.some((p) => p.id === config.accountProfileId) && <option value={config.accountProfileId}>Saved profile · unavailable</option>}</select>
-          <small className="ui-hint">Create and connect named accounts in Accounts & connections. Stop this channel before changing its account.</small>
+          <select aria-label="Claude account profile" value={config.accountProfileId ?? ''} onChange={(event) => onChange(withProfile(config, event.target.value, kept.current))}><option value="">{DEFAULT_ACCOUNT}</option>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}{config.accountProfileId && !profiles.some((p) => p.id === config.accountProfileId) && <option value={config.accountProfileId}>Saved profile · unavailable</option>}</select>
+          <small className="ui-hint">Create and connect named accounts in Settings → Accounts. Stop this channel before changing its account.</small>
           {setAside && <small className="ui-hint" role="status">The saved conversation belongs to {setAside[0] ? profiles.find((p) => p.id === setAside[0])?.name ?? 'another profile' : 'the default sign-in'}, so the next start begins a new conversation. Choose that account again to continue it.</small>}
           {error && <small className="ui-hint error-message" role="alert">{error}</small>}
         </label>
@@ -98,7 +100,7 @@ function BuiltInControls({ id, config, directory, onChange }: { id: string; conf
         <label className="ui-field">thinking.budget_tokens<input type="number" min="0" max={MAX_TOKEN_SETTING} step="1" placeholder="CLI default" value={config.thinking.budget_tokens ?? ''} onChange={(event) => onChange({ ...config, thinking: { budget_tokens: tokenValue(event.target.value) } })} /></label>
         <label className="ui-field">Max output tokens<input type="number" min="0" max={MAX_TOKEN_SETTING} step="1" placeholder="CLI default" value={config.tokenLimits.maxOutputTokens ?? ''} onChange={(event) => onChange({ ...config, tokenLimits: { ...config.tokenLimits, maxOutputTokens: limitValue(event.target.value) } })} /></label>
         <label className="ui-field">Session token limit<input type="number" min="0" max={MAX_TOKEN_SETTING} step="1" placeholder="Unset" value={config.tokenLimits.maxSessionTokens ?? ''} onChange={(event) => onChange({ ...config, tokenLimits: { ...config.tokenLimits, maxSessionTokens: limitValue(event.target.value) } })} /></label>
-      </> : config.engine === 'codex' ? <CodexModelPicker id={id} config={config} directory={directory} onChange={onChange} /> : null}
+      </> : config.engine === 'codex' ? <CodexModelPicker config={config} directory={directory} onChange={onChange} /> : null}
       <p className="control-note">{config.engine === 'gemini' ? 'Gemini channels can take tasks (Trace reads TASK COMPLETE from their screen), share this folder’s project memory with Claude Code and Codex, and get the channel and task tools (through Trace’s plugin for Gemini), the automatic checks, Undo last turn and safe actions. Their tokens count in today’s total, on the Usage screen and, from the conversation each channel writes to, on its tile, and Gemini can sit at a Round Table as a seat that reviews or plans.' : <>Blank values inherit local CLI settings. {config.engine === 'claude' ? 'Thinking budgets require an explicit manual-thinking model. Session limits stop the CLI after reported usage reaches the threshold; a response can exceed it. Usage must be available for enforcement.' : 'Reasoning overrides use model_reasoning_effort. The selected model determines which effort levels it accepts.'}</>}</p>
     </div>
   );

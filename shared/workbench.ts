@@ -7,7 +7,8 @@ export interface CodexModelCatalog { models: CodexModel[]; checkedAt: string; so
 export interface GeminiModelCatalog { models: { model: string; displayName: string }[]; checkedAt: string; source: 'agy-models' }
 /** `stalls` (StallRecord in host-health.ts) is optional so an older host's report still matches. */
 export interface HostHealthReport { previousShutdown: 'clean' | 'unclean' | 'unknown'; events: { time: string; event: string; reason: string | null; exitCode: number | null }[]; stalls?: { time: string; side: 'main' | 'window' | 'gpu'; kind: string; ms: number | null; job: string | null }[] }
-export interface NativeConversation { key: string; id: string; engine: 'claude' | 'codex' | 'gemini'; profileId?: string; directory: string | null; title: string; modifiedAt: string }
+/** `hermes`: one of Hermes Agent's sessions (its state.db, docs/hermes.md), resumed as its chat; listed while its agent is turned on here. */
+export interface NativeConversation { key: string; id: string; engine: 'claude' | 'codex' | 'gemini' | 'hermes'; profileId?: string; directory: string | null; title: string; modifiedAt: string }
 export interface NativeResume { conversation: NativeConversation; directory: string }
 /** Where a search inside past conversations found its words: the text on each side of the hit, on one line. */
 export interface NativeSnippet { role: 'user' | 'assistant'; before: string; match: string; after: string }
@@ -39,29 +40,23 @@ export type VerificationFreshness = Record<string, 'current' | 'changed' | 'unkn
 export type EventHookEvent = 'needs-you' | 'turn-ended' | 'failed';
 export interface EventHook { id: string; event: EventHookEvent; program: string; args: string[]; createdAt: string; lastRun?: { at: string; ok: boolean; note: string } }
 export interface EventHookData { hooks: EventHook[] }
-/** When a scheduled job runs (1.39.0), in this computer's local time: every day, on chosen weekdays (0 = Sunday), or every N hours of each day counted from `time`. */
-export type JobSchedule = { kind: 'daily'; time: string } | { kind: 'weekdays'; time: string; days: number[] } | { kind: 'hours'; every: number; time: string };
-/** What happened at a job's last run: started (its task and channel), skipped (and why), missed (Trace was not running), or failed to start. */
-export interface JobRun { at: string; result: 'started' | 'skipped' | 'missed' | 'failed'; note: string; taskId?: string; sessionId?: string }
-/** A scheduled agent job (electron/services/workbench/scheduled-jobs.ts). `checkedAt`: runs due up to then were dealt with. */
-/** `agent`: with engine 'custom', the custom agent the job runs (1.40.0, docs/custom-agents.md). */
-export interface ScheduledJob { id: string; name: string; directory: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; agent?: string; prompt: string; schedule: JobSchedule; paused: boolean; createdAt: string; checkedAt: string; lastRun?: JobRun; /** The run last started (its task and channel), to tell whether it is still going. */ active?: { taskId: string; sessionId: string } }
-/** As the window shows a job: when it runs next (null while paused), and whether its last run is still going. */
-export interface ScheduledJobView extends ScheduledJob { nextAt: string | null; running: boolean }
-export interface ScheduledJobData { jobs: ScheduledJobView[] }
 export interface VerificationData { profiles: VerificationProfile[]; results: VerificationResult[]; running: boolean }
-export type WorkbenchRequest = import('./remote').RemoteRequest | import('./remote').LinkedComputerRequest | { action: 'plan-limits'; force?: boolean } | { action: 'usage-today' } | { action: 'usage-days' }
+export type WorkbenchRequest = import('./bots').BotRequest | import('./bot-chat').BotChatRequestOf | import('./bot-discord').DiscordRequest | import('./remote').RemoteRequest | import('./remote').LinkedComputerRequest | { action: 'plan-limits'; force?: boolean } | { action: 'usage-today' } | { action: 'usage-days' }
   /** A channel's whole conversation across restarts (ChannelTranscript). */
   | { action: 'channel-transcript'; sessionId: string }
-  /** Undo last turn (UndoStatus, UndoPreview, UndoResult): `redo` previews Redo instead of Undo. */
-  | { action: 'undo-status'; sessionId: string } | { action: 'undo-preview'; sessionId: string; redo?: boolean } | { action: 'undo-turn'; sessionId: string } | { action: 'redo-turn'; sessionId: string }
+  /** Undo last turn (UndoStatus, UndoPreview, UndoResult): `redo` previews Redo instead of Undo; Undo and Redo send back the preview's `token`. */
+  | { action: 'undo-status'; sessionId: string } | { action: 'undo-preview'; sessionId: string; redo?: boolean } | { action: 'undo-turn'; sessionId: string; token: string } | { action: 'redo-turn'; sessionId: string; token: string } | { action: 'undo-forget'; sessionId: string; directory: string | null }
   /** One task's part of a channel's conversation, from the prompt carrying `mark` (its send mark) to the end, however long (ChannelTranscript). */
   | { action: 'channel-task-transcript'; sessionId: string; mark: string }
  | import('./productivity').WorkflowRequest
  | { action: 'runtime' } | { action: 'restart' }
  | { action: 'codex-models'; directory: string | null }
  | { action: 'gemini-models' }
+ /** Agent updates (AgentUpdateStatus): their lines, and Update now. Neither names a program: the host finds each CLI itself. */
+ | { action: 'cli-updates' } | { action: 'cli-updates-run' }
  | { action: 'host-health' }
+ /** What another computer did to Trace here before this start ({ message }, once; trace-control-note.ts), or null. */
+ | { action: 'control-notice' }
  | { action: 'diagnose'; engine: 'claude' | 'codex'; directory: string | null; profileId?: string }
  | { action: 'native-list' } | { action: 'native-resume'; key: string; directory?: string } | { action: 'native-search'; query: string }
  | { action: 'experiment-list' } | { action: 'experiment-save'; name: string; hypothesis: string; criterion: string; promptA: string; promptB: string }
@@ -73,8 +68,7 @@ export type WorkbenchRequest = import('./remote').RemoteRequest | import('./remo
  | import('./plugins').PluginRequest
  | import('./app-preview').PreviewRequest
  | { action: 'editor-status' } | { action: 'editor-connect' }
- | { action: 'job-list' } | { action: 'job-save'; id?: string; name: string; directory: string; engine: ScheduledJob['engine']; agent?: string; prompt: string; schedule: JobSchedule } | { action: 'job-delete'; id: string } | { action: 'job-pause'; id: string; paused: boolean } | { action: 'job-run'; id: string }
  | { action: 'hook-list' } | { action: 'hook-save'; event: EventHookEvent; program: string; args: string[] } | { action: 'hook-delete'; id: string } | { action: 'hook-test'; id: string }
  | import('./agents').AgentRequest
  | { action: 'verification-list' } | { action: 'verification-save'; id?: string; name: string; directory: string; steps: VerificationStep[]; timeoutSeconds: number } | { action: 'verification-run'; id: string } | { action: 'verification-delete'; id: string } | { action: 'verification-cancel' } | { action: 'verification-fresh' };
-export type WorkbenchResponse = { found: boolean; installed: boolean } | import('./agents').AgentList | import('./agents').AgentTestResult | import('./agents').AgentDraft | import('./agents').AgentConversation[] | import('./agent-look').AgentLook[] | import('./remote').RemoteHistoryItem[] | string[] | import('./app-preview').PreviewResponse | ScheduledJobData | import('./undo').UndoStatus | import('./undo').UndoPreview | import('./undo').UndoResult | import('./plugins').PluginData | import('./plugins').PluginRun[] | import('./plugins').PluginPreview | import('./plugins').PluginBrowseItem[] | EventHookData | EventHook | import('./remote').ChatReplay | import('./remote').RemoteStatus | import('./remote').LinkedComputer[] | import('./remote').LinkedScreenState | import('./remote').ChannelTranscript | import('./plan-limits').PlanLimits[] | import('./hub').DayUsage | TaskSent | TaskWatch | TaskDetail | { message: string } | import('./hub').LogUsage | import('./productivity').WorkflowResponse | RuntimeInfo | DiagnosticReport | CodexModelCatalog | GeminiModelCatalog | HostHealthReport | NativeConversation[] | NativeResume | NativeSearch | ExperimentsData | Experiment | Trial | BackupRecord[] | BackupResult | Task[] | Task | TaskAudit | VerificationFreshness | VerificationData | VerificationProfile | VerificationResult | null;
+export type WorkbenchResponse = import('./remote-repository').LinkedWorkAnswer | import('./bots').BotData | import('./bot-room').BotRoomView | import('./remote').LinkedBots | import('./remote').LinkedBotTeams | import('./remote').LinkedBotSkills | import('./remote').RemoteBotManaged | import('./remote').RemoteRoom | import('./bot-chat').BotChatView[] | { queued?: true } | boolean | import('./agent-updates').AgentUpdateStatus | (import('./bot-discord').DiscordView & { test?: { ok: boolean; text: string } }) | import('./bots').BotSaved | import('./bots').BotRun[] | import('./bot-learning').BotLearningView | { found: boolean; installed: boolean } | import('./agents').AgentList | import('./agents').AgentTestResult | import('./agents').AgentDraft | import('./agents').AgentConversation[] | import('./agent-look').AgentLook[] | import('./remote').RemoteProject[] | import('./remote').RemoteHistoryItem[] | string[] | import('./app-preview').PreviewResponse | import('./undo').UndoStatus | import('./undo').UndoPreview | import('./undo').UndoResult | import('./plugins').PluginData | import('./plugins').PluginRun[] | import('./plugins').PluginPreview | import('./plugins').PluginBrowseItem[] | EventHookData | EventHook | import('./remote').ChatReplay | import('./remote').RemoteStatus | import('./remote').LinkedComputer[] | import('./remote').LinkedScreenState | import('./remote').LinkedTraceStatus | import('./remote').LinkedUpdateAnswer | import('./remote').ChannelTranscript | import('./remote').RunContext | import('./remote').RemoteChannelSettings | import('./remote').RemoteUsage | import('./remote').RemoteTask[] | import('./remote').RemoteMemory[] | import('./remote').LinkedBotChatOpen | import('./remote').LinkedPreview | import('./phone-settings').PhoneSettings | { said?: string } | import('./plan-limits').PlanLimits[] | import('./hub').DayUsage | TaskSent | TaskWatch | TaskDetail | { message: string } | import('./hub').LogUsage | import('./productivity').WorkflowResponse | RuntimeInfo | DiagnosticReport | CodexModelCatalog | GeminiModelCatalog | HostHealthReport | NativeConversation[] | NativeResume | NativeSearch | ExperimentsData | Experiment | Trial | BackupRecord[] | BackupResult | Task[] | Task | TaskAudit | VerificationFreshness | VerificationData | VerificationProfile | VerificationResult | null;

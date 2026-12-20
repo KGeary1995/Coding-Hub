@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { WorkspaceStorage } from './workspace-storage';
+import { LAYOUT_BACKUP_FOLDER, LAYOUT_BACKUPS, WorkspaceStorage } from './workspace-storage';
 import type { SavedWorkspace } from '../../../shared/types';
 
 const directories: string[] = [];
@@ -114,6 +114,50 @@ describe('local workspace storage', () => {
     expect(history.every((item) => !('pid' in item))).toBe(true);
   });
 
+  // Before, a run the background runner kept stayed Interrupted after a restart, and its later output and exit were dropped.
+  it('goes on saving a run taken up again after a restart, and records its exit', () => {
+    const { root, storage } = open(); const config = { engine: 'codex' as const, model: 'gpt-5.3-codex', reasoningEffort: 'high' as const };
+    const kept = { sessionId: 'codex', runId: randomUUID(), pid: 1, engine: 'codex' as const, cwd: '/projects/second' };
+    storage.beginRun(kept, config); storage.append(kept.runId, 'before the restart\n');
+    // Still open (a quit the person cancelled): nothing is opened twice or written over.
+    storage.resumeRun(kept, config); storage.append(kept.runId, 'same launch\n'); storage.close();
+    const reopened = new WorkspaceStorage(root); databases.push(reopened);
+    expect(reopened.history().find((item) => item.runId === kept.runId)).toMatchObject({ status: 'interrupted' });
+    reopened.resumeRun({ ...kept, pid: 2 }, config); reopened.append(kept.runId, 'after the restart');
+    expect(reopened.history().find((item) => item.runId === kept.runId)).toMatchObject({ status: 'running', endedAt: null, exitCode: null });
+    reopened.endRun(kept.runId, 3);
+    const ended = reopened.history().filter((item) => item.runId === kept.runId); expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ status: 'completed', exitCode: 3, recordedBytes: Buffer.byteLength('before the restart\nsame launch\nafter the restart'), logTruncated: false });
+    expect(reopened.readLog({ runId: kept.runId }).text).toBe('before the restart\nsame launch\nafter the restart');
+  });
+  it('keeps the size limit and the newest output of a taken-up run that was already past the start of its log', () => {
+    const { root, storage } = open({ maxLogBytes: 1000 }); const config = { engine: 'codex' as const, model: 'gpt-5.3-codex', reasoningEffort: 'high' as const };
+    const kept = { sessionId: 'codex', runId: randomUUID(), pid: 1, engine: 'codex' as const, cwd: '/projects/second' };
+    storage.beginRun(kept, config); storage.append(kept.runId, 'START' + 'x'.repeat(595)); storage.history();
+    for (let i = 0; i < 6; i++) { storage.append(kept.runId, `early ${i} ` + 'y'.repeat(40) + '\n'); storage.history(); }
+    storage.close();
+    const reopened = new WorkspaceStorage(root, undefined, { maxLogBytes: 1000 }); databases.push(reopened); reopened.resumeRun(kept, config);
+    // The newest segment is appended to, not emptied: what was saved just before the restart still leads into what follows.
+    reopened.append(kept.runId, 'RESUMED\n'); reopened.history();
+    expect(reopened.readLog({ runId: kept.runId }).text).toContain('early 5 ' + 'y'.repeat(40) + '\nRESUMED\n');
+    for (let i = 0; i < 40; i++) { reopened.append(kept.runId, `line ${i} ` + 'y'.repeat(40) + '\n'); reopened.history(); }
+    reopened.append(kept.runId, 'FINAL'); reopened.endRun(kept.runId, 0);
+    const log = reopened.readLog({ runId: kept.runId }); expect(log).toMatchObject({ logTruncated: true, tailOnly: true }); expect(log.text.endsWith('line 39 ' + 'y'.repeat(40) + '\nFINAL')).toBe(true);
+    const files = readdirSync(path.join(root, 'logs')).filter((name) => name.startsWith(kept.runId)); const saved = files.reduce((sum, name) => sum + statSync(path.join(root, 'logs', name)).size, 0);
+    expect(statSync(path.join(root, 'logs', `${kept.runId}.log`)).size).toBe(600); expect(saved).toBeLessThanOrEqual(1000);
+    expect(reopened.history().find((item) => item.runId === kept.runId)).toMatchObject({ status: 'completed', recordedBytes: saved });
+  });
+  it('records a taken-up run afresh when its row was pruned at the restart', () => {
+    const { root, storage } = open(); const config = { engine: 'codex' as const, model: 'gpt-5.3-codex', reasoningEffort: 'high' as const };
+    const kept = { sessionId: 'codex', runId: randomUUID(), pid: 1, engine: 'codex' as const, cwd: '/projects/second' };
+    storage.beginRun(kept, config); storage.append(kept.runId, 'old'); storage.close();
+    // No ended run is kept at this launch, so the run (ended, as far as the restart knows) goes with its log.
+    const reopened = new WorkspaceStorage(root, undefined, { maxCompletedRuns: 0 }); databases.push(reopened);
+    expect(reopened.history()).toEqual([]);
+    reopened.resumeRun(kept, config); reopened.append(kept.runId, 'new');
+    expect(reopened.history().map((item) => item.status)).toEqual(['running']); expect(reopened.readLog({ runId: kept.runId }).text).toBe('new');
+  });
+
   it('bounds UTF-8 logs without cutting a character and preserves active runs during retention', () => {
     const { storage } = open({ maxLogBytes: 10, maxCompletedRuns: 1 });
     const active = run(storage); storage.append(active, 'active');
@@ -181,5 +225,97 @@ describe('local workspace storage', () => {
     expect(log.tailOnly).toBe(true);
     expect(log.text.endsWith('\nFINAL')).toBe(true);
     expect(Buffer.byteLength(log.text)).toBeLessThanOrEqual(1024 * 1024);
+  });
+});
+
+describe('automatic layout backups', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const START = Date.UTC(2026, 11, 5, 9, 0, 0);
+  const at = (minutes: number) => vi.setSystemTime(START + minutes * 60000);
+  const folder = (root: string) => path.join(root, LAYOUT_BACKUP_FOLDER);
+  const copies = (root: string) => readdirSync(folder(root)).filter((name) => name.startsWith('workspace-')).sort();
+  /** Replaces the saved row with text Trace cannot read as a workspace, and opens the storage again, as a restart would. */
+  function breakRow(root: string, storage: WorkspaceStorage) {
+    storage.close(); databases.splice(databases.indexOf(storage), 1);
+    const database = new DatabaseSync(path.join(root, 'storage.db')); database.prepare('UPDATE workspace SET snapshot=? WHERE id=1').run('{"version":1,"broken'); database.close();
+    const reopened = new WorkspaceStorage(root); databases.push(reopened); return reopened;
+  }
+
+  it('keeps a copy of the saved row at most every 15 minutes, written whole, and only the newest 48', () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); at(0);
+    const { root, storage } = open(); const snapshot = workspace();
+    storage.save(snapshot); at(5); storage.save({ ...snapshot, layoutMode: 'rows' });
+    expect(copies(root)).toEqual([`workspace-${START}.json`]);
+    // The row as it was saved then (the channels and their layout, nothing else); the row itself holds the later save.
+    const reader = new DatabaseSync(path.join(root, 'storage.db'), { readOnly: true }); let row: string;
+    try { row = String(reader.prepare('SELECT snapshot FROM workspace WHERE id=1').get()?.snapshot); } finally { reader.close(); }
+    const copy = readFileSync(path.join(folder(root), copies(root)[0]), 'utf8'); expect(JSON.parse(copy)).toEqual(snapshot); expect(JSON.parse(row)).toEqual({ ...snapshot, layoutMode: 'rows' });
+    at(15); storage.save({ ...snapshot, layoutMode: 'grid' }); expect(copies(root)).toHaveLength(2);
+    for (let step = 2; step < 52; step++) { at(step * 15); storage.save(snapshot); }
+    const kept = copies(root); expect(kept).toHaveLength(LAYOUT_BACKUPS); expect(kept.at(-1)).toBe(`workspace-${START + 51 * 15 * 60000}.json`); expect(kept[0]).toBe(`workspace-${START + 4 * 15 * 60000}.json`);
+    // Written through a temporary file that is renamed: none is left behind.
+    expect(readdirSync(folder(root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    // A storage opened again knows when the newest copy was taken.
+    storage.close(); databases.splice(databases.indexOf(storage), 1); const reopened = new WorkspaceStorage(root); databases.push(reopened);
+    at(51 * 15 + 5); reopened.save(snapshot); expect(copies(root)).toEqual(kept);
+  });
+
+  it('offers nothing while the saved workspace reads', () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); at(0);
+    const { storage } = open(); storage.save(workspace());
+    expect(storage.newestBackup()).toBeNull();
+    expect(() => storage.restoreBackup('anything')).toThrow(expect.objectContaining({ code: 'WORKSPACE_READABLE' }));
+  });
+
+  it('offers the newest copy that reads when the saved workspace cannot be read, and restores it only as asked, keeping the unreadable row', () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); at(0);
+    const { root, storage } = open(); const first = workspace(); const second = { ...workspace(), layoutMode: 'grid' as const };
+    storage.save(first); at(15); storage.save(second); at(30); storage.save({ ...second, layoutMode: 'rows' });
+    // The newest copy was damaged too: the one before it is offered.
+    writeFileSync(path.join(folder(root), `workspace-${START + 30 * 60000}.json`), '{"not a workspace"');
+    const broken = breakRow(root, storage);
+    expect(() => broken.loadMigrated()).toThrow(expect.objectContaining({ code: 'INVALID_SAVED_WORKSPACE' }));
+    const offered = broken.newestBackup();
+    expect(offered).toMatchObject({ savedAt: new Date(START + 15 * 60000).toISOString(), channels: 2 });
+    // Nothing changes until it is restored; a file that is not the one offered is refused.
+    expect(() => broken.loadMigrated()).toThrow();
+    expect(() => broken.restoreBackup(path.join(folder(root), `workspace-${START}.json`))).toThrow(expect.objectContaining({ code: 'LAYOUT_BACKUP_CHANGED' }));
+    broken.restoreBackup(offered!.file);
+    expect(broken.load()).toEqual(second);
+    const aside = readdirSync(folder(root)).filter((name) => name.startsWith('unreadable-'));
+    expect(aside).toHaveLength(1); expect(readFileSync(path.join(folder(root), aside[0]), 'utf8')).toBe('{"version":1,"broken');
+    expect(broken.newestBackup()).toBeNull();
+  });
+
+  it('offers nothing when no copy reads', () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); at(0);
+    const { root, storage } = open(); storage.save(workspace());
+    writeFileSync(path.join(folder(root), copies(root)[0]), 'garbage');
+    expect(breakRow(root, storage).newestBackup()).toBeNull();
+  });
+});
+
+describe('side chats', () => {
+  it('are named by their runs, which are their copies\' conversation ids, apart from every other run', () => {
+    const { storage } = open(); run(storage);
+    const side = { sessionId: 'side-1', runId: randomUUID(), pid: 1, engine: 'claude' as const, cwd: '/projects/root' };
+    storage.beginRun(side, { engine: 'claude', chat: true, forkOf: randomUUID(), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } });
+    expect(storage.sideRuns()).toEqual([side.runId]);
+  });
+  it('stay known after their runs are pruned, and take no history slot', () => {
+    const { root, storage } = open({ maxCompletedRuns: 1 }); const done = run(storage); storage.endRun(done, 0);
+    const side = { sessionId: 'side-1', runId: randomUUID(), pid: 1, engine: 'claude' as const, cwd: '/projects/root' };
+    storage.beginRun(side, { engine: 'claude', chat: true, forkOf: randomUUID(), model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }); storage.endRun(side.runId, 0);
+    // Opened again (pruning runs then): the side chat's run is gone, its id is still known, and the one real run is kept.
+    storage.close(); databases.splice(databases.indexOf(storage), 1); const reopened = new WorkspaceStorage(root, undefined, { maxCompletedRuns: 1 }); databases.push(reopened);
+    expect(reopened.history().map((item) => item.runId)).toEqual([done]); expect(reopened.sideRuns()).toEqual([side.runId]);
+  });
+  it('know a Codex copy by the thread it names (thread/fork gives it an id of its own), and take no history slot', () => {
+    const { root, storage } = open({ maxCompletedRuns: 1 }); const done = run(storage); storage.endRun(done, 0);
+    const side = { sessionId: 'side-2', runId: randomUUID(), pid: 1, engine: 'codex' as const, cwd: '/projects/root' }; const copy = randomUUID();
+    storage.beginRun(side, { engine: 'codex', chat: true, forkOf: randomUUID(), model: '', reasoningEffort: null }); storage.sideConversation(copy); storage.sideConversation(copy); storage.endRun(side.runId, 0);
+    expect(storage.sideRuns()).toEqual([copy]);
+    storage.close(); databases.splice(databases.indexOf(storage), 1); const reopened = new WorkspaceStorage(root, undefined, { maxCompletedRuns: 1 }); databases.push(reopened);
+    expect(reopened.history().map((item) => item.runId)).toEqual([done]); expect(reopened.sideRuns()).toContain(copy);
   });
 });

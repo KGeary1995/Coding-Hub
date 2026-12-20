@@ -4,11 +4,17 @@ import { X } from 'lucide-react';
 import { channelsOf, leadOf, useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
 import { useLinkedStore } from '../../state/linked-store';
 import { useHubStore } from '../../state/hub-store';
+import { dismissRulesNotice, dismissRulesPending, rulesAppliedText, useRulesNotice, useRulesPending } from '../../state/rules-notice';
+import type { RulesApplied } from '../../../shared/ipc';
 import { CHANNEL_STATES, channelAlerts } from '../../state/channel-state';
 import { startSession } from '../../runtime/use-native-host';
 import { channelTile, jumpToChannel } from './StatusBar';
 import { RestartNotice } from './RestartNotice';
+import { ControlNotice } from './ControlNotice';
+import { PageNotices } from './PageNotices';
+import { ScaleNotice } from '../AccessibilityControls';
 import { channelKeyHint } from '../channel-key';
+import { channelNameNow } from '../../state/channel-names';
 
 /** A tile on the notices' side of the window: where its header rows (and a conversation's bars) end, and a chat's composer. */
 export interface TileUnder { top: number; bottom: number; rowsEnd: number; composer?: { top: number; bottom: number }; focused: boolean }
@@ -134,7 +140,8 @@ function useClearPlace() {
       const under = share(next.under); const room = share(next.room);
       setPlace((current) => current.raised === next.raised && current.under === under && current.room === room ? current : { raised: next.raised, under, room });
     };
-    // One measure a frame at most. After the focus has left, it is on the page for a moment before the next element takes it.
+    // One measure a frame at most, also for focus and window resizes (every click into a terminal moves the focus). After
+    // the focus has left, it is on the page for a moment before the next element takes it.
     const later = () => { frame ||= requestAnimationFrame(() => { frame = 0; measure(); }); }; again.current = later;
     // A notice that comes or goes changes the height, and so what the corner covers.
     const observer = new ResizeObserver(later); if (column.current) observer.observe(column.current);
@@ -143,8 +150,8 @@ function useClearPlace() {
     // A grid scrolls where its tiles do not fit (rows, a small window), which brings a message row under the notices
     // with nothing resized. Only the grids: a terminal's own scrolling fires far more often and moves no tile.
     const scrolled = (event: Event) => { if (event.target instanceof Element && event.target.matches(GRIDS)) later(); };
-    document.addEventListener('focusin', measure); document.addEventListener('focusout', later); window.addEventListener('resize', measure); document.addEventListener('scroll', scrolled, { capture: true, passive: true });
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); for (const stop of stores) stop(); document.removeEventListener('focusin', measure); document.removeEventListener('focusout', later); window.removeEventListener('resize', measure); document.removeEventListener('scroll', scrolled, { capture: true }); };
+    document.addEventListener('focusin', later); document.addEventListener('focusout', later); window.addEventListener('resize', later); document.addEventListener('scroll', scrolled, { capture: true, passive: true });
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); for (const stop of stores) stop(); document.removeEventListener('focusin', later); document.removeEventListener('focusout', later); window.removeEventListener('resize', later); document.removeEventListener('scroll', scrolled, { capture: true }); };
   }, []);
   // Raised, they have moved: how far down they may reach is measured from where they now stand.
   useEffect(() => { if (place.raised) again.current(); }, [place.raised, place.under]);
@@ -182,13 +189,14 @@ export function Toasts() {
   const isSilent = (key: string, shows: TileShows) => silent.current.get(key) ?? !noticeSpeaks(shows, heard.current.has(key));
   useEffect(() => { silent.current = new Map(keyed.map(({ key, shows }) => [key, isSilent(key, shows)])); heard.current = new Set(active.map(({ key }) => key)); });
   // The restart notice shares the column, so notices never sit on top of each other (an empty column takes no space).
-  return <section ref={column} className={`tr-toasts ${place.raised ? 'raised' : ''} ${place.room === null ? '' : place.room === 0 ? 'short away' : 'short'}`} style={place.under === null ? undefined : { '--tr-toasts-under': `${place.under}%`, ...(place.room === null ? {} : { '--tr-toasts-room': `${place.room}%` }) } as CSSProperties} aria-label="Channel notifications" aria-live="polite"><RestartNotice /><LoadNotice />
+  return <section ref={column} className={`tr-toasts ${place.raised ? 'raised' : ''} ${place.room === null ? '' : place.room === 0 ? 'short away' : 'short'}`} style={place.under === null ? undefined : { '--tr-toasts-under': `${place.under}%`, ...(place.room === null ? {} : { '--tr-toasts-room': `${place.room}%` }) } as CSSProperties} aria-label="Notifications" aria-live="polite"><ControlNotice /><RestartNotice /><LoadNotice /><RulesNotice /><RulesPendingNotice /><ScaleNotice /><PageNotices />
     {keyed.map(({ alert, session, key, shows }) => {
       const meta = CHANNEL_STATES[alert.state]; const channel = `CH${alert.channel}`;
       // One line with an ellipsis, so the whole text is also its tooltip.
       const message = alert.state === 'waiting' ? session.attention?.message : session.error?.split('\n')[0] ?? `${session.title} stopped with an error.`;
       return <article key={key} className={`tr-toast ${alert.state}`} aria-live={isSilent(key, shows) ? 'off' : undefined}>
-        <header><span aria-hidden="true">{meta.glyph}</span><strong>{alert.text}</strong>
+        {/* The channel's name before its number ("Codex · CH2 needs approval"), as its tile names it: a number alone said little. */}
+        <header><span aria-hidden="true">{meta.glyph}</span><strong>{channelNameNow(leadOf(sessions, session.id) ?? session)} · {alert.text}</strong>
           <button className="tr-toast-close icon-button small" aria-label={`Dismiss ${channel} notification`} onClick={() => setDismissed([...dismissed, key])}><X /></button></header>
         <p title={message}>{message}</p>
         {/* Actions sit at the right, the main one last. */}
@@ -203,7 +211,31 @@ export function Toasts() {
   </section>;
 }
 
-/** What loading the saved workspace changed (Gemini channels removed, as Trace no longer runs Gemini), until dismissed. */
+/** The folders Trace applied the shared rules to by itself as their channels started, until dismissed. */
+export function RulesNoticeCard({ applied, onDismiss }: { applied: RulesApplied[]; onDismiss(): void }) {
+  return <article className="tr-toast" aria-label="Shared rules applied">
+    <header><strong>Shared rules applied</strong><button className="tr-toast-close icon-button small" aria-label="Dismiss the shared rules notice" onClick={onDismiss}><X /></button></header>
+    {applied.map((item) => <p key={item.directory} title={item.directory}>{rulesAppliedText(item)}</p>)}
+  </article>;
+}
+/** New shared rules from another computer wait for the person (a start was refused for them), with the way to them. */
+export function RulesPendingCard({ title, message, onReview, onDismiss }: { title: string; message: string; onReview(): void; onDismiss(): void }) {
+  return <article className="tr-toast" aria-label={title}>
+    <header><strong>{title}</strong><button className="tr-toast-close icon-button small" aria-label="Dismiss the new shared rules notice" onClick={onDismiss}><X /></button></header>
+    <p>{message}</p>
+    <footer><button className="tr-toast-action button small primary" onClick={onReview}>Review the new rules</button></footer>
+  </article>;
+}
+function RulesPendingNotice() {
+  const { title, message } = useRulesPending(useShallow((state) => ({ title: state.title, message: state.message })));
+  return message ? <RulesPendingCard title={title} message={message} onReview={() => { dismissRulesPending(); useWorkspaceStore.getState().setView('rules'); }} onDismiss={dismissRulesPending} /> : null;
+}
+function RulesNotice() {
+  const applied = useRulesNotice((state) => state.applied);
+  return applied.length ? <RulesNoticeCard applied={applied} onDismiss={dismissRulesNotice} /> : null;
+}
+
+/** What loading the saved workspace changed or found (a Trace 1.20 Gemini seat removed, channels that kept running while Trace was closed), until dismissed. */
 function LoadNotice() {
   const notice = useWorkspaceStore((state) => state.loadNotice);
   if (!notice) return null;

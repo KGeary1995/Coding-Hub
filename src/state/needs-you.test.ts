@@ -22,7 +22,7 @@ describe('Needs you', () => {
     const done = running({ unseen: true }); const asking = running({ unseen: true, attention: { message: 'Allow?', at: '2026-11-10T01:00:00.000Z' } }); const stopped = { ...running({ unseen: true }), status: 'exited' as const };
     const items = needsYou([done, asking, stopped], [], [task({ title: 'Ready', status: 'review' })]);
     expect(items.map((item) => item.kind)).toEqual(['approval', 'task-review', 'done']);
-    expect(items[2]).toMatchObject({ title: 'CH1 finished its turn', sessionId: done.id, action: 'open' });
+    expect(items[2]).toMatchObject({ title: 'CH1 replied', sessionId: done.id, action: 'open' });
   });
   it('lists a Round Table message kept from before a restart, but not one simply waiting for the agents', () => {
     const table = { partner: { sessionId: 'p', runId: 'r', engine: 'codex' as const }, driver: 'claude' as const, rounds: 2, round: 0, phase: 'idle' as const, agreed: false };

@@ -96,16 +96,16 @@ lines.on('line', async (line) => {
         const extra = { ...(items.length ? { openItems: items.map((item) => memory.write(key, itemTitle(item), item.trim(), author).id) } : {}), ...(pinned.length ? { decisions: pinned.map((item) => memory.write(key, decisionTitle(item), item.trim(), author).id) } : {}) };
         result = text({ ...note, ...extra });
       }
-      else if (name === 'list_open_items') result = text(openItems(memory.list(key)));
-      else if (name === 'list_decisions') result = text(decisions(memory.list(key)));
+      else if (name === 'list_open_items') result = text(openItems(memory.items(key)));
+      else if (name === 'list_decisions') result = text(decisions(memory.items(key)));
       else if (name === 'retire_decision') {
         const author = authorOf(args.author); const id = revisionOf(args.id);
-        const decision = id && decisions(memory.list(key)).find((item) => item.id === id); if (!decision) throw new HubError('MEMORY_DECISION', 'Not a pinned decision: list_decisions gives their ids.');
+        const decision = id && decisions(memory.items(key)).find((item) => item.id === id); if (!decision) throw new HubError('MEMORY_DECISION', 'Not a pinned decision: list_decisions gives their ids.');
         result = text(memory.write(key, retiredTitle(decision), typeof args.reason === 'string' && args.reason.trim() ? args.reason : 'Retired.', author, decision.id));
       }
       else if (name === 'resolve_open_item') {
         const author = authorOf(args.author); const id = revisionOf(args.id);
-        const item = id && openItems(memory.list(key)).find((open) => open.id === id); if (!item) throw new HubError('MEMORY_ITEM', 'Not an open item: list_open_items gives the ids of the open ones.');
+        const item = id && openItems(memory.items(key)).find((open) => open.id === id); if (!item) throw new HubError('MEMORY_ITEM', 'Not an open item: list_open_items gives the ids of the open ones.');
         result = text(memory.write(key, resolvedTitle({ title: OPEN_PREFIX + item.text }), typeof args.resolution === 'string' && args.resolution.trim() ? args.resolution : 'Resolved.', author, item.id));
       }
       else { send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `Unknown tool: ${String(name).slice(0, 100)}` } }); return; }

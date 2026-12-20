@@ -10,6 +10,8 @@ import { geminiConversationFile, geminiConversations } from '../cli/gemini-conve
 import type { ChatHistoryMessage } from '../../../shared/chat';
 import { geminiHistory, historyOf } from '../chat/transcript';
 import { findWords, mayContain } from './native-search';
+import { readRollout, rolloutHead } from '../hub/rollouts';
+import type { HermesConversation } from '../hub/hermes-usage';
 /** At most this many conversations are listed, the most recent first. */
 const LISTED = 500;
 /** Each CLI home (and Claude profile) is searched through at most this many folder entries. */
@@ -18,9 +20,15 @@ const VISITED_PER_SOURCE = 20000;
 export const SEARCH_LIMITS = { results: 50, bytes: 20 * 1024 * 1024, ms: 8000 };
 interface Source { engine: 'claude' | 'codex' | 'gemini'; root: string; profileId?: string }
 interface Candidate { source: Source; file: string; id: string; modified: number }
+/** A conversation's file: Claude Code's transcripts, and Codex's rollouts, the older ones compressed (`.jsonl.zst`, rollouts.ts). */
+const conversationFile = (source: Source, name: string) => name.endsWith('.jsonl') || (source.engine === 'codex' && name.endsWith('.jsonl.zst'));
 
 export class NativeSessions {
   private sources = new Map<string, string>();
+  /** Conversations that are Trace's own side chats (copies of a conversation), left out of the list; main sets it once storage is known. */
+  hiddenIds: () => ReadonlySet<string> = () => new Set();
+  /** Hermes Agent's sessions (hermes-usage.ts, read only; none unless its agent is turned on here); main sets it. Listed and resumed, not searched: their messages are not read. */
+  hermes: () => HermesConversation[] = () => [];
   /** `hidden`: folders whose conversations are Trace's own (live coaching's reviews), left out of the list. */
   constructor(private profiles: ClaudeProfiles, private hidden: string[] = [], private claudeHome = process.env.CLAUDE_CONFIG_DIR ?? path.join(homedir(), '.claude'), private gemini: { list: typeof geminiConversations; file: typeof geminiConversationFile } = { list: geminiConversations, file: geminiConversationFile }) {}
   private roots(): Source[] {
@@ -39,7 +47,7 @@ export class NativeSessions {
         if (++visited > VISITED_PER_SOURCE) break;
         const file = path.join(root, entry.name); if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) { scan(file, depth + 1); continue; }
-        if (!entry.isFile() || !entry.name.endsWith('.jsonl') || (id && !entry.name.includes(id))) continue;
+        if (!entry.isFile() || !conversationFile(source, entry.name) || (id && !entry.name.includes(id))) continue;
         const match = entry.name.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0]; if (!match || !z.uuid().safeParse(match).success) continue;
         try { found.push({ source, file, id: match, modified: fs.statSync(file).mtimeMs }); } catch { /* Removed meanwhile. */ }
       }
@@ -57,7 +65,7 @@ export class NativeSessions {
         if (++visited > VISITED_PER_SOURCE) break;
         const file = path.join(root, entry.name); if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) { await scan(file, depth + 1); continue; }
-        if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
+        if (!entry.isFile() || !conversationFile(source, entry.name)) continue;
         const match = entry.name.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0]; if (!match || !z.uuid().safeParse(match).success) continue;
         try { found.push({ source, file, id: match, modified: (await fs.promises.stat(file)).mtimeMs }); } catch { /* Removed meanwhile. */ }
       }
@@ -68,8 +76,7 @@ export class NativeSessions {
   /** A conversation's details, read from the start of its file; null when the file cannot be read. */
   private async describe({ source, file, id }: Candidate): Promise<NativeConversation | null> {
     try {
-      const handle = await fs.promises.open(file, 'r'); let text: string; let modified: Date;
-      try { const stat = await handle.stat(); modified = stat.mtime; const buffer = Buffer.alloc(Math.min(stat.size, 131072)); const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0); text = buffer.subarray(0, bytesRead).toString('utf8'); } finally { await handle.close(); }
+      const modified = (await fs.promises.stat(file)).mtime; const text = (await rolloutHead(file, 131072)).toString('utf8');
       let cwd: string | null = null;
       for (const line of text.split('\n').slice(0, 120)) try { const event = JSON.parse(line); const value = source.engine === 'codex' && event.type === 'session_meta' ? event.payload?.cwd : event.cwd; if (typeof value === 'string' && path.isAbsolute(value) && !value.includes('\0')) { cwd = value.slice(0, 4096); break; } } catch {}
       return { key: `${source.engine}:${source.profileId ?? 'default'}:${id}`, id, engine: source.engine, ...(source.profileId ? { profileId: source.profileId } : {}), directory: cwd, title: `${source.engine === 'claude' ? 'Claude' : 'Codex'} · ${cwd ? path.basename(cwd) : 'Conversation'} · ${id.slice(0, 8)}`, modifiedAt: modified.toISOString() };
@@ -78,7 +85,8 @@ export class NativeSessions {
   /** The most recent conversations across every CLI home, newest first; read without blocking the app. */
   async list(): Promise<NativeConversation[]> {
     const sources = new Map<string, string>(); const result: NativeConversation[] = [];
-    const candidates = (await Promise.all(this.roots().map((source) => this.listed(source)))).flat();
+    let hidden: ReadonlySet<string> = new Set(); try { hidden = this.hiddenIds(); } catch { /* Listed as they are. */ }
+    const candidates = (await Promise.all(this.roots().map((source) => this.listed(source)))).flat().filter((candidate) => !hidden.has(candidate.id));
     // Gemini CLI keeps a list of its conversations (agy's own database), so they are named there, not found as files.
     const gemini = this.gemini.list(); const geminiSource: Source = { engine: 'gemini', root: '' };
     const all: (Candidate & { directory?: string | null })[] = [...candidates, ...gemini.map((item) => ({ source: geminiSource, file: item.file, id: item.id, modified: Number.isFinite(item.modified) ? item.modified : 0, directory: item.directory }))].sort((a, b) => b.modified - a.modified);
@@ -94,6 +102,10 @@ export class NativeSessions {
       const conversation = await this.describe(candidate); if (!conversation || this.hidden.some((folder) => conversation.directory && path.resolve(conversation.directory).toLowerCase() === path.resolve(folder).toLowerCase())) continue;
       sources.set(key, candidate.file); result.push(conversation);
     }
+    // Hermes Agent's sessions, by when each last changed, among the rest (its own titles; never its messages).
+    let hermes: HermesConversation[] = []; try { hermes = this.hermes(); } catch { /* None listed. */ }
+    for (const item of hermes) { const folder = item.cwd && path.isAbsolute(item.cwd) ? item.cwd : null; result.push({ key: `hermes:default:${item.id}`, id: item.id, engine: 'hermes', directory: folder, title: `Hermes · ${item.title || (folder ? path.basename(folder) : 'Conversation')} · ${item.id.replace(/^local-/, '').slice(0, 8)}`, modifiedAt: new Date(item.modified || 0).toISOString() }); }
+    result.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)); result.splice(LISTED);
     this.sources = sources;
     return result;
   }
@@ -114,13 +126,17 @@ export class NativeSessions {
     const deadline = Date.now() + limits.ms; const items = await this.list(); const read = new Set<string>(); const results: NativeSearch['results'] = []; let skipped = 0; let partial = false;
     for (const item of items) {
       if (results.length >= limits.results || Date.now() >= deadline) { partial = true; break; }
-      const file = this.sources.get(item.key); if (!file || read.has(file)) continue; read.add(file);
+      const file = this.sources.get(item.key); if (!file || read.has(file) || item.engine === 'hermes') continue; read.add(file);
       let messages: ChatHistoryMessage[];
       try {
         if ((await fs.promises.stat(file)).size > limits.bytes) { skipped++; continue; }
         // Gemini's words are inside protobuf in a database, so there is no raw text to check first with mayContain.
         if (item.engine === 'gemini') { const history = geminiHistory(file); if (!history) continue; messages = history; }
-        else { const raw = await fs.promises.readFile(file, 'utf8'); if (!mayContain(raw, query)) continue; messages = historyOf(item.engine, raw.split('\n')).messages; }
+        else {
+          // A compressed rollout is held to the same limit once decompressed.
+          let raw: string; try { raw = (await readRollout(file, limits.bytes)).toString('utf8'); } catch (error) { if (error instanceof RangeError || (error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') { skipped++; continue; } throw error; }
+          if (!mayContain(raw, query)) continue; messages = historyOf(item.engine, raw.split('\n')).messages;
+        }
       } catch { continue; /* Removed meanwhile. */ }
       const found = findWords(messages, query); if (found.matches) results.push({ ...item, ...found });
     }

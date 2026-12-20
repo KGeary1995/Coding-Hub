@@ -44,6 +44,12 @@ export function skipConsoleProcessLookup(pty: unknown) {
 }
 
 /**
+ * Closes a terminal whose process tree was already ended by id (Trace's stopProcess, or the runner's job): the
+ * pseudoconsole is closed without node-pty's console lookup (skipConsoleProcessLookup). Both Trace and the runner use it.
+ */
+export function closeStoppedPty(pty: { kill(): void }) { skipConsoleProcessLookup(pty); pty.kill(); }
+
+/**
  * Whether node-pty already saw the process end. On Windows it reports the exit about a second later (after the last
  * output), and until then a resize throws.
  */

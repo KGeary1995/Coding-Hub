@@ -1,27 +1,50 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import { DUTY_LABEL, isBuiltInPreset, MAX_PRESET_NAME, MAX_SEAT_INSTRUCTIONS, MAX_SEAT_NAME, MAX_SEATS, SEAT_DUTIES, type TableKind } from '../../../shared/table-seats';
 import { MAX_CHANNELS, MAX_MODEL_LENGTH } from '../../../shared/schemas';
 import { isAgentConfig, isChatRun, seatEngineOf, type SeatEngine } from '../../../shared/types';
-import { lookOf, refreshAgents, useAgentStore } from '../../state/agent-store';
+import { agentModels, choosesModels, lookOf, refreshAgents, useAgentModels, useAgentStore } from '../../state/agent-store';
 import type { CodexModelCatalog, GeminiModelCatalog } from '../../../shared/workbench';
 import { openTable, seatRoom, changeSeats, startTable, tableSeats } from '../../runtime/round-table';
 import { workbench } from '../../runtime/workbench';
 import { deletePreset, savePreset, useTablePresets } from '../../state/table-presets';
 import { useWorkspaceStore } from '../../state/workspace-store';
-import { modelLabel } from '../../../shared/model-name';
+import { DEFAULT_MODEL, modelLabel } from '../../../shared/model-name';
 import { useHubStore } from '../../state/hub-store';
 import { ConfirmStep } from '../ConfirmStep';
 import { modelProblem } from './seat-model';
 import { addSeat, draftFromPreset, draftFromTable, draftProblem, patchSeat, pickPreset, placeholders, removePreset, removeSeat, roomNote, roundsRange, runSetup, saveAsPreset, setDriver, setDuty, updatePreset, withKind, type Draft, type SetupDeps, type SetupMode } from './table-setup-model';
 import { channelDirectory } from '../../state/channel-names';
+import { engineOffered } from '../../../shared/engine-use';
+import { useEngineUse } from '../../state/engine-use';
 
 const DEPS: SetupDeps = { startTable, openTable, changeSeats };
 const AGENTS = [{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }, { value: 'gemini', label: 'Gemini' }];
 /** A seat's agent as the select names it: a built-in engine, or `custom:<id>` for one of the person's agents that speak ACP (phase 2). */
 const agentValue = (seat: { engine: string; agent?: string }) => seat.engine === 'custom' ? `custom:${seat.agent ?? ''}` : seat.engine;
 const agentOf = (value: string): { engine: SeatEngine; agent?: string } => value.startsWith('custom:') ? { engine: 'custom', agent: value.slice(7) } : { engine: value === 'codex' ? 'codex' : value === 'gemini' ? 'gemini' : 'claude' };
+/** What Default model means, as the model select's tooltip: written under every seat (1.72) it said the same thing three times beside a select that already read Default model. */
+const DEFAULT_MODEL_HINT = `${DEFAULT_MODEL}: the one the CLI uses when none is named.`;
 const KIND_LABEL: Record<TableKind, string> = { discussion: 'Discussion: agents answer each other', hierarchy: 'Hierarchy: plan, build, review' };
+
+/** The panel's first field (Table, or Seat 1's agent when a table's seats are changed): it takes the focus as the panel opens. */
+export function firstField(dialog: Pick<ParentNode, 'querySelector'> | null) { return dialog?.querySelector<HTMLElement>('.table-setup-body :is(select, input, textarea):not(:disabled)') ?? null; }
+
+/**
+ * A click on the backdrop (the dialog itself) closes the panel only when the press began there too. A text selection
+ * dragged out of a field ends in a click on the dialog (the nearest element holding both ends), which closed the panel
+ * and lost every seat typed in.
+ */
+export const closesOnBackdrop = (pressedOutside: boolean, click: { target: unknown; currentTarget: unknown }) => pressedOutside && click.target === click.currentTarget;
+
+/**
+ * A folded section the person opens and closes: `initial` decides only as it first shows, and `force` opens it. Its open
+ * state was worked out from what it held, so clearing a name or instructions typed in it folded it with the focus inside.
+ */
+export function Fold({ className, initial, force = false, summary, children }: { className: string; initial: boolean; force?: boolean; summary: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(initial || force); useEffect(() => { if (force) setOpen(true); }, [force]);
+  return <details className={className} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}><summary>{summary}</summary>{children}</details>;
+}
 
 /** The models Codex lists, for the model fields' suggestions; none when it cannot be asked (any text can still be typed). */
 interface NamedModel { id: string; name: string }
@@ -30,11 +53,11 @@ interface NamedModel { id: string; name: string }
  * saved model the agent does not list, takes an exact ID. A typed field with suggestions offered nothing once it held
  * a model, and kept the other agent's model when the agent was changed (2026-11-22).
  */
-function SeatModel({ label, describedBy, invalid, model, models, disabled, onChange }: { label: string; describedBy: string; invalid: boolean; model: string; models: NamedModel[]; disabled: boolean; onChange: (model: string) => void }) {
+function SeatModel({ label, describedBy, invalid, model, models, disabled, onChange }: { label: string; describedBy: string | undefined; invalid: boolean; model: string; models: NamedModel[]; disabled: boolean; onChange: (model: string) => void }) {
   const [other, setOther] = useState(false); const custom = other || Boolean(model && !models.some((item) => item.id === model));
   return <>
-    <select aria-label={`${label} model`} aria-invalid={invalid && !custom ? true : undefined} aria-describedby={describedBy} value={custom ? 'other' : model} disabled={disabled} onChange={(event) => { const value = event.target.value; setOther(value === 'other'); if (value !== 'other') onChange(value); }}>
-      <option value="">CLI default</option>
+    <select aria-label={`${label} model`} aria-invalid={invalid && !custom ? true : undefined} aria-describedby={describedBy} title={model || custom ? undefined : DEFAULT_MODEL_HINT} value={custom ? 'other' : model} disabled={disabled} onChange={(event) => { const value = event.target.value; setOther(value === 'other'); if (value !== 'other') onChange(value); }}>
+      <option value="">{DEFAULT_MODEL}</option>
       {models.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
       <option value="other">Another model…</option>
     </select>
@@ -81,20 +104,26 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
     return draftFromPreset(pickPreset(presets, mode.type === 'new' ? mode.table ?? 'discussion' : 'discussion'), fixed);
   });
   const [error, setError] = useState(''); const [note, setNote] = useState(''); const [busy, setBusy] = useState(false); const [deleting, setDeleting] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null); const pressedOutside = useRef(false);
   // The lead's own folder when it has one (an independent repository), running or not (before, an idle lead's was ignored).
   const directory = lead ? channelDirectory(lead, rootDirectory) : rootDirectory;
   const claudeIds = useHubStore((state) => state.catalog.claudeModels); const claudeSeatModels = useMemo<NamedModel[]>(() => claudeIds.map((id) => ({ id, name: modelLabel(id) })), [claudeIds]);
   const codexModels = useCodexModels(draft.seats.some((seat) => seat.engine === 'codex'), directory); const geminiModels = useGeminiModels(draft.seats.some((seat) => seat.engine === 'gemini'));
+  // A custom seat lists what its agent offers (`agent-models`: its own list, or its ACP models, as Hermes'), asked once per agent as @mentions ask; its definition's choices meanwhile.
+  const offered = useAgentModels((state) => state); const seatAgents = [...new Set(draft.seats.flatMap((seat) => seat.engine === 'custom' && seat.agent ? [seat.agent] : []))].join(' ');
+  useEffect(() => { for (const agent of agents) if (seatAgents.split(' ').includes(agent.id) && choosesModels(agent)) void agentModels(agent.id).catch(() => {}); }, [seatAgents, agents]);
+  const customModels = (agentId = ''): NamedModel[] => (offered[agentId] ?? agents.find((agent) => agent.id === agentId)?.definition?.models?.choices ?? []).map((model) => ({ id: model, name: model }));
   useEffect(() => {
     // Modal: focus moves in (the first field), Escape closes, and focus goes back to what opened it.
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null; dialog.current?.showModal();
+    // The first field, not the Close button the dialog would choose itself (the first control in it, in the header).
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null; dialog.current?.showModal(); firstField(dialog.current)?.focus();
     return () => { dialog.current?.close(); if (before?.isConnected) before.focus(); };
   }, []);
 
-  const editing = mode.type === 'edit'; const hierarchy = draft.kind === 'hierarchy';
+  const editing = mode.type === 'edit'; const hierarchy = draft.kind === 'hierarchy'; const use = useEngineUse();
   const room = seatRoom(mode.type === 'new' ? undefined : mode.leadId); const space = roomNote(draft, room, MAX_SEATS); const names = placeholders(draft, nameOf);
-  const choices = [...AGENTS, ...agents.filter((agent) => agent.active && agent.look.chat).map((agent) => ({ value: `custom:${agent.id}`, label: agent.look.name })),
+  // An engine switched off in Settings → Agents is not offered, unless a seat (a preset's) already has it, so it can be changed.
+  const choices = [...AGENTS.filter((item) => engineOffered(use, item.value) || draft.seats.some((seat) => seat.engine === item.value)), ...agents.filter((agent) => agent.active && agent.look.chat).map((agent) => ({ value: `custom:${agent.id}`, label: agent.look.name })),
     ...draft.seats.filter((seat) => seat.engine === 'custom' && seat.agent && !agents.some((agent) => agent.active && agent.look.chat && agent.id === seat.agent)).map((seat) => ({ value: agentValue(seat), label: nameOf(seat.agent!) }))];
   // More seats than the eight agents and terminals leave room for: the host would refuse it, so it is said here.
   const problem = draftProblem(draft) ?? (draft.seats.length > room ? `This table has ${draft.seats.length} seats, but only ${room} fit now: Trace runs at most ${MAX_CHANNELS} agents and terminals at once, and every seat is one. Take a seat away or close a channel.` : null); const [low, high] = roundsRange(draft.kind);
@@ -118,9 +147,10 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   const keep = async (work: () => Promise<string | null>, done: string, after?: () => void) => { setError(''); setNote(''); setBusy(true); const failure = await work(); setBusy(false); if (failure) setError(failure); else { setNote(done); after?.(); } };
   const kindOf = (value: string) => value as TableKind;
 
-  return <dialog ref={dialog} className="table-setup" aria-labelledby={`${id}-title`} onClose={onClose} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+  return <dialog ref={dialog} className="table-setup" aria-labelledby={`${id}-title`} onClose={onClose} onMouseDown={(event) => { pressedOutside.current = event.target === event.currentTarget; }} onClick={(event) => { if (closesOnBackdrop(pressedOutside.current, event)) onClose(); }}>
     <form onSubmit={(event) => { event.preventDefault(); void submit(); }} onKeyDown={(event) => { /* Enter in a field must not start up to eight agents: Start is its button. */ if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') event.preventDefault(); }}>
-      <header><h2 id={`${id}-title`}>{mode.type === 'new' ? 'New Round Table' : mode.type === 'chat' ? 'Round Table on this chat' : 'Seats at this Round Table'}</h2><button type="button" className="icon-button" aria-label="Close" onClick={onClose}><X size={14} /></button></header>
+      {/* Not landmarks (role none): a dialog's header and footer inside its form read as the page's banner and contentinfo. */}
+      <header role="none"><h2 id={`${id}-title`}>{mode.type === 'new' ? 'New Round Table' : mode.type === 'chat' ? 'Round Table on this chat' : 'Seats at this Round Table'}</h2><button type="button" className="icon-button" aria-label="Close" onClick={onClose}><X size={14} /></button></header>
       <div className="table-setup-body">
         {!editing && <div className="table-setup-row">
           <label className="ui-field">Table<select aria-label="Table" value={draft.presetId} onChange={(event) => { const preset = presets.find((item) => item.id === event.target.value); if (preset) choose(draftFromPreset(preset, fixed)); }}>
@@ -135,22 +165,28 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
         {mode.type === 'chat' && <p className="ui-hint">This chat leads the table with its own agent and model{hierarchy ? ', as the builder' : ''}.</p>}
 
         <ol className="table-setup-seats" aria-label="Seats">
-          {draft.seats.map((seat, index) => { const base = `${id}-${seat.key}`; const label = `Seat ${index + 1}`; const why = modelProblem(seat.model); const list = seat.engine === 'codex' ? codexModels : seat.engine === 'gemini' ? geminiModels : seat.engine === 'custom' ? (agents.find((agent) => agent.id === seat.agent)?.definition?.models?.choices ?? []).map((model) => ({ id: model, name: model })) : claudeSeatModels;
+          {draft.seats.map((seat, index) => { const base = `${id}-${seat.key}`; const label = `Seat ${index + 1}`; const why = modelProblem(seat.model); const list = seat.engine === 'codex' ? codexModels : seat.engine === 'gemini' ? geminiModels : seat.engine === 'custom' ? customModels(seat.agent) : claudeSeatModels;
+            const hint = why || (seat.keepsModel ? 'This chat keeps its model; change it in the channel\'s settings.' : editing && seat.session ? 'Changing the model restarts this agent; its conversation is resumed.' : '');
             return <li key={seat.key}><fieldset>
               <legend>{label}{seat.lead ? ' · leads the table' : ''}{seat.status && seat.status !== 'running' ? ` · ${seat.status}` : ''}</legend>
               <div className="table-setup-row">
                 <label className="ui-field">Agent<select aria-label={`${label} agent`} value={agentValue(seat)} disabled={seat.keepsAgent} onChange={(event) => change(patchSeat(draft, index, { agent: undefined, ...agentOf(event.target.value), model: '' }))}>{choices.map((agent) => <option key={agent.value} value={agent.value}>{agent.label}</option>)}</select></label>
-                <label className="ui-field">Model<SeatModel key={agentValue(seat)} label={label} describedBy={`${base}-model`} invalid={Boolean(why)} model={seat.model} models={list} disabled={Boolean(seat.keepsModel)} onChange={(model) => change(patchSeat(draft, index, { model }))} /></label>
+                <label className="ui-field">Model<SeatModel key={agentValue(seat)} label={label} describedBy={hint ? `${base}-model` : undefined} invalid={Boolean(why)} model={seat.model} models={list} disabled={Boolean(seat.keepsModel)} onChange={(model) => change(patchSeat(draft, index, { model }))} /></label>
                 <label className="ui-field">Name<input aria-label={`${label} name`} placeholder={names[index]} maxLength={MAX_SEAT_NAME} value={seat.name} onChange={(event) => change(patchSeat(draft, index, { name: event.target.value }))} /></label>
               </div>
-              <small id={`${base}-model`} className={`ui-hint ${why ? 'error-message' : ''}`} role={why ? 'alert' : undefined}>{why || (seat.keepsModel ? 'This chat keeps its model; change it in the channel\'s settings.' : editing && seat.session ? 'Changing the model restarts this agent; its conversation is resumed.' : 'Blank is the CLI\'s default model.')}</small>
-              <label className="ui-field">Instructions<textarea aria-label={`${label} instructions`} rows={3} maxLength={MAX_SEAT_INSTRUCTIONS} placeholder="Optional: what this seat should focus on or keep in mind" value={seat.instructions} onChange={(event) => change(patchSeat(draft, index, { instructions: event.target.value }))} />
-                <small className="ui-hint tnum">{seat.instructions.length.toLocaleString('en-US')} of {MAX_SEAT_INSTRUCTIONS.toLocaleString('en-US')} characters</small></label>
+              {hint && <small id={`${base}-model`} className={`ui-hint ${why ? 'error-message' : ''}`} role={why ? 'alert' : undefined}>{hint}</small>}
+              {/* Folded unless it holds words (1.72): three open boxes made a default table a long scroll before Start. */}
+              <Fold className="table-setup-more" initial={Boolean(seat.instructions)} summary={`Instructions${seat.instructions ? '' : ' (optional)'}`}>
+                <label className="ui-field"><textarea aria-label={`${label} instructions`} rows={3} maxLength={MAX_SEAT_INSTRUCTIONS} placeholder="Optional: what this seat should focus on or keep in mind" value={seat.instructions} onChange={(event) => change(patchSeat(draft, index, { instructions: event.target.value }))} />
+                <small className="ui-hint tnum">{seat.instructions.length.toLocaleString('en-US')} of {MAX_SEAT_INSTRUCTIONS.toLocaleString('en-US')} characters</small></label></Fold>
+              {/* Its duties (or Edits files) and Remove seat on one line: on a 1280 x 720 screen the panel scrolled 338 px before Start (1.72 audit). */}
+              <div className="table-setup-seat-foot">
               {hierarchy
                 ? <div role="group" aria-label={`${label} duties`} className="table-setup-duties">{SEAT_DUTIES.map((duty) => <label key={duty} className="ui-check"><input type="checkbox" checked={seat.duties.includes(duty)} disabled={duty === 'build' || seat.lead} onChange={(event) => change(setDuty(draft, index, duty, event.target.checked))} />{DUTY_LABEL[duty]}</label>)}</div>
                 : <label className="ui-check"><input type="radio" name={`${id}-driver`} checked={draft.driver === index} onChange={() => change(setDriver(draft, index))} />Edits files <span className="ui-hint">(the others review and stay read-only)</span></label>}
-              {hierarchy && seat.lead && <small className="ui-hint">The builder leads the table and only builds; the other seats stay read-only.</small>}
               {!seat.lead && <button type="button" className="quiet-button small" aria-label={`Remove ${label}`} onClick={() => change(removeSeat(draft, index))}><Trash2 size={13} />Remove seat</button>}
+              </div>
+              {hierarchy && seat.lead && <small className="ui-hint">The builder leads the table and only builds; the other seats stay read-only.</small>}
             </fieldset></li>; })}
         </ol>
         <div className="table-setup-row table-setup-add">
@@ -161,17 +197,18 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
           <select aria-label={hierarchy ? 'Review rounds' : 'Rounds'} value={draft.rounds} onChange={(event) => change({ ...draft, rounds: Number(event.target.value) })}>{Array.from({ length: high - low + 1 }, (_, at) => low + at).map((count) => <option key={count} value={count}>{count}</option>)}</select>
           <small className="ui-hint">{hierarchy ? 'How many times the reviewers review and the builder fixes, before the final review (if there is one).' : 'How many times each agent replies to the others.'}</small></label>
 
-        <div className="table-setup-presets">
+        {/* Saving it as a preset is folded until wanted (open for one of the person's own, or a name given): it was always open. */}
+        <Fold className="table-setup-presets" initial={own || Boolean(draft.name)} force={own || deleting} summary="Save as a preset"><div className="table-setup-presets-body">
           <label className="ui-field">Name for a saved table<input aria-label="Name for a saved table" maxLength={MAX_PRESET_NAME} value={draft.name} placeholder="For example: Two reviewers" onChange={(event) => change({ ...draft, name: event.target.value })} /></label>
           <div className="ui-actions">
             <button type="button" className="button secondary small" disabled={busy} onClick={() => { const next = crypto.randomUUID(); void keep(() => saveAsPreset(draft, next, { savePreset, deletePreset }), 'Saved as one of your tables.', () => setDraft((current) => { const saved = { ...current, presetId: next }; setChosen(saved); return saved; })); }}>Save as preset</button>
             {own && <button type="button" className="button secondary small" disabled={busy} onClick={() => void keep(() => updatePreset(draft, { savePreset, deletePreset }), 'Your table is updated.')}>Update preset</button>}
             {own && !deleting && <button type="button" className="button secondary small" disabled={busy} onClick={() => setDeleting(true)}>Delete preset</button>}
-            {own && deleting && <ConfirmStep question="Delete this table?" action="Delete preset" busy={busy} onCancel={() => setDeleting(false)} onConfirm={() => { setDeleting(false); void keep(() => removePreset(draft.presetId, { savePreset, deletePreset }), 'Deleted. Tables already open keep their seats.', () => setDraft((current) => ({ ...current, presetId: pickPreset(presets, current.kind, null).id }))); }} />}
+            {own && deleting && <ConfirmStep question="Delete this table?" action="Delete preset" busy={busy} onCancel={() => setDeleting(false)} onConfirm={() => { setDeleting(false); void keep(() => removePreset(draft.presetId, { savePreset, deletePreset }), 'Deleted. Tables already open keep their seats.', () => setDraft((current) => { /* `chosen` follows, in its preset only: seats nobody changed are not asked about at the next Table or Kind, and changed ones still are. */ const presetId = pickPreset(presets, current.kind, null).id; setChosen((was) => ({ ...was, presetId })); return { ...current, presetId }; })); }} />}
           </div>
-        </div>
+        </div></Fold>
       </div>
-      <footer>
+      <footer role="none">
         <div className="table-setup-messages">
           {(error || problem) && <p className="error-message" role="alert">{error || problem}</p>}
           {note && !error && <p className="ui-hint" role="status">{note}</p>}

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, execFile, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { VerificationData, VerificationFreshness, VerificationProfile, VerificationResult, VerificationTool } from '../../../shared/workbench';
@@ -9,11 +9,29 @@ import { hostEnvironment, nodeScriptCommand } from '../cli/discovery';
 import { HubError } from '../cli/engine-adapter';
 import { repositoryState } from './repository-state';
 import { onChildEnd } from '../repository/process-tree';
+import { killWindowsTree } from '../cli/windows-tree';
 const step = z.object({ label: z.string().trim().min(1).max(60), tool: z.enum(['npm', 'pnpm', 'yarn', 'python', 'cargo', 'go', 'dotnet']), args: z.array(z.string().max(500).refine((s) => !s.includes('\0'))).min(1).max(30) }).strict();
 const profile = z.object({ id: z.uuid(), name: z.string().trim().min(1).max(100), directory: z.string().max(4096), steps: z.array(step).min(1).max(8), timeoutSeconds: z.number().int().min(5).max(300), createdAt: z.iso.datetime() }).strict();
 const result = z.object({ id: z.uuid(), profileId: z.uuid(), directory: z.string(), profileName: z.string(), startedAt: z.iso.datetime(), endedAt: z.iso.datetime(), passed: z.boolean(), cancelled: z.boolean(), steps: z.array(z.object({ label: z.string(), exitCode: z.number().int().nullable(), output: z.string().max(512000), timedOut: z.boolean(), truncated: z.boolean() }).strict()).max(8), tested: z.object({ state: z.string().max(64), changedDuring: z.boolean() }).strict().optional() }).strict();
 const dataSchema = z.object({ profiles: z.array(profile).max(100), results: z.array(result).max(50) }).strict();
+/**
+ * A tool on PATH as Trace runs it: npm, pnpm and yarn by their JavaScript entry with node (no console window on Windows),
+ * others as their own program. Null when it is not installed (a corepack shim alone, with no script, counts as not installed).
+ */
+export function findTool(tool: VerificationTool | 'bun'): { file: string; args: string[]; env: Record<string, string> } | null {
+  const env = hostEnvironment(); const key = Object.keys(env).find((s) => s.toUpperCase() === 'PATH') ?? 'PATH';
+  for (const folder of (env[key] ?? '').split(path.delimiter).filter(Boolean)) {
+    const base = folder.replace(/^"|"$/g, '');
+    if (['npm', 'pnpm', 'yarn'].includes(tool)) {
+      const entries = tool === 'npm' ? ['node_modules/npm/bin/npm-cli.js', 'npm'] : tool === 'pnpm' ? ['node_modules/pnpm/bin/pnpm.cjs', 'pnpm'] : ['node_modules/yarn/bin/yarn.js', 'yarn'];
+      for (const name of entries) try { const file = fs.realpathSync(path.join(base, name)); if (fs.statSync(file).isFile() && /\.(?:js|cjs|mjs)$/.test(file)) return nodeScriptCommand(file, env); } catch {}
+    } else for (const name of tool === 'python' ? process.platform === 'win32' ? ['python.exe', 'python3.exe'] : ['python3', 'python'] : [tool + (process.platform === 'win32' ? '.exe' : '')]) try { const file = path.join(base, name); if (fs.statSync(file).isFile()) return { file, args: [], env }; } catch {}
+  }
+  return null;
+}
 const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('verification-list') }).strict(), z.object({ action: z.literal('verification-save'), id: z.uuid().optional(), name: profile.shape.name, directory: profile.shape.directory, steps: profile.shape.steps, timeoutSeconds: profile.shape.timeoutSeconds }).strict(), z.object({ action: z.literal('verification-run'), id: z.uuid() }).strict(), z.object({ action: z.literal('verification-delete'), id: z.uuid() }).strict(), z.object({ action: z.literal('verification-cancel') }).strict(), z.object({ action: z.literal('verification-fresh') }).strict()]);
+/** What a run of this profile executes, as the confirmation words it (the computer's pop-up, and what a phone shows before it asks to go ahead). */
+export const verificationDetail = (profile: VerificationProfile) => profile.steps.map((step) => `${step.label}: ${step.tool} ${JSON.stringify(step.args)}`).join('\n') + `\nCommands and package hooks run with your local permissions. Timeout: ${profile.timeoutSeconds}s per step.`;
 export class Verification {
   private child: ChildProcess | null = null;
   private busy = false; private cancelled = false;
@@ -37,14 +55,7 @@ export class Verification {
     return retained;
   }
   private executable(tool: VerificationTool): { file: string; args: string[]; env: Record<string, string> } {
-    const env = hostEnvironment(); const key = Object.keys(env).find((s) => s.toUpperCase() === 'PATH') ?? 'PATH';
-    for (const folder of env[key].split(path.delimiter).filter(Boolean)) {
-      const base = folder.replace(/^"|"$/g, '');
-      if (['npm', 'pnpm', 'yarn'].includes(tool)) {
-        const entries = tool === 'npm' ? ['node_modules/npm/bin/npm-cli.js', 'npm'] : tool === 'pnpm' ? ['node_modules/pnpm/bin/pnpm.cjs', 'pnpm'] : ['node_modules/yarn/bin/yarn.js', 'yarn'];
-        for (const name of entries) try { const file = fs.realpathSync(path.join(base, name)); if (fs.statSync(file).isFile() && /\.(?:js|cjs|mjs)$/.test(file)) return nodeScriptCommand(file, env); } catch {}
-      } else for (const name of tool === 'python' ? process.platform === 'win32' ? ['python.exe', 'python3.exe'] : ['python3', 'python'] : [tool + (process.platform === 'win32' ? '.exe' : '')]) try { const file = path.join(base, name); if (fs.statSync(file).isFile()) return { file, args: [], env }; } catch {}
-    }
+    const found = findTool(tool); if (found) return found;
     throw new HubError('CHECK_TOOL', `${tool} was not found on PATH. Install it or use another verification command.`);
   }
   /** Each recorded result against the project's files now: one Git read per folder. */
@@ -57,7 +68,8 @@ export class Verification {
     }
     return out;
   }
-  async execute(input: unknown): Promise<VerificationFreshness | VerificationData | VerificationProfile | VerificationResult | null> {
+  /** `confirmed`: the person said yes on the device they use (a phone or a linked computer), so this computer does not ask again. */
+  async execute(input: unknown, confirmed = false): Promise<VerificationFreshness | VerificationData | VerificationProfile | VerificationResult | null> {
     const request = schema.parse(input); const data = this.data();
     if (request.action === 'verification-list') return data;
     if (request.action === 'verification-fresh') return this.freshness();
@@ -81,7 +93,7 @@ export class Verification {
     this.busy = true; this.cancelled = false;
     const completed: VerificationResult = { id: randomUUID(), profileId: selected.id, directory: cwd, profileName: selected.name, startedAt: new Date().toISOString(), endedAt: '', passed: false, cancelled: false, steps: [] };
     try {
-      if (!await this.confirm(selected)) { completed.cancelled = true; return null; }
+      if (!confirmed && !await this.confirm(selected)) { completed.cancelled = true; return null; }
       if (this.cancelled) return null;
       if (JSON.stringify(this.data().profiles.find((p) => p.id === selected.id)) !== JSON.stringify(selected)) throw new HubError('CHECK_CHANGED', 'The profile changed after review. Run it again.');
       // The files the checks see, before and after: a pass describes these files only, and an edit during the run (by an
@@ -106,6 +118,6 @@ export class Verification {
       const current = this.data(); return this.persist(current.profiles, [completed, ...current.results].slice(0, 50))[0];
     } finally { this.busy = false; }
   }
-  private kill() { if (!this.child?.pid) return; if (process.platform === 'win32') execFile(path.win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/taskkill.exe'), ['/PID', String(this.child.pid), '/T', '/F'], { windowsHide: true }, () => {}); else try { process.kill(-this.child.pid, 'SIGKILL'); } catch { this.child.kill(); } }
+  private kill() { if (!this.child?.pid) return; if (process.platform === 'win32') void killWindowsTree(this.child.pid).catch(() => {}); else try { process.kill(-this.child.pid, 'SIGKILL'); } catch { this.child.kill(); } }
   cancel() { this.cancelled = true; this.kill(); }
 }

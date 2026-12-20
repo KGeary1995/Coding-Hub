@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { hiddenSeatIds } from './table-seats';
 import { MAX_COMMAND, MAX_STEP, MAX_WAIT_SECONDS, MAX_WAIT_TEXT } from './start-order';
 import { AGENT_ID, AGENT_MODEL, AGENT_RESUME_ID, MAX_AGENT_PROMPT } from './agent-definition';
+import { SKILL_NAME_MAX, SKILL_TEXT_MAX, SKILL_USE_MAX } from './bots';
+import { MAX_ANSWER_TEXT, MAX_QUESTION_TEXT, MAX_QUESTIONS, MISSED_NOTE_LENGTH, MISSED_NOTES } from './chat';
 
 const identifier = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
 // Brackets allow Claude Code context suffixes such as `sonnet[1m]`; the leading character still prevents flags.
@@ -17,12 +19,21 @@ export function modelValue(value: string): string | null {
 }
 const model = z.string().max(MAX_MODEL_LENGTH).refine((value) => value === '' || MODEL_PATTERN.test(value), 'Use a model identifier, or leave blank for the CLI default.');
 const tokens = z.number().int().min(0).max(MAX_TOKEN_SETTING).nullable();
-export const permissionLevelSchema = z.enum(['ask', 'edits', 'full']);
+export const permissionLevelSchema = z.enum(['ask', 'edits', 'auto', 'full']);
 /** A channel with no permission setting: agents edit files without asking (the person's choice in 1.16.3). */
 export const DEFAULT_PERMISSIONS = 'edits' as const;
-export const permissionLevel = (config: { permissions?: 'ask' | 'edits' | 'full' }) => config.permissions ?? DEFAULT_PERMISSIONS;
+/**
+ * The level an agent runs at. Auto is Claude Code's own mode (it approves routine actions and asks about risky ones);
+ * any other agent has no such mode, so Auto is Ask for it, never a level that allows more: Codex's and Gemini's code
+ * reads every level but Ask and Allow edits as full access. A Round Table sets one level for every seat.
+ */
+export const basicLevel = (level: 'ask' | 'edits' | 'auto' | 'full') => level === 'auto' ? 'ask' as const : level;
+export const levelFor = (engine: string | undefined, level: 'ask' | 'edits' | 'auto' | 'full') => engine === 'claude' ? level : basicLevel(level);
+export const permissionLevel = (config: { engine?: string; permissions?: 'ask' | 'edits' | 'auto' | 'full' }) => levelFor(config.engine, config.permissions ?? DEFAULT_PERMISSIONS);
 const permissions = permissionLevelSchema.optional();
-const chatImage = z.object({ mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), data: z.string().min(1).max(14 * 1024 * 1024).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
+export const chatImage = z.object({ mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), data: z.string().min(1).max(14 * 1024 * 1024).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
+/** A bot's skill as the Bots page saves it, and as a phone or a linked computer may (docs/bots.md, section 24.9). */
+export const botSkillSchema = z.object({ name: z.string().trim().min(1).max(SKILL_NAME_MAX), description: z.string().max(SKILL_USE_MAX), instructions: z.string().trim().min(1).max(SKILL_TEXT_MAX) }).strict();
 /**
  * A Round Table finding as saved with its table and passed back when the table opens again (shared/findings.ts). The
  * fields Trace 1.20's Gemini seat wrote (source, gemini, geminiNote, duplicateOf) are still read, never written.
@@ -40,7 +51,9 @@ const chainFields = { blockedSeat: identifier.optional(), turnSeat: identifier.o
 export const savedChainSchema = z.object({ step: chainStep, stoppedAt: chainStep.optional(), blocked: z.enum(['planner', 'builder', 'reviewer']).optional(), ...chainFields }).strict();
 /** A chain as Trace 1.20 saved it, with its Gemini seat's steps and flags (loading only; migrateWorkspace drops them). */
 const legacyChainSchema = z.object({ step: legacyChainStep, stoppedAt: legacyChainStep.optional(), blocked: z.enum(['planner', 'builder', 'reviewer', 'challenger']).optional(), ...chainFields, geminiReviewed: z.literal(true).optional(), compared: z.literal(true).optional(), firstFinding: z.number().int().min(0).max(50).optional() }).strict();
-const tableRecord = { findings: z.array(findingSchema).max(50).optional(), waiting: z.string().max(200_000).optional(), waitingImages: z.array(chatImage).max(10).refine((images) => images.reduce((sum, image) => sum + image.data.length, 0) <= 6_000_000, 'Too much image data to keep.').optional() };
+const tableRecord = { findings: z.array(findingSchema).max(50).optional(), waiting: z.string().max(200_000).optional(), waitingImages: z.array(chatImage).max(10).refine((images) => images.reduce((sum, image) => sum + image.data.length, 0) <= 6_000_000, 'Too much image data to keep.').optional(),
+  /** A discussion seat's catch-up notes (shared/chat.ts MissedNotes). */
+  missed: z.array(z.object({ session: identifier, notes: z.array(z.string().max(MISSED_NOTE_LENGTH)).min(1).max(MISSED_NOTES) }).strict()).max(MAX_CHANNELS).optional() };
 /** A shared memory project key, as memory folders are named (memory.ts projectSchema). */
 export const memoryKeySchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 const memoryKey = memoryKeySchema.optional();
@@ -50,26 +63,21 @@ const geminiFields = { engine: z.literal('gemini'), resumeId: z.uuid().optional(
 const geminiConfigSchema = z.object({ ...geminiFields, chat: z.boolean().optional() }).strict();
 /** Claude Code and Codex, the engines with chats, memory and Round Table seats. */
 const chatEngineOptions = [
-  z.object({ engine: z.literal('claude'), chat: z.boolean().optional(), resumeId: z.uuid().optional(), accountProfileId: z.uuid().optional(), permissions, chrome: z.boolean().optional(), memoryKey, model, thinking: z.object({ budget_tokens: tokens }).strict(), tokenLimits: z.object({ maxOutputTokens: tokens, maxSessionTokens: tokens }).strict() }).strict(),
-  z.object({ engine: z.literal('codex'), chat: z.boolean().optional(), resumeId: z.uuid().optional(), permissions, memoryKey, model, reasoningEffort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable() }).strict(),
+  z.object({ engine: z.literal('claude'), chat: z.boolean().optional(), resumeId: z.uuid().optional(), forkOf: z.uuid().optional(), accountProfileId: z.uuid().optional(), permissions, chrome: z.boolean().optional(), memoryKey, model, thinking: z.object({ budget_tokens: tokens }).strict(), tokenLimits: z.object({ maxOutputTokens: tokens, maxSessionTokens: tokens }).strict() }).strict(),
+  z.object({ engine: z.literal('codex'), chat: z.boolean().optional(), resumeId: z.uuid().optional(), forkOf: z.uuid().optional(), permissions, memoryKey, model, reasoningEffort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable() }).strict(),
 ] as const;
 export const engineConfigSchema = z.discriminatedUnion('engine', [...chatEngineOptions, geminiConfigSchema]);
 /** A custom agent's channel (docs/custom-agents.md): it names its definition, never a program. */
-const customConfigSchema = z.object({ engine: z.literal('custom'), agentId: z.string().regex(AGENT_ID), model: z.string().max(120).refine((value) => value === '' || AGENT_MODEL.test(value), 'Use a model name, or leave blank for the programâ€™s default.'), permissions, resumeId: z.string().regex(AGENT_RESUME_ID).optional(), chat: z.boolean().optional() }).strict();
+const customConfigSchema = z.object({ engine: z.literal('custom'), agentId: z.string().regex(AGENT_ID), model: z.string().max(120).refine((value) => value === '' || AGENT_MODEL.test(value), 'Use a model name, or leave blank for the program’s default.'), permissions, resumeId: z.string().regex(AGENT_RESUME_ID).optional(), forkOf: z.string().regex(AGENT_RESUME_ID).optional(), chat: z.boolean().optional() }).strict();
 // A plugin tile names its plugin and tile by the manifest's own id rules (electron/services/plugins/manifest.ts).
 const shellConfigSchema = z.object({ engine: z.literal('shell'), plugin: z.object({ id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/), tile: z.string().regex(/^[A-Za-z0-9:_-]{1,64}$/) }).strict().optional() }).strict();
 /** Every channel type: the agents, and a plain terminal, which takes no settings. */
 export const channelConfigSchema = z.discriminatedUnion('engine', [...engineConfigSchema.options, customConfigSchema, shellConfigSchema]);
-/**
- * A Gemini channel, or Trace 1.20's hidden Gemini seat at a hierarchy table (`chat`). Loading only: migrateWorkspace
- * removes the seats, and nothing can start one.
- */
-const legacyGeminiConfigSchema = z.object({ ...geminiFields, chat: z.boolean().optional() }).strict();
-const legacyChannelConfigSchema = z.discriminatedUnion('engine', [...chatEngineOptions, legacyGeminiConfigSchema, customConfigSchema, shellConfigSchema]);
 export const dimensions = { cols: z.number().int().min(2).max(500), rows: z.number().int().min(1).max(300) };
 export const runReferenceSchema = z.object({ sessionId: identifier, runId: z.string().uuid() }).strict();
 export const startSessionSchema = z.object({ sessionId: identifier, cwd: z.string().min(1).max(4096).refine((value) => !value.includes('\0'), 'Invalid folder path.'), config: channelConfigSchema, ...dimensions, firstRequest: z.string().min(1).max(MAX_AGENT_PROMPT).refine((value) => !value.includes('\0')).optional() }).strict();
 export const writeSessionSchema = runReferenceSchema.extend({ data: z.string().max(64 * 1024) }).strict();
+export const submitSessionSchema = runReferenceSchema.extend({ text: z.string().min(1).max(64 * 1024), bracketed: z.boolean() }).strict();
 export const resizeSessionSchema = runReferenceSchema.extend(dimensions).strict();
 export const ackSessionSchema = runReferenceSchema.extend({ bytes: z.number().int().min(0).max(64 * 1024 * 1024) }).strict();
 
@@ -120,7 +128,7 @@ export const savedWorkspaceSchema = z.object({
  */
 export const legacyWorkspaceSchema = z.object({
   ...workspaceShape,
-  sessions: z.array(z.object({ ...sessionFields, config: legacyChannelConfigSchema, roundTable: z.object({ ...tableFields, challenger: identifier.optional(), chain: legacyChainSchema.optional() }).strict().optional() }).strict()).min(1).max(MAX_CHANNELS),
+  sessions: z.array(z.object({ ...sessionFields, config: channelConfigSchema, roundTable: z.object({ ...tableFields, challenger: identifier.optional(), chain: legacyChainSchema.optional() }).strict().optional() }).strict()).min(1).max(MAX_CHANNELS),
 }).strict().superRefine(checkLayout);
 export type LegacySavedWorkspace = z.infer<typeof legacyWorkspaceSchema>;
 export const readRunLogSchema = z.object({ runId: z.string().uuid() }).strict();
@@ -141,12 +149,14 @@ export const repositoryPathSchema = repositoryReferenceSchema.extend({ path: dir
 export const gitDiffSchema = repositoryPathSchema.extend({ path: directory.min(1), area: z.enum(['working', 'staged', 'untracked']) }).strict();
 /** A full commit id (SHA-1 or SHA-256), never a ref or a revision expression: Git gets nothing it could read as an option. */
 export const gitCommitSchema = repositoryReferenceSchema.extend({ sha: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/) }).strict();
+/** One file of a commit, for its diff in History: the same full commit id, and a path inside the repository. */
+export const gitCommitFileSchema = gitCommitSchema.extend({ path: directory.min(1) }).strict();
 
 /** Requests from the window to a chat run. Images are base64 (Claude's limit is about 5 MB each; 10 per message). */
 export const chatRequestSchema = z.discriminatedUnion('action', [
   runReferenceSchema.extend({ action: z.literal('send'), text: z.string().max(200_000), images: z.array(chatImage).max(10) }).strict(),
   runReferenceSchema.extend({ action: z.literal('compact') }).strict(),
-  runReferenceSchema.extend({ action: z.literal('answer'), requestId: z.string().min(1).max(200), allow: z.boolean(), allowEdits: z.boolean().optional() }).strict(),
+  runReferenceSchema.extend({ action: z.literal('answer'), requestId: z.string().min(1).max(200), allow: z.boolean(), allowEdits: z.boolean().optional(), reason: z.string().trim().min(1).max(MAX_ANSWER_TEXT).optional(), answers: z.record(z.string().min(1).max(MAX_QUESTION_TEXT), z.string().max(MAX_ANSWER_TEXT)).refine((value) => Object.keys(value).length <= MAX_QUESTIONS, 'Too many answers.').optional() }).strict(),
   runReferenceSchema.extend({ action: z.literal('interrupt') }).strict(),
   runReferenceSchema.extend({ action: z.literal('permissions'), level: permissionLevelSchema }).strict(),
   runReferenceSchema.extend({ action: z.literal('table-open'), partner: runReferenceSchema, driver: z.enum(['claude', 'codex', 'gemini', 'custom']), rounds: z.number().int().min(0).max(5), ...tableRecord, kind: z.literal('hierarchy').optional(), planner: runReferenceSchema.optional(), chain: savedChainSchema.optional(), rejoin: z.literal(true).optional(), seats: z.array(seatReference).min(2).max(MAX_CHANNELS).optional(), driverSeat: identifier.optional() }).strict(),

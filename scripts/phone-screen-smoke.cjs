@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView } = require('./lib/navigate.cjs');
+const { openSettings } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 // A phone's Screen on a Windows computer, end to end: the phone app (a second window on the remote's page) opens Screen,
@@ -30,9 +30,9 @@ const healthy = () => fetch(`http://127.0.0.1:${SERVICE_PORT}/health`).then((res
     app = await _electron.launch({ executablePath: require('electron'), args, env: { ...base, CODING_HUB_STORAGE_DIR: storage, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), CODING_HUB_TEST_REMOTE_PORT: String(PORT) } });
     const page = await app.firstWindow(); page.setDefaultTimeout(30000);
     await page.waitForSelector('.tr-empty, .session-tile');
-    await openView(page, 'Settings');
+    await openSettings(page, 'Phone and computers');
     const card = page.locator('.phone-access'); await card.scrollIntoViewIfNeeded();
-    await card.getByRole('checkbox', { name: 'Allow paired phones to read and type into channels', exact: true }).check();
+    await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).check();
     await card.getByRole('button', { name: 'Pair a phone', exact: true }).click();
     const code = (await card.locator('p.phone-code').textContent()).replace(/\s/g, '');
     await app.evaluate(({ BrowserWindow }, url) => { const phone = new BrowserWindow({ width: 390, height: 844, show: true }); void phone.loadURL(url); }, `http://127.0.0.1:${PORT}/#pair=${code}`);
@@ -46,7 +46,7 @@ const healthy = () => fetch(`http://127.0.0.1:${SERVICE_PORT}/health`).then((res
     await phone.getByRole('button', { name: 'Screen', exact: true }).click();
     await phone.locator('main.screen').getByText('Can start and stop agents').waitFor();
     await phone.getByRole('button', { name: 'Back to channels' }).click();
-    const allow = card.getByRole('checkbox', { name: 'Can start and stop agents' }); await allow.click();
+    const allow = card.getByRole('switch', { name: 'Can start and stop agents' }); await allow.click();
     await until(() => allow.isChecked(), 'the phone to be allowed');
 
     // With it, the real screen arrives: the picture is not one flat colour.
@@ -60,7 +60,7 @@ const healthy = () => fetch(`http://127.0.0.1:${SERVICE_PORT}/health`).then((res
     // Typing on the phone's keyboard, and its extra keys, reach the service.
     await phone.locator('.screen-typing').pressSequentially('a');
     await until(async () => /key 97 0/.test(await fs.readFile(log, 'utf8').catch(() => '')), 'the typed key in the log');
-    await phone.locator('.screen-keys').getByRole('button', { name: 'Escape' }).click();
+    await phone.locator('.screen-keys').getByRole('button', { name: 'Esc', exact: true }).click();
     await until(async () => /key 65307 0/.test(await fs.readFile(log, 'utf8').catch(() => '')), 'Esc in the log');
     // A tap is a click there.
     await canvas.click({ position: { x: 40, y: 30 } });

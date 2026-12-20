@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import type { EngineInfo } from '../../../shared/ipc';
+import { freshArgs, readFresh } from './fresh';
+
+const info = { available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true } as EngineInfo;
+
+describe('a routine’s fresh run', () => {
+  it('never starts above the routine level', () => {
+    expect(freshArgs('claude', '', 'ask', 'You are Ops.', info)).toEqual(['-p', '--output-format', 'json', '--append-system-prompt', 'You are Ops.']);
+    expect(freshArgs('claude', 'sonnet', 'edits', 'p', info)).toEqual(['-p', '--output-format', 'json', '--append-system-prompt', 'p', '--model', 'sonnet', '--permission-mode', 'acceptEdits']);
+    expect(freshArgs('claude', '', 'full', 'p', info)).toContain('bypassPermissions');
+    expect(freshArgs('codex', '', 'ask', 'p', info)).toEqual(['exec', '--json', '--skip-git-repo-check', '-s', 'read-only', '--config', 'developer_instructions="p"', '-']);
+    expect(freshArgs('codex', 'gpt-6', 'edits', 'p', info)).toEqual(expect.arrayContaining(['-s', 'workspace-write', '-m', 'gpt-6']));
+    expect(() => freshArgs('claude', '', 'ask', 'p', { ...info, available: false, error: 'Claude Code is not installed.' })).toThrow(/not installed/);
+  });
+  it('lets a template’s read-only commands run without asking, in Claude Code’s settings, and nothing at Full access or in Codex', () => {
+    const allow = ['Bash(gh pr diff:*)', 'Bash(npm audit)'];
+    expect(freshArgs('claude', '', 'ask', 'p', info, allow).slice(-2)).toEqual(['--settings', '{"permissions":{"allow":["Bash(gh pr diff:*)","Bash(npm audit)"]}}']);
+    expect(freshArgs('claude', '', 'full', 'p', info, allow)).not.toContain('--settings'); expect(freshArgs('claude', '', 'ask', 'p', { ...info, supportsSettings: false }, allow)).not.toContain('--settings');
+    expect(freshArgs('codex', '', 'ask', 'p', info, allow)).toEqual(freshArgs('codex', '', 'ask', 'p', info));
+  });
+  it('keeps to the bot’s own skills and apps when given what does, and leaves the run as it was without', () => {
+    const own = { ...info, supportsStrictMcpConfig: true, supportsDisableSlashCommands: true };
+    const claude = freshArgs('claude', '', 'ask', 'p', own, ['Bash(npm audit)'], { settings: { disableClaudeAiConnectors: true } });
+    expect(claude).toEqual(expect.arrayContaining(['--strict-mcp-config', '--disable-slash-commands'])); expect(claude.filter((arg) => arg === '--settings')).toHaveLength(1);
+    expect(JSON.parse(claude[claude.indexOf('--settings') + 1])).toEqual({ permissions: { allow: ['Bash(npm audit)'] }, disableClaudeAiConnectors: true });
+    expect(freshArgs('claude', '', 'ask', 'p', own)).not.toContain('--strict-mcp-config');
+    // Its shared memory server comes as --mcp-config, which stays last after the own-only flags.
+    const memory = freshArgs('claude', '', 'ask', 'p', { ...own, supportsMcpConfig: true }, [], { settings: {} }, '/bots/b/memory.mcp.json');
+    expect(memory.slice(-2)).toEqual(['--mcp-config', '/bots/b/memory.mcp.json']); expect(memory.indexOf('--strict-mcp-config')).toBeLessThan(memory.indexOf('--mcp-config'));
+    expect(freshArgs('codex', '', 'ask', 'p', info, [], { config: ['features.apps=false'] }).slice(-3)).toEqual(['--config', 'features.apps=false', '-']);
+    expect(freshArgs('codex', '', 'ask', 'p', { ...info, supportsConfig: false }, [], { config: ['features.apps=false'] })).not.toContain('features.apps=false');
+  });
+
+  it('reads Claude Code’s result and Codex’s answer, usage and failures', () => {
+    expect(readFresh('claude', '{"type":"result","subtype":"success","is_error":false,"result":"Fine.","usage":{"input_tokens":3,"cache_read_input_tokens":7,"output_tokens":2},"total_cost_usd":0.002}\n', '', 0)).toEqual({ text: 'Fine.', error: null, limited: false, usage: { input: 10, output: 2, costUsd: 0.002 } });
+    const codex = ['{"type":"thread.started","thread_id":"t"}', '{"type":"item.completed","item":{"type":"agent_message","text":"Checked."}}', '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":50,"output_tokens":9}}'].join('\n');
+    expect(readFresh('codex', codex, '', 0)).toEqual({ text: 'Checked.', error: null, limited: false, usage: { input: 100, output: 9 } });
+    expect(readFresh('codex', '{"type":"turn.failed","error":{"message":"stream error: 429 Too Many Requests"}}', '', 1)).toMatchObject({ text: null, limited: true });
+    expect(readFresh('claude', '', 'Error: not logged in\n', 1)).toMatchObject({ text: null, error: 'Error: not logged in', limited: false });
+  });
+});

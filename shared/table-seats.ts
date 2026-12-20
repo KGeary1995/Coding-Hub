@@ -37,8 +37,8 @@ export interface SeatSettings { name?: string; instructions?: string; duties?: S
 /** A seat as saved with its table (SavedRoundTable.seats): the lead's own entry too, by session id. */
 export interface SavedSeat extends SeatSettings { session: string }
 /** A seat of an open table (RoundTableState.seats), the lead first. */
-/** `agentName`: a custom agent's name (phase 2), its seat's default name. */
-export interface TableSeatState extends SeatSettings { sessionId: string; runId: string; engine: SeatEngine; agentName?: string }
+/** `agentName`: a custom agent's name (phase 2), its seat's default name; `agentId`: its id, which @names also reach (@Hermes for Hermes Agent). */
+export interface TableSeatState extends SeatSettings { sessionId: string; runId: string; engine: SeatEngine; agentName?: string; agentId?: string }
 /** A seat named in a request (table-open, table-seats): a running chat, with what the person set for it. */
 export interface SeatReference extends SeatSettings { sessionId: string; runId: string }
 /** A seat of a preset: started as a chat channel of this engine and model ('' for the CLI's default). */
@@ -121,4 +121,63 @@ export function seatNames(seats: readonly { name?: string; engine: SeatEngine; d
     const base = seat.name?.trim() || defaultSeatName(seat, kind); const count = (seen.get(base.toLowerCase()) ?? 0) + 1; seen.set(base.toLowerCase(), count);
     return count === 1 ? base : `${base} ${count}`;
   });
+}
+
+/** A name as it may follow @: letters and digits only, any case ("@claudecode", "@Claude-Code" and "@ClaudeCode" are one). */
+export const mentionKey = (value: string) => value.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+/** The names each agent answers to besides its seat's own: Claude's seats to @Claude too, a custom agent's to its name and its id (@Hermes for Hermes Agent). */
+const agentKeys = (seat: { engine: SeatEngine; agentName?: string; agentId?: string }) => seat.engine === 'claude' ? ['claude', 'claudecode'] : seat.engine === 'custom' ? [mentionKey(seat.agentName ?? 'agent'), ...(seat.agentId ? [mentionKey(seat.agentId)] : [])] : [seat.engine];
+/**
+ * The seats a discussion table message is for, from the @names it starts with ("@Codex is this safe?", "@Claude @Gemini
+ * compare these"): by index, in seat order; null when it starts with none. A name matches a seat's own name, its
+ * numbered name from seatNames (written "@ClaudeCode2", or "@Reviewer 2" as the window shows it, when the line ends or a
+ * comma, colon, semicolon or another @name follows: numberedMentions) or its agent (@Claude reaches every Claude seat).
+ * Only a message's start is read, so an address later in the text, or an e-mail address, is just text. `unknown`: a name
+ * no seat answers to.
+ */
+export function mentionedSeats(text: string, seats: readonly { engine: SeatEngine; agentName?: string; agentId?: string; name?: string }[], names: readonly string[]): { seats: number[] } | { unknown: string } | null {
+  const tokens = numberedMentions(text); if (!tokens.length) return null;
+  const picked = new Set<number>();
+  for (const numbered of tokens) {
+    // "@Reviewer 2" is that seat when one is called so; otherwise the number is just text ("@Claude 3 tests fail").
+    const [token, number] = numbered.split(' '); const key = number ? mentionKey(numbered) : '';
+    const exact = key ? seats.flatMap((seat, index) => [mentionKey(names[index] ?? ''), mentionKey(seat.name ?? '')].includes(key) ? [index] : []) : [];
+    if (exact.length) { for (const index of exact) picked.add(index); continue; }
+    const wanted = mentionKey(token); let found = false;
+    seats.forEach((seat, index) => { if ([mentionKey(names[index] ?? ''), mentionKey(seat.name ?? ''), ...agentKeys(seat)].includes(wanted)) { picked.add(index); found = true; } });
+    if (!found) return { unknown: token };
+  }
+  return { seats: [...picked].sort((a, b) => a - b) };
+}
+
+/**
+ * Whether a discussion table's message goes to its lead (`seats[0]`, as the host orders them): one with no leading @name
+ * goes to every seat, one with @names only to the seats named (the host's RoundTables.to), and one naming a seat the table
+ * does not have to none (the host refuses it). The window marks the lead busy only then: no reply ends a turn it never had.
+ */
+export function leadAddressed(text: string, seats: readonly { engine: SeatEngine; agentName?: string; agentId?: string; name?: string }[]): boolean {
+  const found = mentionedSeats(text, seats, seatNames(seats, 'discussion'));
+  return !found || ('seats' in found && found.seats.includes(0));
+}
+
+/**
+ * The @names a message starts with, as written ("@Codex, @Gemini: …" → Codex, Gemini); none when it starts otherwise. A
+ * seat's number after a name ("@Reviewer 2, @Codex") does not end them (numberedMentions keeps it).
+ */
+export function leadingMentions(text: string): string[] {
+  const start = /^\s*(?:@[\p{L}\p{N}_.-]+(?:[ \t]+\d+(?![\p{L}\p{N}]))?(?:\s+and\s+|[\s,;:&]+|$))+/iu.exec(text); if (!start) return [];
+  return [...start[0].matchAll(/@([\p{L}\p{N}_.-]+)/gu)].map((match) => match[1]);
+}
+/**
+ * leadingMentions, each with the number that may follow it on the line, as seatNames numbers a seat ("@Reviewer 2" →
+ * "Reviewer 2"). Only a number that ends the names counts (the line or text ends, a comma, colon or semicolon follows,
+ * or another @name, after "and" or "&" too): in "@Codex 2 files changed" or "@Claude 3.5 is better" it is the message's text.
+ */
+export function numberedMentions(text: string): string[] {
+  let rest = text;
+  return leadingMentions(text).map((token) => { rest = rest.slice(rest.indexOf(`@${token}`) + token.length + 1); const number = /^[ \t]+(\d+)(?=[ \t]*(?:\r?\n|$)|\s*(?:[,;:]|(?:and\s+|&\s*)?@))/u.exec(rest)?.[1]; return number ? `${token} ${number}` : token; });
+}
+/** The built-in agent an @name calls (@Claude, @ClaudeCode, @Codex, @Gemini), or null. */
+export function mentionedEngine(token: string): 'claude' | 'codex' | 'gemini' | null {
+  const key = mentionKey(token); return key === 'claude' || key === 'claudecode' ? 'claude' : key === 'codex' ? 'codex' : key === 'gemini' ? 'gemini' : null;
 }

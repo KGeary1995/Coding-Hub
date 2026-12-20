@@ -4,6 +4,9 @@ import type { AccountEvent } from '../shared/accounts';
 import type { UpdateStatus } from '../shared/updates';
 import type { UsageRecord } from '../shared/hub';
 import type { LinkedChatEvent, LinkedComputerEvent, RemoteControlRequest, RemoteResumeRequest, ScheduledRunRequest } from '../shared/remote';
+import type { BotRunRequest } from '../shared/bots';
+import type { BotChatView } from '../shared/bot-chat';
+import type { PlanLimits } from '../shared/plan-limits';
 import type { ChatEnvelope } from '../shared/chat';
 import type { ScreenEvent } from '../shared/screen';
 import type { LiveTip } from '../shared/coaching';
@@ -11,8 +14,20 @@ import type { AutoCheckStatus } from '../shared/auto-checks';
 import type { UndoStatus } from '../shared/undo';
 import type { PreviewEvent } from '../shared/app-preview';
 
+/** The third part of Windows' version (10.0.26100 gives 26100); sandboxed preloads still have process.getSystemVersion. */
+function windowsBuild(): number | null {
+  if (process.platform !== 'win32') return null;
+  try { const build = Number(process.getSystemVersion().split('.')[2]); return Number.isInteger(build) && build > 0 ? build : null; } catch { return null; }
+}
+
+/** The OS's screen reader as the host last said (it says so after each page load and on every change): kept here, as the page's own listeners may start after the first word. */
+let screenReader = false; const screenReaderListeners = new Set<(on: boolean) => void>();
+ipcRenderer.on('coding-hub:screen-reader', (_event, on: unknown) => { screenReader = on === true; for (const listener of screenReaderListeners) listener(screenReader); });
+
 // Sandbox preloads cannot require project modules; keep the allowlisted channel literal here.
 const host: CodingHubHost = {
+  windowsBuild: windowsBuild(),
+  onScreenReader: (listener) => { screenReaderListeners.add(listener); listener(screenReader); return () => { screenReaderListeners.delete(listener); }; },
   workbench: (request) => ipcRenderer.invoke('coding-hub:workbench', request),
   coaching: (request) => ipcRenderer.invoke('coding-hub:coaching', request),
   designs: (request) => ipcRenderer.invoke('coding-hub:designs', request),
@@ -45,8 +60,11 @@ const host: CodingHubHost = {
   gitDiff: (request) => ipcRenderer.invoke('coding-hub:git-diff', request),
   gitLog: (request) => ipcRenderer.invoke('coding-hub:git-log', request),
   gitCommit: (request) => ipcRenderer.invoke('coding-hub:git-commit', request),
+  gitCommitFile: (request) => ipcRenderer.invoke('coding-hub:git-commit-file', request),
   loadWorkspace: () => ipcRenderer.invoke('coding-hub:load-workspace'),
   saveWorkspace: (workspace) => ipcRenderer.invoke('coding-hub:save-workspace', workspace),
+  layoutBackup: () => ipcRenderer.invoke('coding-hub:layout-backup'),
+  restoreLayoutBackup: () => ipcRenderer.invoke('coding-hub:restore-layout-backup'),
   listHistory: () => ipcRenderer.invoke('coding-hub:list-history'),
   readRunLog: (request) => ipcRenderer.invoke('coding-hub:read-run-log', request),
   finishWorkspaceFlush: (request) => ipcRenderer.invoke('coding-hub:finish-workspace-flush', request),
@@ -65,9 +83,16 @@ const host: CodingHubHost = {
   discoverEngines: () => ipcRenderer.invoke('coding-hub:discover-engines'),
   startSession: (request) => ipcRenderer.invoke('coding-hub:start-session', request),
   writeSession: (request) => ipcRenderer.invoke('coding-hub:write-session', request),
+  submitSession: (request) => ipcRenderer.invoke('coding-hub:submit-session', request),
   resizeSession: (request) => ipcRenderer.invoke('coding-hub:resize-session', request),
   ackSession: (request) => ipcRenderer.invoke('coding-hub:ack-session', request),
   focusChannel: (request) => ipcRenderer.invoke('coding-hub:focus-channel', request),
+  channelsDone: (request) => ipcRenderer.invoke('coding-hub:channels-done', request),
+  onChannelSeen: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, sessionId: string) => listener(sessionId);
+    ipcRenderer.on('coding-hub:channel-seen', receive);
+    return () => ipcRenderer.removeListener('coding-hub:channel-seen', receive);
+  },
   stopSession: (request) => ipcRenderer.invoke('coding-hub:stop-session', request),
   onSessionEvent: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, payload: SessionEvent) => listener(payload);
@@ -118,6 +143,13 @@ const host: CodingHubHost = {
     ipcRenderer.on('coding-hub:preview-event', receive);
     return () => ipcRenderer.removeListener('coding-hub:preview-event', receive);
   },
+  builtInScreen: () => ipcRenderer.invoke('coding-hub:built-in-screen'),
+  unsavedWork: (name) => ipcRenderer.invoke('coding-hub:unsaved-work', name),
+  onBuiltInScreen: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, value: boolean | null) => listener(value);
+    ipcRenderer.on('coding-hub:built-in-screen-event', receive);
+    return () => ipcRenderer.removeListener('coding-hub:built-in-screen-event', receive);
+  },
   onCoachingEvent: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, value: LiveTip) => listener(value);
     ipcRenderer.on('coding-hub:coaching-event', receive);
@@ -137,6 +169,26 @@ const host: CodingHubHost = {
     const receive = (_event: Electron.IpcRendererEvent, value: ScheduledRunRequest) => listener(value);
     ipcRenderer.on('coding-hub:scheduled-run', receive);
     return () => ipcRenderer.removeListener('coding-hub:scheduled-run', receive);
+  },
+  onBotRun: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, value: BotRunRequest) => listener(value);
+    ipcRenderer.on('coding-hub:bot-run', receive);
+    return () => ipcRenderer.removeListener('coding-hub:bot-run', receive);
+  },
+  onBotChats: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, value: BotChatView[]) => listener(value);
+    ipcRenderer.on('coding-hub:bot-chats', receive);
+    return () => ipcRenderer.removeListener('coding-hub:bot-chats', receive);
+  },
+  onBotsChanged: (listener) => {
+    const receive = () => listener();
+    ipcRenderer.on('coding-hub:bots-changed', receive);
+    return () => ipcRenderer.removeListener('coding-hub:bots-changed', receive);
+  },
+  onPlanLimitsChanged: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, limits: PlanLimits[]) => listener(limits);
+    ipcRenderer.on('coding-hub:plan-limits-changed', receive);
+    return () => ipcRenderer.removeListener('coding-hub:plan-limits-changed', receive);
   },
   finishRemoteControl: (result) => ipcRenderer.invoke('coding-hub:finish-remote-control', result),
   chat: (request) => ipcRenderer.invoke('coding-hub:chat', request),
