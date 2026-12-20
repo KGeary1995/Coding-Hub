@@ -1,3 +1,4 @@
+import { codexFile, fileApproval, type FileRequest } from './file-request';
 import { asyncQuestions, codexQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
 import { STOPPED, TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage, type StopBy } from '../../../shared/chat';
@@ -48,7 +49,12 @@ export class CodexStream implements ChatStream {
     this.emit({ type: 'user', text, images: 0, remote: true });
     this.send(text, []);
   });
-  private approvals = new Map<string, { id: number | string; method: string }>();
+  private approvals = new Map<string, { id: number | string; method: string; file?: FileRequest; item?: string }>();
+  private edits = new Map<string, FileRequest>();
+  pendingFile(id: string) {
+    const pending = this.approvals.get(id);
+    return this.active && !this.stopAsked && !this.strict && !this.readOnly && !this.options.forkOf && pending?.item && this.edits.get(pending.item) === pending.file ? pending.file : undefined;
+  }
   private threadId: string | null = null; private turnId: string | null = null;
   /**
    * False from turn/completed until the next turn (sent, or turn/started): text and items Codex reports in between are not
@@ -206,7 +212,7 @@ export class CodexStream implements ChatStream {
   }
   /** The turn has an id (from turn/start's reply or the turn/started notification): a Stop pressed meanwhile applies, and messages sent meanwhile join it. */
   private started(turnId: string) {
-    if (this.turnId === turnId) return; this.turnId = turnId;
+    if (this.turnId === turnId) return; this.edits.clear(); this.turnId = turnId;
     if (this.interruptWanted) { this.interruptWanted = false; this.interrupt(this.stopAsked ?? 'you'); }
     else this.steer();
   }
@@ -234,7 +240,7 @@ export class CodexStream implements ChatStream {
     else { this.stopAsked = null; if (this.queued.length) { this.queued.splice(0); this.emit({ type: 'done', isError: true, error: 'Stopped before Codex had opened the conversation.' }); } }
   }
   close() { this.followUps.close(); this.closeTurn(); }
-  private closeTurn() { this.questions.close(); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
+  private closeTurn() { this.edits.clear(); this.questions.close(); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
 
   push(data: string) { readLines(this.lines, data, 'Codex', this.emit, (message) => this.read(message)); }
 
@@ -269,7 +275,10 @@ export class CodexStream implements ChatStream {
             'kind', 'startedAtMs', 'environmentId', 'availableDecisions', 'proposedExecpolicyAmendment'].includes(key)) && panelRead(command);
         if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true });
       } else if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') {
-        this.approvals.set(requestId, { id: message.id as number | string, method });
+        const exact = method === 'item/fileChange/requestApproval' && this.options.approvalScope && fileApproval.safeParse(params).success &&
+          params.threadId === this.threadId && params.turnId === this.turnId;
+        const item = exact ? text(params.itemId) : undefined;
+        this.approvals.set(requestId, { id: message.id as number | string, method, item, file: item ? this.edits.get(item) : undefined });
         const files = Object.keys(record(params.fileChanges ?? params.changes));
         if (!auto) this.emit({ type: 'permission', requestId, toolName: 'File changes', description: text(params.reason) || (files.length ? files.map((file) => file.split(/[\\/]/).pop()).join(', ') : 'Edit files in this project'), input: { files }, canAllowEdits: true });
       } else if (method === 'mcpServer/elicitation/request' && record(params._meta).codex_approval_kind === 'mcp_tool_call') {
@@ -280,7 +289,13 @@ export class CodexStream implements ChatStream {
       if (auto && this.approvals.has(requestId)) { this.quiet = true; try { this.answer(requestId, true); } finally { this.quiet = false; } }
       return;
     }
-    if (method === 'serverRequest/resolved' && params.requestId != null && (!params.threadId || params.threadId === this.threadId)) { this.questions.close(params.requestId); return; }
+    if (method === 'serverRequest/resolved' && params.requestId != null && (!params.threadId || params.threadId === this.threadId)) {
+      this.questions.close(params.requestId);
+      for (const [requestId, pending] of this.approvals) if (pending.id === params.requestId) {
+        this.approvals.delete(requestId); this.emit({ type: 'permission-done', requestId });
+      }
+      return;
+    }
     if (method === 'turn/started') { this.active = true; this.turning = true; const id = text(record(params.turn).id); if (id) this.started(id); return; }
     if (!this.active && (method === 'item/agentMessage/delta' || method === 'item/started' || method === 'item/completed')) return;
     if (method === 'item/agentMessage/delta') { this.emit({ type: 'delta', messageId: text(params.itemId), text: text(params.delta) }); return; }
@@ -291,7 +306,14 @@ export class CodexStream implements ChatStream {
         this.followUps.ask(requestId, requestId, asyncQuestions(item.questions)); return;
       }
     }
-    if (method === 'item/started' || method === 'item/completed') { this.item(record(params.item), method === 'item/completed'); return; }
+    if (method === 'item/started' || method === 'item/completed') {
+      const item = record(params.item); const id = text(item.id);
+      this.edits.delete(id);
+      if (method === 'item/started' && item.type === 'fileChange' && id && this.turnId && params.turnId === this.turnId && params.threadId === this.threadId) {
+        const file = codexFile(item.changes); if (file) this.edits.set(id, file);
+      }
+      this.item(item, method === 'item/completed'); return;
+    }
     if (method === 'turn/completed') {
       const turn = record(params.turn); const failed = turn.status === 'failed';
       this.turnId = null; this.interruptWanted = false; this.active = false; this.turning = false;

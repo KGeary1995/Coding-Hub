@@ -143,6 +143,14 @@ describe('the details beside a bot', () => {
   const desk = (tab: BotTab, change: Partial<Parameters<typeof BotDesk>[0]> = {}) => renderToStaticMarkup(<BotDesk bot={{ ...scout, learning: { on: true, pending: 1, offers: [] } } as BotView} team={teams[1]} data={{ bots, pausedAll: false }} learned={learned} runs={runs} tab={tab} busy={false} started={null} local="UTC" agentName={() => 'Claude Code'} actions={actions} {...change} />);
   const panel = (html: string, id: BotTab) => part(html, `<section class="bot-panel" role="tabpanel" id="bot-panel-${id}"`, '</section>');
 
+  it('shows the team’s file review choice only for its current lead', () => {
+    const lead: BotView = { ...scout, lead: true };
+    const team = { ...teams[1], lead: lead.id, fileReviewer: lead.id };
+    expect(desk('about', { bot: lead, team })).toMatch(/<input type="checkbox" checked=""\/>Let Scout decide verified file requests/);
+    expect(desk('about', { bot: lead, team: { ...team, fileReviewer: undefined } })).toContain('<input type="checkbox"/>Let Scout decide');
+    expect(desk('about', { bot: vera, team })).not.toContain('decide verified file requests');
+  });
+
   it('follows the ARIA tabs pattern: one tab in the Tab order, each naming its panel, the others’ panels hidden', () => {
     const html = desk('routines');
     expect(html).toContain('<aside class="bot-desk" aria-label="About Scout">'); expect(html).toContain('<div class="bot-tabs" role="tablist" aria-label="Scout">');

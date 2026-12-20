@@ -2832,6 +2832,27 @@ Each hand-off therefore costs one more turn of the lead. There is no switch for 
   (`acceptsOutside`), and when it goes, the next run is marked as from such a run too. It holds after a restart (`from`
   is read back from the work message).
 
+#### Optional file decisions by the lead
+
+On the desktop, open the lead’s **About** tab and look under **In the team**. The checkbox for verified file
+requests starts off. Confirm on this computer to let the current lead approve or decline one file operation at a
+time on jobs it delegates in the Team room. Changing the lead clears the choice. Use a regular room message
+without an @mention. Both bots need Claude Code or Codex and **Allow edits** for chats and routines.
+
+Trace checks the live CLI request. It accepts a single in-place Codex update with a matching file change item, or a
+Claude Code Read or single Edit. The target must be an existing source or text file under the project’s real path.
+Links, hidden paths, moves, commands, merges, wider grants, questions, direct chats, inbox jobs and panels stay
+with you. An operation the CLI already allows runs normally. This setting only handles requests the CLI raises.
+
+The lead reviews the task, assignment, relative path and proposed change in a separate tool-free call using its
+model and account. Each call counts against its daily limit. The team reviews one at a time. You can answer first.
+Trace checks the team, turn, pending operation and file again before sending a one-time answer and posting the
+decision in the room. An uncertain reply, missing details, a changed file, a timeout or a failed check leaves the
+request for you. No session-wide permission is granted.
+
+Run `node scripts/lib/bot-room-smoke.cjs --lead-files` after a build to exercise a one-time approval with the
+stand-in Codex CLI in a temporary project.
+
 ### 23.6 Where a room turn runs, and its result
 
 In the bot's own chat (the virtual routine **Team room requests**, `ROOM_ROUTINE`, a stable id per bot:

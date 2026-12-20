@@ -1054,6 +1054,14 @@ export class PtyManager {
   }
   /** Whether a run leads an open Round Table of either kind, so a message to it goes to the table (`table-send`). */
   leadsTable(runId: string) { return this.tables.leads(runId) || this.chains.has(runId); }
+  /** A live bot's own request, never a replayed card, side chat, strict turn or table seat. */
+  pendingBotFile(sessionId: string, runId: string, requestId: string, cwd: string, engine: string) {
+    const run = this.runs.get(sessionId);
+    if (!run?.chat || run.session.runId !== runId || run.session.engine !== engine || run.session.cwd !== cwd ||
+        run.stopping || run.stopped || run.finished || !run.turnOpen || run.side || run.strict || this.leadsTableOrSeat(runId) ||
+        run.chat.permissions() !== 'edits') return undefined;
+    return run.chat.pendingFile?.(requestId);
+  }
   chatRemote(payload: unknown) {
     this.chatRequest(payload, true, (reference) => {
       const run = this.runs.get(reference.sessionId);

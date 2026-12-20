@@ -1,3 +1,4 @@
+import { claudeFile, type FileRequest } from './file-request';
 import { effortLabel } from '../../../shared/model-name';
 import { randomUUID } from 'node:crypto';
 import { answersOf, cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type StopBy, type SubagentStep, STOPPED } from '../../../shared/chat';
@@ -44,6 +45,8 @@ const resultText = (content: unknown) => (Array.isArray(content) ? content as { 
  */
 /** What a chat run needs from the CLI's protocol, whichever CLI it is. */
 export interface ChatStream {
+  /** Host-only, while that exact one-shot request remains pending. */
+  pendingFile?(requestId: string): FileRequest | undefined;
   start(): void; send(message: string, images: ChatImage[]): void;
   /** `answers`: an AskUserQuestion's answers (askedQuestions), including typed answers. */
   /** `reason`: what the person wrote instead of answering (Claude chats): the request is declined and Claude is told it. */
@@ -98,7 +101,8 @@ type Ending = { isError: boolean; error: string | null; stopped?: StopBy };
 
 export class ClaudeStream implements ChatStream {
   private lines = new Lines();
-  private pending = new Map<string, { input: Record<string, unknown>; suggestions: unknown[] }>();
+  pendingFile(id: string) { return this.strict || this.readOnly ? undefined : this.pending.get(id)?.file; }
+  private pending = new Map<string, { file?: FileRequest; input: Record<string, unknown>; suggestions: unknown[] }>();
   /** The permission mode the person's settings started Claude in (from its init message): the mode for `ask`. */
   private ownMode = 'default'; private readOnly = false;
   /** The model this chat runs, from its init message: whose context window counts. */
@@ -359,7 +363,7 @@ export class ClaudeStream implements ChatStream {
       if (request?.subtype === 'can_use_tool' && requestId) {
         const input = (request.input && typeof request.input === 'object' ? request.input : {}) as Record<string, unknown>;
         const suggestions = Array.isArray(request.permission_suggestions) ? request.permission_suggestions : [];
-        this.pending.set(requestId, { input, suggestions });
+        this.pending.set(requestId, { input, suggestions, file: claudeFile(request.tool_name, request.input) });
         const shown = text(request.display_name) || text(request.tool_name); const tool = text(request.tool_name);
         this.emit({ type: 'permission', requestId, toolName: shown, description: text(request.description), input, canAllowEdits: suggestions.some(acceptsEdits), ...(tool && tool !== shown ? { tool } : {}), ...(text(request.tool_use_id) ? { toolUseId: text(request.tool_use_id) } : {}) });
       } else if (requestId) {

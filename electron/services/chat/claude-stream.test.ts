@@ -453,6 +453,16 @@ describe('Claude chat protocol', () => {
     expect(events.filter((event) => event.type === 'context-window')).toEqual([{ type: 'context-window', size: 1000000 }]);
     expect(events.at(-1)).toMatchObject({ type: 'done', isError: false });
   });
+  it('never derives a file request from a display name or grants an extra capability', () => {
+    const stream = new ClaudeStream(() => {}, () => {});
+    const ask = (tool: string, extra = {}) => stream.push(JSON.stringify({ type: 'control_request', request_id: 'read', request: {
+      subtype: 'can_use_tool', tool_name: tool, display_name: 'Read', input: { file_path: '/p/a.ts', ...extra },
+    } }) + '\n');
+    ask('mcp__other__read'); expect(stream.pendingFile('read')).toBeUndefined();
+    ask('Read', { command: 'untrusted' }); expect(stream.pendingFile('read')).toBeUndefined();
+    ask('Read'); expect(stream.pendingFile('read')).toMatchObject({ path: '/p/a.ts', action: 'read' });
+    stream.answer('read', false); expect(stream.pendingFile('read')).toBeUndefined();
+  });
   it('passes back only the accept-edits mode and session folders on Allow edits, and names the tool’s own name when Claude shows another', () => {
     const events: ChatEvent[] = []; const written: Record<string, unknown>[] = [];
     const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event));

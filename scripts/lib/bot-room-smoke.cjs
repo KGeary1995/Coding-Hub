@@ -20,7 +20,7 @@ const { quitTrace } = require('./quit.cjs');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Standalone: node scripts/lib/bot-room-smoke.cjs --approvals checks individual and shared approvals across three panels and an idle restart.
-async function botRoomSmoke({ restart = false, approvals = restart } = {}) {
+async function botRoomSmoke({ restart = false, approvals = restart, leadFiles = false } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'coding-hub-bot-room-'))); const bin = path.join(root, 'bin'); const log = path.join(root, 'received.log');
   const project = path.join(root, 'App'); await botChatClis(bin); await mkdir(path.join(root, 'home')); await mkdir(project);
   const git = (...args) => require('node:child_process').execFileSync('git', ['-C', project, ...args], { windowsHide: true, stdio: 'pipe' });
@@ -64,7 +64,7 @@ async function botRoomSmoke({ restart = false, approvals = restart } = {}) {
     // A size of its own, as design-smoke sets one (the details beside the page), and Trace in front: unread goes by whether the person can see the room.
     await app.evaluate(({ BrowserWindow }, hidden) => { const win = BrowserWindow.getAllWindows()[0]; if (win.isMaximized()) win.unmaximize(); win.setSize(1440, 960); if (!hidden) { win.show(); win.focus(); win.webContents.focus(); } }, env.CODING_HUB_TEST_HIDDEN === '1');
     // A team of three in one project folder, Scout its lead. Each asks before it edits, with the stand-in as its agent.
-    const made = {}; for (const [name, title] of [['Scout', 'Team lead'], ['Vera', 'Reviewer'], ['Tess', 'Tester']]) made[name] = (await ok({ action: 'bot-save', bot: { ...chatBot(name, approvals && name !== 'Scout' ? 'codex' : 'claude'), title, folder: { kind: 'project', directory: project } } })).bots.find((item) => item.name === name);
+    const made = {}; for (const [name, title] of [['Scout', 'Team lead'], ['Vera', 'Reviewer'], ['Tess', 'Tester']]) made[name] = (await ok({ action: 'bot-save', bot: { ...chatBot(name, leadFiles || (approvals && name !== 'Scout') ? 'codex' : 'claude'), ...(leadFiles ? { permissions: 'edits', routineLevel: 'edits' } : {}), title, folder: { kind: 'project', directory: project } } })).bots.find((item) => item.name === name);
     const { Scout: scout, Vera: vera, Tess: tess } = made;
     await ok({ action: 'bot-team-lead', directory: project, botId: scout.id });
     await openView(page, 'Bots'); await page.locator('.bot-teams').waitFor();
@@ -75,6 +75,21 @@ async function botRoomSmoke({ restart = false, approvals = restart } = {}) {
     assert.equal(await page.locator('.bot-room [role="log"]').getAttribute('aria-label'), 'Team room conversation');
     await page.locator('.bot-room-empty').waitFor(); assert.match(await page.locator('.bot-room-empty').textContent(), /^Nothing has been asked here yet\./);
     assert.deepEqual(await page.locator('.bot-room [aria-label="Ask the team"] button').allTextContents(), ['What needs me today?', 'Review the latest change', 'Run every check', 'Draft the release note']);
+    if (leadFiles) {
+      // Only this fixture's native opt-in dialog. The pending CLI card must be answered by the host itself.
+      await app.evaluate(({ dialog }) => {
+        const original = dialog.showMessageBox;
+        dialog.showMessageBox = (...args) => args.at(-1)?.title === 'Team file requests' ? Promise.resolve({ response: 0 }) : original.apply(dialog, args);
+      });
+      const data = await ok({ action: 'bot-team-files', directory: project, botId: scout.id, enabled: true });
+      assert.equal(data.teams[0].fileReviewer, scout.id);
+      await say('handoff Tess verify file review');
+      await until(async () => (await room()).messages.some((message) => message.kind === 'note' && message.text.includes('Scout approved Tess')), 'lead decision in the room', 60000);
+      const entries = await botChatLog(log);
+      assert.deepEqual(entries.filter((line) => line.type === 'lead-review').map((line) => line.decision), ['APPROVE']);
+      await until(async () => (await botChatLog(log)).some((line) => line.type === 'codex-answer' && line.decision === 'accept'), 'one-time decision reaches the CLI');
+      assert.deepEqual(errors, []); console.log('PASS: the team lead approved one verified project edit through the live bot chat.'); return;
+    }
     if (restart) {
       await say('/panel @Vera @Tess Independent panel smoke panel shell check restart');
       const allow = (bot) => block(bot).getByRole('button', { name: 'Allow', exact: true });
@@ -294,4 +309,4 @@ async function botRoomSmoke({ restart = false, approvals = restart } = {}) {
   }
 }
 module.exports = { botRoomSmoke };
-if (require.main === module) botRoomSmoke({ restart: process.argv.includes('--restart'), approvals: process.argv.includes('--approvals') || undefined }).catch((error) => { console.error(error); process.exitCode = 1; });
+if (require.main === module) botRoomSmoke({ leadFiles: process.argv.includes('--lead-files'), restart: process.argv.includes('--restart'), approvals: process.argv.includes('--approvals') || undefined }).catch((error) => { console.error(error); process.exitCode = 1; });
