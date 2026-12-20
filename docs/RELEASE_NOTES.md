@@ -1,5 +1,10 @@
 ## What's new
 
+1.88.0 lets a team lead review individual file requests and includes GPT-6.3 Astra in cost estimates.
+
+- **Let the lead review file requests.** In Bots, open the lead’s **About** tab and turn on verified file requests under **In the team**. When the lead delegates a Team room job, it can approve or decline a single verified read or edit to an existing project file. Both bots need Claude Code or Codex and **Allow edits** for chats and routines. Each review uses a separate model call and counts toward the lead’s daily limit. You can answer first. Commands, merges, wider access and requests Trace can’t verify still need you.
+- **See Astra costs offline.** Trace now includes standard GPT-6.3 Astra prices in the app. The daily estimate includes previously recorded Astra tokens, even before Trace downloads a price update. It shows the API equivalent of your usage. Your subscription bill may differ.
+
 1.87.0 lets you keep a team chat beside your workspace and choose which account each channel or bot uses.
 
 - **Pop out Bots.** Keep the Team room or a bot's chat open in a separate window while you work in your channels. Choose **Dock in Trace** or close the window to bring it back. Your draft stays in place and replies keep coming.
