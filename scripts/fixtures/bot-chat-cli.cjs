@@ -27,7 +27,16 @@ if (args.includes('--help')) { console.log('--model <model> --config <value> --s
 if ((args[0] === 'auth' || args[0] === 'login') && args[1] === 'status') { if (args[0] === 'auth') console.log(JSON.stringify({ loggedIn: true })); else console.error('Logged in using the bot chat stand-in'); process.exit(0); }
 const out = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 
-if (ENGINE === 'codex' && args[0] === 'app-server') {
+if (ENGINE === 'codex' && args[0] === 'exec' && args.includes('--ephemeral') && after('--sandbox') === 'read-only') {
+  let input = '';
+  process.stdin.on('data', (chunk) => { input += chunk; });
+  process.stdin.on('end', () => {
+    const review = JSON.parse(input.trim().split('\n').at(-1));
+    const decision = review.file === 'README.md' && review.action === 'edit' && review.assignment === 'verify file review' ? 'APPROVE' : 'DEFER';
+    log({ type: 'lead-review', decision });
+    out({ type: 'item.completed', item: { type: 'agent_message', text: decision } }); out({ type: 'turn.completed' });
+  });
+} else if (ENGINE === 'codex' && args[0] === 'app-server') {
   log({ type: 'start', mode: 'app-server', home: process.env.CODEX_HOME, botPrompt: args.join(' ').includes('BOT-CHAT-RULE') });
   let thread = null; let turn = 0; let file = null; let pending = null;
   const keep = (payload) => { if (file) fs.appendFileSync(file, JSON.stringify({ type: 'response_item', timestamp: new Date().toISOString(), payload }) + '\n'); };
@@ -58,10 +67,19 @@ if (ENGINE === 'codex' && args[0] === 'app-server') {
       out({ id: message.id, result: { thread: { id: thread }, model: 'fixture-model', approvalPolicy: 'on-request', sandbox: { type: 'workspaceWrite' } } });
     } else if (method === 'turn/start') {
       const text = (params.input ?? []).filter((part) => part.type === 'text').map((part) => part.text).join(' '); log({ type: 'recv', text });
-      const id = `turn-${++turn}`; const item = `item-${turn}`; const answer = `Reply ${turn} to: ${text}`;
+      const id = `turn-${++turn}`; const item = `item-${turn}`; const answer = /The person asks the team:\s*handoff Tess verify file review/.test(text) && text.includes('You lead this team')
+        ? 'Tess takes it.\nHandoff: Tess: verify file review' : `Reply ${turn} to: ${text}`;
       keep({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
       out({ id: message.id, result: { turn: { id } } });
       out({ method: 'turn/started', params: { threadId: thread, turn: { id } } });
+      if (text.includes('verify file review') && text.includes('the team lead, handed you this request')) {
+        pending = { id };
+        out({ method: 'item/started', params: { threadId: thread, turnId: id, item: { type: 'fileChange', id: item, changes: [
+          { path: path.join(process.cwd(), 'README.md'), kind: { type: 'update', movePath: null }, diff: '+Fixture heading' },
+        ] } } });
+        out({ id: 0, method: 'item/fileChange/requestApproval', params: { threadId: thread, turnId: id, itemId: item } });
+        return;
+      }
       if (text.includes('ask and keep working')) {
         out({ method: 'item/completed', params: { threadId: thread, turnId: id, item: { type: 'agentMessage', delivery: 'async', id: item, questions: [{ title: 'Choose a size', options: ['Small', 'Large'] }] } } });
         out({ method: 'turn/completed', params: { threadId: thread, turn: { id, status: 'completed' } } });

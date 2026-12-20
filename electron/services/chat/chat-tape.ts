@@ -91,6 +91,7 @@ export class ChatTape {
       setPermissions: (level) => { this.record({ do: 'permissions', level }); stream.setPermissions(level); },
       setReadOnly: (value) => { this.record({ do: 'read-only', value }); stream.setReadOnly(value); },
       permissions: () => stream.permissions(),
+      pendingFile: (id) => stream.pendingFile?.(id),
       close: () => stream.close(),
       push: (data) => this.push(stream, data),
       ...(stream.awaiting ? { awaiting: () => stream.awaiting!() } : {}),

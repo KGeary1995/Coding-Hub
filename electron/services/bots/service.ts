@@ -21,6 +21,8 @@ import type { Task } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
 import type { SpawnRequest } from '../runner/protocol';
 import type { FiredRun, RoutineStop, RunnerRoutine } from '../runner/routines';
+import { LeadFileReviews, type Reference, type ReviewContext } from './lead-files';
+import type { FileRequest } from '../chat/file-request';
 import { dailyArgs, freshArgs, readFresh, type FreshResult, type OwnOnly } from './fresh';
 import { claudeOwnSettings, codexOwnConfig } from './isolate';
 import { botInputSchema, botSkillSchema, BotStore, routineInputSchema } from './store';
@@ -51,6 +53,9 @@ import { INBOX_PER_HOUR, INBOX_SHOWN, inboxReport, type InboxView, type InboxWor
 export interface SealedSpawn { file: string; args: string[]; cwd: string; env: Record<string, string>; stdin: string }
 /** What the bots need of Trace (main.ts); tests give their own. */
 export interface BotHost {
+  confirmFileReview?(name: string, directory: string): Promise<boolean>;
+  pendingFile?(ref: Reference, cwd: string, engine: string): FileRequest | undefined;
+  answerFile?(ref: Reference, allow: boolean): void;
   panelRevision?: typeof panelRevision;
   verifyPanelRules?(directory: string): void;
   /** Whether the window can open and message channels now. */
@@ -175,6 +180,7 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   // Teams (docs/bots.md, section 21). A team is named by its project folder; only bot-team-add takes one that has no team yet, and checks it is a project Trace knows.
   z.object({ action: z.literal('bot-team-add'), directory: folderText, start: z.union([z.enum(['lead', 'empty']), z.object({ like: folderText }).strict()]), engine: roleEngine.optional() }).strict(),
   z.object({ action: z.literal('bot-team-pause'), directory: folderText, paused: z.boolean() }).strict(),
+  z.object({ action: z.literal('bot-team-files'), directory: folderText, botId: z.uuid(), enabled: z.boolean() }).strict(),
   z.object({ action: z.literal('bot-team-lead'), directory: folderText, botId: z.uuid().nullable() }).strict(),
   z.object({ action: z.literal('bot-team-remove'), directory: folderText }).strict(),
   z.object({ action: z.literal('bot-team-inbox'), directory: folderText, folder: z.string().min(1).max(4096).nullable() }).strict(),
@@ -291,6 +297,7 @@ const sameDay = (iso: string | undefined, now: Date) => Boolean(iso) && new Date
  * gets for the next time Trace is away.
  */
 export class BotService {
+  readonly fileReviews: LeadFileReviews;
   readonly store: BotStore; private queue: Queued[] = []; private active = new Map<string, Active>();
   /** Why each routine the runner should keep could not be sealed (its view says so), by routine id. */
   private runnerProblems = new Map<string, string>();
@@ -326,6 +333,11 @@ export class BotService {
   private purges = new Map<string, ReturnType<typeof setTimeout>>();
   constructor(root: string, private host: BotHost, private now = () => new Date()) {
     this.store = new BotStore(root, now, host.cipher);
+    this.fileReviews = new LeadFileReviews(host, (id) => this.reviewContext(id), (lead, id) => {
+      if (this.usedToday(lead, this.now()) >= lead.budgets.runsPerDay) return false;
+      this.store.countStart(lead.id, id, this.now().toISOString());
+      return this.store.startsToday(lead.id).has(id);
+    }, (team, text) => { this.roomPost(team, { kind: 'note', text }); });
     this.extra = new BotExtra(root); this.teams = new BotTeams(root, now); this.trash = new BotTrash(root);
     // The phone's alerts wait out quiet hours; desktop notifications are left out of them; Discord gets them at once, silent then.
     this.notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => this.host.botAlert?.(note.botId, note.title, note.body) ?? false }, { quiet: 'drop', send: (note) => this.host.notify(note.title, note.body) },
@@ -339,7 +351,7 @@ export class BotService {
    * A run is being delivered, a fresh run goes on in Trace, or a Team room request is being worked on in a bot's chat
    * (docs/bots.md, section 23): updates and backups wait (AGENTS.md rule 9). A routine's turn in a chat is the chat's, as before.
    */
-  get running() { return [...this.active.values()].some((item) => item.where === 'fresh' || Boolean(item.room)) || this.delivering > 0 || this.opening.size > 0; }
+  get running() { return this.fileReviews.running || [...this.active.values()].some((item) => item.where === 'fresh' || Boolean(item.room)) || this.delivering > 0 || this.opening.size > 0; }
   private delivering = 0; private starting = new Set<string>();
   /** The CLIs routines run outside a channel now: a fresh run here, or one the runner still runs. Agent updates wait for them (cli/agent-updates.ts). */
   freshEngines(): Set<string> {
@@ -354,7 +366,7 @@ export class BotService {
   start() { this.purgeRemoved(); this.reconcile(); this.halted = false; if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); this.host.changed(); }
   /** The local webhook listener runs while some routine takes webhooks (paused ones too: they answer 401, as on the phone server). */
   private syncHooks() { let on = false; try { on = this.store.bots().some((bot) => bot.routines.some((routine) => routine.trigger.kind === 'webhook')); } catch { /* Unreadable: as it was. */ return; } this.host.hooks?.want(on); }
-  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  stop() { this.fileReviews.cancel(); if (this.timer) clearInterval(this.timer); this.timer = null; }
   private reconciled = false;
   /** Runs an earlier Trace left going in a bot's chat, by that chat (reconcile), and the run queued again for each: settled by keptEnded. */
   private cutChats = new Map<string, { botId: string; runId: string; again?: string }>();
@@ -760,6 +772,20 @@ export class BotService {
       this.staleAll(); this.reseal(); if (request.paused) await this.stopInRunner(team.bots, 'its team was paused.'); return this.data();
     }
     if (request.action === 'bot-team-inbox') return this.setInbox(request.directory, request.folder);
+    if (request.action === 'bot-team-files') {
+      const team = this.teamAt(request.directory); const lead = team.bots.find((bot) => bot.id === request.botId);
+      if (!lead || team.record?.lead !== lead.id) throw new HubError('TEAM_LEAD', 'Choose the current team lead.');
+      if (request.enabled) {
+        if (!this.canReview(lead)) throw new HubError('TEAM_LEVEL', 'Use a Claude Code or Codex lead with Allow edits for both chat and routines.');
+        if (!await this.host.confirmFileReview?.(lead.name, team.directory)) return this.data();
+        const live = this.teamAt(team.directory);
+        if (live.record?.id !== team.record.id || live.record?.lead !== lead.id || JSON.stringify(live.bots.find((bot) => bot.id === lead.id)) !== JSON.stringify(lead))
+          throw new HubError('TEAM_LEAD', 'The team changed. Check the current lead and try again.');
+      }
+      this.fileReviews.cancel((check) => check.team === team.record?.id);
+      this.teams.change(team.directory, (record) => ({ ...record, fileReviewer: request.enabled ? lead.id : undefined }));
+      this.host.changed(); return this.data();
+    }
     if (request.action === 'bot-team-lead') { this.setLead(this.teamAt(request.directory), request.botId); this.staleAll(); this.reseal(); return this.data(); }
     if (request.action === 'bot-remove') {
       const bots = this.store.bots(); const index = bots.findIndex((item) => item.id === request.id); if (index < 0) throw new HubError('BOT_MISSING', 'This bot is no longer here.'); const bot = bots[index];
@@ -823,7 +849,7 @@ export class BotService {
       if (this.store.bots().some((item) => this.extra.handoff(item.id)?.acceptsFrom.length)) this.staleAll(); this.reseal(); if (request.paused) await this.stopInRunner([bot], 'the bot was paused.'); return this.data();
     }
     if (request.action === 'bot-stop') { const bot = this.store.bot(request.id); this.stopWork([bot], 'you stopped it.', undefined, 'you'); return this.data(); }
-    if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) this.dropQueued(() => true, 'Skipped: every bot was paused.'); this.reseal(); return this.data(); }
+    if (request.action === 'bot-pause-all') { this.store.setPausedAll(request.paused); if (request.paused) { this.fileReviews.cancel(); this.dropQueued(() => true, 'Skipped: every bot was paused.'); } this.reseal(); return this.data(); }
     if (request.action === 'bot-routine-save') {
       if (request.webhook) this.checkWebhook(request.webhook, request.routine.id ? { kind: 'routine', id: request.routine.id } : undefined);
       const saved = this.store.saveRoutine(request.botId, request.routine as never);
@@ -899,6 +925,7 @@ export class BotService {
    */
   private stopWork(bots: readonly Bot[], why: string, say?: string, by: StopBy = 'trace') {
     const ids = new Set(bots.map((bot) => bot.id)); const ended = this.now().toISOString();
+    this.fileReviews.cancel((check) => ids.has(check.lead) || ids.has(check.member));
     this.dropQueued((item) => ids.has(item.botId), `Skipped: ${why}`);
     for (const bot of bots) {
       const active = this.active.get(bot.id);
@@ -1510,6 +1537,22 @@ export class BotService {
     if (active) { if (active.room) return quote(active.room.inbox ? `the inbox file ${active.room.inbox}` : active.room.ask.replace(/\s+/g, ' ')); const run = this.store.runs(bot.id).find((item) => item.id === active.runId); const routine = run && this.routineOf(bot, run.routineId); return routine ? quote(routine.name) : null; }
     return this.starting.has(bot.id) || this.queue.some((item) => item.botId === bot.id) || this.runnerGoing(bot.id) ? null : undefined;
   }
+  private canReview(bot: Bot) {
+    return bot.permissions === 'edits' && bot.routineLevel === 'edits' && (bot.engine.engine === 'claude' || bot.engine.engine === 'codex');
+  }
+  /** Only a person's Team room job handed over by this exact lead. Direct chats, inbox files and panels stay manual. */
+  private reviewContext(sessionId: string): ReviewContext | undefined {
+    const entry = [...this.active].find(([, turn]) => turn.where === 'chat' && turn.sessionId === sessionId);
+    const room = entry?.[1].room;
+    if (!entry || !room?.from || room.inbox || room.panel || room.review || this.halted || !this.host.ready() || this.host.held()) return;
+    const team = this.teams.data().teams.find((item) => item.id === room.teamId);
+    if (!team || team.paused || team.lead !== room.from.botId || team.fileReviewer !== team.lead || team.lead === entry[0]) return;
+    const data = this.store.data(); if (data.pausedAll) return;
+    const lead = data.bots.find((bot) => bot.id === team.lead); const member = data.bots.find((bot) => bot.id === entry[0]);
+    if (!lead || !member || member.chatSessionId !== sessionId || [lead, member].some((bot) => bot.paused || this.atTable(bot) ||
+        !this.canReview(bot) || bot.folder.kind !== 'project' || bot.folder.directory !== team.directory)) return;
+    return { lead, member, profile: this.profileOf(lead), directory: team.directory, teamId: team.id, ask: room.ask, job: room.from.note, turn: entry[1].runId };
+  }
   /** Whether a bot's chat leads or sits at a Round Table now (false when the host cannot say, or the chat does not run). */
   private atTable(bot: Pick<Bot, 'chatSessionId'>): boolean { try { return this.host.atTable?.(bot.chatSessionId) === true; } catch { return false; } }
   /** The bots of the team a room is of, by the team's record (not by where a bot's folder puts it now: a bot moved while it worked is still on that room's request). */
@@ -2023,6 +2066,7 @@ export class BotService {
    * runs going while Trace was away are its own and finish.
    */
   stopAll(by: string) {
+    this.fileReviews.cancel();
     this.store.setPausedAll(true); this.dropQueued(() => true, `Skipped: every bot was stopped from Discord by ${by}.`);
     for (const active of this.active.values()) if (active.where === 'fresh') active.stop?.();
     for (const bot of this.store.bots()) { try { this.host.interruptChat?.(bot.chatSessionId); } catch { /* Not running. */ } try { this.host.notice(bot.chatSessionId, `Stopped from Discord by ${by}.`); } catch { /* Its chat is not open. */ } }

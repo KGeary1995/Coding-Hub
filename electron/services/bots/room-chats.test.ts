@@ -99,8 +99,75 @@ function setup() {
     service = new BotService(storage, host, () => clock.now); chats = new BotChats(storage, chatsHost, { now: () => clock.now.getTime() });
     service.start(); await chats.takeUp(); await flush(); await service.tick(); await flush(); service.stop();
   };
-  return { root, app, clock, get service() { return service; }, get chats() { return chats; }, restart, runs, started, stopped, sent, caps, interrupted, tables, gate, refuse, kept, notices, levels, ask, send, read, works, notes, team, set, reply, to };
+  return { root, app, host, clock, get service() { return service; }, get chats() { return chats; }, restart, runs, started, stopped, sent, caps, interrupted, tables, gate, refuse, kept, notices, levels, ask, send, read, works, notes, team, set, reply, to };
 }
+
+describe('one-time file decisions on jobs from the team lead', () => {
+  async function delegated(codex = false) {
+    const env = setup(); const { Scout, Vera } = await env.team();
+    for (const bot of [Scout, Vera]) await env.set(bot.id, { permissions: 'edits', routineLevel: 'edits' });
+    if (codex) await env.set(Scout.id, { engine: { engine: 'codex', model: 'gpt-6.3-astra' } });
+    const toggle = (enabled: boolean) => env.ask({ action: 'bot-team-files', directory: env.app, botId: Scout.id, enabled });
+    await env.send('Fix a heading'); await env.reply(Scout, 'Vera takes it.\nHandoff: Vera: fix that heading');
+    const sessionId = Vera.chatSessionId; const runId = env.runs.get(sessionId)!.runId;
+    const file = { path: path.join(env.app, 'lesson.html'), action: 'edit' as const, change: 'Heading' }; fs.writeFileSync(file.path, 'Before');
+    const answers: boolean[] = []; const requests: string[] = [];
+    env.host.pendingFile = () => file;
+    env.host.answerFile = (ref, allow) => { answers.push(allow); expect(ref).toEqual({ sessionId, runId, requestId: 'request' }); };
+    const event = () => env.service.fileReviews.event({ sessionId, runId, event: { type: 'permission', requestId: 'request', toolName: 'Edit', input: {}, description: '', canAllowEdits: true } });
+    const cancel = () => env.service.fileReviews.event({ sessionId, runId, event: { type: 'permission-done', requestId: 'request' } });
+    let settle!: (reply: string) => void;
+    env.host.run = (spawn) => {
+      requests.push(spawn.stdin); expect(spawn.cwd).not.toBe(env.app); expect(spawn.args).toContain(codex ? 'read-only' : '--tools');
+      return { stop: () => {}, done: new Promise((resolve) => { settle = (reply) => resolve({ exitCode: 0, timedOut: false, output: codex ?
+        JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: reply } }) + (reply === 'APPROVE' ? '\n{"type":"turn.completed"}' : '') :
+        JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: reply }), stderr: '' }); }) };
+    };
+    return { ...env, event, file, toggle, answers, requests, cancel, decide: (reply: string) => settle(reply), Scout, Vera };
+  }
+  it.each(['APPROVE', 'DECLINE'])('lets the opted-in lead answer one matching request with %s', async (reply) => {
+    const env = await delegated(); env.event(); await flush(); expect(env.requests).toEqual([]);
+    env.host.confirmFileReview = async () => false; await env.toggle(true); env.event(); await flush(); expect(env.requests).toEqual([]);
+    env.host.confirmFileReview = async () => true; await env.toggle(true); env.event(); env.event(); await flush();
+    expect(env.requests).toHaveLength(1); expect(env.requests[0]).toContain('Fix a heading'); expect(env.requests[0]).toContain('lesson.html');
+    expect(env.service.fileReviews.running).toBe(true); env.decide(reply); await flush();
+    expect(env.answers).toEqual([reply === 'APPROVE']); expect(env.service.fileReviews.running).toBe(false);
+    expect((await env.notes()).at(-1)).toContain(reply === 'APPROVE' ? 'Scout approved' : 'Scout declined');
+    expect(env.service.store.startsToday(env.Scout.id).size).toBe(1);
+  });
+  it('queues concurrent cards and rejects an incomplete Codex response', async () => {
+    const env = await delegated(true); env.host.confirmFileReview = async () => true; await env.toggle(true);
+    env.event(); const sessionId = env.Vera.chatSessionId; const runId = env.runs.get(sessionId)!.runId;
+    env.service.fileReviews.event({ sessionId, runId, event: { type: 'permission', requestId: 'other', toolName: 'Edit', input: {}, description: '', canAllowEdits: true } });
+    await flush(); expect(env.requests).toHaveLength(1); env.decide('APPROVE'); await flush();
+    expect(env.requests).toHaveLength(2); env.decide('DECLINE'); await flush();
+    expect(env.answers).toEqual([true]); expect(env.service.fileReviews.running).toBe(false);
+  });
+  it.each(['answered', 'edited', 'disabled', 'lead changed', 'unclear', 'defer', 'new card', 'task ended', 'pause and resume'])('leaves a stale or uncertain request alone (%s)', async (why) => {
+    const env = await delegated(); env.host.confirmFileReview = async () => true; await env.toggle(true); env.event(); await flush();
+    expect(env.requests).toHaveLength(1);
+    if (why === 'answered') env.cancel();
+    if (why === 'pause and resume') for (const paused of [true, false]) await env.ask({ action: 'bot-pause-all', paused });
+    if (why === 'edited') fs.writeFileSync(env.file.path, 'Something else entirely');
+    if (why === 'disabled') await env.toggle(false);
+    if (why === 'new card') env.host.pendingFile = () => ({ ...env.file });
+    if (why === 'task ended') await env.reply(env.Vera, 'Finished');
+    if (why === 'lead changed') {
+      await env.ask({ action: 'bot-team-lead', directory: env.app, botId: env.Vera.id });
+      const back = await env.ask({ action: 'bot-team-lead', directory: env.app, botId: env.Scout.id });
+      expect(back.teams![0].fileReviewer).toBeUndefined();
+    }
+    env.decide(why === 'unclear' ? 'APPROVE for the whole session' : why === 'defer' ? 'DEFER' : 'APPROVE'); await flush();
+    expect(env.answers).toEqual([]);
+  });
+  it('keeps unverified files and jobs directed to a bot with the person', async () => {
+    const env = await delegated(); env.host.confirmFileReview = async () => true; await env.toggle(true);
+    const original = env.file.path; env.file.path = path.join(env.root, 'outside.html'); fs.writeFileSync(env.file.path, 'Outside');
+    env.event(); await flush(); expect(env.requests).toEqual([]);
+    env.file.path = original; await env.reply(env.Vera, 'Ready'); await env.reply(env.Scout, 'Done');
+    await env.send('@Vera try again'); env.event(); await flush(); expect(env.requests).toEqual([]);
+  });
+});
 
 describe('a Team room turn in a chat the host runs', () => {
   it('starts the named bot’s stopped chat with no window, caps the turn at the bot’s own level by its marker, and ends in the room with the reply', async () => {

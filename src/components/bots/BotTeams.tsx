@@ -261,6 +261,7 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
     // Paused: said from the answer, which comes once the background runner said whether it stopped the team's runs (docs/bots.md, section 21.5).
     pauseTeam: (item, paused) => { if (item.directory === null) return; void botAct({ action: 'bot-team-pause', directory: item.directory, paused }).then((value) => { if (value) showNotice(paused ? teamPausedWords({ name: item.name, bots: value.bots.filter((view) => teamKey(view.folder) === item.key) }, true) : `The ${item.name} team is back at work.`); settle(); }); },
     removeTeam: sheets.removeTeam, inboxTeam: sheets.inboxTeam,
+    reviewFiles: (view, enabled) => { if (view.folder.kind === 'project') void botAct({ action: 'bot-team-files', directory: view.folder.directory, botId: view.id, enabled }).then(said); },
     setLead: (view, leads) => { if (view.folder.kind === 'project') void botAct({ action: 'bot-team-lead', directory: view.folder.directory, botId: leads ? view.id : null }).then(said); },
     // From the Team room, when a message found no lead: whether it was done, so the room can say the message may be sent again.
     makeLead: async (view) => view.folder.kind === 'project' ? Boolean(said(await botAct({ action: 'bot-team-lead', directory: view.folder.directory, botId: view.id }))) : false,

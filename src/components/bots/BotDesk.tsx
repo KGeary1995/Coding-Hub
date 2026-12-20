@@ -31,6 +31,7 @@ export interface BotActions {
   addTeam(): void; addBot(team: BotTeam<BotView>): void; newBot(): void; pauseTeam(team: BotTeam<BotView>, paused: boolean): void; /** Asks first (a dialog that says how many bots go with it). */ removeTeam(team: BotTeam<BotView>): void;
   /** The team's inbox folder dialog (section 23.14). */ inboxTeam(team: BotTeam<BotView>): void;
   /** A bot leads its team, or no longer does; is removed (`next`: who leads the team after it, when it led); or, not in a project, is copied to a team. */
+  reviewFiles?(bot: BotView, enabled: boolean): void;
   setLead(bot: BotView, leads: boolean): void; removeBot(bot: BotView, next?: string | null): void; copyToTeam(bot: BotView): void;
   /** The Team room's "Choose a team lead" (docs/bots.md, section 23): whether the bot leads now. */ makeLead(bot: BotView): Promise<boolean>;
 }
@@ -161,7 +162,9 @@ function AboutPanel({ bot, team, data, busy, jobDraft, agentName, actions }: Bot
         <div className="bot-item-acts"><button type="button" className="button secondary small" onClick={() => actions.copyToTeam(bot)}><Copy aria-hidden="true" />Copy to a team</button></div></Sec>
       : <Sec title="In the team"><dl className="bot-kv"><dt>Role</dt><dd>{botRole(bot.lead ? 'lead' : bot.role).name}<small>{bot.lead ? `${bot.name} leads the ${team.name} team.` : lead ? `${lead.name} leads the ${team.name} team.` : `The ${team.name} team has no lead yet.`} The lead answers what you ask in the team room, or hands it to the right bot.</small></dd></dl>
         <div className="bot-item-acts">{bot.lead ? <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => actions.setLead(bot, false)}>Stop leading the team</button>
-          : <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => actions.setLead(bot, true)}>{lead ? `Lead the team instead of ${lead.name}` : 'Make it the team lead'}</button>}</div></Sec>}
+          : <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => actions.setLead(bot, true)}>{lead ? `Lead the team instead of ${lead.name}` : 'Make it the team lead'}</button>}</div>
+        {bot.lead && actions.reviewFiles && <label className="bot-item-acts"><input type="checkbox" checked={team.fileReviewer === bot.id} disabled={busy}
+          onChange={(event) => actions.reviewFiles?.(bot, event.currentTarget.checked)} />Let {bot.name} decide verified file requests on delegated Team room jobs</label>}</Sec>}
     {removing ? <RemoveBotQuestion bot={bot} others={others} next={next} busy={busy} onNext={setNext} onKeep={keep} onRemove={() => { setAsking(null); actions.removeBot(bot, bot.lead ? next || null : undefined); }} />
       : <div><button type="button" id="bot-remove" className="quiet-button small" onClick={() => { setNext(''); setAsking(bot.id); }}>Remove {bot.name}{own ? '' : ' from the team'}</button></div>}
   </>;

@@ -3,13 +3,13 @@ import type { PriceRate } from './hub';
 /**
  * The providers' published prices (USD per million tokens), so cost estimates need nothing typed in. From
  * https://platform.claude.com/docs/en/about-claude/pricing, https://developers.openai.com/api/docs/pricing and (Gemini,
- * from 1.28) https://aistudio.google.com/docs/pricing, last checked on PRICES_AS_OF; check both again with each release. A rate the person enters in Settings for the same model
+ * from 1.28) https://aistudio.google.com/docs/pricing, catalog updated on PRICES_AS_OF. Check provider rates again with each release. A rate the person enters in Settings for the same model
  * comes first (rateFor in electron/services/hub/telemetry.ts).
  *
  * What the estimates leave out: a prompt over a model's long-context threshold costs more (Claude Haiku 5.5 over 100K
  * tokens, OpenAI's models over 272K), and the logs Trace reads do not say which requests those were.
  */
-export const PRICES_AS_OF = '2026-12-08';
+export const PRICES_AS_OF = '2026-12-20';
 
 /**
  * Claude: cache reads at the model's own rate. Cache writes at the 1-hour rate (2x input): Claude Code writes its
@@ -38,6 +38,8 @@ export const BUILT_IN_PRICES: readonly PriceRate[] = [
   claude('claude-opus-4-6', 5, 25, 0.5), claude('claude-opus-4-5', 5, 25, 0.5), claude('claude-opus-4-1', 15, 75, 1.5), claude('claude-opus-4', 15, 75, 1.5),
   claude('claude-sonnet-5-5', 2, 10, 0.1), claude('claude-sonnet-5', 2, 10, 0.2), claude('claude-sonnet-4-6', 3, 15, 0.3), claude('claude-sonnet-4-5', 3, 15, 0.3), claude('claude-sonnet-4', 3, 15, 0.3),
   claude('claude-haiku-5-5', 0.1, 0.5, 0.01), claude('claude-haiku-4-5', 1, 5, 0.1),
+  // https://developers.openai.com/api/docs/models/gpt-6.3-astra (standard text rates).
+  openai('gpt-6.3-astra', 8, 0.4, 40),
   openai('gpt-6.2-astra', 8, 0.4, 40), openai('gpt-6.2-sol', 2, 0.1, 10), openai('gpt-6-astra', 10, 1, 50), openai('gpt-6.1-sol', 2, 0.1, 10), openai('gpt-6.1-terra', 1, 0.05, 5),
   openai('gpt-6-luna', 0.1, 0.01, 0.5), openai('gpt-6-sol', 2, 0.2, 10), openai('gpt-5.6-sol', 5, 0.5, 30), openai('gpt-5.6-terra', 2, 0.2, 12), openai('gpt-5.6-luna', 0.2, 0.02, 1.2),
   openai('gpt-5.5', 5, 0.5, 30), openai('gpt-5.5-pro', 30, null, 180), openai('gpt-5.4', 2.5, 0.25, 15), openai('gpt-5.4-pro', 30, null, 180), openai('gpt-5.4-mini', 0.75, 0.075, 4.5), openai('gpt-5.4-nano', 0.2, 0.02, 1.25),

@@ -548,6 +548,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (envelope.event.type === 'ready') try { hub?.telemetry?.setCodexThread(envelope.runId, envelope.event.conversationId); } catch { hostHealth?.record('telemetry-read-failed'); }
   if (envelope.event.type === 'ready' && isSideChat(envelope.sessionId)) try { storage?.sideConversation(envelope.event.conversationId); } catch { reportStorageError('A side chat could not be recorded, so its copy may be listed among the conversations to resume.'); }
   // A bot's chat names its conversation (kept per bot, to resume it on the Bots page), and the host's own bot chats follow their turns.
+  if (envelope.event.type === 'permission' || envelope.event.type === 'permission-done' || envelope.event.type === 'done')
+    try { bots?.fileReviews.event(envelope); } catch { hostHealth?.record('bots-event-failed'); }
   try { botChats?.chatEvent(envelope); } catch { hostHealth?.record('bot-chats-event-failed'); }
   sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner));
   try { channelTools.onChat(envelope); } catch { hostHealth?.record('channel-tools-event-failed'); }
@@ -1755,6 +1757,14 @@ else app.whenReady().then(() => {
   });
   /** Bots (docs/bots.md): their clock and queue here, the runner's table for when Trace is away, GitHub events and webhooks. */
   bots = new BotService(storageRoot, {
+    confirmFileReview: async (name, directory) => (await dialog.showMessageBox(window!, {
+      type: 'question', title: 'Team file requests', buttons: ['Let the lead decide', 'Cancel'], defaultId: 1, cancelId: 1,
+      message: 'Let ' + name + ' approve or decline individual file requests in ' + directory + '?',
+      detail: 'Only existing project source files on jobs this lead delegates in the Team room qualify. Each review uses a separate model call with the task and proposed change. Commands, merges, broader access and uncertain requests still need you.',
+    })).response === 0,
+    pendingFile: (ref, cwd, engine) => botChats?.owns(ref.sessionId) && !botChats.tiled(ref.sessionId)
+      ? manager.pendingBotFile(ref.sessionId, ref.runId, ref.requestId, cwd, engine) : undefined,
+    answerFile: (ref, allow) => manager.chatRemote({ action: 'answer', ...ref, allow }),
     ready: () => workspaceLoaded && Boolean(window && !window.isDestroyed()),
     held: () => updateRestart || scriptUpdate ? 'Trace is installing an update.' : backups?.busy ? 'A backup or restore is running.' : null,
     // The routine's turn is capped at the routine level here, where the chat runs (docs/bots.md, section 7): the window

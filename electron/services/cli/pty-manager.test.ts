@@ -457,6 +457,22 @@ describe('Chat channels', () => {
     expect(asked).toEqual([expect.objectContaining({ resumeId: '11111111-2222-4333-8444-555555555555' })]);
     expect(chats[0]).toEqual({ sessionId: 'chat-resumed', runId: session.runId, event: history });
   });
+  it('ties a one-time bot file decision to the live run, level, engine, folder and pending request', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} });
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; },
+      environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => pty as unknown as IPty });
+    managers.push(manager);
+    const base = chatRequest(); const { sessionId, runId } = await manager.start(1, { ...base, config: { ...base.config, permissions: 'edits' } });
+    manager.chat(1, { action: 'send', sessionId, runId, text: 'Check a file', images: [] });
+    pty.data(JSON.stringify({ type: 'control_request', request_id: 'read', request: { subtype: 'can_use_tool', tool_name: 'Read', input: { file_path: 'page.ts' } } }) + '\n');
+    const pending = (run = runId, folder = base.cwd, engine = 'claude') => manager.pendingBotFile(sessionId, run, 'read', folder, engine);
+    expect(pending()).toMatchObject({ action: 'read' }); expect(pending('old')).toBeUndefined();
+    expect(pending(runId, '/elsewhere')).toBeUndefined(); expect(pending(runId, base.cwd, 'codex')).toBeUndefined();
+    manager.chatRemote({ action: 'answer', sessionId, runId, requestId: 'read', allow: true });
+    expect(pending()).toBeUndefined();
+    expect(pty.write.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('control_response'))).toHaveLength(1);
+  });
+
   it('runs Claude in structured mode: messages with images, streamed replies, approvals in the window, and the waiting state', async () => {
     const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; let launched: string[] = []; let paused: string | null = null; const askedOf: string[] = [];
     const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),

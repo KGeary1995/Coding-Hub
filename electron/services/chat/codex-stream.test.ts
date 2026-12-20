@@ -275,6 +275,26 @@ describe('Codex chat protocol', () => {
     expect(resumed.stream.answer(resumed.id, false)).toBe(true);
     expect(resumed.sent).toEqual([{ id: 0, result: { decision: 'decline' } }]);
   });
+  it('identifies only the exact pending in-place edit, never a root grant, unknown capability or command', () => {
+    const { stream, events, reply } = codex({ cwd: '/p', model: '', reasoningEffort: null, approvalScope: 'run' });
+    stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });
+    const write = (method: string, params: Record<string, unknown>, id?: number) => stream.push(JSON.stringify({ method, params, id }) + '\n');
+    const base = { threadId: 't', turnId: 'u' };
+    write('turn/started', { threadId: 't', turn: { id: 'u' } });
+    const item = { type: 'fileChange', id: 'f', changes: [{ path: '/p/a.ts', kind: { type: 'update', movePath: null }, diff: 'diff' }] };
+    write('item/started', { ...base, item });
+    const ask = (id: number, extra = {}, method = 'item/fileChange/requestApproval') => {
+      write(method, { ...base, itemId: 'f', ...extra }, id);
+      const last = events.at(-1); if (last?.type !== 'permission') throw Error('No request'); return last.requestId;
+    };
+    expect(stream.pendingFile(ask(50, { grantRoot: '/p' }))).toBeUndefined();
+    expect(stream.pendingFile(ask(51, { turnId: 'other' }))).toBeUndefined();
+    expect(stream.pendingFile(ask(52, { network: true }))).toBeUndefined();
+    expect(stream.pendingFile(ask(53, { command: 'git status' }, 'item/commandExecution/requestApproval'))).toBeUndefined();
+    const id = ask(54); expect(stream.pendingFile(id)).toEqual({ action: 'edit', path: '/p/a.ts', change: 'diff' });
+    write('serverRequest/resolved', { threadId: 't', requestId: 54 }); expect(stream.pendingFile(id)).toBeUndefined();
+    const later = ask(55); write('item/completed', { ...base, item }); expect(stream.pendingFile(later)).toBeUndefined();
+  });
   it('turns Codex approval requests into approvals, answers them, and declines requests it does not handle', () => {
     const { stream, sent, events, reply } = codex();
     stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });

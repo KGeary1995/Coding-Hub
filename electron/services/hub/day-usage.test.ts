@@ -18,6 +18,18 @@ function homes() {
 }
 
 describe("today's usage from the CLIs' own logs", () => {
+  it('adds GPT-6.3 Astra to Today as usage grows, pricing cached input only once', async () => {
+    const { codex, sessions } = homes();
+    const file = path.join(sessions, 'rollout-astra.jsonl');
+    fs.writeFileSync(file, JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6.3-astra' } }) + '\n' + total(now, 1000000, 750000, 50000));
+    const usage = new DayUsage(() => [{ engine: 'codex', root: codex }], () => [], () => now);
+    await usage.refresh();
+    expect(usage.totals()).toMatchObject({ codex: 300000, cost: 4.30 });
+    fs.appendFileSync(file, total(now, 1100000, 790000, 60000));
+    await usage.refresh();
+    expect(usage.totals().codex).toBe(370000);
+    expect(usage.totals().cost).toBeCloseTo(5.196, 6);
+  });
   it('counts Claude replies once, on the day they were written, with subagents, and Codex by what its total gained today', async () => {
     const { claude, project, codex, sessions } = homes();
     // Yesterday's reply, today's replies (one written twice, as Claude Code does for a reply with several parts), a subagent's.
