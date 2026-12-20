@@ -1,5 +1,6 @@
+import { useBotWindow, botsWindow } from '../../state/bot-window';
 import { memo, useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react';
-import { Bot as BotIcon, Ellipsis, Pause, Play, Plus, Square } from 'lucide-react';
+import { BellRing, Bot as BotIcon, Ellipsis, Pause, Play, Plus, Square } from 'lucide-react';
 import { type BotData, type BotEngine, type BotSaved, type BotSkill, type BotView, type Routine } from '../../../shared/bots';
 import { botRole, DEFAULT_ROLE } from '../../../shared/bot-roles';
 import { chatDoing, type BotChatView } from '../../../shared/bot-chat';
@@ -91,6 +92,7 @@ function TeamRoster({ team, bot, data, actions, covered, chats = {}, unread = {}
         const fresh = unread[item.id] ?? 0; const label = [memberLabel(item, doing), fresh ? `${fresh} new` : ''].filter(Boolean).join(', ');
         return <button key={item.id} type="button" className="bot-member" data-member={item.id} aria-current={item.id === bot?.id ? 'true' : undefined} aria-label={label} title={label} onClick={() => actions.go(item.id)}>
         <BotFace bot={item} doing={kind} /><span className="bot-member-who"><span className="bot-member-name"><b>{item.name}</b>{item.title.trim() && <span>{item.title}</span>}</span><span className={`bot-member-doing ${kind}`}>{doing}</span></span><span className="bot-member-short">{item.name}</span><span className={`bot-member-state ${kind}`}>{DOING_WORD[kind]}</span>
+        {kind === 'needs' && <BellRing className="bot-needs-bell" size={15} aria-hidden="true" />}
         {fresh > 0 && <span className="ui-count done bot-member-new" aria-hidden="true">{fresh}</span>}</button>; })}
     </div>
     {/* Add a bot joins this project's team (a role, or a copy); bots not in a project are made by the wizard, which chooses their folder. */}
@@ -187,6 +189,7 @@ export function memberAfter(order: readonly string[], current: string, key: stri
  * is never left on the page's body; the details opened over a narrow page take focus, and give it back to Details.
  */
 export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { sheets: BotSheets; agentName: (engine: BotEngine) => string; how?: ReactNode }) {
+  const child = useBotWindow((state) => state.child);
   const state = useBotStore(); const teams = useMemo(() => botTeams(state.data.bots, state.data.teams), [state.data.bots, state.data.teams]); const { team, bot } = shownBots(teams, state);
   // Bots' chats (docs/bots.md, section 22): the host's list, their unread replies, and which are still channels in the workspace.
   const chats = useBotChats((current) => current.chats); const unread = useBotChats((current) => current.unread); const roomUnread = useBotRooms((current) => current.unread);
@@ -196,7 +199,7 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
   /** Whether the page is too narrow for the details beside it, as its stylesheet decides (`--bot-desk`, set by the container query that hides them). */
   const over = () => Boolean(root.current && getComputedStyle(root.current).getPropertyValue('--bot-desk').trim() === 'over');
   const heading = () => shown('.bot-desk [data-bot-fallback]') ?? shown('[data-bot-fallback]');
-  const settle = () => { setTimeout(() => { if (focusLost(document.activeElement, document.body)) heading()?.focus({ preventScroll: true }); }, 0); };
+  const settle = () => { setTimeout(() => { if (focusLost(botsWindow().document.activeElement, botsWindow().document.body)) heading()?.focus({ preventScroll: true }); }, 0); };
   const closePanel = (refocus = true) => { if (!useBotStore.getState().panelOpen) return; useBotStore.setState({ panelOpen: false }); if (refocus) focusSoon(() => shown('[data-bot-details]')); };
   // The team shown is kept by its key from the first draw (and when the chosen one is gone), so a new team that sorts before it does not take its place unasked.
   useEffect(() => { if (team && state.team !== team.key) useBotStore.setState({ team: team.key }); }, [team?.key, state.team]);
@@ -214,9 +217,9 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
   }, [Boolean(team)]);
   // Escape closes the details laid over the page, wherever focus is; a question or sheet that takes the key first keeps it.
   useEffect(() => {
-    if (!state.panelOpen) return; const key = (event: globalThis.KeyboardEvent) => { if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return; event.preventDefault(); closePanel(); };
-    window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
-  }, [state.panelOpen]);
+    if (!state.panelOpen) return; const key = (event: globalThis.KeyboardEvent) => { if (event.key !== 'Escape' || event.defaultPrevented || botsWindow().document.querySelector('dialog[open]')) return; event.preventDefault(); closePanel(); };
+    const host = child ?? window; host.addEventListener('keydown', key); return () => host.removeEventListener('keydown', key);
+  }, [state.panelOpen, child]);
   if (!team) return null;
   const said = (value: (BotData & Partial<BotSaved>) | null) => { if (value?.warning) useBotStore.setState({ error: value.warning }); return value; };
   const draft = (id: string, text?: string) => useBotStore.setState((current) => { const { [id]: _gone, ...rest } = current.jobDrafts; return { jobDrafts: text === undefined ? rest : { ...rest, [id]: text } }; });
@@ -230,7 +233,7 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
       const id = runMessage(view, run, useBotStore.getState().runs[view.id]); closePanel(false);
       if (!id) { showNotice('That run’s message is not in this conversation: it came before it, or a new conversation was started since.'); return; }
       // Only its conversation scrolls: scrollIntoView would move the page under it too.
-      setTimeout(() => { const shown = document.querySelector<HTMLElement>(`.bot-talk [data-chat-item="${id}"]`); const thread = shown?.closest<HTMLElement>('.chat-thread'); if (!shown || !thread) return;
+      setTimeout(() => { const shown = botsWindow().document.querySelector<HTMLElement>(`.bot-talk [data-chat-item="${id}"]`); const thread = shown?.closest<HTMLElement>('.chat-thread'); if (!shown || !thread) return;
         thread.scrollTop += shown.getBoundingClientRect().top - thread.getBoundingClientRect().top - Math.max(0, (thread.clientHeight - shown.offsetHeight) / 2);
         shown.classList.add('bot-found'); setTimeout(() => shown.classList.remove('bot-found'), 2000); }, 0);
     },
@@ -241,11 +244,11 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
     // At once, with Undo for a few seconds (the host holds it meanwhile, so it cannot fire).
     deleteRoutine: (view, routine) => void removeWithUndo({ action: 'bot-routine-remove', botId: view.id, routineId: routine.id }, `“${routine.name}” was deleted.`).then(settle),
     newSecret: (view, routine) => void botAct({ action: 'bot-routine-secret', botId: view.id, routineId: routine.id }).then((value) => { if (value?.secret) sheets.setSecret(value.secret); }),
-    editJob: (view) => { draft(view.id, view.instructions); focusSoon(() => document.getElementById('bot-job')); },
+    editJob: (view) => { draft(view.id, view.instructions); focusSoon(() => botsWindow().document.getElementById('bot-job')); },
     draftJob: (view, text) => draft(view.id, text),
-    cancelJob: (view) => { draft(view.id); focusSoon(() => document.getElementById('bot-job-edit')); },
+    cancelJob: (view) => { draft(view.id); focusSoon(() => botsWindow().document.getElementById('bot-job-edit')); },
     // Its instructions alone, saved as its settings save them (botSave): every other setting goes back as it is.
-    saveJob: (view) => { const text = useBotStore.getState().jobDrafts[view.id]; if (text === undefined) return; const done = () => { draft(view.id); focusSoon(() => document.getElementById('bot-job-edit')); };
+    saveJob: (view) => { const text = useBotStore.getState().jobDrafts[view.id]; if (text === undefined) return; const done = () => { draft(view.id); focusSoon(() => botsWindow().document.getElementById('bot-job-edit')); };
       if (text === view.instructions) done(); else void botAct(botSave({ ...botForm(view), instructions: text })).then((value) => { if (said(value)) done(); }); },
     approve: (view, item) => void botLearn({ action: 'bot-learning-approve', botId: view.id, id: item.id }).then(settle),
     // A waiting lesson dismissed can be brought back for a few seconds (bot-learning-undismiss); a skill offer set aside has no Undo.
@@ -269,10 +272,10 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
       if (tab) { if (over()) useBotStore.setState({ panelOpen: true }); focusSoon(heading); }
       else closePanel(false);
     },
-    pickTab: (tab, focus) => { useBotStore.setState({ tab }); if (focus) focusSoon(() => document.getElementById(`bot-tab-${tab}`)); },
+    pickTab: (tab, focus) => { useBotStore.setState({ tab }); if (focus) focusSoon(() => botsWindow().document.getElementById(`bot-tab-${tab}`)); },
     openTab: (tab) => {
       useBotStore.setState(over() ? { tab, panelOpen: true } : { tab });
-      focusSoon(() => { const button = shown(`#bot-tab-${tab}`); if (button) return button; document.getElementById(`bot-panel-${tab}`)?.scrollIntoView({ block: 'nearest' }); return shown('.bot-desk [data-bot-fallback]'); });
+      focusSoon(() => { const button = shown(`#bot-tab-${tab}`); if (button) return button; botsWindow().document.getElementById(`bot-panel-${tab}`)?.scrollIntoView({ block: 'nearest' }); return shown('.bot-desk [data-bot-fallback]'); });
     },
     togglePanel: () => { if (useBotStore.getState().panelOpen) closePanel(); else { useBotStore.setState({ panelOpen: true }); focusSoon(() => shown('.bot-desk [data-bot-fallback]')); } },
     closePanel: () => closePanel(),

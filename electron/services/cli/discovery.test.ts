@@ -203,6 +203,14 @@ describe('Background questions to a CLI', () => {
 describe('Gemini CLI sign-in check', () => {
   const agy = { file: '/agy', prefixArgs: [], extraEnv: {}, displayPath: '/agy' };
   const usage = JSON.stringify({ command: { name: 'usage', data: { groups: [{ name: 'Gemini Models', buckets: [] }] } } });
+  it('requires a CLI with isolated login support and never probes the default account for a named profile', async () => {
+    const env = { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true' }; const calls: string[][] = [];
+    for (const version of ['1.6.0', null, '1.6.1']) {
+      const result = await checkAuthentication('gemini', agy, '', env, version, async (_exe, args) => { calls.push(args); return { stdout: '', stderr: 'Not signed in', exitCode: 1, timedOut: false }; });
+      expect(result.state).toBe(version === '1.6.1' ? 'not-authenticated' : 'unknown');
+    }
+    expect(calls).toEqual([['login', '--status']]);
+  });
   it('asks agy for /usage only from 1.1.11; an older or unreadable version would send it to the model', async () => {
     for (const version of ['1.1.10', '0.9.0', 'agy', null]) {
       const runs: string[][] = [];

@@ -56,7 +56,7 @@ function seatSession(lead: Session, seat: TablePresetSeat, cwd: string): Session
   if (!('model' in added.config)) return added;
   const shared = { chat: true, ...(seat.model ? { model: seat.model } : {}), ...('permissions' in from && from.permissions ? { permissions: from.permissions } : {}), ...('memoryKey' in from && from.memoryKey ? { memoryKey: from.memoryKey } : {}) };
   // A Claude seat uses the lead's account when the lead is Claude, as the hierarchy's always did.
-  added.config = { ...added.config, ...shared, ...(added.config.engine === 'claude' && from.engine === 'claude' && from.accountProfileId ? { accountProfileId: from.accountProfileId } : {}) };
+  added.config = { ...added.config, ...shared, ...(added.config.engine === from.engine && from.accountProfileId ? { accountProfileId: from.accountProfileId } : {}) };
   return added;
 }
 /** Whether a seat's session is up: running, with a run to name in a request. */

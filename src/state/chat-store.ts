@@ -277,7 +277,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       // Once: a window that loaded again is told the approvals still open (PtyManager.replayChat), one of which it may have heard live.
       case 'permission': return items.some((item) => item.kind === 'permission' && item.id === event.requestId) ? current : { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null, ...(event.toolUseId ? { toolUseId: event.toolUseId } : {}) }] };
       // Answers come only with a question answered (in any window): every window then shows it answered, with them.
-      case 'permission-done': { const answers = answersOf(event.answers); return { ...current, items: items.map((item) => item.kind !== 'permission' || item.id !== event.requestId ? item : answers ? { ...item, answer: 'allowed', answers } : item.answer ? item : { ...item, answer: 'closed' }) }; }
+      case 'permission-done': { const answers = answersOf(event.answers); return { ...current, items: items.map((item) => item.kind !== 'permission' || item.id !== event.requestId ? item : answers ? { ...item, answer: 'allowed', answers } : event.skipped ? { ...item, answer: 'denied' } : item.answer ? item : { ...item, answer: 'closed' }) }; }
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };
       // The window adds the person's message itself when it is sent; one sent from a phone or another computer is added here,
       // with the host's thumbnails of its images, or how many there were when it has none.

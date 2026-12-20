@@ -70,7 +70,7 @@ export type ChatEvent =
    * The approval was answered (here, from another window, or by the run ending). `answers`: a Claude question's answers
    * (question text to answer, answersOf) when they were sent (after 1.62.0), so every window shows what was chosen.
    */
-  | { type: 'permission-done'; requestId: string; answers?: Record<string, string> }
+  | { type: 'permission-done'; requestId: string; skipped?: boolean; answers?: Record<string, string> }
   /** The reply finished: whether it ended in an error, and Claude's own error text then. */
   /** `open`: requests the agent still waits on after the reply (a background subagent's approval): their cards stay answerable. */
   /** `stopped`: who stopped it (interrupt's StopBy), when Stop ended it; its `error` is then STOPPED, as before 1.73. */
@@ -304,8 +304,8 @@ export function toolSummary(name: string, given: unknown) {
   return Object.values(input).find((item): item is string => typeof item === 'string')?.slice(0, 120) ?? '';
 }
 
-/** A question Claude Code's AskUserQuestion asks: its options, and whether several may be chosen. */
-export interface ChatQuestion { question: string; header: string; options: { label: string; description: string }[]; multiSelect: boolean }
+/** An interactive agent question: its options, and whether several may be chosen. */
+export interface ChatQuestion { question: string; header: string; options: { label: string; description: string }[]; multiSelect: boolean; other?: false }
 /** How many questions an answer may carry, and how long each question and answer may be (shared/schemas.ts chatRequestSchema). */
 export const MAX_QUESTIONS = 10; export const MAX_QUESTION_TEXT = 2000; export const MAX_ANSWER_TEXT = 4000;
 /**
@@ -318,7 +318,7 @@ export function askedQuestions(toolName: string, input: unknown): ChatQuestion[]
   if (toolName !== 'AskUserQuestion' || !input || typeof input !== 'object') return null;
   const raw = (input as { questions?: unknown }).questions; if (!Array.isArray(raw) || !raw.length) return null;
   const text = (value: unknown) => typeof value === 'string' ? value : '';
-  const questions = raw.slice(0, MAX_QUESTIONS).map((item) => { const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>; return { question: text(entry.question).slice(0, MAX_QUESTION_TEXT), header: text(entry.header), multiSelect: entry.multiSelect === true, options: (Array.isArray(entry.options) ? entry.options : []).map((option) => { const value = (option && typeof option === 'object' ? option : {}) as Record<string, unknown>; return { label: text(value.label), description: text(value.description) }; }).filter((option) => option.label) }; });
+  const questions = raw.slice(0, MAX_QUESTIONS).map((item) => { const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>; return { question: text(entry.question).slice(0, MAX_QUESTION_TEXT), header: text(entry.header), ...(entry.other === false ? { other: false as const } : {}), multiSelect: entry.multiSelect === true, options: (Array.isArray(entry.options) ? entry.options : []).map((option) => { const value = (option && typeof option === 'object' ? option : {}) as Record<string, unknown>; return { label: text(value.label), description: text(value.description) }; }).filter((option) => option.label) }; });
   return questions.every((item) => item.question) ? questions : null;
 }
 /** A question's answers as a thread keeps them: text only, MAX_QUESTIONS of them within the limits (another computer may run another version); undefined for none. */

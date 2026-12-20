@@ -44,7 +44,7 @@ const resultText = (content: unknown) => (Array.isArray(content) ? content as { 
 /** What a chat run needs from the CLI's protocol, whichever CLI it is. */
 export interface ChatStream {
   start(): void; send(message: string, images: ChatImage[]): void;
-  /** `answers`: an AskUserQuestion's answers (askedQuestions), for Claude; other agents ask no such questions. */
+  /** `answers`: an AskUserQuestion's answers (askedQuestions), including typed answers. */
   /** `reason`: what the person wrote instead of answering (Claude chats): the request is declined and Claude is told it. */
   answer(requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>, reason?: string): boolean; close(): void; push(data: string): void;
   /** Stops the reply under way. `by`: who stopped it (the person when not said), which its `done` carries as `stopped`. */

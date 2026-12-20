@@ -1,3 +1,4 @@
+import { formQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
 import { STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type StopBy, type SubagentStep } from '../../../shared/chat';
 import { STALE_GATEWAY } from './hermes-gateway';
@@ -107,6 +108,7 @@ export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /*
 export class AcpStream implements ChatStream {
   private buffer = ''; private nextId = 1;
   private calls = new Map<number, (message: Record<string, unknown>) => void>();
+  private questions = new QuestionRequests('acp', (reply) => this.line({ jsonrpc: '2.0', ...reply }), (event) => this.emit(event));
   private approvals = new Map<string, { id: number | string; options: { optionId: string; kind: string }[] }>();
   private sessionId: string | null = null;
   /** Set once the session confirmed the model and mode; messages written before, or while a new mode is not yet confirmed, wait. */
@@ -178,7 +180,7 @@ export class AcpStream implements ChatStream {
   /** From the next turn: the agent is not switched in the middle of one. */
   setPermissions(next: PermissionLevel) { const level = basicLevel(next); if (level === this.level) return; this.level = level; this.applyMode(); }
   permissions() { return this.level; }
-  awaiting() { return this.approvals.size > 0; }
+  awaiting() { return this.questions.waiting || this.approvals.size > 0; }
   /**
    * Asks the agent for the mode the run should be in, once the session is open and no turn runs (a turn's end asks
    * again). New messages wait until it is confirmed (check); one not confirmed in time, or refused, ends the run's use.
@@ -204,7 +206,7 @@ export class AcpStream implements ChatStream {
 
   start() {
     const name = this.agent.name;
-    this.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, (response) => {
+    this.request('initialize', { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} }, fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, (response) => {
       if (response.error) return this.fail(`${name} did not start its session (${this.errorText(response)}).`);
       const capabilities = record(record(response.result).agentCapabilities);
       this.offers = this.agent.agy ? { load: true, images: true } : { load: capabilities.loadSession === true, images: record(capabilities.promptCapabilities).image === true };
@@ -331,6 +333,7 @@ export class AcpStream implements ChatStream {
   private settle(sessionId: string) {
     if (this.prompting || this.joining.some((entry) => entry.state !== 'waiting')) return;
     this.turn.busy = false;
+    this.questions.close();
     // Approvals the turn left open no longer belong to anything: withdrawn (cancelled), so the person is not asked about a turn that is over.
     for (const requestId of [...this.approvals.keys()]) { const pending = this.approvals.get(requestId)!; this.approvals.delete(requestId); this.line({ jsonrpc: '2.0', id: pending.id, result: { outcome: { outcome: 'cancelled' } } }); this.emit({ type: 'permission-done', requestId }); }
     // A mode asked for during the turn (a table's roles, the person's level) is set before the next one.
@@ -378,6 +381,7 @@ export class AcpStream implements ChatStream {
   compact() { const command = this.agent.compactCommand ?? (this.agent.agy ? 'compact' : null); if (!command || !this.commands.has(command)) return false; this.send(`/${command}`, []); return true; }
   /** `shown`: the request was shown as an approval, so its end is said (one Trace answered itself never was). */
   answer(requestId: string, allow: boolean, _allowEdits = false, _answers?: Record<string, string>, _reason?: string, shown = true) {
+    if (this.questions.answer(requestId, allow, _answers)) return true;
     const pending = this.approvals.get(requestId); if (!pending) return false;
     this.approvals.delete(requestId);
     // An agent may offer only the lasting kind (ACP's allow_always / reject_always): that one, rather than cancelling, which refuses an allow.
@@ -393,12 +397,13 @@ export class AcpStream implements ChatStream {
     const waiting = this.queued.splice(0).length + this.after.splice(0).length;
     for (let index = 0; index < waiting; index++) this.emit({ type: 'done', isError: true, error: STOPPED, stopped: by });
     if (!this.sessionId || !this.turn.busy) return;
+    this.questions.close();
     this.stopBy = by;
     this.line({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId: this.sessionId } });
     for (const [requestId, pending] of this.approvals) { this.line({ jsonrpc: '2.0', id: pending.id, result: { outcome: { outcome: 'cancelled' } } }); this.emit({ type: 'permission-done', requestId }); }
     this.approvals.clear();
   }
-  close() { clearTimeout(this.confirmTimer); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
+  close() { this.questions.close(); clearTimeout(this.confirmTimer); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
   /**
    * An event of the agent's own session from Hermes' gateway (hermes-gateway.ts watchHermesSession; docs/hermes.md), which
    * ACP does not carry:
@@ -464,6 +469,12 @@ export class AcpStream implements ChatStream {
     const method = text(message.method);
     // A reply to one of Trace's requests.
     if (!method && typeof message.id === 'number') { const reply = this.calls.get(message.id); if (reply) { this.calls.delete(message.id); reply(message); } return; }
+    if (method === 'elicitation/create' && message.id !== undefined) {
+      const params = record(message.params);
+      const fields = this.turn.busy && params.sessionId === this.sessionId ? formQuestions(params) : [];
+      return this.questions.ask(`${this.agent.prefix}-question-${this.run}-${String(message.id)}`, message.id as number | string, fields);
+    }
+    if (method === '$/cancel_request' && record(message.params).requestId != null) { this.questions.close(record(message.params).requestId); return; }
     if (method === 'session/request_permission' && message.id !== undefined) return this.approval(message);
     // Requests Trace does not serve (it offered no file system or terminal): refused, so the agent uses its own.
     if (method && message.id !== undefined) { this.line({ jsonrpc: '2.0', id: message.id as number | string, error: { code: -32601, message: `Trace does not serve ${method}.` } }); return; }

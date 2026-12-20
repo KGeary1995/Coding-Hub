@@ -37,7 +37,7 @@ describe('a bot routine in the window', () => {
     const resumed = { ...base, resumeId: '99999999-9999-4999-8999-999999999999', accountProfileId: profile } as typeof base;
     expect(botChatConfig(request({ profile }), resumed)).toMatchObject({ resumeId: resumed.engine === 'claude' ? resumed.resumeId : '' });
     expect(botChatConfig(request(), resumed)).not.toHaveProperty('resumeId');
-    expect(botChatConfig(request({ engine: { engine: 'codex', model: '' }, profile }), createSession('codex').config)).not.toHaveProperty('accountProfileId');
+    expect(botChatConfig(request({ engine: { engine: 'codex', model: '' }, profile }), createSession('codex').config)).toHaveProperty('accountProfileId', profile);
   });
 
   it('sends into a running chat, and holds while the person writes there, it replies, or an approval waits', async () => {

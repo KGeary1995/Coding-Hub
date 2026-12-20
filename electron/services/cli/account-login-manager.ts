@@ -1,3 +1,4 @@
+import { PROFILE_PROVIDERS } from '../../../shared/accounts';
 import { stopProcess, type StopDependencies } from './stop-process';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -12,7 +13,7 @@ import { HubError } from './engine-adapter';
 import { nodePty } from './native-pty';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, type EngineUse } from '../../../shared/engine-use';
 const provider = z.enum(['claude', 'codex', 'gemini', 'github', 'hermes']); const cols = z.number().int().min(2).max(500); const rows = z.number().int().min(1).max(300);
-const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('status'), profileId: z.uuid().optional() }).strict(), z.object({ action: z.literal('profile-list') }).strict(), z.object({ action: z.literal('labels') }).strict(), z.object({ action: z.literal('profile-create'), name: z.string().trim().min(1).max(60) }).strict(), z.object({ action: z.literal('profile-rename'), profileId: z.uuid(), name: z.string().trim().min(1).max(60) }).strict(), z.object({ action: z.literal('login'), provider, profileId: z.uuid().optional(), cols, rows }).strict(), z.object({ action: z.literal('stop'), runId: z.uuid().optional() }).strict(), z.object({ action: z.literal('write'), runId: z.uuid(), data: z.string().max(16384) }).strict(), z.object({ action: z.literal('resize'), runId: z.uuid(), cols, rows }).strict(), z.object({ action: z.literal('install-guide'), provider }).strict()]);
+const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('status'), profileId: z.uuid().optional() }).strict(), z.object({ action: z.literal('profile-list') }).strict(), z.object({ action: z.literal('labels') }).strict(), z.object({ action: z.literal('profile-create'), provider: z.enum(PROFILE_PROVIDERS).optional(), name: z.string().trim().min(1).max(60) }).strict(), z.object({ action: z.literal('profile-rename'), profileId: z.uuid(), name: z.string().trim().min(1).max(60) }).strict(), z.object({ action: z.literal('login'), provider, profileId: z.uuid().optional(), cols, rows }).strict(), z.object({ action: z.literal('stop'), runId: z.uuid().optional() }).strict(), z.object({ action: z.literal('write'), runId: z.uuid(), data: z.string().max(16384) }).strict(), z.object({ action: z.literal('resize'), runId: z.uuid(), cols, rows }).strict(), z.object({ action: z.literal('install-guide'), provider }).strict()]);
 interface Run { owner: number; login: AccountLogin; pty: IPty; exited: Promise<void>; resolve: () => void; finished: boolean }
 export class AccountLoginManager {
   private run: Run | null = null;
@@ -29,27 +30,28 @@ export class AccountLoginManager {
     const inspect = this.dependencies.inspect ?? inspectAccount;
     /** A fresh registry PATH, so a CLI installed a moment ago is found by the first Refresh. */
     const profileEnvironment = async (id?: string) => {
-      if (id && !this.dependencies.profiles) throw new HubError('PROFILE_STORAGE', 'Claude profile storage is unavailable.');
-      const base = await freshHostEnvironment(); return this.dependencies.profiles?.environment(base, id) ?? base;
+      if (id && !this.dependencies.profiles) throw new HubError('PROFILE_STORAGE', 'Account profile storage is unavailable.');
+      const base = await freshHostEnvironment(); return (id ? this.dependencies.profiles!.owner(id) : this.dependencies.profiles)?.environment(base, id) ?? base;
     };
     if (request.action === 'profile-list' || request.action === 'labels' || request.action === 'profile-create' || request.action === 'profile-rename') {
       const profiles = this.dependencies.profiles;
-      if (!profiles) throw new HubError('PROFILE_STORAGE', 'Claude profile storage is unavailable.');
+      if (!profiles) throw new HubError('PROFILE_STORAGE', 'Account profile storage is unavailable.');
       if (this.closing) throw new HubError('HOST_CLOSING', 'The application is shutting down.');
-      if (request.action === 'profile-list') return profiles.list();
+      if (request.action === 'profile-list') return profiles.all();
       if (request.action === 'labels') return profiles.labels();
-      if (request.action === 'profile-create') return profiles.create(request.name);
-      return profiles.rename(request.profileId, request.name);
+      if (request.action === 'profile-create') return profiles.forProvider(request.provider ?? 'claude').create(request.name);
+      return profiles.owner(request.profileId).rename(request.profileId, request.name);
     }
     // An engine switched off in Settings → Agents is not run or listed. Hermes is run only once its agent was added and
     // turned on here (the person confirmed its program), and listed only where it is installed.
     if (request.action === 'status') {
       let use = ALL_ENGINES_ON; try { use = this.dependencies.engines?.() ?? use; } catch { /* Unreadable preferences: every engine. */ }
       const hermes = await this.hermesProgram();
+      const selected = request.profileId ? this.dependencies.profiles?.owner(request.profileId).provider : undefined;
       const providers = [...BUILT_IN_ENGINES.filter((engine) => use[engine]), 'github' as const, ...(hermes ? ['hermes' as const] : [])];
       return (await Promise.all(providers.map(async (provider) => {
-        const result = await inspect(provider, await profileEnvironment(provider === 'claude' ? request.profileId : undefined), provider === 'hermes' ? hermes ?? undefined : undefined);
-        return { ...result.connection, ...(provider === 'claude' && request.profileId ? { profileId: request.profileId } : {}) };
+        const result = await inspect(provider, await profileEnvironment(provider === selected ? request.profileId : undefined), provider === 'hermes' ? hermes ?? undefined : undefined);
+        return { ...result.connection, ...(provider === selected && request.profileId ? { profileId: request.profileId } : {}) };
       }))).filter((connection) => connection.provider !== 'hermes' || connection.installed);
     }
 
@@ -61,8 +63,8 @@ export class AccountLoginManager {
       if (request.action === 'write') run.pty.write(request.data); else run.pty.resize(request.cols, request.rows);
       return null;
     }
-    if (request.profileId && request.provider !== 'claude') throw new HubError('INVALID_ACCOUNT_REQUEST', 'Named profiles are available for Claude only.');
-    if (request.profileId && this.dependencies.profileInUse?.(request.profileId)) throw new HubError('PROFILE_BUSY', 'Stop the channels using this Claude profile before reconnecting it. Other profiles can keep running.');
+    if (request.profileId && request.provider !== this.dependencies.profiles?.owner(request.profileId).provider) throw new HubError('INVALID_ACCOUNT_REQUEST', 'Choose a profile for this provider.');
+    if (request.profileId && this.dependencies.profileInUse?.(request.profileId)) throw new HubError('PROFILE_BUSY', 'Stop the channels using this account profile before reconnecting it. Other profiles can keep running.');
     if (this.closing) throw new HubError('HOST_CLOSING', 'The application is shutting down.');
     if (this.active) throw new HubError('LOGIN_BUSY', 'Finish or cancel the current login before connecting another account.');
     // Only the engines Trace updates: GitHub's and Hermes' programs are never replaced by it.
@@ -77,7 +79,9 @@ export class AccountLoginManager {
       if (reservation.cancelled || this.closing) throw new HubError('LOGIN_CANCELLED', 'Login was cancelled.');
       const login: AccountLogin = { runId: randomUUID(), provider: request.provider, ...(request.profileId ? { profileId: request.profileId } : {}) };
       const spawn = this.dependencies.spawn ?? ((file, args, options) => nodePty().spawn(file, args, options));
-      const pty = spawn(discovered.executable.file, [...discovered.executable.prefixArgs, ...LOGIN_ARGUMENTS[request.provider]], { cwd: homedir(), cols: request.cols, rows: request.rows, env: { ...((this.dependencies.profiles?.environment({ ...env, ...discovered.executable.extraEnv }, request.profileId)) ?? { ...env, ...discovered.executable.extraEnv }), TERM: 'xterm-256color', COLORTERM: 'truecolor' } });
+      const registry = request.profileId ? this.dependencies.profiles!.owner(request.profileId) : this.dependencies.profiles;
+      const launch = { ...env, ...discovered.executable.extraEnv };
+      const pty = spawn(discovered.executable.file, [...discovered.executable.prefixArgs, ...(request.provider === 'gemini' && request.profileId ? ['login'] : LOGIN_ARGUMENTS[request.provider])], { cwd: homedir(), cols: request.cols, rows: request.rows, env: { ...(registry?.environment(launch, request.profileId) ?? launch), TERM: 'xterm-256color', COLORTERM: 'truecolor' } });
       let resolve!: () => void; const exited = new Promise<void>((done) => { resolve = done; }); const run: Run = { owner, login, pty, exited, resolve, finished: false }; this.run = run;
       pty.onData((data) => { if (run.finished) return; for (let offset = 0; offset < data.length; offset += 16384) this.send(owner, { type: 'data', ...login, data: data.slice(offset, offset + 16384) }); });
       pty.onExit(({ exitCode }) => this.finish(run, exitCode));

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotData, BotRun, BotView } from '../../shared/bots';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { botTeams, OWN_TEAM } from '../../shared/bot-teams';
-import { besideWarning, botAct, botAsk, botLearn, botRunNow, loadShown, refreshBots, selectBot, selectMember, selectTeam, setBotData, shownBots, TEAM_OVERVIEW, useBotStore, watchBots } from './bot-store';
+import { botAttention, besideWarning, botAct, botAsk, botLearn, botRunNow, loadShown, refreshBots, selectBot, selectMember, selectTeam, setBotData, shownBots, TEAM_OVERVIEW, useBotStore, watchBots } from './bot-store';
 
 const A = '11111111-1111-4111-8111-111111111111'; const B = '22222222-2222-4222-8222-222222222222'; const C = '33333333-3333-4333-8333-333333333333';
 const bot = (id: string, name: string, folder: BotView['folder'], pending = 0) => ({ id, name, title: '', folder, state: 'idle', paused: false, routines: [], routineNext: {}, lastRun: null, nextAt: null, learning: { on: true, pending, offers: [] } }) as unknown as BotView;
@@ -20,6 +20,17 @@ beforeEach(() => { useBotStore.setState(useBotStore.getInitialState(), true); })
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('the bots in the window’s store', () => {
+  it('counts one bell per bot and drops answered, queued and stopped chats', () => {
+    const chat = { botId: B, name: 'Vera', status: 'running', waiting: { message: 'Choose' } } as import('../../shared/bot-chat').BotChatView;
+    const queued = { ...chat, botId: C, name: 'Solo', waiting: null, queued: 2 };
+    const stopped = { ...chat, botId: A, name: 'Scout', status: 'stopped' as const };
+    expect(botAttention(app, [chat, queued, stopped], [])).toEqual(['Vera']);
+    expect(botAttention([], [chat, queued], [])).toEqual(['Vera']);
+    expect(botAttention([], [queued, stopped], [])).toEqual([]);
+    const channel = { id: 'routine', status: 'running', attention: { message: 'Allow?' } } as import('../../shared/types').Session;
+    const scout = { ...app[0], routines: [{ active: { sessionId: channel.id } }] } as BotView;
+    expect(botAttention([scout], [chat], [channel])).toEqual(['Vera', 'Scout']);
+  });
   it('starts empty and unread, on the first team’s overview and the details’ first tab', () => {
     expect(useBotStore.getState()).toMatchObject({ data: { bots: [], pausedAll: false }, loaded: false, busy: false, error: '', team: null, member: TEAM_OVERVIEW, tab: 'about', panelOpen: false });
   });

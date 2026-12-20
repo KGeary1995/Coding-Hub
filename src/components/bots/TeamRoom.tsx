@@ -1,3 +1,4 @@
+import { useBotWindow, botsWindow } from '../../state/bot-window';
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown, Check, CircleAlert, Clock, Play, Plus, RotateCcw, Send, Square } from 'lucide-react';
@@ -304,6 +305,7 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
 /** The box once the team's lead was chosen for a message that found none: the message is in it to send (put back when it was one of the questions), and nothing more is said of the refusal. */
 export const afterLead = (draft: RoomDraft): RoomDraft => ({ ...draft, text: draft.text || draft.noLead || '', noLead: null, choosing: false, error: '' });
 export function TeamRoom({ team, pausedAll, busy, lead, onAddBot, onResumeTeam, onMakeLead }: { team: BotTeam<BotView>; pausedAll: boolean; busy: boolean; lead?: ReactNode; onAddBot: () => void; onResumeTeam: () => void; onMakeLead: (bot: BotView) => Promise<boolean> }) {
+  const child = useBotWindow((state) => state.child);
   const key = team.key; const directory = team.directory ?? '';
   const room = useBotRooms((state) => state.rooms[key]); const unread = useBotRooms((state) => state.unread[key] ?? 0); const refused = useBotRooms((state) => state.refused[key]);
   const sessionIds = team.bots.map((bot) => bot.chatSessionId).join('\n');
@@ -313,7 +315,7 @@ export function TeamRoom({ team, pausedAll, busy, lead, onAddBot, onResumeTeam, 
   const scroller = useRef<HTMLDivElement>(null); const input = useRef<HTMLTextAreaElement>(null); const pinned = useRef(true); const lastTop = useRef(0); const [away, setAway] = useState(false); const seenMark = useRef(''); const [newer, setNewer] = useState(false);
   const patch = (change: Partial<RoomDraft>) => setDraft((current) => ({ ...current, ...change }));
   // Another team's room: its own message, nothing said of the last one.
-  useEffect(() => { setDraft({ ...EMPTY_DRAFT, text: roomDrafts.get(key) ?? '' }); pinned.current = true; setAway(false); }, [key]);
+  useEffect(() => { setDraft({ ...EMPTY_DRAFT, text: roomDrafts.get(key) ?? '' }); pinned.current = true; setAway(false); }, [key, child]);
   useEffect(() => { if (draft.text) roomDrafts.set(key, draft.text); else roomDrafts.delete(key); }, [key, draft.text]);
   // A message the host did not take (roomSendKept), also one sent before this room was left and opened again: back in the box, unless something else is written there, with why.
   useEffect(() => { if (!refused) return; setDraft((current) => ({ ...current, sending: false, error: refused.error, noLead: refused.noLead, choosing: false, text: current.text || refused.text })); takeRefused(key); }, [key, refused]);
@@ -325,7 +327,7 @@ export function TeamRoom({ team, pausedAll, busy, lead, onAddBot, onResumeTeam, 
   // Looking at it reads its replies: only while the room is really seen (roomShown), as a bot's conversation is (BotTalk), not while another page is shown.
   const page = useWorkspaceStore((state) => state.activeView);
   useEffect(() => { if (unread && roomShown(key)) roomSeen(key); }, [key, unread, page]);
-  useEffect(() => { const seen = () => { if (roomShown(key)) roomSeen(key); }; window.addEventListener('focus', seen); return () => window.removeEventListener('focus', seen); }, [key]);
+  useEffect(() => { const seen = () => { if (roomShown(key)) roomSeen(key); }; const host = child ?? window; host.addEventListener('focus', seen); return () => host.removeEventListener('focus', seen); }, [key]);
   // The newest message is followed only while the person is at the bottom; scrolled up, what arrives is said by New messages:
   // a message added, and also a card that changed where it stands (its result in place of "Working").
   const mark = useMemo(() => roomMark(room?.view?.messages ?? []), [room?.view]);
@@ -340,7 +342,7 @@ export function TeamRoom({ team, pausedAll, busy, lead, onAddBot, onResumeTeam, 
    * it is already lost, else after the draw that loses it.
    */
   const owed = useRef(0);
-  const give = () => { if (!focusLost(document.activeElement, document.body)) return false; (input.current && !input.current.disabled ? input.current : document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]'))?.focus({ preventScroll: true }); return true; };
+  const give = () => { if (!focusLost(botsWindow().document.activeElement, botsWindow().document.body)) return false; (input.current && !input.current.disabled ? input.current : botsWindow().document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]'))?.focus({ preventScroll: true }); return true; };
   const settle = () => { owed.current = Date.now() + 2000; setTimeout(() => { if (give()) owed.current = 0; }, 0); };
   useEffect(() => { if (owed.current && (Date.now() > owed.current || give())) owed.current = 0; });
   /**
@@ -367,7 +369,7 @@ export function TeamRoom({ team, pausedAll, busy, lead, onAddBot, onResumeTeam, 
     name: (bot) => { const named = roomMentions(draft.text, team.bots); patch({ text: named && 'bots' in named && named.bots.some((item) => item.id === bot.id) ? withoutMention(draft.text, bot, team.bots) : withMention(draft.text, bot, team.bots) }); setTimeout(() => { const area = input.current; if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); } }, 0); },
     stop: (bot, work) => { if (busy || !directory) return; void roomStop(key, directory, bot.id, work).then((answer) => { if ('refused' in answer) patch({ error: answer.refused.message }); else showNotice(stopWords(bot.name, answer.stopped)); settle(); }); },
     resend: (bot) => { if (draft.noLead !== null) void send(withMention(draft.noLead, bot, team.bots), false); },
-    chooseLead: (open) => { patch({ choosing: open }); setTimeout(() => (open ? document.querySelector<HTMLElement>('.bot-room [data-room-make-lead]') : document.querySelector<HTMLElement>('.bot-room [data-room-lead]'))?.focus(), 0); },
+    chooseLead: (open) => { patch({ choosing: open }); setTimeout(() => (open ? botsWindow().document.querySelector<HTMLElement>('.bot-room [data-room-make-lead]') : botsWindow().document.querySelector<HTMLElement>('.bot-room [data-room-lead]'))?.focus(), 0); },
     // Its lead chosen, the message is in the box (put back there when it was one of the questions): Enter sends it to the lead. Never sent by itself.
     makeLead: (bot) => void onMakeLead(bot).then((done) => { if (done) { setDraft(afterLead); showNotice(`${bot.name} leads the ${team.name} team now. Your message is in the box: press Enter to send it.`); } settle(); }),
     addBot: onAddBot, resumeTeam: onResumeTeam, readAgain: () => { if (directory) void loadRoom(key, directory); },

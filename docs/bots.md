@@ -968,7 +968,7 @@ The owner's decisions (2026-12-09):
    whose schema is strict.
 2. Settings → Tools lists what comes from outside Trace too, grouped by source (15.4), so what is listed matches what
    the CLIs load.
-3. A Claude Code bot chooses the **Claude account profile** it signs in with (15.5).
+3. A bot chooses the **account profile** it signs in with (15.5).
 
 **What changes for bots made before this release:** they have no entry, so the switch is off for them too. From this
 release a Claude Code or Codex bot's chat, its runs on its own, the runner's runs and nothing else (not its task
@@ -976,7 +976,7 @@ channels: 15.2) no longer see the person's Claude.ai connectors, Claude.ai skill
 `~/.claude/skills`, the project's `.claude/skills`, or MCP servers from `~/.claude.json` or the project's `.mcp.json`
 (Codex: its ChatGPT apps, plugins, skills and every MCP server in `config.toml` other than Trace's shared memory). A bot
 whose routine relied on one of them (for example a Gmail connector) needs the switch turned on, or the tool added as
-one of its own apps or skills. Its account stays Claude Code's default login until a profile is chosen.
+one of its own apps or skills. Its account stays on the provider’s default login until a profile is chosen.
 
 ### 15.1 Claude Code
 
@@ -1101,17 +1101,16 @@ named by their tools' prefix, such as `github`). Find a setting finds servers, s
 and opens their group (`src/state/tool-search.ts`). Editing (Enable, Disable, Remove) is as before. **Choose a skill**
 and **Choose an app** in a bot's settings use the same groups, the bot's agent's first.
 
-### 15.5 A Claude Code bot's account
+### 15.5 A bot's account
 
-The bot editor and the wizard's name-and-agent step have **Account** for a Claude Code bot: Default (Claude Code's
-existing login, as new channels use) and the Claude account profiles of Settings → Accounts. It is kept in
+The editor and wizard offer **Account** for Claude Code, Codex, Gemini CLI and Hermes Agent. Each provider offers its default sign-in and the profiles you add in Settings → Accounts. Gemini bots use task channels only. Other custom agents manage their own sign-in. The choice is kept in
 `bots-extra.json` (`bots.<id>.profile`, a profile id; none for Default) and sent with `bot-save` only when changed. It
 reaches every launch:
 
 - **Its chat:** the channel's `accountProfileId` (`botChatConfig`), so it starts as a channel on that profile does
-  (`CLAUDE_CONFIG_DIR`, the profile's sign-in checked). A different profile cannot resume the conversation, so a changed
+  (the selected CLI home, with its sign-in checked). A different profile cannot resume the conversation, so a changed
   account starts the chat afresh. The host imposes the account on the bot's chat whatever the window sent
-  (`launchConfig`, pty-manager), so isolation and the launch read the same Claude folder; it keeps the conversation when
+  (`launchConfig`, pty-manager), so isolation and the launch read the same profile folder; it keeps the conversation when
   that account's folder has it, and sends what it used back with `started` (`imposed`), which the workspace saves, so a
   restart or a reopened workspace is not stale. Saving a change stops the chat (and a reply in progress), and a kept one
   set up before it is started again, not taken up.
@@ -1122,10 +1121,7 @@ reaches every launch:
 - **Its task channels:** the `scheduled-run` request's `profile`, the channel's `accountProfileId`.
 - **Its own-only isolation** reads that profile's folder: its `settings.json` plugins and its `skills`.
 
-Usage counts as a channel's does: transcripts are written in the profile's folder, which Today, the Usage page and
-the plan limits already read per profile (`dayUsage`, `PlanLimitsService`); a chat counts under its profile as any
-channel. Read from the code, not checked with a real second login. **Codex** has no account profiles in Trace (it signs
-in through `CODEX_HOME` only), so a Codex bot has no Account choice.
+The CLI uses the selected profile’s home for its session logs. Usage includes the named homes alongside the default account. The provider decides which limits it can report.
 
 ## 16. Bots hand work to each other
 
@@ -1761,6 +1757,11 @@ connection, editing with `components: []`, a picture from a phone, catch-up afte
 turn's approvals. The owner's first live run is the first real check.
 
 ## 20. Bot teams, stage 1: the teams page
+
+On desktop **Pop out Bots** moves the current page to a separate window and returns the main window to the workspace.
+**Dock in Trace** and closing the separate window both bring that page back. A single portal host moves between
+documents so the selected team, unsent draft and in-flight reply stay together. **Bots** brings the existing window
+forward. The bell counts each bot needing attention once, including pending questions, approvals and problems.
 
 Stage 3 (section 22) put each bot's conversation in the middle of this page: where this section says **Open chat**, "no
 message box" or that the chat is a channel, section 22 is how it is now. Stage 4 (section 23) made the first row of a

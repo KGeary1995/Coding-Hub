@@ -114,7 +114,7 @@ export const ROTATE_MS = 6000;
  * (a bot's chat is a channel), the default login first. Keep a lone named account labelled when Default is unavailable.
  */
 export function rotatingReadings(all: PlanLimits[], inUse: ReadonlySet<string>): PlanLimits[] {
-  const available = all.filter((item) => item.engine === 'claude' && item.windows.length);
+  const available = all.filter((item) => item.engine === all[0]?.engine && item.engine !== 'hermes' && item.windows.length);
   const applies = applyingReadings(available, inUse);
   if (!available.some((item) => item.account === 'Default')) return applies.length ? applies : distinctAccounts(available);
   return applies.length > 1 ? [...applies].sort((a, b) => Number(b.account === 'Default') - Number(a.account === 'Default')) : [];
@@ -142,9 +142,9 @@ export function turningName(turning: PlanLimits[]) {
  */
 function PlanLimitCells() {
   const limits = usePlanLimits((state) => state.limits); const stale = usePlanLimits((state) => state.stale); const use = useEngineUse();
-  // The Claude accounts this computer's channels run on, by the name their readings carry.
+  // The accounts this computer's channels run on, by the name their readings carry.
   const profiles = useAccountStore((state) => state.profiles); const sessions = useWorkspaceStore((state) => state.sessions);
-  const inUse = new Set(sessions.flatMap((session) => { const id = session.config.engine === 'claude' ? session.config.accountProfileId : undefined; const name = id ? profiles.find((profile) => profile.id === id)?.name : undefined; return name ? [name] : []; }));
+  const inUse = (engine: PlanLimits['engine']) => new Set(sessions.flatMap((session) => { const id = session.config.engine === engine ? session.config.accountProfileId : undefined; const name = id ? profiles.find((profile) => profile.id === id)?.name : undefined; return name ? [name] : []; }));
   useEffect(() => {
     if (!window.codingHub) return;
     void refreshPlanLimits();
@@ -155,7 +155,7 @@ function PlanLimitCells() {
     const unsubscribe = window.codingHub.onPlanLimitsChanged?.(setPlanLimits);
     return () => { clearInterval(timer); window.removeEventListener('focus', focus); unsubscribe?.(); };
   }, []);
-  return <>{planEngines(use, limits).map((engine) => <PlanCell key={engine} engine={engine} all={limits.filter((item) => item.engine === engine)} stale={stale} inUse={inUse} />)}</>;
+  return <>{planEngines(use, limits).map((engine) => <PlanCell key={engine} engine={engine} all={limits.filter((item) => item.engine === engine)} stale={stale} inUse={inUse(engine)} />)}</>;
 }
 
 /** Whether the person asked for less motion: the Claude cell then turns only when pressed. Kept current, from one query (a new one each draw subscribed again each draw). */
@@ -192,7 +192,7 @@ function useBarHeld(cell: HTMLElement | null) {
 
 /** One engine's plan cell: its limits, and for Claude with several accounts in use, each account in turn. */
 export function PlanCell({ engine, all, stale, inUse }: { engine: PlanLimits['engine']; all: PlanLimits[]; stale: boolean; inUse: ReadonlySet<string> }) {
-  const turning = engine === 'claude' ? rotatingReadings(all, inUse) : [];
+  const turning = rotatingReadings(all, inUse);
   const reduced = useReducedMotion(); const hidden = usePageHidden(); const [cell, setCell] = useState<HTMLButtonElement | null>(null); const held = useBarHeld(cell);
   const [step, setStep] = useState(0);
   const pinned = pinnedReading(turning);
@@ -210,7 +210,7 @@ export function PlanCell({ engine, all, stale, inUse }: { engine: PlanLimits['en
   const warnings = current ? accountWarnings(all, inUse, current) : accountWarnings(all, inUse);
   const EngineIcon = ENGINE_ICONS[engine === 'hermes' ? 'custom' : engine];
   // When each reading was taken, and first of all that the last check failed: the numbers then are that old.
-  const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (turning.length && !all.some((item) => item.account === 'Default' && item.windows.length) ? 'Default login limits unavailable. Showing named Claude accounts with readings, prioritizing accounts in use.\n\n' : turning.length ? `The bar shows each Claude account in use in turn${reduced ? ' (press it for the next)' : ''}, and keeps one near a limit in view.\n\n` : all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · ${item.kept ? 'as of' : 'checked'} ${readingTime(item.checkedAt)}\n${item.kept ? `  The last reading, shown until a check reads it again: ${item.kept}\n` : ''}${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}${item.credit ? `\n  ${item.credit} credit left` : ''}${item.note ? `\n  ${item.note}` : ''}`).join('\n\n');
+  const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (turning.length && !all.some((item) => item.account === 'Default' && item.windows.length) ? 'Default login limits unavailable. Showing named accounts with readings, prioritizing accounts in use.\n\n' : turning.length ? `The bar shows each account in use in turn${reduced ? ' (press it for the next)' : ''}, and keeps one near a limit in view.\n\n` : all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · ${item.kept ? 'as of' : 'checked'} ${readingTime(item.checkedAt)}\n${item.kept ? `  The last reading, shown until a check reads it again: ${item.kept}\n` : ''}${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}${item.credit ? `\n  ${item.credit} credit left` : ''}${item.note ? `\n  ${item.note}` : ''}`).join('\n\n');
   // Turning, the cell has one name that lists every account and does not change, so a screen reader is not told each turn.
   const press = () => { if (turning.length > 1 && reduced && !pinned) setStep((at) => at + 1); else useWorkspaceStore.getState().setView('usage'); };
   return <button ref={setCell} className={`tr-sb-cell tr-sb-plan ${stale || older ? 'stale' : ''}`} data-held={held || undefined} title={title} onClick={press}>

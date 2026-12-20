@@ -65,7 +65,7 @@ import { POWERSHELL, windowsPowerShellEnv } from './services/remote/screen-input
 import { clipboardPreviewType, COPY_LIMIT, IPC_CHANNELS, type AgentRunningSession, type HostResult, type SessionEvent } from '../shared/ipc';
 import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironment, hostEnvironment } from './services/cli/discovery';
 import { AgentUpdates } from './services/cli/agent-updates';
-import { geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
+import { geminiConversations, geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
 import { LaunchError, LaunchRules } from './services/hub/launch-rules';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
@@ -231,42 +231,47 @@ const macUpdates = () => { try { return (JSON.parse(fs.readFileSync(path.join(ap
 /** Whose account each Claude channel runs on, for phones and linked computers. Read again at most every 30 s. */
 let labelCache: { at: number; value: AccountLabels } | null = null;
 const channelAccount = (config: { engine: string; accountProfileId?: string }): AccountLabel | undefined => {
-  if (config.engine !== 'claude') return undefined;
+  if (config.engine !== 'claude' && !config.accountProfileId) return undefined;
   if (!labelCache || Date.now() - labelCache.at > 30000) { let value: AccountLabels = { default: null, profiles: {} }; try { value = claudeProfiles.labels(); } catch { /* No profile registry: no names. */ } labelCache = { at: Date.now(), value }; }
   return (config.accountProfileId ? labelCache.value.profiles[config.accountProfileId] : labelCache.value.default) ?? undefined;
 };
-/** Session and weekly usage limits for the Claude accounts and Codex, read from the CLIs without model requests. */
-/** Today's usage from the CLIs' own logs: the default homes and every Claude profile's. */
-const dayUsage = new DayUsage(() => [{ engine: 'claude' as const, root: process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude') }, { engine: 'codex' as const, root: process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex') }, ...(() => { try { return claudeProfiles.list().map((profile) => ({ engine: 'claude' as const, root: claudeProfiles.directory(profile.id) })); } catch { return []; } })()], () => hub?.preferences().prices ?? [], undefined, path.join(storageRoot, 'day-usage.json'),
+/** The CLI data folders used for history and daily totals, without inspecting sign-ins. */
+function namedHomes(provider: 'gemini' | 'hermes') {
+  const registry = claudeProfiles.forProvider(provider);
+  try { return registry.list().map(({ id }) => ({ id, home: provider === 'gemini' ? geminiAccountHome(id) : registry.directory(id) })); } catch { return []; }
+}
+const dayUsage = new DayUsage(() => [{ engine: 'claude' as const, root: process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude') }, { engine: 'codex' as const, root: process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex') }, ...(() => { try { return claudeProfiles.all().flatMap((profile) => { const engine = profile.provider ?? 'claude'; return engine === 'claude' || engine === 'codex' ? [{ engine, root: claudeProfiles.forProvider(engine).directory(profile.id) }] : []; }); } catch { return []; } })()], () => hub?.preferences().prices ?? [], undefined, path.join(storageRoot, 'day-usage.json'),
   // Gemini CLI's own conversation files: its terminal channels' and Round Table seats' usage. Hermes Agent's state.db
   // (docs/hermes.md), only once its ready-made agent is added and turned on here.
-  () => geminiHome(), () => hermesInUse() ? hermesHome() : null);
+  () => geminiHome(), () => hermesInUse() ? hermesHome() : null, namedHomes);
 /** Whether Hermes Agent (the ready-made custom agent `hermes`) is added and turned on here: only then does Trace read its files or run it by itself. */
 function hermesInUse() { try { return Boolean(customAgents?.looks().some((look) => look.id === HERMES_ID)); } catch { return false; } }
 /** Hermes Agent's program as the person confirmed it, or null when it is not in use here: plan limits and Accounts run this one, not whichever hermes PATH finds. */
 const hermesProgram = async (env: Record<string, string>) => hermesInUse() && customAgents ? (await customAgents.launchable(HERMES_ID, env)).executable : null;
 /** Hermes chat turns under way, kept on disk so a turn Trace could not stop is stopped in Hermes' gateway when it next starts (chat/hermes-gateway.ts). */
-const hermesTurns = new HermesTurnLedger(path.join(storageRoot, 'hermes-turns.json'));
+const hermesTurns = (profile?: string) => new HermesTurnLedger(path.join(profile ? claudeProfiles.forProvider('hermes').directory(profile) : storageRoot, 'hermes-turns.json'));
+const hermesEnvironment = async (profile?: string) => { const base = await freshHostEnvironment(); return profile ? claudeProfiles.forProvider('hermes').environment(base, profile) : base; };
 /** Stops these Hermes sessions' turns in its gateway with the confirmed program; once the gateway could be asked, they leave the list. */
-function cancelHermes(ids: string[]) {
-  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program) return; if (await cancelHermesTurns(program, env, ids)) hermesTurns.ended(ids); })().catch(() => hostHealth?.record('hermes-cancel-failed'));
+function cancelHermes(ids: string[], profile?: string) {
+  void (async () => { const env = await hermesEnvironment(profile); const program = await hermesProgram(env).catch(() => null); if (!program) return; if (await cancelHermesTurns(program, env, ids)) hermesTurns(profile).ended(ids); })().catch(() => hostHealth?.record('hermes-cancel-failed'));
 }
 /** The Hermes chat sessions open here, watched in Hermes' gateway (docs/hermes.md, Gateway viewer); the newest is what plan limits ask Nous' account usage for. */
 const hermesWatched = new Set<string>();
 /** A Hermes chat's session watched in its gateway with the confirmed program, until the chat ends. */
-function watchHermes(sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void) {
-  let closed = false; let handle: { close(): void } | null = null; hermesWatched.delete(sessionId); hermesWatched.add(sessionId);
+function watchHermes(sessionId: string, listener: (type: string, payload: Record<string, unknown>) => void, profile?: string) {
+  let closed = false; let handle: { close(): void } | null = null; if (!profile) { hermesWatched.delete(sessionId); hermesWatched.add(sessionId); }
   // Its first stats say the gateway is up: Nous Portal's plan is read then, not at the next five minutes (the gateway is never started for it).
   const relay = onGatewayUp(listener, () => { if (!closed) void planLimits.refreshHermes().then((limits) => sendToRenderer(IPC_CHANNELS.planLimitsChanged, limits), () => {}); });
-  void (async () => { const env = await freshHostEnvironment(); const program = await hermesProgram(env).catch(() => null); if (!program || closed) return; handle = watchHermesSession(program, env, sessionId, relay); })().catch(() => hostHealth?.record('hermes-watch-failed'));
-  return { close() { closed = true; hermesWatched.delete(sessionId); handle?.close(); } };
+  void (async () => { const env = await hermesEnvironment(profile); const program = await hermesProgram(env).catch(() => null); if (!program || closed) return; handle = watchHermesSession(program, env, sessionId, relay); })().catch(() => hostHealth?.record('hermes-watch-failed'));
+  return { close() { closed = true; if (!profile) hermesWatched.delete(sessionId); handle?.close(); } };
 }
-const planLimits = new PlanLimitsService(() => claudeProfiles.list(), (base, id) => claudeProfiles.environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram, () => [...hermesWatched].at(-1) ?? null, undefined, hermesInUse);
+const geminiAccountHome = (id?: string) => id ? path.join(claudeProfiles.forProvider('gemini').directory(id), '.gemini', 'antigravity-cli') : geminiHome();
+const planLimits = new PlanLimitsService(() => claudeProfiles.all(), (base, id, provider) => claudeProfiles.forProvider(provider ?? 'claude').environment(base, id), undefined, undefined, () => claudeProfiles.labels().default?.name ?? null, () => engineUse(), hermesProgram, () => [...hermesWatched].at(-1) ?? null, undefined, hermesInUse);
 const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CHANNELS.accountEvent, event, owner), { onEventError: () => hostHealth?.record('login-event-delivery-failed'), engines: () => engineUse(), hermes: hermesProgram, profiles: claudeProfiles, profileInUse: (id) => manager.usesProfile(id), refuseUpdating: (engine) => agentUpdates?.refuse(engine), openGuide: (url) => shell.openExternal(url) });
 // Live coaching's reviews run in its coaching folder; their sessions are kept so their usage counts, but are not history.
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);
 // Hermes Agent's sessions in Session history (docs/hermes.md), only once its agent is turned on here.
-nativeSessions.hermes = () => hermesInUse() ? hermesConversations(hermesHome()) : [];
+nativeSessions.hermes = () => hermesInUse() ? [...hermesConversations(hermesHome()), ...namedHomes('hermes').flatMap(({ id, home }) => hermesConversations(home).map((item) => ({ ...item, profileId: id })))] : [];
 const modelCatalog = new ModelCatalog({ clientVersion: app.getVersion() });
 const repositoryFiles = new RepositoryFiles();
 const repositoryGit = new RepositoryGit(repositoryFiles);
@@ -371,7 +376,10 @@ const turnGate = new TurnGate({
 /** heldInput (turn-snapshots.ts), its failure kept in the health record. */
 const heldInput = (held: void | Promise<void>) => heldFailure(held, () => { hostHealth?.record('held-input-failed'); });
 /** Chat requests that start a turn. */
-const startsTurn = (request: unknown) => { const action = (request as { action?: unknown } | null)?.action; return action === 'send' || action === 'table-send'; };
+const startsTurn = (request: unknown) => {
+  const value = request as { action?: unknown; allow?: unknown; requestId?: unknown } | null;
+  return value?.action === 'send' || value?.action === 'table-send' || (value?.action === 'answer' && value.allow === true && typeof value.requestId === 'string' && value.requestId.startsWith('codex-async-'));
+};
 /** Passes an agent channel's start and turn ends to the automatic checks and Undo last turn, by its folder; a seat's turn counts only as its table's. */
 function checkEvent(event: 'started' | 'turn-ended', sessionId: string) {
   try {
@@ -455,11 +463,12 @@ const channelToolFiles = new Map<string, string>();
  * not be, or the person turned it off in agy: the channel then starts without shared memory and channel tools, said once.
  */
 const geminiNoticed = new Set<string>();
-function geminiPluginReady(): boolean {
+function geminiPluginReady(profile?: string): boolean {
+  const root = profile ? path.join(claudeProfiles.forProvider('gemini').directory(profile), '.gemini', 'config') : geminiConfigRoot();
   const say = (id: string, message: string) => { if (geminiNoticed.has(id)) return; geminiNoticed.add(id); reportStorageError(message); };
-  try { installGeminiPlugin({ executable: process.execPath, memoryServer: path.join(__dirname, 'services', 'hub', 'memory-server.js'), channelServer: path.join(__dirname, 'services', 'hub', 'channel-server.js') }); }
-  catch (error) { hostHealth?.record('gemini-plugin-failed'); say('failed', `Gemini channels start without shared memory and channel tools: Trace could not write its plugin for Gemini in ${path.join(geminiConfigRoot(), 'plugins', GEMINI_PLUGIN)}${error instanceof HubError ? ` (${error.message})` : ''}. Check that this folder can be written, then start the channel again.`); return false; }
-  if (geminiPluginOff()) { say('off', 'Gemini channels start without shared memory and channel tools, because Trace’s plugin is turned off in Gemini. Run agy plugin enable trace to turn it back on.'); return false; }
+  try { installGeminiPlugin({ executable: process.execPath, memoryServer: path.join(__dirname, 'services', 'hub', 'memory-server.js'), channelServer: path.join(__dirname, 'services', 'hub', 'channel-server.js') }, root); }
+  catch (error) { hostHealth?.record('gemini-plugin-failed'); say('failed', `Gemini channels start without shared memory and channel tools: Trace could not write its plugin for Gemini in ${path.join(root, 'plugins', GEMINI_PLUGIN)}${error instanceof HubError ? ` (${error.message})` : ''}. Check that this folder can be written, then start the channel again.`); return false; }
+  if (geminiPluginOff(root)) { say('off', 'Gemini channels start without shared memory and channel tools, because Trace’s plugin is turned off in Gemini. Run agy plugin enable trace to turn it back on.'); return false; }
   return true;
 }
 const attention = new AttentionServer((runId, message, kind) => manager.notifyAttention(runId, message, kind), (runId, finished) => manager.notifyResolved(runId, finished), (runId, conversationId) => hub?.telemetry?.follow(runId, conversationId), (runId, size) => hub?.telemetry?.setContextWindow(runId, size));
@@ -556,13 +565,13 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // Phones and linked computers following the channel get it too.
   // The command list too (from 1.86: a phone's and a linked computer's message box list them); the replay keeps only the latest (ChatReplayBuffer).
   try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
-}, onReplay: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner)); }, geminiConversation: (cwd, since, known) => geminiConversationSince(cwd, since, known), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id) => claudeProfiles.environment(base, id),
+}, onReplay: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner)); }, geminiKnown: (profile) => geminiConversations(geminiAccountHome(profile), 500).map((item) => item.id), geminiConversation: (cwd, since, known, profile) => geminiConversationSince(cwd, since, known, geminiAccountHome(profile)), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.accountProfileId); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id, provider) => (id && provider ? claudeProfiles.forProvider(provider) : claudeProfiles).environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   onStopping: (engine) => hostHealth?.record('cli-stopping', engine),
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
   suggestions: () => preference((saved) => ({ claude: saved.suggestReplies !== false, others: saved.suggestReplies !== false && saved.suggestRepliesOthers === true, engines: enginesInUse(saved) }), { claude: true, others: false, engines: ALL_ENGINES_ON }),
   onAgentUsage: (runId, usage) => { try { hub?.telemetry?.addAgentUsage(runId, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
-  hermesTurn: (id, running) => { if (running) hermesTurns.started(id); else hermesTurns.ended([id]); }, cancelHermes, watchHermes,
+  hermesTurn: (id, running, profile) => { if (running) hermesTurns(profile).started(id); else hermesTurns(profile).ended([id]); }, cancelHermes, watchHermes,
   // Hermes' suggestions are in its state.db, which the day's totals read (DayUsage.readHermes): not told twice.
   onSuggestionUsage: (runId, id, usage, engine, conversation) => { if (engine !== 'hermes') dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
@@ -581,9 +590,9 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     if (config.resumeId) {
       const saved = new Map((storage?.load()?.sessions ?? []).map((session) => [session.id, session.config]));
       if (manager.running().some((other) => other.runId !== run.runId && other.engine === 'gemini' && (saved.get(other.sessionId) as { resumeId?: string } | undefined)?.resumeId === config.resumeId)) throw new HubError('RESUME_BUSY', 'This conversation is still active in another tile. Stop it before resuming.');
-      if (!nativeSessions.source('gemini', config.resumeId)) throw new HubError('NATIVE_SESSION', 'Gemini no longer has this conversation. Clear the resume, or pick another from Session history.');
+      if (!nativeSessions.source('gemini', config.resumeId, config.accountProfileId)) throw new HubError('NATIVE_SESSION', 'Gemini no longer has this conversation. Clear the resume, or pick another from Session history.');
     }
-    const plugin = geminiPluginReady();
+    const plugin = geminiPluginReady(config.accountProfileId);
     if (plugin) { autoMemory?.prepare(run, config.model, info, launch); const toolsUrl = channelTools.register(run.runId); if (toolsUrl) launch.env.CODING_HUB_CHANNEL_TOOLS_URL = toolsUrl; }
     // At Allow edits (shared/safe-actions.ts): the safe commands, as agy matches them exactly, and Trace's own tools that
     // Codex runs without asking, beside the person's own rules. A terminal only: `agy acp` (a chat, a Round Table seat)
@@ -591,15 +600,15 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     // commands and tools itself (geminiAllows, gemini-stream.ts).
     const safe = preference((saved) => saved.safeActions !== false, true);
     if (!config.chat && permissionLevel(config) === 'edits' && info.supportsSettings && (safe || plugin)) {
-      launch.args.push('--settings', geminiSafeSettings(geminiPermissions(),plugin ? GEMINI_TOOL_RULES : [], safe));
+      launch.args.push('--settings', geminiSafeSettings(geminiPermissions(geminiAccountHome(config.accountProfileId)), plugin ? GEMINI_TOOL_RULES : [], safe));
     }
     return;
   }
   // A side chat copies the conversation as Claude or Codex saved it: one not replied in yet has nothing to copy. A Codex
   // copy is its app server's thread/fork, in a chat (pty-manager), never a terminal or a resumed thread.
   if (config.engine === 'codex' && config.forkOf && (!config.chat || config.resumeId)) throw new HubError('INVALID_FORK', 'A side chat is a chat of its own that starts from a copy of the conversation.');
-  if ((config.engine === 'claude' || config.engine === 'codex') && config.forkOf && !nativeSessions.source(config.engine, config.forkOf, config.engine === 'claude' ? config.accountProfileId : undefined)) { const agent = config.engine === 'claude' ? 'Claude' : 'Codex'; throw new HubError('NATIVE_SESSION', `${agent} has not saved this conversation yet. Ask a side question once ${agent} has replied.`); }
-  if (config.resumeId) { if (hub?.telemetry?.isConversationActive(config.engine, config.resumeId)) throw new HubError('RESUME_BUSY', 'This conversation is still active in another tile. Stop it before resuming.'); const source = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined); if (!source) throw new HubError('NATIVE_SESSION', 'This native conversation is unavailable. Refresh CLI history before resuming.'); hub?.telemetry?.setResumeSource(run.runId, source, config.engine, config.model); }
+  if ((config.engine === 'claude' || config.engine === 'codex') && config.forkOf && !nativeSessions.source(config.engine, config.forkOf, config.accountProfileId)) { const agent = config.engine === 'claude' ? 'Claude' : 'Codex'; throw new HubError('NATIVE_SESSION', `${agent} has not saved this conversation yet. Ask a side question once ${agent} has replied.`); }
+  if (config.resumeId) { if (hub?.telemetry?.isConversationActive(config.engine, config.resumeId)) throw new HubError('RESUME_BUSY', 'This conversation is still active in another tile. Stop it before resuming.'); const source = nativeSessions.source(config.engine, config.resumeId, config.accountProfileId); if (!source) throw new HubError('NATIVE_SESSION', 'This native conversation is unavailable. Refresh CLI history before resuming.'); hub?.telemetry?.setResumeSource(run.runId, source, config.engine, config.model); }
   if (config.engine === 'claude' && config.tokenLimits.maxSessionTokens !== null && !hub?.telemetry) throw new HubError('TELEMETRY_UNAVAILABLE', 'Token limits require writable local telemetry storage.');
   hub?.telemetry?.prepare(run, config, info, launch);
   // The channel tools' address for this run (null when both settings are off), added to the CLI below. Registered once:
@@ -682,7 +691,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (config.engine === 'custom') { try { hub?.telemetry?.startCustom(run, config.model || 'Agent default', customAgents?.look(config.agentId)?.name ?? config.agentId, config.agentId); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
   if (!isBuiltInRun(run) || !isBuiltInAgent(config)) return;
   if (config.engine === 'gemini') { try { hub?.telemetry?.startGemini(run, config); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
-  try { hub?.telemetry?.start(run, config, config.engine === 'claude' && config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); }
+  try { hub?.telemetry?.start(run, config, config.accountProfileId ? claudeProfiles.forProvider(config.engine).directory(config.accountProfileId) : undefined); }
   catch {
     // Without a usage watcher a session token limit would silently go unenforced.
     if (config.engine === 'claude' && config.tokenLimits.maxSessionTokens !== null) {
@@ -743,6 +752,7 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
   if (!customAgents) throw new HubError('CUSTOM_AGENTS', 'Custom agents are unavailable: Trace’s storage could not be opened.');
   if (config.forkOf && (!config.chat || config.resumeId)) throw new HubError('INVALID_FORK', 'A side chat is a chat of its own that starts from a copy of the conversation.');
   const { definition, executable } = await customAgents.launchable(config.agentId, base);
+  if (config.accountProfileId && (await inspectAccount('hermes', base, executable)).connection.state !== 'authenticated') throw new HubError('PROFILE_LOGIN_REQUIRED', 'Connect this Hermes profile in Settings → Accounts.');
   return timed('launch-prepare', () => {
     launchRules.check(run);
     const servers: Record<string, McpServer> = {}; let instructions: string | null = null;
@@ -1147,9 +1157,9 @@ async function taskTranscript(sessionId: string, mark: string): Promise<ChannelT
 function transcriptSource(sessionId: string) {
   const config = storage?.load()?.sessions.find((session) => session.id === sessionId)?.config;
   // A bot's chat that is no channel (docs/bots.md, section 22): read from the conversation the host keeps for its bot, so it reads while stopped too.
-  if (!config) { const kept = botChats?.transcript(sessionId); if (!kept) return null; const file = nativeSessions.source(kept.engine, kept.conversation, kept.engine === 'claude' ? kept.profile ?? undefined : undefined); return file ? { engine: kept.engine, file } : null; }
+  if (!config) { const kept = botChats?.transcript(sessionId); if (!kept) return null; const file = nativeSessions.source(kept.engine, kept.conversation, kept.profile ?? undefined); return file ? { engine: kept.engine, file } : null; }
   if (!isBuiltInAgent(config) || !config.resumeId) return null;
-  const file = nativeSessions.source(config.engine, config.resumeId, config.engine === 'claude' ? config.accountProfileId : undefined);
+  const file = nativeSessions.source(config.engine, config.resumeId, config.accountProfileId);
   return file ? { engine: config.engine, file } : null;
 }
 /** A linked computer asked to start, stop, restart or close one of this computer's channels; the desktop window does it. */
@@ -1415,7 +1425,23 @@ function createWindow(hidden = false) {
       backgroundThrottling: false,
     },
   });
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // The Bots portal is an empty, same-origin document. Only the original window can call the host.
+  let botWindow: BrowserWindow | null = null;
+  window.webContents.setWindowOpenHandler(({ url, frameName, features }) => {
+    if (url !== 'about:blank' || frameName !== 'trace-bots' || features !== 'popup=yes' || botWindow) return { action: 'deny' };
+    return { action: 'allow', overrideBrowserWindowOptions: {
+      width: Math.min(fit.size.width, 1060), height: Math.min(fit.size.height, 820), minWidth: Math.min(fit.minimum.width, 592), minHeight: Math.min(fit.minimum.height, 480),
+      title: 'Bots · Trace', autoHideMenuBar: true, backgroundColor: '#060a14', show: !TEST_HIDDEN,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+    } };
+  });
+  window.webContents.on('did-create-window', (child) => {
+    botWindow = child; child.once('closed', () => { botWindow = null; });
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    child.webContents.on('will-navigate', (event) => event.preventDefault());
+    child.webContents.on('will-attach-webview', (event) => event.preventDefault());
+    child.webContents.on('before-input-event', (event, input) => { if (input.key === 'F5' || ((input.control || input.meta) && input.key.toLowerCase() === 'r')) event.preventDefault(); });
+  });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   // file:// pages never receive response headers, so production also ships this policy as a <meta> tag (vite.config.ts).
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -1624,7 +1650,7 @@ else app.whenReady().then(() => {
     });
     hub.telemetry.onError = (_run, message) => { hostHealth?.record('telemetry-read-failed'); reportStorageError(message); };
     hub.telemetry.onConversation = (run, conversationId) => manager.notifyConversation(run.runId, conversationId);
-    hub.telemetry.geminiHome = () => geminiHome(); hub.telemetry.findGeminiConversation = (cwd, since, known) => geminiConversationSince(cwd, since, known); hub.telemetry.findGeminiSubagents = (conversation) => geminiSubagents(conversation);
+    hub.telemetry.geminiHome = geminiAccountHome; hub.telemetry.findGeminiConversation = (cwd, since, known, profile) => geminiConversationSince(cwd, since, known, geminiAccountHome(profile)); hub.telemetry.findGeminiSubagents = (conversation, profile) => geminiSubagents(conversation, geminiAccountHome(profile));
     // Once, two minutes after starting (it reads Claude Code's older transcripts): each older reply's day.
     const telemetry = hub.telemetry; setTimeout(() => { try { telemetry.backfillDays([process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), '.claude'), ...claudeProfiles.list().map((profile) => claudeProfiles.directory(profile.id))]); } catch { hostHealth?.record('usage-days-backfill-failed'); } }, 120000).unref();
   } catch { /* Live sessions remain available without optional storage integrations. */ }
@@ -1669,7 +1695,7 @@ else app.whenReady().then(() => {
   };
   const liveCoach = new LiveCoach(path.join(storageRoot, 'coaching'), (tip) => { sendToRenderer(IPC_CHANNELS.coachingEvent, tip); remote?.channelsChanged(); }, async (engine, profileId) => {
     const env = await freshHostEnvironment(); const executable = await findExecutable(engine, env).catch(() => null);
-    return executable ? { executable, env: engine === 'claude' && profileId ? claudeProfiles.environment(env, profileId) : env } : null;
+    return executable ? { executable, env: profileId ? claudeProfiles.forProvider(engine).environment(env, profileId) : env } : null;
   });
   if (hub?.telemetry) hub.telemetry.onLine = (run, config, raw) => liveCoach.observe(run, config, raw);
   const coaching = hub ? new CoachingService(storageRoot, hub.rules, directoryInUse, liveCoach) : null;
@@ -1740,7 +1766,7 @@ else app.whenReady().then(() => {
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
-    claudeHome: (profileId) => claudeProfiles.directory(profileId),
+    claudeHome: (profileId, provider = 'claude') => claudeProfiles.forProvider(provider).directory(profileId),
     // Outgoing webhooks' signing secrets are kept only as the system encrypts them (docs/bots.md, section 17).
     cipher: systemCipher,
     // http to a Tailscale address only when it is one of this computer's tailnet's devices; read once a minute at most.
@@ -1767,9 +1793,11 @@ else app.whenReady().then(() => {
       // As a chat's environment, without another agent's session variables or Trace's per-run secrets; a Claude Code bot
       // signed in as its account profile as a channel on that profile is (CLAUDE_CONFIG_DIR, its sign-in overrides
       // cleared), so its usage and limits count under that profile. A profile since removed refuses the run.
-      const profile = bots!.profileOf(bot); const signed = profile ? claudeProfiles.environment(env, profile) : env;
+      const profile = bots!.profileOf(bot);
+      const signed = profile ? claudeProfiles.forProvider(engine).environment({ ...env, ...found.executable.extraEnv }, profile) : { ...env, ...found.executable.extraEnv };
+      if (profile && (accounts.activeProfileId === profile || (await discoverEngine(engine, signed, { authentication: true })).info.authentication?.state !== 'authenticated')) throw new HubError('PROFILE_LOGIN_REQUIRED', 'Connect this bot’s account in Settings → Accounts.');
       agentUpdates?.refuse(engine);
-      return { file: found.executable.file, args: [...found.executable.prefixArgs, ...args(found.info)], cwd: bots!.store.folderOf(bot), env: { ...signed, ...found.executable.extraEnv }, stdin } satisfies SealedSpawn;
+      return { file: found.executable.file, args: [...found.executable.prefixArgs, ...args(found.info)], cwd: bots!.store.folderOf(bot), env: signed, stdin } satisfies SealedSpawn;
     },
     run: (spawn, minutes) => {
       const child = spawnChatProcess(spawn.file, spawn.args, { cwd: spawn.cwd, env: spawn.env }); let output = ''; let stderr = ''; let timedOut = false;
@@ -1828,7 +1856,7 @@ else app.whenReady().then(() => {
       // As a channel's start is refused (handle()): no agent starts in the project while Git delivery or a reviewed workflow works in it, nor in a worktree being removed.
       if (delivery?.running || workflows?.running) throw new HubError('DELIVERY_BUSY', 'Git delivery is running, so the bot’s chat did not start. Send the message again once it has finished.');
       if (worktrees?.removingFolder(cwd)) throw new HubError('WORKTREE_BUSY', 'The bot’s folder is a worktree that is being removed, so its chat did not start. Choose another folder in its settings.');
-      if (config.engine === 'claude' && config.accountProfileId && accounts.activeProfileId === config.accountProfileId) throw new HubError('PROFILE_BUSY', 'Finish or cancel this Claude account’s login, then send the message again.');
+      if ('accountProfileId' in config && config.accountProfileId && accounts.activeProfileId === config.accountProfileId) throw new HubError('PROFILE_BUSY', 'Finish or cancel this account’s login, then send the message again.');
       const run = await launchRules.start(sessionId, () => manager.start(HOST_OWNER, { sessionId, cwd, config, cols: 100, rows: 30 })); return { runId: run.runId };
     },
     stop: (sessionId, runId) => manager.stop(HOST_OWNER, { sessionId, runId }),
@@ -1908,7 +1936,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // "From a list" fetches from local repositories in smoke tests, as plugins do; never set in use.
   }, process.env.CODING_HUB_TEST_PLUGIN_GIT ? { github: { url: (owner, name) => path.join(process.env.CODING_HUB_TEST_PLUGIN_GIT!, owner, name) } } : {});
   // Hermes turns a Trace that crashed or was ended could not stop: stopped in Hermes' gateway now (docs/hermes.md, Stop).
-  { const left = hermesTurns.list(); if (left.length) cancelHermes(left); }
+  { const left = hermesTurns().list(); if (left.length) cancelHermes(left); }
+  try { for (const { id } of claudeProfiles.forProvider('hermes').list()) { const left = hermesTurns(id).list(); if (left.length) cancelHermes(left, id); } } catch { hostHealth?.record('hermes-cancel-failed'); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
   const longJobs = () => autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running) || Boolean(agentUpdates?.running);
@@ -2498,7 +2527,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // login discovery, preventing a session from racing a credential replacement.
     if (payload && typeof payload === 'object' && 'config' in payload) {
       const config = (payload as { config?: { engine?: string; accountProfileId?: string } }).config;
-      if (config?.engine === 'claude' && config.accountProfileId && accounts.activeProfileId === config.accountProfileId) throw new HubError('PROFILE_BUSY', 'Finish or cancel this profile’s login before starting a channel.');
+      if (config?.accountProfileId && accounts.activeProfileId === config.accountProfileId) throw new HubError('PROFILE_BUSY', 'Finish or cancel this profile’s login before starting a channel.');
     }
     // The shared rules Trace applied for this start by itself go with its reply, or its error (launch-rules.ts), never its events.
     return launchRules.start((payload as { sessionId?: unknown } | null)?.sessionId, () => manager.start(owner, payload));

@@ -263,6 +263,12 @@ export function advertisesFlag(help: string, flag: string): boolean {
 export const GEMINI_USAGE_COMMAND = [1, 1, 11] as const;
 export const GEMINI_USAGE_ARGS = ['-p', '/usage', '--output-format', 'json'];
 export async function checkAuthentication(engine: CLIEngine, executable: Executable, help: string, env: Record<string, string>, version: string | null = null, probe: typeof probeCLI = probeCLI) {
+  if (engine === 'gemini' && env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === 'true') {
+    if (!atLeast(version, 1, 6, 1)) return { state: 'unknown', checkedAt: new Date().toISOString(), message: 'Update agy to 1.6.1 or later to use named profiles.' } as const;
+    const status = await probe(executable, ['login', '--status'], env);
+    const state = status.timedOut ? 'unknown' : status.exitCode === 0 ? 'authenticated' : /not signed in/i.test(status.stdout + status.stderr) ? 'not-authenticated' : 'unknown';
+    return { state, checkedAt: new Date().toISOString(), message: state === 'authenticated' ? 'Gemini reports a configured login.' : 'Connect this Gemini profile in Accounts.' } as const;
+  }
   if (engine === 'gemini') return atLeast(version, ...GEMINI_USAGE_COMMAND) ? classifyAuthentication(engine, await probe(executable, GEMINI_USAGE_ARGS, env)) : classifyAuthentication(engine, { stdout: '', stderr: '', exitCode: null, timedOut: false });
   const command = engine === 'claude' ? 'auth' : 'login';
   const unknown = () => classifyAuthentication(engine, { stdout: '', stderr: '', exitCode: null, timedOut: false });

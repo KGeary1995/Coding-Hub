@@ -297,7 +297,7 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, nameE
       </Section>
       <Section title="Agent and folder">
         <div className="task-form-pair">
-          <BotAgentField engine={form.engine} agents={agents} onChange={(engine) => setForm({ ...form, engine })} />
+          <BotAgentField engine={form.engine} agents={agents} onChange={(engine) => setForm({ ...form, engine, profile: '' })} />
           <BotModelField engine={form.engine} directory={directory} onChange={(model) => setForm({ ...form, engine: { ...form.engine, model } })} />
         </div>
         <BotAccountField engine={form.engine} profile={form.profile ?? ''} saved={Boolean(form.id)} onChange={(profile) => setForm({ ...form, profile })} />

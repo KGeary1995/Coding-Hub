@@ -261,7 +261,7 @@ export class BotChats {
       const bot = bots.find((item) => item.chatSessionId === tile.sessionId); if (!bot || bot.engine.engine !== tile.engine) continue;
       if (bot.engine.engine === 'custom' ? !validResumeId(tile.conversation) : !isUuid(tile.conversation)) continue;
       // A Claude chat's conversation belongs to the account it ran on: kept only while that is still the bot's.
-      const profile = this.host.profileOf(bot); if (bot.engine.engine === 'claude' && (tile.profile ?? null) !== profile) continue;
+      const profile = this.host.profileOf(bot); if ((tile.profile ?? null) !== profile) continue;
       if (this.keepConversation(bot, tile.conversation, profile, tile.cwd ?? null)) changed = true;
     }
     if (changed) { this.keep(); this.push(); }

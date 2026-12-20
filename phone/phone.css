@@ -256,6 +256,9 @@ footer { padding: 0 16px 16px; text-align: center; }
 #app:has(> .tabbar) { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 9; display: flex; padding: 4px calc(8px + env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left)); border-top: 1px solid transparent; background: var(--tr-panel); }
 .tabbar button { flex: 1; min-width: 0; min-height: 64px; flex-direction: column; gap: 4px; padding: 0; border: 0; background: none; color: var(--tr-fg-dim); font: 500 calc(11 * var(--u))/calc(14 * var(--u)) var(--tr-font-ui); }
+.tabbar button:has(.bot-attention-count), .more-pages button:has(.bot-attention-count) { position: relative; }
+.bot-attention-count:not([hidden]) { position: absolute; top: 0; right: 0; min-width: 17px; padding: 1px 4px; border-radius: 12px; background: var(--tr-st-waiting); color: var(--tr-panel); font: 700 11px/15px var(--tr-font-ui); }
+.tabbar .bot-attention-count:not([hidden]) { right: auto; left: calc(50% + 6px); top: 4px; }
 .tabbar svg { box-sizing: content-box; padding: 4px 16px; border-radius: var(--tr-r-chip); }
 @media (hover: hover) { .tabbar button:hover:not(:disabled) { background: none; color: var(--tr-fg); } }
 .tabbar button.active { color: var(--tr-fg-strong); } .tabbar button.active svg { background: var(--tr-accent-soft); color: var(--tr-accent); }

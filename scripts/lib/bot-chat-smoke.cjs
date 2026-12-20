@@ -117,10 +117,35 @@ async function botChatSmoke() {
     await shoot('conversation');
 
     // A Codex bot beside it: a chat of its own (Codex's app server), in a thread of its own, while Scout's is still there.
-    const vera = (await ok({ action: 'bot-save', bot: chatBot('Vera', 'codex') })).bots.find((item) => item.name === 'Vera');
+    const profile = await page.evaluate(() => window.codingHub.accounts({ action: 'profile-create', provider: 'codex', name: 'Vera account' }));
+    assert.ok(profile.ok);
+    const vera = (await ok({ action: 'bot-save', profile: profile.value.id, bot: chatBot('Vera', 'codex') })).bots.find((item) => item.name === 'Vera');
     await openBot(vera); assert.ok(!(await thread()).includes('hello there'), 'another bot’s conversation is shown');
     await say('hello codex', 'Vera'); await until(async () => (await thread()).includes('Reply 1 to: hello codex'), 'the Codex bot’s reply');
     assert.equal(await page.locator('.session-tile').count(), 0);
+    assert.ok((await botChatLog(log)).some((entry) => entry.home === path.join(root, 'storage', 'codex-profiles', profile.value.id)));
+    await say('choose the theme', 'Vera');
+    const popup = page.locator('.bot-talk .chat-question-popup');
+    const bell = page.locator('.tr-tabs .tr-bot-attention');
+    await bell.waitFor(); assert.equal(await bell.textContent(), '1');
+    await page.locator('.bot-roster .bot-needs-bell').waitFor();
+    await openView(page, 'Workspace'); await bell.waitFor();
+    await openBot(vera);
+    await popup.getByText('Dark', { exact: true }).click();
+    assert.equal(await popup.getByRole('button', { name: 'Send answers' }).isDisabled(), true);
+    await popup.getByPlaceholder('Type your answer').fill('Night');
+    await shoot('questions');
+    await popup.getByText('Later', { exact: true }).click();
+    const inline = page.locator('.bot-talk .chat-thread .chat-questions.open');
+    assert.equal(await inline.getByPlaceholder('Type your answer').inputValue(), 'Night');
+    await inline.getByRole('button', { name: 'Send answers' }).click();
+    const reply = await until(async () => (await botChatLog(log)).find((entry) => entry.type === 'question-answer'), 'Codex received the answers');
+    assert.deepEqual(reply.answers, { theme: { answers: ['Dark'] }, name: { answers: ['Night'] } });
+    await bell.waitFor({ state: 'detached' });
+    await say('ask and keep working', 'Vera');
+    await popup.getByText('Large', { exact: true }).click();
+    await popup.getByRole('button', { name: 'Send answer', exact: true }).click();
+    await until(async () => (await botChatLog(log)).some((entry) => entry.type === 'recv' && entry.text.includes('1. Large')), 'Codex received an answer after its turn ended');
     await say('approve commit', 'Vera');
     await allow.click();
     await until(async () => (await thread()).includes('Decision: accept'), 'one-time Codex approval');

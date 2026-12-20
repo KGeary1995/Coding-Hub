@@ -28,7 +28,7 @@ if ((args[0] === 'auth' || args[0] === 'login') && args[1] === 'status') { if (a
 const out = (value) => process.stdout.write(JSON.stringify(value) + '\n');
 
 if (ENGINE === 'codex' && args[0] === 'app-server') {
-  log({ type: 'start', mode: 'app-server', botPrompt: args.join(' ').includes('BOT-CHAT-RULE') });
+  log({ type: 'start', mode: 'app-server', home: process.env.CODEX_HOME, botPrompt: args.join(' ').includes('BOT-CHAT-RULE') });
   let thread = null; let turn = 0; let file = null; let pending = null;
   const keep = (payload) => { if (file) fs.appendFileSync(file, JSON.stringify({ type: 'response_item', timestamp: new Date().toISOString(), payload }) + '\n'); };
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
@@ -36,6 +36,11 @@ if (ENGINE === 'codex' && args[0] === 'app-server') {
     if (message.id === undefined) return;
     const { method, params = {} } = message;
     if (pending && message.id === 0 && message.result) {
+      if (pending.question) {
+        log({ type: 'question-answer', answers: message.result.answers });
+        out({ method: 'turn/completed', params: { threadId: thread, turn: { id: pending.id, status: 'completed' } } });
+        pending = null; return;
+      }
       const decision = message.result.decision;
       log({ type: 'codex-answer', decision });
       out({ method: 'item/completed', params: { threadId: thread, item: { type: 'agentMessage', id: randomUUID(), text: pending.panel && decision === 'accept' ? 'REPORT: README.md:1 | fixture evidence' : 'Decision: ' + decision } } });
@@ -57,6 +62,19 @@ if (ENGINE === 'codex' && args[0] === 'app-server') {
       keep({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
       out({ id: message.id, result: { turn: { id } } });
       out({ method: 'turn/started', params: { threadId: thread, turn: { id } } });
+      if (text.includes('ask and keep working')) {
+        out({ method: 'item/completed', params: { threadId: thread, turnId: id, item: { type: 'agentMessage', delivery: 'async', id: item, questions: [{ title: 'Choose a size', options: ['Small', 'Large'] }] } } });
+        out({ method: 'turn/completed', params: { threadId: thread, turn: { id, status: 'completed' } } });
+        return;
+      }
+      if (text.includes('choose the theme')) {
+        pending = { id, question: true };
+        out({ id: 0, method: 'item/tool/requestUserInput', params: { threadId: thread, turnId: id, itemId: item, questions: [
+          { id: 'theme', header: 'Theme', question: 'Which theme?', options: [{ label: 'Light', description: 'For daylight' }, { label: 'Dark', description: 'For night' }], isOther: false },
+          { id: 'name', header: 'Title', question: 'What name?', options: null }
+        ] } });
+        return;
+      }
       // Like a fresh app-server process, start the server request counter at zero.
       if (text.includes('approve commit') || text.includes('panel shell check')) {
         pending = { id, panel: text.includes('form REPORT:') };

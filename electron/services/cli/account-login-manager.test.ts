@@ -77,6 +77,18 @@ describe('account setup independent of project sessions', () => {
       await expect(manager.execute(7, { action: 'login', provider: 'codex', profileId: profile.id, cols: 80, rows: 24 })).rejects.toMatchObject({ code: 'INVALID_ACCOUNT_REQUEST' });
     } finally { await manager.close(); fs.rmSync(root, { recursive: true, force: true }); }
   });
+  it.each([['codex', 'CODEX_HOME', 'login'], ['gemini', 'HOME', 'login'], ['hermes', 'HERMES_HOME', 'portal']] as const)('uses the %s profile for the sign-in terminal', async (provider, key, command) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-login-profile-'));
+    const profiles = new ClaudeProfiles(root); const pty = new FakePty();
+    const spawn = vi.fn((_file: string, _args: string[], _options: unknown) => pty as unknown as IPty);
+    const manager = new AccountLoginManager(() => {}, { profiles, hermes: async () => discovery('hermes').executable, inspect: async (name) => discovery(name), spawn, openGuide: async () => {}, stopDependencies: { platform: 'linux', signalGroup: () => {} } });
+    try {
+      const { id } = await manager.execute(7, { action: 'profile-create', provider, name: 'Work' }) as { id: string };
+      await manager.execute(7, { action: 'login', provider, profileId: id, cols: 80, rows: 24 });
+      expect(spawn.mock.calls[0][1]).toContain(command);
+      expect(spawn.mock.calls[0][2]).toMatchObject({ env: { [key]: profiles.forProvider(provider).directory(id) } });
+    } finally { await manager.close(); fs.rmSync(root, { recursive: true, force: true }); }
+  });
   it('lists Gemini (agy) with the others, signs in by starting it plainly, and opens the install page Google gives (2026-12-13)', async () => {
     const { manager, spawn, openGuide } = fixture();
     expect(((await manager.execute(7, { action: 'status' })) as { provider: string }[]).map((item) => item.provider)).toEqual(['claude', 'codex', 'gemini', 'github']);
