@@ -2,6 +2,14 @@
 
 How to build, run and test Trace from source. [architecture.md](architecture.md) explains how the code fits together, and [windows-releases.md](windows-releases.md) covers packaging and publishing. Problems are in [troubleshooting.md](troubleshooting.md).
 
+## Pull request documentation
+
+Every pull request runs **Documentation coverage**. Update the README, a guide under `docs/` (Markdown, MDX, reStructuredText or text), or the root AGENTS, CLAUDE or CONTRIBUTING Markdown file. When those already cover the change, add a line like this to the PR description.
+
+> Documentation: The existing retry guide already describes this behavior.
+
+Use the line without the quote marker. Editing the description reruns the check. The check looks for a change or explanation. Reviewers still verify accuracy. Run `node --test scripts/documentation.node-test.cjs` to check the rules locally.
+
 ## Prerequisites
 
 | Need | Why |
