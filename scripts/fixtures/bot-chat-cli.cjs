@@ -59,7 +59,7 @@ if (ENGINE === 'codex' && args[0] === 'exec' && args.includes('--ephemeral') && 
     if (method === 'initialize') out({ id: message.id, result: { userAgent: 'bot-chat-stand-in' } });
     else if (method === 'model/list') out({ id: message.id, result: { data: [], nextCursor: null } });
     else if (method === 'thread/start' || method === 'thread/resume') {
-      thread = params.threadId ?? randomUUID(); log({ type: 'thread', method, thread, instructions: JSON.stringify(params).includes('BOT-CHAT-RULE') });
+      thread = params.threadId ?? randomUUID(); log({ type: 'thread', method, thread, excludeTurns: params.excludeTurns, instructions: JSON.stringify(params).includes('BOT-CHAT-RULE') });
       const now = new Date(); const dir = path.join(process.env.CODEX_HOME, 'sessions', String(now.getUTCFullYear()), String(now.getUTCMonth() + 1).padStart(2, '0'), String(now.getUTCDate()).padStart(2, '0')); fs.mkdirSync(dir, { recursive: true });
       const found = method === 'thread/resume' ? fs.readdirSync(dir).find((name) => name.includes(thread)) : null;
       file = path.join(dir, found ?? `rollout-${thread}.jsonl`);
