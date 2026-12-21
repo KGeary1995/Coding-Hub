@@ -1,5 +1,14 @@
 ## What's new
 
+1.90.0 lets a bot team build on each other’s work, test the result in Docker and send one draft pull request.
+
+- **Combine related changes.** In the Team room dashboard, allow reviewed source edits and choose one combined worktree. Each job sees the edits approved so far. The lead reviews the full change before Trace opens an optional draft. You decide when to merge.
+- **Check the reviewed code in Docker.** For npm projects, choose local Docker or a trusted SSH context named `trace-cloud`. Pull `node:22-bookworm` on that engine first. The engine receives the tracked snapshot, including any committed secrets. Agent sign-ins stay on your computer. Test network access starts off.
+- **Let the team fix a failed check.** Allow up to three attempts to repair a failed typecheck or test. Each repair goes through review and a fresh check. Docker workflows require passing checks on the exact revision sent for a draft.
+- **Reuse settings and review past runs.** Save workflow profiles, set limits on elapsed time, idle time and estimated cost, and open **Runs** to see job results, changed files and review decisions.
+- **Follow work from your phone.** Open **More → Bots** to see progress and check results. Phones with **Can start and stop agents** can pause, resume or cancel an objective. Start new objectives on the computer.
+- **Diagnose failed npm checks.** Trace points out missing dependencies or changes to project setup that may explain a failure.
+
 1.89.2 makes bot teams easier to scan on a phone and shows default reasoning levels.
 
 - **Find a bot and open its chat.** Search by name, role or provider. Open the Team room above the roster, tap a bot for its schedule and settings, or choose Manage for team controls. Requests and unread counts stay visible.
