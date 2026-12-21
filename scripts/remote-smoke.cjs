@@ -504,6 +504,10 @@ else if (args.startsWith('serve --bg --https=443')) {
     await team.locator(`#bot-${veraId}`).waitFor(); await loose.locator(`#bot-${botId}`).waitFor();
     assert.equal(await team.locator(`#bot-${botId}`).count(), 0, 'a bot with its own folder is not under the project’s team'); assert.match(await team.locator(`#bot-${veraId}`).innerText(), /Vera\s*Ready[\s\S]*Reviewer · Claude Code/);
     assert.match(await team.locator('.bot-team-line').innerText(), /^1 bot$/);
+    const search = phone.getByRole('searchbox', { name: 'Find a bot' });
+    await search.fill('reviewer'); await loose.locator(`#bot-${botId}`).waitFor({ state: 'detached' });
+    const info = team.locator('.bot-info'); await info.locator('summary').click(); assert.equal(await info.locator('.bot-detail').isVisible(), true);
+    await search.fill(''); await loose.locator(`#bot-${botId}`).waitFor();
     // What the computer sends: the teams, by a key that is no folder; nothing of the project's path but its last part.
     const sent = await asPhone('/api/bots'); assert.equal(sent.status, 200); const sentTeam = sent.body.teams.find((item) => item.name === teamName); assert.match(sentTeam.key, /^t[0-9a-f]{20}$/);
     assert.deepEqual(sent.body.teams.map((item) => [item.name, item.paused, item.own === true]), [[teamName, false, false], ['Not in a project', false, true]]); assert.equal(sent.body.bots.find((item) => item.id === veraId).teamKey, sentTeam.key);
@@ -555,6 +559,8 @@ else if (args.startsWith('serve --bg --https=443')) {
     // Allowed now: Pause the team on the phone pauses it on the computer, the phone says so in the computer's words, and Resume the team turns it on again.
     // A phone that may start agents saves a skill (docs/bots.md, section 24.9): one without its text, or past the Bots page's limit, is refused by the computer's own schema.
     for (const skill of [undefined, { name: 'x', description: '', instructions: ' ' }, { name: 'x', description: '', instructions: 'x'.repeat(20001) }]) { const refused = await asPhone('/api/bot-action', { action: 'skill-approve', botId: veraId, routineId: veraId, ...(skill ? { skill } : {}) }); assert.equal(refused.status, 400, 'a skill that does not keep to the Bots page’s limits is refused'); }
+    assert.equal(await team.getByRole('button', { name: /Pause the team/ }).count(), 0);
+    await team.getByRole('button', { name: 'Manage', exact: true }).click();
     await team.getByRole('button', { name: `Pause the team ${teamName}`, exact: true }).click();
     await team.getByRole('button', { name: `Resume the team ${teamName}`, exact: true }).waitFor(); await team.locator(`#bot-${veraId}`).filter({ hasText: 'Paused with the team' }).waitFor();
     await team.locator('.bot-paused').filter({ hasText: 'This team is paused' }).waitFor(); assert.equal((await hostVera()).teamPaused, true, 'the phone’s team pause holds the team on the computer');
