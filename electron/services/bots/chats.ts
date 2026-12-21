@@ -15,7 +15,7 @@ import { load, save } from '../workbench/local-store';
  * Bots' chats on the Bots page (docs/bots.md, section 22): the host runs each one itself (PtyManager's HOST_OWNER), with
  * no tile and nothing in the saved workspace. A chat starts when a message is for it (the person's, a routine's, a
  * hand-off's, a turn from Discord), resumes the conversation kept for its bot, and stops once it has had nothing to do for
- * BOT_CHAT_IDLE_MS. At most BOT_CHAT_LIMIT run at once, beside the channels: a fifth stops the one idle longest (never one
+ * BOT_CHAT_IDLE_MS. At most BOT_CHAT_LIMIT run at once, beside the channels: another stops the one idle longest (never one
  * mid-reply, waiting for an approval, or being written in), and when all are busy the work waits and says so. A bot whose
  * chat is a channel in the workspace keeps it there: the window runs that one, as before.
  */
