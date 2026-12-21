@@ -11,7 +11,7 @@ import { loadRoom, roomAnswer, roomDrafts, roomSeen, roomSendKept, roomShown, ro
 import { RoomDetails, turnSplit } from './RoomTurns';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { showNotice } from '../../state/page-notice';
-import { followOnResize, followsBottom, ThreadItems, WatchOnly, type Answer, type ThreadEntry } from '../chat/ChatParts';
+import { useFollowOnResize, followsBottom, ThreadItems, WatchOnly, type Answer, type ThreadEntry } from '../chat/ChatParts';
 import { Markdown } from '../chat/Markdown';
 import type { SeatView } from '../chat/seat-view';
 import { focusLost } from '../focus-return';
@@ -362,7 +362,7 @@ export function TeamRoom({ team, pausedAll, busy, lead, onAddBot, onResumeTeam, 
   const mark = useMemo(() => roomMark(room?.view?.messages ?? []), [room?.view]);
   useLayoutEffect(() => { const element = scroller.current; if (element && pinned.current) element.scrollTop = element.scrollHeight; }, [room?.view, threadList]);
   useEffect(() => { if (!away) { seenMark.current = mark; setNewer(false); } else if (mark !== seenMark.current) setNewer(true); }, [away, mark]);
-  useEffect(() => { const element = scroller.current; if (!element || typeof ResizeObserver === 'undefined') return; return followOnResize(element, pinned, ResizeObserver); }, []);
+  useFollowOnResize(scroller, pinned, child);
   useLayoutEffect(() => { const area = input.current; if (!area) return; if (!draft.text) { area.style.height = ''; return; } area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; }, [draft.text]);
   /**
    * The control that had the keyboard left with its action (Stop, a bot offered): the message box takes it, not the page.

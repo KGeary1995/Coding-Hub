@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, RotateCcw, Settings2, Sparkle, Square, TerminalSquare, TriangleAlert, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
 import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, toolSummary, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState, type SubagentStep } from '../../../shared/chat';
@@ -373,6 +373,14 @@ export function followsBottom(element: HTMLElement, lastTop: { current: number }
 export function followOnResize(element: { scrollTop: number; scrollHeight: number }, pinned: { current: boolean }, Observer: new (callback: () => void) => { observe: (target: never) => void; disconnect: () => void }) {
   const observer = new Observer(() => { if (pinned.current) element.scrollTop = element.scrollHeight; }); observer.observe(element as never);
   return () => observer.disconnect();
+}
+
+/** Popping out or docking Bots moves the same DOM into another document. Rebind after the portal has moved. */
+export function useFollowOnResize(scroller: RefObject<HTMLDivElement>, pinned: { current: boolean }, child: Window | null) {
+  useEffect(() => {
+    const element = scroller.current; const Observer = element?.ownerDocument.defaultView?.ResizeObserver;
+    if (element && Observer) return followOnResize(element, pinned, Observer);
+  }, [scroller, pinned, child]);
 }
 /**
  * After an answer or a closed question takes away the control that had the focus, the focus goes to `target` (the message

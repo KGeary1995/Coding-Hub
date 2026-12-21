@@ -100,41 +100,51 @@ async function botRoomSmoke({ restart = false, approvals = restart, resize = fal
         return { widths: widths.size, rows: thread.querySelectorAll('[data-room-item]').length, elements: thread.querySelectorAll('*').length, resizeMs: Math.round(times.reduce((sum, x) => sum + x, 0)), worstMs: Math.round(Math.max(...times)) };
       });
       console.log('Room measurements', JSON.stringify({ load, ...stats }));
-      const initial = await page.evaluate(() => [innerWidth, innerHeight]);
-      const thread = page.locator('.bot-room .chat-thread');
-      const atEnd = () => thread.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop < 4);
-      const resizeWindow = async (large, maximize = false) => {
-        const start = Date.now();
-        await app.evaluate(({ BrowserWindow }, { large, maximize }) => {
-          const win = BrowserWindow.getAllWindows()[0];
-          if (!maximize) win.setFullScreen(large);
-          else if (large) win.maximize();
-          else win.unmaximize();
-        }, { large, maximize });
-        await page.waitForFunction(([w, h, large]) => (innerWidth !== w || innerHeight !== h) === large, [...initial, large], { timeout: 12000 });
-        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-        return Date.now() - start;
-      };
-      const transitions = [];
-      for (let i = 0; i < 3; i++) {
-        await resizeWindow(true); transitions.push(await resizeWindow(false));
-        await until(atEnd, 'latest result stays in view after full screen', 1500);
-      }
-      console.log('Full screen to windowed (ms)', transitions);
-      await resizeWindow(true, true); console.log('Resized from maximized (ms)', await resizeWindow(false, true));
-      await until(atEnd, 'latest result stays in view after restore', 1500);
       assert.ok(stats.rows < 100 && stats.widths > 1);
-      await thread.evaluate((node) => { node.scrollTop = 0; });
-      await thread.locator('.chat-latest').waitFor();
-      await resizeWindow(true); await resizeWindow(false);
-      assert.equal(await atEnd(), false, 'resizing leaves the reader in history');
-      await page.getByRole('button', { name: 'Show earlier messages' }).click();
-      await until(async () => await thread.locator('[data-room-item]').count() === stats.rows * 2, 'one more page');
-      assert.ok(await thread.evaluate((node) => node.scrollTop > 0), 'older messages appear above the previous page');
-      await thread.locator('.chat-latest').click();
-      await until(async () => await thread.locator('[data-room-item]').count() === stats.rows, 'back to the latest page');
-      await until(atEnd, 'latest after paging');
-      await box().fill('Draft after resizing'); assert.equal(await box().inputValue(), 'Draft after resizing');
+      for (const detached of [false, true]) {
+        if (detached) {
+          const popup = app.waitForEvent('window', { timeout: 12000 });
+          await page.getByRole('button', { name: 'Pop out Bots' }).click();
+          page = await popup; page.setDefaultTimeout(10000);
+          page.on('pageerror', (error) => errors.push(error.stack ?? String(error)));
+          await page.locator('.bot-room-result').getByText('Review 249', { exact: true }).waitFor();
+          assert.equal(await box().inputValue(), 'Draft after resizing');
+        }
+        const browserWindow = await app.browserWindow(page);
+        const initial = await page.evaluate(() => [innerWidth, innerHeight]);
+        const thread = page.locator('.bot-room .chat-thread');
+        const atEnd = () => thread.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop < 4);
+        const resizeWindow = async (large, maximize = false) => {
+          const start = Date.now();
+          await browserWindow.evaluate((win, { large, maximize }) => {
+            if (!maximize) win.setFullScreen(large);
+            else if (large) win.maximize();
+            else win.unmaximize();
+          }, { large, maximize });
+          await page.waitForFunction(([w, h, large]) => (innerWidth !== w || innerHeight !== h) === large, [...initial, large], { timeout: 12000 });
+          await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+          return Date.now() - start;
+        };
+        const transitions = [];
+        for (let i = 0; i < 3; i++) {
+          await resizeWindow(true); transitions.push(await resizeWindow(false));
+          await until(atEnd, 'latest result stays in view after full screen', 1500);
+        }
+        console.log('Full screen to windowed (ms)', transitions);
+        await resizeWindow(true, true); console.log('Resized from maximized (ms)', await resizeWindow(false, true));
+        await until(atEnd, 'latest result stays in view after restore', 1500);
+        await thread.evaluate((node) => { node.scrollTop = 0; });
+        await thread.locator('.chat-latest').waitFor();
+        await resizeWindow(true); await resizeWindow(false);
+        assert.equal(await atEnd(), false, 'resizing leaves the reader in history');
+        await page.getByRole('button', { name: 'Show earlier messages' }).click();
+        await until(async () => await thread.locator('[data-room-item]').count() === stats.rows * 2, 'one more page');
+        assert.ok(await thread.evaluate((node) => node.scrollTop > 0), 'older messages appear above the previous page');
+        await thread.locator('.chat-latest').click();
+        await until(async () => await thread.locator('[data-room-item]').count() === stats.rows, 'back to the latest page');
+        await until(atEnd, 'latest after paging');
+        await box().fill('Draft after resizing'); assert.equal(await box().inputValue(), 'Draft after resizing');
+      }
       assert.deepEqual(errors, []); return;
     }
     await openView(page, 'Bots'); await page.locator('.bot-teams').waitFor();
