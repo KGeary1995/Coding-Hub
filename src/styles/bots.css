@@ -376,3 +376,29 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
 /* The page's folds (How this works, For developers, a run's Answer) are at least 24 px tall to click, not a 16 px line of words. */
 :is(.bots-panel, .bot-sheet, .discord-card) :is(.ui-how, .bot-runs details) > summary { min-height: 24px; }
 .bot-runs details > summary { width: fit-content; }
+
+/* Team dashboard */
+.team-ops { width: min(760px, 94vw); max-height: 86vh; padding: 0; color: var(--tr-fg); background: var(--tr-panel); border: 1px solid var(--tr-line); border-radius: var(--tr-r-overlay); box-shadow: var(--tr-shadow-overlay); font: 14px/1.5 var(--tr-font-ui); overflow-wrap: anywhere; }
+.team-ops[open] { display: flex; flex-direction: column; }
+.team-ops::backdrop { background: var(--tr-scrim); }
+.team-ops header, .team-ops nav, .team-ops .ops-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.team-ops header { justify-content: space-between; padding: 18px 24px 10px; font-size: 18px; }
+.team-ops nav { padding: 0 24px; gap: 4px 18px; border-bottom: 1px solid var(--tr-line); }
+.team-ops nav button { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--tr-fg-muted); padding: 9px 0; cursor: pointer; }
+.team-ops nav button[aria-pressed=true] { color: var(--tr-accent); border-color: currentColor; }
+.team-ops section { padding: 20px 24px; min-height: 0; overflow: auto; }
+.team-ops small { display: block; font-size: 12px; color: var(--tr-fg-muted); }
+.team-ops p { white-space: pre-wrap; margin: 8px 0 14px; }
+.team-ops label { display: block; margin: 12px 0; }
+.team-ops textarea, .team-ops input[type=number] { display: block; width: 100%; background: var(--tr-bg); color: inherit; padding: 9px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); font: inherit; }
+.team-ops textarea { min-height: 90px; resize: vertical; }
+.team-ops input, .team-ops progress { accent-color: var(--tr-accent); }
+.team-ops progress { width: 100%; }
+.team-ops input[type=checkbox] { margin-right: 8px; }
+.team-ops .ops-row label { flex: 1; min-width: 105px; }
+.team-ops .ops-row strong { margin-right: auto; }
+.team-ops article, .team-ops details, .team-ops td { border-top: 1px solid var(--tr-line-faint); padding: 12px 0; }
+.team-ops summary { cursor: pointer; color: var(--tr-fg-strong); }
+.team-ops table { width: 100%; text-align: left; font-variant-numeric: tabular-nums; margin: 12px 0; }
+.team-ops td, .team-ops th { font-size: 13px; padding: 8px 6px; }
+.team-ops th { color: var(--tr-fg-muted); }

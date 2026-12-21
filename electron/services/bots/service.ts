@@ -23,6 +23,7 @@ import type { SpawnRequest } from '../runner/protocol';
 import type { FiredRun, RoutineStop, RunnerRoutine } from '../runner/routines';
 import { LeadFileReviews, type Reference, type ReviewContext } from './lead-files';
 import type { FileRequest } from '../chat/file-request';
+import { Objectives, type ObjectiveHost } from './objectives';
 import { dailyArgs, freshArgs, readFresh, type FreshResult, type OwnOnly } from './fresh';
 import { claudeOwnSettings, codexOwnConfig } from './isolate';
 import { botInputSchema, botSkillSchema, BotStore, routineInputSchema } from './store';
@@ -89,9 +90,10 @@ export interface BotHost {
   /** A Claude account profile's folder (claude-profiles.ts); throws when the profile is gone. */
   claudeHome?(profileId: string, provider?: import('../../../shared/accounts').ProfileProvider): string;
   /** Finds the bot's CLI and seals a fresh run's spawn (program, arguments, environment, folder), signed in as its profile (`profileOf`). */
-  prepare(bot: Bot, args: (info: EngineInfo) => string[], stdin: string): Promise<SealedSpawn>;
+  objectives?: ObjectiveHost;
+  prepare(bot: Bot, args: (info: EngineInfo) => string[], stdin: string, profileOverride?: string | null): Promise<SealedSpawn>;
   /** Runs a sealed spawn in Trace; `done` has its output. */
-  run(spawn: SealedSpawn, minutes: number): { done: Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>; stop(): void };
+  run(spawn: SealedSpawn, minutes: number): { pid?: number; done: Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>; stop(): void };
   /** The background runner, when it is on. */
   /** `cancelRoutines`: stops these bots' runs going in it (a pause); their records once ended, false from an earlier runner that cannot, null when it cannot say. */
   runner(): { setRoutines(table: RunnerRoutine[], start: boolean, stop?: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }>; cancelRoutines?(stops: RoutineStop[]): Promise<FiredRun[] | null | false> } | null;
@@ -297,6 +299,7 @@ const sameDay = (iso: string | undefined, now: Date) => Boolean(iso) && new Date
  * gets for the next time Trace is away.
  */
 export class BotService {
+  readonly objectives: Objectives;
   readonly fileReviews: LeadFileReviews;
   readonly store: BotStore; private queue: Queued[] = []; private active = new Map<string, Active>();
   /** Why each routine the runner should keep could not be sealed (its view says so), by routine id. */
@@ -333,11 +336,30 @@ export class BotService {
   private purges = new Map<string, ReturnType<typeof setTimeout>>();
   constructor(root: string, private host: BotHost, private now = () => new Date()) {
     this.store = new BotStore(root, now, host.cipher);
-    this.fileReviews = new LeadFileReviews(host, (id) => this.reviewContext(id), (lead, id) => {
+    const reserve = (lead: Bot, id: string) => {
       if (this.usedToday(lead, this.now()) >= lead.budgets.runsPerDay) return false;
       this.store.countStart(lead.id, id, this.now().toISOString());
       return this.store.startsToday(lead.id).has(id);
-    }, (team, text) => { this.roomPost(team, { kind: 'note', text }); });
+    };
+    const post = (team: string, text: string) => this.roomPost(team, { kind: 'note', text });
+    this.fileReviews = new LeadFileReviews(host, (id) => this.reviewContext(id), reserve, post);
+    this.objectives = new Objectives(root, host, {
+      reserve, post, profile: b => this.profileOf(b),
+      alert: (bot, text) => { this.notifier.tell({ botId: bot.id, routineId: bot.id, title: bot.name, rule: text }); },
+      team: directory => {
+        const { record, bots } = this.teamAt(directory);
+        if (!record) throw new HubError('TEAM_MISSING', 'Choose a team lead first.');
+        const busy = new Set([...this.active.keys(), ...this.starting, ...this.queue.map(q => q.botId),
+          ...bots.filter(b => this.atTable(b) || this.runnerGoing(b.id) || host.objectives?.busy?.(b)).map(b => b.id)]);
+        return { ...record, bots, paused: this.store.data().pausedAll || record.paused, busy };
+      },
+      queue: id => {
+        const { messages } = this.rooms.read(id);
+        const asks = new Map(messages.map(m => [m.id, m.kind === 'person' ? m.ask : '']));
+        return messages.flatMap(m => m.kind === 'work' && (m.state === 'waiting' || m.state === 'working') ?
+          [{ name: m.name, at: m.at, state: m.state, job: asks.get(m.request)?.slice(0, 240) || 'Team request' }] : []);
+      },
+    });
     this.extra = new BotExtra(root); this.teams = new BotTeams(root, now); this.trash = new BotTrash(root);
     // The phone's alerts wait out quiet hours; desktop notifications are left out of them; Discord gets them at once, silent then.
     this.notifier = new BotNotifier(root, [{ quiet: 'hold', send: (note) => this.host.botAlert?.(note.botId, note.title, note.body) ?? false }, { quiet: 'drop', send: (note) => this.host.notify(note.title, note.body) },
@@ -351,22 +373,23 @@ export class BotService {
    * A run is being delivered, a fresh run goes on in Trace, or a Team room request is being worked on in a bot's chat
    * (docs/bots.md, section 23): updates and backups wait (AGENTS.md rule 9). A routine's turn in a chat is the chat's, as before.
    */
-  get running() { return this.fileReviews.running || [...this.active.values()].some((item) => item.where === 'fresh' || Boolean(item.room)) || this.delivering > 0 || this.opening.size > 0; }
+  get running() { return this.objectives.running || this.fileReviews.running || [...this.active.values()].some((item) => item.where === 'fresh' || Boolean(item.room)) || this.delivering > 0 || this.opening.size > 0; }
   private delivering = 0; private starting = new Set<string>();
   /** The CLIs routines run outside a channel now: a fresh run here, or one the runner still runs. Agent updates wait for them (cli/agent-updates.ts). */
   freshEngines(): Set<string> {
     const engines = new Set<string>(); let saved: Bot[]; try { saved = this.store.bots(); } catch { return engines; }
-    for (const bot of saved) if (this.active.get(bot.id)?.where === 'fresh' || this.runnerGoing(bot.id)) engines.add(bot.engine.engine);
+    for (const bot of saved) if (this.objectives.busy(bot.id) || this.active.get(bot.id)?.where === 'fresh' || this.runnerGoing(bot.id)) engines.add(bot.engine.engine);
     return engines;
   }
   /** Task routines whose run's channel is being opened. */
   private opening = new Set<string>();
 
   /** `changed`: the window and the tray read the bots again (the tray offers Stop all channels and quit when routines are armed). */
-  start() { this.purgeRemoved(); this.reconcile(); this.halted = false; if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); this.host.changed(); }
+  start() { this.purgeRemoved(); this.reconcile(); this.halted = false;
+    try { this.objectives.start(this.teams.records()); } catch { /* Teams unavailable. */ } if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); this.host.changed(); }
   /** The local webhook listener runs while some routine takes webhooks (paused ones too: they answer 401, as on the phone server). */
   private syncHooks() { let on = false; try { on = this.store.bots().some((bot) => bot.routines.some((routine) => routine.trigger.kind === 'webhook')); } catch { /* Unreadable: as it was. */ return; } this.host.hooks?.want(on); }
-  stop() { this.fileReviews.cancel(); if (this.timer) clearInterval(this.timer); this.timer = null; }
+  stop() { this.objectives.close(); this.fileReviews.cancel(); if (this.timer) clearInterval(this.timer); this.timer = null; }
   private reconciled = false;
   /** Runs an earlier Trace left going in a bot's chat, by that chat (reconcile), and the run queued again for each: settled by keptEnded. */
   private cutChats = new Map<string, { botId: string; runId: string; again?: string }>();
@@ -477,7 +500,7 @@ export class BotService {
   pausedBot(bot: Pick<Bot, 'paused' | 'folder'>, teams = this.teams.read()): boolean { return bot.paused || this.teams.paused(bot, teams); }
   private state(bot: Bot, teams = this.teams.read(), pausedAll = this.store.data().pausedAll): BotView['state'] {
     if (this.pausedBot(bot, teams) || pausedAll) return 'paused';
-    if (this.active.has(bot.id)) return 'running';
+    if (this.active.has(bot.id) || this.objectives.busy(bot.id)) return 'running';
     const waiting = this.queue.filter((item) => item.botId === bot.id); return waiting.some((item) => item.heldSince) ? 'held' : waiting.length ? 'queued' : 'idle';
   }
   /** `pausedAll`: every bot's switch, read once by a caller that draws many bots (bots.json is not read again for each). */
@@ -925,6 +948,7 @@ export class BotService {
    */
   private stopWork(bots: readonly Bot[], why: string, say?: string, by: StopBy = 'trace') {
     const ids = new Set(bots.map((bot) => bot.id)); const ended = this.now().toISOString();
+    for (const id of ids) this.objectives.stopAll(id);
     this.fileReviews.cancel((check) => ids.has(check.lead) || ids.has(check.member));
     this.dropQueued((item) => ids.has(item.botId), `Skipped: ${why}`);
     for (const bot of bots) {
@@ -1829,7 +1853,7 @@ export class BotService {
       await this.serial(() => this.collectFired());
       // A paused bot's run the runner still has going (not reached at the pause, or not answered): asked to stop again.
       await this.serial(() => this.cancelInRunner(this.pausedInRunner()));
-      const due = this.host.ready() && !this.host.held(); if (due) { this.queueDue(); await this.dailyTick(); this.inboxTick(); }
+      const due = this.host.ready() && !this.host.held(); if (due) { this.objectives.tick(); this.queueDue(); await this.dailyTick(); this.inboxTick(); }
       this.inboxCheck();
       await this.serial(() => this.sendTable());
       if (due) await this.pump();
@@ -1861,7 +1885,7 @@ export class BotService {
     if (!this.host.ready()) return;
     for (const item of [...this.queue]) {
       // A bot whose run is being started (another pump awaits its chat or its CLI) is not started twice.
-      if (this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item) || this.runnerGoing(item.botId)) continue;
+      if (this.objectives.busy(item.botId) || this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item) || this.runnerGoing(item.botId)) continue;
       if (this.host.held()) return;
       if (item.room?.dailyId && this.starting.size + [...this.active.values()].filter((run) => run.room?.dailyId).length >= BOT_CHAT_LIMIT) continue;
       this.starting.add(item.botId);
@@ -2066,6 +2090,7 @@ export class BotService {
    * runs going while Trace was away are its own and finish.
    */
   stopAll(by: string) {
+    this.objectives.stopAll();
     this.fileReviews.cancel();
     this.store.setPausedAll(true); this.dropQueued(() => true, `Skipped: every bot was stopped from Discord by ${by}.`);
     for (const active of this.active.values()) if (active.where === 'fresh') active.stop?.();

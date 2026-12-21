@@ -8,6 +8,7 @@ import { botHasChat } from '../../../shared/bots';
 import { teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
 import { useChatStore, type ChatItem, type ChatThread } from '../../state/chat-store';
 import { loadRoom, roomAnswer, roomDrafts, roomSeen, roomSendKept, roomShown, roomStop, takeRefused, useBotRooms, type RoomState } from '../../state/bot-rooms';
+import { TeamDashboard } from './TeamDashboard';
 import { RoomDetails, turnSplit } from './RoomTurns';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { showNotice } from '../../state/page-notice';
@@ -241,6 +242,7 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
   let day = '';
   return <section className="bot-main" aria-label="Team room">
     <header className="bot-main-head"><TeamMark size="large" /><div className="bot-main-title"><h2 tabIndex={-1} data-bot-fallback>Team room</h2><p>{roomLine(team, pausedAll)}</p></div>
+      {!watching && team.directory && team.lead && <TeamDashboard key={team.key} directory={team.directory} team={team} />}
       {team.paused && <button type="button" className="button secondary" title="Let the whole team work again" {...whileBusy(busy)} onClick={actions.resumeTeam}><Play aria-hidden="true" />Resume the team</button>}</header>
     <div className="bot-room" data-room={team.key}><div className="chat-view">
       {/* A log, read as it grows: only the conversation. The team's lists, How this works and the banners above it are not conversation, so their changes are not said as such (`aria-live="off"`), and neither is the history a room is first read with (`quiet`). */}

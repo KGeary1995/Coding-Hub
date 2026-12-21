@@ -1,5 +1,12 @@
 ## What's new
 
+1.89.0 adds team objectives and fixes a long wait when reopening large Codex conversations.
+
+- **Resume large conversations.** Trace asks Codex to skip sending a second copy of the saved history. If the opening reply still exceeds the safety limit, Trace reports it immediately.
+- **Give a project team an objective.** Open the Team room dashboard to set limits, choose optional fallback accounts and follow assignments. The lead reviews project checks and proposed edits. Each writing job gets a separate Git worktree. Draft pull requests are optional. You keep merge approval.
+- **Recover work.** Progress survives a restart. Trace retries stalled objective calls, waits through quota limits and asks for help if a delivery might have been interrupted.
+- **Check performance before restarting.** Inspect recent stalls, window and bot resource use, and which jobs block an update or resume afterward.
+
 1.88.1 doubles the number of bot chats that can run at once and makes busy Team rooms faster to resize.
 
 - **Run up to eight bot chats at once.** Your teams share eight bot chat slots, up from four. Your eight workspace channels stay available. When all eight chats are busy, the next request waits for a slot.

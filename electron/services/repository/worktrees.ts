@@ -135,7 +135,7 @@ export class WorktreeService {
     await this.execute({ action: 'worktree-remove', id: record.id }, pushed); return record;
   }
   /** `pushed` (removeFinished only, never from the window): the commit GitHub holds; a worktree with other commits is kept. */
-  async execute(input: unknown, pushed?: string): Promise<ProjectToolsResponse> {
+  async execute(input: unknown, pushed?: string, isolated = false): Promise<ProjectToolsResponse> {
     const parsed = requestSchema.safeParse(input); if (!parsed.success) throw new HubError('INVALID_WORKTREE_REQUEST', 'Invalid worktree request.');
     const request = parsed.data; if (request.action === 'worktree-list') return this.list();
     if (this.busy) throw new HubError('WORKTREE_BUSY', 'A worktree operation is already in progress.');
@@ -153,7 +153,7 @@ export class WorktreeService {
         // Recorded first: a checkout that fails or times out can still leave a worktree and branch behind, which Trace
         // must then remove or at least list.
         try { this.save([...records, record]); } catch { throw new HubError('WORKTREE_STORAGE', 'Worktree records could not be saved, so no worktree was created. Check that Trace’s data folder is writable.'); }
-        try { await git(repository, ['worktree', 'add', '-b', branch, directory, 'HEAD'], true); }
+        try { await git(repository, [...(isolated ? await readOnlyGitOptions(repository) : []), 'worktree', 'add', '-b', branch, directory, 'HEAD'], true); }
         catch (error) {
           // The new branch is at HEAD and nothing was done in the new folder yet, so forcing both away loses no work.
           let left = false;
