@@ -2996,6 +2996,11 @@ approval asked during its turn shows there, as any approval in that bot's chat.
   - **Waiting** says why: the host's note before it ("Vera is in the middle of “Morning check”…") and, in the card,
     "Vera will start this as soon as it is free." or the host's words when it waits for a free chat or for the person to
     stop writing in that bot's chat (23.6).
+- **Room history.** The window draws the latest 40 messages and keeps older active work, approvals and Stop available.
+  **Show earlier messages** adds up to 40 at a time above the current page. Returning to the latest message drops
+  the extra pages from the window. The saved log stays intact. The room and individual bot chats draw folded
+  transcripts only while open, so resizing a busy room takes less work. After a build, run
+  `node scripts/lib/bot-room-smoke.cjs --resize` on Windows to check full screen, restore and paging with a synthetic room.
 - **Following:** the newest message is followed only while the person is at the bottom (`followsBottom`, as a chat);
   scrolled up, a button brings them back, and says **New messages** when something arrived meanwhile: a message added, or
   a card that changed where it stands (its result in place of "Working": `roomMark`), which a count of messages missed.

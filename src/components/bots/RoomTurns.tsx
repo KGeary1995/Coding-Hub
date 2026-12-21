@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Users } from 'lucide-react';
 import { roomTurnHead } from '../../../shared/bot-room';
 import type { ChatItem } from '../../state/chat-store';
@@ -45,6 +45,14 @@ export function roomTurnParts(entries: readonly ThreadEntry[]): TurnPart[] {
   }
   return parts;
 }
+/** Keep the summary and its focus target mounted. Drawing every hidden tool result can cost more than the visible chat. */
+export function RoomDetails({ className, item, summary, children }: { className: string; item?: string; summary: ReactNode; children: () => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <details className={className} data-chat-item={item} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>{summary}</summary>{open && children()}
+  </details>;
+}
+
 /**
  * ChatView's `fold` for a bot's chat: ordinary messages as they are, each room turn folded. `draw` draws entries as the
  * thread does. Every part is drawn in a box of its own, keyed by its first message, whether or not the chat has a room
@@ -52,7 +60,7 @@ export function roomTurnParts(entries: readonly ThreadEntry[]): TurnPart[] {
  */
 export function foldRoomTurns(entries: ThreadEntry[], draw: (entries: ThreadEntry[]) => ReactNode): ReactNode {
   return roomTurnParts(entries).map((part) => !part.room ? <div key={part.key} className="bot-turn-plain">{draw(part.entries)}</div>
-    : <div key={part.key} className="bot-turn-plain"><details className="bot-room-turn" data-chat-item={part.key}>
-      <summary><Users aria-hidden="true" /><span>{part.live ? 'Working on a team room request' : 'Worked on a team room request'}</span><small>Its result is in the team room</small></summary>
-      <div className="bot-room-turn-body">{draw(part.entries)}</div></details>{part.waiting.length > 0 && draw(part.waiting)}{part.after.length > 0 && draw(part.after)}</div>);
+    : <div key={part.key} className="bot-turn-plain"><RoomDetails className="bot-room-turn" item={part.key}
+      summary={<><Users aria-hidden="true" /><span>{part.live ? 'Working on a team room request' : 'Worked on a team room request'}</span><small>Its result is in the team room</small></>}>
+      {() => <div className="bot-room-turn-body">{draw(part.entries)}</div>}</RoomDetails>{part.waiting.length > 0 && draw(part.waiting)}{part.after.length > 0 && draw(part.after)}</div>);
 }

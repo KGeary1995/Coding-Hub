@@ -6,6 +6,7 @@ import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
 import { hiddenSeatIds } from '../../../shared/table-seats';
 import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatRested, chatSent, chatWaiting, holdMessage, chatSuggestionUsed, chatWorking, retryMessage, seatOwner, useChatStore } from '../../state/chat-store';
+import { useBotWindow } from '../../state/bot-window';
 import { seatsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { seatLabels } from '../../state/hierarchy-state';
 import { useHubStore } from '../../state/hub-store';
@@ -22,7 +23,7 @@ import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, approvesPlan, type BarSeat, ChainBar, ChannelHistory, CloseTable, currentStep, emptyThread, followOnResize, followsBottom, FullAccessConfirm, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, refocus, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SendAgain, SuggestedReply, TableBar, takesSuggestion, ThreadItems, type ThreadEntry, useHint, useMergedThread, useSeatAnswers, WaitingMessage, waitsForAnswer, workingText } from './ChatParts';
+import { AGENT, approvesPlan, type BarSeat, ChainBar, ChannelHistory, CloseTable, currentStep, emptyThread, useFollowOnResize, followsBottom, FullAccessConfirm, type ChainSeat, declinesWithMessage, EMPTY, joinsReply, modelName, readImage, refocus, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SendAgain, SuggestedReply, TableBar, takesSuggestion, ThreadItems, type ThreadEntry, useHint, useMergedThread, useSeatAnswers, WaitingMessage, waitsForAnswer, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, withShades, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
@@ -139,7 +140,8 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   useLayoutEffect(() => { const element = scroller.current; if (element && pinned.current) element.scrollTop = element.scrollHeight; }, [chat, entries]);
   useEffect(() => { if (!away) { seenCount.current = entries.length; setNewer(false); } else if (entries.length > seenCount.current) setNewer(true); }, [away, entries.length]);
   // And when the thread changes size while at the bottom (followOnResize).
-  useEffect(() => { const element = scroller.current; if (!element || typeof ResizeObserver === 'undefined') return; return followOnResize(element, pinned, ResizeObserver); }, []);
+  const child = useBotWindow((state) => bot ? state.child : null);
+  useFollowOnResize(scroller, pinned, child);
 
   const attach = async (files: Blob[]) => {
     setError('');
@@ -357,7 +359,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
     </div>}
     {shownSeat?.session && shownView && <p className="table-seated" role="note">{shownView.name}'s own conversation, with what Trace passed to it. Your messages still go to the Round Table.</p>}
     {seatedAt && <p className="table-seated" role="note">At a Round Table: this chat answers there, and you write to it in that channel.</p>}
-    <div className="chat-thread" ref={scroller} onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop); setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
+    <div className="chat-thread" ref={scroller} onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop, pinned.current); setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
       {bot?.lead?.((question) => void send({ text: question, images: [] }))}
       {!entries.length && !bot?.lead && <div className="chat-empty"><MessagesSquare aria-hidden="true" /><strong>{empty.title}</strong><p>{empty.line}</p></div>}
       {bot?.fold ? bot.fold(entries, (part) => <ThreadItems entries={part} table={false} answerFor={answerSeat} view={setViewing} tileAnnounces />)
