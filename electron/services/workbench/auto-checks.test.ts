@@ -47,6 +47,16 @@ describe('automatic checks after a turn', () => {
   }
   const settle = () => vi.advanceTimersByTimeAsync(6000);
 
+  it('points out changed installation scripts before asking for a source fix', async () => {
+    vi.useFakeTimers(); const { folder, checks, statuses, sent } = setup([false]); files.state = 'before';
+    await checks.started(folder);
+    fs.writeFileSync(path.join(folder, 'package.json'), pkg({ postinstall: 'do-not-run', test: 'vitest' }));
+    fs.writeFileSync(path.join(folder, 'package-lock.json'), '{}'); files.state = 'after';
+    checks.turnEnded('s1', folder); await settle();
+    expect(sent[0]).toContain('Project setup changed'); expect(sent[0]).toContain('npm ci');
+    expect(statuses.at(-1)?.output).toContain('Project setup changed');
+    expect(sent[0]).not.toContain('do-not-run');
+  });
   it('runs every check and says they passed', async () => {
     vi.useFakeTimers(); const { folder, checks, statuses, sent, ran } = setup([true, true]);
     checks.turnEnded('s1', folder); await settle();

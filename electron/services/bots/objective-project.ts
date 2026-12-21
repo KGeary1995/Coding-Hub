@@ -109,24 +109,25 @@ export async function verifyTree(goal: Objective, tree: NonNullable<ObjectiveJob
     refuse('The objective branch, commit or remote changed. Inspect the worktree.');
 }
 
-export async function deliverDraft(goal: Objective, job: ObjectiveJob, edits: ReturnType<typeof proposed>, current: () => void) {
-  const tree = job.tree!;
+/** Keep one reviewed Git tree across serial assignments. Never incorporate unrelated index or filesystem edits. */
+export async function checkedSnapshot(goal: Objective, tree: NonNullable<ObjectiveJob['tree']>) {
+  await verifyTree(goal, tree);
+  const dir = tree.directory;
+  const expected = goal.snapshot ?? (await git(dir, ['rev-parse', goal.base + '^{tree}'])).trim();
+  if (!/^[a-f0-9]{40,64}$/.test(expected) || (await git(dir, ['write-tree'])).trim() !== expected ||
+      (await git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'])).split('\0').some(line => line && line[1] !== ' '))
+    refuse('The combined worktree changed outside this objective. Inspect it before resuming.');
+  return expected;
+}
+
+export async function stageReviewed(goal: Objective, tree: NonNullable<ObjectiveJob['tree']>, edits: ReturnType<typeof proposed>, previous: string) {
   const dir = tree.directory;
   const files = edits.map(e => e.name);
-  await verifyTree(goal, tree);
-  if (!goal.origin || !goal.options.draft || !files.length || tree.branch !== 'coding-hub/' + tree.id) refuse('Draft delivery needs explicit approval.');
-  current();
-  // A draft must never publish unrelated local history, even if origin or the active branch changed.
-  const url = 'https://github.com/' + goal.origin + '.git';
-  if ((await git(dir, ['ls-remote', '--get-url', url])).trim() !== url) refuse('Git rewrites the approved remote.');
-  if ((await git(dir, ['ls-remote', '--exit-code', url, 'HEAD'])).trim().split(/\s+/)[0] !== goal.base)
-    refuse('Draft delivery needs the same starting commit as the remote default branch.');
-  current();
   await git(dir, ['add', '--', ...files]);
   // Verify the immutable tree we commit, even if the index changes during review.
   const treeId = (await git(dir, ['write-tree'])).trim();
   if (!/^[a-f0-9]{40,64}$/.test(treeId)) refuse('Could not verify the staged tree.');
-  const staged = (await git(dir, ['diff', '--name-only', '-z', '--no-renames', goal.base, treeId, '--'])).split('\0').filter(Boolean);
+  const staged = (await git(dir, ['diff', '--name-only', '-z', '--no-renames', previous, treeId, '--'])).split('\0').filter(Boolean);
   if (staged.length !== files.length || !staged.every(name => files.includes(name))) refuse('Unexpected staged changes. Inspect the worktree.');
   for (const edit of edits) {
     const entry = await git(dir, ['ls-tree', treeId, '--', edit.name]);
@@ -135,6 +136,35 @@ export async function deliverDraft(goal: Objective, job: ObjectiveJob, edits: Re
     if (stagedText.replace(/\r\n/g, '\n') !== edit.next.replace(/\r\n/g, '\n')) refuse('The staged files changed after approval.');
   }
   await git(dir, ['diff', '--check', '--no-ext-diff', '--no-textconv', goal.base, treeId, '--']);
+  return treeId;
+}
+
+export async function reviewedDiff(goal: Objective, dir: string, revision: string) {
+  const diff = await git(dir, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--unified=2', goal.base, revision, '--']);
+  if (!diff.trim()) refuse('No changes remain in the combined branch.');
+  if (diff.length > 32000 || redactSecrets(diff).redacted) refuse('The combined diff is large or sensitive. Review the worktree manually.');
+  return diff;
+}
+
+export async function deliverDraft(goal: Objective, job: ObjectiveJob, edits: ReturnType<typeof proposed>, current: () => void) {
+  const tree = job.tree!;
+  const dir = tree.directory;
+  const files = edits.map(e => e.name);
+  await verifyTree(goal, tree);
+  if (!goal.origin || !goal.options.draft || (!files.length && !goal.snapshot) || tree.branch !== 'coding-hub/' + tree.id) refuse('Draft delivery needs explicit approval.');
+  current();
+  // A draft must never publish unrelated local history, even if origin or the active branch changed.
+  const url = 'https://github.com/' + goal.origin + '.git';
+  if ((await git(dir, ['ls-remote', '--get-url', url])).trim() !== url) refuse('Git rewrites the approved remote.');
+  if ((await git(dir, ['ls-remote', '--exit-code', url, 'HEAD'])).trim().split(/\s+/)[0] !== goal.base)
+    refuse('Draft delivery needs the same starting commit as the remote default branch.');
+  current();
+  const treeId = goal.snapshot ? await checkedSnapshot(goal, tree) : await stageReviewed(goal, tree, edits, goal.base);
+  if (goal.snapshot && (!goal.finalReview?.approved || goal.finalReview.tree !== treeId)) refuse('The combined changes need a final review.');
+  if (goal.snapshot && (goal.options.mode === 'docker' || goal.options.mode === 'remote')) {
+    const last = goal.verification?.at(-1);
+    if (!last?.passed || last.tree !== treeId) refuse('Check this exact revision before publishing.');
+  }
   current();
   const sha = (await git(dir, ['-c', 'commit.gpgSign=false', 'commit-tree', treeId, '-p', goal.base, '-m', 'Trace: ' + job.title])).trim();
   if (!/^[a-f0-9]{40,64}$/.test(sha)) refuse('Could not verify the commit.');
@@ -145,7 +175,7 @@ export async function deliverDraft(goal: Objective, job: ObjectiveJob, edits: Re
   await git(dir, ['-c', 'push.followTags=false', 'push', '--no-verify', '--recurse-submodules=no', '--force-with-lease=refs/heads/' + tree.branch + ':', url, sha + ':refs/heads/' + tree.branch]);
   current();
   const link = (await deliveryCommand(dir, 'gh', ['pr', 'create', '--repo', 'github.com/' + goal.origin, '--head', tree.branch, '--draft', '--title', 'Trace: ' + job.title,
-    '--body', 'Prepared in an isolated Trace worktree. Review this change and run project checks before merging.'], 60000)).toString().trim();
+    '--body', goal.verification?.at(-1)?.passed ? 'Trace ran project checks in Docker on Git tree ' + treeId + '. Review before merging.' : 'Prepared in an isolated Trace worktree. Review this change and run project checks before merging.'], 60000)).toString().trim();
   if (gitHubRepository(link) !== goal.origin || !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(link)) refuse('Check GitHub for the draft before retrying.');
   return link;
 }

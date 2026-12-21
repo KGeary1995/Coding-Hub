@@ -14,7 +14,7 @@ import { BOT_HOOK_PORT } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
 import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
-import { phoneTaskFields, remoteBots, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
+import { phoneTaskFields, remoteBots, remoteObjectives, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
 import { remoteBotRuns, remoteBotSettings, runBotManage, skillManageSchema } from './services/remote/bot-manage';
 import { MAX_ROOM_TEXT } from '../shared/bot-room';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
@@ -1790,11 +1790,17 @@ else app.whenReady().then(() => {
       accounts: objectiveAccounts,
       occupied: () => botChats?.list().filter(c => c.status === 'starting' || c.busy || c.waiting).length ?? 0,
       busy: bot => !!botChats?.list().some(c => c.botId === bot.id && (c.busy || c.waiting || c.queued)),
-      confirm: async (team, options, origin) => {
+      confirm: async (team, options, origin, endpoint) => {
         const selected = objectiveAccounts().filter(a => options.accounts.includes(a.id)).map(a => a.provider + ' · ' + a.name);
         const detail = [team.directory, 'Lead: ' + team.bots.find(b => b.id === team.lead)?.name,
           'The lead can approve project source reads and Git checks. Project context is sent to the selected bots’ providers.',
-          options.edits ? 'Allow reviewed text edits in separate worktrees.' : 'Read only.',
+          !options.edits ? 'Read only.' : options.mode && options.mode !== 'separate' ? 'Stage reviewed edits in order on one managed worktree.' : 'Allow reviewed text edits in separate worktrees.',
+          ...(endpoint ? ['Send the entire tracked project snapshot to Docker at ' + endpoint + ' and run npm install scripts and checks in node:22-bookworm. ' +
+            (options.network ? 'Network access is ON. Project code can send data out.' : 'Container networking is off.') +
+            ' Failed output may go to your bots. Up to ' + (options.repairs ?? 0) + ' repair jobs.'] : []),
+          ...(options.maxUsd ? ['Estimated cost limit $' + options.maxUsd + ' between calls. In-flight calls can exceed this.'] : []),
+          ...(options.idleSeconds ? ['Stop a silent model call after ' + options.idleSeconds + ' seconds.'] : []),
+          ...(options.minutes ? ['Stop after ' + options.minutes + ' minutes, including pauses.'] : []),
           origin ? 'Push new branches and open draft pull requests on github.com/' + origin + '. No merges.' : 'No publishing.',
           'Fallback accounts: ' + (selected.join(', ') || 'none') + '.',
           options.maxJobs + ' jobs, ' + options.maxCalls + ' calls, ' + options.maxTokens + ' tokens (checked between calls). Continues after restart.',
@@ -1885,13 +1891,14 @@ else app.whenReady().then(() => {
       agentUpdates?.refuse(engine);
       return { file: found.executable.file, args: [...found.executable.prefixArgs, ...args(found.info)], cwd: bots!.store.folderOf(bot), env: signed, stdin } satisfies SealedSpawn;
     },
-    run: (spawn, minutes) => {
+    run: (spawn, minutes, idleSeconds) => {
       const child = spawnChatProcess(spawn.file, spawn.args, { cwd: spawn.cwd, env: spawn.env }); let output = ''; let stderr = ''; let timedOut = false;
       let exited!: () => void; const exit = new Promise<void>((resolve) => { exited = resolve; });
       const stop = () => { void stopProcess(child, exit).catch(() => {}); };
       const timer = setTimeout(() => { timedOut = true; stop(); }, minutes * 60_000); timer.unref?.();
-      child.onData((data) => { output = (output + data).slice(-256 * 1024); }); child.onStderr((data) => { stderr = (stderr + data).slice(-16 * 1024); });
-      const done = new Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>((resolve) => child.onExit(({ exitCode }) => { clearTimeout(timer); exited(); resolve({ exitCode, output, stderr, timedOut }); }));
+      const idle = idleSeconds ? setTimeout(() => { timedOut = true; stop(); }, idleSeconds * 1000) : undefined;
+      child.onData((data) => { idle?.refresh(); output = (output + data).slice(-256 * 1024); }); child.onStderr((data) => { idle?.refresh(); stderr = (stderr + data).slice(-16 * 1024); });
+      const done = new Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>((resolve) => child.onExit(({ exitCode }) => { clearTimeout(timer); clearTimeout(idle); exited(); resolve({ exitCode, output, stderr, timedOut }); }));
       child.write(spawn.stdin); child.end?.();
       return { done, stop, pid: child.pid };
     },
@@ -2120,8 +2127,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     },
     tasks: () => tasks.list(),
     bots: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBots(bots.data(), (id) => customAgents?.look(id)?.name ?? id, (botId) => { try { return bots!.learning.view(bots!.store.bot(botId)).items; } catch { return []; } }); },
+    botObjectives: () => bots ? remoteObjectives(bots) : {},
     botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
-      // A team by the key the device was given; no skill is saved from a phone or a linked computer (docs/bots.md, section 24): phone-data.ts.
       return await runBotAction(bots, request); },
     // A bot's settings, its runs and what a device may change of its bots (docs/bots.md, section 24.9): bot-manage.ts. The route says who may change.
     botSettings: (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotSettings(bots.data(), botId, (id) => customAgents?.look(id)?.name ?? id, (() => { try { return bots!.learning.summary(bots!.store.bot(botId)).offers; } catch { return []; } })()); },

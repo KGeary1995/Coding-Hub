@@ -36,6 +36,14 @@ If importing a terminal fails with `Data error` in `tiny-inflate`, rerun `npm ci
 
 To keep a development copy away from your real data, set `CODING_HUB_STORAGE_DIR` to an absolute path. A new storage folder has no saved preferences, so on Windows its notes still go to your real Google Drive folder (`G:\My Drive\Coding Hub`) until you choose another in Settings: to prevent that, also set `CODING_HUB_DEFAULT_DRIVE_DIR` to a scratch folder. An empty value means no folder, but PowerShell and cmd cannot set an empty variable (they remove it instead); Git Bash (`CODING_HUB_DEFAULT_DRIVE_DIR= npm run dev`) and Node can. Electron's profile can be moved with `--user-data-dir=<dir>`.
 
+## Team objective checks
+
+Run `npm test -- electron/services/bots/objectives.test.ts` for temporary Git worktrees, bounded repairs, profiles and intercepted draft delivery. After `npm run build`, run `node scripts/lib/bot-room-smoke.cjs --capacity` for the Electron dashboard. With local Docker running and `node:22-bookworm` pulled, `node scripts/objective-docker-smoke.cjs` exercises a disposable npm fixture with container networking disabled. It tests the staged tree and filesystem boundary, then runs an objective with stand-in agents through a real Docker failure, repair, passing check and final review.
+
+Run `npm test -- electron/services/bots/team-service.test.ts phone/screens.test.tsx` for objective controls over paired HTTP and the phone display. `npm run test:remote` exercises the phone in Electron with a sample progress response and the real server rejecting watch-only and stale commands.
+
+When automatic npm checks fail after a turn, Trace includes setup guidance if the dependency folder is missing or the channel observed changes to the lockfile, dependencies, runtime declarations or installation scripts. The detector reads metadata without installing anything.
+
 ## Build outputs
 
 | Output | Produced by | Notes |

@@ -526,10 +526,20 @@ else if (args.startsWith('serve --bg --https=443')) {
     const veraId = await page.evaluate(async (bot) => { const saved = await window.codingHub.workbench({ action: 'bot-save', bot }); if (!saved.ok) throw new Error(saved.error.message); return saved.value.bots.find((item) => item.name === 'Vera').id; }, { ...chatBot('Vera'), title: 'Reviewer', folder: { kind: 'project', directory: project } });
     const hostVera = () => page.evaluate(async (id) => (await window.codingHub.workbench({ action: 'bot-list' })).value.bots.find((item) => item.id === id), veraId);
     await setMayRun(false);
+    // Render a running objective without starting an agent. The real server rejects stale and watch-only requests.
+    const objectiveTeam = (await asPhone('/api/bots')).body.teams.find(t => !t.own).key;
+    const goal = { id: require('node:crypto').randomUUID(), started: Date.now(), state: 'running', jobs: 4, done: 2, calls: 7, maxCalls: 25, tokens: 15000, repairs: 1, lastCheck: false, canResume: false, edits: true, draft: true, docker: 'remote', network: false };
+    assert.deepEqual((await asPhone('/api/bot-objectives')).body, {});
+    await phone.route('**/api/bot-objectives', route => route.fulfill({ json: { [objectiveTeam]: goal } }));
     await phone.locator('.tabbar').getByRole('button', { name: 'More' }).click(); await phone.getByRole('button', { name: 'Bots', exact: true }).click();
     // Grouped as the computer's Bots page: a heading for the project's team (its folder's last part) and one for Not in a project, each bot under its own, with its role and what it is doing in words.
     const teamName = path.basename(project); const team = phone.locator('section.bot-team').filter({ has: phone.getByRole('heading', { name: teamName, exact: true }) }); const loose = phone.locator('section.bot-team').filter({ has: phone.getByRole('heading', { name: 'Not in a project', exact: true }) });
     await team.locator(`#bot-${veraId}`).waitFor(); await loose.locator(`#bot-${botId}`).waitFor();
+    const progress = team.locator('.bot-objective');
+    await progress.getByText('Objective · Running').waitFor();
+    assert.match(await progress.innerText(), /2 of 4 jobs done/); assert.equal(await progress.getByRole('button').count(), 0);
+    const cancel = { action: 'objective-control', team: objectiveTeam, id: goal.id, command: 'cancel' };
+    assert.equal((await asPhone('/api/bot-action', cancel)).status, 403);
     assert.equal(await team.locator(`#bot-${botId}`).count(), 0, 'a bot with its own folder is not under the project’s team'); assert.match(await team.locator(`#bot-${veraId}`).innerText(), /Vera\s*Ready[\s\S]*Reviewer · Claude Code/);
     assert.match(await team.locator('.bot-team-line').innerText(), /^1 bot$/);
     const search = phone.getByRole('searchbox', { name: 'Find a bot' });
@@ -584,6 +594,15 @@ else if (args.startsWith('serve --bg --https=443')) {
     await openView(page, 'Bots'); await page.locator('.bot-rail-team[data-team="own"]').click(); await page.locator(`.bot-roster [data-member="${botId}"]`).click();
     await page.locator('.bot-talk .chat-user-text').filter({ hasText: 'hello bot from the phone' }).waitFor(); await page.locator('.bot-talk .chat-thread').filter({ hasText: 'Wrote notes.txt.' }).waitFor();
     await phone.getByRole('button', { name: 'Back to Bots' }).click(); await phone.locator(`#bot-${botId}`).waitFor();
+    await progress.getByRole('button', { name: 'Pause objective' }).waitFor();
+    await progress.getByRole('button', { name: 'Cancel objective' }).click();
+    await progress.getByRole('button', { name: 'Keep objective' }).click();
+    await progress.getByRole('button', { name: 'Cancel objective' }).click();
+    const sentCancel = phone.waitForRequest(req => req.url().endsWith('/api/bot-action'));
+    await progress.getByRole('button', { name: 'Yes, cancel' }).click();
+    assert.deepEqual((await sentCancel).postDataJSON(), cancel);
+    await phone.locator('.bots-note').filter({ hasText: 'This objective changed' }).waitFor();
+    await phone.unroute('**/api/bot-objectives');
     // Allowed now: Pause the team on the phone pauses it on the computer, the phone says so in the computer's words, and Resume the team turns it on again.
     // A phone that may start agents saves a skill (docs/bots.md, section 24.9): one without its text, or past the Bots page's limit, is refused by the computer's own schema.
     for (const skill of [undefined, { name: 'x', description: '', instructions: ' ' }, { name: 'x', description: '', instructions: 'x'.repeat(20001) }]) { const refused = await asPhone('/api/bot-action', { action: 'skill-approve', botId: veraId, routineId: veraId, ...(skill ? { skill } : {}) }); assert.equal(refused.status, 400, 'a skill that does not keep to the Bots page’s limits is refused'); }

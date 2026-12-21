@@ -1,6 +1,7 @@
 import { freshInput, newTokens, todayTotals, type DayUsage, type HubPreferences, type MemoryNote, type UsageRecord } from '../../../shared/hub';
 import { createHmac, randomBytes } from 'node:crypto';
-import { botDoing, botLabels, botProblem, botTeams, OWN_TEAM, OWN_TEAM_NAME, pausedWorkWords, teamLabel, teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
+import { botDoing, botLabels, botProblem, botTeams, OWN_TEAM, OWN_TEAM_NAME, pausedWorkWords, teamKey, teamLabel, teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
+import type { BotService } from '../bots/service';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import type { RemoteBot, RemoteBotAction, RemoteBots, RemoteBotTeam, RemoteBotWaiting, RemoteChannelFactsMap, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteTaskSave, RemoteTaskStatus, RemoteUsage, RemoteUsagePeriod } from '../../../shared/remote';
@@ -10,7 +11,7 @@ import { describeCron } from '../../../shared/cron';
 import { DEFAULT_WARNING } from '../alerts';
 import { HubError } from '../cli/engine-adapter';
 import type { BotRoomView } from '../../../shared/bot-room';
-import type { RemoteRoom, RemoteRoomRequest } from '../../../shared/remote';
+import type { RemoteObjectives, RemoteRoom, RemoteRoomRequest } from '../../../shared/remote';
 
 /**
  * What phones see of Usage, tasks, CLI history and memory. These views still send only a folder's last part; from the
@@ -153,7 +154,7 @@ export function remoteBots(data: BotData, agentName: (id: string) => string, lea
  * names. A device approves an offered skill as the Bots page does (`bot-skill-save`: screened, within 20 skills): the
  * owner's decision of 2026-12-19 (docs/bots.md, section 24.9). The route checks the right and the text's limits first.
  */
-export function botActionRequest(action: RemoteBotAction, data: Pick<BotData, 'bots' | 'teams'>): BotRequest {
+export function botActionRequest(action: Exclude<RemoteBotAction, { action: 'objective-control' }>, data: Pick<BotData, 'bots' | 'teams'>): BotRequest {
   if (action.action === 'run') return { action: 'bot-run-now', botId: action.botId, routineId: action.routineId };
   if (action.action === 'pause' || action.action === 'resume') return { action: 'bot-pause', id: action.botId, paused: action.action === 'pause' };
   if (action.action === 'pause-all' || action.action === 'resume-all') return { action: 'bot-pause-all', paused: action.action === 'pause-all' };
@@ -176,11 +177,29 @@ export function botActionRequest(action: RemoteBotAction, data: Pick<BotData, 'b
  * with what to say, as the computer says it once the background runner answered (stopped, stopping, or finishing first:
  * docs/bots.md, section 21.5); other actions with nothing (the phone says its own words).
  */
-export async function runBotAction(bots: { data(): Pick<BotData, 'bots' | 'teams'>; execute(request: BotRequest): Promise<unknown> }, action: RemoteBotAction): Promise<string | undefined> {
+export async function runBotAction(bots: Pick<BotService, 'data' | 'execute' | 'teams' | 'objectives'>, action: RemoteBotAction): Promise<string | undefined> {
+  if (action.action === 'objective-control') {
+    const team = bots.teams.records().find(t => projectKey(t.directory) === action.team);
+    const goal = team && bots.objectives.progress(team.id);
+    if (!team || !goal || action.id !== goal.id) throw new HubError('TEAM_OBJECTIVE', 'This objective changed. Refresh the list.');
+    if (action.command === 'resume' && !goal.canResume) throw new HubError('TEAM_OBJECTIVE', 'Check this objective on the computer before resuming.');
+    await bots.objectives.execute({ action: 'bot-ops-control', directory: team.directory, id: action.id, command: action.command });
+    return;
+  }
   const request = botActionRequest(action, bots.data()); await bots.execute(request);
   if (request.action === 'bot-pause' && request.paused) { const view = bots.data().bots.find((bot) => bot.id === request.id); return view ? `${view.name} paused: ${pausedWorkWords(view)}.` : undefined; }
   if (request.action === 'bot-team-pause' && request.paused && action.action === 'team-pause') { const found = phoneTeams(bots.data()).find((item) => item.key === action.team); return found ? teamPausedWords({ name: found.name, bots: found.team.bots }, true) : undefined; }
   return undefined;
+}
+const projectKey = (directory: string) => phoneTeamKey(teamKey({ kind: 'project', directory }));
+/** A small poll, independent of avatars and chat. Only teams that still exist on this computer qualify. */
+export function remoteObjectives(bots: Pick<BotService, 'teams' | 'objectives'>): RemoteObjectives {
+  const progress: RemoteObjectives = {};
+  for (const team of bots.teams.records()) {
+    const goal = bots.objectives.progress(team.id);
+    if (goal) progress[projectKey(team.directory)] = goal;
+  }
+  return progress;
 }
 export const HISTORY_LIMIT = 100;
 /** The desktop's list (already newest first) under the names the person gave conversations there. */

@@ -17,6 +17,8 @@ import { BOT_CHATS_EVENT, compactTokens, contextOf, filterHistory, repliesSeen, 
 import { ENGINE_ICON, iconSvg } from './icons';
 import { taskSendable } from '../shared/task-send';
 import { ProjectScreen } from './project';
+import { ObjectiveProgress, useObjectives } from './objectives';
+import type { RemoteObjectives } from '../shared/remote';
 
 /**
  * The phone's other screens (Usage, Tasks, History, More's Memory and Settings), in React on the desktop's tokens. Each reads this computer's
@@ -390,7 +392,7 @@ function TeamNeeds({ bots, chats, canRun, act, open, readSkill }: { bots: PhoneB
     {!canRun && items.length > 0 && <p className="dim setting-locked">{needsRun('Approving and dismissing')}</p>}</div>;
 }
 /** The bots, a team at a time as the computer's Bots page has them (docs/bots.md, section 24): drawn from what was read, so it is checked as markup. */
-export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = null, hasChannel = () => true, openBotChat, openRoom, tools }: BotsListProps) {
+export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = null, hasChannel = () => true, openBotChat, openRoom, tools, goals = {} }: BotsListProps & { goals?: RemoteObjectives }) {
   const [managing, setManaging] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const term = query.trim().toLowerCase();
@@ -438,6 +440,7 @@ export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = 
       const roster = visible.length ? <div className="rows bot-roster">{visible.map(row)}</div> : null;
       if (!team) return <div key="bots">{roster}</div>;
       const expanded = managing === team.key;
+      const goal = !team.own && goals[team.key];
       const needs = bots.reduce((sum, bot) => sum + botNeeds(bot, chats), 0); const fresh = bots.reduce((sum, bot) => sum + unread(bot), 0); const lead = bots.find((bot) => bot.id === team.lead);
       if (term && !visible.length && !needs && !expanded) return null;
       return <section key={team.key} className="bot-team" aria-labelledby={`team-${team.key}`}>
@@ -452,6 +455,7 @@ export function BotsList({ data, chats, seen, canRun, act, openChannel, focus = 
           {tools && <TeamTools team={team} bots={bots} manage={tools.manage} adding={tools.adding === team.key} setAdding={(on) => tools.setAdding(on ? team.key : null)} />}
         </div>}
         {team.paused && <p className="meta bot-paused" role="status">This team is paused: its bots run nothing and take no messages until the team is resumed{canRun ? '.' : ' on the computer, or from a phone that may start and stop agents.'}</p>}
+        {goal && <ObjectiveProgress key={goal.id} goal={goal} team={team.key} paused={team.paused || data.pausedAll} canRun={canRun} act={act} />}
         <TeamNeeds bots={bots} chats={chats} canRun={canRun} act={act} open={open} {...(tools ? { readSkill: tools.openSettings } : {})} />
         {bots.length ? roster : <p className="dim">{tools && canRun ? 'No bots in this team yet. Choose Manage to add one.' : 'No bots in this team yet. Add one on the computer (Bots).'}</p>}
       </section>; })}
@@ -509,6 +513,7 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
   const [settings, setSettings] = useState<{ id: string; name: string } | null>(null); const [adding, setAdding] = useState<string | null>(null); const [addingTeam, setAddingTeam] = useState(false);
   // Each bot's chat: running, replying, waiting for an approval, or a channel in the computer's workspace (read apart: /api/bots keeps its shape).
   const [chats, , reloadChats] = useRoute<RemoteBotChat[]>('/api/bot-chats');
+  const { goals, failed } = useObjectives(room || settings || error ? null : data);
   // What this phone has read of each chat, as it was when the screen opened (opening a chat reads it: phone/main.ts).
   const [seen] = useState(() => repliesSeen.all());
   // The computer says when bots' chats change (a reply ended, an approval waits): the chats are read again (BOT_CHATS_EVENT, phone/main.ts). The bots, which carry their pictures, are read as the screen opens and after each action.
@@ -527,7 +532,8 @@ export function BotsScreen({ canRun, openChannel, focus = null, hasChannel = () 
     {note && <p className="dim bots-note" role="status">{note.text}{note.undo && <> <button type="button" className="small" onClick={() => 'undoId' in note.undo! ? void manage({ action: 'undo', id: note.undo.undoId }, note.undo.done) : act(note.undo!.action, note.undo!.done)}>Undo</button></>}</p>}
     {!canRun && <p className="dim setting-locked">{needsRun('Running and pausing bots')}</p>}
     {!data.bots.length && !data.teams?.some((team) => !team.own) && <Empty title="No bots">{canRun ? 'Add a team for a project below.' : 'Make a bot on the computer (Bots).'}</Empty>}
-    <BotsList key={focus} data={data} chats={chats} seen={seen} canRun={canRun} act={act} openChannel={openChannel} focus={focus} hasChannel={hasChannel} openRoom={setRoom} tools={{ manage, openSettings: (bot) => setSettings({ id: bot.id, name: bot.name }), adding, setAdding }} {...(openBotChat ? { openBotChat } : {})} />
+    {failed && <p className="dim" role="status">Objective progress is unavailable. Trace will try again.</p>}
+    <BotsList key={focus} data={data} goals={goals} chats={chats} seen={seen} canRun={canRun} act={act} openChannel={openChannel} focus={focus} hasChannel={hasChannel} openRoom={setRoom} tools={{ manage, openSettings: (bot) => setSettings({ id: bot.id, name: bot.name }), adding, setAdding }} {...(openBotChat ? { openBotChat } : {})} />
     {canRun && (addingTeam ? <AddTeamForm teams={data.teams} manage={manage} close={() => setAddingTeam(false)} /> : <div className="row"><button type="button" className="small" onClick={() => setAddingTeam(true)}>Add a team for a project</button></div>)}
     {canRun && <QuietHoursForm key={JSON.stringify(data.quiet ?? null)} quiet={data.quiet ?? null} manage={manage} />}
     <p className="dim">{canRun ? 'Discord and webhook routines are set up on the computer.' : 'Bots and teams are made and changed on the computer, or from a phone that may start and stop agents.'}</p>

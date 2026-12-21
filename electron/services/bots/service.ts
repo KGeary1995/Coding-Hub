@@ -93,7 +93,7 @@ export interface BotHost {
   objectives?: ObjectiveHost;
   prepare(bot: Bot, args: (info: EngineInfo) => string[], stdin: string, profileOverride?: string | null): Promise<SealedSpawn>;
   /** Runs a sealed spawn in Trace; `done` has its output. */
-  run(spawn: SealedSpawn, minutes: number): { pid?: number; done: Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>; stop(): void };
+  run(spawn: SealedSpawn, minutes: number, idleSeconds?: number): { pid?: number; done: Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>; stop(): void };
   /** The background runner, when it is on. */
   /** `cancelRoutines`: stops these bots' runs going in it (a pause); their records once ended, false from an earlier runner that cannot, null when it cannot say. */
   runner(): { setRoutines(table: RunnerRoutine[], start: boolean, stop?: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }>; cancelRoutines?(stops: RoutineStop[]): Promise<FiredRun[] | null | false> } | null;
