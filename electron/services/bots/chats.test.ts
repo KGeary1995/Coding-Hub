@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Bot } from '../../../shared/bots';
-import { CONTINUE_REQUEST, type BotChatView } from '../../../shared/bot-chat';
+import { BOT_CHAT_LIMIT, CONTINUE_REQUEST, type BotChatView } from '../../../shared/bot-chat';
 import type { ChannelConfig } from '../../../shared/types';
 import { HubError } from '../cli/engine-adapter';
 import { BOT_CHATS_FILE, BotChats, exitReason, type BotChatsHost } from './chats';
@@ -102,21 +102,22 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     expect(view(scout)?.status).toBe('stopped');
   });
 
-  it('runs at most four at once beside the channels: a fifth stops the one idle longest, and when all are busy the work waits and says so', async () => {
-    const { bots, chats, clock, stopped, sent, replied, view } = setup(6);
-    for (const bot of bots.slice(0, 4)) { await chats.say(bot.id, `hi ${bot.name}`); clock.now += 1000; }
-    // Scout and Vera are idle (Vera longest: her reply ended first); Tess and Quill still reply.
+  it('runs at most eight at once beside the channels: a ninth stops the one idle longest, and when all are busy the work waits and says so', async () => {
+    const { bots, chats, clock, stopped, sent, replied, view } = setup(BOT_CHAT_LIMIT + 2);
+    const [next, queued] = bots.slice(BOT_CHAT_LIMIT);
+    for (const bot of bots.slice(0, BOT_CHAT_LIMIT)) { await chats.say(bot.id, `hi ${bot.name}`); clock.now += 1000; }
+    // Scout and Vera are idle (Vera longest: her reply ended first); the others still reply.
     replied(bots[1]); clock.now += 1000; replied(bots[0]);
     clock.now += 1000; replied(bots[0]);
-    expect(await chats.say(bots[4].id, 'hi Rhea')).toEqual({}); expect(stopped).toEqual([bots[1].chatSessionId]); expect(view(bots[4])?.status).toBe('running');
+    expect(await chats.say(next.id, 'next job')).toEqual({}); expect(stopped).toEqual([bots[1].chatSessionId]); expect(view(next)?.status).toBe('running');
     await chats.say(bots[0].id, 'one more thing');
-    // All four busy now: a routine's message is 'full' (the routine waits), the person's is queued.
-    expect(await chats.deliver(request(bots[5]), turn)).toBe('full');
-    expect(await chats.say(bots[5].id, 'hi Bram')).toEqual({ queued: true }); expect(view(bots[5])).toMatchObject({ status: 'stopped', queued: 1 });
-    expect(sent.some((item) => item.text === 'hi Bram')).toBe(false);
+    // All eight busy now: a routine's message is 'full' (the routine waits), the person's is queued.
+    expect(await chats.deliver(request(queued), turn)).toBe('full');
+    expect(await chats.say(queued.id, 'queued job')).toEqual({ queued: true }); expect(view(queued)).toMatchObject({ status: 'stopped', queued: 1 });
+    expect(sent.some((item) => item.text === 'queued job')).toBe(false);
     // A reply ends: that chat is idle, so the queued message gets its place.
     replied(bots[2]); await flush(); await flush();
-    expect(sent.at(-1)).toEqual({ sessionId: bots[5].chatSessionId, text: 'hi Bram' }); expect(view(bots[5])).toMatchObject({ status: 'running', queued: 0 });
+    expect(sent.at(-1)).toEqual({ sessionId: queued.chatSessionId, text: 'queued job' }); expect(view(queued)).toMatchObject({ status: 'running', queued: 0 });
     expect(stopped).toEqual([bots[1].chatSessionId, bots[2].chatSessionId]);
   });
 
@@ -192,18 +193,18 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
   });
 
   it('lists every bot’s chat a phone may read (not a Gemini CLI bot’s), clears what waited when its reply ends, and holds the person’s queued message as theirs', async () => {
-    const { bots, chats, runs, view, replied, sent } = setup(5); bots.push(makeBot('Quill', { engine: { engine: 'gemini', model: '' } }));
-    expect(chats.sessions()).toEqual(bots.slice(0, 5).map((bot) => bot.chatSessionId));
+    const { bots, chats, runs, view, replied, sent } = setup(BOT_CHAT_LIMIT + 1); bots.push(makeBot('Quill', { engine: { engine: 'gemini', model: '' } }));
+    expect(chats.sessions()).toEqual(bots.slice(0, BOT_CHAT_LIMIT + 1).map((bot) => bot.chatSessionId));
     await chats.say(bots[0].id, 'write it'); const run = runs.get(bots[0].chatSessionId)!;
     chats.sessionEvent({ type: 'attention', sessionId: bots[0].chatSessionId, runId: run.runId, message: 'Approve Write: notes.txt', at: '2026-12-15T10:00:00Z' });
     expect(view(bots[0])?.waiting?.message).toBe('Approve Write: notes.txt');
     // Stopped with its approval still open: nothing is left to answer, so it no longer needs the person.
     replied(bots[0]); expect(view(bots[0])?.waiting).toBeNull();
-    // All four busy: the person's message from the page waits, and goes as theirs (the window shows it already).
-    for (const bot of bots.slice(0, 4)) await chats.say(bot.id, 'busy');
-    expect(await chats.execute({ action: 'bot-chat-say', botId: bots[4].id, text: 'hi Rhea' })).toEqual({ queued: true });
+    // All eight busy: the person's message from the page waits, and goes as theirs (the window shows it already).
+    for (const bot of bots.slice(0, BOT_CHAT_LIMIT)) await chats.say(bot.id, 'busy');
+    expect(await chats.execute({ action: 'bot-chat-say', botId: bots[BOT_CHAT_LIMIT].id, text: 'queued job' })).toEqual({ queued: true });
     replied(bots[1]); await flush(); await flush();
-    expect(sent.at(-1)).toEqual({ sessionId: bots[4].chatSessionId, text: 'hi Rhea', shown: true });
+    expect(sent.at(-1)).toEqual({ sessionId: bots[BOT_CHAT_LIMIT].chatSessionId, text: 'queued job', shown: true });
   });
 
   it('answers the window’s requests through its own checked schema', async () => {
@@ -503,8 +504,8 @@ describe('BotChats: a quit that cuts off a turn that was not the person’s (aud
 
 describe('BotChats: work bound to the folder it was for (audit 1.79.0, finding 5)', () => {
   it('does not send the person’s waiting messages, pictures and all, after their bot moved to another folder, and says so', async () => {
-    const { bots, chats, state, sent, pictures, replied, view } = setup(5); const rhea = bots[4];
-    for (const bot of bots.slice(0, 4)) await chats.say(bot.id, 'busy');
+    const { bots, chats, state, sent, pictures, replied, view } = setup(BOT_CHAT_LIMIT + 1); const rhea = bots[4];
+    for (const bot of bots) if (bot !== rhea) await chats.say(bot.id, 'busy');
     const picture = { mediaType: 'image/png' as const, data: 'aGk=' };
     expect(await chats.say(rhea.id, 'look at this', [picture])).toEqual({ queued: true }); expect(await chats.say(rhea.id, 'and this')).toEqual({ queued: true });
     // Rhea is moved to another project while both wait; a chat then comes free.
@@ -517,8 +518,8 @@ describe('BotChats: work bound to the folder it was for (audit 1.79.0, finding 5
   });
 
   it('drops a waiting message when its bot moves while the chat starts for it, and refuses the person’s own message then', async () => {
-    const { bots, chats, state, sent, replied, hold, release, view } = setup(5); const rhea = bots[4];
-    for (const bot of bots.slice(0, 4)) await chats.say(bot.id, 'busy');
+    const { bots, chats, state, sent, replied, hold, release, view } = setup(BOT_CHAT_LIMIT + 1); const rhea = bots[4];
+    for (const bot of bots) if (bot !== rhea) await chats.say(bot.id, 'busy');
     expect(await chats.say(rhea.id, 'look at this')).toEqual({ queued: true });
     // A chat comes free and Rhea's starts in the folder she has; she is moved before it has started.
     hold.start = true; const count = sent.length; replied(bots[1]); await flush(); await flush();

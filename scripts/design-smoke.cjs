@@ -299,7 +299,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
         { id: uuid(), at: at(6), kind: 'note', botId: veraId, text: 'Vera is in the middle of “Review the release notes before they ship, and say what is wr…”. It will do this as soon as that is done.' },
         work(scoutId, 'Scout', second, 'failed', { text: 'The bot’s reply ended with an error.', endedAt: at(7) }),
         work(veraId, 'Vera', second, 'stopped', { text: 'Stopped by you.', endedAt: at(7) }),
-        work(scoutId, 'Scout', second, 'working'), work(veraId, 'Vera', second, 'waiting', { text: 'Waiting: all 4 bots’ chats are busy. It goes as soon as one is free.' }),
+        work(scoutId, 'Scout', second, 'working'), work(veraId, 'Vera', second, 'waiting', { text: 'Waiting: all 8 bots’ chats are busy. It goes as soon as one is free.' }),
       ] }));
       // The room was read (empty) as the page opened, and nothing tells the window a file was written by hand: shown again, it is read again.
       await show(scoutId, 'Scout');

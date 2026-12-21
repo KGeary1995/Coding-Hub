@@ -179,7 +179,7 @@ describe('work under way', () => {
     expect(html).toContain('Vera is in the middle of “first”. It will do this as soon as that is done.</p>');
     expect(html).toContain('<span class="bot-room-work-title">second</span><span class="ui-badge warning">Waiting</span>'); expect(html).toContain('<p class="bot-room-wait">Vera will start this as soon as it is free.</p>');
     expect(html).toContain('title="Vera has not started this yet: Stop takes it off its list"');
-    expect(draw({ room: room([person('p1', '@Vera first'), work('w1', vera, 'waiting', { text: 'Waiting: all 4 bots’ chats are busy. It goes as soon as one is free.' })]) })).toContain('<p class="bot-room-wait">Waiting: all 4 bots’ chats are busy. It goes as soon as one is free.</p>');
+    expect(draw({ room: room([person('p1', '@Vera first'), work('w1', vera, 'waiting', { text: 'Waiting: all 8 bots’ chats are busy. It goes as soon as one is free.' })]) })).toContain('<p class="bot-room-wait">Waiting: all 8 bots’ chats are busy. It goes as soon as one is free.</p>');
   });
   it('keeps Stop for work the host still lists when its message says otherwise or cannot be shown', () => {
     // The teams' records cannot be read: no message is shown, the bots' room work still is, by bot.

@@ -21,7 +21,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // --resize exercises Windows full screen and restore with a full room, independent of the regular desktop suite.
 // Standalone: node scripts/lib/bot-room-smoke.cjs --approvals checks individual and shared approvals across three panels and an idle restart.
-async function botRoomSmoke({ restart = false, approvals = restart, resize = false, leadFiles = false } = {}) {
+async function botRoomSmoke({ restart = false, approvals = restart, resize = false, capacity = false, leadFiles = false } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'coding-hub-bot-room-'))); const bin = path.join(root, 'bin'); const log = path.join(root, 'received.log');
   const project = path.join(root, 'App'); await botChatClis(bin); await mkdir(path.join(root, 'home')); await mkdir(project);
   const git = (...args) => require('node:child_process').execFileSync('git', ['-C', project, ...args], { windowsHide: true, stdio: 'pipe' });
@@ -68,6 +68,26 @@ async function botRoomSmoke({ restart = false, approvals = restart, resize = fal
     const made = {}; for (const [name, title] of [['Scout', 'Team lead'], ['Vera', 'Reviewer'], ['Tess', 'Tester']]) made[name] = (await ok({ action: 'bot-save', bot: { ...chatBot(name, leadFiles || (approvals && name !== 'Scout') ? 'codex' : 'claude'), ...(leadFiles ? { permissions: 'edits', routineLevel: 'edits' } : {}), title, folder: { kind: 'project', directory: project } } })).bots.find((item) => item.name === name);
     const { Scout: scout, Vera: vera, Tess: tess } = made;
     await ok({ action: 'bot-team-lead', directory: project, botId: scout.id });
+    if (capacity) {
+      // Hold eight actual chat processes open, then prove a ninth waits and gets its message exactly once.
+      for (const name of ['Quill', 'Ada', 'Bea', 'Cal', 'Dee', 'Rhea']) {
+        await ok({ action: 'bot-save', bot: { ...chatBot(name, 'claude'), folder: { kind: 'project', directory: project } } });
+      }
+      await writeFile(log, '');
+      const received = async () => (await botChatLog(log)).filter((entry) => entry.type === 'recv');
+      await openRoom();
+      await say('@Scout @Vera @Tess @Quill @Ada @Bea @Cal @Dee check the build (hold:capacity)');
+      await until(async () => (await received()).length === 8, 'eight simultaneous chats', 60000);
+      await say('@Rhea check the docs');
+      await until(async () => (await works()).some((work) => work.state === 'waiting' && work.text?.includes('all 8 bots')), 'ninth chat queued');
+      assert.equal((await works()).filter((work) => work.state === 'working').length, 8);
+      assert.equal(new Set((await botChatLog(log)).filter((entry) => entry.type === 'start' && entry.mode === 'chat').map((entry) => entry.session)).size, 8);
+      assert.equal((await received()).length, 8);
+      await release('capacity');
+      await until(async () => (await works()).filter((work) => work.state === 'done').length === 9, 'nine completed jobs', 60000);
+      const messages = await received(); assert.equal(messages.length, 9); assert.match(messages.at(-1).text, /check the docs/);
+      assert.deepEqual(errors, []); console.log('PASS: eight simultaneous bot chats and a ninth queued until a slot opens.'); return;
+    }
     if (resize) {
       // A full room, with mixed notes and completed work. All data belongs to this temporary smoke profile.
       const { randomUUID } = require('node:crypto');
@@ -389,4 +409,4 @@ async function botRoomSmoke({ restart = false, approvals = restart, resize = fal
   }
 }
 module.exports = { botRoomSmoke };
-if (require.main === module) botRoomSmoke({ resize: process.argv.includes('--resize'), leadFiles: process.argv.includes('--lead-files'), restart: process.argv.includes('--restart'), approvals: process.argv.includes('--approvals') || undefined }).catch((error) => { console.error(error); process.exitCode = 1; });
+if (require.main === module) botRoomSmoke({ capacity: process.argv.includes('--capacity'), resize: process.argv.includes('--resize'), leadFiles: process.argv.includes('--lead-files'), restart: process.argv.includes('--restart'), approvals: process.argv.includes('--approvals') || undefined }).catch((error) => { console.error(error); process.exitCode = 1; });

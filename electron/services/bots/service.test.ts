@@ -79,7 +79,7 @@ describe('BotService', () => {
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
     held('full' as never); clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick();
-    expect((await service.execute({ action: 'bot-runs', botId: bot.id }) as BotRun[])[0]).toMatchObject({ result: 'queued', note: 'Waiting: all 4 bots’ chats are busy. It goes as soon as one is free.' });
+    expect((await service.execute({ action: 'bot-runs', botId: bot.id }) as BotRun[])[0]).toMatchObject({ result: 'queued', note: 'Waiting: all 8 bots’ chats are busy. It goes as soon as one is free.' });
     held('sent'); clock.now = new Date('2026-12-07T13:01:00Z'); await service.tick();
     expect(delivered).toHaveLength(2); expect(service.data().bots[0].state).toBe('running');
   });

@@ -2186,9 +2186,8 @@ Stage 3 of the approved design (`trace-bot-team.html`, kept outside the reposito
 middle of its page, and **Trace itself runs the chat**, with no channel tile. Not in this stage: the Team room (stage 4;
 the roster's first row is still **Team overview**; section 23 since).
 
-The owner's decisions (2026-12-15), which this stage keeps: bots' chats have **an allowance of 4 running at once of
-their own, on top of the 8 channels**, so neither starves the other; a Gemini CLI bot still has no chat (it works through
-its `task` routines).
+Trace runs **up to 8 bot chats alongside 8 workspace channels**. All teams on the computer share the bot chat limit.
+A Gemini CLI bot still has no chat and works through its `task` routines.
 
 ### 22.1 The host owns each bot's chat
 
@@ -2212,7 +2211,7 @@ its `task` routines).
   bot's account changed, the bot removed) is waited for up to 15 seconds; then the person is told to send again and a
   routine is held. A chat is marked running only while the host still has that run, so one that ended while it started
   is never left "running".
-- **A turn that never ends** would keep one of the four places and hold backups for good. A reply with no sign of work at
+- **A turn that never ends** would keep one of the eight places and hold backups for good. A reply with no sign of work at
   all (no text, tool call or result, no approval asked) for 30 minutes (`BOT_CHAT_SILENT_MS`; a routine's turn: its bot's
   minutes a run) is stopped by Trace as Stop stops it, and the thread says "Trace stopped this reply: there was no sign of
   work for 30 minutes. Send a message to go on."; if it has not ended a minute later the chat itself is stopped. A chat
@@ -2247,23 +2246,23 @@ its `task` routines).
   the kept conversation is let go of, and the next message starts a new one. A start under way is waited for first, so
   it is that run that is stopped and the old conversation is not written back.
 
-### 22.2 Four at once, beside the channels
+### 22.2 Eight at once, beside the channels
 
-`PtyManager.start` counts the host's runs apart from the windows': 4 (`BOT_CHAT_LIMIT`) and 8 (`MAX_CHANNELS`), each
-refused only by its own count. When a fifth bot's chat is needed, `BotChats.room` stops the one **idle longest** (the same
-"may be stopped" rule as the idle stop: never one mid-reply, waiting for an approval, or being typed in). When all four
+`PtyManager.start` counts the host's runs apart from the windows': 8 (`BOT_CHAT_LIMIT`) and 8 (`MAX_CHANNELS`), each
+refused only by its own count. When a ninth bot's chat is needed, `BotChats.room` stops the one **idle longest** (the same
+"may be stopped" rule as the idle stop: never one mid-reply, waiting for an approval, or being typed in). When all eight
 are busy:
 
 - **the person's message** from the page or a phone waits for that bot (at most 5 for one bot, `BOT_CHAT_QUEUE`) and goes
-  as soon as a chat is free; the page says "Your message waits: all 4 bots' chats are busy. It goes as soon as one is
+  as soon as a chat is free; the page says "Your message waits: all 8 bots' chats are busy. It goes as soon as one is
   free." A waiting message is kept in memory only: it is lost if Trace quits first. It is **bound to the folder the
   bot had when it was written**: a bot moved to another folder meanwhile (before its chat starts for it, or while it
   starts) does not get it there, pictures and all; the chat says "Not sent: <bot> moved to another folder while your
   message waited, …". The person's own message to a chat that starts is refused the same way when the bot moves during
   that start, or when its chat is still finishing a reply in the folder it had.
-- **a routine's, a hand-off's or Discord's** is not sent: the run stays queued with "Waiting: all 4 bots' chats are busy.
+- **a routine's, a hand-off's or Discord's** is not sent: the run stays queued with "Waiting: all 8 bots' chats are busy.
   It goes as soon as one is free.", tried again at each tick, and after 30 minutes is recorded `held` ("Not sent: for 30
-  minutes all 4 bots' chats were busy."). A Discord turn is tried again in 30 seconds, as for a busy chat.
+  minutes all 8 bots' chats were busy."). A Discord turn is tried again in 30 seconds, as for a busy chat.
 
 ### 22.3 Routines, hand-offs and Discord, with no window
 
@@ -2465,7 +2464,7 @@ one is tested): `chats.test.ts` (a run that ends while it starts, a message duri
 folder kept with the conversation, the new conversation tried once, refusals that pass, a kept chat taken up once and
 tried again, `/clear` during a start, two approvals open, a tile reported closed, a file with unknown fields and one that
 cannot be read, a silent turn, changed settings, a quit called off; start on demand, the bot's settings, the conversation kept and resumed, read while stopped,
-`/clear`, the idle stop and what never stops, four at once with the idle-longest stopped, the person's message queued
+`/clear`, the idle stop and what never stops, eight at once with the idle-longest stopped, the person's message queued
 and a routine `full`, delivery with the hold and the cap, a hand-off and a Discord turn, pause, a Gemini CLI bot, a
 chat that is a channel, a channel's conversation kept for the page, a quit's note and the next start, the runner's kept
 chats, the requests' schema; whose turn a quit cut off, with and without the runner, and work bound to its folder across a
@@ -2483,8 +2482,10 @@ showing its message, the idle stop, and after a restart the saved conversation a
 `scripts/remote-smoke.cjs` (a watch-only phone reads a bot's chat and is refused its message; allowed, it starts the
 chat, writes to it and answers its approval).
 
-Not tried: a real Claude Code, Codex or custom agent bot chat on the page (every check used a stand-in CLI); five bots'
-chats at once in the running app (the allowance and the queue are unit-tested); a bot chat kept by the real runner
+After a build, `node scripts/lib/bot-room-smoke.cjs --capacity` runs eight stand-in CLIs in a temporary project.
+It checks that a ninth request waits for capacity and reaches its bot once.
+
+Not tried: a real Claude Code, Codex or custom agent bot chat on the page (every check used a stand-in CLI); a bot chat kept by the real runner
 through a quit and taken up at start; a real update with a bot's reply under way; a chat that was a real channel closed
 and then continued on the page; a Codex or custom agent bot's saved conversation while stopped; a turn from Discord and a
 hand-off in the running app (their delivery is unit-tested); the person's event hooks firing for a bot's chat; the page
@@ -2740,7 +2741,7 @@ room turn is now read by `parseLeadHandoffs` (`shared/bot-handoff.ts`):
 - **Several jobs in one reply** each go to their bot, at most 6 (`MAX_LEAD_HANDOFFS`); past that the room says "Scout gave
   8 jobs in one reply. Trace sent the first 6; ask again for the rest." Each is the chain's next step (the same step for
   all of one reply), each logged and guarded by itself (2,000 characters, the loop, the lead's 20 in 5 minutes), and a
-  refusal of one does not stop the others. The bots work at once, within the 4 bot chats (23.6).
+  refusal of one does not stop the others. The bots work at once, within the 8 bot chats (23.6).
 - A `Handoff:` line that names nobody on the team starts no job (it is text of the job above it). When no line names a
   teammate, the old reading holds, so a last line naming an unknown bot is still refused in the room.
 - The lead's own words in the room end where its first job begins; each job is its own "handed this to" line.
@@ -2862,9 +2863,9 @@ not a channel of the saved workspace:
 
 - **The chat is started if it is not running** (`BotChats.open`: on the bot's settings, resuming its conversation), so a
   room request needs no window and no tile. A bot paused meanwhile is not started.
-- **Inside the allowance of 4** (section 22.2): a fifth chat stops the one idle longest; with all four busy the answer is
-  `full`, the request stays queued ("Waiting: all 4 bots’ chats are busy. It goes as soon as one is free."), is tried
-  again at each tick and as a run ends, and after 30 minutes ends "Not sent: for 30 minutes all 4 bots’ chats were busy."
+- **Inside the allowance of 8** (section 22.2): a ninth chat stops the one idle longest; with all eight busy the answer is
+  `full`, the request stays queued ("Waiting: all 8 bots’ chats are busy. It goes as soon as one is free."), is tried
+  again at each tick and as a run ends, and after 30 minutes ends "Not sent: for 30 minutes all 8 bots’ chats were busy."
 - **The hold is kept:** `held` while that chat replies, waits for an approval or an answer, is starting, or the person is
   writing in it (the window's `bot-chat-writing`); the request waits, saying "Waiting: you are writing in the bot’s chat,
   or it is busy." **While it waits for either reason its work message carries those words** (`text`), so the room says
@@ -2896,7 +2897,7 @@ routine run's; its result goes to the room only: **no alert, phone, desktop noti
   after that." No pronoun but "it".
 - **The 30-minute hold** applies as to any chat run (the person writing in that bot's chat, or every bot's chat busy:
   23.6): dropped after 30 minutes, and its work message says so ("Not sent: for 30 minutes you were writing in the bot’s
-  chat, or it was busy.", "Not sent: for 30 minutes all 4 bots’ chats were busy.").
+  chat, or it was busy.", "Not sent: for 30 minutes all 8 bots’ chats were busy.").
 - **Runs a day:** ordinary room requests do not count toward `runsPerDay`, and are not stopped by it (the owner's decision: they
   are the person's, as Discord turns are). `minutesPerRun` still ends a turn with no reply.
 - **Long jobs (rule 9):** a room run is in `active` (and `starting` while it is delivered), and `BotService.running`
@@ -3129,7 +3130,7 @@ hand-off refused without `acceptsOutside` and marked untrusted with it, and both
 The two halves joined: `room-chats.test.ts` runs `BotService` with the real `BotChats` as `main.ts` wires them (a named
 bot's stopped chat started with no window, the turn capped at the bot's level by its marker, the reply ending in the
 room; the chat started again after its idle stop; the lead's turn and the teammate's each in their own chat, the
-handed-on one at the lowest level; the queue's note and the same chat taking the next; all 4 chats busy held with the
+handed-on one at the lowest level; the queue's note and the same chat taking the next; all 8 chats busy held with the
 reason in the work message, sent once one is free with the idle one stopped, given up after 30 minutes; the hold while
 the person writes in that bot's chat; Stop as the person's; Stop while the chat is starting; a paused bot not started
 and a pause stopping a turn; a Round Table; and, with stage 3's review fixes on `main`: a start refused during Git
@@ -3189,8 +3190,7 @@ the screen used the stand-in CLI), so also not: a real lead choosing between ans
 real chat's cap at the bot's level for a room turn, real tool cards in the card's mirror, Stop against a real reply, and
 a restart with a real queued request. The held Stop is tested with the stand-in host only: stopping a real turn in the
 instant its message goes in (`interruptTurn` called from the chat's `user` event, for a chat that is a channel) has not
-been tried in the running app, nor has a real Round Table with a room request. Five bots' room requests at once (the
-allowance) and the 30-minute holds are unit-tested only. An approval answered from the room's card, a Codex or custom
+been tried in the running app, nor has a real Round Table with a room request. The 30-minute holds are unit-tested only. An approval answered from the room's card, a Codex or custom
 agent bot in the room, Choose a team lead by hand, the scroll's New messages and day dividers across midnight in the
 running app, a room of hundreds of messages, a team of many bots' chips, a screen reader's reading of the log, Higher
 contrast by eye, and a Mac have not been tried.

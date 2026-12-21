@@ -1,5 +1,11 @@
 ## What's new
 
+1.88.1 doubles the number of bot chats that can run at once and makes busy Team rooms faster to resize.
+
+- **Run up to eight bot chats at once.** Your teams share eight bot chat slots, up from four. Your eight workspace channels stay available. When all eight chats are busy, the next request waits for a slot.
+- **Resize a busy Team room more smoothly.** Trace shows the latest 40 messages plus older active work and pending approvals. Choose **Show earlier messages** to read back through the conversation. Folded transcripts load when you open them.
+- **Keep the latest message in view.** If you’re following new replies, the conversation stays at the bottom when you leave full screen, restore a maximized window or move Bots into its own window. You can still scroll up to read older messages.
+
 1.88.0 lets a team lead review individual file requests and includes GPT-6.3 Astra in cost estimates.
 
 - **Let the lead review file requests.** In Bots, open the lead’s **About** tab and turn on verified file requests under **In the team**. When the lead delegates a Team room job, it can approve or decline a single verified read or edit to an existing project file. Both bots need Claude Code or Codex and **Allow edits** for chats and routines. Each review uses a separate model call and counts toward the lead’s daily limit. You can answer first. Commands, merges, wider access and requests Trace can’t verify still need you.

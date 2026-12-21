@@ -17,7 +17,7 @@ import { BotService, type BotHost } from './service';
 /**
  * The Team room joined to the chats the host runs (docs/bots.md, sections 22 and 23): a room turn is delivered by
  * BotService through BotChats, as main.ts wires them (`BotHost.deliver` → `BotChats.deliver`), with no window. The chat is
- * started when it is stopped, inside the allowance of 4; every chat busy, the request waits and says so; and the host
+ * started when it is stopped, within the bot chat limit; every chat busy, the request waits and says so; and the host
  * half's rules hold on this path: levels, the queue's note, Stop (also while the chat is starting), pause, a Round Table.
  * So do the rules stage 3's review gave the host's chats (section 22.1 and 22.3), which a room turn meets like a routine's:
  * a start refused for a while holds it, changed settings are taken before the next one, a conversation that cannot be
@@ -278,28 +278,35 @@ describe('a Team room turn in a chat the host runs', () => {
   });
 });
 
-describe('the allowance of 4 bots’ chats', () => {
-  it('holds a room request while all 4 chats are busy, saying so in its work message, and sends it once one is free (the idle one stopped to make room)', async () => {
-    const env = setup(); const bots = await env.team([['Vera', 'reviewer'], ['Tess', 'tester'], ['Quill', 'writer'], ['Rhea', 'researcher']]);
-    expect(BOT_CHAT_LIMIT).toBe(4);
-    await env.send('@Scout @Vera @Tess @Quill long job'); expect(env.started).toHaveLength(4);
+describe('the allowance of eight bots’ chats', () => {
+  async function busyRoom() {
+    const env = setup();
+    const bots = await env.team([['Vera', 'reviewer'], ['Tess', 'tester'], ['Quill', 'writer'], ['Rhea', 'researcher'],
+      ['Ada', 'reviewer'], ['Bea', 'tester'], ['Cal', 'writer'], ['Dee', 'researcher']]);
+    expect(BOT_CHAT_LIMIT).toBe(8);
+    await env.send('@Scout @Vera @Tess @Quill @Ada @Bea @Cal @Dee long job');
+    expect(env.started).toHaveLength(BOT_CHAT_LIMIT);
     await env.send('@Rhea look this up');
-    expect(env.started).toHaveLength(4); expect(env.to(bots.Rhea)).toEqual([]);
+    return { env, bots };
+  }
+
+  it('holds a room request while all 8 chats are busy, saying so in its work message, and sends it once one is free (the idle one stopped to make room)', async () => {
+    const { env, bots } = await busyRoom();
+    expect(env.started).toHaveLength(BOT_CHAT_LIMIT); expect(env.to(bots.Rhea)).toEqual([]);
     const waiting = (await env.works()).find((work) => work.botId === bots.Rhea.id)!;
-    expect(waiting).toMatchObject({ state: 'waiting', text: 'Waiting: all 4 bots’ chats are busy. It goes as soon as one is free.' });
+    expect(waiting).toMatchObject({ state: 'waiting', text: 'Waiting: all 8 bots’ chats are busy. It goes as soon as one is free.' });
     expect((await env.read()).working.find((item) => item.botId === bots.Rhea.id)).toMatchObject({ state: 'waiting' });
     // Vera's reply ends: her chat is idle, so it is the one stopped, and Rhea's chat starts with the request.
     await env.reply(bots.Vera, 'Done.'); await env.service.tick(); await flush();
     expect(env.stopped).toEqual([bots.Vera.chatSessionId]); expect(env.started.at(-1)!.sessionId).toBe(bots.Rhea.chatSessionId); expect(env.to(bots.Rhea)).toHaveLength(1);
     const now = (await env.works()).find((work) => work.botId === bots.Rhea.id)!; expect(now.state).toBe('working'); expect(now.text).toBeUndefined();
-    expect(env.runs.size).toBe(4);
+    expect(env.runs.size).toBe(BOT_CHAT_LIMIT);
   });
 
   it('gives a request up after 30 minutes of every chat busy, and the room says why', async () => {
-    const env = setup(); const bots = await env.team([['Vera', 'reviewer'], ['Tess', 'tester'], ['Quill', 'writer'], ['Rhea', 'researcher']]);
-    await env.send('@Scout @Vera @Tess @Quill long job'); await env.send('@Rhea look this up');
+    const { env, bots } = await busyRoom();
     env.clock.now = new Date(env.clock.now.getTime() + 31 * 60_000); await env.service.tick(); await flush();
-    expect((await env.works()).find((work) => work.botId === bots.Rhea.id)).toMatchObject({ state: 'failed', text: 'Not sent: for 30 minutes all 4 bots’ chats were busy.' });
+    expect((await env.works()).find((work) => work.botId === bots.Rhea.id)).toMatchObject({ state: 'failed', text: 'Not sent: for 30 minutes all 8 bots’ chats were busy.' });
     expect(env.to(bots.Rhea)).toEqual([]);
   });
 });

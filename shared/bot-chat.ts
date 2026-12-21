@@ -7,8 +7,8 @@ import type { ChannelConfig } from './types';
  * and the window share of it.
  */
 
-/** How many bots' chats Trace runs at once, beside (never in place of) the 8 channels: the owner's decision, 2026-12-15. */
-export const BOT_CHAT_LIMIT = 4;
+/** How many bots' chats Trace runs at once, beside (never in place of) the 8 workspace channels. */
+export const BOT_CHAT_LIMIT = 8;
 /** A bot's chat with nothing to do stops by itself after this long; its next message starts it again on the same conversation. */
 export const BOT_CHAT_IDLE_MS = 5 * 60_000;
 /** How long the person counts as writing in a bot's chat after the window last said so: a reload or a crash cannot hold it for good. */
