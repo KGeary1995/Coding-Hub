@@ -1,5 +1,11 @@
 ## What's new
 
+1.89.2 makes bot teams easier to scan on a phone and shows default reasoning levels.
+
+- **Find a bot and open its chat.** Search by name, role or provider. Open the Team room above the roster, tap a bot for its schedule and settings, or choose Manage for team controls. Requests and unread counts stay visible.
+- **Read channel usage on smaller screens.** Model, context, token count and cost can wrap. Chat gives Compact and Keep separate touch targets and reclaims space after the keyboard closes.
+- **See the reasoning default.** The Codex picker shows the default level when the CLI reports it. Chat headers distinguish a known default from a level reported by the session.
+
 1.89.1 raises the Team room job limit for larger projects.
 
 - **Delegate up to 128 jobs per request.** The previous limit was 24. A team lead can assign up to six jobs per reply over eight rounds of handoffs. The eight active chat slots and each bot’s daily budget stay the same.

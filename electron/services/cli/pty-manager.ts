@@ -233,7 +233,7 @@ interface ManagedRun {
   /** The person's last message and the reply's text so far, for a suggestion once it ends; the suggestion being asked for. */
   lastAsk?: string; lastReply?: string; suggesting?: { cancel(): void };
   /** A chat's settings as started, its `ready` and the approvals still open: what a window that loaded again is given (replayChat). */
-  config?: ChannelConfig; ready?: ChatEvent; open?: Map<string, ChatEvent>;
+  config?: ChannelConfig; ready?: ChatEvent; effortLookup?: { model: string; level: Promise<string> }; open?: Map<string, ChatEvent>;
 }
 /**
  * The owner of the runs the host starts itself rather than for a window: bots' chats on the Bots page (docs/bots.md,
@@ -349,6 +349,7 @@ export class PtyManager {
       turnEndMilliseconds?: number;
       /** A resumed chat's earlier messages, from the CLI's transcript; null when it cannot be read. */
       /** What a window that loaded again is given of a chat that ran on (replayChat): for that window only, never the other listeners of `onChat`. */
+      defaultEffort?: (session: RunningSession, model: string) => Promise<string>;
       onReplay?: (owner: number, envelope: ChatEnvelope) => void;
       chatHistory?: (config: CLIEngineConfig) => Promise<Extract<ChatEvent, { type: 'history' }>> | Extract<ChatEvent, { type: 'history' }> | null;
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
@@ -765,6 +766,24 @@ export class PtyManager {
    * A chat run: Claude's messages become chat events for the owning window. An approval request also marks the channel
    * as waiting (status bar, notices, phone alerts), and its answer clears that, as for a terminal prompt.
    */
+  /** Display-only fallback. Never write metadata requests or their responses to a kept chat's journal. */
+  private rememberReady(run: ManagedRun, event: ChatEvent) {
+    run.ready = event;
+    const read = this.dependencies.defaultEffort;
+    if (!read || event.type !== 'ready' || event.effort || !event.model || run.side || run.oneShot) return;
+    const engine = run.session.engine;
+    if (engine === 'claude' ? !run.held : engine !== 'codex' || (run.config?.engine === 'codex' && run.config.reasoningEffort)) return;
+    const { sessionId, runId } = run.session;
+    if (run.effortLookup?.model !== event.model) {
+      run.effortLookup = { model: event.model, level: read(run.session, event.model).catch(() => '') };
+    }
+    void run.effortLookup.level.then(level => {
+      if (!level || run.finished || this.runs.get(sessionId) !== run || run.ready !== event) return;
+      run.ready = { ...event, effort: level + ' (default)' };
+      this.dependencies.onReplay?.(run.owner, { sessionId, runId, event: run.ready });
+    }).catch(() => { /* The channel keeps working when metadata is unavailable. */ });
+  }
+
   /**
    * `kept`: a chat in the background runner, whose stream's ids come from its seed and whose every action is noted in its
    * journal (chat-tape.ts). `journal`: such a chat taken up again; it is replayed instead of started, and the result is
@@ -811,7 +830,7 @@ export class PtyManager {
       if (event.type === 'permission') this.notifyAttention(runId, askMessage(event), askKind(event));
       if (event.type === 'permission-done' && !run.finished) this.send(run.owner, { type: 'answered', sessionId, runId, at: new Date().toISOString() });
       // Kept for a window that loads again while the chat runs (replayChat): its conversation, and what still waits for an answer.
-      if (event.type === 'ready') run.ready = event;
+      if (event.type === 'ready') this.rememberReady(run, event);
       else if (event.type === 'permission') (run.open ??= new Map()).set(event.requestId, event);
       else if (event.type === 'permission-done') run.open?.delete(event.requestId);
       else if (event.type === 'done' && run.open?.size) { const still = new Set(event.open ?? []); for (const id of [...run.open.keys()]) if (!still.has(id)) run.open.delete(id); }
@@ -944,7 +963,7 @@ export class PtyManager {
       const why = !journal ? 'what it did meanwhile could not be read' : journal.overflowed ? `what it did meanwhile passed the ${JOURNAL_BYTES / 1024 / 1024} MB Trace keeps for a chat` : replayed === 'table' ? 'it was at a Round Table' : 'Trace could not follow what it did meanwhile';
       return `This chat kept running while Trace was closed, but Trace could not take it up (${why}), so it stopped it and started the conversation again. A reply it was writing then was cut off.`;
     }
-    this.runs.set(session.sessionId, run); if (replayed.ready) run.ready = replayed.ready; if (replayed.open.size) run.open = new Map(replayed.open);
+    this.runs.set(session.sessionId, run); if (replayed.ready) this.rememberReady(run, replayed.ready); if (replayed.open.size) run.open = new Map(replayed.open);
     // Its journal may end with a Discord turn's strict Ask on (strictAsk), but no cap outlives a restart: the person's mode comes back.
     if (run.strict && !this.caps.has(session.sessionId)) { run.strict = false; run.chat?.strictAsk?.(false); }
     if (config.engine === 'codex') void this.codexShot(run);

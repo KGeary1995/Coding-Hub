@@ -176,7 +176,8 @@ main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .channel .topic, .channel .ask { grid-column: 2 / -1; min-width: 0; font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
 .channel .topic { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tr-fg-muted); }
 .channel .facts, .channel .folder { grid-column: 2 / -1; min-width: 0; display: flex; align-items: center; gap: 8px; color: var(--tr-fg-dim); }
-.channel .facts small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--tr-t-small); }
+.channel .facts { flex-wrap: wrap; gap: 4px 12px; }
+.channel .facts small { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; font: var(--tr-t-small); }
 .channel .folder { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(12 * var(--u)); direction: rtl; text-align: left; }
 .ctx-meter { flex: none; width: 48px; height: 6px; border-radius: 3px; background: var(--tr-line-faint); overflow: hidden; }
 .ctx-meter i { display: block; height: 100%; background: var(--tr-accent); }
@@ -349,15 +350,21 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 
 /* ---------- A chat channel: the desktop's thread (src/styles/chat.css), sized for touch ---------- */
 .chat-host { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-/* The chat is as tall as the window under the 56 px bar, so its thread scrolls in itself and the message box stays in
-   view. Not flexible: as a flexible box (chat.css) it took its content's height, and a long thread scrolled the page. */
-/* --seen-height (main.ts) is the height not under a keyboard: on iOS 100dvh stays the full height while it is open.
-   --bar-h (main.ts) is the top bar's drawn height, which grows with the phone's text size. */
-.chat-host > .phone-chat { flex: none; height: calc(var(--seen-height, 100dvh) - var(--bar-h, calc(56px + env(safe-area-inset-top))) - env(safe-area-inset-bottom)); }
+/* Give the whole chat frame a definite height. The thread takes what remains after the bar,
+   connection notices and composer. The phone keyboard can cover part of the dynamic viewport. */
+#app:has(.chat-host) { min-height: 0; height: min(100dvh, var(--keyboard-height-limit, 100dvh)); }
+#app:has(.chat-host) > .bar { flex: none; }
+.chat-host > .phone-chat { flex: 1 1 0; min-height: 0; }
 /* The chat's text sizes are px, not --u: the zoom below already follows the phone's text size, and --u under it scaled
    the text twice (four times the size at twice the text). */
 .phone-chat .chat-thread { padding: 16px; font-size: 15px; }
 .phone-chat .chat-composer { padding: 8px 16px 16px; }
+/* The desktop banner and action layout live in ui.css, which the phone does not load. */
+.phone-chat .chat-idle-compact { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; }
+.phone-chat .chat-idle-compact > svg { margin-top: 2px; color: var(--tr-accent); }
+.phone-chat .chat-idle-compact .ui-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; }
+.phone-chat .chat-idle-compact .button.small { min-height: 44px; }
+.phone-chat .chat-idle-compact .button.small::after { content: none; }
 /* 16 px, off the size list on purpose: below 16 px, iPhone Safari zooms the page into a field when it is tapped. The
    composer's zoom grows it with the phone's text size. */
 .phone-chat .chat-input-row textarea { font-size: 16px; }
@@ -412,7 +419,7 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .history-item .meta .mono { font-size: calc(12 * var(--u)); }
 .task .row { display: flex; gap: 8px; margin-top: 4px; }
 /* Bots (docs/bots.md, section 8): the avatar, and each routine with its Run now. */
-.bot .bot-avatar { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; color: var(--tr-avatar-ink); font: 600 calc(13 * var(--u))/1 var(--tr-font-ui); }
+.bot .bot-avatar { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; color: var(--tr-avatar-ink); font: 600 calc(13 * var(--u))/1 var(--tr-font-ui); }
 /* A bot's colour (botTone in shared/bots.ts), as on the computer. */
 .bot-tone-0 { background: var(--tr-avatar-0); } .bot-tone-1 { background: var(--tr-avatar-1); } .bot-tone-2 { background: var(--tr-avatar-2); } .bot-tone-3 { background: var(--tr-avatar-3); }
 .bot-tone-4 { background: var(--tr-avatar-4); } .bot-tone-5 { background: var(--tr-avatar-5); } .bot-tone-6 { background: var(--tr-avatar-6); }
@@ -433,8 +440,8 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
    a faint line between rows; the whole row is the switch's touch target. The switch is the phone's form of the
    computer's check box. What the search finds is a list of rows; one the phone cannot change is not a button. */
 /* More's pages as the computer's tabs (Midnight, section 3): words with a 2 px underline on the one shown. */
-.more-pages { display: flex; gap: 4px; margin: -4px 0 16px; border-bottom: 1px solid var(--tr-line-faint); }
-.more-pages button { flex: 1; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--tr-fg-dim); font-weight: 500; }
+.more-pages { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 16px; border-bottom: 1px solid var(--tr-line-faint); }
+.more-pages button { flex: 1 0 calc(4.25rem - 1px); padding: 0 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--tr-fg-dim); font-weight: 500; }
 .more-pages button.active { border-bottom-color: var(--tr-accent); color: var(--tr-fg-strong); font-weight: 600; }
 @media (hover: hover) { .more-pages button:hover:not(.active) { border-color: transparent; border-bottom-color: var(--tr-line); background: none; color: var(--tr-fg); } }
 .settings-search { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-dim); }
@@ -491,11 +498,42 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
 .run-failed { color: var(--tr-danger); font-weight: 600; }
 .routine-paused { color: var(--tr-warning); }
 .bot-chat-off { font: var(--tr-t-small); }
-.row.bots-all { margin: 0 0 12px; }
-/* Bots by team (docs/bots.md, section 24): a heading for each team with its pause, its Needs you in one card, then its bots. */
+/* Team totals and chat stay in view. The roster expands in place for schedules and management. */
+.bots-all { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.bots-all label { display: flex; align-items: center; position: relative; flex: 1 1 148px; min-width: 0; }
+.bots-all label svg { position: absolute; left: 12px; color: var(--tr-fg-dim); pointer-events: none; }
+.bots-all input { padding-left: 36px; }
+.bots-all button { padding: 0 6px; font-size: calc(13 * var(--u)); }
 .bot-team { margin: 0 0 24px; }
-.bot-team-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 4px; }
-.bot-team-head h2 { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.bot-team > h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; overflow-wrap: anywhere; font: 600 calc(19 * var(--u))/1.3 var(--tr-font-ui); }
+.bot-team-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.bot-team-actions button { flex: 1 0 auto; padding: 0 10px; }
+.bot-team-actions .primary { flex-grow: 2; }
+.bot-management { padding: 12px; margin-bottom: 12px; background: var(--tr-well); border-radius: var(--tr-r-inset); }
+.bot-management .team-tools { margin: 12px 0 0; }
+.bot-management .team-tools > .row { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.bot-management button.small { min-height: 44px; width: 100%; white-space: normal; }
+.bot-management .field.inline { width: 100%; grid-template-columns: auto minmax(0, 1fr); }
+.rows.bot-roster { gap: 0; grid-template-columns: minmax(0, 1fr); border-radius: var(--tr-r-panel); background: var(--tr-well); }
+.bot-roster .bot { padding: 0 8px 0 12px; background: none; border-radius: 0; }
+.bot-roster .bot + .bot:not(.focused) { border-top-color: var(--tr-line-faint); }
+.bot-roster .bot > div { position: relative; grid-template-columns: minmax(0, 1fr); }
+.bot-info > summary { align-items: flex-start; padding: 12px 0; gap: 10px; min-height: 68px; }
+.bot-info:has(+ .bot-open) > summary { margin-right: 48px; }
+.bot-info > summary::before { content: none; }
+.bot-info > summary .bot-avatar { margin-top: 6px; }
+.bot-info > summary > svg { flex: none; margin-top: 14px; color: var(--tr-fg-dim); }
+.bot-info[open] > summary > svg { transform: rotate(180deg); }
+.bot-identity { display: grid; gap: 2px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bot-state { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; font: var(--tr-t-small); }
+.bot-state[data-state="running"] > .dim { color: var(--tr-accent); }
+.bot-identity .bot-needs { color: var(--tr-st-waiting); }
+.bot-identity .meta.run-failed { color: var(--tr-danger); }
+.bot-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 4px 12px 0; }
+.bot-detail .row, .bot-detail .bot-routine { flex-wrap: wrap; }
+.bot-detail .bot-routine > span { flex: 1 1 140px; }
+.bot-open { position: absolute; top: 12px; right: 0; width: 44px; padding: 0; background: none; border-color: transparent; color: var(--tr-accent); }
+.bot-open span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .bot-team > .meta { margin: 0 0 8px; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
 .bot-team > .dim { margin: 0; font: var(--tr-t-small); }
 .team-needs { margin: 0 0 8px; }
@@ -503,7 +541,7 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
 .team-needs .need-text { margin: 0; font: var(--tr-t-small); color: var(--tr-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .team-needs > .dim { margin: 8px 0 0; font: var(--tr-t-small); }
 .bot-counts .bot-needs { color: var(--tr-st-waiting); font-weight: 600; }
-.bot-counts .bot-unread { color: var(--tr-fg-strong); font-weight: 600; }
+.bot-counts .bot-unread { color: var(--tr-st-done); font-weight: 600; }
 .bots-note .small { margin-left: 8px; }
 .measure .resets { color: var(--tr-fg-dim); font: var(--tr-t-small); }
 .split-label { flex-basis: 100%; color: var(--tr-fg-dim); font: 500 calc(12 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); }

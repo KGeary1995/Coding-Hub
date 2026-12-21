@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CodexModelCatalog } from '../../shared/workbench';
 import type { CodexCLIEngineConfig } from '../../shared/types';
+import { defaultReasoningLabel, modelChoices } from '../../shared/model-name';
 import { workbench } from '../runtime/workbench';
 import { MAX_MODEL_LENGTH, modelValue } from '../../shared/schemas';
 
@@ -11,14 +12,16 @@ export function CodexModelPicker({ config, directory, onChange }: { config: Code
   useEffect(() => {
     let cancelled = false; setBusy(true); setError(''); setCatalog(null);
     // Each lookup starts a Codex process; wait until the repository path stops changing while typed.
-    const timer = setTimeout(() => void workbench<CodexModelCatalog>({ action: 'codex-models', directory }).then((value) => { if (!cancelled) setCatalog(value); }).catch((failure) => { if (!cancelled) setError(failure.message); }).finally(() => { if (!cancelled) setBusy(false); }), 400);
+    const timer = setTimeout(() => void workbench<CodexModelCatalog>({ action: 'codex-models', directory, profileId: config.accountProfileId }).then((value) => { if (!cancelled) setCatalog(value); }).catch((failure) => { if (!cancelled) setError(failure.message); }).finally(() => { if (!cancelled) setBusy(false); }), 400);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [directory, revision]);
+  }, [directory, config.accountProfileId, revision]);
   const selected = catalog?.models.find((item) => item.model === config.model);
   const [other, setOther] = useState(false); const custom = other || Boolean(config.model && !selected);
-  const efforts = selected?.reasoningEfforts.length ? selected.reasoningEfforts : ['none', 'low', 'medium', 'high', 'xhigh'];
+  const choices = modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model || catalog?.defaults?.model);
+  const effective = choices.find(item => item.id === (config.model || catalog?.defaults?.model));
+  const efforts = effective?.efforts?.length ? effective.efforts : ['none', 'low', 'medium', 'high', 'xhigh'];
   function chooseModel(model: string) {
-    const entry = catalog?.models.find((item) => item.model === model);
+    const entry = catalog?.models.find((item) => item.model === (model || catalog.defaults?.model));
     const unsupported = Boolean(entry?.reasoningEfforts.length && config.reasoningEffort && !entry.reasoningEfforts.includes(config.reasoningEffort));
     setNotice(unsupported ? 'The previous reasoning override is not listed for this model. Reasoning has been reset to CLI default.' : '');
     onChange({ ...config, model, reasoningEffort: unsupported ? null : config.reasoningEffort });
@@ -38,7 +41,7 @@ export function CodexModelPicker({ config, directory, onChange }: { config: Code
     </label>
     <label className="ui-field">Reasoning effort
       <select aria-label="Reasoning effort" value={config.reasoningEffort ?? ''} onChange={(event) => { setNotice(''); onChange({ ...config, reasoningEffort: event.target.value || null }); }}>
-        <option value="">CLI default</option>{efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
+        <option value="">{busy ? 'CLI default (checking…)' : defaultReasoningLabel(choices, config.model, catalog?.defaults)}</option>{efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
         {config.reasoningEffort && !efforts.includes(config.reasoningEffort) && <option value={config.reasoningEffort}>{config.reasoningEffort} · saved override, not listed</option>}
       </select>
       {selected && <small className="ui-hint">{selected.description}</small>}

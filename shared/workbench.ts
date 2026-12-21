@@ -1,8 +1,9 @@
 export interface RuntimeInfo { version: string; rendererVersion: string; edition: 'source' | 'installed' | 'portable'; executable: string; applicationPath: string; storagePath: string; platform: string; restartRequired: boolean }
 export interface DiagnosticStep { name: string; state: 'passed' | 'failed' | 'unverified'; message: string; recovery: string }
 export interface DiagnosticReport { engine: 'claude' | 'codex'; checkedAt: string; steps: DiagnosticStep[] }
-export interface CodexModel { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean; reasoningEfforts: string[] }
-export interface CodexModelCatalog { models: CodexModel[]; checkedAt: string; source: 'codex-app-server'; directory: string }
+export interface CodexModel { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean; reasoningEfforts: string[]; defaultEffort?: string }
+export interface CodexDefaults { model?: string; effort?: string }
+export interface CodexModelCatalog { defaults?: CodexDefaults; models: CodexModel[]; checkedAt: string; source: 'codex-app-server'; directory: string }
 /** The models `agy models` lists for the signed-in account: each ID names its effort too (gemini-4-neon-high). */
 export interface GeminiModelCatalog { models: { model: string; displayName: string }[]; checkedAt: string; source: 'agy-models' }
 /** `stalls` (StallRecord in host-health.ts) is optional so an older host's report still matches. */
@@ -50,7 +51,7 @@ export type WorkbenchRequest = import('./team-ops').TeamOpsRequest | import('./b
   | { action: 'channel-task-transcript'; sessionId: string; mark: string }
  | import('./productivity').WorkflowRequest
  | { action: 'runtime' } | { action: 'restart' }
- | { action: 'codex-models'; directory: string | null }
+ | { action: 'codex-models'; directory: string | null; profileId?: string }
  | { action: 'gemini-models' }
  /** Agent updates (AgentUpdateStatus): their lines, and Update now. Neither names a program: the host finds each CLI itself. */
  | { action: 'cli-updates' } | { action: 'cli-updates-run' }

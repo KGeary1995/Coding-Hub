@@ -3351,6 +3351,11 @@ Duet), a real CLI turn on an inbox request, a Mac, a folder on a network share.
 
 ## 24. Bot teams, stage 5: the phone and Discord follow the teams
 
+On a phone, open **More → Bots**. Search by name, role or provider, or open the **Team room** under a project name.
+The chat icon opens a bot's conversation. Tap the rest of its row for runs, routines, lessons and settings.
+**Manage** holds team controls including pause, lead selection and removal. Filtering the roster keeps approval requests
+visible and leaves team totals and the scope of **Pause all** unchanged.
+
 The phone's Bots screen and Discord's channel names now know the teams of sections 20 to 22, and a linked computer's
 tab says where bots' chats are. **The Team room (stage 4, section 23) reached the phone and a linked computer's tab after 1.85.0** (24.8): they read a team's room, write to it and stop a card, and nothing of a room is posted to Discord (23.9).
 What a phone sees of room work besides is said in 24.1 (a bot's `doing`) and 24.3 (unread replies).
