@@ -273,7 +273,7 @@ const accounts = new AccountLoginManager((owner, event) => sendToRenderer(IPC_CH
 const nativeSessions = new NativeSessions(claudeProfiles, [path.join(storageRoot, 'coaching')]);
 // Hermes Agent's sessions in Session history (docs/hermes.md), only once its agent is turned on here.
 nativeSessions.hermes = () => hermesInUse() ? [...hermesConversations(hermesHome()), ...namedHomes('hermes').flatMap(({ id, home }) => hermesConversations(home).map((item) => ({ ...item, profileId: id })))] : [];
-const modelCatalog = new ModelCatalog({ clientVersion: app.getVersion() });
+const modelCatalog = new ModelCatalog({ clientVersion: app.getVersion(), profile: (engine, env, id) => claudeProfiles.forProvider(engine).environment(env, id) });
 const repositoryFiles = new RepositoryFiles();
 const repositoryGit = new RepositoryGit(repositoryFiles);
 // Claude Code reports permission prompts to this loopback endpoint; see services/cli/attention.ts.
@@ -550,6 +550,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     const config = meta.config; if (session.engine === 'claude' && isBuiltInAgent(config) && config.engine === 'claude') try { hub?.telemetry?.adopt(session as BuiltInRunningSession, config, config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); } catch { hostHealth?.record('telemetry-read-failed'); }
   },
   pluginTile: (plugin) => { if (!plugins) throw new HubError('PLUGIN_TILE', 'Plugins are unavailable: Trace\'s storage could not be opened.'); return plugins.tile(plugin.id, plugin.tile); },
+  defaultEffort: async (session, model) => {
+    if ((session.engine !== 'claude' && session.engine !== 'codex') || !storage?.load()?.sessions.some(s => s.id === session.sessionId)) return '';
+    return modelCatalog.chatDefault(session.engine, session.cwd, model, session.accountProfileId);
+  },
   onChat: (owner, envelope) => {
   // A chat run's conversation is kept in its saved output as text, so it can be searched and exported like a terminal's.
   const text = chatText(envelope.event); if (text) try { storage?.append(envelope.runId, text); } catch { reportStorageError('Session output could not be saved. Live terminal output remains available.'); }
@@ -1193,17 +1197,19 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   if (!isAgentConfig(config)) return { ...base, models: [] };
   const within = <T>(work: Promise<T>): Promise<T | null> => Promise.race([work.catch(() => null), new Promise<null>((resolve) => { setTimeout(() => resolve(null), 8000).unref(); })]);
   let models: RemoteChannelSettings['models'] = [];
+  let defaults: RemoteChannelSettings['defaults'];
   if (config.engine === 'claude') models = modelChoices({ engine: 'claude', ids: hub?.catalog.current().claudeModels ?? [...CLAUDE_MODELS] });
   // A custom agent: the models its definition lists, and those its program listed when the computer last asked (it is
   // not run for a phone).
   else if (config.engine === 'custom') models = modelChoices({ engine: 'custom', ids: customAgents?.choices(config.agentId) ?? [] });
   else if (config.engine === 'codex') {
     const cwd = running?.cwd ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved.rootDirectory);
-    const catalog = await within(Promise.resolve().then(() => modelCatalog.execute({ action: 'codex-models', directory: cwd ?? null })));
-    models = modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model);
+    const catalog = await within(Promise.resolve().then(() => modelCatalog.execute({ action: 'codex-models', directory: cwd ?? null, profileId: config.accountProfileId })));
+    defaults = catalog?.defaults;
+    models = modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model || defaults?.model);
   } else models = modelChoices({ engine: 'gemini', models: (await within(geminiModels()))?.models ?? [] });
   const agent = config.engine === 'custom' ? { name: customAgents?.look(config.agentId)?.name ?? config.agentId, ...customAgents?.settings(config.agentId, isChatRun(config)) ?? { models: false, permissions: false } } : null;
-  return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : {}), models, ...(agent ? { agent } : {}) };
+  return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort, ...(defaults ? { defaults } : {}) } : {}), models, ...(agent ? { agent } : {}) };
 }
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */
 function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string): Promise<void> {

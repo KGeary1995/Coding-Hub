@@ -2,15 +2,18 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { homedir } from 'node:os';
 import { z } from 'zod';
 import { StringDecoder } from 'node:string_decoder';
-import type { CodexModelCatalog, GeminiModelCatalog } from '../../../shared/workbench';
+import { defaultReasoning, effortLabel, modelChoices } from '../../../shared/model-name';
+import type { CodexDefaults, CodexModelCatalog, GeminiModelCatalog } from '../../../shared/workbench';
 import { findExecutable, freshHostEnvironment, probeCLI } from './discovery';
 import { HubError } from './engine-adapter';
 import { directory } from '../workbench/local-store';
 
 const identifier = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/);
+const effort = z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+const settings = z.object({ config: z.object({ model: identifier.nullish(), model_reasoning_effort: effort.nullish() }) });
 const pageSchema = z.object({ data: z.array(z.object({
   model: identifier, displayName: z.string().max(300), description: z.string().max(10000).default(''),
-  hidden: z.boolean().default(false), isDefault: z.boolean().default(false),
+  hidden: z.boolean().default(false), isDefault: z.boolean().default(false), defaultReasoningEffort: effort.optional().catch(undefined),
   supportedReasoningEfforts: z.array(z.object({ reasoningEffort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/) }).passthrough()).max(100).default([]),
 }).passthrough()).max(1000), nextCursor: z.string().max(4096).nullable().optional() }).passthrough();
 
@@ -20,38 +23,48 @@ export class ModelCatalog {
   private active = new Map<string, Promise<CodexModelCatalog>>();
   private children = new Set<ChildProcess>();
   private closing = false;
-  constructor(private dependencies: { find?: typeof findExecutable; spawn?: typeof spawn; timeout?: number; clientVersion?: string } = {}) {}
+  constructor(private dependencies: { find?: typeof findExecutable; spawn?: typeof spawn; timeout?: number; clientVersion?: string; profile?: (engine: 'claude' | 'codex', env: Record<string, string>, id: string) => Record<string, string> } = {}) {}
   private stop(child: ChildProcess) {
     child.stdin?.end(); child.kill();
-    const force = setTimeout(() => child.kill('SIGKILL'), 1000); force.unref();
+    const force = setTimeout(() => process.platform === 'win32' ? child.kill() : child.kill('SIGKILL'), 1000); force.unref();
     child.once('close', () => clearTimeout(force));
   }
 
   execute(input: unknown): Promise<CodexModelCatalog> {
-    const request = z.object({ action: z.literal('codex-models'), directory: z.string().max(4096).nullable() }).strict().parse(input);
+    const request = z.object({ action: z.literal('codex-models'), directory: z.string().max(4096).nullable(), profileId: z.uuid().optional() }).strict().parse(input);
     if (this.closing) throw new HubError('HOST_CLOSING', 'The application is shutting down.');
     const cwd = directory(request.directory || homedir());
-    const existing = this.active.get(cwd); if (existing) return existing;
+    const key = JSON.stringify([cwd, request.profileId]);
+    const existing = this.active.get(key); if (existing) return existing;
     if (this.active.size >= 4) throw new HubError('MODEL_BUSY', 'Wait for the current model discovery requests to finish.');
-    const pending = this.query(cwd).finally(() => { this.active.delete(cwd); });
-    this.active.set(cwd, pending); return pending;
+    const pending = this.query(cwd, request.profileId).finally(() => { this.active.delete(key); });
+    this.active.set(key, pending); return pending;
   }
 
-  private async query(cwd: string): Promise<CodexModelCatalog> {
-    const env = await freshHostEnvironment(); const executable = await (this.dependencies.find ?? findExecutable)('codex', env);
+  private async launch(engine: 'claude' | 'codex', profileId?: string) {
+    const base = await freshHostEnvironment(); const executable = await (this.dependencies.find ?? findExecutable)(engine, base);
+    const env = { ...base, ...executable.extraEnv };
+    if (profileId && !this.dependencies.profile) throw new HubError('PROFILE_LOGIN_REQUIRED', 'Check the chosen account in Settings.');
+    return { executable, env: profileId ? this.dependencies.profile!(engine, env, profileId) : env };
+  }
+
+  private async query(cwd: string, profileId?: string): Promise<CodexModelCatalog> {
+    const { executable, env } = await this.launch('codex', profileId);
     if (this.closing) throw new HubError('HOST_CLOSING', 'The application is shutting down.');
     return new Promise((resolve, reject) => {
       const child = (this.dependencies.spawn ?? spawn)(executable.file, [...executable.prefixArgs, 'app-server'], {
-        cwd, env: { ...env, ...executable.extraEnv }, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'],
+        cwd, env, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'],
       });
       this.children.add(child);
       let settled = false; let partial = ''; let received = 0; let pages = 0; let expected = 1; let initialized = false;
       const decoder = new StringDecoder('utf8'); const models = new Map<string, CodexModelCatalog['models'][number]>(); const cursors = new Set<string>();
+      let defaults: CodexDefaults | undefined;
+      let readingSettings = false; let fallback: ReturnType<typeof setTimeout> | undefined;
       const finish = (error?: HubError) => {
-        if (settled) return; settled = true; clearTimeout(timer);
+        if (settled) return; settled = true; clearTimeout(timer); clearTimeout(fallback);
         this.stop(child);
         // app-server has no coding thread, so only its owned metadata process is stopped.
-        if (error) reject(error); else resolve({ models: [...models.values()], checkedAt: new Date().toISOString(), source: 'codex-app-server', directory: cwd });
+        if (error && !readingSettings) reject(error); else resolve({ ...(defaults ? { defaults } : {}), models: [...models.values()], checkedAt: new Date().toISOString(), source: 'codex-app-server', directory: cwd });
       };
       const fail = () => finish(new HubError('MODEL_CATALOG', 'Codex model discovery failed. Update Codex, check its local login/configuration, and refresh. You can still enter an exact model ID or use CLI defaults.'));
       const timer = setTimeout(() => finish(new HubError('MODEL_TIMEOUT', 'Codex model discovery timed out. Check its connection and local configuration, then refresh.')), this.dependencies.timeout ?? 20000);
@@ -68,18 +81,79 @@ export class ModelCatalog {
           const line = partial.slice(0, newline); partial = partial.slice(newline + 1);
           try {
             const response = JSON.parse(line); if (!response || typeof response !== 'object' || response.id !== expected) continue;
+            if (readingSettings) {
+              // Keep private config and diagnostics inside this metadata process. Only return recognized settings.
+              const read = settings.safeParse(response.result);
+              if (!response.error && read.success) {
+                const { model, model_reasoning_effort } = read.data.config;
+                const chosen = model ?? [...models.values()].find(m => m.isDefault)?.model;
+                defaults = { ...(chosen && models.has(chosen) ? { model: chosen } : {}), ...(model_reasoning_effort ? { effort: model_reasoning_effort } : {}) };
+              }
+              finish(); return;
+            }
             if (response.error) { fail(); return; }
             if (!initialized) { initialized = true; send('initialized'); expected++; send('model/list', { limit: 100, includeHidden: true }, expected); continue; }
             const page = pageSchema.parse(response.result);
-            for (const item of page.data) models.set(item.model, { model: item.model, displayName: item.displayName, description: item.description, hidden: item.hidden, isDefault: item.isDefault, reasoningEfforts: [...new Set(item.supportedReasoningEfforts.map((effort) => effort.reasoningEffort))] });
+            for (const item of page.data) models.set(item.model, { model: item.model, displayName: item.displayName, description: item.description, hidden: item.hidden, isDefault: item.isDefault, ...(item.defaultReasoningEffort ? { defaultEffort: item.defaultReasoningEffort } : {}), reasoningEfforts: [...new Set(item.supportedReasoningEfforts.map((effort) => effort.reasoningEffort))] });
             if (models.size > 1000 || ++pages > 50) { fail(); return; }
-            if (!page.nextCursor) { finish(); return; }
+            if (!page.nextCursor) {
+              readingSettings = true;
+              fallback = setTimeout(() => finish(), 1000);
+              send('config/read', { cwd, includeLayers: false }, ++expected); continue;
+            }
             if (cursors.has(page.nextCursor)) { fail(); return; } cursors.add(page.nextCursor);
             expected++; send('model/list', { limit: 100, includeHidden: true, cursor: page.nextCursor }, expected);
           } catch { fail(); return; }
         }
       });
       send('initialize', { clientInfo: { name: 'ai_coding_hub', title: 'Trace', version: this.dependencies.clientVersion ?? '1.0.0' }, capabilities: null }, expected);
+    });
+  }
+  /** Kept chats record all output. Ask a separate, tool-free process for the default so settings never enter a journal. */
+  async chatDefault(engine: 'claude' | 'codex', cwd: string, model: string, profileId?: string): Promise<string> {
+    if (this.closing) return '';
+    if (engine === 'codex') {
+      const catalog = await this.execute({ action: 'codex-models', directory: cwd, profileId });
+      return defaultReasoning(modelChoices({ engine, models: catalog.models }, model), model, catalog.defaults);
+    }
+    if (!/^claude-[a-z0-9.-]+(?:\[1m\])?$/i.test(model)) return '';
+    const { executable, env } = await this.launch(engine, profileId);
+    if (this.closing) return '';
+    return new Promise<string>(resolve => {
+      const child = (this.dependencies.spawn ?? spawn)(executable.file, [...executable.prefixArgs, '-p', '--verbose',
+        '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', model, '--no-session-persistence',
+        '--tools', '', '--strict-mcp-config', '--permission-mode', 'dontAsk', '--disable-slash-commands',
+        '--settings', JSON.stringify({ disableAllHooks: true })], { cwd, env, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
+      this.children.add(child);
+      let settled = false; let partial = ''; let bytes = 0; let initialized = false;
+      const finish = (level = '') => {
+        if (settled) return;
+        settled = true; clearTimeout(timer); this.stop(child); resolve(level);
+      };
+      const timer = setTimeout(() => finish(), this.dependencies.timeout ?? 8000);
+      const ask = (id: string, subtype: string) => child.stdin?.write(JSON.stringify({
+        type: 'control_request', request_id: id, request: { subtype, ...(subtype === 'initialize' ? { hooks: null } : {}) },
+      }) + '\n');
+      child.on('error', () => finish()); child.stdin?.on('error', () => finish());
+      child.on('close', () => { this.children.delete(child); finish(); });
+      child.stderr?.resume();
+      child.stdout?.setEncoding('utf8').on('data', (data: string) => {
+        if (settled) return;
+        bytes += Buffer.byteLength(data); if (bytes > 4 * 1024 * 1024) { finish(); return; }
+        const lines = (partial + data).split('\n'); partial = lines.pop()!;
+        for (const line of lines) {
+          try {
+            const msg = JSON.parse(line); const r = msg?.response;
+            if (msg?.type !== 'control_response' || r?.request_id !== (initialized ? 'default' : 'hello')) continue;
+            if (r.subtype !== 'success') { finish(); return; }
+            if (!initialized) { initialized = true; ask('default', 'get_settings'); continue; }
+            const applied = r.response?.applied;
+            const level = effort.safeParse(applied?.effort);
+            finish(level.success && (!applied.model || applied.model === model) ? effortLabel(level.data) : ''); return;
+          } catch { finish(); return; }
+        }
+      });
+      ask('hello', 'initialize');
     });
   }
   close() { this.closing = true; for (const child of this.children) this.stop(child); }

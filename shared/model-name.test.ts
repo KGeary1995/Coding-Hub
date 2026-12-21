@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { chatModelLabel, effortLabel, modelChoices, modelLabel } from './model-name';
+import { chatModelLabel, defaultReasoningLabel, effortLabel, modelChoices, modelLabel } from './model-name';
 import { MODEL_PATTERN } from './schemas';
 
 it('names models the way people say them', () => {
@@ -34,4 +34,12 @@ it('lists each engine’s models by name, with IDs a channel and a bot both take
   expect(modelChoices({ engine: 'codex', models: codex }, 'gpt-6.1-mini').map((item) => item.id)).toEqual(['gpt-6.1-sol', 'gpt-6.1-mini']);
   expect(modelChoices({ engine: 'gemini', models: [{ model: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' }, { model: 'gemini-4-neon-low', displayName: '' }] })).toEqual([{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }, { id: 'gemini-4-neon-low', name: 'gemini-4-neon-low' }]);
   for (const id of ['claude-opus-5-5', 'opus[1m]', 'nous:openai/gpt-5.5', 'gpt-6.1-sol', 'gemini-4-neon-high']) expect(MODEL_PATTERN.test(id)).toBe(true);
+});
+
+it('distinguishes a configured default, the chosen model’s own level and missing settings', () => {
+  const choices = [{ id: 'test', name: 'Test', efforts: ['low', 'high'], defaultEffort: 'low' }];
+  expect(defaultReasoningLabel(choices, '', { model: 'test' })).toBe('CLI default (Low)');
+  expect(defaultReasoningLabel(choices, 'test', { effort: 'high' })).toBe('CLI default (High)');
+  expect(defaultReasoningLabel(choices, 'test', { effort: 'medium' })).toBe('CLI default (not reported)');
+  expect(defaultReasoningLabel(choices, 'test')).toBe('CLI default (not reported)');
 });

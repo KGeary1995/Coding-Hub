@@ -18,7 +18,7 @@ import type RFB from '@novnc/novnc';
 import type { ChannelEngine, SeatEngine } from '../shared/types';
 import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
 import { PAIRING_PREFIX, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
-import { modelLabel } from '../shared/model-name';
+import { defaultReasoningLabel, modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
 import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
@@ -400,8 +400,8 @@ async function showSettings(channel: RemoteChannel) {
     const effort = h('select', { aria: { label: 'Reasoning effort' }, disabled: now.running });
     /** The levels the chosen Codex model lists (the usual five when it lists none); one saved that it does not list is kept. */
     const fillEfforts = () => {
-      const levels = now.models.find((item) => item.id === model.value)?.efforts ?? ['none', 'low', 'medium', 'high', 'xhigh']; const chosen = effort.options.length ? effort.value : now.effort ?? '';
-      effort.replaceChildren(h('option', { value: '' }, `${cli}’s default`), ...levels.map((level) => h('option', { value: level }, level)), ...(chosen && !levels.includes(chosen) ? [h('option', { value: chosen }, `${chosen} · saved`)] : [])); effort.value = chosen;
+      const levels = now.models.find((item) => item.id === (model.value || now.defaults?.model))?.efforts ?? ['none', 'low', 'medium', 'high', 'xhigh']; const chosen = effort.options.length ? effort.value : now.effort ?? '';
+      effort.replaceChildren(h('option', { value: '' }, defaultReasoningLabel(now.models, model.value, now.defaults)), ...levels.map((level) => h('option', { value: level }, level)), ...(chosen && !levels.includes(chosen) ? [h('option', { value: chosen }, `${chosen} · saved`)] : [])); effort.value = chosen;
     };
     // A custom agent (docs/custom-agents.md) has the levels and a model only when its definition maps them.
     const levels = !now.agent || now.agent.permissions; const takesModel = !now.agent || now.agent.models;

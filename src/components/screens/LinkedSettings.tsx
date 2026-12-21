@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { LinkedComputer, RemoteChannel, RemoteChannelChange, RemoteChannelSettings } from '../../../shared/remote';
 import type { PermissionLevel } from '../../../shared/types';
-import { modelLabel } from '../../../shared/model-name';
+import { defaultReasoningLabel, modelLabel } from '../../../shared/model-name';
 import { workbench } from '../../runtime/workbench';
 import { useLinkedStore } from '../../state/linked-store';
 import { FullAccessConfirm } from '../chat/ChatParts';
@@ -39,7 +39,7 @@ export function LinkedSettings({ computer, channel, onDone }: { computer: Linked
   // A custom agent (docs/custom-agents.md) has the levels and a model only when its definition maps them.
   const levels = !now.agent || now.agent.permissions; const takesModel = !now.agent || now.agent.models;
   const listed = now.models.some((item) => item.id === now.model);
-  const efforts = now.models.find((item) => item.id === model)?.efforts ?? EFFORTS;
+  const efforts = now.models.find((item) => item.id === (model || now.defaults?.model))?.efforts ?? EFFORTS;
   async function save(event: FormEvent) {
     event.preventDefault(); if (!now) return; setProblem(''); setSaved(false);
     // Only what was changed is sent, so a setting changed on that computer meanwhile is not put back.
@@ -72,7 +72,7 @@ export function LinkedSettings({ computer, channel, onDone }: { computer: Linked
           {now.model && !listed && <option value={now.model}>{modelLabel(now.model)} · saved</option>}</select></label>
         : <p className="control-note">{now.agent ? `${cli}’s definition lists no models, so the model stays ${now.model || 'its default'}. Choose another on ${computer.name}.` : `${cli} on ${computer.name} did not list its models, so the model stays ${now.model ? modelLabel(now.model) : 'its default'}. Try again in a moment, or change it there.`}</p>)}
       {now.engine === 'codex' && <label className="ui-field">Reasoning effort<select value={effort} disabled={now.running} onChange={(event) => setEffort(event.target.value)}>
-        <option value="">{cli}’s default</option>{efforts.map((level) => <option key={level} value={level}>{level}</option>)}
+        <option value="">{defaultReasoningLabel(now.models, model, now.defaults)}</option>{efforts.map((level) => <option key={level} value={level}>{level}</option>)}
         {effort && !efforts.includes(effort) && <option value={effort}>{effort} · saved</option>}</select></label>}
       {agent && now.running && (levels || takesModel) && <p className="control-note">The model{now.engine === 'codex' ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.{now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}</p>}
       {now.directory && (projects.length

@@ -122,7 +122,8 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
     return chat && session.status === 'running' && session.runId && thread?.runId === session.runId ? [thread.model, thread.effort] : [null, null];
   }));
   const reportedModel = liveModel || usageModel;
-  const effort = liveEffort || (chat && session.config.engine === 'codex' ? effortLabel(session.config.reasoningEffort) : '');
+  const knownEffort = liveEffort || (chat && session.config.engine === 'codex' ? effortLabel(session.config.reasoningEffort) : '');
+  const effort = knownEffort || (liveModel && (engine === 'claude' || engine === 'codex') ? 'Default' : '');
   const shownModel = reportedModel || model || lastModel || '';
   const headerModel = chat ? chatModelLabel(shownModel, effort, engine === 'gemini') : modelLabel(shownModel) || DEFAULT_MODEL;
   const channel = index + 1;
@@ -218,7 +219,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           {/* The numbers and the model sit at the right with the account and state, as before 1.72 (the owner's choice). */}
           <span className="tr-spacer" />
           {scope('head')}
-          {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={(reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)') + (effort ? ' · Reasoning effort: ' + effort : '')}>{headerModel}</span>}
+          {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={(reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)') + (knownEffort ? ' · Reasoning effort: ' + knownEffort : effort ? ' · The CLI has not reported a reasoning level.' : '')}>{headerModel}</span>}
           {account && <span className="tr-profile-chip account-profile-chip ui-badge" data-account={tone} title={`Claude account: ${account.name}`}>{account.name}</span>}
           {preview && <button className="tr-action ghost" title={`Open the app at ${previewLabel(preview.url)}`} aria-label={`Preview: open the app at ${previewLabel(preview.url)} from channel ${channel}`} onClick={() => void openPreview(session.id)}><AppWindow size={12} aria-hidden="true" />Preview</button>}
           {action}

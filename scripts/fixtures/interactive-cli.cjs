@@ -5,10 +5,11 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const fixtureArgs = process.argv.slice(2);
 if (fixtureArgs[0] === 'app-server') {
-  const model = (model, hidden = false) => ({ id: 'picker-' + model, model, displayName: 'Catalog ' + model, description: 'Fixture catalog model', hidden, isDefault: !hidden, supportedReasoningEfforts: [{ reasoningEffort: 'high', description: 'High' }, { reasoningEffort: 'ultra', description: 'Ultra' }] });
+  const model = (model, hidden = false) => ({ id: 'picker-' + model, model, displayName: 'Catalog ' + model, description: 'Fixture catalog model', hidden, isDefault: model === 'fixture-current-model', defaultReasoningEffort: 'high', supportedReasoningEfforts: [...(!hidden ? [{ reasoningEffort: 'none', description: 'None' }] : []), { reasoningEffort: 'high', description: 'High' }, { reasoningEffort: 'ultra', description: 'Ultra' }] });
   require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
     const request = JSON.parse(line); if (request.id === undefined) return;
     if (request.method === 'initialize') process.stdout.write(JSON.stringify({ id: request.id, result: { userAgent: 'fixture' } }) + '\n');
+    else if (request.method === 'config/read') process.stdout.write(JSON.stringify({ id: request.id, result: { config: { model: 'fixture-current-model', model_reasoning_effort: null } } }) + '\n');
     else if (request.method === 'model/list' && request.params?.includeHidden === true) process.stdout.write(JSON.stringify({ id: request.id, result: request.params.cursor ? { data: [model('fixture-hidden-model', true)], nextCursor: null } : { data: [model('fixture-current-model'), model('fixture-extra-model')], nextCursor: 'next-page' } }) + '\n');
     else process.stdout.write(JSON.stringify({ id: request.id, error: { message: 'Unsupported fixture method' } }) + '\n');
   });

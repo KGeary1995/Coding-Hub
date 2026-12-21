@@ -1468,14 +1468,15 @@ describe('chats kept in the background runner', () => {
     /** `later`: output the CLI wrote after the journal was read, held for the listener (as one socket chunk can bring it). */
     take(overflowed = false, later: string[] = []): HeldRun { const journal = decodeJournal(this.journal.encode()); this.held = [...later]; return { pty: this.facade() as unknown as IPty, meta: this.meta, tail: '', journal: overflowed ? { overflowed: true, entries: [] } : journal }; }
   }
-  function trace(holder: Holder, options: { kept?: () => HeldRun | null; chatsHeld?: boolean } = {}) {
-    const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; const adopted: string[] = []; const windows: [string, number][] = [];
+  function trace(holder: Holder, options: { kept?: () => HeldRun | null; chatsHeld?: boolean; defaultEffort?: () => Promise<string> } = {}) {
+    const chats: ChatEnvelope[] = []; const replays: ChatEnvelope[] = []; const events: SessionEvent[] = []; const adopted: string[] = []; const windows: [string, number][] = [];
     const history = { type: 'history' as const, messages: [{ role: 'user' as const, text: 'from the transcript', images: 0 }], results: {} };
     const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+      ...(options.defaultEffort && { defaultEffort: options.defaultEffort }), onReplay: (_, envelope) => replays.push(envelope),
       onChat: (_owner, envelope) => chats.push(envelope), chatHistory: (config) => config.resumeId === '11111111-2222-4333-8444-555555555555' ? history : null, onAdopted: (session) => adopted.push(session.runId), onContextWindow: (runId, size) => windows.push([runId, size]),
       held: { spawn: async () => { throw new Error('Terminals are not held here.'); }, spawnChat: holder.spawn, take: async () => options.kept?.() ?? null }, chatsHeld: () => options.chatsHeld ?? true });
     managers.push(manager);
-    return { manager, chats, events, adopted, windows, said: (type: string) => chats.filter((chat) => chat.event.type === type).map((chat) => chat.event) };
+    return { manager, chats, replays, events, adopted, windows, said: (type: string) => chats.filter((chat) => chat.event.type === type).map((chat) => chat.event) };
   }
 
   it('starts a chat there only when the person turned that on', async () => {
@@ -1492,8 +1493,10 @@ describe('chats kept in the background runner', () => {
       await until(() => first.said('permission').length === 1);
       // Trace quits, leaving the chat running (its approval waits for the person), and opens again.
       await first.manager.dispose(false); holder.quit(); expect(holder.exited).toBe(false);
-      const second = trace(holder, { kept: () => holder.take() });
+      const second = trace(holder, { kept: () => holder.take(), defaultEffort: async () => 'Medium' });
       const taken = await second.manager.start(1, chatRequest('kept'));
+      await until(() => second.replays.some(({ event }) => event.type === 'ready' && event.effort === 'Medium (default)'));
+      expect(second.said('ready')[0]).not.toHaveProperty('effort', 'Medium (default)');
       expect(taken).toMatchObject({ sessionId: 'kept', runId: session.runId, pid: holder.child.pid }); expect(second.adopted).toEqual([session.runId]);
       expect(second.events.map((event) => event.type)).toEqual(['started', 'attention']);
       // The conversation from the CLI's transcript, still working; its model; and the approval, answerable.

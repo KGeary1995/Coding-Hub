@@ -36,7 +36,20 @@ export function modelLabel(id: string): string {
 export const CLAUDE_MODELS = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
 
 /** A model to choose by name: what a phone's channel settings (main.ts, `channelSettings`) and the bot editor list. */
-export interface ModelChoice { id: string; name: string; efforts?: string[] }
+export interface ModelChoice { id: string; name: string; efforts?: string[]; defaultEffort?: string }
+
+/** An explicit CLI setting takes precedence. A catalog default alone cannot tell us about local overrides. */
+export function defaultReasoning(models: readonly ModelChoice[], model: string, defaults?: import('./workbench').CodexDefaults) {
+  if (!defaults) return '';
+  const selected = models.find(m => m.id === (model || defaults.model));
+  const level = defaults.effort ?? selected?.defaultEffort;
+  if (!level || (selected?.efforts?.length && !selected.efforts.includes(level))) return '';
+  return effortLabel(level);
+}
+export function defaultReasoningLabel(models: readonly ModelChoice[], model: string, defaults?: import('./workbench').CodexDefaults) {
+  const level = defaultReasoning(models, model, defaults);
+  return level ? 'CLI default (' + level + ')' : 'CLI default (not reported)';
+}
 /**
  * An engine's models as Trace reads them, to choose by name: Claude Code's from the catalog, Codex's and Gemini CLI's as
  * the CLI lists them, a custom agent's as its definition or ACP server offers them (IDs such as Hermes' `provider:model`,
@@ -45,5 +58,5 @@ export interface ModelChoice { id: string; name: string; efforts?: string[] }
 export function modelChoices(list: { engine: 'claude' | 'custom'; ids: readonly string[] } | { engine: 'codex'; models: readonly import('./workbench').CodexModel[] } | { engine: 'gemini'; models: readonly { model: string; displayName: string }[] }, current = ''): ModelChoice[] {
   if ('ids' in list) { const named = list.engine === 'claude'; return list.ids.map((id) => ({ id, name: named ? modelLabel(id) : id })); }
   if (list.engine === 'gemini') return list.models.map((item) => ({ id: item.model, name: item.displayName || item.model }));
-  return list.models.filter((item) => !item.hidden || item.model === current).map((item) => ({ id: item.model, name: item.displayName || modelLabel(item.model), ...(item.reasoningEfforts.length ? { efforts: item.reasoningEfforts } : {}) }));
+  return list.models.filter((item) => !item.hidden || item.model === current).map((item) => ({ id: item.model, name: item.displayName || modelLabel(item.model), ...(item.reasoningEfforts.length ? { efforts: item.reasoningEfforts } : {}), ...(item.defaultEffort ? { defaultEffort: item.defaultEffort } : {}) }));
 }

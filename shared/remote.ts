@@ -87,7 +87,8 @@ export type RemoteControlRequest = { requestId: string; sessionId: string; contr
  */
 export interface RemoteChannelSettings { sessionId: string; title: string; engine: RemoteEngine; chat: boolean; running: boolean; directory?: string;
   permissions?: import('./types').PermissionLevel; model?: string; effort?: string | null;
-  models: { id: string; name: string; efforts?: string[] }[];
+  defaults?: import('./workbench').CodexDefaults;
+  models: import('./model-name').ModelChoice[];
   /** A custom agent's channel: its name, and whether its definition takes a model and maps the permission levels. */
   agent?: { name: string; models: boolean; permissions: boolean } }
 /** What a phone changes (POST /api/channel-settings); a field left out stays as it is. `model` '' and `effort` null are the CLI's own default. */
