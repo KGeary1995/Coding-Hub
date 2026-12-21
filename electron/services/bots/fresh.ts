@@ -55,7 +55,7 @@ const count = (value: unknown) => typeof value === 'number' && Number.isFinite(v
  * the answer is the last `item.completed` whose item is an `agent_message`, its tokens in `turn.completed.usage` (as
  * chat/suggest.ts reads them), and `error` / `turn.failed` carry a failure.
  */
-export function readFresh(engine: 'claude' | 'codex', output: string, stderr: string, exitCode: number): FreshResult {
+export function readFresh(engine: 'claude' | 'codex', output: string, stderr: string, exitCode: number, limit = 4000): FreshResult {
   let text: string | null = null; let error: string | null = null; let usage: FreshResult['usage']; let denied = false;
   for (const line of output.split(/\r?\n/)) {
     const trimmed = line.trim(); if (!trimmed.startsWith('{')) continue;
@@ -77,5 +77,5 @@ export function readFresh(engine: 'claude' | 'codex', output: string, stderr: st
   }
   if (!text && !error && exitCode !== 0) error = stderr.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 500) || `The CLI exited with code ${exitCode}.`;
   if (error) error = error.slice(0, 1000);
-  return { text: text?.slice(0, 4000) ?? null, error, limited: Boolean(error) && rateLimited(error ?? ''), ...(usage ? { usage } : {}), ...(text && text.length > 4000 ? { ending: text.slice(-4000) } : {}), ...(denied ? { denied: true as const } : {}) };
+  return { text: text?.slice(0, limit) ?? null, error, limited: Boolean(error) && rateLimited(error ?? ''), ...(usage ? { usage } : {}), ...(text && text.length > limit ? { ending: text.slice(-4000) } : {}), ...(denied ? { denied: true as const } : {}) };
 }

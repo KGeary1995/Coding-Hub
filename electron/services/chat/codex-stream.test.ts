@@ -473,3 +473,21 @@ it.each([true, false])('answers Codex asynchronous messages without interrupting
   expect(stream.answer(event.requestId, true, false, { 'Choose a theme': 'Dark' })).toBe(false);
   expect(stream.awaiting()).toBe(false);
 });
+
+it('resumes a large thread without fetching its history and sends queued work once', () => {
+  const { stream, sent, reply } = codex({ cwd: '/p', model: '', reasoningEffort: null, resumeId: 'saved' });
+  stream.start(); stream.send('assignment', []); reply(1, {});
+  expect(sent.at(-1)).toMatchObject({ method: 'thread/resume', params: { threadId: 'saved', excludeTurns: true } });
+  reply(2, { thread: { id: 'saved' } });
+  expect(sent.filter(s => s.method === 'turn/start')).toHaveLength(1);
+});
+
+it('ends a lost opening RPC immediately and never replays the assignment on a late response', () => {
+  const { stream, sent, reply, events } = codex({ cwd: '/p', model: '', reasoningEffort: null, resumeId: 'saved' });
+  stream.start(); stream.send('assignment', []); reply(1, {});
+  const chunk = 'x'.repeat(1024 * 1024);
+  for (let n = 0; n < 64; n++) stream.push(chunk);
+  stream.push('x\n'); reply(2, { thread: { id: 'saved' } });
+  expect(events.at(-1)).toMatchObject({ type: 'done', isError: true, error: expect.stringContaining('opening') });
+  expect(sent.some(s => s.method === 'turn/start')).toBe(false);
+});

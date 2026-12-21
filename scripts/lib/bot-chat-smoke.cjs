@@ -178,7 +178,7 @@ async function botChatSmoke() {
     // The Codex bot's too: its saved conversation while stopped, and its thread resumed by a message.
     await openBot(vera); await until(async () => (await thread()).includes('Reply 1 to: hello codex'), 'the Codex bot’s saved conversation after a restart');
     await say('and again', 'Vera'); await until(async () => (await thread()).includes('to: and again'), 'the Codex bot’s reply after resuming');
-    const threads = (await botChatLog(log)).filter((entry) => entry.type === 'thread'); assert.equal(threads.at(-1).method, 'thread/resume'); assert.equal(threads.at(-1).thread, threads[0].thread);
+    const threads = (await botChatLog(log)).filter((entry) => entry.type === 'thread'); assert.equal(threads.at(-1).method, 'thread/resume'); assert.equal(threads.at(-1).excludeTurns, true); assert.equal(threads.at(-1).thread, threads[0].thread);
     assert.deepEqual(errors, []);
     await quit();
     console.log('PASS: a bot’s chat on the Bots page with no tile (started by a message shown at once, streamed reply, Stop as stopped by you, an approval in Needs you that comes back in a reloaded window and is answered in the conversation, a routine delivered by the host and counted unread, Work showing its message, a Codex bot’s chat beside it, the idle stop, and after a restart each saved conversation and a resumed reply).');

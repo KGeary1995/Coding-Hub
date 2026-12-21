@@ -20,6 +20,8 @@ import { load, save } from '../workbench/local-store';
  * chat is a channel in the workspace keeps it there: the window runs that one, as before.
  */
 export interface BotChatsHost {
+  /** Shared capacity with fresh objective workers and their reviewer. */
+  reserved?(): number;
   bots(): Bot[];
   /** Why a message may not reach this bot's chat now (it, its team or every bot is paused; BotService.chatRefusal), or null. */
   refusal(bot: Bot): string | null;
@@ -164,6 +166,11 @@ export class BotChats {
   private keep() { if (this.unreadable) return; try { save(this.root, BOT_CHATS_FILE, this.saved); } catch { /* Kept in memory: the next start starts afresh. */ } }
 
   // ---- What the window and the phone see ----
+  pendingAt(session: string, run: string, at: string) {
+    const chat = this.chats.get(session);
+    if (!chat || chat.runId !== run) return;
+    return [...chat.asked].find(([, permission]) => permission?.at === at)?.[0];
+  }
   list(): BotChatView[] {
     let bots: Bot[] = []; try { bots = this.host.bots(); } catch { /* Shown without names. */ }
     return [...this.chats.values()].map((chat) => { const bot = bots.find((item) => item.id === chat.botId); const state = chat.status === 'running' ? this.host.state(chat.sessionId) : null;
@@ -268,7 +275,7 @@ export class BotChats {
   }
 
   // ---- Starting and stopping ----
-  private running() { return [...this.chats.values()].filter((chat) => chat.status !== 'stopped').length; }
+  private running() { return (this.host.reserved?.() ?? 0) + [...this.chats.values()].filter((chat) => chat.status !== 'stopped').length; }
   private writing(sessionId: string) { return this.now() - (this.writingAt.get(sessionId) ?? -Infinity) < BOT_CHAT_WRITING_MS; }
   /** The person typed in it within the last minute (a draft only left in its box does not keep its chat running). */
   private typing(sessionId: string) { return this.now() - (this.typedAt.get(sessionId) ?? -Infinity) < BOT_CHAT_WRITING_MS; }

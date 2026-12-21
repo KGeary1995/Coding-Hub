@@ -1,6 +1,6 @@
 import type { ChatEvent } from '../../../shared/chat';
 
-/** A single line this large is not something a chat CLI sends; it is dropped rather than kept growing without bound. */
+/** Bound a single JSON frame, including unexpected full conversation histories. */
 export const MAX_LINE = 64 * 1024 * 1024;
 
 /**
@@ -16,7 +16,8 @@ export class Lines {
   push(data: string): { lines: string[]; dropped: boolean } {
     const lines: string[] = []; let dropped = false; let start = 0; let end;
     while ((end = data.indexOf('\n', start)) >= 0) {
-      if (!this.skipping) { this.parts.push(data.slice(start, end)); lines.push(this.parts.length === 1 ? this.parts[0] : this.parts.join('')); }
+      if (!this.skipping && this.size + end - start > this.limit) dropped = true;
+      else if (!this.skipping) { this.parts.push(data.slice(start, end)); lines.push(this.parts.length === 1 ? this.parts[0] : this.parts.join('')); }
       this.parts = []; this.size = 0; this.skipping = false; start = end + 1;
     }
     if (start < data.length && !this.skipping) {
@@ -41,4 +42,5 @@ export function readLines(lines: Lines, data: string, who: string, emit: (event:
     try { read(message as Record<string, unknown>); } catch { /* Skipped. */ }
   }
   if (dropped) emit({ type: 'notice', text: `Trace skipped a message from ${who} larger than ${MAX_LINE / 1024 / 1024} MB.` });
+  return dropped;
 }

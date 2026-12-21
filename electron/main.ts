@@ -5,6 +5,7 @@ import { Workflows } from './services/workbench/workflows';
 import { Delivery } from './services/workbench/delivery';
 import { TaskPullRequests } from './services/workbench/task-pr';
 import { gh, PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
+import { processUsage } from './services/bots/team-health';
 import { BotService, type SealedSpawn } from './services/bots/service';
 import { BotChats, exitReason } from './services/bots/chats';
 import { DiscordService } from './services/bots/discord/service';
@@ -125,7 +126,7 @@ import { LinkedAlerts } from './services/remote/linked-alerts';
 import { usageAlerts, type DesktopAlert } from './services/alerts';
 import { channelName, DEFAULT_TITLES } from '../shared/channel-name';
 import { hiddenSeatIds } from '../shared/table-seats';
-import { TelemetryService } from './services/hub/telemetry';
+import { TelemetryService, totalTokens } from './services/hub/telemetry';
 import { AutoMemory, codexInstructions, projectMemoryKey } from './services/hub/auto-memory';
 import { GEMINI_PLUGIN, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin } from './services/hub/gemini-plugin';
 import { setBackupRoot } from './services/hub/file-backups';
@@ -517,7 +518,18 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   try {
     // A bot's chat on the Bots page is named by its bot, and its alert opens the Bots page at that bot (it has no channel to jump to).
     const bot = botChat ? botChats?.nameOf(event.sessionId) ?? null : null; const label = bot ? bot.name : channelLabel(event.sessionId); const target = bot ? { view: 'bots' as const, bot: bot.botId } : { sessionId: event.sessionId };
-    if (event.type === 'attention' && !isSideChat(event.sessionId)) desktopAlert({ title: `${label} needs you`, body: event.message, target });
+    if (event.type === 'attention' && !isSideChat(event.sessionId)) {
+      const alert = () => desktopAlert({ title: label + ' needs you', body: event.message, target });
+      // The permission card follows attention synchronously. Hold only the exact request assigned to a lead.
+      if (bot && event.kind === 'permission') queueMicrotask(() => {
+        const pending = () => botChats?.pendingAt(event.sessionId, event.runId, event.at);
+        const request = pending();
+        const review = request && bots?.fileReviews.reviewing(event.sessionId, event.runId, request);
+        if (!review) return alert();
+        void review.then(() => { if (pending() === request) alert(); });
+      });
+      else alert();
+    }
     if (event.type === 'exit' && event.exitCode !== 0 && event.diagnostic && !isSideChat(event.sessionId)) desktopAlert({ title: bot ? `${bot.name}’s chat stopped with an error` : `${label} stopped with an error`, body: bot ? exitReason(event.diagnostic) : event.diagnostic.split('\n')[0], target });
   } catch { hostHealth?.record('desktop-alert-failed'); }
 }), {
@@ -1688,6 +1700,7 @@ else app.whenReady().then(() => {
   });
   // A folder is in use while a session runs in it or a saved tile is bound to it.
   const directoryInUse = (directory: string) => {
+    if (bots?.objectives.using(directory)) return true;
     if (manager.usesDirectory(directory)) return true;
     const workspace = storage?.load();
     return Boolean(workspace?.sessions.some((session) => {
@@ -1756,7 +1769,64 @@ else app.whenReady().then(() => {
     open: (url) => shell.openExternal(url),
   });
   /** Bots (docs/bots.md): their clock and queue here, the runner's table for when Trace is away, GitHub events and webhooks. */
+  const impacts = () => {
+    const chats = botChats?.list() ?? [];
+    return manager.updateImpact(keptThroughUpdate(), preference(saved => saved.resumeOnStart !== false, true)).map(run => {
+      const bot = chats.find(c => c.sessionId === run.sessionId);
+      return { ...run, name: bot?.name || run.engine + ' · PID ' + run.pid, bot: bot?.botId };
+    });
+  };
+  const updateSummary = () => impacts().map(r => '\n' + r.name + ' — ' + r.update).join('');
+  const objectiveAccounts = () => claudeProfiles.all().filter(p => !p.provider || p.provider === 'claude' || p.provider === 'codex')
+    .map(p => ({ name: p.name, id: p.id, provider: p.provider ?? 'claude' }));
   bots = new BotService(storageRoot, {
+    objectives: {
+      accounts: objectiveAccounts,
+      occupied: () => botChats?.list().filter(c => c.status === 'starting' || c.busy || c.waiting).length ?? 0,
+      busy: bot => !!botChats?.list().some(c => c.botId === bot.id && (c.busy || c.waiting || c.queued)),
+      confirm: async (team, options, origin) => {
+        const selected = objectiveAccounts().filter(a => options.accounts.includes(a.id)).map(a => a.provider + ' · ' + a.name);
+        const detail = [team.directory, 'Lead: ' + team.bots.find(b => b.id === team.lead)?.name,
+          'The lead can approve project source reads and Git checks. Project context is sent to the selected bots’ providers.',
+          options.edits ? 'Allow reviewed text edits in separate worktrees.' : 'Read only.',
+          origin ? 'Push new branches and open draft pull requests on github.com/' + origin + '. No merges.' : 'No publishing.',
+          'Fallback accounts: ' + (selected.join(', ') || 'none') + '.',
+          options.maxJobs + ' jobs, ' + options.maxCalls + ' calls, ' + options.maxTokens + ' tokens (checked between calls). Continues after restart.',
+          options.objective].join('\n\n');
+        return (await dialog.showMessageBox(window!, { title: 'Team objective', type: 'question', message: 'Start this objective?', detail,
+          buttons: ['Start objective', 'Cancel'], defaultId: 1, cancelId: 1 })).response === 0;
+      },
+      tree: async directory => {
+        if (!worktrees) throw new HubError('WORKTREE_BUSY', 'Wait for Trace to finish starting.');
+        const { id, directory: folder, branch } = await worktrees.execute({ action: 'worktree-create', directory }, undefined, true) as import('../shared/project-tools').ManagedWorktree;
+        return { id, directory: folder, branch };
+      },
+      owns: (directory, tree) => !!worktrees?.list().some(w => w.id === tree.id && w.directory === tree.directory && w.branch === tree.branch && path.resolve(w.repository) === directory),
+      diagnostics: async (members, workers) => {
+        const usage = await processUsage();
+        const metrics = app.getAppMetrics();
+        const resources: import('../shared/team-ops').ResourceRow[] = [];
+        const seen = new Set<number>();
+        for (const w of BrowserWindow.getAllWindows()) {
+          if (w.isDestroyed() || w.webContents.isDestroyed()) continue;
+          const pid = w.webContents.getOSProcessId();
+          const metric = metrics.find(m => m.pid === pid);
+          if (metric && !seen.has(pid)) resources.push({ name: (w === window ? 'Workspace' : 'Window ' + w.id), cpu: Math.round(metric.cpu.percentCPUUsage * 10) / 10, memory: Math.round(metric.memory.workingSetSize / 1024) });
+          seen.add(pid);
+        }
+        for (const r of impacts()) {
+          const u = hub?.telemetry?.runUsage(r.runId);
+          resources.push({ name: r.name, update: r.update, ...usage(r.pid), tokens: u && !u.unreported ? totalTokens(u) : undefined });
+        }
+        for (const b of members) {
+          const a = workers.get(b.id);
+          if (a) resources.push({ name: b.name + ' · objective', update: 'Blocks restart', ...usage(a.pid), tokens: a.goal.usage[b.id], status: a.job?.title ?? 'Planning' });
+        }
+        const holds = [bots?.objectives.running && 'Running objectives must finish or be paused.', longJobs() && 'Background work is active.', backups?.busy && 'A backup is running.'].filter((s): s is string => !!s);
+        const stalls = (hostHealth?.report().stalls ?? []).slice(-8).reverse().map(s => ({ time: s.time, event: [s.side, s.kind, s.ms == null ? '' : s.ms + ' ms', s.job].filter(Boolean).join(' · ') }));
+        return { resources, holds, stalls };
+      },
+    },
     confirmFileReview: async (name, directory) => (await dialog.showMessageBox(window!, {
       type: 'question', title: 'Team file requests', buttons: ['Let the lead decide', 'Cancel'], defaultId: 1, cancelId: 1,
       message: 'Let ' + name + ' approve or decline individual file requests in ' + directory + '?',
@@ -1795,7 +1865,7 @@ else app.whenReady().then(() => {
     },
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
-    prepare: async (bot, args, stdin) => {
+    prepare: async (bot, args, stdin, profileOverride) => {
       // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.
       const engine = bot.engine.engine as 'claude' | 'codex'; const env = await freshHostEnvironment(); const known = botEngines.get(engine);
       const found = known && Date.now() - known.at < 60_000 ? known.found : await discoverEngine(engine, env); botEngines.set(engine, { at: known && known.found === found ? known.at : Date.now(), found });
@@ -1803,7 +1873,7 @@ else app.whenReady().then(() => {
       // As a chat's environment, without another agent's session variables or Trace's per-run secrets; a Claude Code bot
       // signed in as its account profile as a channel on that profile is (CLAUDE_CONFIG_DIR, its sign-in overrides
       // cleared), so its usage and limits count under that profile. A profile since removed refuses the run.
-      const profile = bots!.profileOf(bot);
+      const profile = profileOverride === undefined ? bots!.profileOf(bot) : profileOverride;
       const signed = profile ? claudeProfiles.forProvider(engine).environment({ ...env, ...found.executable.extraEnv }, profile) : { ...env, ...found.executable.extraEnv };
       if (profile && (accounts.activeProfileId === profile || (await discoverEngine(engine, signed, { authentication: true })).info.authentication?.state !== 'authenticated')) throw new HubError('PROFILE_LOGIN_REQUIRED', 'Connect this bot’s account in Settings → Accounts.');
       agentUpdates?.refuse(engine);
@@ -1817,7 +1887,7 @@ else app.whenReady().then(() => {
       child.onData((data) => { output = (output + data).slice(-256 * 1024); }); child.onStderr((data) => { stderr = (stderr + data).slice(-16 * 1024); });
       const done = new Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>((resolve) => child.onExit(({ exitCode }) => { clearTimeout(timer); exited(); resolve({ exitCode, output, stderr, timedOut }); }));
       child.write(spawn.stdin); child.end?.();
-      return { done, stop };
+      return { done, stop, pid: child.pid };
     },
     runner: () => { const held = runner(); return held instanceof BackgroundRunner ? held : null; },
     // A superseded note (a retired lesson) and the retiring note are left out (docs/bots.md, section 12).
@@ -1851,6 +1921,7 @@ else app.whenReady().then(() => {
    */
   const testIdle = !app.isPackaged && Number(process.env.CODING_HUB_TEST_BOT_CHAT_IDLE_MS) > 0 ? { idleMs: Number(process.env.CODING_HUB_TEST_BOT_CHAT_IDLE_MS) } : {};
   botChats = new BotChats(storageRoot, {
+    reserved: () => bots?.objectives.seats ?? 0,
     bots: () => bots?.store.bots() ?? [],
     // Only a pause of the bot or its team holds its chat; Pause all leaves chats as they were (docs/bots.md, section 7).
     refusal: (bot) => bots?.chatRefusal(bot.chatSessionId) ?? null,
@@ -2273,6 +2344,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     }
     if (action.startsWith('bot-')) {
       if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable: Trace’s storage could not be opened.');
+      if (action.startsWith('bot-ops')) return bots.objectives.execute(payload);
       const answer = await bots.execute(payload);
       // A bot's settings saved: its running chat takes a changed level, agent, model or folder now, not at the next tick (BotChats.refresh).
       if (action === 'bot-save') try { botChats?.refresh(); } catch { hostHealth?.record('bot-chats-event-failed'); }
@@ -2405,7 +2477,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     record: (event, reason) => hostHealth?.record(event, reason.slice(0, 120)),
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
-      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}${unsavedNote()}` });
+      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}${updateSummary()}${unsavedNote()}` });
       if (answer.response !== 0) return false;
       updateRestart = true;
       try {

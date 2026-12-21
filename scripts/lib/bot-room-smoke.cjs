@@ -76,6 +76,12 @@ async function botRoomSmoke({ restart = false, approvals = restart, resize = fal
       await writeFile(log, '');
       const received = async () => (await botChatLog(log)).filter((entry) => entry.type === 'recv');
       await openRoom();
+      await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+      const dashboard = page.getByRole('dialog', { name: 'Team dashboard' });
+      await dashboard.getByRole('button', { name: 'Review and start' }).waitFor();
+      await dashboard.getByRole('button', { name: 'Performance & updates' }).click();
+      await dashboard.getByText('Recent freezes').waitFor();
+      await dashboard.getByRole('button', { name: 'Close dashboard' }).click();
       await say('@Scout @Vera @Tess @Quill @Ada @Bea @Cal @Dee check the build (hold:capacity)');
       await until(async () => (await received()).length === 8, 'eight simultaneous chats', 60000);
       await say('@Rhea check the docs');

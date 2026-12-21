@@ -12,7 +12,7 @@ export type Reference = { sessionId: string; runId: string; requestId: string };
 export interface ReviewContext {
   lead: Bot; member: Bot; directory: string; ask: string; job: string; teamId: string; turn: string; profile: string | null;
 }
-type Check = { ref: Reference; team: string; lead: string; member: string; cancelled: boolean; stop?: () => void };
+type Check = { finished?: Promise<void>; ref: Reference; team: string; lead: string; member: string; cancelled: boolean; stop?: () => void };
 
 /** Only existing, ordinary source files. Reject aliases, dot folders, device paths, alternate streams and links.
  * Check the same file again immediately before handing the decision to the CLI. */
@@ -53,6 +53,9 @@ export class LeadFileReviews {
   private tails = new Map<string, Promise<void>>();
   constructor(private host: BotHost, private context: (sessionId: string) => ReviewContext | undefined,
     private reserve: (lead: Bot, id: string) => boolean, private post: (team: string, text: string) => void) {}
+  reviewing(session: string, run: string, request: string) {
+    return [...this.checks].find(({ ref }) => ref.sessionId === session && ref.runId === run && ref.requestId === request)?.finished;
+  }
   get running() { return this.checks.size > 0; }
   cancel(match: (check: Check) => boolean = () => true) {
     for (const check of this.checks) if (!check.cancelled && match(check)) { check.cancelled = true; check.stop?.(); }
@@ -75,7 +78,7 @@ export class LeadFileReviews {
         this.checks.delete(check); if (this.tails.get(check.team) === next) this.tails.delete(check.team);
         this.host.changed();
       }).catch(() => { /* No decision, leave the card open. */ });
-    this.tails.set(check.team, next);
+    check.finished = next; this.tails.set(check.team, next);
   }
   private async review(check: Check, context: ReviewContext, request: FileRequest, file: { relative: string; identity: string }) {
     const { ref } = check; const { lead, member, directory } = context; const engine = lead.engine.engine;

@@ -131,7 +131,7 @@ export class CodexStream implements ChatStream {
       // own as it was. It is read-only, and asks about anything Codex does not count as safe (Trace declines all of it,
       // pty-manager); its turns keep both (FORK_POLICY). The parent's turns are not sent back (excludeTurns): Trace has them.
       if (forkOf) this.own = FORK_POLICY;
-      const [method, params] = forkOf ? ['thread/fork', { threadId: forkOf, ...settings, approvalPolicy: FORK_POLICY.approvalPolicy, sandbox: 'read-only', excludeTurns: true }] : resumeId ? ['thread/resume', { threadId: resumeId, ...settings }] : ['thread/start', settings];
+      const [method, params] = forkOf ? ['thread/fork', { threadId: forkOf, ...settings, approvalPolicy: FORK_POLICY.approvalPolicy, sandbox: 'read-only', excludeTurns: true }] : resumeId ? ['thread/resume', { threadId: resumeId, ...settings, excludeTurns: true }] : ['thread/start', settings];
       this.request(method, params, (response) => {
         const result = record(response.result); const thread = record(result.thread);
         if (level === 'ask' && !forkOf && result.approvalPolicy !== undefined && result.sandbox && typeof result.sandbox === 'object') this.own = { approvalPolicy: result.approvalPolicy, sandbox: result.sandbox };
@@ -242,7 +242,15 @@ export class CodexStream implements ChatStream {
   close() { this.followUps.close(); this.closeTurn(); }
   private closeTurn() { this.edits.clear(); this.questions.close(); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
 
-  push(data: string) { readLines(this.lines, data, 'Codex', this.emit, (message) => this.read(message)); }
+  push(data: string) {
+    // Trace already has the transcript. Older servers may still send it and lose the opening RPC to the line cap.
+    const dropped = readLines(this.lines, data, 'Codex', this.emit, (message) => this.read(message));
+    if (dropped && !this.threadId && !this.failed) {
+      this.calls.clear(); this.queued.splice(0);
+      this.failed = 'Codex sent too much data while opening this conversation. Update the Codex CLI or start a new chat. Your saved history is unchanged.';
+      this.emit({ type: 'done', isError: true, error: this.failed });
+    }
+  }
 
   private line(value: unknown) { this.write(JSON.stringify(value) + '\n'); }
   private request(method: string, params: unknown, done: (response: Record<string, unknown>) => void) { const id = this.nextId++; this.calls.set(id, done); this.line({ id, method, params }); }

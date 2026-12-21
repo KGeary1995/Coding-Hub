@@ -532,6 +532,11 @@ export class PtyManager {
    * updated Trace starts it again on its conversation (and has one cut off mid-reply go on). A Round Table still does:
    * what its table was doing between seats is not saved.
    */
+  updateImpact(keepsTerminals: boolean, chatsResume: boolean) {
+    return [...this.runs.values()].filter(r => !r.finished).map(run => ({ ...run.session,
+      update: keepsTerminals && this.keeps(run) ? 'Keeps running' :
+        chatsResume && run.chat && !this.leadsTableOrSeat(run.session.runId) ? 'Stops and resumes conversation' : 'Blocks restart' }));
+  }
   blocksUpdate(keepsTerminals: boolean, chatsResume: boolean): boolean {
     return [...this.runs.values()].some((run) => !(keepsTerminals && this.keeps(run)) && !(chatsResume && run.chat && !this.leadsTableOrSeat(run.session.runId))) || this.pending.size > 0;
   }
