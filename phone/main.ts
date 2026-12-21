@@ -59,11 +59,22 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: { dataset?: Rec
 }
 
 const app = document.getElementById('app')!;
-/**
- * The height of what can be seen: smaller than the window while a phone's keyboard is open. iOS keeps 100dvh at the
- * full height then, so the chat's message box went under the keyboard; the chat is sized from this (1.31.6).
- */
-{ const view = window.visualViewport; if (view) { const set = () => document.documentElement.style.setProperty('--seen-height', `${Math.round(view.height)}px`); view.addEventListener('resize', set); set(); } }
+/** iOS can overlay the keyboard without resizing the page. Use its visible height only while editing.
+ * On blur or restore, let CSS follow the window even if the last viewport event was for an open keyboard. */
+{
+  const view = window.visualViewport;
+  if (view) {
+    const sync = () => {
+      const style = document.documentElement.style;
+      if (view.scale === 1 && view.height > 0 && document.activeElement?.matches('.chat-host :is(textarea, input, [contenteditable="true"])')) {
+        style.setProperty('--keyboard-height-limit', Math.round(view.height) + 'px');
+      } else style.removeProperty('--keyboard-height-limit');
+    };
+    view.addEventListener('resize', sync); window.addEventListener('resize', sync);
+    window.addEventListener('pageshow', sync); document.addEventListener('focusin', sync);
+    document.addEventListener('focusout', () => document.documentElement.style.removeProperty('--keyboard-height-limit'));
+  }
+}
 let channels: RemoteChannel[] = []; let current: string | null = null; let run: string | null = null;
 /**
  * xterm and the chat view load when a channel first needs them, not before the channel list (the bundle was one 683 kB
@@ -207,12 +218,7 @@ function mark(big = false) {
   element.innerHTML = '<svg width="20" height="20" viewBox="34 33 188 188" aria-hidden="true"><path transform="translate(0 16)" fill-rule="evenodd" class="mark-lip" d="M101 35H155c19.570 0 29.354 0 37.073 3.197a42 42 0 0 1 22.730 22.730c3.197 7.718 3.197 17.503 3.197 37.073V140.000c0 19.570 0 29.354 -3.197 37.073a42 42 0 0 1 -22.730 22.730c-7.718 3.197 -17.503 3.197 -37.073 3.197H101c-19.570 0 -29.354 0 -37.073 -3.197a42 42 0 0 1 -22.730 -22.730c-3.197 -7.718 -3.197 -17.503 -3.197 -37.073V98.000c0 -19.570 0 -29.354 3.197 -37.073a42 42 0 0 1 22.730 -22.730c7.718 -3.197 17.503 -3.197 37.073 -3.197ZM76 50H180A8 8 0 0 1 188 58V78A8 8 0 0 1 180 86H154A6 6 0 0 0 148 92V150A8 8 0 0 1 140 158H116A8 8 0 0 1 108 150V92A6 6 0 0 0 102 86H76A8 8 0 0 1 68 78V58A8 8 0 0 1 76 50Z"/><path class="mark-face" fill-rule="evenodd" d="M101 35H155c19.570 0 29.354 0 37.073 3.197a42 42 0 0 1 22.730 22.730c3.197 7.718 3.197 17.503 3.197 37.073V140.000c0 19.570 0 29.354 -3.197 37.073a42 42 0 0 1 -22.730 22.730c-7.718 3.197 -17.503 3.197 -37.073 3.197H101c-19.570 0 -29.354 0 -37.073 -3.197a42 42 0 0 1 -22.730 -22.730c-3.197 -7.718 -3.197 -17.503 -3.197 -37.073V98.000c0 -19.570 0 -29.354 3.197 -37.073a42 42 0 0 1 22.730 -22.730c7.718 -3.197 17.503 -3.197 37.073 -3.197ZM76 66H180A8 8 0 0 1 188 74V94A8 8 0 0 1 180 102H154A6 6 0 0 0 148 108V166A8 8 0 0 1 140 174H116A8 8 0 0 1 108 166V108A6 6 0 0 0 102 102H76A8 8 0 0 1 68 94V74A8 8 0 0 1 76 66Z"/></svg><span>Trace</span>';
   return element;
 }
-/** The top bar's drawn height, which grows with the text size: the chat is sized to the window under it (phone.css --bar-h). */
-const barHeight = new ResizeObserver((entries) => { const bar = entries.at(-1)?.target as HTMLElement | undefined; if (bar?.isConnected) document.documentElement.style.setProperty('--bar-h', `${bar.offsetHeight}px`); });
 function header(back?: () => void, title?: Node, ...tools: Node[]) {
-  const bar = drawHeader(back, title, ...tools); barHeight.disconnect(); barHeight.observe(bar); return bar;
-}
-function drawHeader(back?: () => void, title?: Node, ...tools: Node[]) {
   return h('header', { className: 'bar' },
     back ? h('button', { className: 'icon', onclick: back, aria: { label: 'Back to channels' } }, '‹') : mark(),
     title ?? h('span'), ...tools,
@@ -643,7 +649,11 @@ function readFacts() {
 /** What a card says beyond its name (model, context with its meter where a window is reported, tokens and cost today) and the folder it works in. */
 function factsLines(channel: RemoteChannel): Node[] {
   const facts = channelFacts[channel.sessionId]; const words = factWords(channel, facts); const context = contextOf(facts?.context);
-  return [words.length || context?.ratio != null ? h('span', { className: 'facts' }, h('small', {}, words.join(' · ')), context?.ratio != null ? h('span', { className: 'ctx-meter', aria: { role: 'img', label: `${context.text} of the window` } }, h('i', { style: `width:${Math.round(context.ratio * 100)}%` })) : null) : null, channel.directory ? h('span', { className: 'folder mono', title: channel.directory }, channel.directory) : null].filter((node): node is HTMLElement => node !== null);
+  const lines: Node[] = [];
+  if (words.length) lines.push(h('span', { className: 'facts' }, ...words.map(word => h('small', {}, word,
+    word === context?.text && context.ratio != null ? h('span', { className: 'ctx-meter', aria: { role: 'img', label: `${word} of the window` } }, h('i', { style: `width:${Math.round(context.ratio * 100)}%` })) : null))));
+  if (channel.directory) lines.push(h('span', { className: 'folder mono', title: channel.directory }, channel.directory));
+  return lines;
 }
 /** The tasks of the computer shown, read at most every 30 s for Needs you. */
 let phoneTasks: RemoteTask[] = []; let tasksRead = 0;

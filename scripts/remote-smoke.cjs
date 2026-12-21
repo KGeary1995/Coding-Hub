@@ -71,16 +71,20 @@ ${terminalFixture}
       await phone.getByRole('button', { name: new RegExp(`^Channel ${label}:`) }).click(); const sheet = phone.getByRole('dialog', { name: 'Channel settings' });
       await sheet.getByRole('button', { name: `Stop ${label}`, exact: true }).click(); await sheet.getByRole('button', { name: 'Stop now', exact: true }).click(); await sheet.waitFor({ state: 'detached' });
     };
+    const codexId = await page.evaluate(async () => (await window.codingHub.loadWorkspace()).value.workspace.sessions[1].id);
+    await phone.route('**/api/channel-usage', route => route.fulfill({ json: { [codexId]: { model: 'gpt-6.3-astra', tokens: 184000, cost: 2.06, context: { used: 68000, limit: 100000 } } } }), { times: 1 });
     assert.equal(await phone.locator('#code').inputValue(), code);
     await phone.getByRole('button', { name: 'Pair', exact: true }).click();
     await phone.locator('#channel-list button').first().waitFor();
+    const facts = phone.locator('#channel-list .facts').filter({ hasText: 'tok today' });
+    await facts.locator('.ctx-meter').waitFor();
+    assert.equal(await facts.evaluate(el => [...el.querySelectorAll('small')].every(part => part.scrollWidth <= part.clientWidth + 1 && part.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1)), true, 'usage wraps without clipping tokens or cost');
     assert.match(await phone.locator('#channel-list').textContent(), /CH1.*Claude Code.*CH2.*Codex/);
     await card.getByRole('list', { name: 'Paired phones' }).getByText('Phone', { exact: true }).waitFor();
     // Alerts: the phone app installs its service worker and offers the switch (push services are not reachable here).
     await phone.locator('#alerts-switch').waitFor();
     assert.match(await phone.evaluate(async () => (await navigator.serviceWorker.ready).active.scriptURL), /\/sw\.js$/);
     // Tapping an alert opens the app at its channel (the service worker's /#channel= link) once the channel list arrives.
-    const codexId = await page.evaluate(async () => (await window.codingHub.loadWorkspace()).value.workspace.sessions[1].id);
     const claudeId = await page.evaluate(async () => (await window.codingHub.loadWorkspace()).value.workspace.sessions[0].id);
     await phone.evaluate((id) => { location.hash = 'channel=' + encodeURIComponent(id); location.reload(); }, codexId);
     await phone.locator('#channel-title').filter({ hasText: 'CH2' }).waitFor();
@@ -353,9 +357,33 @@ else if (args.startsWith('serve --bg --https=443')) {
     assert.equal(projectList.status, 200); assert.ok(Array.isArray(projectList.projects)); assert.equal(projectList.refused, 400);
     await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).waitFor();
     await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).click();
+    const idle = '**/api/run-context?*';
+    await phone.route(idle, route => route.fulfill({ json: { context: { used: 310700, lastReply: new Date(Date.now() - 7200000).toISOString() } } }));
     await phone.getByRole('button', { name: 'Start CH3', exact: true }).click();
     const box = phone.getByRole('textbox', { name: 'Message to Claude', exact: true });
     await phone.waitForFunction(() => { const area = document.querySelector('.phone-chat textarea'); return area && !area.disabled; });
+    const compact = phone.locator('.chat-idle-compact');
+    await compact.waitFor();
+    assert.equal(await compact.evaluate(el => {
+      const [a, b] = [...el.querySelectorAll('button')].map(btn => btn.getBoundingClientRect());
+      return a.height >= 44 && b.height >= 44 && (b.left - a.right >= 8 || b.top - a.bottom >= 8);
+    }), true, 'Compact and Keep have separate touch targets');
+    await phone.unroute(idle);
+    await compact.getByRole('button', { name: 'Keep', exact: true }).click();
+    await compact.waitFor({ state: 'detached' });
+    // Simulate an overlay keyboard, including a dismissal without a final visual viewport resize.
+    const sizes = await box.evaluate(area => {
+      const view = window.visualViewport;
+      const bottom = () => Math.round(area.closest('.chat-composer').getBoundingClientRect().bottom);
+      const full = innerHeight; const reduced = full - 190;
+      area.focus();
+      try {
+        Object.defineProperty(view, 'height', { configurable: true, value: reduced });
+        view.dispatchEvent(new Event('resize')); const editing = bottom();
+        area.blur(); return { full, reduced, editing, restored: bottom() };
+      } finally { delete view.height; view.dispatchEvent(new Event('resize')); }
+    });
+    assert.equal(sizes.editing, sizes.reduced); assert.equal(sizes.restored, sizes.full);
     await box.fill('hello from the phone'); await phone.getByRole('button', { name: 'Send', exact: true }).click();
     await phone.locator('.phone-chat').filter({ hasText: 'You said: hello from the phone' }).waitFor();
     await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'hello from the phone' }).waitFor();
