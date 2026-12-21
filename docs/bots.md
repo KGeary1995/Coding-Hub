@@ -2767,14 +2767,14 @@ lead's routine keeps handing on the older way, across teams too). When the bot l
 a Round Table, or the room cannot be written, the routine runs in the bot's own chat as before. It needs Trace running:
 the background runner does not run a chat routine.
 
-#### A request's own limits (from 1.84.1)
+#### A request's own limits (updated in 1.89.1)
 
 A lead's room hand-offs are guarded by `HandoffLog.guardRoom`, not `guard`: a Team room request may go **8 rounds**
-(`MAX_ROOM_STEPS`; a routine's chain keeps 4) and hand out **24 jobs in all** (`MAX_ROOM_JOBS`), the loop check as
+(`MAX_ROOM_STEPS`; a routine's chain keeps 4) and hand out **128 jobs in all** (`MAX_ROOM_JOBS`, up from 24), the loop check as
 before. The lead's 20 hand-offs in 5 minutes are not asked of them: with six jobs a reply and a check after each, a
 lead reached that in one request, and the jobs past it were refused, not held. The request's total bounds it instead
 (the person began it, and is in the room). Past either limit the lead is offered no teammates, and a job it names anyway
-is refused in the room: "this request already had 24 jobs handed out. Ask again to go on." A receiver's own `Handoff:`
+is refused in the room: "this request already had 128 jobs handed out. Ask again to go on." A receiver's own `Handoff:`
 line (section 16) keeps 4 steps and the 20 in 5 minutes.
 
 #### The lead checks what it handed on (from 1.84.0)
