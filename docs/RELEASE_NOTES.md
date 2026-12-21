@@ -1,5 +1,9 @@
 ## What's new
 
+1.89.1 raises the Team room job limit for larger projects.
+
+- **Delegate up to 128 jobs per request.** The previous limit was 24. A team lead can assign up to six jobs per reply over eight rounds of handoffs. The eight active chat slots and each bot’s daily budget stay the same.
+
 1.89.0 adds team objectives and fixes a long wait when reopening large Codex conversations.
 
 - **Resume large conversations.** Trace asks Codex to skip sending a second copy of the saved history. If the opening reply still exceeds the safety limit, Trace reports it immediately.
