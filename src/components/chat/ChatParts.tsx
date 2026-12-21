@@ -358,7 +358,9 @@ export function ChannelHistory({ away, onEarlier, entries, ...props }: Parameter
  * leaves the box at its very bottom is the thread shrinking (the working row goes when a turn ends, and the browser
  * clamps scrollTop down), not the person: a scroll up leaves at least its own step below.
  */
-export function followsBottom(element: HTMLElement, lastTop: { current: number }) {
+export function followsBottom(element: HTMLElement, lastTop: { current: number }, pinned = false) {
+  // Changing display scale can round scrollTop and fire scroll before ResizeObserver. Keep following through that subpixel shift.
+  if (pinned && Math.abs(element.scrollTop - lastTop.current) < 1) return true;
   const below = element.scrollHeight - element.scrollTop - element.clientHeight;
   const up = element.scrollTop < lastTop.current - 1 && below > 1; lastTop.current = element.scrollTop;
   return !up && below < 40;

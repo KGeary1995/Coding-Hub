@@ -8,7 +8,7 @@ import { botHasChat } from '../../../shared/bots';
 import { teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
 import { useChatStore, type ChatItem, type ChatThread } from '../../state/chat-store';
 import { loadRoom, roomAnswer, roomDrafts, roomSeen, roomSendKept, roomShown, roomStop, takeRefused, useBotRooms, type RoomState } from '../../state/bot-rooms';
-import { turnSplit } from './RoomTurns';
+import { RoomDetails, turnSplit } from './RoomTurns';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { showNotice } from '../../state/page-notice';
 import { followOnResize, followsBottom, ThreadItems, WatchOnly, type Answer, type ThreadEntry } from '../chat/ChatParts';
@@ -140,7 +140,7 @@ export interface TeamRoomViewProps {
   draft: RoomDraft; busy: boolean; /** The person scrolled up; and something arrived below since. */ away?: boolean; newer?: boolean; now?: Date;
   /** The room as first read is being drawn: its whole history is not announced as new (the log says additions only afterwards). */ quiet?: boolean;
   /** After the questions, in the conversation's own scroll: the team's lists where the details are not beside the page, and How this works. */ lead?: ReactNode;
-  actions: RoomActions; scroller?: RefObject<HTMLDivElement>; input?: RefObject<HTMLTextAreaElement>; onScroll?: (element: HTMLDivElement) => void; onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  actions: RoomActions; onEarlier?: () => void; scroller?: RefObject<HTMLDivElement>; input?: RefObject<HTMLTextAreaElement>; onScroll?: (element: HTMLDivElement) => void; onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 const noView = () => {};
 /** A bot of the room by id; one that left the team is still named as its message names it. */
@@ -177,7 +177,9 @@ const WorkBlock = memo(function WorkBlock({ work, team, request, thread, stoppab
         {/* Live: the turn as its own chat has it, tool cards and the reply as it is written. */}
         {work.state === 'working' && (steps ? <div className="bot-room-steps"><ThreadItems entries={entries} table={false} answerFor={answerFor} view={noView} /></div>
           : <p className="chat-working"><span className="chat-dots" aria-hidden="true"><i /><i /><i /></span>Working…</p>)}
-        {!live && did && <details className="ui-how bot-room-did"><summary>What {work.name} did</summary><div className="bot-room-steps"><ThreadItems entries={entries} table={false} answerFor={answerFor} view={noView} /></div></details>}
+        {!live && did && <RoomDetails className="ui-how bot-room-did" summary={<>What {work.name} did</>}>
+          {() => <div className="bot-room-steps"><ThreadItems entries={entries} table={false} answerFor={answerFor} view={noView} /></div>}
+        </RoomDetails>}
       </div>
     </div>
   </article>;
@@ -200,14 +202,36 @@ const Line = memo(function Line({ message, team, request, going, thread, busy, o
   return <WorkBlock work={message} team={team} request={request} thread={thread} stoppable={live || going} busy={busy} onStop={onStop} onAnswer={onAnswer} />;
 });
 
+/** Only recent results need layout on every resize. Always include open work, including older questions and Stop. */
+export const ROOM_PAGE = 40;
+export function roomPage(messages: RoomMessage[], going: ReadonlySet<string>, first: string | null) {
+  const recent = Math.max(0, messages.length - ROOM_PAGE);
+  // Keep the reader's place by id when an arrival pushes the oldest message out of the 500-message log.
+  const start = first === null ? recent : Math.max(0, Math.min(recent, messages.findIndex((message) => message.id === first)));
+  const rows = start ? messages.filter((message, index) => index >= start || (message.kind === 'work' &&
+    (message.state === 'waiting' || message.state === 'working' || going.has(message.id)))) : messages;
+  return { start, rows };
+}
+
 /** The room, drawn from what it is given (the room as read, the bots' threads and the message box's state), so it is tested without a window. */
-export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away = false, newer = false, quiet = false, now, lead, actions, scroller, input, onScroll, onKeyDown }: TeamRoomViewProps) {
+export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away = false, newer = false, quiet = false, now, lead, actions, onEarlier, scroller, input, onScroll, onKeyDown }: TeamRoomViewProps) {
   const view = room?.view ?? null; const held = roomHeld(team, pausedAll, view); const count = team.bots.length;
   const messages = view && !view.unreadable && !view.teamsUnread ? view.messages : [];
   // Room work the log does not show (its file or the teams' records cannot be read): still listed by bot, so Stop can be offered.
   const unseen = view ? view.working.filter((item) => !messages.some((message) => message.id === item.work)) : [];
   // Each work message's request and whether the host still lists it, found once for the room as read (not once a card, at every key typed).
   const asked = useMemo(() => new Map(messages.flatMap((message) => message.kind === 'person' ? [[message.id, message] as const] : [])), [messages]); const going = useMemo(() => new Set(view?.working.map((item) => item.work) ?? []), [view?.working]);
+  const [firstId, setFirstId] = useState<string | null>(null);
+  const { start, rows } = useMemo(() => roomPage(messages, going, firstId), [messages, going, firstId]);
+  const anchor = useRef<{ element: HTMLElement; below: number } | null>(null);
+  useLayoutEffect(() => {
+    if (away && firstId === null && messages[start]) setFirstId(messages[start].id);
+    if (!away && firstId !== null) setFirstId(null);
+  }, [away, firstId, messages, start]);
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    if (saved) { anchor.current = null; saved.element.scrollTop = saved.element.scrollHeight - saved.below; }
+  }, [firstId]);
   const watching = useContext(WatchOnly);
   const reads = useMemo(() => !watching && !held && view && !view.unreadable ? matchingReads(view, team, threads) : [], [watching, held, view, team, threads]);
   const namedNow = roomMentions(draft.text, team.bots); const named = new Set(namedNow && 'bots' in namedNow ? namedNow.bots.map((bot) => bot.id) : []);
@@ -235,7 +259,12 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
         {view?.teamsUnread && <p className="ui-banner warning bot-room-trouble" role="alert">The teams’ records cannot be read, so which room is this team’s is not known and none of it is shown. Start the records again from the notice at the top of this page. Work already under way can still be stopped here.</p>}
         {view?.unreadable && !view.teamsUnread && <div className="ui-banner warning bot-room-trouble" role="alert"><p>The team room’s messages could not be read, so none of them is shown here. The file was left as it is; nothing in it was deleted.</p><p><button type="button" className="button secondary small" onClick={actions.readAgain}><RotateCcw aria-hidden="true" />Read again</button></p></div>}
         {view && !view.unreadable && !view.teamsUnread && count > 0 && !messages.length && <p className="bot-none bot-room-empty">Nothing has been asked here yet. {count === 1 ? `Write to ${team.bots[0].name} below.` : 'Ask the team for something below, or name the bot you want.'}</p>}
-        {messages.map((message) => { const key = dayKey(message.at); const first = key !== day; day = key;
+        {rows.length < messages.length && <button type="button" className="quiet-button small chat-earlier" onClick={(event) => {
+          const element = event.currentTarget.parentElement!;
+          anchor.current = { element, below: element.scrollHeight - element.scrollTop };
+          onEarlier?.(); setFirstId(messages[Math.max(0, start - ROOM_PAGE)].id);
+        }}>Show earlier messages</button>}
+        {rows.map((message) => { const key = dayKey(message.at); const first = key !== day; day = key;
           return <div key={message.id} className="bot-room-row">{first && <p className="bot-room-day">{dayLabel(message.at, now)}</p>}<Line message={message} team={team} request={message.kind === 'work' ? asked.get(message.request) : undefined} going={going.has(message.id)} thread={message.kind === 'work' ? threads[message.sessionId] : undefined} busy={busy} onStop={actions.stop} onAnswer={actions.answer} /></div>; })}
         {reads.map((group) => <div className="chat-permission open" key={group.map((entry) => entry.id).join(',')}>
           <p><strong>{group.map((entry) => entry.name).join(', ')}</strong> requested the same Git read in {team.directory}</p>
@@ -382,6 +411,6 @@ export function TeamRoom({ team, pausedAll, busy, lead, onAddBot, onResumeTeam, 
   const steady = useMemo<Pick<RoomActions, 'stop' | 'answer'>>(() => ({ stop: (bot, work) => latest.current.stop(bot, work), answer: (sessionId, requestId) => (allow, allowEdits, answers) => latest.current.answer(sessionId, requestId)(allow, allowEdits, answers) }), []);
   // Enter sends, Shift+Enter is a new line, and nothing is sent while an IME is composing.
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (sendsOn({ key: event.key, shiftKey: event.shiftKey, isComposing: event.nativeEvent.isComposing })) { event.preventDefault(); actions.send(); } };
-  return <TeamRoomView team={team} pausedAll={pausedAll} room={room} threads={threads} draft={draft} busy={busy} away={away} newer={newer} quiet={quiet} lead={lead} actions={{ ...actions, ...steady }} scroller={scroller} input={input}
-    onScroll={(element) => { pinned.current = followsBottom(element, lastTop); setAway(!pinned.current); }} onKeyDown={onKeyDown} />;
+  return <TeamRoomView team={team} onEarlier={() => { pinned.current = false; setAway(true); }} pausedAll={pausedAll} room={room} threads={threads} draft={draft} busy={busy} away={away} newer={newer} quiet={quiet} lead={lead} actions={{ ...actions, ...steady }} scroller={scroller} input={input}
+    onScroll={(element) => { pinned.current = followsBottom(element, lastTop, pinned.current); setAway(!pinned.current); }} onKeyDown={onKeyDown} />;
 }

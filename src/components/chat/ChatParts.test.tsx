@@ -274,6 +274,13 @@ describe('following a reply as it comes', () => {
     // Back down to the bottom: following again.
     expect(followsBottom(box(1470), last)).toBe(true);
   });
+  it('keeps following across a fractional scroll before the window resize observer runs', () => {
+    const last = { current: 7222.22 };
+    const resized = { scrollTop: 7222, scrollHeight: 8212, clientHeight: 582 } as HTMLElement;
+    expect(followsBottom(resized, last, true)).toBe(true);
+    expect(followsBottom(resized, last, false)).toBe(false);
+    expect(followsBottom({ ...resized, scrollTop: 7200 }, last, true)).toBe(false);
+  });
   it('keeps following when the thread shrinks under it (the working row goes as a turn ends)', () => {
     const last = { current: 0 };
     expect(followsBottom(box(1500), last)).toBe(true);

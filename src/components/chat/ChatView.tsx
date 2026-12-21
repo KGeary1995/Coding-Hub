@@ -357,7 +357,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
     </div>}
     {shownSeat?.session && shownView && <p className="table-seated" role="note">{shownView.name}'s own conversation, with what Trace passed to it. Your messages still go to the Round Table.</p>}
     {seatedAt && <p className="table-seated" role="note">At a Round Table: this chat answers there, and you write to it in that channel.</p>}
-    <div className="chat-thread" ref={scroller} onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop); setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
+    <div className="chat-thread" ref={scroller} onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop, pinned.current); setAway(!pinned.current); }} role="log" aria-label="Conversation" aria-live="polite">
       {bot?.lead?.((question) => void send({ text: question, images: [] }))}
       {!entries.length && !bot?.lead && <div className="chat-empty"><MessagesSquare aria-hidden="true" /><strong>{empty.title}</strong><p>{empty.line}</p></div>}
       {bot?.fold ? bot.fold(entries, (part) => <ThreadItems entries={part} table={false} answerFor={answerSeat} view={setViewing} tileAnnounces />)

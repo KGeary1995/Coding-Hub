@@ -41,13 +41,12 @@ describe('a Team room turn in the bot’s own chat', () => {
     expect(part).toMatchObject({ room: true, live: true }); if (part.room) { expect(part.entries.map((entry) => entry.item.id)).toEqual(['u2', 'a2']); expect(part.waiting.map((entry) => entry.item.id)).toEqual(['p1']); }
     const [answered] = roomTurnParts(entries([user('u2', asked), { ...waiting, answer: 'allowed' }])); if (answered.room) expect(answered.waiting).toEqual([]);
   });
-  it('shows in the conversation as “Worked on a team room request”, closed, with all of it inside and the bot’s own messages as they were', () => {
+  it('shows in the conversation as “Worked on a team room request”, without drawing closed turns, with the bot’s own messages as they were', () => {
     const html = fold([user('u1', 'hello'), said('a1', 'Hi.'), user('u2', asked), said('a2', 'It reads well.')]);
-    expect(html).toMatch(/<details class="bot-room-turn" data-chat-item="u2"><summary><svg[^>]*>.*?<\/svg><span>Worked on a team room request<\/span><small>Its result is in the team room<\/small><\/summary><div class="bot-room-turn-body">/);
+    expect(html).toMatch(/<details class="bot-room-turn" data-chat-item="u2"><summary><svg[^>]*>.*?<\/svg><span>Worked on a team room request<\/span><small>Its result is in the team room<\/small><\/summary><\/details>/);
     expect(html).not.toMatch(/<details class="bot-room-turn"[^>]* open/);
-    // Expandable: the room's message and the reply are inside the fold, the bot's own conversation outside it.
-    const inside = html.slice(html.indexOf('<details class="bot-room-turn"'), html.indexOf('</details>', html.indexOf('<details class="bot-room-turn"')));
-    expect(inside).toContain('The person asks you, in the team room:'); expect(inside).toContain('It reads well.'); expect(inside).not.toContain('Hi.');
+    // The desktop smoke opens the fold and checks its contents.
+    expect(html).not.toContain('The person asks you, in the team room:'); expect(html).not.toContain('It reads well.'); expect(html).toContain('Hi.');
     expect(html).toContain('<p class="chat-user-text">hello</p>');
     // Under way: said so; an approval that waits is drawn after the fold, not in it.
     const waiting: ChatItem = { kind: 'permission', id: 'p1', toolName: 'Write', description: 'notes.txt', input: {}, canAllowEdits: true, answer: null };

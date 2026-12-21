@@ -9,7 +9,7 @@ import type { BotRoomView, RoomMessage, RoomWork } from '../../../shared/bot-roo
 import { botTeams } from '../../../shared/bot-teams';
 import type { RoomState } from '../../state/bot-rooms';
 import type { ChatThread } from '../../state/chat-store';
-import { afterLead, chipOff, dayLabel, EMPTY_DRAFT, roomHeld, roomLine, roomMark, roomTurn, sendsOn, stopWords, TeamRoomView, timeOf, tooLong, withMention, withoutMention, workTitle, type RoomActions, type RoomDraft, type TeamRoomViewProps } from './TeamRoom';
+import { afterLead, chipOff, dayLabel, EMPTY_DRAFT, roomHeld, roomLine, roomMark, ROOM_PAGE, roomPage, roomTurn, sendsOn, stopWords, TeamRoomView, timeOf, tooLong, withMention, withoutMention, workTitle, type RoomActions, type RoomDraft, type TeamRoomViewProps } from './TeamRoom';
 
 /** The Team room's screen (docs/bots.md, section 23), drawn as markup from what it is given. */
 const view = (id: string, name: string, change: Partial<BotView> = {}) => ({ id, name, title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'project', directory: 'C:\\Work\\App' }, instructions: 'Work.', facts: [], skills: [], apps: [],
@@ -26,6 +26,22 @@ const work = (id: string, bot: BotView, state: RoomWork['state'], change: Partia
 const room = (messages: RoomMessage[], change: Partial<BotRoomView> = {}): RoomState => ({ loaded: true, error: '', view: { team: { id: 'team-1', directory: 'C:\\Work\\App', lead: 'a' }, messages, working: messages.flatMap((message) => message.kind === 'work' && (message.state === 'waiting' || message.state === 'working') ? [{ botId: message.botId, runId: message.runId, work: message.id, state: message.state }] : []), ...change } });
 const draw = (change: Partial<TeamRoomViewProps> = {}) => renderToStaticMarkup(<TeamRoomView team={teamOf([scout, vera, tess])} pausedAll={false} room={room([])} threads={{}} draft={EMPTY_DRAFT} busy={false} now={NOW} actions={actions} {...change} />);
 const draft = (change: Partial<RoomDraft>): RoomDraft => ({ ...EMPTY_DRAFT, ...change });
+it('keeps older live jobs, approvals and their request context while paging finished work', () => {
+  const marker = '[Team room · request abcd1234]';
+  const messages = [person('p1', 'Check the build'), work('w1', vera, 'working', { marker }), work('w2', tess, 'waiting'),
+    ...Array.from({ length: 497 }, (_, i) => person('m' + i, 'Message ' + i + '.'))];
+  const html = draw({ room: room(messages), threads: { 'chat-b': thread([{ kind: 'user', id: 'u1', text: marker, images: [], at: '' },
+    { kind: 'permission', id: 'p2', toolName: 'Write', description: 'notes.txt', input: {}, canAllowEdits: true, answer: null }]) } });
+  expect(html).toContain('Show earlier messages'); expect(html).not.toContain('Message 2.'); expect(html).toContain('Message 496.');
+  expect(html).toContain('aria-label="Stop Vera"'); expect(html).toContain('aria-label="Stop Tess"'); expect(html).toContain('>Allow</button>');
+  expect(html.match(/data-room-item=/g)).toHaveLength(ROOM_PAGE + 2);
+  const more = roomPage(messages, new Set(), messages[500 - ROOM_PAGE * 2].id);
+  expect(more.rows).toHaveLength(ROOM_PAGE * 2 + 2);
+  const shifted = roomPage([...messages.slice(1), person('more', 'New')], new Set(), messages[more.start].id);
+  expect(shifted.start).toBe(more.start - 1); expect(shifted.rows.at(-1)?.id).toBe('more');
+  expect(roomPage(messages, new Set(), 'p1').rows).toEqual(messages);
+});
+
 it('shows the daily opt-in, evidence preview and active schedule controls', () => {
   expect(draw({ draft: draft({ text: '@Vera @Tess review study.md:1' }) })).toContain('Schedule daily review');
   const preview = draw({ draft: draft({ text: '/daily 09:00 @Vera @Tess review study.md:1' }) });
@@ -153,7 +169,7 @@ describe('work under way', () => {
     expect(working).toContain('<p class="chat-working"><span class="chat-dots" aria-hidden="true"><i></i><i></i><i></i></span>Working…</p>'); expect(working).toContain('aria-label="Stop Vera"');
     const marker = '[Team room · request abcd1234]';
     const done = draw({ room: room([person('p1', '@Vera review it'), work('w1', vera, 'done', { marker, text: 'Fine.' })]), threads: { 'chat-b': thread([{ kind: 'user', id: 'u1', text: marker, images: [], at: '' }, { kind: 'assistant', id: 'a1', blocks: [{ type: 'tool', id: 't1', name: 'Bash', input: { command: 'git diff' } }, { type: 'text', text: 'Fine.\nLesson: check first' }], streaming: '' }], { busy: false }) } });
-    expect(done).toContain('<details class="ui-how bot-room-did"><summary>What Vera did</summary>'); expect(done).not.toContain('aria-label="Stop Vera"');
+    expect(done).toContain('<details class="ui-how bot-room-did"><summary>What Vera did</summary>'); expect(done).not.toContain('aria-label="Stop Vera"'); expect(done).not.toContain('git diff');
     // A turn that was only its reply has nothing more to show than the result.
     const plain = draw({ room: room([person('p1', '@Vera review it'), work('w1', vera, 'done', { marker, text: 'Fine.' })]), threads: { 'chat-b': thread([{ kind: 'user', id: 'u1', text: marker, images: [], at: '' }, { kind: 'assistant', id: 'a1', blocks: [{ type: 'text', text: 'Fine.' }], streaming: '' }], { busy: false }) } });
     expect(plain).not.toContain('bot-room-did'); expect(plain).toContain('<div class="chat-message assistant bot-room-result">');

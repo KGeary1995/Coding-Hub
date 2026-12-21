@@ -19,8 +19,9 @@ const { quitTrace } = require('./quit.cjs');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// --resize exercises Windows full screen and restore with a full room, independent of the regular desktop suite.
 // Standalone: node scripts/lib/bot-room-smoke.cjs --approvals checks individual and shared approvals across three panels and an idle restart.
-async function botRoomSmoke({ restart = false, approvals = restart, leadFiles = false } = {}) {
+async function botRoomSmoke({ restart = false, approvals = restart, resize = false, leadFiles = false } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'coding-hub-bot-room-'))); const bin = path.join(root, 'bin'); const log = path.join(root, 'received.log');
   const project = path.join(root, 'App'); await botChatClis(bin); await mkdir(path.join(root, 'home')); await mkdir(project);
   const git = (...args) => require('node:child_process').execFileSync('git', ['-C', project, ...args], { windowsHide: true, stdio: 'pipe' });
@@ -67,6 +68,75 @@ async function botRoomSmoke({ restart = false, approvals = restart, leadFiles = 
     const made = {}; for (const [name, title] of [['Scout', 'Team lead'], ['Vera', 'Reviewer'], ['Tess', 'Tester']]) made[name] = (await ok({ action: 'bot-save', bot: { ...chatBot(name, leadFiles || (approvals && name !== 'Scout') ? 'codex' : 'claude'), ...(leadFiles ? { permissions: 'edits', routineLevel: 'edits' } : {}), title, folder: { kind: 'project', directory: project } } })).bots.find((item) => item.name === name);
     const { Scout: scout, Vera: vera, Tess: tess } = made;
     await ok({ action: 'bot-team-lead', directory: project, botId: scout.id });
+    if (resize) {
+      // A full room, with mixed notes and completed work. All data belongs to this temporary smoke profile.
+      const { randomUUID } = require('node:crypto');
+      const bots = Object.values(made);
+      for (let i = bots.length; i < 18; i++) {
+        const name = 'Reviewer ' + i;
+        bots.push((await ok({ action: 'bot-save', bot: { ...chatBot(name), folder: { kind: 'project', directory: project } } })).bots.find((item) => item.name === name));
+      }
+      const team = (await ok({ action: 'bot-list' })).teams[0]; const messages = [];
+      for (let i = 0; i < 250; i++) {
+        const bot = bots[i % bots.length]; const at = new Date(Date.now() - (250 - i) * 1000).toISOString(); const request = randomUUID();
+        const ask = 'Review change ' + i;
+        messages.push({ id: request, kind: 'person', text: ask, ask, to: [bot.id], at });
+        const text = '### Review ' + i + '\n\n' + '- **Evidence** from the project. See `example.ts` for the implementation and tests.\n'.repeat(9);
+        messages.push({ id: randomUUID(), kind: 'work', at, endedAt: at, botId: bot.id, name: bot.name, request, runId: randomUUID(), sessionId: bot.chatSessionId, marker: '[Team room · request ' + randomUUID().slice(0, 8) + ']', text, state: 'done' });
+      }
+      const folder = path.join(env.CODING_HUB_STORAGE_DIR, 'bots', 'rooms'); await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, team.id + '.json'), JSON.stringify({ messages }));
+      const started = Date.now(); await openRoom();
+      await page.locator('.bot-room-result').getByText('Review 249', { exact: true }).waitFor();
+      const load = Date.now() - started;
+      const stats = await page.evaluate(() => {
+        const container = document.querySelector('.bots-panel'); const thread = container.querySelector('.bot-room .chat-thread');
+        const saved = container.style.cssText; const times = []; const widths = new Set();
+        for (let i = 0; i < 30; i++) {
+          const start = performance.now(); container.style.width = (590 + i % 15 * 56) + 'px';
+          thread.scrollTop = thread.scrollHeight; widths.add(thread.clientWidth); times.push(performance.now() - start);
+        }
+        container.style.cssText = saved; thread.scrollTop = thread.scrollHeight;
+        return { widths: widths.size, rows: thread.querySelectorAll('[data-room-item]').length, elements: thread.querySelectorAll('*').length, resizeMs: Math.round(times.reduce((sum, x) => sum + x, 0)), worstMs: Math.round(Math.max(...times)) };
+      });
+      console.log('Room measurements', JSON.stringify({ load, ...stats }));
+      const initial = await page.evaluate(() => [innerWidth, innerHeight]);
+      const thread = page.locator('.bot-room .chat-thread');
+      const atEnd = () => thread.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop < 4);
+      const resizeWindow = async (large, maximize = false) => {
+        const start = Date.now();
+        await app.evaluate(({ BrowserWindow }, { large, maximize }) => {
+          const win = BrowserWindow.getAllWindows()[0];
+          if (!maximize) win.setFullScreen(large);
+          else if (large) win.maximize();
+          else win.unmaximize();
+        }, { large, maximize });
+        await page.waitForFunction(([w, h, large]) => (innerWidth !== w || innerHeight !== h) === large, [...initial, large], { timeout: 12000 });
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        return Date.now() - start;
+      };
+      const transitions = [];
+      for (let i = 0; i < 3; i++) {
+        await resizeWindow(true); transitions.push(await resizeWindow(false));
+        await until(atEnd, 'latest result stays in view after full screen', 1500);
+      }
+      console.log('Full screen to windowed (ms)', transitions);
+      await resizeWindow(true, true); console.log('Resized from maximized (ms)', await resizeWindow(false, true));
+      await until(atEnd, 'latest result stays in view after restore', 1500);
+      assert.ok(stats.rows < 100 && stats.widths > 1);
+      await thread.evaluate((node) => { node.scrollTop = 0; });
+      await thread.locator('.chat-latest').waitFor();
+      await resizeWindow(true); await resizeWindow(false);
+      assert.equal(await atEnd(), false, 'resizing leaves the reader in history');
+      await page.getByRole('button', { name: 'Show earlier messages' }).click();
+      await until(async () => await thread.locator('[data-room-item]').count() === stats.rows * 2, 'one more page');
+      assert.ok(await thread.evaluate((node) => node.scrollTop > 0), 'older messages appear above the previous page');
+      await thread.locator('.chat-latest').click();
+      await until(async () => await thread.locator('[data-room-item]').count() === stats.rows, 'back to the latest page');
+      await until(atEnd, 'latest after paging');
+      await box().fill('Draft after resizing'); assert.equal(await box().inputValue(), 'Draft after resizing');
+      assert.deepEqual(errors, []); return;
+    }
     await openView(page, 'Bots'); await page.locator('.bot-teams').waitFor();
     // The roster's first row is the Team room, and it is what the page shows first: the conversation, with who answers in its heading.
     const first = page.locator('.bot-roster [data-member="team"]'); assert.equal(await first.getAttribute('aria-label'), 'Team room, 3 bots'); assert.equal(await first.getAttribute('aria-current'), 'true');
@@ -309,4 +379,4 @@ async function botRoomSmoke({ restart = false, approvals = restart, leadFiles = 
   }
 }
 module.exports = { botRoomSmoke };
-if (require.main === module) botRoomSmoke({ leadFiles: process.argv.includes('--lead-files'), restart: process.argv.includes('--restart'), approvals: process.argv.includes('--approvals') || undefined }).catch((error) => { console.error(error); process.exitCode = 1; });
+if (require.main === module) botRoomSmoke({ resize: process.argv.includes('--resize'), leadFiles: process.argv.includes('--lead-files'), restart: process.argv.includes('--restart'), approvals: process.argv.includes('--approvals') || undefined }).catch((error) => { console.error(error); process.exitCode = 1; });
