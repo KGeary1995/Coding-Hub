@@ -129,6 +129,8 @@ export interface SavedRoundTable { partner: string; driver: SeatEngine; rounds: 
   /** A hierarchy table: its planner session, and where its work stands. */ kind?: 'hierarchy'; planner?: string; chain?: import('./chat').SavedChain; /** Kept across restarts: the review record, and a message that was waiting for the agents (its text only). */ findings?: import('./findings').Finding[]; waiting?: string; waitingImages?: import('./chat').ChatImage[];
   /** A discussion seat's catch-up notes, not yet given (from 1.59.2). */ missed?: import('./chat').MissedNotes[] }
 export interface Session {
+  /** Active hosted terminal connection. Never persisted as a launch setting. */
+  cloud?: boolean;
   roundTable?: SavedRoundTable;
   budget?: import('./productivity').SessionBudget;
   preparedRequest?: import('./productivity').PreparedSessionRequest;

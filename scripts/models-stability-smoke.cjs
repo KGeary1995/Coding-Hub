@@ -30,7 +30,15 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   const selectedEffort=tile.locator('select[aria-label="Reasoning effort"] option:checked');
   assert.equal(await selectedEffort.textContent(),'CLI default (High)');
   await tile.getByLabel('Reasoning effort',{exact:true}).selectOption('none');await setCodexModel(tile,'fixture-hidden-model');assert.equal(await tile.getByLabel('Reasoning effort',{exact:true}).inputValue(),'');assert.equal(await selectedEffort.textContent(),'CLI default (High)');assert.ok((await tile.textContent()).includes('reasoning has been reset') || (await tile.textContent()).includes('Reasoning has been reset'));await tile.getByLabel('Reasoning effort',{exact:true}).selectOption('ultra');
-  await (await tileControl(page, 'Engine settings for channel 2')).click();await tile.getByRole('button',{name:'Start channel',exact:true}).click();
+  // Explicit hosted launch only. The next regular start must still use the saved local model.
+  await tile.locator('.cloud-terminal summary').click();
+  await tile.getByLabel('Cloud environment ID').fill('env_fixture');
+  await app.evaluate(({dialog})=>{dialog.showMessageBox=async(_parent,options)=>({response:options?.title==='Cloud terminal'&&options.detail.includes('env_fixture')?1:0,checkboxChecked:false});});
+  await tile.getByRole('button',{name:'Review cloud launch'}).click();
+  await page.waitForFunction(()=>window.events.some(event=>event.data?.includes('CLOUD_ARGS:["--cloud","--env","env_fixture"]')));
+  await tile.locator('.tr-tile-model').filter({hasText:'Cloud terminal'}).waitFor({state:'attached'});
+  await (await tileControl(tile,'Stop')).click();
+  await tile.getByRole('button',{name:'Start locally',exact:true}).click();
   await page.waitForFunction(()=>window.events.some(event=>event.data?.includes('MODEL_OVERRIDE:fixture-hidden-model')));await (await tileControl(tile, 'Stop')).click();
   await openSettings(page, 'Updates and support');await page.locator('summary').filter({hasText:'Application stability & crash diagnostics'}).click();await page.getByLabel('Application lifecycle report',{exact:true}).waitFor();await openSettings(page,'Appearance and keyboard',false);assert.equal(await page.getByRole('switch',{name:'Enable terminal WebGL acceleration',exact:true}).getAttribute('aria-checked'),'false');
   await page.getByRole('button',{name:'Workspace',exact:true}).click();const first=page.locator('.session-tile').first();await first.getByRole('button',{name:'Start channel',exact:true}).click();await page.waitForFunction(()=>window.events.some(event=>event.type==='started'&&event.engine==='claude'));

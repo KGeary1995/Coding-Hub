@@ -68,6 +68,7 @@ import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironme
 import { AgentUpdates } from './services/cli/agent-updates';
 import { geminiConversations, geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
+import { cloudDestination } from '../shared/cloud-terminal';
 import { LaunchError, LaunchRules } from './services/hub/launch-rules';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
@@ -550,6 +551,17 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     const config = meta.config; if (session.engine === 'claude' && isBuiltInAgent(config) && config.engine === 'claude') try { hub?.telemetry?.adopt(session as BuiltInRunningSession, config, config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); } catch { hostHealth?.record('telemetry-read-failed'); }
   },
   pluginTile: (plugin) => { if (!plugins) throw new HubError('PLUGIN_TILE', 'Plugins are unavailable: Trace\'s storage could not be opened.'); return plugins.tile(plugin.id, plugin.tile); },
+  confirmCloud: async (owner, cwd, cloud, profile) => {
+    const parent = window;
+    if (!parent || parent.isDestroyed() || parent.webContents.id !== owner) return false;
+    const provider = cloud.engine === 'claude' ? 'Claude Code' : cloud.engine === 'codex' ? 'Codex' : 'Antigravity';
+    const account = channelAccount({ engine: cloud.engine, accountProfileId: profile })?.name ?? (profile || 'Default account');
+    const detail = [`${provider} · ${account}\nLocal folder: ${cwd}`, cloudDestination(cloud),
+      ...(cloud.engine === 'claude' && cloud.action === 'create' ? ['Claude may upload this repository, including uncommitted tracked changes. The task is passed on the command line.'] : []),
+      'The provider controls remote access, billing and permissions. Stopping the terminal may leave the cloud task running.'].join('\n\n');
+    const { response } = await dialog.showMessageBox(parent, { type: 'question', title: 'Cloud terminal', message: `Open ${provider} in the cloud?`, detail, buttons: ['Cancel', 'Open cloud terminal'], defaultId: 0, cancelId: 0 });
+    return response === 1 && !parent.isDestroyed() && !updateRestart;
+  },
   defaultEffort: async (session, model) => {
     if ((session.engine !== 'claude' && session.engine !== 'codex') || !storage?.load()?.sessions.some(s => s.id === session.sessionId)) return '';
     return modelCatalog.chatDefault(session.engine, session.cwd, model, session.accountProfileId);
@@ -707,7 +719,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // A custom agent has no usage files Trace reads (docs/custom-agents.md): its run is recorded, with the tokens and cost
   // an ACP chat reports (onAgentUsage), so Sessions lists it, saying when it reported none.
   if (config.engine === 'custom') { try { hub?.telemetry?.startCustom(run, config.model || 'Agent default', customAgents?.look(config.agentId)?.name ?? config.agentId, config.agentId); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
-  if (!isBuiltInRun(run) || !isBuiltInAgent(config)) return;
+  if (run.cloud || !isBuiltInRun(run) || !isBuiltInAgent(config)) return;
   if (config.engine === 'gemini') { try { hub?.telemetry?.startGemini(run, config); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
   try { hub?.telemetry?.start(run, config, config.accountProfileId ? claudeProfiles.forProvider(config.engine).directory(config.accountProfileId) : undefined); }
   catch {

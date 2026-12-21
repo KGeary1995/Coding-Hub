@@ -296,6 +296,8 @@ export async function discoverEngine(engine: CLIEngine, environment?: Record<str
     // Runtime warnings go to stderr; prefer the first stdout line so launch checks parse the real version.
     info.version = (version.stdout.trim() || version.stderr.trim()).split(/\r?\n/)[0]?.trim().slice(0, 120) || null;
     info.supportsResume = engine === 'claude' ? advertisesFlag(help, '--resume') : engine === 'gemini' ? advertisesFlag(help, '--conversation') : /^\s*resume\b/m.test(help);
+    info.supportsCloud = advertisesFlag(help, engine === 'gemini' ? '--remote-agent' : '--cloud');
+    info.supportsCloudTarget = engine !== 'claude' && advertisesFlag(help, engine === 'gemini' ? '--project' : '--env');
     info.supportsFork = engine === 'claude' && advertisesFlag(help, '--fork-session');
     info.supportsPromptSuggestions = engine === 'claude' && advertisesFlag(help, '--prompt-suggestions');
     info.supportsModel = advertisesFlag(help, '--model');

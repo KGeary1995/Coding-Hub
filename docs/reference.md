@@ -2,7 +2,23 @@
 
 How each part of Trace works, what it stores, and the release history. To install Trace and get started, see the [README](../README.md).
 
-Trace (formerly AI Coding Hub) is a local Electron desktop workspace for running **Claude Code and OpenAI Codex CLI side by side**. This source release includes the multi-channel terminal grid, engine-specific settings, local persistence, file explorer, Git diff review, MCP management, skills/plugins inspection, usage history, shared handoff memory through Google Drive for desktop, a searchable AI help guide, and shared project rules for both engines.
+Trace runs Claude Code, Codex and Gemini in terminal and Chat channels. It also supports shells, custom agents, project teams and a paired phone interface.
+
+## Cloud terminals (1.90.0 preview)
+
+Use a fresh **Terminal** channel on the desktop. Open its **Engine settings → Cloud terminal**, select a new session or resume by ID, then choose **Review cloud launch**. Check the account, local working folder and cloud destination in the system dialog. Cancel leaves the channel stopped. Regular **Start** always opens locally.
+
+| Provider | New session | Resume |
+| --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/claude-code-on-the-web) | Enter a short task. The CLI may return a session link and exit while the task continues. | Enter the `session_…` ID from the hosted session. |
+| [Codex](https://learn.chatgpt.com/docs/environments/cloud-environments) | Enter a saved environment ID or leave it to Codex. | Enter the session UUID. Cloud availability varies by account, CLI version and platform. |
+| [Antigravity](https://antigravity.google/docs/remote-agents/) | Enter a remote project name or ID, or use the CLI default project. | Enter the conversation ID and, if necessary, its remote project. |
+
+The installed CLI must advertise the requested flags. You need cloud access with the account selected on the channel. The provider handles authentication, model selection, permissions and charges. Local permission settings, task prompts, Trace memory and local tool arguments are not supplied by Trace to the cloud launch. The CLI can still use its own configuration and repository files.
+
+**Check what you share.** Claude may bundle the local repository, including uncommitted tracked changes. The task text is passed as a command-line argument. Keep secrets out of it. For a different hosted repository, confirm the remote project or environment with the provider. The local Changes view shows only the local checkout.
+
+The destination is used once. Save the session ID with the provider to reconnect later. Stopping the terminal or quitting Trace disconnects the client. Check the provider to stop the hosted job. Trace does not automatically reconnect or delegate bots to hosted sessions. Rich Chat, synced cloud history, and cloud cost tracking are outside this preview.
 
 ## Codex model catalog and application stability (v1.7.2)
 

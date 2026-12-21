@@ -14,6 +14,7 @@ import { inputPieces } from '../../../shared/input-pieces';
 import type { AgentRunningSession, BuiltInRunningSession, RunningSession, RunReference, SessionEvent, EngineInfo } from '../../../shared/ipc';
 import { isPersonInput } from '../../../shared/terminal-input';
 import { MAX_CHANNELS, ackSessionSchema, levelFor, chatRequestSchema, resizeSessionSchema, runReferenceSchema, startSessionSchema, writeSessionSchema } from '../../../shared/schemas';
+import { cloudArguments } from './cloud-terminal';
 import { buildGeminiSeatLaunch, buildLaunch, HubError, launchedLevel } from './engine-adapter';
 import { discoverEngine, freshHostEnvironment } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
@@ -324,6 +325,7 @@ export class PtyManager {
        * and a stamp of how it was set up: a chat the runner kept with another stamp (launched before the bot changed) is
        * stopped and started again rather than taken up.
        */
+      confirmCloud?: (owner: number, cwd: string, cloud: import('../../../shared/cloud-terminal').CloudTerminal, profile?: string) => Promise<boolean>;
       launchConfig?: (sessionId: string, config: ChannelConfig) => ChannelConfig;
       /** Throws (a HubError the person can act on) when a message may not be sent to this chat now: a paused bot's (docs/bots.md, section 21). Approvals and Stop are not asked. */
       refuseSend?: (sessionId: string) => void;
@@ -560,6 +562,11 @@ export class PtyManager {
     const parsed = startSessionSchema.safeParse(payload);
     if (!parsed.success) throw new HubError('INVALID_REQUEST', parsed.error.issues.map((issue) => issue.message).join(' '));
     const request = { ...parsed.data, config: this.dependencies.launchConfig?.(parsed.data.sessionId, parsed.data.config) ?? parsed.data.config };
+    const cloud = request.cloud;
+    if (cloud && (owner === HOST_OWNER || !this.dependencies.confirmCloud || !isBuiltInAgent(request.config) || request.config.engine !== cloud.engine
+      || isChatRun(request.config) || request.config.resumeId || isSideConfig(request.config) || request.firstRequest)) {
+      throw new HubError('CLOUD_CHANNEL', 'Use a fresh desktop terminal channel for this provider to start a cloud session.');
+    }
     // What the host changed is sent back with `started`, so the window's saved config is no longer stale (a bot chat's account).
     const sentConfig = parsed.data.config as { accountProfileId?: string; resumeId?: string }; const usedConfig = request.config as { accountProfileId?: string; resumeId?: string };
     const imposed = request.config !== parsed.data.config && (sentConfig.accountProfileId !== usedConfig.accountProfileId || sentConfig.resumeId !== usedConfig.resumeId) ? { ...(usedConfig.accountProfileId ? { accountProfileId: usedConfig.accountProfileId } : {}), ...(usedConfig.resumeId ? { resumeId: usedConfig.resumeId } : {}) } : undefined;
@@ -571,7 +578,7 @@ export class PtyManager {
     if (!hostRun && counted >= MAX_CHANNELS) throw new HubError('SESSION_LIMIT', `At most ${MAX_CHANNELS} CLI processes can run simultaneously.`);
     const profileId = request.config.engine === 'shell' ? undefined : request.config.accountProfileId;
     const resumeId = isAgentConfig(request.config) ? request.config.resumeId : undefined;
-    const nativeKey = resumeId ? `${request.config.engine}:${profileId ?? 'default'}:${resumeId}` : undefined;
+    const nativeKey = cloud && 'session' in cloud && cloud.session ? `cloud:${cloud.engine}:${profileId ?? 'default'}:${cloud.session}` : resumeId ? `${request.config.engine}:${profileId ?? 'default'}:${resumeId}` : undefined;
     if (nativeKey && ([...this.runs.values()].some((run) => run.nativeKey === nativeKey) || [...this.pending.values()].some((run) => run.nativeKey === nativeKey))) throw new HubError('RESUME_BUSY', 'This conversation is already running or starting in another tile.');
     // In the same turn as the reservation below, so an agent update either sees this start or refuses it.
     this.dependencies.refuseStart?.(request.config.engine);
@@ -584,6 +591,10 @@ export class PtyManager {
       /** Why a chat the runner kept could not be taken up (it was stopped, and starts again below on its conversation). */
       let notice: string | null = null;
       if (kept) {
+        if (cloud) {
+          this.dependencies.held?.giveBack?.(request.sessionId);
+          throw new HubError('CLOUD_BUSY', 'This terminal is still running in the background. Reconnect or use a new channel.');
+        }
         // Cancelled meanwhile (the window closed, Trace quitting): the terminal goes back to the runner, still running, so
         // the next start (or the next Trace) takes it up rather than run unseen beside a second copy.
         if (reservation.cancelled || this.closing) { this.dependencies.held?.giveBack?.(request.sessionId); throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); }
@@ -634,18 +645,24 @@ export class PtyManager {
         const profileEnvironment = this.dependencies.profileEnvironment;
         if (profileId && !profileEnvironment) throw new HubError('PROFILE_STORAGE', 'Account profile storage is unavailable.');
         const discoveryEnvironment = profileEnvironment ? profileEnvironment(baseEnvironment, profileId, request.config.engine) : baseEnvironment;
-        const ready = this.beforeLaunch(cwd, request.config);
+        const ready = cloud ? undefined : this.beforeLaunch(cwd, request.config);
         // The sign-in probes are needed only to refuse a named profile that is not connected.
-        const engine = await this.discover(request.config.engine, discoveryEnvironment, { authentication: Boolean(profileId) }); level = launchedLevel(request.config, engine.info);
+        const engine = await this.discover(request.config.engine, discoveryEnvironment, { authentication: Boolean(profileId) }); if (!cloud) level = launchedLevel(request.config, engine.info);
         if (profileId && engine.info.available && engine.info.authentication?.state !== 'authenticated') throw new HubError('PROFILE_LOGIN_REQUIRED', engine.info.authentication?.message === AUTH_TIMED_OUT ? 'The CLI did not report this profile’s sign-in in time. Try again.' : 'Connect this account profile in Accounts & connections before starting. If its login status is unverified, update the CLI and reconnect.');
         await ready;
         // A Codex chat is the app server; its model, reasoning and resumed thread go in its protocol, not on the command line.
         const codexChat = chat && request.config.engine === 'codex'; const geminiSeat = chat && request.config.engine === 'gemini';
-        const launch = codexChat ? { args: [] as string[], env: {} as Record<string, string> } : geminiSeat ? buildGeminiSeatLaunch(engine.info) : buildLaunch(request.config, engine.info);
+        const launch = cloud ? { args: cloudArguments(cloud, engine.info), env: {} } : codexChat ? { args: [] as string[], env: {} as Record<string, string> } : geminiSeat ? buildGeminiSeatLaunch(engine.info) : buildLaunch(request.config, engine.info);
         if (!engine.executable) throw new HubError('ENGINE_UNAVAILABLE', 'The CLI executable is unavailable.');
         if (reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.');
         const agent: BuiltInRunningSession = { sessionId: request.sessionId, runId: randomUUID(), engine: request.config.engine, pid: 0, cwd, ...(profileId ? { accountProfileId: profileId } : {}), ...(imposed ? { imposed } : {}) };
-        prepared = agent; this.dependencies.prepareLaunch?.(agent, request.config, engine.info, launch); session = agent;
+        if (cloud) {
+          if (!await this.dependencies.confirmCloud!(owner, cwd, cloud, profileId) || reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'The cloud terminal was cancelled.');
+          agent.cloud = true;
+        } else {
+          prepared = agent; this.dependencies.prepareLaunch?.(agent, request.config, engine.info, launch);
+        }
+        session = agent;
         const mergedEnvironment = { ...discoveryEnvironment, ...engine.executable.extraEnv, ...launch.env };
         env = { ...(profileEnvironment ? profileEnvironment(mergedEnvironment, profileId, request.config.engine) : mergedEnvironment), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
         file = engine.executable.file; args = [...engine.executable.prefixArgs, ...(codexChat ? ['app-server', ...(engine.info.supportsConfig && !('forkOf' in request.config && request.config.forkOf) ? ['--config', 'features.default_mode_request_user_input=true'] : [])] : geminiSeat ? [] : chat ? CHAT_ARGS : []), ...launch.args];
@@ -654,14 +671,14 @@ export class PtyManager {
       let pty: IPty; const options: IPtyForkOptions = { name: 'xterm-256color', cwd, cols: request.cols, rows: request.rows, env };
       // A terminal run starts in the background runner when there is one; without it (it failed to start), here.
       // A Gemini terminal's start is kept with it, so a Trace that takes it up again still finds the conversation it wrote (adopt).
-      const since = Date.now(); const geminiTerminal = session.engine === 'gemini' && !chat;
+      const since = Date.now(); const geminiTerminal = session.engine === 'gemini' && !chat && !cloud;
       const codex: Omit<CodexThreadOptions, 'ids'> | undefined = chat && request.config.engine === 'codex' ? { approvalScope: session.runId, cwd, model: request.config.model, reasoningEffort: request.config.reasoningEffort, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), permissions: level } : undefined;
       // A Claude Code or Codex chat starts there too when the person turned that on (docs/background-runner.md, section
       // 10); not a side chat, which has no channel of its own. Gemini and custom agents' chats are not kept (section 10).
       const keptChat: HeldChat | null = chat && (session.engine === 'claude' || session.engine === 'codex') && !isSideConfig(request.config) && this.dependencies.held?.spawnChat && this.dependencies.chatsHeld?.() === true ? { seed: randomUUID(), level, ...(codex ? { codex } : {}) } : null;
       const stamp = this.dependencies.launchStamp?.(request.sessionId, request.config);
       const meta: HeldMeta = { session: { ...session }, ...(nativeKey ? { nativeKey } : {}), config: request.config, ...(stamp ? { launchStamp: stamp } : {}) };
-      const held = !chat && this.dependencies.held ? await this.dependencies.held.spawn(file, args, options, { ...meta, ...(geminiTerminal ? { geminiSince: since } : {}) }).catch(() => null)
+      const held = !cloud && !chat && this.dependencies.held ? await this.dependencies.held.spawn(file, args, options, { ...meta, ...(geminiTerminal ? { geminiSince: since } : {}) }).catch(() => null)
         : keptChat ? await this.dependencies.held!.spawnChat!(file, args, options, { ...meta, chat: keptChat }).catch(() => null) : null;
       if (reservation.cancelled || this.closing) { if (held) try { held.kill(); } catch { /* Gone. */ } throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); }
       try {

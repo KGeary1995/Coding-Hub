@@ -1,5 +1,9 @@
 ## What's new
 
+1.90.0 adds a preview of provider-hosted terminal sessions.
+
+- **Open a cloud terminal.** In a fresh Claude Code, Codex or Antigravity terminal channel, open Engine settings → Cloud terminal. Start a hosted session or reconnect by ID after confirming the account, folder and destination. Support depends on the installed CLI and provider account. Regular Start stays local.
+
 1.89.2 makes bot teams easier to scan on a phone and shows default reasoning levels.
 
 - **Find a bot and open its chat.** Search by name, role or provider. Open the Team room above the roster, tap a bot for its schedule and settings, or choose Manage for team controls. Requests and unread counts stay visible.

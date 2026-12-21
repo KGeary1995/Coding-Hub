@@ -17,6 +17,7 @@ import { useEngineUse } from '../state/engine-use';
 import { freshInput, type UsageRecord } from '../../shared/hub';
 import { channelsOf, hiddenSeats, tilePlace, useWorkspaceStore } from '../state/workspace-store';
 import { WorktreeControls } from './WorktreeControls';
+import { CloudTerminalControl } from './CloudTerminalControl';
 import { EngineControls } from './EngineControls';
 import { TerminalViewport } from './TerminalViewport';
 import { channelDirectory, useChannelName } from '../state/channel-names';
@@ -125,7 +126,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   const knownEffort = liveEffort || (chat && session.config.engine === 'codex' ? effortLabel(session.config.reasoningEffort) : '');
   const effort = knownEffort || (liveModel && (engine === 'claude' || engine === 'codex') ? 'Default' : '');
   const shownModel = reportedModel || model || lastModel || '';
-  const headerModel = chat ? chatModelLabel(shownModel, effort, engine === 'gemini') : modelLabel(shownModel) || DEFAULT_MODEL;
+  const headerModel = session.cloud && session.status === 'running' ? 'Cloud terminal' : chat ? chatModelLabel(shownModel, effort, engine === 'gemini') : modelLabel(shownModel) || DEFAULT_MODEL;
   const channel = index + 1;
   // The setup page the error names, if it names one: a plain failure has Retry and Open log in the header.
   const setupView = session.error ? setupTarget(session.error, Boolean(cwd)) : null;
@@ -186,6 +187,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   const welcome = showsWelcome(session, controlsOpen, conversation);
   const action = state === 'idle' ? welcome ? null : <button className="tr-action start" aria-label="Start channel" title="Start channel (Enter on the tile)" onClick={start}><Play size={12} aria-hidden="true" />Start<kbd aria-hidden="true">⏎</kbd></button>
     : state === 'waiting' ? <button className="tr-action waiting" aria-label={chat ? 'Answer in the chat' : 'Answer in terminal'} title={chat ? 'Go to the request waiting in this chat' : "Go to this channel's terminal to answer the CLI"} onClick={() => focusTerminal(session.id)}>Answer</button>
+    : session.cloud && (state === 'finished' || state === 'failed') ? <button className="tr-action start" title="Open the local CLI. To reconnect in the cloud, use Engine settings." onClick={start}>Start locally</button>
     : state === 'failed' ? <><button className="tr-action retry" onClick={start}>Retry</button><button className="tr-action ghost" onClick={openLog}>Open log</button></>
     : handing ? <button className="tr-action limit" title={handoffTitle} onClick={() => setView('memory')}>{HANDOFF_LABEL[shown]}</button>
     : state === 'finished' && !shell ? <button className="tr-action ghost" onClick={() => { useWorkspaceStore.setState({ reviewSessionId: session.id }); setView('diff'); }}>Review changes<kbd aria-hidden="true">G C</kbd></button>
@@ -219,7 +221,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           {/* The numbers and the model sit at the right with the account and state, as before 1.72 (the owner's choice). */}
           <span className="tr-spacer" />
           {scope('head')}
-          {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={(reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)') + (knownEffort ? ' · Reasoning effort: ' + knownEffort : effort ? ' · The CLI has not reported a reasoning level.' : '')}>{headerModel}</span>}
+          {shell ? <span className="tr-tile-model model-name" title="Your login shell, or PowerShell on Windows">shell</span> : <span className="tr-tile-model model-name" title={session.cloud && session.status === 'running' ? 'The provider controls this cloud session. Stopping the terminal may leave the task running.' : (reportedModel ? `Model in use: ${reportedModel}${model ? ` (chosen in this channel's settings: ${model})` : ''}` : model ? `Model chosen in this channel's settings: ${model}` : lastModel ? `Last used: ${lastModel}. The CLI's own default applies until this run reports its model.` : 'The CLI’s own default model (shown once the channel reports it)') + (knownEffort ? ' · Reasoning effort: ' + knownEffort : effort ? ' · The CLI has not reported a reasoning level.' : '')}>{headerModel}</span>}
           {account && <span className="tr-profile-chip account-profile-chip ui-badge" data-account={tone} title={`Claude account: ${account.name}`}>{account.name}</span>}
           {preview && <button className="tr-action ghost" title={`Open the app at ${previewLabel(preview.url)}`} aria-label={`Preview: open the app at ${previewLabel(preview.url)} from channel ${channel}`} onClick={() => void openPreview(session.id)}><AppWindow size={12} aria-hidden="true" />Preview</button>}
           {action}
@@ -231,8 +233,8 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           <span className="tr-detail-facts" title={[cwd, session.pid ? `Process ID ${session.pid}` : null].filter(Boolean).join(' · ') || undefined}>{facts.map((fact, index) => <span key={index}>{index ? ' · ' : ''}{fact}</span>)}</span>
           {session.status === 'running' && <button className="tr-detail-button icon" title="Interrupt current operation (Ctrl+C)" aria-label={`Interrupt channel ${channel}`} onClick={interrupt} disabled={stopping}><OctagonPause size={13} /></button>}
           {session.status === 'running'
-            ? <button className="tr-detail-button stop" title="Stop the CLI and its child processes" onClick={() => void stop()} disabled={stopping}>{stopping ? <LoaderCircle size={13} className="spin" /> : <Square size={12} className="tr-detail-icon" />}<span className="tr-detail-label">{stopping ? 'Stopping' : 'Stop'}</span></button>
-            : state === 'finished' && <button className="tr-detail-button" title="Start this channel again" onClick={start}><RotateCcw size={13} className="tr-detail-icon" /><span className="tr-detail-label">Restart</span></button>}
+            ? <button className="tr-detail-button stop" title={session.cloud ? 'Disconnect the terminal. The hosted task may continue.' : 'Stop the CLI and its child processes'} onClick={() => void stop()} disabled={stopping}>{stopping ? <LoaderCircle size={13} className="spin" /> : <Square size={12} className="tr-detail-icon" />}<span className="tr-detail-label">{stopping ? 'Stopping' : 'Stop'}</span></button>
+            : state === 'finished' && !session.cloud && <button className="tr-detail-button" title="Start this channel again" onClick={start}><RotateCcw size={13} className="tr-detail-icon" /><span className="tr-detail-label">Restart</span></button>}
           {!shell && !chat && resumeId && <button className={`tr-detail-button ${conversation ? 'selected' : ''}`} title="The whole conversation, including what was said before restarts" aria-label={`Conversation of channel ${channel}`} aria-pressed={conversation} onClick={() => setConversation(!conversation)}><MessagesSquare size={13} className="tr-detail-icon" /><span className="tr-detail-label">Conversation</span></button>}
           <button className={`tr-detail-button ${controlsOpen ? 'selected' : ''}`} title="Engine settings" aria-label={`Engine settings for channel ${channel}`} aria-expanded={controlsOpen} onClick={() => setControlsOpen(!controlsOpen)}><Settings2 size={13} className="tr-detail-icon" /><span className="tr-detail-label">Settings</span></button>
           {tasked && <button className="tr-detail-button" title="Give this channel a task" aria-label={`Give channel ${channel} a task`} onClick={() => newTaskFor(session.id)}><ClipboardList size={13} className="tr-detail-icon" /><span className="tr-detail-label">Task</span></button>}
@@ -247,6 +249,8 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
       </div>
       {/* Only what the next launch reads is locked while the channel runs (the two fieldsets); its name and budget alerts are not launch settings, so they stay open, as on the phone. */}
       {controlsOpen && <div className="session-config"><fieldset className="session-config-part" disabled={busy}>
+        {!chat && !resumeId && !session.roundTable && !session.preparedRequest && !session.startup && !switchedOff && (engine === 'claude' || engine === 'codex' || engine === 'gemini') &&
+          <CloudTerminalControl key={engine} engine={engine} available={Boolean(cwd)} start={(cloud) => { setControlsOpen(false); void startSession(session.id, { cloud }); }} />}
         {isAgentConfig(session.config) && <EngineControls config={session.config} directory={cwd} onChange={(config) => updateConfig(session.id, config)} />}
         <label className="binding-control ui-field">Working folder<select aria-label="Working folder" value={session.binding.mode} onChange={(event) => updateBinding(session.id, event.target.value === 'workspace' ? { mode: 'workspace' } : { mode: 'independent', cwd: rootDirectory ?? '' })}><option value="workspace">Use workspace root</option><option value="independent">Independent repository</option></select></label>
         {session.binding.mode === 'independent' && <label className="binding-control ui-field">Repository path<input aria-label="Repository path" value={session.binding.cwd} placeholder="Absolute folder path" onChange={(event) => updateBinding(session.id, { mode: 'independent', cwd: event.target.value })} spellCheck={false} /><button className="button secondary" type="button" onClick={() => void window.codingHub?.pickDirectory().then((directory) => { if (directory) updateBinding(session.id, { mode: 'independent', cwd: directory }); }).catch(() => useWorkspaceStore.getState().setSessionError(session.id, 'Folder picker unavailable. Use Projects to enter a path.'))}><FolderOpen size={13} />Choose folder</button></label>}

@@ -1705,3 +1705,29 @@ describe('stopping Hermes Agent, whose turns run in its gateway (docs/hermes.md)
     await manager.stop(1, { sessionId: 't2', runId: idle.runId }); expect(terminals[1].write).not.toHaveBeenCalledWith('\x03');
   });
 });
+
+describe('cloud terminal launch boundary', () => {
+  it('requires a desktop confirmation, uses provider arguments only and keeps the next ordinary launch local', async () => {
+    const spawn = vi.fn((_file: string, _args: string[]) => new FakePty() as unknown as IPty);
+    const prepareLaunch = vi.fn(); const beforeLaunch = vi.fn(async () => {}); const confirmCloud = vi.fn(async () => true);
+    const manager = new PtyManager(() => {}, { spawn, prepareLaunch, beforeLaunch, confirmCloud,
+      discover: async engine => { const result = engines(engine); result.info.supportsCloud = true; return result; },
+      environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} } });
+    managers.push(manager);
+    const launch = { ...request(), cloud: { engine: 'codex' } };
+    for (const payload of [{ ...launch, cloud: { engine: 'gemini' } }, { ...launch, config: { ...launch.config, chat: true } }, { ...launch, firstRequest: 'task' }]) {
+      await expect(manager.start(1, payload)).rejects.toMatchObject({ code: 'CLOUD_CHANNEL' });
+    }
+    await expect(manager.start(HOST_OWNER, launch)).rejects.toMatchObject({ code: 'CLOUD_CHANNEL' });
+    expect(confirmCloud).not.toHaveBeenCalled();
+    confirmCloud.mockResolvedValueOnce(false);
+    await expect(manager.start(1, launch)).rejects.toMatchObject({ code: 'START_CANCELLED' });
+    expect(spawn).not.toHaveBeenCalled();
+    const session = await manager.start(1, launch);
+    expect(session.cloud).toBe(true); expect(spawn.mock.calls[0][1]).toEqual(['--cloud']);
+    expect(prepareLaunch).not.toHaveBeenCalled(); expect(beforeLaunch).not.toHaveBeenCalled();
+    await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
+    expect((await manager.start(1, request())).cloud).toBeUndefined();
+    expect(spawn.mock.calls[1][1]).not.toContain('--cloud'); expect(prepareLaunch).toHaveBeenCalledOnce();
+  });
+});
