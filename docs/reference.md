@@ -10,13 +10,13 @@ Use a fresh **Terminal** channel on the desktop. Open its **Engine settings → 
 
 | Provider | New session | Resume |
 | --- | --- | --- |
-| [Claude Code](https://code.claude.com/docs/en/claude-code-on-the-web) | Enter a short task. The CLI may return a session link and exit while the task continues. | Enter the `session_…` ID from the hosted session. |
-| [Codex](https://learn.chatgpt.com/docs/environments/cloud-environments) | Enter a saved environment ID or leave it to Codex. | Enter the session UUID. Cloud availability varies by account, CLI version and platform. |
-| [Antigravity](https://antigravity.google/docs/remote-agents/) | Enter a remote project name or ID, or use the CLI default project. | Enter the conversation ID and, if necessary, its remote project. |
+| [Claude Code](https://code.claude.com/docs/en/claude-code-on-the-web) | Enter a short task. The CLI may return a session link and exit while the task continues. | Enter the `session_…` ID. Some accounts can create cloud sessions but cannot attach by ID. Keep the session link to open in a browser. |
+| [Codex](https://learn.chatgpt.com/docs/environments/cloud-environments) | Enter a saved environment ID or leave it to Codex. | Enter the session UUID from the Session tab of `/status`. Cloud availability varies by account, CLI version and platform. |
+| [Antigravity](https://antigravity.google/docs/remote-agents/) | Choose **Start in a new remote project** to create one named after the folder. For an existing project, enter its name or ID or use the CLI default. | Copy the ID after `--conversation=` when you exit the remote terminal. Enter the remote project if needed. |
 
 The installed CLI must advertise the requested flags. You need cloud access with the account selected on the channel. The provider handles authentication, model selection, permissions and charges. Local permission settings, task prompts, Trace memory and local tool arguments are not supplied by Trace to the cloud launch. The CLI can still use its own configuration and repository files.
 
-**Check what you share.** Claude may bundle the local repository, including uncommitted tracked changes. The task text is passed as a command-line argument. Keep secrets out of it. For a different hosted repository, confirm the remote project or environment with the provider. The local Changes view shows only the local checkout.
+**Check what you share.** Claude may bundle the local repository, including uncommitted tracked changes. The task text is passed as a command-line argument. Keep secrets out of it. For a different hosted repository, confirm the remote project or environment with the provider. A new Antigravity remote project starts separately from the local folder. Attach resources through Antigravity to share files. The local Changes view shows only the local checkout.
 
 The destination is used once. Save the session ID with the provider to reconnect later. Stopping the terminal or quitting Trace disconnects the client. Check the provider to stop the hosted job. Trace does not automatically reconnect or delegate bots to hosted sessions. Rich Chat, synced cloud history, and cloud cost tracking are outside this preview.
 

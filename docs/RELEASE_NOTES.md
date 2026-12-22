@@ -2,7 +2,7 @@
 
 1.91.0 adds a preview of provider-hosted terminal sessions.
 
-- **Open a cloud terminal.** In a fresh Claude Code, Codex or Antigravity terminal channel, open Engine settings → Cloud terminal. Start a hosted session or reconnect by ID after confirming the account, folder and destination. Support depends on the installed CLI and provider account. Regular Start stays local.
+- **Open a cloud terminal.** In a fresh Claude Code, Codex or Antigravity terminal channel, open Engine settings → Cloud terminal. Start a hosted session or reconnect by ID after confirming the account, folder and destination. Antigravity can create a separate remote project. Support depends on the installed CLI and provider account. Regular Start stays local.
 
 1.90.0 lets a bot team build on each other’s work, test the result in Docker and send one draft pull request.
 

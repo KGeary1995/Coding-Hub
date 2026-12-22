@@ -37,6 +37,7 @@ export interface EngineInfo {
   supportsConfig: boolean;
   supportsCloud?: boolean;
   supportsCloudTarget?: boolean;
+  supportsNewCloudProject?: boolean;
   supportsNoDaemon: boolean;
   supportsSessionId?: boolean;
   supportsAppendSystemPrompt?: boolean;
