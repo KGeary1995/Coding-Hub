@@ -32,6 +32,8 @@ The destination is used once. Save the session ID with the provider to reconnect
 
 Trace asks Codex and Gemini CLI for the models available to the account selected in channel or bot settings. Named Gemini accounts require `agy` 1.6.1 or later. A phone or linked computer uses the account saved on the host. If the list is unavailable, you can keep the saved model or use the CLI default.
 
+In **Round Table** and **Hierarchy** setup, choose **Reasoning effort** for each Claude Code or Codex seat. Default follows the CLI. Saved presets remember each choice. A table opened on an existing chat keeps that chat’s model and effort. Change them in channel settings or use **Seats** while the table is idle. Changing a model or effort restarts that seat and resumes its conversation. For Gemini, choose the model variant with the desired thinking level.
+
 At a Round Table, new Claude, Codex and Gemini seats use the lead’s account when they share its provider. Seats from other providers use their own provider’s default login. The model picker follows the same rule.
 
 ## Claude model discovery (1.91.0)

@@ -68,6 +68,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
       assert.equal(await panel.getByRole('heading', { name: 'New Round Table' }).count(), 1);
       assert.equal(await panel.getByLabel('Seat 1 model', { exact: true }).locator('option[value="claude-table-fixture"]').textContent(), 'Table fixture');
       await panel.getByRole('button', { name: 'Add seat', exact: true }).click();
+      await panel.getByLabel('Seat 1 reasoning effort', { exact: true }).selectOption('high');
+      await panel.getByLabel('Seat 2 reasoning effort', { exact: true }).selectOption('medium');
       await panel.getByLabel('Seat 3 agent', { exact: true }).selectOption('codex'); await panel.getByLabel('Seat 3 name', { exact: true }).fill('Tests'); await panel.getByLabel('Seat 3 instructions', { exact: true }).locator('xpath=ancestor::details').locator('summary').click();
       // Cleared while typing, the section stays open with the focus in it (1.72 review B3: its open state followed what it held).
       await panel.getByLabel('Seat 3 instructions', { exact: true }).fill('x'); await panel.getByLabel('Seat 3 instructions', { exact: true }).fill('');
@@ -84,6 +86,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     // Claude's metadata probe and Codex's threadless app server both read models without taking seats.
     const seated = async () => (await received()).filter((entry) => entry.type === 'thread' || (entry.type === 'start' && entry.mode === 'chat'));
     await until(async () => (await seated()).length >= 3, 'three agents started'); assert.deepEqual((await seated()).map((entry) => entry.engine).sort(), ['claude', 'codex', 'codex'], 'three agents started');
+    assert.equal((await seated()).find(entry => entry.engine === 'claude').effort, 'high');
+    assert.deepEqual((await seated()).filter(entry => entry.engine === 'codex').map(entry => entry.effort ?? '').sort(), ['', 'medium']);
     await sendTo(tile, 'Hello table');
     for (const name of ['Claude Code', 'Codex', 'Tests']) {
       await tile.locator('.chat-message.assistant').filter({ has: page.locator('.chat-author', { hasText: name }) }).filter({ hasText: `Answer from ${name}.` }).first().waitFor({ timeout: 60000 });
@@ -114,6 +118,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
 
     // 3. Seats: rename one seat, then take the third away.
     let panel = await openSeats(tile);
+    assert.equal(await panel.getByLabel('Seat 1 reasoning effort', { exact: true }).inputValue(), 'high');
+    assert.equal(await panel.getByLabel('Seat 2 reasoning effort', { exact: true }).inputValue(), 'medium');
     assert.equal(await panel.getByRole('heading', { name: 'Seats at this Round Table' }).count(), 1);
     assert.equal(await panel.getByLabel('Seat 3 name', { exact: true }).inputValue(), 'Tests');
     assert.equal(await panel.getByLabel('Seat 3 instructions', { exact: true }).inputValue(), INSTRUCTIONS, 'the edit panel shows the saved instructions');
@@ -142,6 +148,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     // Saving is folded until wanted (1.72 audit): closed on a built-in table, opened by its summary.
     assert.equal(await panel.locator('details.table-setup-presets').evaluate((element) => element.open), false, 'Save as a preset is folded on a built-in table');
     await panel.locator('details.table-setup-presets > summary').click();
+    await panel.getByLabel('Seat 1 reasoning effort', { exact: true }).selectOption('high');
+    await panel.getByLabel('Seat 2 reasoning effort', { exact: true }).selectOption('medium');
     // A name typed and cleared leaves it open (B3).
     await panel.getByLabel('Name for a saved table', { exact: true }).fill('x'); await panel.getByLabel('Name for a saved table', { exact: true }).fill('');
     assert.equal(await panel.locator('details.table-setup-presets').evaluate((element) => element.open), true, 'clearing the preset name does not fold Save as a preset');
@@ -153,6 +161,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     assert.deepEqual(await panel.locator('optgroup[label="Yours"] option').allTextContents(), ['Smoke trio · discussion'], 'the saved table is offered under Yours');
     await panel.getByLabel('Table', { exact: true }).selectOption({ label: 'Smoke trio · discussion' });
     assert.equal(await panel.getByRole('list', { name: 'Seats' }).getByRole('listitem').count(), 3, 'the saved table brings its three seats');
+    assert.equal(await panel.getByLabel('Seat 1 reasoning effort', { exact: true }).inputValue(), 'high');
+    assert.equal(await panel.getByLabel('Seat 2 reasoning effort', { exact: true }).inputValue(), 'medium');
     await shot('4-saved-preset');
     await panel.getByRole('button', { name: 'Delete preset', exact: true }).click(); await panel.getByRole('button', { name: 'Delete preset', exact: true }).click();
     await panel.getByRole('status').filter({ hasText: 'Deleted.' }).waitFor(); assert.equal(await panel.locator('optgroup[label="Yours"]').count(), 0, 'the deleted table is no longer offered');

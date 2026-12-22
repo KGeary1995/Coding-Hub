@@ -319,6 +319,18 @@ describe('Round Tables of any number of seats', () => {
   const hierarchy: TablePreset = { id: 'mine2', name: 'No final review', kind: 'hierarchy', rounds: 3, seats: [{ engine: 'claude', model: 'opus-y', duties: ['build'] }, { engine: 'claude', model: 'fable-z', duties: ['plan'] }, { engine: 'codex', model: '', duties: ['challenge'], name: 'Hard questions' }, { engine: 'codex', model: '', duties: ['review'] }] };
   type Open = { seats: { sessionId: string; runId: string; name?: string; instructions?: string; duties?: string[] }[]; driverSeat?: string; partner: { sessionId: string }; planner?: { sessionId: string }; kind?: string; rounds: number; driver: string; rejoin?: boolean };
   const lastOpen = (chats: { action: string }[]) => chats.filter((request) => request.action === 'table-open').at(-1) as unknown as Open;
+  it.each(['discussion', 'hierarchy'])('launches %s seats with their own provider effort settings', async kind => {
+    const { codingHub } = host(); useWorkspaceStore.setState({ sessions: [], tiles: [] });
+    const preset = kind === 'hierarchy' ? hierarchy : discussion;
+    const seats = preset.seats.map((seat, i) => ({ ...seat, effort: i ? 'medium' : 'high' }));
+    expect(await startTable({ ...preset, seats })).toBeNull();
+    const started = codingHub.startSession.mock.calls.map(([request]) => (request as unknown as { config: Session['config'] }).config);
+    expect(started[0]).toMatchObject({ engine: 'claude', effort: 'high' });
+    expect(started).toContainEqual(expect.objectContaining({ engine: 'codex', reasoningEffort: 'medium' }));
+    expect(started).toContainEqual(expect.objectContaining({ engine: 'claude', effort: 'medium' }));
+    const lead = useWorkspaceStore.getState().sessions.find(session => session.roundTable)!;
+    expect(tableSeats(lead.id).map(seat => seat.effort)).toEqual(seats.map(seat => seat.effort));
+  });
   it('opens a three-seat discussion: a hidden chat per seat on its agent and model, the request naming every seat', async () => {
     const { codingHub, chats } = host(); const shell = createSession('shell');
     const lead = await runningLead([shell]); expect(await openTable(lead.id, discussion)).toBeNull();
@@ -409,6 +421,14 @@ describe('Round Tables of any number of seats', () => {
       useChatStore.setState({ threads: { [lead.id]: { table: { partner: { sessionId: second.session, runId: find(second.session)!.runId!, engine: 'codex' }, driver: 'claude', rounds: 1, round: 0, phase: 'idle', agreed: false } } } as never });
       hosted.chats.length = 0; hosted.stops.length = 0; return { ...hosted, lead, first, second };
     }
+    it('restarts a seat when only its reasoning effort changes and can restore the CLI default', async () => {
+      const { lead, first, second } = await opened();
+      expect(await changeSeats(lead.id, { seats: [first, { ...second, effort: 'high' }] })).toBeNull();
+      expect(find(second.session)?.config).toMatchObject({ model: second.model, reasoningEffort: 'high' });
+      expect(tableSeats(lead.id)[1].effort).toBe('high');
+      expect(await changeSeats(lead.id, { seats: [first, second] })).toBeNull();
+      expect(find(second.session)?.config).toMatchObject({ reasoningEffort: null });
+    });
     const seatsRequest = (chats: { action: string }[]) => chats.find((item) => item.action === 'table-seats') as unknown as { seats: { sessionId: string; name?: string }[]; driverSeat?: string };
     it('adds a seat: started, announced to the host with every seat, then saved', async () => {
       const { chats, lead, first, second } = await opened();

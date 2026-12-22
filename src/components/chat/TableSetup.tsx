@@ -5,11 +5,12 @@ import { MAX_CHANNELS, MAX_MODEL_LENGTH } from '../../../shared/schemas';
 import { isAgentConfig, isChatRun, seatEngineOf, type SeatEngine } from '../../../shared/types';
 import { agentModels, choosesModels, lookOf, refreshAgents, useAgentModels, useAgentStore } from '../../state/agent-store';
 import type { CodexModelCatalog, GeminiModelCatalog } from '../../../shared/workbench';
-import { openTable, seatRoom, seatProfile, changeSeats, startTable, tableSeats } from '../../runtime/round-table';
+import { openTable, seatRoom, seatEffort, seatProfile, changeSeats, startTable, tableSeats } from '../../runtime/round-table';
 import { workbench } from '../../runtime/workbench';
 import { deletePreset, savePreset, useTablePresets } from '../../state/table-presets';
 import { useWorkspaceStore } from '../../state/workspace-store';
-import { DEFAULT_MODEL, modelLabel } from '../../../shared/model-name';
+import { DEFAULT_MODEL, effortChoices, modelChoices, type ModelChoice } from '../../../shared/model-name';
+import { EffortField } from '../EffortField';
 import { useClaudeModels } from '../../runtime/use-claude-models';
 import { ConfirmStep } from '../ConfirmStep';
 import { modelProblem } from './seat-model';
@@ -47,7 +48,7 @@ export function Fold({ className, initial, force = false, summary, children }: {
 }
 
 /** The models Codex lists, for the model fields' suggestions; none when it cannot be asked (any text can still be typed). */
-interface NamedModel { id: string; name: string }
+type NamedModel = ModelChoice;
 /**
  * A seat's model, chosen by name from its agent's models (the list follows the seat's agent); "Another model…", or a
  * saved model the agent does not list, takes an exact ID. A typed field with suggestions offered nothing once it held
@@ -76,14 +77,14 @@ function useGeminiModels(wanted: boolean, profileId?: string) {
   return models;
 }
 function useCodexModels(wanted: boolean, directory: string | null, profileId?: string) {
-  const [models, setModels] = useState<NamedModel[]>([]);
+  const [data, setData] = useState<CodexModelCatalog>();
   useEffect(() => {
-    setModels([]);
+    setData(undefined);
     if (!wanted || !window.codingHub) return; let live = true;
-    void workbench<CodexModelCatalog>({ action: 'codex-models', directory, profileId }).then((catalog) => { if (live) setModels(catalog.models.filter((item) => !item.hidden).map((item) => ({ id: item.model, name: item.displayName || modelLabel(item.model) }))); }).catch(() => {});
+    void workbench<CodexModelCatalog>({ action: 'codex-models', directory, profileId }).then((catalog) => { if (live) setData(catalog); }).catch(() => {});
     return () => { live = false; };
   }, [wanted, directory, profileId]);
-  return models;
+  return { models: modelChoices({ engine: 'codex', models: data?.models ?? [] }), defaults: data?.defaults };
 }
 
 /**
@@ -97,7 +98,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   const sessions = useWorkspaceStore((state) => state.sessions); const rootDirectory = useWorkspaceStore((state) => state.rootDirectory);
   const lead = mode.type === 'new' ? null : sessions.find((session) => session.id === mode.leadId) ?? null;
   /** A table started on a chat: that chat leads, with its own agent and model. */
-  const fixed = useMemo(() => mode.type === 'chat' && lead && isChatRun(lead.config) && isAgentConfig(lead.config) ? { engine: seatEngineOf(lead.config), model: lead.config.model, ...(lead.config.engine === 'custom' ? { agent: lead.config.agentId } : {}) } : undefined, [mode.type, lead?.id]);
+  const fixed = useMemo(() => mode.type === 'chat' && lead && isChatRun(lead.config) && isAgentConfig(lead.config) ? { engine: seatEngineOf(lead.config), model: lead.config.model, effort: seatEffort(lead.config), ...(lead.config.engine === 'custom' ? { agent: lead.config.agentId } : {}) } : undefined, [mode.type, lead?.id]);
   // The person's agents that are on and speak ACP can take a seat; one a seat already names stays listed (by its id if it is gone).
   const agents = useAgentStore((state) => state.agents); useEffect(() => { void refreshAgents(); }, []);
   const nameOf = (agentId: string) => lookOf(agents, agentId).name;
@@ -109,8 +110,8 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   const dialog = useRef<HTMLDialogElement>(null); const pressedOutside = useRef(false);
   // The lead's own folder when it has one (an independent repository), running or not (before, an idle lead's was ignored).
   const directory = lead ? channelDirectory(lead, rootDirectory) : rootDirectory;
-  const { models: claudeSeatModels } = useClaudeModels(draft.seats.some(seat => seat.engine === 'claude'), seatProfile(lead, 'claude'));
-  const codexModels = useCodexModels(draft.seats.some((seat) => seat.engine === 'codex'), directory, seatProfile(lead, 'codex'));
+  const { models: claudeSeatModels, defaults: claudeDefaults } = useClaudeModels(draft.seats.some(seat => seat.engine === 'claude'), seatProfile(lead, 'claude'));
+  const { models: codexModels, defaults: codexDefaults } = useCodexModels(draft.seats.some((seat) => seat.engine === 'codex'), directory, seatProfile(lead, 'codex'));
   const geminiModels = useGeminiModels(draft.seats.some((seat) => seat.engine === 'gemini'), seatProfile(lead, 'gemini'));
   // A custom seat lists what its agent offers (`agent-models`: its own list, or its ACP models, as Hermes'), asked once per agent as @mentions ask; its definition's choices meanwhile.
   const offered = useAgentModels((state) => state); const seatAgents = [...new Set(draft.seats.flatMap((seat) => seat.engine === 'custom' && seat.agent ? [seat.agent] : []))].join(' ');
@@ -164,17 +165,19 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
             {(['discussion', 'hierarchy'] as const).map((kind) => <option key={kind} value={kind}>{KIND_LABEL[kind]}</option>)}</select></label>
         </div>}
         {replacing && <ConfirmStep question="Replace the seats you changed?" action="Replace them" onCancel={() => setReplacing(null)} onConfirm={() => { change(replacing); setChosen(replacing); setReplacing(null); }} />}
-        {editing && <p className="ui-hint">{hierarchy ? 'A hierarchy Round Table' : 'A discussion Round Table'}. Seats can only be changed while the Round Table is not working; Trace says so if it is. Changing a seat's model restarts that agent, and its conversation is resumed.</p>}
+        {editing && <p className="ui-hint">{hierarchy ? 'A hierarchy Round Table' : 'A discussion Round Table'}. Seats can only be changed while the Round Table is not working; Trace says so if it is. Changing a seat's model or effort restarts that agent and resumes its conversation.</p>}
         {mode.type === 'chat' && <p className="ui-hint">This chat leads the table with its own agent and model{hierarchy ? ', as the builder' : ''}.</p>}
 
         <ol className="table-setup-seats" aria-label="Seats">
           {draft.seats.map((seat, index) => { const base = `${id}-${seat.key}`; const label = `Seat ${index + 1}`; const why = modelProblem(seat.model); const list = seat.engine === 'codex' ? codexModels : seat.engine === 'gemini' ? geminiModels : seat.engine === 'custom' ? customModels(seat.agent) : claudeSeatModels;
-            const hint = why || (seat.keepsModel ? 'This chat keeps its model; change it in the channel\'s settings.' : editing && seat.session ? 'Changing the model restarts this agent; its conversation is resumed.' : '');
+            const defaults = seat.engine === 'codex' ? codexDefaults : claudeDefaults;
+            const hint = why || (seat.keepsModel ? 'This chat keeps its model and effort. Change them in channel settings.' : editing && seat.session ? 'Changing the model or effort restarts this agent and resumes its conversation.' : '');
             return <li key={seat.key}><fieldset>
               <legend>{label}{seat.lead ? ' · leads the table' : ''}{seat.status && seat.status !== 'running' ? ` · ${seat.status}` : ''}</legend>
               <div className="table-setup-row">
-                <label className="ui-field">Agent<select aria-label={`${label} agent`} value={agentValue(seat)} disabled={seat.keepsAgent} onChange={(event) => change(patchSeat(draft, index, { agent: undefined, ...agentOf(event.target.value), model: '' }))}>{choices.map((agent) => <option key={agent.value} value={agent.value}>{agent.label}</option>)}</select></label>
-                <label className="ui-field">Model<SeatModel key={agentValue(seat)} label={label} describedBy={hint ? `${base}-model` : undefined} invalid={Boolean(why)} model={seat.model} models={list} disabled={Boolean(seat.keepsModel)} onChange={(model) => change(patchSeat(draft, index, { model }))} /></label>
+                <label className="ui-field">Agent<select aria-label={`${label} agent`} value={agentValue(seat)} disabled={seat.keepsAgent} onChange={(event) => change(patchSeat(draft, index, { agent: undefined, ...agentOf(event.target.value), model: '', effort: undefined }))}>{choices.map((agent) => <option key={agent.value} value={agent.value}>{agent.label}</option>)}</select></label>
+                <label className="ui-field">Model<SeatModel key={agentValue(seat)} label={label} describedBy={hint ? `${base}-model` : undefined} invalid={Boolean(why)} model={seat.model} models={list} disabled={Boolean(seat.keepsModel)} onChange={(model) => change(patchSeat(draft, index, { model, effort: seat.effort && effortChoices(seat.engine, list, model, defaults).includes(seat.effort) ? seat.effort : undefined }))} /></label>
+                {(seat.engine === 'claude' || seat.engine === 'codex') && <EffortField seatLabel={label} engine={seat.engine} models={list} model={seat.model} defaults={defaults} value={seat.effort} disabled={seat.keepsModel} change={effort => change(patchSeat(draft, index, { effort: effort || undefined }))} />}
                 <label className="ui-field">Name<input aria-label={`${label} name`} placeholder={names[index]} maxLength={MAX_SEAT_NAME} value={seat.name} onChange={(event) => change(patchSeat(draft, index, { name: event.target.value }))} /></label>
               </div>
               {hint && <small id={`${base}-model`} className={`ui-hint ${why ? 'error-message' : ''}`} role={why ? 'alert' : undefined}>{hint}</small>}

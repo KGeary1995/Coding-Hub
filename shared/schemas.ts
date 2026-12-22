@@ -1,4 +1,4 @@
-import { CLAUDE_EFFORTS } from './model-name';
+import { CLAUDE_EFFORTS, isClaudeEffort } from './model-name';
 import { z } from 'zod';
 import { cloudTerminalSchema } from './cloud-terminal';
 import { hiddenSeatIds } from './table-seats';
@@ -98,7 +98,7 @@ const seatSettings = { name: z.string().min(1).max(40).optional(), instructions:
 const savedSeat = z.object({ session: identifier, ...seatSettings }).strict();
 const seatReference = runReferenceSchema.extend(seatSettings).strict();
 /** A table preset (shared/table-seats.ts TablePreset), kept in the preferences. Whether its seats make a table (checkSeats) is checked where it is used. */
-export const tablePresetSchema = z.object({ id: identifier, name: z.string().min(1).max(60), kind: z.enum(['discussion', 'hierarchy']), rounds: z.number().int().min(0).max(5), driver: z.number().int().min(0).max(MAX_CHANNELS - 1).optional(), seats: z.array(z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom']), model, agent: z.string().regex(AGENT_ID).optional(), ...seatSettings }).strict().refine((seat) => (seat.engine === 'custom') === Boolean(seat.agent), 'A custom agent’s seat names its agent.')).min(2).max(MAX_CHANNELS) }).strict();
+export const tablePresetSchema = z.object({ id: identifier, name: z.string().min(1).max(60), kind: z.enum(['discussion', 'hierarchy']), rounds: z.number().int().min(0).max(5), driver: z.number().int().min(0).max(MAX_CHANNELS - 1).optional(), seats: z.array(z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom']), model, effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).optional(), agent: z.string().regex(AGENT_ID).optional(), ...seatSettings }).strict().refine((seat) => (seat.engine === 'custom') === Boolean(seat.agent), 'A custom agent’s seat names its agent.').refine(seat => !seat.effort || seat.engine === 'codex' || (seat.engine === 'claude' && isClaudeEffort(seat.effort)), 'Choose a supported reasoning effort.')).min(2).max(MAX_CHANNELS) }).strict();
 const tableFields = { seats: z.array(savedSeat).min(2).max(MAX_CHANNELS).optional(), driverSeat: identifier.optional(), partner: identifier, driver: z.enum(['claude', 'codex', 'gemini', 'custom']), rounds: z.number().int().min(0).max(5), ...tableRecord, kind: z.literal('hierarchy').optional(), planner: identifier.optional() };
 const tileSchema = z.object({
   sessionId: identifier, x: z.number().int().min(0).max(11), y: z.number().int().min(0).max(1000),

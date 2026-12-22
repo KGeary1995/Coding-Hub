@@ -24,7 +24,7 @@ describe('the Round Table setup panel', () => {
     const html = draw({ type: 'new', table: 'hierarchy' });
     expect(html).toContain('New Round Table'); expect(html).toContain('<dialog'); expect(html).toContain('aria-labelledby=');
     expect(html).toMatch(/<optgroup label="Trace&#x27;s own"><option value="discussion">Claude Code and Codex · discussion<\/option><option value="hierarchy" selected="">Planner, builder, reviewer · hierarchy<\/option>/);
-    for (const label of ['Seat 1 agent', 'Seat 1 model', 'Seat 1 name', 'Seat 1 instructions', 'Seat 3 duties', 'Remove Seat 2', 'Review rounds', 'Kind of table', 'Name for a saved table']) expect(html, label).toContain(`aria-label="${label}"`);
+    for (const label of ['Seat 1 agent', 'Seat 1 model', 'Seat 1 reasoning effort', 'Seat 2 reasoning effort', 'Seat 1 name', 'Seat 1 instructions', 'Seat 3 duties', 'Remove Seat 2', 'Review rounds', 'Kind of table', 'Name for a saved table']) expect(html, label).toContain(`aria-label="${label}"`);
     expect(html).toContain('placeholder="Builder"'); expect(html).toContain('placeholder="Planner"'); expect(html).toContain('placeholder="Reviewer"');
     // The lead builds and only that: its Build box is checked and locked, and so are its other boxes; the seat count and the room are said.
     expect(html).toContain('Seat 1 · leads the table'); expect(html).not.toContain('Remove Seat 1'); expect(html).toContain('0 of 4,000 characters'); expect(html).toContain('Add seat'); expect(html).toContain('Start Round Table');
@@ -49,13 +49,14 @@ describe('the Round Table setup panel', () => {
   it('on a chat, the chat leads with its own agent and model, which are shown and cannot be changed', () => {
     const lead = chat('codex', 'gpt-5'); put([lead]);
     const html = draw({ type: 'chat', leadId: lead.id });
+    expect(html).toContain('aria-label="Seat 1 reasoning effort" disabled=""');
     expect(html).toContain('Round Table on this chat'); expect(html).toContain('This chat leads the table with its own agent and model');
     expect(html).toMatch(/<select aria-label="Seat 1 agent" disabled=""[^>]*><option value="claude">Claude Code<\/option><option value="codex" selected="">Codex<\/option>/); // A model its agent does not list (here Codex has listed none yet) shows as its ID under "Another model…", both kept as they are.
     expect(html.match(/<select aria-label="Seat 1 model"[^>]*>/)![0]).toContain('disabled=""'); const model = html.match(/<input aria-label="Seat 1 model ID"[^>]*>/)![0]; expect(model).toContain('value="gpt-5"'); expect(model).toContain('disabled=""');
     // A new table's Claude Code seat: its models by name, the CLI's default first, and no ID field until "Another model…" is chosen.
     const fresh = draw({ type: 'new', table: 'discussion' });
     expect(fresh).toMatch(/<select aria-label="Seat 1 model"[^>]*><option value="" selected="">Default model<\/option><option value="claude-fable-5-2">Fable 5\.2<\/option><option value="claude-opus-5-6">Opus 5\.6<\/option><option value="claude-sonnet-5-6">Sonnet 5\.6<\/option><option value="claude-haiku-5-5">Haiku 5\.5<\/option><option value="claude-opus-5-5">Opus 5\.5<\/option><option value="claude-sonnet-5-5">Sonnet 5\.5<\/option><option value="other">Another model…<\/option><\/select>/); expect(fresh).not.toContain('aria-label="Seat 1 model ID"');
-    expect(html).toContain('This chat keeps its model; change it in the channel&#x27;s settings.'); expect(html).toMatch(/aria-label="Seat 2 agent"(?![^>]*disabled)/);
+    expect(html).toContain('This chat keeps its model and effort. Change them in channel settings.'); expect(html).toMatch(/aria-label="Seat 2 agent"(?![^>]*disabled)/);
   });
   it('says no more seats fit when the eight agents and terminals leave no room, and disables Add seat and Start', () => {
     const lead = chat('claude'); put([lead, ...Array.from({ length: 6 }, () => chat('claude'))]);
@@ -70,7 +71,7 @@ describe('the Round Table setup panel', () => {
     put([{ ...lead, roundTable: { partner: other.id, driver: 'claude', rounds: 3, driverSeat: lead.id, seats: [{ session: lead.id }, { session: other.id, name: 'Skeptic', instructions: 'Check it.' }] } }, other]);
     const html = draw({ type: 'edit', leadId: lead.id });
     expect(html).toContain('Seats at this Round Table'); expect(html).toContain('Apply'); expect(html).not.toContain('Start Round Table'); expect(html).not.toContain('aria-label="Table"');
-    expect(html).toContain('Seats can only be changed while the Round Table is not working'); expect(html).toContain('Changing the model restarts this agent; its conversation is resumed.');
+    expect(html).toContain('Seats can only be changed while the Round Table is not working'); expect(html).toContain('Changing the model or effort restarts this agent and resumes its conversation.');
     expect(html).toMatch(/aria-label="Seat 2 agent" disabled=""/); expect(html).toMatch(/aria-label="Seat 2 name" placeholder="Codex" maxLength="40" value="Skeptic"/); expect(html).toContain('>Check it.</textarea>');
     expect(html.match(/type="radio"/g)).toHaveLength(2); expect(html).toMatch(/<input type="radio" name="[^"]*" checked=""\/>Edits files/); expect(html).toMatch(/<option value="3" selected="">3<\/option>/);
     expect(html).toContain('Remove Seat 2'); expect(html).not.toContain('Remove Seat 1');
