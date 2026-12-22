@@ -256,6 +256,8 @@ export const TURN_CAP_MS = 5 * 60_000;
 /** A routine's cap on a chat (PtyManager.caps). `prior`: the cap a later routine's capTurn replaced, put back if that routine's message is not sent. */
 interface TurnCap { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string; prior?: TurnCap;
   /** A turn from Discord: Ask is Claude's default mode, whatever the person's own (strictAsk); a chat that cannot is refused. */ strict?: boolean }
+/** How many ended caps a chat remembers (PtyManager.lateCaps); the oldest goes first. */
+const LATE_CAPS = 20;
 /**
  * Whether a Round Table is at rest, so a routine's hold on it ends (settleTable): closed, or done with the task: idle with
  * no message waiting and no task from Tasks still to start, and a hierarchy idle or done. A hierarchy stopped, needing the
@@ -282,6 +284,8 @@ export class PtyManager {
    * seat, until that table settles (settleTable), not until a turn ends or a time passes.
    */
   private caps = new Map<string, TurnCap>();
+  /** Per chat, by marker: the caps that ended before their message was seen to go (rememberCap). */
+  private lateCaps = new Map<string, Map<string, Pick<TurnCap, 'level' | 'strict'>>>();
   /**
    * Chats' output held while thumbnails are drawn (said, a resumed history), which yields between images: what the agents
    * say meanwhile goes out after the message or history it answers, in the order it came.
@@ -902,17 +906,32 @@ export class PtyManager {
   }
   /**
    * The routine's message was not sent (the chat was held, or could not open): the cap before it comes back, or with none,
-   * the chat goes back to the person's level (a table's hold this routine began ends).
+   * the chat goes back to the person's level (a table's hold this routine began ends). `late`: nobody knows that it was
+   * not sent (the window did not answer in time), so it is still capped if it comes.
    */
-  uncapTurn(sessionId: string) {
-    const cap = this.caps.get(sessionId); if (cap?.prior) { this.caps.set(sessionId, cap.prior); return; }
+  uncapTurn(sessionId: string, late = false) {
+    const cap = this.caps.get(sessionId); if (late) this.rememberCap(sessionId, cap); if (cap?.prior) { this.caps.set(sessionId, cap.prior); return; }
     const table = cap?.table; if (table) { this.settleTable(table); return; }
     this.caps.delete(sessionId); const run = this.runs.get(sessionId); if (run && !run.turnOpen) { this.restoreLevel(run); this.unstrict(run); }
   }
-  /** Before a message goes to a chat: at most the routine level while a routine's cap holds; the person's level again once it lapsed. */
+  /**
+   * A cap that ended before its message was seen to go, and those under it: the message may still come (a window that
+   * answers late, one offered on its tile and sent long after), and must not run at the person's level then. Kept once
+   * used, as two runs of a routine have the same marker.
+   */
+  private rememberCap(sessionId: string, cap: TurnCap | undefined) {
+    for (let item = cap; item; item = item.prior) {
+      if (item.sent || item.table) continue;
+      const late = this.lateCaps.get(sessionId) ?? new Map<string, Pick<TurnCap, 'level' | 'strict'>>(); this.lateCaps.set(sessionId, late);
+      late.delete(item.marker); late.set(item.marker, { level: item.level, ...(item.strict ? { strict: true } : {}) });
+      if (late.size > LATE_CAPS) late.delete(late.keys().next().value!);
+    }
+  }
+  /** Before a message goes to a chat: at most the routine level while a routine's cap holds, or for a routine's message that comes after its cap ended (rememberCap); else the person's level. */
   private capSend(run: ManagedRun, text: string) {
     const id = run.session.sessionId; const cap = this.caps.get(id);
-    if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
+    if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { this.rememberCap(id, { ...cap, prior: undefined }); if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
+    if (!this.caps.has(id) || !text.includes(this.caps.get(id)!.marker)) { const late = [...this.lateCaps.get(id) ?? []].find(([marker]) => text.includes(marker)); if (late) this.capTurn(id, late[1].level, late[0], undefined, late[1].strict); }
     const live = this.caps.get(id); if (!live || !run.chat) { if (!run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); } return; }
     // A turn from Discord asks as Claude's default mode, whatever the person's own; a chat that cannot is not sent to.
     if (live.strict) { if (!run.chat.strictAsk) throw new HubError('STRICT_ASK', 'This chat cannot be made to ask before every edit and command, so the message from Discord was not sent.'); run.chat.strictAsk(true); run.strict = true; }
@@ -947,13 +966,13 @@ export class PtyManager {
       if (cap.table !== leadRunId) continue;
       // A later routine's cap still waiting for its message stays, as its own cap: its message may go after the table rests.
       if (cap.prior && !cap.sent) { this.caps.set(sessionId, { level: cap.level, marker: cap.marker, until: cap.until, sent: false }); continue; }
-      this.caps.delete(sessionId);
+      this.rememberCap(sessionId, cap.prior); this.caps.delete(sessionId);
       const run = this.runs.get(sessionId); if (run && !run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); }
     }
   }
   /** A chat's turn ended: the routine's own turn ends its cap (not a table's: settleTable), and with no cap left the chat goes back to the person's level. */
   private turnCapEnded(run: ManagedRun) {
-    const id = run.session.sessionId; const cap = this.caps.get(id); if (cap?.sent && !cap.table) this.caps.delete(id);
+    const id = run.session.sessionId; const cap = this.caps.get(id); if (cap?.sent && !cap.table) { this.rememberCap(id, cap.prior); this.caps.delete(id); }
     if (!this.caps.has(id)) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); }
   }
   /** A Discord turn's cap is over: Ask is the person's own mode again. */

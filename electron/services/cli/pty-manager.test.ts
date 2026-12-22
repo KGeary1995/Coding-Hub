@@ -614,6 +614,33 @@ describe('Chat channels', () => {
     await until(() => chats.some((chat) => chat.event.type === 'done'));
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
+  it('runs a routine’s message that arrives after its delivery was given up, or its cap lapsed, at the routine level still', async () => {
+    const chats: ChatEnvelope[] = []; const written: string[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      spawnChat: (file, args, options) => { const child = spawnChatProcess(file, args, options); const write = child.write.bind(child); child.write = (data: string) => { written.push(data); write(data); }; return child; } });
+    managers.push(manager);
+    const base = chatRequest('chat-late'); const session = await manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } });
+    const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
+    const modes = () => written.flatMap((line) => line.split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { type: string; request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : line.type === 'user' ? ['message'] : []);
+    const turn = async (text: string) => { const before = modes().length; chats.length = 0; manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text, images: [] }); await until(() => chats.some((chat) => chat.event.type === 'done')); return modes().slice(before); };
+    const capped = ['default', 'message', 'bypassPermissions']; const check = '[Routine "Check" · webhook]'; const later = '[Routine "Later" · schedule]';
+    // The window did not answer in time, so the host gave the delivery up; the window sends the message all the same.
+    manager.capTurn(session.sessionId, 'ask', check); manager.uncapTurn(session.sessionId, true);
+    expect(await turn('mine')).toEqual(['message']);
+    expect(await turn(`${check}\n\nCheck the build.`)).toEqual(capped);
+    // Two runs of a routine have the same first line: a second late one is no freer than the first.
+    expect(await turn(`${check}\n\nCheck the build again.`)).toEqual(capped);
+    expect(await turn('mine again')).toEqual(['message']);
+    // A cap that lapsed unsent (a message offered on the tile, sent long after), with the person's own message in between or not.
+    manager.capTurn(session.sessionId, 'ask', later, -1); expect(await turn(`${later}\n\nTidy up.`)).toEqual(capped);
+    const third = '[Routine "Third" · webhook]'; manager.capTurn(session.sessionId, 'ask', third, -1);
+    expect(await turn('mine')).toEqual(['message']); expect(await turn(`${third}\n\nTidy up.`)).toEqual(capped);
+    // A late message does not use up the cap of a routine still waiting for its own.
+    const fourth = '[Routine "Fourth" · webhook]'; manager.capTurn(session.sessionId, 'ask', fourth);
+    expect(await turn(`${check}\n\nCheck the build.`)).toContain('default'); expect(await turn(`${fourth}\n\nTidy up.`)).toContain('default');
+    expect(await turn('mine')).toEqual(['message']);
+    await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
+  });
   it('holds a Team room turn at its level by its room head and puts the chat back at its own level when that turn ends: a request a lead handed on lower, one the person sent the bot at the chat’s own', async () => {
     const chats: ChatEnvelope[] = []; const written: string[] = [];
     const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),

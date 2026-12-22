@@ -481,7 +481,9 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
   routine level until the turn of the message that starts with the routine's first line ends; then the chat goes back to
   the person's level, and the thread says both. A level the person picks during that turn is what it goes back to (a
   lower one applies at once). A message not sent (held, or the chat could not open) lifts the cap at once, and an unsent
-  cap lapses after 5 minutes. Without this, a chat at Full access with routines at Ask let a webhook or a GitHub comment
+  cap lapses after 5 minutes. A message whose cap ended before it was seen to go (the window took over 45 seconds to
+  answer, or it was sent after those 5 minutes) is still capped when it comes, known by its first line
+  (`PtyManager.rememberCap`); the person's own messages in between run at theirs. Without this, a chat at Full access with routines at Ask let a webhook or a GitHub comment
   drive a turn at Full access. When the bot's chat leads a Round Table, the cap holds for the lead and every seat, on
   every turn the table takes over the routine's message (discussion rounds and the driver's carry-out; a hierarchy's
   steps, the plan approved by the person included), until the table is done with the task: idle with nothing waiting (a
