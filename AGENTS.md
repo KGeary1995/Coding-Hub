@@ -13,7 +13,7 @@ Instructions for AI coding agents (Codex reads this file; Claude Code reads it t
 
 Trace has no model API client and holds no model or agent credentials: those stay the CLIs', which own sign-in, models, permissions and tools. It keeps a few secrets of its own, encrypted with the OS where the computer can and left out of backups and sync: a Discord bot token (never shown, synced or logged), bots' webhook signing secrets, and a linked computer's Screen Sharing user name and password when the person saves them (`screen-sharing.json`; the one secret given back to the window, for the screen viewer, by the `screen-credentials` request). The keys of paired phones and linked computers are under "Secrets on disk" in [docs/architecture.md](docs/architecture.md#security-boundaries).
 
-- **Source:** this repository, `KGeary1995/Coding-Hub` (private). The package name is still `ai-coding-hub`.
+- **Source:** this repository, `KGeary1995/Coding-Hub` (public). The package name is still `ai-coding-hub`.
 - **Downloads and update feed:** `KGeary1995/trace-releases` (public; release files only).
 - **Version:** `package.json` `version`. Release notes are in `docs/RELEASE_NOTES.md`, which keeps every version, newest first.
 
