@@ -35,9 +35,9 @@ export function PrefsView({ computer, values, save, refuse }: { computer: Linked
           : <BudgetField key={String(value)} setting={setting} disabled={!computer.connected} value={value as number | null} onSave={(next) => save(setting.field, { [setting.field]: next })} onRefuse={() => refuse(setting.field)} />}</label>; })}</div> : null; })}
     <p className="muted">Everything else in Settings is changed on {computer.name}: backups, sync, phone access, other computers, sign-ins and updates.</p></>;
 }
-export function LinkedComputerSettings({ computer, onChannels }: { computer: LinkedComputer; onChannels: () => void }) {
+export function LinkedComputerSettings({ computer }: { computer: LinkedComputer }) {
   const [now, setNow] = useState<PhoneSettings | null>(null); const [said, setSaid] = useState<{ field: string; text: string; error: boolean } | null>(null);
-  return <LinkedPanel<PhoneSettings> computer={computer} title="Settings" request={(id) => ({ action: 'linked-prefs', id })} onChannels={onChannels}>{(read) => {
+  return <LinkedPanel<PhoneSettings> computer={computer} title="Settings" request={(id) => ({ action: 'linked-prefs', id })}>{(read) => {
     const values = now ?? read;
     const save = (field: string, change: PhoneSettingsChange) => {
       setSaid(null);

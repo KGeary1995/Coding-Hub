@@ -77,6 +77,7 @@ jobs:
       # Under a minute normally; an error box once held it for the job's 60 minutes (its own watchdog stops at 8).
       - run: node scripts/remote-smoke.cjs
         timeout-minutes: 10
+      - run: node scripts/linked-bots-smoke.cjs
       - run: node scripts/screen-smoke.cjs
       - run: node scripts/screen-service-smoke.cjs
       - run: node scripts/phone-screen-smoke.cjs
