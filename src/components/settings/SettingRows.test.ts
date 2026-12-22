@@ -5,8 +5,8 @@ vi.mock('../../state/hub-store', async (original) => {
   return { ...actual, updatePreferences: vi.fn(async (changes: object) => ({ ...actual.useHubStore.getState().preferences, ...changes })), hubCall: vi.fn(async () => { throw new Error('the host is busy'); }) };
 });
 vi.mock('../../runtime/use-native-host', () => ({ refreshSynced: vi.fn() }));
-const { FollowUpError, savePreferences, useSyncKey } = await import('./SettingRows');
-const { useSettingChanges } = await import('../../state/settings-section');
+const { FollowUpError, savePreferences, undoChange, useSyncKey } = await import('./SettingRows');
+const { recordChange, useSettingChanges } = await import('../../state/settings-section');
 
 describe('a setting saved at once', () => {
   it('is listed with its Undo as soon as it is saved, and what it sets going fails on its own', async () => {
@@ -18,5 +18,12 @@ describe('a setting saved at once', () => {
     const before = useSyncKey.getState().key;
     await expect(savePreferences({ syncDevices: true }, 'Sync', 'On')).rejects.toBeInstanceOf(FollowUpError);
     expect(useSyncKey.getState().key).toBe(before + 1); expect(useSettingChanges.getState().changes[0].label).toBe('Sync');
+  });
+  it('leaves the list once undone, also when only what it sets going failed; one that was not put back stays', async () => {
+    const change = (label: string) => useSettingChanges.getState().changes.find((item) => item.label === label);
+    await savePreferences({ dailyTokens: 6000 }, 'Daily token budget', '6000').catch(() => {});
+    expect(await undoChange(change('Daily token budget')!)).toMatch(/^Today’s use could not be measured again/); expect(change('Daily token budget')).toBeUndefined();
+    recordChange('Theme', 'Dark', async () => { throw new Error('the config changed on disk'); });
+    expect(await undoChange(change('Theme')!)).toBe('the config changed on disk'); expect(change('Theme')).toBeDefined();
   });
 });

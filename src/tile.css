@@ -231,10 +231,11 @@
 .session-welcome p { max-width: 320px; margin: 0; font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg-dim); }
 /* What a prepared coaching channel is waiting for (audit F13): the next step, so it reads first and stays in a short tile. */
 .session-welcome p.session-welcome-note { color: var(--tr-fg); }
-.welcome-actions { display: flex; justify-content: center; gap: 8px; max-width: 100%; margin-top: 8px; }
+.welcome-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: 100%; margin-top: 8px; }
 .welcome-actions .button { flex: none; }
-/* The folder's name shortens before Start leaves the tile. */
-.welcome-actions .welcome-directory { flex: 0 1 auto; min-width: 0; }
+/* The folder's name shortens before Start leaves the tile, down to its icon and a few letters: at 200% beside the
+   explorer and App preview it went to nothing. A tile too narrow for both puts Start under it. */
+.welcome-actions .welcome-directory { flex: 1 1 72px; min-width: 0; max-width: max-content; }
 .welcome-directory > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* A short tile (four in a grid on a small window) drops the avatar, which the header shows too, then the line. */
 @container (max-height: 230px) {

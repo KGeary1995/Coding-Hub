@@ -4,11 +4,11 @@ import { BUILT_IN_ENGINES, ENGINE_TITLE } from '../../../shared/engine-use';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { useAdvanced } from '../../state/simple-mode';
 import { useAgentStore } from '../../state/agent-store';
-import { answerLeaving, findSettings, forgetChange, openSettings, settingsPlace, SETTINGS_GROUPS, SETTINGS_SECTIONS, useSettingChanges, useSettingsDraft, useSettingsSection, type SettingChange, type SettingsSectionId } from '../../state/settings-section';
+import { answerLeaving, findSettings, openSettings, settingsPlace, SETTINGS_GROUPS, SETTINGS_SECTIONS, useSettingChanges, useSettingsDraft, useSettingsSection, type SettingChange, type SettingsSectionId } from '../../state/settings-section';
 import { refreshAccountStatus, useAccountStatus } from './AgentsSection';
 import { SectionContent } from './Sections';
 import { findTools, useToolSearch } from '../../state/tool-search';
-import { savePreferences } from './SettingRows';
+import { savePreferences, undoChange } from './SettingRows';
 
 /** Each section's mark in the list, and on the menu button that stands for the list in a narrow window. */
 const ICONS: Record<SettingsSectionId, LucideIcon> = { agents: Bot, accounts: CircleUserRound, memory: BookOpen, tools: Plug, extend: Zap, tasks: ListChecks, devices: Smartphone, alerts: Bell, discord: MessagesSquare, appearance: Type, starting: Power, about: RefreshCw, data: Database };
@@ -121,7 +121,7 @@ export function SettingsArea() {
   const draft = useSettingsDraft((state) => state.draft); const leaving = useSettingsDraft((state) => state.leaving); const [listOpen, setListOpen] = useState(false);
   const keep = useRef<HTMLButtonElement>(null); const changesButton = useRef<HTMLButtonElement>(null); useEffect(() => { if (leaving) keep.current?.focus(); }, [leaving]);
   useEffect(() => { if (!changes.length) setListOpen(false); }, [changes.length]);
-  const undo = (change: SettingChange) => { setUndoError(''); void change.undo().then(() => forgetChange(change.id), (e: Error) => setUndoError(e.message)); };
+  const undo = (change: SettingChange) => { setUndoError(''); void undoChange(change).then(setUndoError); };
   const changeList = changes.length ? <ul className="tr-change-list">{changes.map((change) => <li key={change.id}><span><b>{change.label}</b> · {change.value}</span><button type="button" className="quiet-button small" aria-label={`Undo ${change.label}`} onClick={() => undo(change)}>Undo</button></li>)}</ul>
     : <p className="ui-hint">Nothing yet. Every change saves at once; you can undo it here.</p>;
   const searchBox = <div className="tr-settings-find"><div className="help-search"><Search aria-hidden="true" /><input type="search" aria-label="Find a setting" placeholder="Find a setting" value={query} onChange={(e) => setQuery(e.target.value)}
@@ -171,6 +171,8 @@ export function SettingsArea() {
             <button type="button" className="quiet-button small" aria-label={`Undo ${changes[0].label}`} title={`Undo ${changes[0].label}: ${changes[0].value}`} onClick={() => undo(changes[0])}>Undo</button>
             {undoError && <p className="error-message" role="alert">{undoError}</p>}
           </div>}
+          {/* The last change was undone, but not what it sets going: there is no chip left to say it beside. */}
+          {!changes.length && undoError && <div className="tr-dock-changes"><p className="error-message" role="alert">{undoError}</p></div>}
         </div>
       </div>
     </div>

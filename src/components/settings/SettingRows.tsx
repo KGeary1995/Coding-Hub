@@ -3,7 +3,7 @@ import { Check, FolderOpen, TriangleAlert, type LucideIcon } from 'lucide-react'
 import { create } from 'zustand';
 import type { HubPreferences, UsageRecord } from '../../../shared/hub';
 import { hubCall, updatePreferences, useHubStore } from '../../state/hub-store';
-import { recordChange, revertChanges } from '../../state/settings-section';
+import { forgetChange, recordChange, revertChanges, type SettingChange } from '../../state/settings-section';
 import { refreshSynced } from '../../runtime/use-native-host';
 import { Switch } from '../Switch';
 import { readNumber } from './number-field';
@@ -35,6 +35,15 @@ export async function savePreferences(changes: Partial<HubPreferences>, label: s
   recordChange(label, value, async () => { const back = revertChanges(useHubStore.getState().preferences, before, keys); await afterSave(keys, await updatePreferences(back.changes, back.unset)); });
   await afterSave(keys, saved);
   return saved;
+}
+
+/**
+ * Undoes a listed change and takes it off the list; returns what went wrong, or ''. One put back whose follow-up did not
+ * work (a FollowUpError) is off the list too: nothing is left to undo.
+ */
+export async function undoChange(change: SettingChange): Promise<string> {
+  try { await change.undo(); forgetChange(change.id); return ''; }
+  catch (e) { if (e instanceof FollowUpError) forgetChange(change.id); return e instanceof Error ? e.message : 'The change could not be undone.'; }
 }
 
 /** A change in hand: busy while it saves, its error, and "Saved" beside it for a moment after. */
@@ -116,7 +125,7 @@ export function FieldRow({ value, commit, onSave, type = 'text', unit, placehold
     <Words id={id} {...words} saved={save.saved} error={save.error} note={save.note}>
       <div className="tr-setting-control"><input ref={input} id={id} type={type} className={`${wide ? 'wide' : ''}${mono ? ' mono' : ''}`} value={text} placeholder={placeholder} min={min} max={max} step={step} spellCheck={false} aria-invalid={save.error ? true : undefined} aria-describedby={words.hint ? `${id}-hint` : undefined} readOnly={save.busy} aria-busy={save.busy || undefined}
         onChange={(e) => { editing.current = true; setText(e.target.value); }} onBlur={done}
-        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); done(); } else if (e.key === 'Escape' && text !== value) { e.preventDefault(); e.stopPropagation(); editing.current = false; setText(value); save.setError(''); } }} />
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); done(); } else if (e.key === 'Escape' && (text !== value || e.currentTarget.validity.badInput)) { e.preventDefault(); e.stopPropagation(); editing.current = false; /* Letters in a number field read as '' to React, so an empty setting's field is cleared here. */ if (e.currentTarget.validity.badInput) e.currentTarget.value = value; setText(value); save.setError(''); } }} />
         {unit && <span className="tr-setting-unit">{unit}</span>}{button}</div>
     </Words>
   </div>;
