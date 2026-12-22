@@ -66,6 +66,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     const INSTRUCTIONS = 'Only look at the unit tests and say what is missing.';
     await startTable(page, 'Round Table', async (panel) => {
       assert.equal(await panel.getByRole('heading', { name: 'New Round Table' }).count(), 1);
+      assert.equal(await panel.getByLabel('Seat 1 model', { exact: true }).locator('option[value="claude-table-fixture"]').textContent(), 'Table fixture');
       await panel.getByRole('button', { name: 'Add seat', exact: true }).click();
       await panel.getByLabel('Seat 3 agent', { exact: true }).selectOption('codex'); await panel.getByLabel('Seat 3 name', { exact: true }).fill('Tests'); await panel.getByLabel('Seat 3 instructions', { exact: true }).locator('xpath=ancestor::details').locator('summary').click();
       // Cleared while typing, the section stays open with the focus in it (1.72 review B3: its open state followed what it held).
@@ -80,7 +81,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     assert.equal((await roles(tile).textContent()).trim(), 'Claude Code edits files · Codex and Tests review');
     assert.equal(await page.locator('.session-tile').count(), firstTiles + 1, 'the hidden seats have no tile of their own');
     // Three agents are running: one Claude chat and two Codex app servers.
-    // (Codex's app server is also started, with no thread, to list models and plan limits: those are not seats.)
+    // Claude's metadata probe and Codex's threadless app server both read models without taking seats.
     const seated = async () => (await received()).filter((entry) => entry.type === 'thread' || (entry.type === 'start' && entry.mode === 'chat'));
     await until(async () => (await seated()).length >= 3, 'three agents started'); assert.deepEqual((await seated()).map((entry) => entry.engine).sort(), ['claude', 'codex', 'codex'], 'three agents started');
     await sendTo(tile, 'Hello table');

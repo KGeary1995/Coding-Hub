@@ -242,7 +242,7 @@ export type RemoteLevel = 'ask' | 'edits' | 'full';
 export type RemoteRoutineTrigger = { kind: 'schedule'; cron: string; timezone: string } | { kind: 'github'; repos: string[]; events: import('./bots').GitHubEvent[] } | { kind: 'webhook' };
 export interface RemoteRoutineSettings { id: string; name: string; instruction: string; trigger: RemoteRoutineTrigger; target: 'chat' | 'fresh' | 'task'; paused: boolean; notify: 'important' | 'always' | 'never';
   /** Its webhook secret is kept but cannot be read on the computer: made again there. */ secretLost?: true }
-export interface RemoteBotSettings { id: string; name: string; title: string; role?: string; lead?: true; engine: 'claude' | 'codex' | 'gemini' | 'custom'; agent: string; model: string; permissions: RemoteLevel; routineLevel: RemoteLevel; runsPerDay: number; minutesPerRun: number;
+export interface RemoteBotSettings { models?: import('./model-name').ModelChoice[]; id: string; name: string; title: string; role?: string; lead?: true; engine: 'claude' | 'codex' | 'gemini' | 'custom'; agent: string; model: string; permissions: RemoteLevel; routineLevel: RemoteLevel; runsPerDay: number; minutesPerRun: number;
   instructions: string; facts: string[]; skills: RemoteSkill[]; /** Absent for none. */ offered?: RemoteSkillOffer[]; routines: RemoteRoutineSettings[]; /** Whether it learns from its runs. */ learning: boolean; teamKey: string }
 /** One run of a routine as a phone is told it: how it ended, in the computer's words. Never its event details or its channel. */
 export interface RemoteBotRun { id: string; routineId: string; trigger: string; at: string; startedAt?: string; endedAt?: string; where?: 'chat' | 'fresh' | 'runner' | 'task'; result: string; note: string; summary?: string }

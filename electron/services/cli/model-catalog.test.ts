@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ModelCatalog } from './model-catalog';
+import { ModelCatalog, parseClaudeModels } from './model-catalog';
 import type { Executable } from './discovery';
 const script = (mode = 'normal') => `
 const readline=require('node:readline');
@@ -23,6 +23,50 @@ describe('official CLI model catalog discovery',()=>{
  it('initializes through stdio, follows every page including hidden models and returns CLI model values rather than picker IDs',async()=>{
   const {service}=fixture();try{const catalog=await service.execute({action:'codex-models',directory:process.cwd()});expect(catalog.models.map(m=>m.model)).toEqual(['custom/provider-model','custom/provider-new-model']);expect(catalog.models[1].hidden).toBe(true);expect(catalog.models[0].reasoningEfforts).toEqual(['minimal','high']);expect(JSON.stringify(catalog)).not.toContain('picker-');
   expect(catalog.defaults).toEqual({model:'custom/provider-model',effort:'high'});expect(catalog.models[0].defaultEffort).toBe('minimal');expect(JSON.stringify(catalog)).not.toContain('never-forward');}finally{service.close();}
+ });
+ it('keeps resolved Claude IDs, discards diagnostics, ambiguous IDs and duplicate aliases',()=>{
+  expect(parseClaudeModels([
+   {value:'default',displayName:'Recommended',resolvedModel:'claude-opus-5-6'},
+   {value:'opus',displayName:'Opus 5.6',resolvedModel:'claude-opus-5-6',description:'private'},
+   {value:'claude-opus-5-6',displayName:'Repeated'},
+   {value:'sonnet',displayName:'Sonnet 5.6',resolvedModel:'claude-sonnet-5-6'},
+   {value:'claude-next[1m]',displayName:'Next'},
+   {value:'--flag',displayName:'Flag'}, {value:'other',displayName:'Reserved'},
+   {value:'bad',displayName:'Bad\nname'}, {value:'x',displayName:'X',resolvedModel:'--flag'}
+  ])).toEqual([{id:'claude-opus-5-6',name:'Opus 5.6'},{id:'claude-sonnet-5-6',name:'Sonnet 5.6'},{id:'claude-next[1m]',name:'Next'}]);
+  expect(parseClaudeModels(null)).toEqual([]);
+ });
+ it('discovers Claude models independently per account without a turn and refreshes on request',async()=>{
+  const program = `
+   const args=process.argv.slice(1);
+   if(!args.includes('--strict-mcp-config')||!args.includes('--no-session-persistence')||args.includes('--model')||!JSON.parse(args[args.indexOf('--settings')+1]).disableAllHooks)process.exit(2);
+   require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+    const msg=JSON.parse(line);
+    if(msg.type!=='control_request'||msg.request.subtype!=='initialize')throw Error();
+    const models=[{value:'opus',resolvedModel:'claude-'+(process.env.FIXTURE_ACCOUNT||'personal'),displayName:'Opus',description:'private'}];
+    process.stdout.write(JSON.stringify({type:'control_response',response:{subtype:'success',request_id:msg.request_id,response:{models,private:'never-forward'}}})+'\\n');
+   });`;
+  const profileId='11111111-1111-4111-8111-111111111111';
+  const find=vi.fn(async()=>({file:process.execPath,prefixArgs:['-e',program,'--'],extraEnv:{},displayPath:'fixture-claude'}));
+  const service=new ModelCatalog({find,profile:(_,env,id)=>({...env,FIXTURE_ACCOUNT:id===profileId?'work':'unknown'})});
+  const read=(profileId?:string,refresh=false)=>service.claude({action:'claude-models',profileId,refresh},['claude-fallback']);
+  try {
+   const [work,second,personal]=await Promise.all([read(profileId),read(profileId),read()]);
+   expect(work).toEqual({source:'claude-cli',models:[{id:'claude-work',name:'Opus'}]});
+   expect(second).toEqual(work);expect(personal.models[0].id).toBe('claude-personal');
+   await read(profileId);expect(find).toHaveBeenCalledTimes(2);
+   await read(profileId,true);expect(find).toHaveBeenCalledTimes(3);
+   await expect(read('bad')).rejects.toThrow();
+   await expect(service.claude({action:'claude-models',command:'bad'},[])).rejects.toThrow();
+  } finally {service.close();}
+ });
+ it('falls back on unavailable Claude profiles and retries failed reads',async()=>{
+  const find=vi.fn(async()=>{throw Error('private');});
+  const service=new ModelCatalog({find});
+  try {
+   for(let i=0;i<2;i++)expect(await service.claude({action:'claude-models'},['claude-opus-5-5'])).toEqual({source:'catalog',models:[{id:'claude-opus-5-5',name:'Opus 5.5'}]});
+   expect(find).toHaveBeenCalledTimes(2);
+  } finally {service.close();}
  });
  it('reads only applied Claude effort with the selected profile, without a prompt',async()=>{
   const program = `

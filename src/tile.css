@@ -333,6 +333,12 @@
 .session-config { flex-shrink: 0; min-width: 0; max-height: 55%; overflow-y: auto; margin: 0; padding: 4px calc(var(--tr-tile-inset) + 12px) 16px; border: 0; }
 .session-config > * + *, .session-config-part > * + *, .session-preferences > * + * { margin-top: 12px; }
 /* The launch settings, locked while the channel runs: the fieldsets only disable them, and draw nothing. */
+.cloud-terminal { display: grid; gap: 8px; }
+.cloud-terminal > summary { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--tr-accent); font: var(--tr-t-body); }
+.cloud-terminal > summary::after { content: "+"; margin-left: auto; }
+.cloud-terminal[open] > summary::after { content: "−"; }
+.cloud-terminal > :not(summary) { display: grid; margin-top: 8px; }
+.cloud-terminal > .button { display: inline-flex; }
 .session-config-part { min-width: 0; margin: 0; padding: 0; border: 0; }
 .engine-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .engine-controls .model-control { grid-column: 1 / -1; }

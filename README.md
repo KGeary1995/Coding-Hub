@@ -17,13 +17,14 @@ Run **Claude Code, OpenAI Codex, and Google Antigravity (Gemini)** side by side 
 | [OpenAI Codex](https://github.com/openai/codex) | `codex --version` |
 | [Google Antigravity CLI](https://antigravity.google/docs/cli/reference/) | `agy --version` |
 
-Use **Settings → Accounts** to connect additional profiles. Choose the account for each channel or bot. You can also configure [custom agents](docs/custom-agents.md), including [Hermes](docs/hermes.md).
+Use **Settings → Accounts** to connect additional profiles. Choose the account for each channel or bot. Trace [discovers Claude models](docs/reference.md#claude-model-discovery-1910) for that account and keeps a fallback list for offline use. You can also configure [custom agents](docs/custom-agents.md), including [Hermes](docs/hermes.md).
 
 ## Work with agents
 
 | What you want to do | Where to go |
 | --- | --- |
 | Talk to one agent | **Workspace** shows Chat messages, tool activity and questions. Switch to Terminal for a CLI’s own interface. |
+| Start or reconnect to a [cloud terminal](docs/reference.md#cloud-terminals-1910-preview) | In a fresh desktop Terminal channel, open **Engine settings → Cloud terminal**. Check the provider, account and destination before confirming. Availability depends on your CLI and account. |
 | Compare answers or assign work to several agents | Start a **Round Table** from Chat. Choose the participants and review their responses together. |
 | Run a project team | In **Bots**, create a team, choose a lead and open its **Team room**. Pop the room out to keep it beside your workspace. |
 | Follow up on recurring work | Give a bot a routine, or set a team objective. Review requests that need attention and pause a bot or team when needed. |

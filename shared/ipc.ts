@@ -35,6 +35,9 @@ export interface EngineInfo {
   supportsPromptSuggestions?: boolean;
   supportsModel: boolean;
   supportsConfig: boolean;
+  supportsCloud?: boolean;
+  supportsCloudTarget?: boolean;
+  supportsNewCloudProject?: boolean;
   supportsNoDaemon: boolean;
   supportsSessionId?: boolean;
   supportsAppendSystemPrompt?: boolean;
@@ -52,6 +55,7 @@ export interface EngineInfo {
   error: string | null;
 }
 export interface StartSessionRequest {
+  cloud?: import('./cloud-terminal').CloudTerminal;
   sessionId: string;
   cwd: string;
   config: ChannelConfig;
@@ -61,7 +65,7 @@ export interface StartSessionRequest {
   firstRequest?: string;
 }
 export interface RunReference { sessionId: string; runId: string }
-export interface RunningSession extends RunReference { accountProfileId?: string; pid: number; cwd: string; engine: ChannelEngine;
+export interface RunningSession extends RunReference { cloud?: true; accountProfileId?: string; pid: number; cwd: string; engine: ChannelEngine;
   /** The account and conversation the host started it with instead of the window's (a bot chat's: docs/bots.md, 15.5); absent fields: none. */
   imposed?: { accountProfileId?: string; resumeId?: string };
   /** The start request's `firstRequest` went to the program as arguments, so it is not typed after. */

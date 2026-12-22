@@ -28,7 +28,7 @@ const reply = (id, text) => {
 };
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
-  if (message.type === 'control_request' && message.request.subtype === 'initialize') { initialized = true; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { commands: COMMANDS } } }); return; }
+  if (message.type === 'control_request' && message.request.subtype === 'initialize') { initialized = true; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { commands: COMMANDS, models: [{ value: 'opus', resolvedModel: 'claude-opus-fixture', displayName: 'Fixture Opus' }, { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5' }] } } }); return; }
   if (message.type === 'control_request' && message.request.subtype === 'get_settings') { out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { applied: { effort: 'high' } } } }); return; }
   if (message.type === 'control_request' && message.request.subtype === 'interrupt') { clearTimeout(slow); slow = null; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } }); out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted by the person.' }); return; }
   if (message.type === 'control_response' && waiting) {

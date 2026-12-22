@@ -2,11 +2,26 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { homedir } from 'node:os';
 import { z } from 'zod';
 import { StringDecoder } from 'node:string_decoder';
-import { defaultReasoning, effortLabel, modelChoices } from '../../../shared/model-name';
-import type { CodexDefaults, CodexModelCatalog, GeminiModelCatalog } from '../../../shared/workbench';
+import { defaultReasoning, effortLabel, modelChoices, type ModelChoice } from '../../../shared/model-name';
+import type { ClaudeModelCatalog, CodexDefaults, CodexModelCatalog, GeminiModelCatalog } from '../../../shared/workbench';
 import { findExecutable, freshHostEnvironment, probeCLI } from './discovery';
 import { HubError } from './engine-adapter';
 import { directory } from '../workbench/local-store';
+
+/** Claude's aliases move. Save the resolved ID when available, leaving the default choice unpinned. */
+const claudeId = z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/[\]-]*$/);
+const claudeEntry = z.object({ value: claudeId, resolvedModel: claudeId.nullish(), displayName: z.string().trim().min(1).max(160).regex(/^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+$/) });
+export function parseClaudeModels(data: unknown): ModelChoice[] {
+  if (!Array.isArray(data) || data.length > 1000) return [];
+  const choices = new Map<string, ModelChoice>();
+  for (const row of data) {
+    const result = claudeEntry.safeParse(row);
+    if (!result.success || result.data.value === 'default') continue;
+    const id = result.data.resolvedModel ?? result.data.value;
+    if (id !== 'default' && id !== 'other' && !choices.has(id)) choices.set(id, { id, name: result.data.displayName });
+  }
+  return [...choices.values()];
+}
 
 const identifier = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/);
 const effort = z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
@@ -21,6 +36,8 @@ const pageSchema = z.object({ data: z.array(z.object({
  * thread creation, shell interpolation, or credential-file reads. */
 export class ModelCatalog {
   private active = new Map<string, Promise<CodexModelCatalog>>();
+  private claudePending = new Map<string, Promise<ModelChoice[]>>();
+  private claudeCache = new Map<string, { models: ModelChoice[]; at: number }>();
   private children = new Set<ChildProcess>();
   private closing = false;
   constructor(private dependencies: { find?: typeof findExecutable; spawn?: typeof spawn; timeout?: number; clientVersion?: string; profile?: (engine: 'claude' | 'codex', env: Record<string, string>, id: string) => Record<string, string> } = {}) {}
@@ -109,6 +126,28 @@ export class ModelCatalog {
       send('initialize', { clientInfo: { name: 'ai_coding_hub', title: 'Trace', version: this.dependencies.clientVersion ?? '1.0.0' }, capabilities: null }, expected);
     });
   }
+  /** Share only simultaneous requests for the same login. Never cache failures or another login's fallback. */
+  async claude(input: unknown, fallback: readonly string[]): Promise<ClaudeModelCatalog> {
+    const { profileId, refresh } = z.object({ action: z.literal('claude-models'), profileId: z.uuid().optional(), refresh: z.boolean().optional() }).strict().parse(input);
+    if (this.closing) throw new HubError('HOST_CLOSING', 'The application is shutting down.');
+    const key = profileId ?? '';
+    const saved = this.claudeCache.get(key);
+    if (!refresh && saved && Date.now() - saved.at < 60000) return { models: saved.models, source: 'claude-cli' };
+    let pending = this.claudePending.get(key);
+    if (!pending && this.claudePending.size < 4) {
+      pending = this.claudeMetadata(homedir(), profileId).then(({ models = [] }) => {
+        if (models.length) {
+          if (this.claudeCache.size >= 24) this.claudeCache.delete(this.claudeCache.keys().next().value!);
+          this.claudeCache.set(key, { models, at: Date.now() });
+        } else this.claudeCache.delete(key);
+        return models;
+      }).catch(() => { this.claudeCache.delete(key); return []; }).finally(() => this.claudePending.delete(key));
+      this.claudePending.set(key, pending);
+    }
+    const models = await pending;
+    return models?.length ? { models, source: 'claude-cli' } : { models: modelChoices({ engine: 'claude', ids: fallback }), source: 'catalog' };
+  }
+
   /** Kept chats record all output. Ask a separate, tool-free process for the default so settings never enter a journal. */
   async chatDefault(engine: 'claude' | 'codex', cwd: string, model: string, profileId?: string): Promise<string> {
     if (this.closing) return '';
@@ -117,18 +156,23 @@ export class ModelCatalog {
       return defaultReasoning(modelChoices({ engine, models: catalog.models }, model), model, catalog.defaults);
     }
     if (!/^claude-[a-z0-9.-]+(?:\[1m\])?$/i.test(model)) return '';
-    const { executable, env } = await this.launch(engine, profileId);
-    if (this.closing) return '';
-    return new Promise<string>(resolve => {
+    return (await this.claudeMetadata(cwd, profileId, model)).level ?? '';
+  }
+
+  /** Initialize without a prompt. Read settings only when looking up effort for a particular model. */
+  private async claudeMetadata(cwd: string, profileId?: string, model?: string): Promise<{ models?: ModelChoice[]; level?: string }> {
+    const { executable, env } = await this.launch('claude', profileId);
+    if (this.closing) return {};
+    return new Promise(resolve => {
       const child = (this.dependencies.spawn ?? spawn)(executable.file, [...executable.prefixArgs, '-p', '--verbose',
-        '--input-format', 'stream-json', '--output-format', 'stream-json', '--model', model, '--no-session-persistence',
+        '--input-format', 'stream-json', '--output-format', 'stream-json', ...(model ? ['--model', model] : []), '--no-session-persistence',
         '--tools', '', '--strict-mcp-config', '--permission-mode', 'dontAsk', '--disable-slash-commands',
         '--settings', JSON.stringify({ disableAllHooks: true })], { cwd, env, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
       this.children.add(child);
       let settled = false; let partial = ''; let bytes = 0; let initialized = false;
-      const finish = (level = '') => {
+      const finish = (result: { models?: ModelChoice[]; level?: string } = {}) => {
         if (settled) return;
-        settled = true; clearTimeout(timer); this.stop(child); resolve(level);
+        settled = true; clearTimeout(timer); this.stop(child); resolve(result);
       };
       const timer = setTimeout(() => finish(), this.dependencies.timeout ?? 8000);
       const ask = (id: string, subtype: string) => child.stdin?.write(JSON.stringify({
@@ -146,10 +190,11 @@ export class ModelCatalog {
             const msg = JSON.parse(line); const r = msg?.response;
             if (msg?.type !== 'control_response' || r?.request_id !== (initialized ? 'default' : 'hello')) continue;
             if (r.subtype !== 'success') { finish(); return; }
+            if (!model) { finish({ models: parseClaudeModels(r.response?.models) }); return; }
             if (!initialized) { initialized = true; ask('default', 'get_settings'); continue; }
             const applied = r.response?.applied;
             const level = effort.safeParse(applied?.effort);
-            finish(level.success && (!applied.model || applied.model === model) ? effortLabel(level.data) : ''); return;
+            finish({ level: level.success && (!applied.model || applied.model === model) ? effortLabel(level.data) : '' }); return;
           } catch { finish(); return; }
         }
       });

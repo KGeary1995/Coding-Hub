@@ -10,7 +10,7 @@ import { workbench } from '../../runtime/workbench';
 import { deletePreset, savePreset, useTablePresets } from '../../state/table-presets';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { DEFAULT_MODEL, modelLabel } from '../../../shared/model-name';
-import { useHubStore } from '../../state/hub-store';
+import { useClaudeModels } from '../../runtime/use-claude-models';
 import { ConfirmStep } from '../ConfirmStep';
 import { modelProblem } from './seat-model';
 import { addSeat, draftFromPreset, draftFromTable, draftProblem, patchSeat, pickPreset, placeholders, removePreset, removeSeat, roomNote, roundsRange, runSetup, saveAsPreset, setDriver, setDuty, updatePreset, withKind, type Draft, type SetupDeps, type SetupMode } from './table-setup-model';
@@ -107,7 +107,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   const dialog = useRef<HTMLDialogElement>(null); const pressedOutside = useRef(false);
   // The lead's own folder when it has one (an independent repository), running or not (before, an idle lead's was ignored).
   const directory = lead ? channelDirectory(lead, rootDirectory) : rootDirectory;
-  const claudeIds = useHubStore((state) => state.catalog.claudeModels); const claudeSeatModels = useMemo<NamedModel[]>(() => claudeIds.map((id) => ({ id, name: modelLabel(id) })), [claudeIds]);
+  const { models: claudeSeatModels } = useClaudeModels(draft.seats.some(seat => seat.engine === 'claude'), lead?.config.engine === 'claude' ? lead.config.accountProfileId : undefined);
   const codexModels = useCodexModels(draft.seats.some((seat) => seat.engine === 'codex'), directory); const geminiModels = useGeminiModels(draft.seats.some((seat) => seat.engine === 'gemini'));
   // A custom seat lists what its agent offers (`agent-models`: its own list, or its ACP models, as Hermes'), asked once per agent as @mentions ask; its definition's choices meanwhile.
   const offered = useAgentModels((state) => state); const seatAgents = [...new Set(draft.seats.flatMap((seat) => seat.engine === 'custom' && seat.agent ? [seat.agent] : []))].join(' ');

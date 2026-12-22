@@ -280,7 +280,8 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('#channel-list button').filter({ hasText: 'CH1' }).click();
     await phone.getByRole('button', { name: /^Channel CH1:/ }).click();
     const sheet = phone.getByRole('dialog', { name: 'Channel settings' }); await sheet.getByLabel('Channel name').waitFor();
-    assert.deepEqual(await sheet.getByLabel('Model').locator('option').allTextContents(), ['Claude Code’s default', 'Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'], 'Claude Code\'s models by name');
+    assert.deepEqual(await sheet.getByLabel('Model').locator('option').allTextContents(), ['Claude Code’s default', 'Fixture Opus', 'Haiku 5.5'], 'Claude Code\'s models by name');
+    assert.equal(await sheet.getByLabel('Model').locator('option[value="claude-opus-fixture"]').textContent(), 'Fixture Opus', 'phone choices come from Claude Code');
     await sheet.getByLabel('Channel name').fill('From the phone'); await sheet.getByLabel('Permissions').selectOption('ask'); await sheet.getByLabel('Model').selectOption('claude-haiku-5-5');
     await sheet.getByRole('button', { name: 'Save', exact: true }).click(); await sheet.waitFor({ state: 'detached' });
     await phone.locator('#channel-title').filter({ hasText: 'From the phone' }).waitFor();

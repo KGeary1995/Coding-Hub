@@ -68,6 +68,7 @@ import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironme
 import { AgentUpdates } from './services/cli/agent-updates';
 import { geminiConversations, geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
+import { cloudDestination } from '../shared/cloud-terminal';
 import { LaunchError, LaunchRules } from './services/hub/launch-rules';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
@@ -550,6 +551,17 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     const config = meta.config; if (session.engine === 'claude' && isBuiltInAgent(config) && config.engine === 'claude') try { hub?.telemetry?.adopt(session as BuiltInRunningSession, config, config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); } catch { hostHealth?.record('telemetry-read-failed'); }
   },
   pluginTile: (plugin) => { if (!plugins) throw new HubError('PLUGIN_TILE', 'Plugins are unavailable: Trace\'s storage could not be opened.'); return plugins.tile(plugin.id, plugin.tile); },
+  confirmCloud: async (owner, cwd, cloud, profile) => {
+    const parent = window;
+    if (!parent || parent.isDestroyed() || parent.webContents.id !== owner) return false;
+    const provider = cloud.engine === 'claude' ? 'Claude Code' : cloud.engine === 'codex' ? 'Codex' : 'Antigravity';
+    const account = channelAccount({ engine: cloud.engine, accountProfileId: profile })?.name ?? (profile || 'Default account');
+    const detail = [`${provider} · ${account}\nLocal folder: ${cwd}`, cloudDestination(cloud),
+      ...(cloud.engine === 'claude' && cloud.action === 'create' ? ['Claude may upload this repository, including uncommitted tracked changes. The task is passed on the command line.'] : []),
+      'The provider controls remote access, billing and permissions. Stopping the terminal may leave the cloud task running.'].join('\n\n');
+    const { response } = await dialog.showMessageBox(parent, { type: 'question', title: 'Cloud terminal', message: `Open ${provider} in the cloud?`, detail, buttons: ['Cancel', 'Open cloud terminal'], defaultId: 0, cancelId: 0 });
+    return response === 1 && !parent.isDestroyed() && !updateRestart;
+  },
   defaultEffort: async (session, model) => {
     if ((session.engine !== 'claude' && session.engine !== 'codex') || !storage?.load()?.sessions.some(s => s.id === session.sessionId)) return '';
     return modelCatalog.chatDefault(session.engine, session.cwd, model, session.accountProfileId);
@@ -707,7 +719,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // A custom agent has no usage files Trace reads (docs/custom-agents.md): its run is recorded, with the tokens and cost
   // an ACP chat reports (onAgentUsage), so Sessions lists it, saying when it reported none.
   if (config.engine === 'custom') { try { hub?.telemetry?.startCustom(run, config.model || 'Agent default', customAgents?.look(config.agentId)?.name ?? config.agentId, config.agentId); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
-  if (!isBuiltInRun(run) || !isBuiltInAgent(config)) return;
+  if (run.cloud || !isBuiltInRun(run) || !isBuiltInAgent(config)) return;
   if (config.engine === 'gemini') { try { hub?.telemetry?.startGemini(run, config); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
   try { hub?.telemetry?.start(run, config, config.accountProfileId ? claudeProfiles.forProvider(config.engine).directory(config.accountProfileId) : undefined); }
   catch {
@@ -1182,11 +1194,12 @@ function transcriptSource(sessionId: string) {
 }
 /** A linked computer asked to start, stop, restart or close one of this computer's channels; the desktop window does it. */
 function controlChannel(sessionId: string, control: ChannelControl): Promise<void> { return askWindow({ sessionId, control }); }
-/**
- * A channel's settings for a phone: what is saved for it, and the models to choose from by name. Codex and Gemini CLI
- * list their own (each starts that CLI for a moment, so a slow one is not waited for past 8 s); none listed leaves the
- * phone the model as it is.
- */
+/** The same account-aware list and offline fallback for desktop and paired devices. */
+function claudeCatalog(input: unknown) {
+  return modelCatalog.claude(input, hub?.catalog.current().claudeModels ?? CLAUDE_MODELS);
+}
+
+/** Read the saved channel and the models its CLI lists, keeping a saved model even if it is no longer offered. */
 async function channelSettings(sessionId: string): Promise<RemoteChannelSettings | null> {
   const saved = storage?.load(); const session = saved?.sessions.find((item) => item.id === sessionId); if (!saved || !session) return null;
   const config = session.config; const running = manager.running().find((run) => run.sessionId === sessionId);
@@ -1198,7 +1211,7 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   const within = <T>(work: Promise<T>): Promise<T | null> => Promise.race([work.catch(() => null), new Promise<null>((resolve) => { setTimeout(() => resolve(null), 8000).unref(); })]);
   let models: RemoteChannelSettings['models'] = [];
   let defaults: RemoteChannelSettings['defaults'];
-  if (config.engine === 'claude') models = modelChoices({ engine: 'claude', ids: hub?.catalog.current().claudeModels ?? [...CLAUDE_MODELS] });
+  if (config.engine === 'claude') models = (await claudeCatalog({ action: 'claude-models', profileId: config.accountProfileId })).models;
   // A custom agent: the models its definition lists, and those its program listed when the computer last asked (it is
   // not run for a phone).
   else if (config.engine === 'custom') models = modelChoices({ engine: 'custom', ids: customAgents?.choices(config.agentId) ?? [] });
@@ -2131,7 +2144,13 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     botAction: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
       return await runBotAction(bots, request); },
     // A bot's settings, its runs and what a device may change of its bots (docs/bots.md, section 24.9): bot-manage.ts. The route says who may change.
-    botSettings: (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotSettings(bots.data(), botId, (id) => customAgents?.look(id)?.name ?? id, (() => { try { return bots!.learning.summary(bots!.store.bot(botId)).offers; } catch { return []; } })()); },
+    botSettings: async (botId) => {
+      if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.');
+      const data = bots.data();
+      const settings = remoteBotSettings(data, botId, (id) => customAgents?.look(id)?.name ?? id, (() => { try { return bots!.learning.summary(bots!.store.bot(botId)).offers; } catch { return []; } })());
+      if (settings.engine === 'claude') settings.models = (await claudeCatalog({ action: 'claude-models', profileId: data.bots.find(bot => bot.id === botId)?.profile })).models;
+      return settings;
+    },
     botRuns: async (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotRuns(await bots.execute({ action: 'bot-runs', botId }) as never); },
     botManage: async (request) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return await runBotManage(bots, request); },
     // A team's room for a phone or a linked computer, the team by its key (docs/bots.md, section 23.9): phone-data.ts. The route says who may send or stop.
@@ -2288,6 +2307,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The application is restarting.');
     // Restart waits out every long job, as a backup does (and a backup itself, which readyForBackup runs inside).
     if (action === 'restart') { z.object({ action: z.literal('restart') }).strict().parse(payload); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.'); if (delivery?.running || workflows?.running) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before restarting.'); await readyForBackup(); /* Started again only once the quit is certain (before-quit): app.relaunch() here could not be undone when the quit was called off. */ restartAfterQuit = { hidden: false }; app.quit(); return null; }
+    if (action === 'claude-models') return claudeCatalog(payload);
     if (action === 'codex-models') return modelCatalog.execute(payload);
     if (action === 'gemini-models') { z.object({ action: z.literal('gemini-models') }).strict().parse(payload); return geminiModels(); }
     if (action === 'host-health') { z.object({ action: z.literal('host-health') }).strict().parse(payload); return hostHealth!.report(); }

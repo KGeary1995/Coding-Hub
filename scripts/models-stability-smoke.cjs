@@ -8,8 +8,10 @@ const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async()=>{
  const root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'hub-models-stability-')));const bin=path.join(root,'bin'),project=path.join(root,'project');await Promise.all([bin,project].map(folder=>fs.mkdir(folder)));
- const fixture=await fs.readFile(path.join(__dirname,'fixtures/interactive-cli.cjs'),'utf8');
+ const terminal=await fs.readFile(path.join(__dirname,'fixtures/interactive-cli.cjs'),'utf8');
+ const chat=await fs.readFile(path.join(__dirname,'fixtures/claude-stream-fixture.cjs'),'utf8');
  for(const engine of ['claude','codex']){
+  const fixture=engine==='claude'?`if(process.argv.includes('--input-format')){\n${chat}\n}else{\n${terminal}\n}`:terminal;
   if(process.platform==='win32'){const folder=path.join(bin,'node_modules',...(engine==='claude'?'@anthropic-ai/claude-code':'@openai/codex').split('/'));await fs.mkdir(folder,{recursive:true});await fs.writeFile(path.join(folder,'package.json'),JSON.stringify({bin:{[engine]:'fixture.cjs'}}));await fs.writeFile(path.join(folder,'fixture.cjs'),fixture);await fs.writeFile(path.join(bin,engine+'.cmd'),'@echo off\r\n');}
   else await fs.writeFile(path.join(bin,engine),'#!/usr/bin/env node\n'+fixture,{mode:0o755});
  }
@@ -23,6 +25,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
  try{
   let page=await launch();await page.evaluate(()=>{window.events=[];window.codingHub.onSessionEvent(event=>window.events.push(event));});
   await app.evaluate(({dialog},project)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[project]});},project);await page.getByRole('button',{name:'Open project',exact:true}).click();
+  await (await tileControl(page,'Engine settings for channel 1')).click();
+  const pick=page.getByLabel('claude model',{exact:true});
+  assert.equal(await pick.locator('option[value="claude-opus-fixture"]').textContent(),'Fixture Opus');
+  await pick.selectOption('claude-opus-fixture');
+  await (await tileControl(page,'Engine settings for channel 1')).click();
   const tile=page.locator('.session-tile').nth(1);await (await tileControl(page, 'Engine settings for channel 2')).click();
   // The models Codex lists, chosen by name: its default first, "Another model…" last.
   await page.waitForFunction(()=>[...document.querySelectorAll('select[aria-label="codex model"] option')].some(option=>option.value==='fixture-hidden-model'));
@@ -30,7 +37,15 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   const selectedEffort=tile.locator('select[aria-label="Reasoning effort"] option:checked');
   assert.equal(await selectedEffort.textContent(),'CLI default (High)');
   await tile.getByLabel('Reasoning effort',{exact:true}).selectOption('none');await setCodexModel(tile,'fixture-hidden-model');assert.equal(await tile.getByLabel('Reasoning effort',{exact:true}).inputValue(),'');assert.equal(await selectedEffort.textContent(),'CLI default (High)');assert.ok((await tile.textContent()).includes('reasoning has been reset') || (await tile.textContent()).includes('Reasoning has been reset'));await tile.getByLabel('Reasoning effort',{exact:true}).selectOption('ultra');
-  await (await tileControl(page, 'Engine settings for channel 2')).click();await tile.getByRole('button',{name:'Start channel',exact:true}).click();
+  // Explicit hosted launch only. The next regular start must still use the saved local model.
+  await tile.locator('.cloud-terminal summary').click();
+  await tile.getByLabel('Cloud environment ID').fill('env_fixture');
+  await app.evaluate(({dialog})=>{dialog.showMessageBox=async(_parent,options)=>({response:options?.title==='Cloud terminal'&&options.detail.includes('env_fixture')?1:0,checkboxChecked:false});});
+  await tile.getByRole('button',{name:'Review cloud launch'}).click();
+  await page.waitForFunction(()=>window.events.some(event=>event.data?.includes('CLOUD_ARGS:["--cloud","--env","env_fixture"]')));
+  await tile.locator('.tr-tile-model').filter({hasText:'Cloud terminal'}).waitFor({state:'attached'});
+  await (await tileControl(tile,'Stop')).click();
+  await tile.getByRole('button',{name:'Start locally',exact:true}).click();
   await page.waitForFunction(()=>window.events.some(event=>event.data?.includes('MODEL_OVERRIDE:fixture-hidden-model')));await (await tileControl(tile, 'Stop')).click();
   await openSettings(page, 'Updates and support');await page.locator('summary').filter({hasText:'Application stability & crash diagnostics'}).click();await page.getByLabel('Application lifecycle report',{exact:true}).waitFor();await openSettings(page,'Appearance and keyboard',false);assert.equal(await page.getByRole('switch',{name:'Enable terminal WebGL acceleration',exact:true}).getAttribute('aria-checked'),'false');
   await page.getByRole('button',{name:'Workspace',exact:true}).click();const first=page.locator('.session-tile').first();await first.getByRole('button',{name:'Start channel',exact:true}).click();await page.waitForFunction(()=>window.events.some(event=>event.type==='started'&&event.engine==='claude'));
@@ -38,6 +53,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   // Exercise physical Enter through Xterm, the serialized renderer input queue,
   // IPC and the native PTY; bypassing input with writeSession would miss this path.
   await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('READY')),claude.runId);
+  await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('MODEL_OVERRIDE:claude-opus-fixture')),claude.runId);
   for(const prompt of ['Review this project','Explain the current changes','Suggest the next task']){
    await first.locator('.xterm-helper-textarea').focus();await page.keyboard.type(prompt);await page.keyboard.press('Enter');
    await page.waitForFunction(({runId,prompt})=>window.events.filter(event=>event.runId===runId&&event.type==='data').map(event=>event.data).join('').includes('ECHO:'+prompt),{runId:claude.runId,prompt});

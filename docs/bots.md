@@ -439,10 +439,10 @@ default", which read as a list that never filled. It and the two lists now offer
 the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts`):
 
 - **Model:** a list for the bot's agent, read where the rest of Trace reads it (`modelChoices`, which a phone's channel
-  settings use too): Claude Code's from the catalog (`catalog.claudeModels`, by name), Codex's from `codex-models` (in the
+  settings use too): Claude Code's from the bot account's CLI (`claude-models`, with the Trace catalog as fallback), Codex's from `codex-models` (in the
   bot's project folder when it has one; its additional models only when chosen), Gemini CLI's from `gemini-models`, and
   a custom agent's from `agent-models` (its definition's list or what its ACP server offers; Hermes' `provider:model`).
-  First is **The agent's default** (empty), last **Another model…** for an exact ID or alias. While the list is read it
+  First is **The agent's default** (empty), last **Another model…** for an exact ID or alias. Use **Read models again** to refresh Claude’s choices immediately. Other agents’ pickers work as follows. While the list is read it
   says **Loading models…**; when it cannot be read, or is empty, it says why and the ID is typed, with **Read models
   again**. A custom agent whose definition takes no model keeps its own. The ID is what each run passes on: Claude Code's
   `--model` and Codex's `-m` in a fresh run (`fresh.ts`), the chat channel's model (`botChatConfig`), and a task
