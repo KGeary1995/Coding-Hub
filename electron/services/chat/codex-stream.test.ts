@@ -89,7 +89,7 @@ describe('Codex messages sent during a reply (turn/steer)', () => {
     expect(dones(events)).toHaveLength(1);
   });
   it('keeps the order when a message is sent between turns while an earlier steer has no answer yet', () => {
-    const { stream, sent, reply, notify } = open();
+    const { stream, sent, notify } = open();
     stream.send('first', []); const steer = last(sent).id;
     notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
     stream.send('second', []);

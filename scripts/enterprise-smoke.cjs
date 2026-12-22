@@ -67,9 +67,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForFunction((id) => window.events.some((e) => e.runId === id && e.data?.includes('READY')), claudeRun.runId);
     await native(page, 'writeSession', { sessionId: claudeRun.sessionId, runId: claudeRun.runId, data: 'claude task\r' });
     await page.waitForFunction((id) => window.usages.some((u) => u.runId === id && u.input === 100), claudeRun.runId);
-    // Claude reports a permission prompt through the HTTP Notification hook the app adds at launch.
+    // Claude reports a permission prompt through the HTTP Notification hook the app adds at launch. A busy Windows machine has
+    // taken longer than the usual 20 s.
     await native(page, 'writeSession', { sessionId: claudeRun.sessionId, runId: claudeRun.runId, data: 'need-approval\r' });
-    await page.waitForFunction((id) => window.events.some((e) => e.runId === id && e.type === 'attention' && e.message === 'Claude needs your permission to use Bash'), claudeRun.runId);
+    await page.waitForFunction((id) => window.events.some((e) => e.runId === id && e.type === 'attention' && e.message === 'Claude needs your permission to use Bash'), claudeRun.runId, { timeout: 60000 });
     await native(page, 'stopSession', { sessionId: claudeRun.sessionId, runId: claudeRun.runId });
     assert.ok((await wb(page, { action: 'native-list' })).some((c) => c.engine === 'claude' && c.id === claudeRun.runId));
     const claudeResume = await native(page, 'startSession', { sessionId: randomUUID(), cwd: project, config: { ...claudeConfig, resumeId: claudeRun.runId }, cols: 80, rows: 24 });

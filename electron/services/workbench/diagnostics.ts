@@ -7,7 +7,6 @@ import type { DiagnosticReport } from '../../../shared/workbench';
 import { discoverEngine, freshHostEnvironment } from '../cli/discovery';
 import type { ClaudeProfiles } from '../cli/claude-profiles';
 import { directory } from './local-store';
-import { HubError } from '../cli/engine-adapter';
 import { nodePty } from '../cli/native-pty';
 export class Diagnostics {
   constructor(private profiles: ClaudeProfiles) {}
