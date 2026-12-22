@@ -45,6 +45,15 @@ describe("today's usage from the CLIs' own logs", () => {
     fs.appendFileSync(path.join(project, 'conv.jsonl'), reply('c', now, 2, 2)); fs.appendFileSync(path.join(sessions, 'rollout-1.jsonl'), total(now, 3100, 1300, 150));
     await usage.refresh(); expect(usage.totals()).toMatchObject({ claude: 172, codex: 850 });
   });
+  it('prices cache writes a subagent keeps for five minutes at their own rate, also after a restart', async () => {
+    const { claude, project } = homes(); const saved = path.join(claude, 'day-usage.json');
+    const line = (id: string, short: number, long: number) => JSON.stringify({ type: 'assistant', timestamp: now.toISOString(), message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: short + long, cache_creation: { ephemeral_5m_input_tokens: short, ephemeral_1h_input_tokens: long } } } }) + '\n';
+    fs.writeFileSync(path.join(project, 'conv.jsonl'), line('own', 0, 1e6)); const agent = path.join(project, 'conv', 'subagents', 'agent-x.jsonl'); fs.writeFileSync(agent, line('sub', 1e6, 0));
+    const make = () => new DayUsage(() => [{ engine: 'claude', root: claude }], () => [], () => now, saved); const first = make(); await first.refresh();
+    expect(first.totals().claude).toBe(2e6); expect(first.totals().cost).toBeCloseTo(13); await first.save();
+    // The same reply again adds nothing; a new one adds its $5.
+    fs.appendFileSync(agent, line('sub', 1e6, 0) + line('sub-2', 1e6, 0)); const second = make(); await second.refresh(); expect(second.totals().claude).toBe(3e6); expect(second.totals().cost).toBeCloseTo(18);
+  });
   it('starts over on a new day, and leaves out logs that did not change today', async () => {
     const { claude, project } = homes(); let clock = now;
     fs.writeFileSync(path.join(project, 'conv.jsonl'), reply('a', now, 10, 10));

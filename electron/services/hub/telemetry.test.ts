@@ -5,7 +5,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { randomUUID } from 'node:crypto';
 import type { UsageRecord } from '../../../shared/hub';
-import { rateFor, repriced, TelemetryService, usageCost } from './telemetry';
+import { parseUsage, rateFor, repriced, TelemetryService, usageCost } from './telemetry';
 import { mainStalls } from '../storage/host-health';
 
 const roots: string[] = [];
@@ -43,11 +43,29 @@ describe('price rates', () => {
     expect(rateFor('gemini-4-hydrogen-tiered-high', [])?.model).toBe('gemini-4-hydrogen'); expect(rateFor('gemini-4-argon-trial', [])?.model).toBe('gemini-4-argon'); expect(rateFor('gemini-3.5-flash-lite', [])?.input).toBe(0.3);
     expect(rateFor('gemini-9-unknown-high', [])).toBeUndefined();
   });
+  it('prices a run’s subagent cache writes, kept for five minutes, at their own rate', () => {
+    vi.useFakeTimers(); const { root, home, dir } = setup(); const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}, home, path.join(root, 'codex')); const runId = randomUUID();
+    const line = (id: string, short: number, long: number) => JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { id, model: 'claude-opus-5-5', usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: short + long, cache_creation: { ephemeral_5m_input_tokens: short, ephemeral_1h_input_tokens: long } } } }) + '\n';
+    try {
+      telemetry.start({ runId, sessionId: 's', engine: 'claude', cwd: '/project', pid: 1 }, claude);
+      fs.mkdirSync(path.join(dir, runId, 'subagents'), { recursive: true }); fs.writeFileSync(path.join(dir, `${runId}.jsonl`), line('own', 0, 1e6)); fs.writeFileSync(path.join(dir, runId, 'subagents', 'agent-a.jsonl'), line('sub', 1e6, 0) + line('sub', 1e6, 0)); vi.advanceTimersByTime(60_000);
+      // $8 for the conversation's hour, $5 for the subagent's five minutes.
+      const [record] = telemetry.list(); expect(record).toMatchObject({ cacheWrite: 2e6, cacheWrite5m: 1e6, models: [{ model: 'claude-opus-5-5', cacheWrite: 2e6, cacheWrite5m: 1e6 }] }); expect(record.cost).toBeCloseTo(13); expect(repriced(record, []).cost).toBeCloseTo(13);
+    } finally { telemetry.close(); }
+  });
+  it('reads how long a Claude reply’s cache writes are kept', () => {
+    const reply = (cache_creation?: object) => parseUsage('claude', { type: 'assistant', timestamp: '2026-12-22T12:00:00.000Z', message: { id: 'm1', model: 'claude-opus-5-5', usage: { input_tokens: 1, output_tokens: 2, cache_read_input_tokens: 3, cache_creation_input_tokens: 400, ...(cache_creation ? { cache_creation } : {}) } } }, '');
+    expect(reply({ ephemeral_5m_input_tokens: 300, ephemeral_1h_input_tokens: 100 })).toMatchObject({ cacheWrite: 400, cacheWrite5m: 300 });
+    expect(reply({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 400 })).not.toHaveProperty('cacheWrite5m'); expect(reply()).not.toHaveProperty('cacheWrite5m');
+  });
   it('use the published prices when no rate was entered, and an entered rate first', () => {
     const record = { runId: 'r', sessionId: 's', engine: 'claude', cwd: '/', model: 'claude-fable-5-2', timestamp: new Date().toISOString(), input: 1000000, output: 1000000, cached: 1000000, cacheWrite: 1000000, reasoning: null, context: null, cost: null } satisfies UsageRecord;
     // $8 input, $40 output, $0.20 cache reads, $16 for Claude Code's one-hour cache writes.
     expect(usageCost(record, [])).toBeCloseTo(64.2);
     expect(usageCost({ ...record, model: 'claude-fable-5-2-20261101' }, [])).toBeCloseTo(64.2);
+    // A subagent's writes are kept for five minutes: $10, not $16. Never more of them than were written, and an entered rate is for both.
+    expect(usageCost({ ...record, cacheWrite5m: 1000000 }, [])).toBeCloseTo(58.2); expect(usageCost({ ...record, cacheWrite5m: 500000 }, [])).toBeCloseTo(61.2); expect(usageCost({ ...record, cacheWrite5m: 9000000 }, [])).toBeCloseTo(58.2);
+    expect(usageCost({ ...record, cacheWrite5m: 1000000 }, [{ model: 'Claude Fable 5.2', input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }])).toBe(4);
     expect(usageCost(record, [{ model: 'Claude Fable 5.2', input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }])).toBe(4);
     // Codex counts cached input inside its input: 2M input of which 1M cached, at $2 and $0.10, and $10 output.
     expect(usageCost({ ...record, engine: 'codex', model: 'gpt-6.1-sol', input: 2000000, cacheWrite: 0 }, [])).toBeCloseTo(12.1);

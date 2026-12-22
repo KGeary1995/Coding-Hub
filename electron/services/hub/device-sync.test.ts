@@ -292,6 +292,9 @@ describe('device sync', () => {
     const synced = a.sync.otherUsage(); expect(synced.find((item) => item.runId === 'run-m')?.models).toEqual(mixed.models);
     const rates = [{ model: 'claude-opus-5-5', input: 10, output: 50, cacheRead: 0, cacheWrite: 0 }, { model: 'claude-haiku-5-5', input: 1, output: 5, cacheRead: 0, cacheWrite: 0 }, { model: 'm', input: 2, output: 2, cacheRead: 0, cacheWrite: 0 }];
     expect(repriced(synced.find((item) => item.runId === 'run-m')!, rates).cost).toBeCloseTo((900 * 10 + 90 * 50 + 100 * 1 + 10 * 5) / 1e6, 12);
+    // Five-minute cache writes stay with their model: the run's own total is not taken for a model that had none.
+    expect(repriced({ ...mixed, cacheWrite: 1e6, cacheWrite5m: 1e6, models: [{ model: 'claude-opus-5-5', input: 0, output: 0, cached: 0, cacheWrite: 1e6 }] }, []).cost).toBeCloseTo(8, 9);
+    expect(repriced({ ...mixed, cacheWrite: 1e6, models: [{ model: 'claude-opus-5-5', input: 0, output: 0, cached: 0, cacheWrite: 1e6, cacheWrite5m: 1e6 }] }, []).cost).toBeCloseTo(5, 9);
     // An older Trace's record has totals only: priced at its model.
     expect(repriced(synced.find((item) => item.runId === 'run-old')!, rates).cost).toBeCloseTo(30 / 1e6, 12);
   });

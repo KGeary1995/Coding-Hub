@@ -12,10 +12,12 @@ import type { PriceRate } from './hub';
 export const PRICES_AS_OF = '2026-12-21';
 
 /**
- * Claude: cache reads at the model's own rate. Cache writes at the 1-hour rate (2x input): Claude Code writes its
- * prompt cache for one hour (its logs here showed no 5-minute writes), and Trace reads one cache-write count.
+ * Claude: cache reads at the model's own rate. Cache writes at the 1-hour rate (2x input), which Claude Code uses in a
+ * conversation; its subagents write for 5 minutes, and those are priced at SHORT_CACHE_WRITE of it (usageCost).
  */
 const claude = (model: string, input: number, output: number, cacheRead: number): PriceRate => ({ model, input, output, cacheRead, cacheWrite: input * 2 });
+/** What a 5-minute cache write costs of a 1-hour one, on every Claude model: 1.25x the input price against 2x. */
+export const SHORT_CACHE_WRITE = 1.25 / 2;
 /**
  * Gemini: the standard paid tier; output includes thinking, and caching is implicit (a read price, no write price).
  * Gemini CLI on a subscription is not billed by the token: these are what the same use would cost through the API.

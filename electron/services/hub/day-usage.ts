@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { localDay, LOG_DAYS, type DayUsage as DayUsageTotals, type LogDay, type LogUsage, type PriceRate, type UsageRecord } from '../../../shared/hub';
-import { forkStart, subagentLogsAsync, usageCost } from './telemetry';
+import { forkStart, shortWrites, subagentLogsAsync, usageCost } from './telemetry';
 import { CLAUDE_SUBSCRIPTION_PROVIDER } from '../../../shared/model-prices';
 import { geminiUsageFiles, readGeminiRequests } from './gemini-usage';
 import { hermesDatabase, hermesStamp, readHermesUsage } from './hermes-usage';
@@ -17,7 +17,7 @@ const HERMES_ROWS = 20000;
 interface GeminiFile { settled: number; mtime: number; tail: { day: string; model: string; tokens: Tokens } | null }
 /** Gemini CLI's files are looked at this often at most: each look opens the changed ones. */
 const GEMINI_EVERY = 15000;
-interface Tokens { input: number; output: number; cached: number; cacheWrite: number }
+interface Tokens { input: number; output: number; cached: number; cacheWrite: number; /** Of `cacheWrite`, for 5 minutes (Claude; absent: none). */ cacheWrite5m?: number }
 /**
  * Where a log was read to; for Codex, the session's running total so far and its model. A compressed rollout is read whole
  * (`offset` is then in its decompressed lines, as for the `.jsonl` it was), and `packed` is its size when read: it is
@@ -49,8 +49,8 @@ const SAVE_EVERY = 60000;
 const SAVED_VERSION = 1;
 /** Only lines holding one of these are parsed: most of a transcript is prompts and tool output. */
 const WANTED: Record<Engine, Buffer[]> = { claude: [Buffer.from('"usage"')], codex: [Buffer.from('"session_meta"'), Buffer.from('"turn_context"'), Buffer.from('"token_count"')] };
-const tokens = (value: unknown): Tokens => { if (!Array.isArray(value) || value.length !== 4 || !value.every((n) => count(n) === n)) throw new Error('Not tokens.'); return { input: value[0], output: value[1], cached: value[2], cacheWrite: value[3] }; };
-const list = (used: Tokens) => [used.input, used.output, used.cached, used.cacheWrite];
+const tokens = (value: unknown): Tokens => { if (!Array.isArray(value) || (value.length !== 4 && value.length !== 5) || !value.every((n) => count(n) === n)) throw new Error('Not tokens.'); return { input: value[0], output: value[1], cached: value[2], cacheWrite: value[3], ...(value[4] ? { cacheWrite5m: value[4] } : {}) }; };
+const list = (used: Tokens) => [used.input, used.output, used.cached, used.cacheWrite, ...(used.cacheWrite5m ? [used.cacheWrite5m] : [])];
 /** The day of a Codex rollout's date folder (`sessions/YYYY/MM/DD/`). */
 const folderDay = (file: string) => { const match = /(\d{4})[\\/](\d{2})[\\/](\d{2})[\\/][^\\/]+$/.exec(file); return match ? `${match[1]}-${match[2]}-${match[3]}` : null; };
 
@@ -271,7 +271,7 @@ export class DayUsage {
   }
   private add(day: string, engine: AnyEngine, model: string, tokens: Tokens) {
     const key = `${day}\n${engine}`; let models = this.used.get(key); if (!models) { models = new Map(); this.used.set(key, models); }
-    const used = models.get(model) ?? zero(); for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) used[name] += tokens[name]; models.set(model, used);
+    const used = models.get(model) ?? zero(); for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) used[name] += tokens[name]; if (tokens.cacheWrite5m) used.cacheWrite5m = (used.cacheWrite5m ?? 0) + tokens.cacheWrite5m; models.set(model, used);
   }
   /**
    * Logs changed since `since`: Claude's conversations (`projects/<project>/<id>.jsonl`) and, for those, their
@@ -355,13 +355,13 @@ export class DayUsage {
     if (engine === 'claude') {
       const usage = raw.message?.usage; const id = raw.message?.id;
       if (raw.type !== 'assistant' || !usage || typeof id !== 'string' || !day) return;
-      const next = { input: count(usage.input_tokens), output: count(usage.output_tokens), cached: count(usage.cache_read_input_tokens), cacheWrite: count(usage.cache_creation_input_tokens) };
+      const next: Tokens = { input: count(usage.input_tokens), output: count(usage.output_tokens), cached: count(usage.cache_read_input_tokens), cacheWrite: count(usage.cache_creation_input_tokens), ...shortWrites(usage) };
       const known = this.seen.get(id);
       if (!known) { if (day < oldest) return; const model = String(raw.message.model ?? 'CLI default'); this.seen.set(id, { day, model, tokens: next }); this.add(day, 'claude', model, next); return; }
       // Another copy of a reply counted already (on the day it was first written): only what it has more counts.
-      if (!known.tokens) return; const before = known.tokens; const most = { input: Math.max(before.input, next.input), output: Math.max(before.output, next.output), cached: Math.max(before.cached, next.cached), cacheWrite: Math.max(before.cacheWrite, next.cacheWrite) };
-      if (most.input === before.input && most.output === before.output && most.cached === before.cached && most.cacheWrite === before.cacheWrite) return;
-      this.add(known.day, 'claude', known.model, { input: most.input - before.input, output: most.output - before.output, cached: most.cached - before.cached, cacheWrite: most.cacheWrite - before.cacheWrite }); known.tokens = most;
+      if (!known.tokens) return; const before = known.tokens; const most = { input: Math.max(before.input, next.input), output: Math.max(before.output, next.output), cached: Math.max(before.cached, next.cached), cacheWrite: Math.max(before.cacheWrite, next.cacheWrite), cacheWrite5m: Math.max(before.cacheWrite5m ?? 0, next.cacheWrite5m ?? 0) };
+      if (most.input === before.input && most.output === before.output && most.cached === before.cached && most.cacheWrite === before.cacheWrite && most.cacheWrite5m === (before.cacheWrite5m ?? 0)) return;
+      this.add(known.day, 'claude', known.model, { input: most.input - before.input, output: most.output - before.output, cached: most.cached - before.cached, cacheWrite: most.cacheWrite - before.cacheWrite, cacheWrite5m: most.cacheWrite5m! - (before.cacheWrite5m ?? 0) }); known.tokens = most;
       return;
     }
     if (raw.type === 'turn_context' && typeof raw.payload?.model === 'string') { state.model = raw.payload.model; return; }

@@ -75,12 +75,14 @@ export interface UsageRecord { machine?: string; conversationId?: string; incomp
   /** `gemini`: a Gemini CLI run (TelemetryService.startGemini, from its conversation file), or a day record made from those files (logRecords). `custom`: a custom agent's run (startCustom), this computer's only. `hermes`: a run of Hermes Agent, the ready-made custom agent (docs/hermes.md), counted like a built-in engine's, or a day record made from its state.db. */ engine: ChatEngine | 'gemini' | 'hermes' | 'custom';
   /** A custom agent's run: the agent's name; when the run ended; `unreported`: the agent reported no tokens (its zeros are not counts). */
   agent?: string; endedAt?: string; unreported?: true; model: string; cwd: string; timestamp: string; input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null; context: { used: number; limit: number } | null; cost: number | null;
+  /** How many of `cacheWrite` Claude Code wrote for 5 minutes, not an hour (its subagents do): they cost less. Absent: none, or read by a Trace before this. */
+  cacheWrite5m?: number;
   /** New tokens and cost by the local day they were used on (`localDay`), for runs that span midnight. */
   days?: Record<string, { tokens: number; cost: number | null }>;
   /** When the agent last replied (or compacted) in the run's own conversation, not a subagent's; absent until it has. Not `timestamp`, the run's start. */
   lastReply?: string;
   /** The run's tokens by model (its own, its subagents', suggested replies'), synced so another computer prices each at its own rate (from 1.60; an older Trace drops it). */
-  models?: { model: string; input: number; output: number; cached: number; cacheWrite: number }[] }
+  models?: { model: string; input: number; output: number; cached: number; cacheWrite: number; cacheWrite5m?: number }[] }
 export interface PriceRate { model: string; input: number; output: number; cacheRead: number; cacheWrite: number }
 /** The published prices and Claude Code's models (IDs, most capable first), as of `asOf` (a date). */
 export interface PublishedCatalog { asOf: string; prices: PriceRate[]; claudeModels: string[] }

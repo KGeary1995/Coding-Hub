@@ -6,13 +6,13 @@ import type { CLIEngineConfig } from '../../../shared/types';
 import { timed } from '../storage/host-health';
 import type { BuiltInRunningSession, EngineInfo } from '../../../shared/ipc';
 import { localDay, newTokens, type UsageRecord, type PriceRate } from '../../../shared/hub';
-import { baseModel, builtInRate, hermesIncluded } from '../../../shared/model-prices';
+import { baseModel, builtInRate, hermesIncluded, SHORT_CACHE_WRITE } from '../../../shared/model-prices';
 import { readGeminiRequests } from './gemini-usage';
 import { HERMES_ID } from '../../../shared/hermes';
 import { isCompressed, plainName, readRolloutSync } from './rollouts';
 
 type Json = Record<string, any>;
-interface Snapshot { key: string; model: string; input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null; context: UsageRecord['context'];
+interface Snapshot { key: string; model: string; input: number; output: number; cached: number; cacheWrite: number; /** Of `cacheWrite`, for 5 minutes (Claude; absent: none). */ cacheWrite5m?: number; reasoning: number | null; context: UsageRecord['context'];
   /** The local day the event was logged on. Codex reports a running total, so a Codex run counts on its latest day. */
   day?: string;
   /** When it was logged (ISO): a reply's time, which the run's `timestamp` (when it started) is not. */
@@ -30,6 +30,8 @@ interface Snapshot { key: string; model: string; input: number; output: number; 
 type DayEnd = { day: string; model: string; input: number; output: number; cached: number; cacheWrite: number };
 const reported = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const number = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
+/** Of a Claude reply's cache writes, those kept for 5 minutes (`cache_creation`), as a field to add; none adds nothing. */
+export const shortWrites = (usage: Json): { cacheWrite5m?: number } => { const short = number(usage.cache_creation?.ephemeral_5m_input_tokens); return short ? { cacheWrite5m: short } : {}; };
 export function parseUsage(engine: 'claude' | 'codex', raw: Json, fallbackModel: string): Snapshot | null {
   const snapshot = parseSnapshot(engine, raw, fallbackModel); const at = new Date(typeof raw.timestamp === 'string' ? raw.timestamp : NaN);
   if (snapshot && !Number.isNaN(at.getTime())) { snapshot.day = localDay(at); snapshot.at = at.toISOString(); }
@@ -48,7 +50,7 @@ function parseSnapshot(engine: 'claude' | 'codex', raw: Json, fallbackModel: str
     // The transcript does not record the window size, so the limit stays 0 (unknown) here; runUsage adds the size the
     // running Claude reported (setContextWindow), and without one no percentage is derived.
     const used = number(u.input_tokens) + number(u.cache_read_input_tokens) + number(u.cache_creation_input_tokens) + number(u.output_tokens);
-    return { key: String(raw.message.id).slice(0, 200), model: String(raw.message.model ?? fallbackModel), input: number(u.input_tokens), output: number(u.output_tokens), cached: number(u.cache_read_input_tokens), cacheWrite: number(u.cache_creation_input_tokens), reasoning: typeof u.reasoning_tokens === 'number' ? number(u.reasoning_tokens) : null, context: used > 0 ? { used, limit: 0 } : null };
+    return { key: String(raw.message.id).slice(0, 200), model: String(raw.message.model ?? fallbackModel), input: number(u.input_tokens), output: number(u.output_tokens), cached: number(u.cache_read_input_tokens), cacheWrite: number(u.cache_creation_input_tokens), ...shortWrites(u), reasoning: typeof u.reasoning_tokens === 'number' ? number(u.reasoning_tokens) : null, context: used > 0 ? { used, limit: 0 } : null };
   }
   const event = raw.type === 'event_msg' ? raw.payload : raw;
   if (event?.type !== 'token_count' || !event.info?.total_token_usage) return null;
@@ -127,13 +129,15 @@ export function rateFor(model: string, rates: PriceRate[]): PriceRate | undefine
 /**
  * What tokens cost at the model's rate. A Hermes model a subscription includes (hermesIncluded: the Claude subscription
  * through Hermes, OpenAI Codex, or a row Hermes marked included) costs nothing: it is not billed by the token, and its
- * API price would be spend that never happened (docs/hermes.md, Cost).
+ * API price would be spend that never happened (docs/hermes.md, Cost). Cache writes kept for 5 minutes cost less than the
+ * 1-hour rate of the published list; a rate the person entered is theirs for every cache write.
  */
 export function usageCost(usage: UsageRecord, rates: PriceRate[]): number | null {
   if (usage.engine === 'hermes' && hermesIncluded(usage.model)) return 0;
   const rate = rateFor(usage.model, rates); if (!rate) return null;
   const input = usage.engine === 'codex' ? Math.max(0, usage.input - usage.cached) : usage.input;
-  return (input * rate.input + usage.output * rate.output + usage.cached * rate.cacheRead + usage.cacheWrite * rate.cacheWrite) / 1000000;
+  const short = rates.includes(rate) ? 0 : Math.min(usage.cacheWrite, usage.cacheWrite5m ?? 0);
+  return (input * rate.input + usage.output * rate.output + usage.cached * rate.cacheRead + (usage.cacheWrite - short + short * SHORT_CACHE_WRITE) * rate.cacheWrite) / 1000000;
 }
 /**
  * Another computer's run priced with this computer's rates, so every estimate follows the rates configured here: each
@@ -146,7 +150,7 @@ export function repriced(usage: UsageRecord, rates: PriceRate[]): UsageRecord {
   if ((usage.incomplete || usage.unreported) && !usage.eventCount && !(usage.input + usage.output + usage.cached + (usage.cacheWrite ?? 0))) return { ...usage, cost: null, costBasis: 'unpriced' };
   // A Hermes run's `:free` model other than its own is its suggested replies' (runUsage prices them so): nothing.
   const free = (model: string) => usage.engine === 'hermes' && model !== usage.model && /:free$/i.test(model);
-  const parts = usage.models?.length ? usage.models.map((part) => free(part.model) ? 0 : usageCost({ ...usage, ...part }, rates)) : [usageCost(usage, rates)];
+  const parts = usage.models?.length ? usage.models.map((part) => free(part.model) ? 0 : usageCost({ ...usage, ...part, cacheWrite5m: part.cacheWrite5m }, rates)) : [usageCost(usage, rates)];
   const cost = parts.some((part) => part === null) ? null : parts.reduce<number>((sum, part) => sum + part!, 0);
   return { ...usage, cost, costBasis: cost === null ? 'unpriced' : 'configured-model-rates' };
 }
@@ -172,7 +176,7 @@ interface Watcher { requiresThread: boolean; baseline: Snapshot | null; claudeHo
   /** A resumed Codex rollout that was compressed: the `.jsonl` it would be written back to, looked for first. */
   resumed?: string }
 /** Totals of a run's recorded usage, kept between reads: `list()` runs every 30 s and grows with a year of history. */
-interface RunTotals { meta: Json; groups: Map<string, { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number; /** Only suggested replies' tokens (addSuggestion). */ extra?: boolean }>; model: string | null; reasoning: number | null; context: UsageRecord['context']; lastReply?: string; events: number }
+interface RunTotals { meta: Json; groups: Map<string, { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number; cacheWrite5m: number; /** Only suggested replies' tokens (addSuggestion). */ extra?: boolean }>; model: string | null; reasoning: number | null; context: UsageRecord['context']; lastReply?: string; events: number }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * A Gemini CLI run. It writes no log of its own: its requests are rows of its conversation's file (gemini-usage.ts), so
@@ -570,7 +574,7 @@ export class TelemetryService {
           // thread's (codex-cli 0.171, 2026-12-06): its first report is the thread's total plus that request. That total is the
           // other run's, so it is where this run counts from.
           if (parsed && !w.baseline && w.config.engine === 'codex' && w.config.forkOf) w.baseline = inherited(raw, parsed);
-          if (parsed) { if (w.baseline && w.run.engine === 'codex') { for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(0, parsed[key] - w.baseline[key]); if (parsed.reasoning !== null) parsed.reasoning = Math.max(0, parsed.reasoning - (w.baseline.reasoning ?? 0)); } const old = this.select.get(w.run.runId, parsed.key); if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(parsed[key], prev[key]); if (prev.reasoning !== null) parsed.reasoning = Math.max(parsed.reasoning ?? 0, prev.reasoning);
+          if (parsed) { if (w.baseline && w.run.engine === 'codex') { for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(0, parsed[key] - w.baseline[key]); if (parsed.reasoning !== null) parsed.reasoning = Math.max(0, parsed.reasoning - (w.baseline.reasoning ?? 0)); } const old = this.select.get(w.run.runId, parsed.key); if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(parsed[key], prev[key]); if (prev.cacheWrite5m) parsed.cacheWrite5m = Math.max(parsed.cacheWrite5m ?? 0, prev.cacheWrite5m); if (prev.reasoning !== null) parsed.reasoning = Math.max(parsed.reasoning ?? 0, prev.reasoning);
             if (parsed.key === 'cumulative') { const earlier = [...(prev.earlier ?? []), ...(prev.day && parsed.day && prev.day !== parsed.day ? [{ day: prev.day, model: prev.model, input: prev.input, output: prev.output, cached: prev.cached, cacheWrite: prev.cacheWrite }] : [])]; if (earlier.length) parsed.earlier = earlier; } }
             this.upsert.run(w.run.runId, parsed.key, JSON.stringify(parsed)); changed = true;
           }
@@ -610,9 +614,10 @@ export class TelemetryService {
         // Codex's total over midnight: each earlier day gets what the total grew by that day, the latest day the rest.
         let before: Pick<DayEnd, 'input' | 'output' | 'cached' | 'cacheWrite'> = { input: 0, output: 0, cached: 0, cacheWrite: 0 };
         for (const part of [...(snapshot.earlier ?? []), { ...snapshot, day: snapshot.day ?? started }]) {
-          const key = `${part.model}\n${part.day}`; const group = totals.groups.get(key) ?? { model: part.model, day: part.day, input: 0, output: 0, cached: 0, cacheWrite: 0, extra: true }; totals.groups.set(key, group); if (!snapshot.extra) group.extra = false;
+          const key = `${part.model}\n${part.day}`; const group = totals.groups.get(key) ?? { model: part.model, day: part.day, input: 0, output: 0, cached: 0, cacheWrite: 0, cacheWrite5m: 0, extra: true }; totals.groups.set(key, group); if (!snapshot.extra) group.extra = false;
           for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += Math.max(0, part[name] - before[name]); before = part;
         }
+        if (snapshot.cacheWrite5m) totals.groups.get(`${snapshot.model}\n${snapshot.day ?? started}`)!.cacheWrite5m += snapshot.cacheWrite5m;
         // The run's model is its own conversation's: not a suggestion's nor a subagent's (a Claude subagent's reply recorded
         // before `sub` was kept is told by its context, which only the conversation's own replies carry).
         if (!snapshot.extra && !snapshot.sub && (totals.meta.engine !== 'claude' || snapshot.context)) totals.model = snapshot.model; if (snapshot.reasoning !== null) totals.reasoning = (totals.reasoning ?? 0) + snapshot.reasoning; if (snapshot.context) { totals.context = snapshot.context; if (snapshot.at) totals.lastReply = snapshot.at; } }
@@ -629,7 +634,8 @@ export class TelemetryService {
       const event = { ...usage, ...group }; const eventCost = group.extra && /:free$/i.test(group.model) ? 0 : usageCost(event, rates); if (eventCost === null) priced = false; else cost += eventCost;
       const day = days[group.day] ??= { tokens: 0, cost: 0 }; day.tokens += newTokens(event); day.cost = eventCost === null || day.cost === null ? null : day.cost + eventCost;
       const model = models.get(group.model) ?? { model: group.model, input: 0, output: 0, cached: 0, cacheWrite: 0 }; models.set(group.model, model);
-      for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) { usage[key] += group[key]; model[key] += group[key]; } }
+      for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) { usage[key] += group[key]; model[key] += group[key]; }
+      if (group.cacheWrite5m) for (const total of [usage, model]) total.cacheWrite5m = (total.cacheWrite5m ?? 0) + group.cacheWrite5m; }
     // Each model's tokens, so another computer prices a run with subagents or suggestions on other models right (repriced).
     if (models.size) usage.models = [...models.values()];
     // Claude's transcript has the tokens in context but not the window; a running Claude reports that elsewhere.
