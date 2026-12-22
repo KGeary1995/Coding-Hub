@@ -4,6 +4,12 @@ How each part of Trace works, what it stores, and the release history. To instal
 
 Trace runs Claude Code, Codex and Gemini in terminal and Chat channels. It also supports shells, custom agents, project teams and a paired phone interface.
 
+## Docker terminals
+
+In a fresh desktop terminal channel, choose the root of a trusted Git project and open **Engine settings → Docker sandbox**. Build the local image once using [the development guide](development.md#sandbox-validation). Choose **Sign in inside Docker** to use the provider’s own login in the container. The login step receives no project snapshot. Each project path and provider gets a separate Docker volume. The same volume is used by manual Docker routines for that project and provider. It can contain credentials, settings and session history. Project code in the container can access it. Remove that volume in Docker Desktop to clear it after stopping all its runs.
+
+**Run with network** allows external requests. **Run offline** disables the container network, so hosted models cannot answer. Trace copies the latest commit, including committed secrets. Staged, unstaged and untracked work stays on the computer. No host folder is mounted. Edits to the copy disappear on exit. The terminal has a four-hour limit. A regular start uses the local CLI.
+
 ## Cloud terminals (1.91.0 preview)
 
 Use a fresh **Terminal** channel on the desktop. Open its **Engine settings → Cloud terminal**, select a new session or resume by ID, then choose **Review cloud launch**. Check the account, local working folder and cloud destination in the system dialog. Cancel leaves the channel stopped. Regular **Start** always opens locally.
@@ -13,6 +19,8 @@ Use a fresh **Terminal** channel on the desktop. Open its **Engine settings → 
 | [Claude Code](https://code.claude.com/docs/en/claude-code-on-the-web) | Enter a short task. The CLI may return a session link and exit while the task continues. | Enter the `session_…` ID. Some accounts can create cloud sessions but cannot attach by ID. Keep the session link to open in a browser. |
 | [Codex](https://learn.chatgpt.com/docs/environments/cloud-environments) | Enter a saved environment ID or leave it to Codex. | Enter the session UUID from the Session tab of `/status`. Cloud availability varies by account, CLI version and platform. |
 | [Antigravity](https://antigravity.google/docs/remote-agents/) | Choose **Start in a new remote project** to create one named after the folder. For an existing project, enter its name or ID or use the CLI default. | Copy the ID after `--conversation=` when you exit the remote terminal. Enter the remote project if needed. |
+
+Some Codex versions offer a cloud task browser instead of interactive sessions. When the installed CLI lists the `cloud` command, you can browse tasks, submit a task with an environment ID, check its status or view its changes by task ID. The task text is visible in command arguments. Viewing changes leaves the local project untouched.
 
 The installed CLI must advertise the requested flags. You need cloud access with the account selected on the channel. The provider handles authentication, model selection, permissions and charges. Local permission settings, task prompts, Trace memory and local tool arguments are not supplied by Trace to the cloud launch. The CLI can still use its own configuration and repository files.
 

@@ -1,4 +1,7 @@
-export type ObjectiveMode = 'separate' | 'combined' | 'docker' | 'remote' | 'sandbox';
+export type ManagedProvider = 'e2b' | 'vercel';
+export type ObjectiveMode = 'separate' | 'combined' | 'docker' | 'remote' | 'sandbox' | ManagedProvider;
+export const managedMode = (mode?: ObjectiveMode): mode is ManagedProvider => mode === 'e2b' || mode === 'vercel';
+export const verifiedMode = (mode?: ObjectiveMode) => mode === 'docker' || mode === 'remote' || managedMode(mode);
 export interface ObjectiveCheck {
   at: number; duration: number; tree: string; passed: boolean; summary: string;
 }

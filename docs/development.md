@@ -36,6 +36,23 @@ If importing a terminal fails with `Data error` in `tiny-inflate`, rerun `npm ci
 
 To keep a development copy away from your real data, set `CODING_HUB_STORAGE_DIR` to an absolute path. A new storage folder has no saved preferences, so on Windows its notes still go to your real Google Drive folder (`G:\My Drive\Coding Hub`) until you choose another in Settings: to prevent that, also set `CODING_HUB_DEFAULT_DRIVE_DIR` to a scratch folder. An empty value means no folder, but PowerShell and cmd cannot set an empty variable (they remove it instead); Git Bash (`CODING_HUB_DEFAULT_DRIVE_DIR= npm run dev`) and Node can. Electron's profile can be moved with `--user-data-dir=<dir>`.
 
+## Sandbox validation
+
+Use the same source revision on both machines. Run `npm ci` and `npm run build` first. Start Docker Desktop with Linux containers. The commands below use disposable fixture repositories. The terminal test uses real PTYs with CLI version checks and requires no agent login.
+
+On Windows in PowerShell, run
+
+```powershell
+docker pull node:22-bookworm
+Get-Content -Raw scripts/agent-sandbox.Dockerfile | docker build -t trace-agent:1 -
+node scripts/agent-sandbox-smoke.cjs
+node scripts/objective-docker-smoke.cjs
+```
+
+On macOS, use `docker build -t trace-agent:1 - < scripts/agent-sandbox.Dockerfile` for the build step. Check that the agent smoke reports isolation and cleanup and that the objective test repairs a failure and leaves the checkout clean.
+
+For the separate-machine test, use an authorized SSH account with access to Docker on a different computer. Verify its SSH host key and confirm `docker info` works there without a prompt. The remote engine needs `node:22-bookworm`. On the Mac, create the context once with `docker context create trace-cloud --docker "host=ssh://USER@HOST"`, replacing USER and HOST with the confirmed Windows login and machine name. If the context exists, inspect it first with `docker context inspect trace-cloud`. Compare `docker info --format '{{.ID}}'` and `docker --context trace-cloud info --format '{{.ID}}'`. They must identify different engines. Run `node scripts/objective-docker-smoke.cjs --remote` from the Mac. Both the failure and repair must run against the remote engine. A loopback SSH test leaves this check open.
+
 ## Team objective checks
 
 Set `TRACE_WORKER_SMOKE=1` and run `npm test -- electron/services/bots/objective-sandbox.test.ts` with local Docker and `node:22-bookworm` installed. This exercises the offline worker with synthetic source and scripted model decisions. It checks isolation, edits, export selection, cancellation and cleanup without a provider call.

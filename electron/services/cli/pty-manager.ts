@@ -169,6 +169,7 @@ export const HIGH_WATER = 1024 * 1024; export const LOW_WATER = 256 * 1024; cons
 export const SETTLED_MS = !process.env.CODING_HUB_TEST_SETTLED_MS ? 8000 : Number(process.env.CODING_HUB_TEST_SETTLED_MS);
 interface ManagedRun {
   owner: number;
+  sandbox?: import('./agent-sandbox').SandboxProcess;
   /** Codex reports approval requests as OSC 9 notifications in its output. */
   osc?: OscNotifications;
   /** A Claude Code or Codex terminal's screen, read as a cross-check of its own signals (1.35.3, screen-reader.ts). */
@@ -325,6 +326,7 @@ export class PtyManager {
        * and a stamp of how it was set up: a chat the runner kept with another stamp (launched before the bot changed) is
        * stopped and started again rather than taken up.
        */
+      sandbox?: (owner: number, request: import('./agent-sandbox').SandboxRequest) => Promise<import('./agent-sandbox').SandboxProcess>;
       confirmCloud?: (owner: number, cwd: string, cloud: import('../../../shared/cloud-terminal').CloudTerminal, profile?: string) => Promise<boolean>;
       launchConfig?: (sessionId: string, config: ChannelConfig) => ChannelConfig;
       /** Throws (a HubError the person can act on) when a message may not be sent to this chat now: a paused bot's (docs/bots.md, section 21). Approvals and Stop are not asked. */
@@ -562,7 +564,10 @@ export class PtyManager {
     const parsed = startSessionSchema.safeParse(payload);
     if (!parsed.success) throw new HubError('INVALID_REQUEST', parsed.error.issues.map((issue) => issue.message).join(' '));
     const request = { ...parsed.data, config: this.dependencies.launchConfig?.(parsed.data.sessionId, parsed.data.config) ?? parsed.data.config };
-    const cloud = request.cloud;
+    const cloud = request.cloud; const isolated = request.docker;
+    if (isolated && (cloud || owner === HOST_OWNER || !this.dependencies.sandbox || !isBuiltInAgent(request.config)
+      || isChatRun(request.config) || request.config.resumeId || isSideConfig(request.config) || request.firstRequest))
+      throw new HubError('SANDBOX_CHANNEL', 'Use a fresh built-in desktop terminal channel for Docker.');
     if (cloud && (owner === HOST_OWNER || !this.dependencies.confirmCloud || !isBuiltInAgent(request.config) || request.config.engine !== cloud.engine
       || isChatRun(request.config) || request.config.resumeId || isSideConfig(request.config) || request.firstRequest)) {
       throw new HubError('CLOUD_CHANNEL', 'Use a fresh desktop terminal channel for this provider to start a cloud session.');
@@ -583,6 +588,7 @@ export class PtyManager {
     // In the same turn as the reservation below, so an agent update either sees this start or refuses it.
     this.dependencies.refuseStart?.(request.config.engine);
     const reservation = { owner, cancelled: false, cwd: request.cwd, profileId, nativeKey, engine: request.config.engine };
+    let sandbox: ManagedRun['sandbox'];
     let prepared: AgentRunningSession | null = null;
     this.pending.set(request.sessionId, reservation);
     try {
@@ -591,7 +597,7 @@ export class PtyManager {
       /** Why a chat the runner kept could not be taken up (it was stopped, and starts again below on its conversation). */
       let notice: string | null = null;
       if (kept) {
-        if (cloud) {
+        if (cloud || isolated) {
           this.dependencies.held?.giveBack?.(request.sessionId);
           throw new HubError('CLOUD_BUSY', 'This terminal is still running in the background. Reconnect or use a new channel.');
         }
@@ -616,7 +622,12 @@ export class PtyManager {
       let agentName: string | undefined; let acp: AcpAgent | undefined;
       // A chat run: Claude Code or Codex in structured mode, or an agent protocol (ACP) server: Gemini's, or a custom agent's.
       const chat = isChatRun(request.config);
-      if (request.config.engine === 'custom') {
+      if (isolated && isBuiltInAgent(request.config)) {
+        if (reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'The channel was cancelled.');
+        sandbox = await this.dependencies.sandbox!(owner, { engine: request.config.engine, cwd, action: isolated });
+        ({ file, args, env } = sandbox);
+        session = { sessionId: request.sessionId, runId: randomUUID(), engine: request.config.engine, pid: 0, cwd, docker: true };
+      } else if (request.config.engine === 'custom') {
         // A custom agent: the host builds its launch from the confirmed definition; no discovery, flags or telemetry of a built-in CLI.
         if (!this.dependencies.customLaunch) throw new HubError('CUSTOM_AGENTS', 'Custom agents are unavailable: Trace’s storage could not be opened.');
         const ready = this.beforeLaunch(cwd, request.config);
@@ -668,17 +679,17 @@ export class PtyManager {
         file = engine.executable.file; args = [...engine.executable.prefixArgs, ...(codexChat ? ['app-server', ...(engine.info.supportsConfig && !('forkOf' in request.config && request.config.forkOf) ? ['--config', 'features.default_mode_request_user_input=true'] : [])] : geminiSeat ? [] : chat ? CHAT_ARGS : []), ...launch.args];
         if (codexChat || geminiSeat) oneShot = { engine: request.config.engine as SuggestEngine, executable: engine.executable, env };
       }
-      let pty: IPty; const options: IPtyForkOptions = { name: 'xterm-256color', cwd, cols: request.cols, rows: request.rows, env };
+      let pty: IPty; const options: IPtyForkOptions = { name: 'xterm-256color', cwd: sandbox?.cwd ?? cwd, cols: request.cols, rows: request.rows, env };
       // A terminal run starts in the background runner when there is one; without it (it failed to start), here.
       // A Gemini terminal's start is kept with it, so a Trace that takes it up again still finds the conversation it wrote (adopt).
-      const since = Date.now(); const geminiTerminal = session.engine === 'gemini' && !chat && !cloud;
+      const since = Date.now(); const geminiTerminal = session.engine === 'gemini' && !chat && !cloud && !isolated;
       const codex: Omit<CodexThreadOptions, 'ids'> | undefined = chat && request.config.engine === 'codex' ? { approvalScope: session.runId, cwd, model: request.config.model, reasoningEffort: request.config.reasoningEffort, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), permissions: level } : undefined;
       // A Claude Code or Codex chat starts there too when the person turned that on (docs/background-runner.md, section
       // 10); not a side chat, which has no channel of its own. Gemini and custom agents' chats are not kept (section 10).
       const keptChat: HeldChat | null = chat && (session.engine === 'claude' || session.engine === 'codex') && !isSideConfig(request.config) && this.dependencies.held?.spawnChat && this.dependencies.chatsHeld?.() === true ? { seed: randomUUID(), level, ...(codex ? { codex } : {}) } : null;
       const stamp = this.dependencies.launchStamp?.(request.sessionId, request.config);
       const meta: HeldMeta = { session: { ...session }, ...(nativeKey ? { nativeKey } : {}), config: request.config, ...(stamp ? { launchStamp: stamp } : {}) };
-      const held = !cloud && !chat && this.dependencies.held ? await this.dependencies.held.spawn(file, args, options, { ...meta, ...(geminiTerminal ? { geminiSince: since } : {}) }).catch(() => null)
+      const held = !isolated && !cloud && !chat && this.dependencies.held ? await this.dependencies.held.spawn(file, args, options, { ...meta, ...(geminiTerminal ? { geminiSince: since } : {}) }).catch(() => null)
         : keptChat ? await this.dependencies.held!.spawnChat!(file, args, options, { ...meta, chat: keptChat }).catch(() => null) : null;
       if (reservation.cancelled || this.closing) { if (held) try { held.kill(); } catch { /* Gone. */ } throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.'); }
       try {
@@ -688,6 +699,7 @@ export class PtyManager {
       let resolveExit!: () => void;
       const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
       const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(stamp ? { stamp } : {}), ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown(session.accountProfileId) } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
+      if (sandbox) run.sandbox = sandbox;
       if (held) run.held = true; else if (this.dependencies.jobs) { run.job = true; void this.dependencies.jobs.add(pty.pid); }
       if (request.config.engine === 'custom') { run.agentName = agentName; run.agentId = request.config.agentId; if (!chat) run.custom = this.customReader(run, customStatus, request.cols, request.rows); }
       // The first request went in as arguments: the agent's first turn is under way without an Enter, and is not typed again.
@@ -710,6 +722,7 @@ export class PtyManager {
       if (notice) try { this.dependencies.onChat?.(owner, { sessionId: session.sessionId, runId: session.runId, event: { type: 'notice', text: notice } }); } catch { this.dependencies.onEventError?.(); }
       return session;
     } catch (error) {
+      if (sandbox) await sandbox.dispose();
       if (prepared) try { this.dependencies.abandonLaunch?.(prepared); } catch { /* Released at exit or restart. */ }
       throw error;
     } finally {
@@ -1384,6 +1397,7 @@ export class PtyManager {
 
   private finish(run: ManagedRun, exitCode: number, signal?: number) {
     if (run.finished) return;
+    void run.sandbox?.dispose();
     run.screen?.dispose(); run.custom?.dispose(); if (run.settle) clearTimeout(run.settle);
     // Gemini CLI prints the conversation to resume as it quits; stopped by Trace it prints none, so agy's list says.
     if (run.gemini && !run.chat) {

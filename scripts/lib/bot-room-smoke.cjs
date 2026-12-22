@@ -80,17 +80,22 @@ async function botRoomSmoke({ restart = false, approvals = restart, resize = fal
       const dashboard = page.getByRole('dialog', { name: 'Team dashboard' });
       await dashboard.getByRole('button', { name: 'Review and start' }).waitFor();
       await dashboard.getByLabel('Allow reviewed source edits').check();
+      for (const provider of ['e2b', 'vercel']) {
+        await dashboard.getByLabel('Workflow').selectOption(provider);
+        await dashboard.getByText('Each attempt may cost money.', { exact: false }).waitFor();
+        assert.equal(await dashboard.getByLabel('Allow sandbox network access').isChecked(), false);
+      }
       await dashboard.getByLabel('Workflow').selectOption('docker');
       assert.equal(await dashboard.getByLabel('Repair attempts').inputValue(), '0');
-      assert.equal(await dashboard.getByLabel('Allow container network access', { exact: false }).isChecked(), false);
+      assert.equal(await dashboard.getByLabel('Allow sandbox network access', { exact: false }).isChecked(), false);
       await dashboard.getByText('Workflow profiles', { exact: false }).click();
       await dashboard.getByLabel('Profile name').fill('Checks');
       await dashboard.getByRole('button', { name: 'Save profile' }).click();
       const apply = dashboard.getByRole('button', { name: 'Apply', exact: true });
       await apply.waitFor();
-      await dashboard.getByLabel('Allow container network access', { exact: false }).check();
+      await dashboard.getByLabel('Allow sandbox network access', { exact: false }).check();
       await apply.click();
-      assert.equal(await dashboard.getByLabel('Allow container network access', { exact: false }).isChecked(), false);
+      assert.equal(await dashboard.getByLabel('Allow sandbox network access', { exact: false }).isChecked(), false);
       await dashboard.getByRole('button', { name: 'Runs', exact: true }).click();
       await dashboard.getByText('When you start another objective, the previous run appears here.').waitFor();
       await dashboard.getByRole('button', { name: 'Performance & updates' }).click();

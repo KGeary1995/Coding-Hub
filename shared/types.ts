@@ -132,6 +132,7 @@ export interface SavedRoundTable { partner: string; driver: SeatEngine; rounds: 
 export interface Session {
   /** Active hosted terminal connection. Never persisted as a launch setting. */
   cloud?: boolean;
+  docker?: boolean;
   roundTable?: SavedRoundTable;
   budget?: import('./productivity').SessionBudget;
   preparedRequest?: import('./productivity').PreparedSessionRequest;

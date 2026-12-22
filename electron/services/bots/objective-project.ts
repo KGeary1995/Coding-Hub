@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { Objective, ObjectiveJob } from '../../../shared/team-ops';
+import { verifiedMode, type Objective, type ObjectiveJob } from '../../../shared/team-ops';
 import { readOnlyGitOptions } from '../repository/git-safety';
 import { deliveryCommand } from '../workbench/delivery';
 import { gitHubRepository } from '../workbench/task-pr';
@@ -179,7 +179,7 @@ export async function deliverDraft(goal: Objective, job: ObjectiveJob, edits: Re
   current();
   const treeId = goal.snapshot ? await checkedSnapshot(goal, tree) : await stageReviewed(goal, tree, edits, goal.base);
   if (goal.snapshot && (!goal.finalReview?.approved || goal.finalReview.tree !== treeId)) refuse('The combined changes need a final review.');
-  if (goal.snapshot && (goal.options.mode === 'docker' || goal.options.mode === 'remote')) {
+  if (goal.snapshot && verifiedMode(goal.options.mode)) {
     const last = goal.verification?.at(-1);
     if (!last?.passed || last.tree !== treeId) refuse('Check this exact revision before publishing.');
   }

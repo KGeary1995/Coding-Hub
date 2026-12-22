@@ -72,9 +72,9 @@ export async function botAsk(request: Parameters<typeof workbench>[0], done?: (v
   finally { useBotStore.setState({ busy: false }); }
 }
 /** Run now, then a word beside the routine that it started (the bot's state follows as the run goes). */
-export async function botRunNow(botId: string, routineId: string, keep = false): Promise<boolean> {
-  if (!await botAct({ action: 'bot-run-now', botId, routineId }, keep)) return false;
-  useBotStore.setState({ started: { routineId, text: 'Started. Its result will be under Work.' } }); void loadBotRuns(botId); return true;
+export async function botRunNow(botId: string, routineId: string, keep = false, docker = false): Promise<boolean> {
+  if (!await botAct({ action: 'bot-run-now', botId, routineId, ...(docker ? { docker: true as const } : {}) }, keep)) return false;
+  useBotStore.setState({ started: { routineId, text: docker ? 'Check Work for the Docker run and any startup errors.' : 'Started. Its result will be under Work.' } }); void loadBotRuns(botId); return true;
 }
 export async function loadBotLearned(botId: string) {
   try { const view = await workbench<BotLearningView>({ action: 'bot-learning', botId }); useBotStore.setState((state) => ({ learned: { ...state.learned, [botId]: view } })); }

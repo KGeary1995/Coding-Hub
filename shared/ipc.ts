@@ -36,6 +36,7 @@ export interface EngineInfo {
   supportsModel: boolean;
   supportsConfig: boolean;
   supportsCloud?: boolean;
+  supportsCloudTasks?: boolean;
   supportsCloudTarget?: boolean;
   supportsNewCloudProject?: boolean;
   supportsNoDaemon: boolean;
@@ -57,6 +58,7 @@ export interface EngineInfo {
 }
 export interface StartSessionRequest {
   cloud?: import('./cloud-terminal').CloudTerminal;
+  docker?: 'terminal' | 'login' | 'offline';
   sessionId: string;
   cwd: string;
   config: ChannelConfig;
@@ -66,7 +68,7 @@ export interface StartSessionRequest {
   firstRequest?: string;
 }
 export interface RunReference { sessionId: string; runId: string }
-export interface RunningSession extends RunReference { cloud?: true; accountProfileId?: string; pid: number; cwd: string; engine: ChannelEngine;
+export interface RunningSession extends RunReference { docker?: true; cloud?: true; accountProfileId?: string; pid: number; cwd: string; engine: ChannelEngine;
   /** The account and conversation the host started it with instead of the window's (a bot chat's: docs/bots.md, 15.5); absent fields: none. */
   imposed?: { accountProfileId?: string; resumeId?: string };
   /** The start request's `firstRequest` went to the program as arguments, so it is not typed after. */

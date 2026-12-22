@@ -218,7 +218,7 @@ export interface RemoteObjective {
   id: string; state: import('./team-ops').Objective['state']; started: number;
   jobs: number; done: number; calls: number; maxCalls: number; tokens: number;
   lastCheck?: boolean; repairs: number; canResume: boolean;
-  edits: boolean; draft: boolean; docker?: 'local' | 'remote'; network: boolean;
+  edits: boolean; draft: boolean; docker?: 'local' | 'remote'; managed?: 'e2b' | 'vercel'; network: boolean;
 }
 export type RemoteObjectives = Record<string, RemoteObjective>;
 export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean; /** Quiet hours for bots' alerts (a bots setting), or none. */ quiet?: { from: string; to: string; timezone: string } | null;/** Every team, in the computer's order; absent from a computer before teams reached the phone. */ teams?: RemoteBotTeam[] }
