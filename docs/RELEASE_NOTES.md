@@ -1,5 +1,15 @@
 ## What's new
 
+1.92.0 adds account-aware model lists and a preview of Docker terminals, isolated bot routines and cloud checks.
+
+- **See models for the account you chose.** Gemini channel and bot settings use the selected login, including on paired devices. Named Gemini accounts require `agy` 1.6.1 or later. New Round Table seats use the lead’s account when they share its provider. Other providers use their own default login.
+- **Try a terminal in Docker.** In a fresh desktop terminal, open **Engine settings → Docker sandbox**. Sign in separately for each project and provider. Trace copies the latest Git commit, leaves local changes behind and discards edits to the copy on exit. The login volume persists and project code can access it. Use trusted projects only. Offline mode disables network access, including hosted model requests.
+- **Run a bot routine in Docker.** Choose **Run in Docker** for a standalone Claude or Codex project routine at Ask or Allow edits. This applies to one run. Both Docker features require the [local image setup](https://github.com/KGeary1995/Coding-Hub/blob/7225a2762c8401d51871af9002eca626d96a87f8/docs/development.md#sandbox-validation).
+- **Check combined Team Objectives in the cloud.** E2B and Vercel Sandbox are optional. Each attempt sends the entire staged project snapshot, including any committed secrets, to the chosen provider and may incur charges. Internet access inside the sandbox starts off. Review the destination before confirming.
+- **Use Codex Cloud tasks.** If your CLI advertises the `cloud` command, you can browse and submit tasks, check status and view changes. CLIs with `--cloud` keep their interactive sessions.
+
+**Preview limits.** Local Docker was tested with synthetic projects. Live provider sign-in, authenticated bot runs, E2B and Vercel checks, and Docker over SSH to a separate machine still need verification.
+
 1.91.1 adds reasoning effort controls for channels and bots, fixes the Claude chat header, and introduces offline Docker workers for Team Objectives.
 
 - **Choose reasoning effort.** In Engine settings, select a level for a stopped Claude Code channel. In Bot settings, choose a level for each Claude Code or Codex bot. Leave CLI default selected to keep the provider’s settings. Existing bots keep their defaults.
