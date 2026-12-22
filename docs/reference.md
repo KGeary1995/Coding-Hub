@@ -4,7 +4,7 @@ How each part of Trace works, what it stores, and the release history. To instal
 
 Trace runs Claude Code, Codex and Gemini in terminal and Chat channels. It also supports shells, custom agents, project teams and a paired phone interface.
 
-## Cloud terminals (1.90.0 preview)
+## Cloud terminals (1.91.0 preview)
 
 Use a fresh **Terminal** channel on the desktop. Open its **Engine settings → Cloud terminal**, select a new session or resume by ID, then choose **Review cloud launch**. Check the account, local working folder and cloud destination in the system dialog. Cancel leaves the channel stopped. Regular **Start** always opens locally.
 

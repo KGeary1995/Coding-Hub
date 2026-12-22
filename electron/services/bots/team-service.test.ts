@@ -1,4 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,10 +16,10 @@ import { Runner, type RunnerPty } from '../runner/runner';
 import type { FiredRun, RoutineStop, RunnerRoutine } from '../runner/routines';
 import type { Task } from '../../../shared/workbench';
 import { backupFolder } from '../hub/file-backups';
-import { phoneTeams, remoteBots, runBotAction } from '../remote/phone-data';
+import { phoneTeams, remoteBots, remoteObjectives, runBotAction } from '../remote/phone-data';
 import { remoteBotSettings } from '../remote/bot-manage';
 import { RemoteServer } from '../remote/remote-server';
-import type { RemoteBotSettings, RemoteBots } from '../../../shared/remote';
+import type { RemoteBotSettings, RemoteBots, RemoteObjectives } from '../../../shared/remote';
 import { channelSlug } from '../../../shared/bot-discord';
 import { BotService, HELD_PURGE_MS, type BotChatRequest, type BotHost } from './service';
 
@@ -352,8 +354,10 @@ describe('pausing a team while the background runner has its runs (audit finding
     // The real runner and its client over a pipe: two teams' bots each start a run while no Trace is connected.
     const { ask, bot, service, host, app, academy, runs, view } = setup('2025-06-01T07:00:00Z');
     const ptys = new Map<string, LivePty>(); const runner = new Runner('s3cret', { spawn: (request) => { const pty = new LivePty(); ptys.set(request.id, pty); return pty; }, exit: () => {}, idleMs: 60_000 });
-    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-pause-test-${randomUUID()}` : path.join(os.tmpdir(), `trace-pause-${randomUUID()}.sock`);
-    const server = net.createServer((socket) => runner.connect(socket)); servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
+    // A full UUID under macOS's resolved temp directory exceeds the Unix socket path limit.
+    const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-pause-test-${randomUUID()}` : path.join(os.tmpdir(), `trace-pause-${randomBytes(6).toString('hex')}.sock`);
+    const server = net.createServer((socket) => runner.connect(socket)); servers.push(server);
+    await once(server.listen(address), 'listening');
     let client = new RunnerClient(address, 's3cret'); clients.push(client); await client.connect();
     host.runner = () => ({ setRoutines: async (table: RunnerRoutine[], _start: boolean, stop?: boolean) => client.setRoutines(table, stop), firedRoutines: async () => { const asked = client; return { runs: await asked.fired() ?? [], forget: (ids: string[]) => asked.forgetFired(ids) }; }, cancelRoutines: (stops: RoutineStop[]) => client.cancelRoutines(stops) });
     const tess = await bot(app, { name: 'Tess' }, { target: 'fresh' }); const ada = await bot(academy, { name: 'Ada' }, { target: 'fresh' });
@@ -697,6 +701,7 @@ describe('a phone’s and a linked computer’s bot actions, through to the bots
   async function served() {
     const made = setup(); const { service, storage } = made;
     const server = new RemoteServer(path.join(storage, 'remote'), { sessions: () => [], running: () => [], write: () => {},
+      botObjectives: () => remoteObjectives(service),
       bots: () => remoteBots(service.data(), (id) => id, (botId) => { try { return service.learning.view(service.store.bot(botId)).items; } catch { return []; } }), botSettings: (botId) => remoteBotSettings(service.data(), botId, (id) => id, service.learning.summary(service.store.bot(botId)).offers), botAction: (action) => runBotAction(service, action) }, 0, '', async () => 'sent');
     const base = async () => `http://127.0.0.1:${server.address}`;
     await server.setEnabled(true);
@@ -706,10 +711,46 @@ describe('a phone’s and a linked computer’s bot actions, through to the bots
       const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
       return { act: async (body: unknown, raw = false) => { const response = await fetch(`${await base()}/api/bot-action`, { method: 'POST', headers, body: raw ? String(body) : JSON.stringify(body) }); return { status: response.status, error: (await response.json().catch(() => ({})) as { error?: string }).error }; },
         bots: async () => await (await fetch(`${await base()}/api/bots`, { headers })).json() as RemoteBots,
+        objectives: async () => await (await fetch(`${await base()}/api/bot-objectives`, { headers })).json() as RemoteObjectives,
         settings: async (botId: string) => await (await fetch(`${await base()}/api/bot-settings?botId=${botId}`, { headers })).json() as RemoteBotSettings };
     };
     return { ...made, server, device };
   }
+  it('reports counts to a watch-only phone and accepts controls only for the approved run and team', async () => {
+    const { host, service, server, app, academy, ask, bot, device } = await served();
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: app, windowsHide: true });
+      git('init', '-q'); git('-c', 'user.email=test@example.com', '-c', 'user.name=Test', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'Start');
+      await ask({ action: 'bot-team-add', directory: app, start: 'lead', engine: 'claude' }); await bot(app, { name: 'Vera' });
+      await ask({ action: 'bot-team-add', directory: academy, start: 'empty' });
+      host.objectives = { accounts: () => [], confirm: async () => true, occupied: () => 8, owns: () => false,
+        tree: async () => { throw new Error('Read only'); }, diagnostics: async () => ({ resources: [], stalls: [], holds: [] }) };
+      const phone = await device('phone'); const teams = (await phone.bots()).teams!;
+      const team = teams.find(t => t.name === 'App')!.key; const other = teams.find(t => t.name === 'Academy')!.key;
+      expect(await phone.objectives()).toEqual({});
+      const options = { objective: 'Private project details', edits: false, draft: false, maxCalls: 15, maxJobs: 3, maxTokens: 10000, accounts: [] };
+      const start = async () => (await service.objectives.execute({ action: 'bot-ops-start', directory: app, options })).goal!;
+      const { id, started } = await start();
+      const action = { action: 'objective-control', command: 'pause', id, team };
+      expect(await phone.objectives()).toEqual({ [team]: { id, started, state: 'running', jobs: 0, done: 0, calls: 0, maxCalls: 15, tokens: 0, repairs: 0, canResume: false, edits: false, draft: false, network: false } });
+      for (const command of ['pause', 'cancel', 'resume']) expect((await phone.act({ ...action, command })).status).toBe(403);
+      server.setCanRun(server.status().devices[0].id, true);
+      for (const change of [{ team: app }, { team: 'own' }, { command: 'start' }, { options }, { directory: app }])
+        expect((await phone.act({ ...action, ...change })).status).toBe(400);
+      expect((await phone.act({ ...action, team: other })).status).toBe(409);
+      expect((await phone.act(action)).status).toBe(200);
+      expect((await phone.objectives())[team]).toMatchObject({ state: 'paused', canResume: true });
+      expect((await phone.act({ ...action, command: 'resume' })).status).toBe(200);
+      expect((await phone.objectives())[team].state).toBe('running');
+      expect((await phone.act({ ...action, command: 'cancel' })).status).toBe(200);
+      expect((await phone.objectives())[team].state).toBe('cancelled');
+      const next = await start();
+      expect((await phone.act({ ...action, command: 'cancel' })).status).toBe(409);
+      server.setCanRun(server.status().devices[0].id, false);
+      expect((await phone.act({ ...action, id: next.id })).status).toBe(403);
+      expect((await phone.objectives())[team]).toMatchObject({ id: next.id, state: 'running' });
+    } finally { service.stop(); await server.stop(); }
+  });
   /** A run of the bot's routine that read outside text and ended with these lessons: they wait for the person. */
   const waitingLesson = (service: BotService, botId: string, lessons: string[]) => { const bot = service.store.bot(botId); service.learning.setOn(bot, true); service.learning.fromRun(bot, bot.routines[0], { id: randomUUID(), at: '2026-12-15T11:00:00.000Z' }, `Done.\n${lessons.map((lesson) => `Lesson: ${lesson}`).join('\n')}`, true); };
 

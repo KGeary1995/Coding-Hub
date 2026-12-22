@@ -509,6 +509,10 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
 .bot-team-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .bot-team-actions button { flex: 1 0 auto; padding: 0 10px; }
 .bot-team-actions .primary { flex-grow: 2; }
+.bot-objective { display: grid; gap: 4px; margin: 12px 0; padding: 12px; background: var(--tr-well); border-radius: var(--tr-r-inset); }
+.bot-objective .meta { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.bot-objective .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.bot-objective button.small { min-height: 44px; flex: 1 1 auto; white-space: normal; }
 .bot-management { padding: 12px; margin-bottom: 12px; background: var(--tr-well); border-radius: var(--tr-r-inset); }
 .bot-management .team-tools { margin: 12px 0 0; }
 .bot-management .team-tools > .row { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }

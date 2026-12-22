@@ -124,6 +124,7 @@ export interface RemoteHost {
   tasks?(): Task[];
   /** Bots for a phone (GET /api/bots), and what it may do to them (POST /api/bot-action), docs/bots.md section 8. */
   bots?(): import('../../../shared/remote').RemoteBots;
+  botObjectives?(): import('../../../shared/remote').RemoteObjectives;
   /** What to say back, when the computer words it (a pause: phone-data.ts `runBotAction`). */
   botAction?(action: import('../../../shared/remote').RemoteBotAction): Promise<string | void>;
   /** A bot's settings, its runs, and what a device may change of its bots (GET /api/bot-settings, GET /api/bot-runs, POST /api/bot-manage; docs/bots.md, section 24.9). */
@@ -288,13 +289,14 @@ const BOT_SKILL_BODY = 256 * 1024;
 const BOT_HOOK_BODY = 64 * 1024;
 /** A phone's message for a bot's chat (POST /api/bot-chat), as /api/chat takes a message's text and images. */
 const botChatSchema = z.object({ botId: z.uuid(), text: z.string().max(200_000), images: z.array(chatImage).max(10).default([]) }).strict();
+const roomTeam = z.string().regex(/^t[0-9a-f]{20}$/);
 export const botActionSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('run'), botId: z.uuid(), routineId: z.uuid() }).strict(), z.object({ action: z.enum(['pause', 'resume']), botId: z.uuid() }).strict(), z.object({ action: z.enum(['pause-all', 'resume-all']) }).strict(),
+  z.object({ action: z.literal('objective-control'), team: roomTeam, id: z.uuid(), command: z.enum(['pause', 'resume', 'cancel']) }).strict(),
   // A team by the key /api/bots gave it (a hash, or the own-folder group's), never by a folder; a waiting lesson by its id, an offered skill by its routine (docs/bots.md, section 24).
   z.object({ action: z.enum(['team-pause', 'team-resume']), team: z.string().regex(/^(own|t[0-9a-f]{20})$/) }).strict(), z.object({ action: z.enum(['lesson-approve', 'lesson-dismiss', 'lesson-undismiss']), botId: z.uuid(), id: z.uuid() }).strict(), z.object({ action: z.literal('skill-dismiss'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   // An offered skill, as read in the bot's settings and as the person may have edited it: the Bots page's own limits (botSkillSchema). Its body may be as long as a skill (BOT_SKILL_BODY).
   z.object({ action: z.literal('skill-approve'), botId: z.uuid(), routineId: z.uuid(), skill: botSkillSchema }).strict()]);
 /** A team's room (docs/bots.md, section 23.9): the team by a key /api/bots gave it, never a folder; a message as long as the room takes (the computer words a longer one), and a card's Stop by its bot and work. */
-const roomTeam = z.string().regex(/^t[0-9a-f]{20}$/);
 const roomSendSchema = z.object({ team: roomTeam, text: z.string().max(MAX_ROOM_TEXT * 2) }).strict();
 const roomStopSchema = z.object({ team: roomTeam, botId: z.uuid(), work: z.uuid().optional() }).strict();
 /** A task a phone makes or changes: its folder only as the computer lists it (checked in the route), its channel by id, every text bounded as the board's own are (tasks.ts). */
@@ -1485,6 +1487,10 @@ export class RemoteServer {
     if (request.method === 'GET' && url.pathname === '/api/bots') {
       if (!this.host.bots) return this.send(response, 409, { error: 'This computer cannot show its bots right now.' });
       try { return this.send(response, 200, this.host.bots()); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bots could not be read.' }); }
+    }
+    if (request.method === 'GET' && url.pathname === '/api/bot-objectives') {
+      try { return this.send(response, 200, this.host.botObjectives?.() ?? {}); }
+      catch { return this.send(response, 409, { error: 'Objective progress could not be read.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/bot-action') {
       if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }

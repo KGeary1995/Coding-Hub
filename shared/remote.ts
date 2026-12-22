@@ -213,10 +213,19 @@ export interface RemoteBotWaiting { kind: 'lesson' | 'skill'; id: string; routin
  * has no pause). `lead`: the id of the bot that leads it.
  */
 export interface RemoteBotTeam { key: string; name: string; paused: boolean; lead: string | null; own?: true }
+/** The latest objective per team. No prompt, project paths, account names or tool output. */
+export interface RemoteObjective {
+  id: string; state: import('./team-ops').Objective['state']; started: number;
+  jobs: number; done: number; calls: number; maxCalls: number; tokens: number;
+  lastCheck?: boolean; repairs: number; canResume: boolean;
+  edits: boolean; draft: boolean; docker?: 'local' | 'remote'; network: boolean;
+}
+export type RemoteObjectives = Record<string, RemoteObjective>;
 export interface RemoteBots { bots: RemoteBot[]; pausedAll: boolean; /** Quiet hours for bots' alerts (a bots setting), or none. */ quiet?: { from: string; to: string; timezone: string } | null;/** Every team, in the computer's order; absent from a computer before teams reached the phone. */ teams?: RemoteBotTeam[] }
 /** POST /api/bot-action: needs Can start and stop agents. `team`: a `RemoteBotTeam.key`. A lesson or a skill by its `RemoteBotWaiting.id`. */
 export type RemoteBotAction = { action: 'run'; botId: string; routineId: string } | { action: 'pause' | 'resume'; botId: string } | { action: 'pause-all' | 'resume-all' }
   | { action: 'team-pause' | 'team-resume'; team: string }
+  | { action: 'objective-control'; team: string; id: string; command: 'pause' | 'resume' | 'cancel' }
   | { action: 'lesson-approve' | 'lesson-dismiss' | 'lesson-undismiss'; botId: string; id: string }
   | { action: 'skill-dismiss'; botId: string; routineId: string }
   /** An offered skill saved, as read in `RemoteBotSettings.offered` and as the person may have edited it (docs/bots.md, section 24.9); the computer screens it as the Bots page does. */

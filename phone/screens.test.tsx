@@ -3,8 +3,24 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PHONE_SETTINGS } from '../shared/phone-settings';
 import { botAct, BotLearned, QuietRow, TaskFormView, RoomLog, TeamRoomScreen, botGroups, botNameWords, botPausedNote, BotsList, botStateWords, LeaveHandoff, LimitNote, LoadError, replyWords, SettingResults, settingNumber, teamLine, waitWords, withNextStep } from './screens';
 import { unreadReplies } from './state';
-import type { RemoteBots, RemoteRoom } from '../shared/remote';
+import type { RemoteBots, RemoteObjective, RemoteRoom } from '../shared/remote';
+import { ObjectiveProgress } from './objectives';
 import type { RemoteBotChat } from '../shared/bot-chat';
+
+describe('objective progress on the phone', () => {
+  const draw = (state: RemoteObjective['state'], canRun = true, paused = false) => renderToStaticMarkup(
+    <ObjectiveProgress team="team" canRun={canRun} paused={paused} act={() => {}} goal={{ state, id: 'goal', started: 1, jobs: 3, done: 2,
+      calls: 5, maxCalls: 20, tokens: 123, lastCheck: false, repairs: 1, canResume: state === 'paused', edits: true, draft: true, docker: 'remote', network: false }} />);
+  it('shows progress on watch-only phones and leaves blocked runs for desktop review', () => {
+    const reading = draw('running', false);
+    expect(reading).toContain('Reviewed edits · Remote Docker · Network off · Draft PRs allowed');
+    expect(reading).toContain('2 of 3 jobs done'); expect(reading).toContain('Last Docker check failed · 1 repair');
+    expect(reading).not.toContain('<button'); expect(draw('running')).toContain('Pause objective');
+    expect(draw('paused')).toContain('Resume objective'); expect(draw('paused', true, true)).toMatch(/disabled=""[^>]*>Resume objective/);
+    expect(draw('blocked')).not.toContain('Resume objective'); expect(draw('blocked')).toContain('Cancel objective');
+    for (const state of ['done', 'cancelled'] as const) expect(draw(state)).not.toContain('<button');
+  });
+});
 
 describe('what a bot learned, on the phone', () => {
   it('lists it to read, with no buttons, and nothing when there is none', () => {

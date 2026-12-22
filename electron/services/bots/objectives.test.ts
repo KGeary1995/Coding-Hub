@@ -1,3 +1,4 @@
+import * as checks from './objective-checks';
 import * as delivery from '../workbench/delivery';
 import { afterEach, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -130,8 +131,9 @@ it('does not proceed past declined confirmation, quotas, cycles or call limits',
   await budget.start({ maxCalls: 4 }); expect((await budget.wait()).state).toBe('blocked'); expect(budget.calls).toHaveLength(4);
 }, 30000);
 
-it('commits a verified tree and requests a create-only branch and draft, with network calls intercepted', async () => {
-  const f = setup([{ jobs: [{ ...assignment, edit: true }] }, { result: 'Added file', changes: [{ path: 'new.ts', before: '', after: 'hello\n' }] }, accept, done]);
+it.each(['separate', 'docker'])('commits the reviewed %s tree and requests a create-only branch and draft, with network calls intercepted', async mode => {
+  if (mode === 'docker') docker([true]);
+  const f = setup([{ jobs: [{ ...assignment, edit: true }] }, { result: 'Added file', changes: [{ path: 'new.ts', before: '', after: 'hello\n' }] }, accept, done, accept]);
   const git = (...args: string[]) => execFileSync('git', args, { cwd: f.directory, windowsHide: true, encoding: 'utf8' }).trim();
   git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.com');
   const base = git('rev-parse', 'HEAD');
@@ -144,9 +146,10 @@ it('commits a verified tree and requests a create-only branch and draft, with ne
     if (args.includes('ls-remote')) return Buffer.from(args.includes('--get-url') ? 'https://github.com/example/trace-fixture.git' : base + '\tHEAD');
     return real(cwd, tool, args, timeout);
   });
-  await f.start({ edits: true, draft: true }); const g = await f.wait();
+  await f.start({ edits: true, draft: true, mode }); const g = await f.wait();
   expect(g.state, g.status).toBe('done');
   const branch = g.jobs[0].tree!.branch;
+  if (mode === 'docker') expect(git('rev-parse', branch + '^{tree}')).toBe(g.verification?.at(-1)?.tree);
   expect(git('show', branch + ':new.ts')).toBe('hello');
   expect(git('rev-parse', 'HEAD')).toBe(base);
   expect(outgoing).toHaveLength(2);
@@ -154,3 +157,87 @@ it('commits a verified tree and requests a create-only branch and draft, with ne
   expect(outgoing[1].slice(0, 7)).toEqual(['pr', 'create', '--repo', 'github.com/example/trace-fixture', '--head', branch, '--draft']);
   expect(g.jobs[0].link).toContain('/pull/2');
 }, 45000);
+
+const add = { result: 'Added', changes: [{ path: 'added.ts', before: '', after: 'one\n' }] };
+const readAdded = { check: { kind: 'read', path: 'added.ts' }, reason: 'Check the first edit' };
+const revise = { result: 'Revised', changes: [{ path: 'added.ts', before: 'one', after: 'two' }] };
+const writer = { ...assignment, edit: true };
+function docker(passes: boolean[]) {
+  vi.spyOn(checks, 'dockerEndpoint').mockResolvedValue('unix:///test.sock');
+  vi.spyOn(checks, 'requireImage').mockResolvedValue();
+  return vi.spyOn(checks, 'dockerCheck').mockImplementation(async (_, tree) => ({
+    tree, at: Date.now(), duration: 5, passed: passes.shift() ?? false, summary: 'fixture check',
+  }));
+}
+
+it('stacks reviewed edits, retains the original checkout and archives redacted reports across restart', async () => {
+  const f = setup([{ jobs: [writer, { ...writer, assignment: 'Revise the addition', after: [1] }] }, add, accept, readAdded, accept, revise, accept, done, accept,
+    { jobs: [assignment] }, finished, accept, done]);
+  await f.start({ edits: true, mode: 'combined' });
+  const g = await f.wait();
+  expect(g.state, g.status).toBe('done');
+  expect(g.jobs[0].tree).toEqual(g.jobs[1].tree);
+  expect(g.jobs[1]).toMatchObject({ files: ['added.ts'], checks: ['read added.ts'], review: accept.reason });
+  expect(fs.readFileSync(path.join(g.jobs[0].tree!.directory, 'added.ts'), 'utf8')).toBe('two\n');
+  expect(fs.existsSync(path.join(f.directory, 'added.ts'))).toBe(false);
+  await f.start(); await f.wait();
+  const page = await f.open().execute({ action: 'bot-ops', directory: f.directory, history: 0 });
+  expect(page.history).toMatchObject({ count: 1, run: { id: g.id, snapshot: g.snapshot, finished: g.finished } });
+  expect(page.history!.run!.jobs[1]).not.toHaveProperty('evidence');
+  expect(page.history!.run).not.toHaveProperty('roster');
+}, 45000);
+
+it('requires fresh Docker success on the repaired revision and charges the extra job to the budget', async () => {
+  const run = docker([false, true]);
+  const f = setup([{ jobs: [writer] }, add, accept, done, readAdded, accept, revise, accept, done, accept]);
+  await f.start({ mode: 'docker', edits: true, repairs: 1 });
+  const g = await f.wait();
+  expect(g.state, g.status).toBe('done'); expect(g.fixes).toBe(1);
+  expect(g.verification?.map(c => c.passed)).toEqual([false, true]);
+  expect(g.verification?.[0].tree).not.toBe(g.snapshot);
+  expect(g.verification?.[1].tree).toBe(g.snapshot); expect(run).toHaveBeenCalledTimes(2);
+  expect(g.jobs).toHaveLength(2); expect(g.calls).toBe(10); expect(g.finalReview).toMatchObject({ approved: true, tree: g.snapshot });
+}, 45000);
+
+it('blocks on failed checks at the repair limit and refuses unsafe settings before launching', async () => {
+  docker([false]);
+  const f = setup([{ jobs: [writer] }, add, accept, done]);
+  await expect(f.start({ network: true })).rejects.toThrow();
+  await expect(f.start({ mode: 'remote', edits: false })).rejects.toThrow();
+  await expect(f.start({ mode: 'docker', edits: true, repairs: 4 })).rejects.toThrow();
+  await expect(f.start({ mode: 'docker', edits: true, endpoint: 'ssh://other' })).rejects.toThrow();
+  expect(f.calls).toHaveLength(0);
+  await f.start({ mode: 'docker', edits: true, repairs: 0 });
+  const g = await f.wait(); expect(g.state).toBe('blocked'); expect(g.status).toContain('Docker checks failed');
+  expect(g.jobs[0].link).toBeUndefined();
+}, 30000);
+
+it('refuses unrelated index edits made during verification', async () => {
+  docker([]).mockImplementation(async (dir, tree) => {
+    fs.writeFileSync(path.join(dir, 'file.ts'), 'unreviewed');
+    execFileSync('git', ['add', 'file.ts'], { cwd: dir, windowsHide: true });
+    return { tree, at: Date.now(), duration: 2, passed: true, summary: 'Passed' };
+  });
+  const f = setup([{ jobs: [writer] }, add, accept, done]);
+  await f.start({ mode: 'docker', edits: true });
+  const g = await f.wait(); expect(g.state).toBe('blocked'); expect(g.status).toContain('outside this objective');
+}, 30000);
+
+it('stores team workflow profiles without privileges and rejects unpriced budgeted runs', async () => {
+  const f = setup([{ jobs: [assignment] }]);
+  const settings = { edits: true, mode: 'docker', maxJobs: 3, maxTokens: 12000, maxCalls: 10, repairs: 1 };
+  const req = { action: 'bot-ops-profile', directory: f.directory, name: 'Test', settings };
+  await f.ops.execute(req);
+  expect((await f.open().execute({ action: 'bot-ops', directory: f.directory })).presets).toEqual([{ name: 'Test', settings }]);
+  for (const key of ['network', 'draft', 'accounts', 'endpoint']) await expect(f.ops.execute({ ...req, settings: { ...settings, [key]: true } })).rejects.toThrow();
+  expect((await f.ops.execute({ ...req, settings: null })).presets).toEqual([]);
+  await f.start({ maxUsd: 2 });
+  const g = await f.wait(); expect(g.state).toBe('blocked'); expect(g.status).toContain('priced');
+});
+
+it('blocks a combined run when the independent final review declines it', async () => {
+  const f = setup([{ jobs: [writer] }, add, accept, done, { decision: 'decline', reason: 'Tests missing' }]);
+  await f.start({ mode: 'combined', edits: true }); const g = await f.wait();
+  expect(g.state).toBe('blocked'); expect(g.status).toContain('Tests missing'); expect(g.finalReview?.approved).toBe(false);
+  expect(f.calls.at(-1)?.text).toContain('diff --git');
+}, 30000);

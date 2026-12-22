@@ -1,11 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { detectSetup } from '../repository/worktree-setup';
 import type { AutoCheckStatus } from '../../../shared/auto-checks';
 import { hostEnvironment, nodeScriptCommand } from '../cli/discovery';
 import { npmCLI } from '../repository/project-checks';
 import { execFileTree, type TreeError } from '../repository/process-tree';
 import { repositoryState } from './repository-state';
-import { plainOutput } from '../../../shared/start-order';
+import { failureText } from './failure-text';
+export { failureText } from './failure-text';
 
 /** One command a project's own setup names: the label shown, the program and its arguments. */
 export interface AutoCheck { label: string; program: 'npm' | 'cargo' | 'go'; args: string[] }
@@ -34,8 +37,34 @@ export function detectChecks(folder: string): AutoCheck[] {
   return [];
 }
 
-/** The end of a failed check's output, as the agent is shown it: without colours, the last lines that fit. */
-export function failureText(output: string, limit = 3500) { const text = plainOutput(output).replace(/\n{3,}/g, '\n\n').trim(); return text.length > limit ? `…${text.slice(-limit)}` : text; }
+/** Compare setup inputs, excluding version-only package changes. Never evaluate a project script to inspect it. */
+function setupStamp(folder: string) {
+  try {
+    const manifest = path.join(folder, 'package.json');
+    const stat = fs.lstatSync(manifest);
+    if (!stat.isFile() || stat.size > 1024 * 1024) return;
+    const { dependencies, devDependencies, optionalDependencies, engines, packageManager, scripts } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    const setup = detectSetup(folder);
+    const inputs = [dependencies, devDependencies, optionalDependencies, engines, packageManager, scripts?.preinstall, scripts?.install, scripts?.postinstall, scripts?.prepare];
+    const key = createHash('sha256').update(JSON.stringify(inputs));
+    for (const name of [setup?.lockfile, '.nvmrc', '.node-version', '.tool-versions']) {
+      if (!name) continue;
+      const file = fs.lstatSync(path.join(folder, name), { throwIfNoEntry: false });
+      if (file?.isFile()) key.update(name + ':' + file.size + ':' + file.mtimeMs);
+    }
+    return { stamp: key.digest('hex'), setup, dependencies: !!Object.keys({ ...dependencies, ...devDependencies }).length };
+  } catch { return; }
+}
+
+function setupAdvice(folder: string, before?: string) {
+  const now = setupStamp(folder);
+  if (!now) return '';
+  const missing = now.dependencies && now.setup?.tool === 'npm' && !fs.existsSync(path.join(folder, 'node_modules'));
+  if (!missing && (!before || before === now.stamp)) return '';
+  return (missing ? 'The npm dependency folder is missing.' : 'Project setup changed since the channel started.') +
+    ' Check dependencies, runtime and install scripts before editing source.' +
+    (now.setup ? ' Review ' + now.setup.label + ' first. It can run project code.' : '');
+}
 
 /** A failure is sent back to the agent at most this many times in a row; then it is the person's to look at. */
 export const MAX_FIXES = 3;
@@ -61,7 +90,7 @@ const SETTLED_WAIT_MS = 30 * 60_000;
  */
 export interface CheckResult { passed: boolean; summary: string; tested: string | null; unsettled?: true }
 /** `ended`: the channels whose turns ended here since the last run began (`since`), the last one last. */
-interface FolderState { baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null; ended: string[]; since: number }
+interface FolderState { setup?: string; baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null; ended: string[]; since: number }
 
 /**
  * Automatic project checks (1.38.0): after an agent's turn ends with files changed since the last check, Trace runs the
@@ -75,7 +104,7 @@ export class AutoChecks {
   get running() { return [...this.folders.values()].some((state) => state.running); }
   private state(folder: string) { let state = this.folders.get(folder); if (!state) { state = { baseline: undefined, timer: null, running: false, again: null, fixes: 0, last: null, ended: [], since: 0 }; this.folders.set(folder, state); } return state; }
   /** An agent channel started in this folder: what its files are now is what a turn's changes are measured from. */
-  async started(folder: string) { const state = this.state(folder); if (state.baseline === undefined && !state.running) state.baseline = await repositoryState(folder).catch(() => null); }
+  async started(folder: string) { const state = this.state(folder); state.setup ??= setupStamp(folder)?.stamp; if (state.baseline === undefined && !state.running) state.baseline = await repositoryState(folder).catch(() => null); }
   /** An agent's turn ended: checks run once turns have settled, if the files changed. */
   turnEnded(sessionId: string, folder: string) {
     if (!this.deps.enabled() || !detectChecks(folder).length) return;
@@ -96,13 +125,16 @@ export class AutoChecks {
       const to = await this.changedBy(ended.length ? ended : [sessionId], folder, since); const shown = to ?? sessionId;
       const failed = await this.runAll(state, detectChecks(folder), folder, shown, now);
       if (failed) {
+        const advice = failed.check.program === 'npm' ? setupAdvice(folder, state.setup) : '';
+        const output = (advice ? advice + '\n\n' : '') + failureText(failed.output);
         const handOver = !to || state.fixes >= MAX_FIXES || !this.deps.canMessage(to);
-        this.deps.publish({ folder, sessionId: shown, state: 'failed', command: failed.check.label, summary: !to ? `${failed.check.label} failed, and no agent's turn here changed the files: over to you.` : handOver ? `${failed.check.label} failed${state.fixes >= MAX_FIXES ? ` after ${MAX_FIXES} fixes by the agent` : ''}: over to you.` : `${failed.check.label} failed: sent to the agent to fix.`, output: failureText(failed.output), at: new Date().toISOString() });
-        if (to && !handOver) { state.fixes++; await this.deps.send(to, `[Trace checks] \`${failed.check.label}\` failed after your changes. Fix the cause, then end your turn (Trace checks again).\n\n${failureText(failed.output)}`).catch(() => {}); }
+        this.deps.publish({ folder, sessionId: shown, state: 'failed', command: failed.check.label, summary: !to ? `${failed.check.label} failed, and no agent's turn here changed the files: over to you.` : handOver ? `${failed.check.label} failed${state.fixes >= MAX_FIXES ? ` after ${MAX_FIXES} fixes by the agent` : ''}: over to you.` : `${failed.check.label} failed: sent to the agent to fix.`, output, at: new Date().toISOString() });
+        if (to && !handOver) { state.fixes++; await this.deps.send(to, `[Trace checks] \`${failed.check.label}\` failed after your changes. Fix the cause, then end your turn (Trace checks again).\n\n${output}`).catch(() => {}); }
         return;
       }
       // Not a failure to send the agent (none of its checks failed), nor a pass: the person looks at what keeps writing.
       if (state.last!.unsettled) { this.deps.publish({ folder, sessionId: shown, state: 'failed', command: null, summary: state.last!.summary, at: new Date().toISOString() }); return; }
+      state.setup = setupStamp(folder)?.stamp;
       state.fixes = 0;
       this.deps.publish({ folder, sessionId: shown, state: 'passed', command: null, summary: state.last!.summary, at: new Date().toISOString() });
     } finally {

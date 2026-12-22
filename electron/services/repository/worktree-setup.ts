@@ -7,7 +7,7 @@ import { HubError } from '../cli/engine-adapter';
 import { hostEnvironment } from '../cli/discovery';
 import { projectConfigRoot } from '../hub/auto-memory';
 import { load, save } from '../workbench/local-store';
-import { failureText } from '../workbench/auto-checks';
+import { failureText } from '../workbench/failure-text';
 import { findTool } from '../workbench/verification';
 import { onChildEnd, stopTree } from './process-tree';
 import { recordCopied } from './worktrees';

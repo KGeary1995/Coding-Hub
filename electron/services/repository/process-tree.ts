@@ -30,12 +30,12 @@ export function onChildEnd(child: ChildProcess, done: (code: number | null) => v
 export interface TreeOutput { stdout: Buffer; stderr: Buffer }
 /** A failure as execFile reports it: `code` (exit code, or ENOENT and the like), `killed` when the time limit ended it. */
 export type TreeError = Error & { code?: string | number | null; killed: boolean; stdout: Buffer; stderr: Buffer };
-export interface TreeOptions { cwd?: string; env?: NodeJS.ProcessEnv; windowsHide?: boolean; timeout: number; maxBuffer?: number }
+export interface TreeOptions { input?: Buffer; signal?: AbortSignal; cwd?: string; env?: NodeJS.ProcessEnv; windowsHide?: boolean; timeout: number; maxBuffer?: number }
 
 /**
  * Runs a program like execFile, with a time limit that ends the whole process tree. On a Mac or Linux the child leads
  * its own process group (`detached`; execFile does not pass that option on), so the group can be signalled; on Windows
- * taskkill /T finds the tree. No input: a prompt reads end-of-file instead of waiting.
+ * taskkill /T finds the tree. Close stdin after any fixed input so prompts cannot wait for the user.
  */
 export function execFileTree(file: string, args: string[], options: TreeOptions): Promise<TreeOutput> {
   return new Promise((resolve, reject) => {
@@ -44,11 +44,11 @@ export function execFileTree(file: string, args: string[], options: TreeOptions)
     /** `exited`: the program itself ended (its code, and whether before the limit), even while something it left running holds the output open. */
     let exited: { code: number | null; inTime: boolean } | null = null; let grace: ReturnType<typeof setTimeout> | undefined;
     const finish = (error: Error | null, code?: string | number | null) => {
-      if (settled) return; settled = true; clearTimeout(timer); clearTimeout(grace);
+      if (settled) return; settled = true; options.signal?.removeEventListener('abort', stop); clearTimeout(timer); clearTimeout(grace);
       const output = { stdout: Buffer.concat(out), stderr: Buffer.concat(err) };
       if (!error) resolve(output); else reject(Object.assign(error, output, { killed: timedOut, ...(code !== undefined ? { code } : {}) }) as TreeError);
     };
-    const child = spawn(file, args, { cwd: options.cwd, env: options.env, windowsHide: options.windowsHide, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(file, args, { cwd: options.cwd, env: options.env, windowsHide: options.windowsHide, detached: process.platform !== 'win32', stdio: [options.input ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     const collect = (into: Buffer[], key: 'out' | 'err') => (chunk: Buffer) => {
       sizes[key] += chunk.length; if (sizes[key] <= limit) { into.push(chunk); return; }
       if (!overflow) { overflow = true; stopTree(child.pid); wait(); }
@@ -66,7 +66,14 @@ export function execFileTree(file: string, args: string[], options: TreeOptions)
     /** Output still in the pipe after the program ends arrives well within this. */
     const wait = () => { grace ??= setTimeout(settle, 2000); };
     child.stdout?.on('data', collect(out, 'out')); child.stderr?.on('data', collect(err, 'err'));
-    const timer = setTimeout(() => { timedOut = true; stopTree(child.pid); wait(); }, options.timeout);
+    const stop = () => { timedOut = true; stopTree(child.pid); wait(); };
+    const timer = setTimeout(stop, options.timeout);
+    options.signal?.addEventListener('abort', stop, { once: true });
+    if (options.signal?.aborted) stop();
+    if (options.input) {
+      child.stdin?.on('error', () => { /* An early exit closes stdin. Report its exit status below. */ });
+      child.stdin?.end(options.input);
+    }
     child.on('error', (error) => finish(error));
     child.on('exit', (code) => { exited = { code, inTime: !timedOut }; wait(); });
     child.on('close', (code) => { exited ??= { code, inTime: !timedOut }; settle(); });
