@@ -123,10 +123,11 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
     return chat && session.status === 'running' && session.runId && thread?.runId === session.runId ? [thread.model, thread.effort] : [null, null];
   }));
   const reportedModel = liveModel || usageModel;
-  const knownEffort = liveEffort || (chat && session.config.engine === 'codex' ? effortLabel(session.config.reasoningEffort) : '');
+  const chosenEffort = session.config.engine === 'codex' ? session.config.reasoningEffort : session.config.engine === 'claude' ? session.config.effort : null;
+  const knownEffort = liveEffort || effortLabel(chosenEffort);
   const effort = knownEffort || (liveModel && (engine === 'claude' || engine === 'codex') ? 'Default' : '');
   const shownModel = reportedModel || model || lastModel || '';
-  const headerModel = session.cloud && session.status === 'running' ? 'Cloud terminal' : chat ? chatModelLabel(shownModel, effort, engine === 'gemini') : modelLabel(shownModel) || DEFAULT_MODEL;
+  const headerModel = session.cloud && session.status === 'running' ? 'Cloud terminal' : chat || knownEffort ? chatModelLabel(shownModel, effort, engine === 'gemini') : modelLabel(shownModel) || DEFAULT_MODEL;
   const channel = index + 1;
   // The setup page the error names, if it names one: a plain failure has Retry and Open log in the header.
   const setupView = session.error ? setupTarget(session.error, Boolean(cwd)) : null;

@@ -30,5 +30,5 @@ export function useClaudeModels(wanted: boolean, profile?: string) {
     return () => { active = false; clearInterval(timer); window.removeEventListener('focus', check); };
   }, [wanted, profileId, revision, fallback]);
   const current = result?.profileId === profileId ? result?.catalog : undefined;
-  return { models: current?.models ?? fallback, fallback: current?.source === 'catalog', refresh: () => setRevision(value => value + 1) };
+  return { defaults: current?.defaults, models: current?.models ?? fallback, fallback: current?.source === 'catalog', refresh: () => setRevision(value => value + 1) };
 }

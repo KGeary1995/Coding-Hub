@@ -789,7 +789,7 @@ export class PtyManager {
     const read = this.dependencies.defaultEffort;
     if (!read || event.type !== 'ready' || event.effort || !event.model || run.side || run.oneShot) return;
     const engine = run.session.engine;
-    if (engine === 'claude' ? !run.held : engine !== 'codex' || (run.config?.engine === 'codex' && run.config.reasoningEffort)) return;
+    if (engine === 'claude' ? !run.held || (run.config?.engine === 'claude' && run.config.effort) : engine !== 'codex' || (run.config?.engine === 'codex' && run.config.reasoningEffort)) return;
     const { sessionId, runId } = run.session;
     if (run.effortLookup?.model !== event.model) {
       run.effortLookup = { model: event.model, level: read(run.session, event.model).catch(() => '') };

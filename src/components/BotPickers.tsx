@@ -4,7 +4,8 @@ import type { BotApp, BotEngine, BotSkill } from '../../shared/bots';
 import type { ConfigInventory } from '../../shared/hub';
 import type { CodexModelCatalog, GeminiModelCatalog } from '../../shared/workbench';
 import { appChoices, botModelRule, findChoices, MAX_BOT_APPS, MAX_BOT_SKILLS, skillChoices, validBotModel, type Choice } from '../../shared/bot-pickers';
-import { modelChoices, type ModelChoice } from '../../shared/model-name';
+import { EffortField } from './EffortField';
+import { effortChoices, modelChoices, type ModelChoice } from '../../shared/model-name';
 import { MAX_MODEL_LENGTH } from '../../shared/schemas';
 import { DEFAULT_ACCOUNT } from '../../shared/accounts';
 import { agentModels, choosesModels, useAgentStore } from '../state/agent-store';
@@ -38,14 +39,14 @@ export function BotAccountField({ engine, profile, onChange, saved = false }: { 
   return <label className="ui-field">Account<select aria-label={provider === 'claude' ? 'Bot Claude account' : 'Bot ' + provider + ' account'} value={profile} onChange={(e) => onChange(e.target.value)}><option value="">{DEFAULT_ACCOUNT}</option>{profiles.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}{profile && !profiles.some((item) => item.id === profile) && <option value={profile}>Saved profile · unavailable</option>}</select>
     <small className="ui-hint">The login used by this bot. Add logins in Settings → Accounts.{saved ? ' Saving a change stops its chat, and any reply in progress; it then starts a new conversation on that login.' : ''}</small></label>;
 }
-type Listed = { state: 'loading' } | { state: 'ready'; choices: ModelChoice[] } | { state: 'failed'; error: string };
+type Listed = { state: 'loading' } | { state: 'ready'; choices: ModelChoice[]; defaults?: CodexModelCatalog['defaults'] } | { state: 'failed'; error: string };
 
 /**
  * A bot's model, chosen by name from the list Trace already reads for its agent (shared/model-name.ts `modelChoices`):
  * Claude Code's, Codex's and Gemini CLI's from the CLI, a custom agent's from its definition or ACP
  * server (Hermes' `provider:model`). "Another model…" takes an exact ID; when the list cannot be read, the ID is typed.
  */
-export function BotModelField({ engine, directory, profile, onChange }: { engine: BotEngine; profile?: string; directory: string | null; onChange: (model: string) => void }) {
+export function BotModelField({ engine, directory, profile, onChange }: { engine: BotEngine; profile?: string; directory: string | null; onChange: (engine: BotEngine) => void }) {
   const claude = useClaudeModels(engine.engine === 'claude', profile);
   const agent = useAgentStore((state) => engine.engine === 'custom' ? state.agents.find((item) => item.id === engine.agent) : undefined);
   const takes = engine.engine !== 'custom' || Boolean(agent && choosesModels(agent));
@@ -58,35 +59,43 @@ export function BotModelField({ engine, directory, profile, onChange }: { engine
     let cancelled = false; setListed({ state: 'loading' });
     // Codex's list starts a Codex process in the folder: wait until a typed folder stops changing, as its channel picker does.
     const timer = setTimeout(() => {
-      const ask = engine.engine === 'codex' ? workbench<CodexModelCatalog>({ action: 'codex-models', directory }).then((catalog) => modelChoices({ engine: 'codex', models: catalog.models }, engine.model))
+      let defaults: CodexModelCatalog['defaults'];
+      const ask = engine.engine === 'codex' ? workbench<CodexModelCatalog>({ action: 'codex-models', directory, profileId: profile || undefined }).then((catalog) => { defaults = catalog.defaults; return modelChoices({ engine: 'codex', models: catalog.models }, engine.model); })
         : engine.engine === 'gemini' ? workbench<GeminiModelCatalog>({ action: 'gemini-models' }).then((catalog) => modelChoices({ engine: 'gemini', models: catalog.models }))
           : agentModels(agentId).then((ids) => modelChoices({ engine: 'custom', ids }));
-      void ask.then((choices) => { if (!cancelled) setListed({ state: 'ready', choices }); }).catch((failure: Error) => { if (!cancelled) setListed({ state: 'failed', error: failure.message }); });
+      void ask.then((choices) => { if (!cancelled) setListed({ state: 'ready', choices, defaults }); }).catch((failure: Error) => { if (!cancelled) setListed({ state: 'failed', error: failure.message }); });
     }, engine.engine === 'codex' ? 400 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [key, takes, revision, engine.engine === 'codex' ? directory : null]);
+  }, [key, profile, takes, revision, engine.engine === 'codex' ? directory : null]);
   if (!takes) return <label className="ui-field bot-model">Model<select aria-label="Bot model" value="" disabled><option value="">The agent’s default</option></select>
     <small className="ui-hint">{name} does not take a model from Trace: it uses its own.</small></label>;
-  const ready = engine.engine === 'claude' ? { state: 'ready' as const, choices: claude.models } : listed;
+  const ready = engine.engine === 'claude' ? { state: 'ready' as const, choices: claude.models, defaults: claude.defaults } : listed;
   const choices = ready.state === 'ready' ? ready.choices : [];
   const typed = ready.state === 'failed' || ready.state === 'ready' && !choices.length;
   const custom = other || Boolean(engine.model) && !choices.some((item) => item.id === engine.model);
   const again = ready.state !== 'loading' && <button type="button" className="quiet-button small" onClick={engine.engine === 'claude' ? claude.refresh : () => setRevision((value) => value + 1)}><RefreshCw aria-hidden="true" />Read models again</button>;
-  return <label className="ui-field bot-model">Model
+  const defaults = ready.state === 'ready' ? ready.defaults : undefined;
+  const select = (model: string) => {
+    const next = { ...engine, model };
+    if (next.effort && !effortChoices(next.engine, choices, model, defaults).includes(next.effort)) delete next.effort;
+    onChange(next);
+  };
+  return <><label className="ui-field bot-model">Model
     {ready.state === 'loading' ? <select aria-label="Bot model" value="" disabled><option value="">Loading models…</option></select>
-      : !typed && <select aria-label="Bot model" value={custom ? 'other' : engine.model} onChange={(e) => { const value = e.target.value; setOther(value === 'other'); if (value !== 'other') onChange(value); }}>
+      : !typed && <select aria-label="Bot model" value={custom ? 'other' : engine.model} onChange={(e) => { const value = e.target.value; setOther(value === 'other'); if (value !== 'other') select(value); }}>
         <option value="">The agent’s default</option>
         {choices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         <option value="other">Another model…</option>
       </select>}
-    {ready.state !== 'loading' && (typed || custom) && <input aria-label={typed ? 'Bot model' : 'Bot model ID'} maxLength={MAX_MODEL_LENGTH} value={engine.model} placeholder={typed ? 'The agent’s default' : engine.engine === 'claude' ? 'Model ID or alias, such as opus' : 'Model ID'} spellCheck={false} onChange={(e) => onChange(e.target.value)} />}
+    {ready.state !== 'loading' && (typed || custom) && <input aria-label={typed ? 'Bot model' : 'Bot model ID'} maxLength={MAX_MODEL_LENGTH} value={engine.model} placeholder={typed ? 'The agent’s default' : engine.engine === 'claude' ? 'Model ID or alias, such as opus' : 'Model ID'} spellCheck={false} onChange={(e) => select(e.target.value)} />}
     {!validBotModel(engine.engine, engine.model) && <small className="error-message" role="alert">This model can’t be saved. {botModelRule(engine.engine)} Other changes save while it stays as it was.</small>}
     <small className={ready.state === 'failed' ? 'error-message' : 'ui-hint'} role={ready.state === 'failed' ? 'alert' : undefined}>
       {ready.state === 'loading' ? `Loading ${name}’s models…` : ready.state === 'failed' ? `Could not read ${name}’s models: ${ready.error} Type a model’s exact ID, or leave it blank for the agent’s default.`
         : !choices.length ? `${name} listed no models. Type a model’s exact ID, or leave it blank for the agent’s default.`
           : engine.engine === 'claude' ? (claude.fallback ? 'Showing the Trace catalog. Claude Code did not return a list.' : 'Another model… takes an exact ID or an alias.') : `${choices.length} ${choices.length === 1 ? 'model' : 'models'} ${name} offers.`}</small>
     {again}
-  </label>;
+  </label>
+  {(engine.engine === 'claude' || engine.engine === 'codex') && <EffortField bot engine={engine.engine} models={choices} defaults={defaults} model={engine.model} value={engine.effort} change={effort => onChange({ ...engine, effort: effort || undefined })} />}</>;
 }
 
 type Loaded = { state: 'loading' } | { state: 'ready'; inventory: ConfigInventory } | { state: 'failed'; error: string };

@@ -1,5 +1,11 @@
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
+export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export const isClaudeEffort = (value: unknown): value is typeof CLAUDE_EFFORTS[number] => CLAUDE_EFFORTS.some(level => level === value);
+export function effortChoices(engine: string, models: readonly ModelChoice[], model: string, defaults?: { model?: string }): readonly string[] {
+  return models.find(item => item.id === (model || defaults?.model))?.efforts ?? (engine === 'claude' ? CLAUDE_EFFORTS : ['none', 'low', 'medium', 'high', 'xhigh']);
+}
+
 /** Only short level names are safe to print in both a terminal and a Chat header. */
 export function effortLabel(level: unknown): string {
   return level === 'xhigh' ? 'Extra High' : typeof level === 'string' && /^[a-z]{1,12}$/.test(level) ? capital(level) : '';

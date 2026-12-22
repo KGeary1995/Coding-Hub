@@ -157,11 +157,13 @@ export class ClaudeStream implements ChatStream {
   /** Says hello; Claude then sends approval requests here instead of refusing them, and answers with the commands it runs (`initialize`'s id kept for that). */
   start() { this.initialize = this.ids(); this.line({ type: 'control_request', request_id: this.initialize, request: { subtype: 'initialize', hooks: null } }); }
   private initialize = '';
+  private requestedEffort?: string;
+  private sessionEffort?: string;
   private settings?: { id: string; conversationId: string };
   /** Claude Code reports the applied effort separately. Never forward its settings to the renderer. */
   private ready(message: Record<string, unknown>) {
     const conversationId = text(message.session_id);
-    this.emit({ type: 'ready', conversationId, model: this.model || null });
+    this.emit({ type: 'ready', conversationId, model: this.model || null, ...(this.sessionEffort ? { effort: this.sessionEffort } : {}) });
     if (!this.showEffort || !conversationId || typeof message.per_turn_effort_active !== 'boolean') return;
     this.settings = { id: this.ids(), conversationId };
     this.line({ type: 'control_request', request_id: this.settings.id, request: { subtype: 'get_settings' } });
@@ -229,6 +231,8 @@ export class ClaudeStream implements ChatStream {
   /** Claude Code takes /compact as a message in this mode too (seen with 2.1.332: a compact_boundary, then its result). */
   compact() { this.send('/compact', []); }
   send(message: string, images: ChatImage[]) {
+    const level = /^\/effort\s+(low|medium|high|xhigh|max|auto)$/i.exec(message.trim())?.[1];
+    if (level && !images.length) this.requestedEffort = level.toLowerCase();
     // Stop ended the reply itself just now: the stopped turn's result may still come, and say Stopped (stopNotice). A Stop
     // while nothing was owed stopped no reply of Trace's: it is not carried into the next one (1.72 review).
     this.watch(null); this.ending = null; this.stopNotice ||= (this.stopped && this.owed > 0) || this.stopEnded; this.stopEnded = false; this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
@@ -384,6 +388,16 @@ export class ClaudeStream implements ChatStream {
       const own = usage[this.model] ?? (Object.keys(usage).length === 1 ? Object.values(usage)[0] : undefined);
       if (own && typeof own.contextWindow === 'number' && own.contextWindow > 0) this.emit({ type: 'context-window', size: own.contextWindow });
       const isError = message.is_error === true || (typeof message.subtype === 'string' && message.subtype.startsWith('error'));
+      // A kept chat cannot request settings because its output is journaled. Use only Claude's own command acknowledgement.
+      if (this.requestedEffort && (message.origin as { kind?: unknown } | undefined)?.kind !== 'task-notification') {
+        const requested = this.requestedEffort; this.requestedEffort = undefined;
+        const confirmed = /^(?:Set effort level to|Effort level set to) ([a-z]+)(?: \(this session only\))?(?::|$)/i.exec(text(message.result))?.[1].toLowerCase();
+        if (!isError && !this.stopped && confirmed === requested && text(message.session_id)) {
+          this.settings = undefined;
+          this.sessionEffort = effortLabel(requested);
+          this.emit({ type: 'ready', conversationId: text(message.session_id), model: this.model || null, effort: this.sessionEffort });
+        }
+      }
       // The messages this result answered (2.1.339 lists them) were taken in, echoed or not.
       if (Array.isArray(message.user_message_uuids)) for (const uuid of message.user_message_uuids) this.waiting.delete(text(uuid));
       const notified = (message.origin as { kind?: unknown } | undefined)?.kind === 'task-notification';

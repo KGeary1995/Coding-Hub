@@ -29,6 +29,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   const pick=page.getByLabel('claude model',{exact:true});
   assert.equal(await pick.locator('option[value="claude-opus-fixture"]').textContent(),'Fixture Opus');
   await pick.selectOption('claude-opus-fixture');
+  const effort=page.getByLabel('Reasoning effort',{exact:true});
+  assert.deepEqual(await effort.locator('option').evaluateAll(items=>items.map(item=>item.value)),['','low','medium','high','max']);
+  await effort.selectOption('max');
+  await page.locator('.session-tile').first().locator('.tr-tile-model').filter({hasText:'Max'}).waitFor({state:'attached'});
   await (await tileControl(page,'Engine settings for channel 1')).click();
   const tile=page.locator('.session-tile').nth(1);await (await tileControl(page, 'Engine settings for channel 2')).click();
   // The models Codex lists, chosen by name: its default first, "Another model…" last.
@@ -54,6 +58,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   // IPC and the native PTY; bypassing input with writeSession would miss this path.
   await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('READY')),claude.runId);
   await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('MODEL_OVERRIDE:claude-opus-fixture')),claude.runId);
+  await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('EFFORT_OVERRIDE:max')),claude.runId);
   for(const prompt of ['Review this project','Explain the current changes','Suggest the next task']){
    await first.locator('.xterm-helper-textarea').focus();await page.keyboard.type(prompt);await page.keyboard.press('Enter');
    await page.waitForFunction(({runId,prompt})=>window.events.filter(event=>event.runId===runId&&event.type==='data').map(event=>event.data).join('').includes('ECHO:'+prompt),{runId:claude.runId,prompt});
@@ -71,7 +76,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   // Playwright marks the original Page crashed. Verify the recovered renderer
   // through Electron instead of reusing that permanently cancelled Page scope.
   const result=await app.evaluate(async({BrowserWindow})=>BrowserWindow.getAllWindows().find(window=>window.getTitle()==='Trace').webContents.executeJavaScript('window.codingHub.workbench({action:\"host-health\"})'));assert.equal(result.ok,true);const health=result.value;assert.ok(health.events.some(event=>event.event==='renderer-process-gone'&&['crashed','killed'].includes(event.reason)));assert.ok(!JSON.stringify(health).includes('MODEL_OVERRIDE'));
-  await app.close();app=null;page=await launch();assert.equal((await wb(page,{action:'host-health'})).previousShutdown,'clean');assert.equal((await native(page,'loadWorkspace')).workspace.sessions[1].config.model,'fixture-hidden-model');
+  await app.close();app=null;page=await launch();assert.equal((await wb(page,{action:'host-health'})).previousShutdown,'clean');assert.equal((await native(page,'loadWorkspace')).workspace.sessions[1].config.model,'fixture-hidden-model');assert.equal((await native(page,'loadWorkspace')).workspace.sessions[0].config.effort,'max');
   assert.deepEqual(errors,[]);console.log('PASS: full paginated/hidden CLI model catalog, exact selected model and raw effort delivery, repeated Claude prompt submission using physical Enter through Xterm/IPC/native PTY, software terminal default, private lifecycle diagnostics, renderer crash recovery with Claude process cleanup, saved model persistence and clean restart. Fixture CLIs; the reported Windows host crash cause is not reproduced.');
  }finally{if(app)await app.close().catch(()=>{});await removeFolder(root);}
 })().catch(error=>{console.error(error);process.exitCode=1;});

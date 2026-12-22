@@ -34,7 +34,7 @@ export const botTone = (color: string) => `bot-tone-${Math.max(0, BOT_COLORS.ind
  * A Gemini CLI bot runs only `task` routines: Trace runs no chat for it (the owner's decision). Trace does have Gemini chats
  * (a Round Table's seats, a Gemini chat channel), but a bot's permanent chat is never one.
  */
-export type BotEngine = { engine: 'claude' | 'codex' | 'gemini'; model: string } | { engine: 'custom'; agent: string; model: string };
+export type BotEngine = { engine: 'claude' | 'codex' | 'gemini'; model: string; effort?: string } | { engine: 'custom'; agent: string; model: string; effort?: never };
 export type BotFolder = { kind: 'project'; directory: string } | { kind: 'own' };
 export interface BotSkill { name: string; description: string; instructions: string }
 /** What a skill may hold: the Bots page's, a phone's and a linked computer's saves all keep to these (store.ts and schemas.ts `botSkillSchema` take them from here). */

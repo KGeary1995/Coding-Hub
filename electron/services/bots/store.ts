@@ -1,3 +1,4 @@
+import { isClaudeEffort } from '../../../shared/model-name';
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +39,8 @@ const avatar = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('image'), data: z.string().max(Math.ceil(MAX_AVATAR_BYTES / 3) * 4 + 40).refine(avatarImage, 'Use a PNG, JPEG or WebP picture of at most 96 KB.') }).strict(),
 ]);
 const engine = z.discriminatedUnion('engine', [
-  z.object({ engine: z.enum(['claude', 'codex', 'gemini']), model: text(MAX_MODEL_LENGTH) }).strict(),
+  z.object({ engine: z.enum(['claude', 'codex', 'gemini']), model: text(MAX_MODEL_LENGTH), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).optional() }).strict()
+    .refine(item => !item.effort || item.engine === 'codex' || (item.engine === 'claude' && isClaudeEffort(item.effort)), 'Choose a supported effort level.'),
   z.object({ engine: z.literal('custom'), agent: z.string().regex(AGENT_ID), model: text(200) }).strict(),
 ]);
 const folder = z.discriminatedUnion('kind', [z.object({ kind: z.literal('project'), directory: z.string().min(1).max(4096) }).strict(), z.object({ kind: z.literal('own') }).strict()]);

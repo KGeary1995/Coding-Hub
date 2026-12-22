@@ -298,7 +298,7 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, nameE
       <Section title="Agent and folder">
         <div className="task-form-pair">
           <BotAgentField engine={form.engine} agents={agents} onChange={(engine) => setForm({ ...form, engine, profile: '' })} />
-          <BotModelField profile={form.profile ?? undefined} engine={form.engine} directory={directory} onChange={(model) => setForm({ ...form, engine: { ...form.engine, model } })} />
+          <BotModelField profile={form.profile ?? undefined} engine={form.engine} directory={directory} onChange={(engine) => setForm({ ...form, engine })} />
         </div>
         <BotAccountField engine={form.engine} profile={form.profile ?? ''} saved={Boolean(form.id)} onChange={(profile) => setForm({ ...form, profile })} />
         <label className="ui-field">Folder<select aria-label="Bot folder" value={form.folder.kind} onChange={(e) => setForm({ ...form, folder: e.target.value === 'own' ? { kind: 'own' } : { kind: 'project', directory: '' } })}><option value="own">Its own folder (its own memory)</option><option value="project">A project folder</option></select></label>

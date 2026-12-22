@@ -7,6 +7,15 @@ const info = (engine: 'claude' | 'codex'): EngineInfo => ({ engine, available: t
 const claude = { engine: 'claude' as const, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } };
 
 describe('engine-specific CLI launch policy', () => {
+  it('checks Claude levels at the boundary and sets --effort for local chat and terminal', () => {
+    const request = (effort: string) => ({ sessionId: 'one', cwd: '/p', config: { ...claude, effort }, cols: 80, rows: 24 });
+    for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) {
+      expect(startSessionSchema.safeParse(request(level)).success).toBe(true);
+      for (const chat of [true, false]) expect(buildLaunch({ ...request(level).config, chat }, { ...info('claude'), supportsEffort: true }).args.slice(0, 2)).toEqual(['--effort', level]);
+    }
+    for (const bad of ['none', '--foo', 'auto']) expect(startSessionSchema.safeParse(request(bad)).success).toBe(false);
+    expect(() => buildLaunch(request('high').config, info('claude'))).toThrow(/--effort/);
+  });
   it('inherits local defaults without adding authentication or permission overrides', () => {
     expect(buildLaunch(claude, info('claude'))).toEqual({ args: [], env: {} });
     expect(buildLaunch({ engine: 'codex', model: '', reasoningEffort: null }, info('codex'))).toEqual({ args: [], env: {} });

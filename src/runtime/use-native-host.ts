@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { openSettings } from '../state/settings-section';
 import type { ChannelControl, RemoteChannelChange, RemoteResumeRequest } from '../../shared/remote';
+import { isClaudeEffort } from '../../shared/model-name';
 import { permissionLevel } from '../../shared/schemas';
 import type { ChannelEngine, Session } from '../../shared/types';
 import { HIERARCHY_MODELS, RETIRED_REVIEWER_MODELS, type ChainStep, type RoundTableState } from '../../shared/chat';
@@ -469,6 +470,7 @@ export async function remoteSettings(change: RemoteChannelChange): Promise<strin
   const session = find(); if (!session) return 'That channel is no longer on this computer.';
   // The folder, like the model, changes only while the channel is stopped (the host checked it is one of this computer's projects).
   // Refused before anything is changed, so a change that cannot be made whole does not rename the channel on its way out.
+  if (session.config.engine === 'claude' && change.effort != null && !isClaudeEffort(change.effort)) return 'Choose a Claude Code effort level.';
   const moves = change.directory !== undefined && channelDirectory(session, useWorkspaceStore.getState().rootDirectory) !== change.directory;
   if (moves && (session.status === 'running' || session.status === 'starting')) return 'The folder changes only while the channel is stopped. Stop it, then choose again.';
   if (change.title !== undefined && change.title !== session.title) useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((item) => item.id === session.id ? { ...item, title: change.title! } : item) }));
@@ -478,10 +480,11 @@ export async function remoteSettings(change: RemoteChannelChange): Promise<strin
   if (change.permissions !== undefined && change.permissions !== permissionLevel(session.config)) { const error = await setPermissions(session.id, change.permissions); if (error) return error; }
   const now = find(); if (!now || !isAgentConfig(now.config)) return 'That channel is no longer on this computer.';
   const config = now.config; const model = change.model ?? config.model;
-  const effort = config.engine === 'codex' ? (change.effort !== undefined ? change.effort : config.reasoningEffort) : null;
-  if (model === config.model && (config.engine !== 'codex' || effort === config.reasoningEffort)) return undefined;
-  if (now.status === 'running' || now.status === 'starting') return `The ${config.engine === 'codex' ? 'model and reasoning effort change' : 'model changes'} only while the channel is stopped. Stop it, then choose again.`;
-  useWorkspaceStore.getState().updateConfig(now.id, config.engine === 'codex' ? { ...config, model, reasoningEffort: effort } : { ...config, model });
+  const current = config.engine === 'codex' ? config.reasoningEffort : config.engine === 'claude' ? config.effort ?? null : null;
+  const effort = change.effort !== undefined ? change.effort : current;
+  if (model === config.model && current === effort) return undefined;
+  if (now.status === 'running' || now.status === 'starting') return `The ${config.engine === 'codex' || config.engine === 'claude' ? 'model and reasoning effort change' : 'model changes'} only while the channel is stopped. Stop it, then choose again.`;
+  useWorkspaceStore.getState().updateConfig(now.id, config.engine === 'codex' ? { ...config, model, reasoningEffort: effort } : config.engine === 'claude' ? { ...config, model, effort: effort ?? undefined } : { ...config, model });
   return undefined;
 }
 /** A linked computer's + Channel: adds the channel here, as this window's own + Channel does. */

@@ -6,6 +6,16 @@ export class HubError extends Error {
   constructor(public code: string, message: string) { super(message); }
 }
 
+export function effortArgs(engine: 'claude' | 'codex', effort?: string, info?: EngineInfo): string[] {
+  if (!effort) return [];
+  if (engine === 'claude') {
+    if (info && !info.supportsEffort) throw new HubError('UNSUPPORTED_REASONING', 'Update Claude Code to use --effort or choose CLI default.');
+    return ['--effort', effort];
+  }
+  if (info && !info.supportsConfig) throw new HubError('UNSUPPORTED_REASONING', 'This Codex version does not advertise --config. Use CLI default reasoning or update Codex.');
+  return ['--config', `model_reasoning_effort=${JSON.stringify(effort)}`];
+}
+
 /** Fixed flags + argument arrays; normal CLI approval/authentication behavior is inherited. */
 /**
  * A Round Table's Gemini seat: agy's agent protocol server, with no flags. Its model and plan mode are set in the
@@ -26,10 +36,7 @@ export function buildLaunch(config: CLIEngineConfig, engine: EngineInfo): { args
     args.push('--model', config.model);
   }
   if (config.engine === 'codex') {
-    if (config.reasoningEffort !== null) {
-      if (!engine.supportsConfig) throw new HubError('UNSUPPORTED_REASONING', 'This Codex version does not advertise --config. Use CLI default reasoning or update Codex.');
-      args.push('--config', `model_reasoning_effort=${JSON.stringify(config.reasoningEffort)}`);
-    }
+    args.push(...effortArgs('codex', config.reasoningEffort ?? undefined, engine));
     if (engine.supportsNoDaemon) args.push('--no-daemon');
   } else if (config.engine === 'gemini') {
     // agy reports working, waiting for you (with the question) and done over OSC 7501 when told to (1.4.0+).
@@ -47,6 +54,7 @@ export function buildLaunch(config: CLIEngineConfig, engine: EngineInfo): { args
       if (config.tokenLimits.maxOutputTokens !== null && config.thinking.budget_tokens >= config.tokenLimits.maxOutputTokens) throw new HubError('INVALID_TOKEN_LIMITS', 'The thinking budget must be smaller than maximum output tokens.');
       env.MAX_THINKING_TOKENS = String(config.thinking.budget_tokens);
     }
+    args.push(...effortArgs('claude', config.effort, engine));
     if (config.chrome) {
       if (!engine.supportsChrome) throw new HubError('UNSUPPORTED_CHROME', 'This Claude Code version does not advertise --chrome. Turn off Claude in Chrome for this channel, or update Claude Code.');
       args.push('--chrome');

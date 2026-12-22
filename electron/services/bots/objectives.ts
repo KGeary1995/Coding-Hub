@@ -205,7 +205,7 @@ export class Objectives {
       if (g.calls >= g.options.maxCalls || g.tokens >= g.options.maxTokens) fail('The objective reached its call or token budget.');
       if (!this.services.reserve(bot, randomUUID())) fail(bot.name + ' reached its daily run limit. Resume after the limit resets.');
       g.calls++; this.save(g);
-      const spawn = await this.host.prepare(bot, () => dailyArgs(engine, bot.engine.model), prompt, profile);
+      const spawn = await this.host.prepare(bot, info => dailyArgs(engine, bot.engine.model, bot.engine.effort, info), prompt, profile);
       this.current(g, bot);
       const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-objective-'));
       const active = this.active.get(bot.id)!;

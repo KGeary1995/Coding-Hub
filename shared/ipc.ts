@@ -50,6 +50,7 @@ export interface EngineInfo {
   supportsPermissions?: boolean;
   /** Claude's --chrome (Claude in Chrome). */
   supportsChrome?: boolean;
+  supportsEffort?: boolean;
   authentication?: { state: 'authenticated' | 'not-authenticated' | 'unknown'; checkedAt: string; message: string };
   checkedAt?: string;
   error: string | null;

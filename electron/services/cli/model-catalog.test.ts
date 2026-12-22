@@ -35,6 +35,8 @@ describe('official CLI model catalog discovery',()=>{
    {value:'bad',displayName:'Bad\nname'}, {value:'x',displayName:'X',resolvedModel:'--flag'}
   ])).toEqual([{id:'claude-opus-5-6',name:'Opus 5.6'},{id:'claude-sonnet-5-6',name:'Sonnet 5.6'},{id:'claude-next[1m]',name:'Next'}]);
   expect(parseClaudeModels(null)).toEqual([]);
+  expect(parseClaudeModels([{value:'opus',displayName:'Opus',supportedEffortLevels:['low','low','--bad','max']},
+    {value:'small',displayName:'Small',supportsEffort:false}])).toEqual([{id:'opus',name:'Opus',efforts:['low','max']},{id:'small',name:'Small',efforts:[]}]);
  });
  it('discovers Claude models independently per account without a turn and refreshes on request',async()=>{
   const program = `
