@@ -38,6 +38,8 @@ To keep a development copy away from your real data, set `CODING_HUB_STORAGE_DIR
 
 ## Team objective checks
 
+Set `TRACE_WORKER_SMOKE=1` and run `npm test -- electron/services/bots/objective-sandbox.test.ts` with local Docker and `node:22-bookworm` installed. This exercises the offline worker with synthetic source and scripted model decisions. It checks isolation, edits, export selection, cancellation and cleanup without a provider call.
+
 Run `npm test -- electron/services/bots/objectives.test.ts` for temporary Git worktrees, bounded repairs, profiles and intercepted draft delivery. After `npm run build`, run `node scripts/lib/bot-room-smoke.cjs --capacity` for the Electron dashboard. With local Docker running and `node:22-bookworm` pulled, `node scripts/objective-docker-smoke.cjs` exercises a disposable npm fixture with container networking disabled. It tests the staged tree and filesystem boundary, then runs an objective with stand-in agents through a real Docker failure, repair, passing check and final review.
 
 Run `npm test -- electron/services/bots/team-service.test.ts phone/screens.test.tsx` for objective controls over paired HTTP and the phone display. `npm run test:remote` exercises the phone in Electron with a sample progress response and the real server rejecting watch-only and stale commands.

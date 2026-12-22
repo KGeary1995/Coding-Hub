@@ -11,8 +11,8 @@ import { redactSecrets } from './threats';
 
 const image = 'node:22-bookworm';
 function fail(message: string): never { throw new HubError('OBJECTIVE_CHECK', message); }
-const docker = process.platform === 'win32' ? 'docker.exe' : 'docker';
-function environment() {
+export const docker = process.platform === 'win32' ? 'docker.exe' : 'docker';
+export function environment() {
   const env = hostEnvironment();
   for (const key of Object.keys(env)) if (/^DOCKER_(?:HOST|CONTEXT|TLS|TLS_VERIFY|CERT_PATH)$/i.test(key)) delete env[key];
   const key = Object.keys(env).find(k => k.toUpperCase() === 'PATH') ?? 'PATH';
@@ -31,8 +31,15 @@ export async function dockerEndpoint(remote: boolean) {
   return host;
 }
 export async function requireImage(endpoint: string) {
-  await cli(['--host', endpoint, 'image', 'inspect', '--format', '{{.Id}}', image])
+  await localImage(endpoint);
+}
+
+export async function localImage(endpoint: string) {
+  const result = await cli(['--host', endpoint, 'image', 'inspect', '--format', '{{.Id}}', image])
     .catch(() => fail('Start Docker and run docker pull node:22-bookworm on the selected engine before checking.'));
+  const id = result.stdout.toString().trim();
+  if (!/^sha256:[a-f0-9]{64}$/.test(id)) fail('Docker did not report a valid image ID.');
+  return id;
 }
 
 /** Only a tree and its blobs cross the boundary. No host mounts, Git history, user config, model access or host shell. */
@@ -54,14 +61,22 @@ export async function dockerCheck(dir: string, tree: string, endpoint: string, r
     'npm run typecheck --if-present && npm run type-check --if-present || exit 13',
     'npm test || exit 14',
   ];
+  const args = ['--host', endpoint, ...containerArgs(name, network, image), '/bin/sh', '-c', commands.join('\n')];
+  return runChecks(args, pack.stdout, signal, at, tree, endpoint, name);
+}
+
+export function containerArgs(name: string, network: boolean, reference: string, detached = false) {
   // Docker can inject credentials from proxy settings even without an explicit --env.
   const proxies = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'FTP_PROXY'].flatMap(key => ['--env', key + '=', '--env', key.toLowerCase() + '=']);
-  const args = ['--host', endpoint, 'run', '--rm', '--pull=never', '--name', name, '--interactive', '--read-only', '--user', '1000:1000',
+  return ['run', '--rm', '--pull=never', '--name', name, detached ? '--detach' : '--interactive', '--read-only', '--user', '1000:1000',
     '--network', network ? 'bridge' : 'none', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=256', '--cpus=2', '--memory=4g',
     '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=3g,mode=1777', '--env', 'HOME=/tmp', '--env', 'CI=true', '--log-driver=none', ...proxies,
-    '--entrypoint', '/usr/bin/timeout', image, '--kill-after=5s', '600', '/bin/sh', '-c', commands.join('\n')];
+    '--entrypoint', '/usr/bin/timeout', reference, '--kill-after=5s', '600'];
+}
+
+async function runChecks(args: string[], input: Buffer, signal: AbortSignal, at: number, tree: string, endpoint: string, name: string): Promise<ObjectiveCheck> {
   try {
-    await execFileTree(docker, args, { input: pack.stdout, env: environment(), signal, timeout: 630000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    await execFileTree(docker, args, { input, env: environment(), signal, timeout: 630000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
     return { at, duration: Date.now() - at, tree, passed: true, summary: 'Docker passed npm test and any typecheck scripts.' };
   } catch (error) {
     const e = error as TreeError;

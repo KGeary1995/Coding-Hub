@@ -9,7 +9,7 @@ const initial: GoalOptions = { objective: '', edits: false, draft: false, accoun
 const when = (at: string | number) => new Date(at).toLocaleTimeString();
 const number = (n: number) => n.toLocaleString();
 
-const modes = { separate: 'Separate worktrees', combined: 'One combined worktree', docker: 'Combined with local Docker checks', remote: 'Combined with remote Docker checks' };
+const modes = { separate: 'Separate worktrees', combined: 'One combined worktree', sandbox: 'Offline Docker workers', docker: 'Combined with local Docker checks', remote: 'Combined with remote Docker checks' };
 
 function RunReport({ job, who }: { job: ObjectiveReport; who(id: string): string }) {
   return <>
@@ -130,6 +130,7 @@ export function TeamDashboard({ directory, team }: { directory: string; team: Bo
             <label>Workflow<select value={options.mode ?? 'separate'} onChange={e => set({ ...options, mode: e.target.value as ObjectiveMode, repairs: 0, network: false, draft: false })}>
               {Object.entries(modes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             <small>{!options.mode || options.mode === 'separate' ? 'Jobs work independently from the same commit.' : 'Jobs run in order and see earlier edits. One branch holds the reviewed changes.'}</small>
+            {options.mode === 'sandbox' && <p>Workers run commands on filtered source copies in local Docker with networking off. Their CLI stays on this computer with tools disabled. Only reviewed text edits reach the combined worktree. Requires node:22-bookworm. No automatic npm checks.</p>}
             {docker && <>
               <p>{options.mode === 'remote' ? 'The full tracked tree goes to the SSH Docker context trace-cloud.' : 'The full tracked tree goes to your local Docker engine.'} Checks require node:22-bookworm and npm test. Failed output can go to the team.</p>
               <label>Repair attempts<input type="number" min={0} max={3} value={options.repairs ?? 0} onChange={e => set({ ...options, repairs: Number(e.target.value) })}/></label>
