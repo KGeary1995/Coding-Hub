@@ -1,5 +1,11 @@
 ## What's new
 
+1.91.1 adds reasoning effort controls for channels and bots, fixes the Claude chat header, and introduces offline Docker workers for Team Objectives.
+
+- **Choose reasoning effort.** In Engine settings, select a level for a stopped Claude Code channel. In Bot settings, choose a level for each Claude Code or Codex bot. Leave CLI default selected to keep the provider’s settings. Existing bots keep their defaults.
+- **See Claude’s current effort.** When Claude Code confirms a change such as `/effort high` in a running chat, the header updates for that session.
+- **Run Team Objective commands in Docker.** Enable reviewed source edits and choose Offline Docker workers. Workers run commands on filtered copies of tracked source files without network access or host mounts. The local CLI sends context and selected output to your provider. The team lead reviews proposed edits before they reach the worktree. You still decide when to merge. This optional workflow requires local Docker and the `node:22-bookworm` image.
+
 1.91.0 adds a preview of provider-hosted terminal sessions and finds Claude models for each account.
 
 - **See new Claude models automatically.** Channels, bots, Round Table and phone settings use the models Claude Code reports for the account. If it cannot list them, Trace keeps a fallback list. Existing selections stay in place. Cost estimates now include Opus 5.6 and Sonnet 5.6.
