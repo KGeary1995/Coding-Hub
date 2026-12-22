@@ -25,7 +25,7 @@ const daily = z.object({
   ask: z.string().min(1).max(3600), lastDay: z.string().regex(/^\d{4}-\d\d-\d\d$/).optional(),
 }).strict();
 /** `inbox`: the folder the person chose for this team's inbox (section 23.14), an absolute path; none: off. */
-const teamSchema = z.object({ fileReviewer: z.uuid().optional(), daily: daily.optional(), inbox: z.string().min(1).max(4096).optional(), id: z.uuid(), directory: z.string().min(1).max(4096), paused: z.boolean(), lead: z.uuid().nullable(), createdAt: z.iso.datetime() }).strip();
+const teamSchema = z.object({ fileReviewer: z.uuid().optional(), projectChecks: z.boolean().optional(), daily: daily.optional(), inbox: z.string().min(1).max(4096).optional(), id: z.uuid(), directory: z.string().min(1).max(4096), paused: z.boolean(), lead: z.uuid().nullable(), createdAt: z.iso.datetime() }).strip();
 /** `was`: the title a bot had before it became its team's lead, given back when it no longer leads. */
 const memberSchema = z.object({ role: z.string().max(40), was: z.string().max(120).optional() }).strip();
 /** Keys a later Trace adds are dropped on read, not a reason to refuse the file (as bots-extra.json). */
@@ -87,7 +87,7 @@ export class BotTeams {
   /** Changes a team's record (made when it has none). */
   change(directory: string, edit: (team: BotTeamRecord) => BotTeamRecord): BotTeamRecord {
     const id = this.ensure(directory).id; const data = this.data(); let changed!: BotTeamRecord;
-    this.write({ ...data, teams: data.teams.map((team) => { if (team.id !== id) return team; changed = edit(team); if (changed.lead !== team.lead) delete changed.fileReviewer; return changed; }) }); return changed;
+    this.write({ ...data, teams: data.teams.map((team) => { if (team.id !== id) return team; changed = edit(team); if (changed.lead !== team.lead) { delete changed.fileReviewer; delete changed.projectChecks; } return changed; }) }); return changed;
   }
   /** Takes a team's record out and gives it back (none when it had none): its bots are removed by the caller. */
   remove(directory: string): BotTeamRecord | null { const data = this.data(); const found = this.record(directory, data); if (!found) return null; this.write({ ...data, teams: data.teams.filter((team) => team.id !== found.id) }); return found; }

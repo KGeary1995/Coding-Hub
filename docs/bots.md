@@ -2853,6 +2853,28 @@ Trace checks the team, turn, pending operation and file again before sending a o
 decision in the room. An uncertain reply, missing details, a changed file, a timeout or a failed check leaves the
 request for you. No session-wide permission is granted.
 
+#### Optional read-only Git checks
+
+After enabling file review, select **Let the lead review read-only Git checks** under the same lead and confirm
+the project. File review alone leaves this off. Disabling file review or changing the lead clears both choices.
+The lead keeps its own assigned responsibilities, including PR coordination, while teammates report blockers.
+
+A specialist on an eligible delegated job can request one check by replying with exactly one of these lines.
+
+| Reply | What Trace returns |
+| --- | --- |
+| `Project check: status` | Git status for ordinary source paths |
+| `Project check: files` | Tracked source paths |
+| `Project check: revision` | The current HEAD commit |
+| `Project check: diff-check` | A whitespace check against HEAD |
+
+The lead reviews the check in a separate tool-free call under the same daily budget. An approval runs only the
+fixed check in a local repository root with its own Git directory. Git must support `--no-lazy-fetch`. If it cannot run offline, the check fails.
+The filtered result or a decline goes back
+to the teammate in the same job, with the same time limit. Failure or uncertainty stops the check. Trace never
+treats text from the teammate as a command. A CLI permission card for a command still needs you. This setting
+cannot grant shell access, create a worktree, run project scripts, publish a branch or merge a PR.
+
 Run `node scripts/lib/bot-room-smoke.cjs --lead-files` after a build to exercise a one-time approval with the
 stand-in Codex CLI in a temporary project.
 

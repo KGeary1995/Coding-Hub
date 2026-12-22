@@ -36,20 +36,23 @@ function setting(key: string, value: string) {
  * for every `submodule.<name>.ignore` set in config or `.gitmodules` (worktree file, else index, else HEAD), which
  * would win over it. Status and diff should also pass `--ignore-submodules=dirty`, which wins over both.
  */
-export async function readOnlyGitOptions(cwd: string): Promise<string[]> {
+export async function readOnlyGitOptions(cwd: string, offline = false): Promise<string[]> {
   const options = noHookGitOptions();
+  // Delegated checks must not fetch missing blobs, refresh the index or run even global filter drivers.
+  if (offline) options.push('--no-lazy-fetch', '--no-optional-locks');
   // A blob lookup loads the index, which starts the repository's fsmonitor: `options` keep it off.
   // allSettled: a failed read must not leave the other Git processes running behind the rejection.
   const reads = await Promise.allSettled([gitText(['-C', cwd, 'config', '--show-scope', '--name-only', '--get-regexp', `^filter\\.|${IGNORE}`]), gitText(['-C', cwd, 'rev-parse', '--show-toplevel']), ...[':.gitmodules', 'HEAD:.gitmodules'].map((blob) => gitText([...options, '-C', cwd, 'config', '--blob', blob, '--name-only', '--get-regexp', IGNORE]))]);
   const failed = reads.find((read): read is PromiseRejectedResult => read.status === 'rejected'); if (failed) throw failed.reason;
   const [listed, top, indexed, committed] = reads.map((read) => (read as PromiseFulfilledResult<string>).value);
+  if (offline && (!top.trim() || path.resolve(top.trim()) !== cwd)) throw new HubError('GIT_UNSAFE_CONFIG', 'Choose a local repository root.');
   const modules = top.trim() ? path.join(top.trim(), '.gitmodules') : ''; const present = modules ? await fs.promises.stat(modules).then((stat) => stat.isFile(), () => false) : false;
   const working = present ? await gitText(['config', '--file', modules, '--name-only', '--get-regexp', IGNORE]) : '';
   const drivers = new Set<string>(); const submodules = new Set<string>();
   // Scoped lines are `<scope>\t<name>`; a name may hold spaces, so never split on them.
   for (const line of listed.split('\n').map((item) => item.replace(/\r$/, ''))) {
     const [scope, name = ''] = line.split('\t'); const filter = /^filter\.(.+)\.[^.]+$/i.exec(name); const ignore = /^submodule\.(.+)\.ignore$/.exec(name);
-    if (filter && /^(local|worktree)$/i.test(scope)) drivers.add(filter[1]); if (ignore) submodules.add(ignore[1]);
+    if (filter && (offline || /^(local|worktree)$/i.test(scope))) drivers.add(filter[1]); if (ignore) submodules.add(ignore[1]);
   }
   for (const line of [indexed, committed, working].join('\n').split('\n').map((item) => item.replace(/\r$/, ''))) { const ignore = /^submodule\.(.+)\.ignore$/.exec(line); if (ignore) submodules.add(ignore[1]); }
   options.push('-c', 'diff.ignoreSubmodules=dirty');

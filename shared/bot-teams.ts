@@ -18,7 +18,7 @@ export interface BotTeam<B extends TeamBot = BotView> {
   /** The folder's last part (with its parent folder when two teams' folders end alike), or OWN_TEAM_NAME. */ name: string;
   /** The project folder as its first bot wrote it; none for the own-folder group. */ directory: string | null;
   bots: B[];
-  /** From its record: the whole team is paused, and the bot that leads it (none without a record, or when that bot is no longer in it). */ paused: boolean; lead: string | null; fileReviewer?: string;
+  /** From its record: the whole team is paused, and the bot that leads it (none without a record, or when that bot is no longer in it). */ paused: boolean; lead: string | null; fileReviewer?: string; projectChecks?: boolean;
   /** Across its bots: lessons waiting for the person, skills offered, bots with something wrong, and bots running something now. */ pending: number; offers: number; problems: number; working: number;
 }
 /**
@@ -66,7 +66,7 @@ export function botTeams<B extends TeamBot>(bots: readonly B[], records: readonl
     team.bots.push(bot); team.pending += bot.learning?.pending ?? 0; team.offers += offersOf(bot); if (botProblem(bot)) team.problems += 1; if (bot.state === 'running') team.working += 1;
   }
   // A record adds a team that has no bots yet, its pause, and its lead while that bot is in it.
-  for (const record of records) { const team = made(teamKey({ kind: 'project', directory: record.directory }), record.directory); team.paused = record.paused; team.lead = team.bots.some((bot) => bot.id === record.lead) ? record.lead : null; if (team.lead && record.fileReviewer === team.lead) team.fileReviewer = team.lead; }
+  for (const record of records) { const team = made(teamKey({ kind: 'project', directory: record.directory }), record.directory); team.paused = record.paused; team.lead = team.bots.some((bot) => bot.id === record.lead) ? record.lead : null; if (team.lead && record.fileReviewer === team.lead) { team.fileReviewer = team.lead; if (record.projectChecks) team.projectChecks = true; } }
   const list = [...teams.values()]; const same = (name: string) => list.filter((team) => team.directory !== null && team.name.toLowerCase() === name.toLowerCase());
   for (const team of list.filter((item) => item.directory !== null && same(item.name).length > 1)) team.name = last(team.directory!, 2) || team.name;
   for (const team of list.filter((item) => item.directory !== null && same(item.name).length > 1)) team.name = team.directory!;

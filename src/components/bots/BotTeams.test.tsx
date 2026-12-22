@@ -147,6 +147,8 @@ describe('the details beside a bot', () => {
     const lead: BotView = { ...scout, lead: true };
     const team = { ...teams[1], lead: lead.id, fileReviewer: lead.id };
     expect(desk('about', { bot: lead, team })).toMatch(/<input type="checkbox" checked=""\/>Let Scout decide verified file requests/);
+    expect(desk('about', { bot: lead, team })).toContain('Let Scout review read-only Git checks');
+    expect(desk('about', { bot: lead, team: { ...team, fileReviewer: undefined } })).not.toContain('read-only Git checks');
     expect(desk('about', { bot: lead, team: { ...team, fileReviewer: undefined } })).toContain('<input type="checkbox"/>Let Scout decide');
     expect(desk('about', { bot: vera, team })).not.toContain('decide verified file requests');
   });

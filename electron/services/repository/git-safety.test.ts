@@ -24,6 +24,10 @@ describe('reading a repository', () => {
     execFileSync('git', ['--no-pager', ...safe, 'diff', '--no-ext-diff', '--no-textconv'], { cwd: repo, stdio: 'pipe' });
     expect(fs.existsSync(marker)).toBe(false);
     expect(safe).toEqual(expect.arrayContaining(['core.fsmonitor=false', 'filter.evil.clean=', 'filter.evil.process=', 'filter.evil.required=false']));
+    const offline = await readOnlyGitOptions(repo, true);
+    expect(offline).toEqual(expect.arrayContaining(['--no-lazy-fetch', '--no-optional-locks', 'filter.evil.clean=']));
+    git(...offline, 'status', '--porcelain');
+    expect(fs.existsSync(marker)).toBe(false);
     // Without the options the same status runs the repository's filter (the problem this guards against).
     execFileSync('git', ['-c', 'core.fsmonitor=false', 'diff', '--no-ext-diff', '--no-textconv'], { cwd: repo, stdio: 'pipe' });
     expect(fs.existsSync(marker)).toBe(true);

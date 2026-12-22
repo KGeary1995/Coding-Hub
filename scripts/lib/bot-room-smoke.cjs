@@ -204,16 +204,21 @@ async function botRoomSmoke({ restart = false, approvals = restart, resize = fal
       // Only this fixture's native opt-in dialog. The pending CLI card must be answered by the host itself.
       await app.evaluate(({ dialog }) => {
         const original = dialog.showMessageBox;
-        dialog.showMessageBox = (...args) => args.at(-1)?.title === 'Team file requests' ? Promise.resolve({ response: 0 }) : original.apply(dialog, args);
+        dialog.showMessageBox = (...args) => ['Team file requests', 'Team project checks'].includes(args.at(-1)?.title) ? Promise.resolve({ response: 0 }) : original.apply(dialog, args);
       });
       const data = await ok({ action: 'bot-team-files', directory: project, botId: scout.id, enabled: true });
       assert.equal(data.teams[0].fileReviewer, scout.id);
+      assert.equal(data.teams[0].projectChecks, undefined);
+      const checks = await ok({ action: 'bot-team-files', directory: project, botId: scout.id, enabled: true, checks: true });
+      assert.equal(checks.teams[0].projectChecks, true);
       await say('handoff Tess verify file review');
       await until(async () => (await room()).messages.some((message) => message.kind === 'note' && message.text.includes('Scout approved Tess')), 'lead decision in the room', 60000);
+      await until(async () => (await botChatLog(log)).some(line => line.type === 'recv' && line.text.includes('"operation":"files","result":"README.md"')), 'reviewed Git result reaches the delegated chat', 60000);
       const entries = await botChatLog(log);
-      assert.deepEqual(entries.filter((line) => line.type === 'lead-review').map((line) => line.decision), ['APPROVE']);
+      assert.deepEqual(entries.filter((line) => line.type === 'lead-review').map((line) => line.decision), ['APPROVE', 'APPROVE']);
+      assert.equal(entries.filter(line => line.type === 'codex-answer').length, 1);
       await until(async () => (await botChatLog(log)).some((line) => line.type === 'codex-answer' && line.decision === 'accept'), 'one-time decision reaches the CLI');
-      assert.deepEqual(errors, []); console.log('PASS: the team lead approved one verified project edit through the live bot chat.'); return;
+      assert.deepEqual(errors, []); console.log('PASS: the team lead approved one edit and a separate read-only project check in the live bot chat.'); return;
     }
     if (restart) {
       await say('/panel @Vera @Tess Independent panel smoke panel shell check restart');

@@ -32,7 +32,7 @@ if (ENGINE === 'codex' && args[0] === 'exec' && args.includes('--ephemeral') && 
   process.stdin.on('data', (chunk) => { input += chunk; });
   process.stdin.on('end', () => {
     const review = JSON.parse(input.trim().split('\n').at(-1));
-    const decision = review.file === 'README.md' && review.action === 'edit' && review.assignment === 'verify file review' ? 'APPROVE' : 'DEFER';
+    const decision = ((review.file === 'README.md' && review.action === 'edit') || review.operation === 'files') && review.assignment === 'verify file review' ? 'APPROVE' : 'DEFER';
     log({ type: 'lead-review', decision });
     out({ type: 'item.completed', item: { type: 'agent_message', text: decision } }); out({ type: 'turn.completed' });
   });
@@ -52,7 +52,7 @@ if (ENGINE === 'codex' && args[0] === 'exec' && args.includes('--ephemeral') && 
       }
       const decision = message.result.decision;
       log({ type: 'codex-answer', decision });
-      out({ method: 'item/completed', params: { threadId: thread, item: { type: 'agentMessage', id: randomUUID(), text: pending.panel && decision === 'accept' ? 'REPORT: README.md:1 | fixture evidence' : 'Decision: ' + decision } } });
+      out({ method: 'item/completed', params: { threadId: thread, item: { type: 'agentMessage', id: randomUUID(), text: pending.check && decision === 'accept' ? 'Project check: files' : pending.panel && decision === 'accept' ? 'REPORT: README.md:1 | fixture evidence' : 'Decision: ' + decision } } });
       out({ method: 'turn/completed', params: { threadId: thread, turn: { id: pending.id, status: 'completed' } } });
       pending = null; return;
     }
@@ -73,7 +73,7 @@ if (ENGINE === 'codex' && args[0] === 'exec' && args.includes('--ephemeral') && 
       out({ id: message.id, result: { turn: { id } } });
       out({ method: 'turn/started', params: { threadId: thread, turn: { id } } });
       if (text.includes('verify file review') && text.includes('the team lead, handed you this request')) {
-        pending = { id };
+        pending = { id, check: text.includes('Project check: files') };
         out({ method: 'item/started', params: { threadId: thread, turnId: id, item: { type: 'fileChange', id: item, changes: [
           { path: path.join(process.cwd(), 'README.md'), kind: { type: 'update', movePath: null }, diff: '+Fixture heading' },
         ] } } });
