@@ -1,4 +1,4 @@
-export type ObjectiveMode = 'separate' | 'combined' | 'docker' | 'remote';
+export type ObjectiveMode = 'separate' | 'combined' | 'docker' | 'remote' | 'sandbox';
 export interface ObjectiveCheck {
   at: number; duration: number; tree: string; passed: boolean; summary: string;
 }

@@ -1,3 +1,4 @@
+import * as worker from './objective-sandbox';
 import * as checks from './objective-checks';
 import * as delivery from '../workbench/delivery';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -60,7 +61,7 @@ function setup(replies: unknown[]) {
   const start = async (change = {}) => (await ops.execute({ action: 'bot-ops-start', directory, options: { ...options, ...change } })).goal!;
   const read = async (service = ops) => (await service.execute({ action: 'bot-ops', directory })).goal!;
   const wait = async (service = ops) => {
-    for (let i = 0; i < 500 && service.running; i++) await new Promise(r => setTimeout(r, 30));
+    for (let i = 0; i < 1000 && service.running; i++) await new Promise(r => setTimeout(r, 30));
     const g = await read(service); expect(g.state, g.status).not.toBe('running'); return g;
   };
   return { ops, team, directory, start, wait, read, calls, alerts, accounts, objectives, open, root };
@@ -169,6 +170,44 @@ function docker(passes: boolean[]) {
     tree, at: Date.now(), duration: 5, passed: passes.shift() ?? false, summary: 'fixture check',
   }));
 }
+
+it('reviews sandbox exports before staging and charges the worker budget', async () => {
+  const check = docker([]);
+  const sandbox = vi.spyOn(worker, 'runSandbox').mockImplementation(async (_, endpoint, edit, signal, decide) => {
+    expect(endpoint).toBe('unix:///test.sock'); expect(edit).toBe(true); expect(signal.aborted).toBe(false);
+    expect(await decide('file.ts', '')).toEqual({ command: 'cat file.ts' });
+    expect(await decide('file.ts', 'old')).toEqual({ result: 'Added', files: ['added.ts'] });
+    return add;
+  });
+  const f = setup([{ jobs: [writer] }, { command: 'cat file.ts' }, { result: 'Added', files: ['added.ts'] }, accept, done, accept]);
+  await expect(f.start({ mode: 'sandbox', edits: true, network: true })).rejects.toThrow();
+  await f.start({ mode: 'sandbox', edits: true });
+  const g = await f.wait();
+  expect(g.state, g.status).toBe('done');
+  expect(g.jobs[0].review).toBe(accept.reason);
+  expect(g.calls).toBe(6); expect(g.finalReview?.approved).toBe(true);
+  expect(sandbox).toHaveBeenCalledOnce(); expect(check).not.toHaveBeenCalled();
+  expect(fs.existsSync(path.join(f.directory, 'added.ts'))).toBe(false);
+  expect(fs.existsSync(path.join(g.jobs[0].tree!.directory, 'added.ts'))).toBe(true);
+}, 45000);
+
+it('discards sandbox edits when the lead defers and leaves the worktree unchanged', async () => {
+  docker([]);
+  vi.spyOn(worker, 'runSandbox').mockResolvedValue(add);
+  const f = setup([{ jobs: [writer] }, { decision: 'defer', reason: 'Needs owner review' }]);
+  await f.start({ mode: 'sandbox', edits: true }); const g = await f.wait();
+  expect(g.state).toBe('blocked'); expect(g.status).toContain('Needs owner review');
+  expect(fs.existsSync(path.join(g.jobs[0].tree!.directory, 'added.ts'))).toBe(false);
+}, 30000);
+
+it('blocks without falling back to host operations on sandbox failure', async () => {
+  docker([]);
+  vi.spyOn(worker, 'runSandbox').mockRejectedValue(new Error('Docker unavailable'));
+  const f = setup([{ jobs: [writer] }]);
+  await f.start({ mode: 'sandbox', edits: true }); const g = await f.wait();
+  expect(g.state).toBe('blocked'); expect(f.calls).toHaveLength(1);
+  expect(g.snapshot).toBeUndefined();
+}, 30000);
 
 it('stacks reviewed edits, retains the original checkout and archives redacted reports across restart', async () => {
   const f = setup([{ jobs: [writer, { ...writer, assignment: 'Revise the addition', after: [1] }] }, add, accept, readAdded, accept, revise, accept, done, accept,

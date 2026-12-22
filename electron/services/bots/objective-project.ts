@@ -60,6 +60,24 @@ export async function projectBase(folder: string, draft: boolean) {
   return { base, origin: origin ?? '' };
 }
 
+/** Only eligible tracked text enters a worker. Yield during large snapshots so pausing still works. */
+export async function sandboxSources(folder: string, signal: AbortSignal) {
+  const files = new Map<string, string>();
+  let bytes = 0, count = 0;
+  for (const name of (await git(folder, ['ls-files', '-z'])).split('\0')) {
+    if (++count % 32 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+    signal.throwIfAborted();
+    if (!ordinary(name)) continue;
+    let content: string;
+    try { content = source(folder, name).content; }
+    catch (error) { if (error instanceof HubError) continue; throw error; }
+    bytes += Buffer.byteLength(content);
+    if (files.size >= 10000 || bytes > 32 * 1024 * 1024) refuse('Offline workers accept up to 10,000 source files and 32 MB.');
+    files.set(name, content);
+  }
+  return files;
+}
+
 /** There is deliberately no command string or shell. Only Trace constructs argv. */
 export async function runCheck(folder: string, check: ProjectCheck) {
   if (check.kind === 'read' || check.kind === 'find') {

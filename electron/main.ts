@@ -1808,7 +1808,7 @@ else app.whenReady().then(() => {
         const detail = [team.directory, 'Lead: ' + team.bots.find(b => b.id === team.lead)?.name,
           'The lead can approve project source reads and Git checks. Project context is sent to the selected bots’ providers.',
           !options.edits ? 'Read only.' : options.mode && options.mode !== 'separate' ? 'Stage reviewed edits in order on one managed worktree.' : 'Allow reviewed text edits in separate worktrees.',
-          ...(endpoint ? ['Send the entire tracked project snapshot to Docker at ' + endpoint + ' and run npm install scripts and checks in node:22-bookworm. ' +
+          ...(options.mode === 'sandbox' ? ['Allow workers to run shell commands without individual prompts on filtered tracked source copies in local Docker at ' + endpoint + ' (node:22-bookworm). No host mounts or container network. The local CLI sends selected output to its provider. Only lead-reviewed text changes leave the container for the worktree. No automatic npm checks.'] : endpoint ? ['Send the entire tracked project snapshot to Docker at ' + endpoint + ' and run npm install scripts and checks in node:22-bookworm. ' +
             (options.network ? 'Network access is ON. Project code can send data out.' : 'Container networking is off.') +
             ' Failed output may go to your bots. Up to ' + (options.repairs ?? 0) + ' repair jobs.'] : []),
           ...(options.maxUsd ? ['Estimated cost limit $' + options.maxUsd + ' between calls. In-flight calls can exceed this.'] : []),
