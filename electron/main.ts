@@ -1866,7 +1866,11 @@ else app.whenReady().then(() => {
         return { resources, holds, stalls };
       },
     },
-    confirmFileReview: async (name, directory) => (await dialog.showMessageBox(window!, {
+    confirmFileReview: async (name, directory, checks) => (await dialog.showMessageBox(window!, checks ? {
+      type: 'question', title: 'Team project checks', buttons: ['Let the lead review checks', 'Cancel'], defaultId: 1, cancelId: 1,
+      message: 'Let ' + name + ' review read-only Git checks in ' + directory + '?',
+      detail: 'On delegated jobs Trace can return the current commit, source file names, status or a whitespace check to the teammate. Each check uses a lead review and can add a teammate turn. This never authorizes a shell, writes, network access or merges.',
+    } : {
       type: 'question', title: 'Team file requests', buttons: ['Let the lead decide', 'Cancel'], defaultId: 1, cancelId: 1,
       message: 'Let ' + name + ' approve or decline individual file requests in ' + directory + '?',
       detail: 'Only existing project source files on jobs this lead delegates in the Team room qualify. Each review uses a separate model call with the task and proposed change. Commands, merges, broader access and uncertain requests still need you.',

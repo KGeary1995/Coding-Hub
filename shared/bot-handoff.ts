@@ -82,7 +82,7 @@ export function handoffInstruction(names: readonly string[]): string {
  * (branch spike/bot-handoff): 30 of 30 correct, where handoffInstruction's wording was 12 of 18. Same line, same names.
  */
 export function leadHandoffInstruction(names: readonly string[]): string {
-  return `If this is another bot's job, hand it over at once and do none of the work yourself: say in one short sentence who gets it and why, then end your reply with \`${HANDOFF_PREFIX} <bot name>: <the job>\`. ${LEAD_JOB_RULES} You may hand work only to ${names.map((name) => `"${name}"`).join(', ')}. Trace gives each bot its job, and brings you its answer to check when it is done. If it is your own job, or no bot fits, answer it yourself and write no ${HANDOFF_PREFIX} line.`;
+  return `Keep work assigned to you, including any PR coordination you own. Give each separate change one owner. If another bot should do it, say in one short sentence who gets it and why, then end your reply with \`${HANDOFF_PREFIX} <bot name>: <the job>\`. ${LEAD_JOB_RULES} You may hand work only to ${names.map((name) => `"${name}"`).join(', ')}. Trace gives each bot its job, and brings you its answer to check when it is done. If it is your own job, or no bot fits, answer it yourself and write no ${HANDOFF_PREFIX} line.`;
 }
 /** How a lead writes its jobs (parseLeadHandoffs reads them so): a job may be several lines, and one reply may hold several. */
 const LEAD_JOB_RULES = `Everything from that line to the end of your reply is the job (under ${MAX_JOB_CHARS.toLocaleString('en')} characters; a list or several lines are fine), so write nothing after it that is not for that bot. To give several bots work at once, write one such ${HANDOFF_PREFIX} block for each, one after another (at most ${MAX_LEAD_HANDOFFS}).`;
@@ -92,7 +92,7 @@ const LEAD_JOB_RULES = `Everything from that line to the end of your reply is th
  * leadHandoffInstruction's first wording was.
  */
 export function leadReviewInstruction(names: readonly string[]): string {
-  return `If something is still missing or wrong, or the request now needs a next step from a teammate (a fix that needs testing, a draft that needs review), do not do it yourself: say what in one short sentence, then end your reply with \`${HANDOFF_PREFIX} <bot name>: <what is to do>\`, to whichever teammate fits that work. ${LEAD_JOB_RULES} You may hand work only to ${names.map((name) => `"${name}"`).join(', ')}. Trace gives each bot its job, and brings you its answer to check again. If the work is done, write no ${HANDOFF_PREFIX} line.`;
+  return `Check the evidence. Handle your own responsibilities, including any PR coordination assigned to you. Do not send the same blocked action back for another permission request. If a teammate can take a specific next step, say what in one short sentence, then end your reply with \`${HANDOFF_PREFIX} <bot name>: <what is to do>\`, to whichever teammate fits that work. ${LEAD_JOB_RULES} You may hand work only to ${names.map((name) => `"${name}"`).join(', ')}. Trace gives each bot its job, and brings you its answer to check again. If the work is done, write no ${HANDOFF_PREFIX} line.`;
 }
 
 /** A hand-off run's first line, which tells the receiver (and Trace, capping that turn's level) that another bot sent it. */

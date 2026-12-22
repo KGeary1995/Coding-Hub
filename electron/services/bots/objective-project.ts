@@ -50,12 +50,12 @@ function source(root: string, name: string, create = false) {
 async function git(folder: string, args: string[]) {
   return (await deliveryCommand(folder, 'git', [...await readOnlyGitOptions(folder), ...args], 45000)).toString('utf8');
 }
-export async function projectBase(folder: string, draft: boolean) {
+export async function projectBase(folder: string, draft: boolean, read = git) {
   if (path.parse(folder).root === folder || fs.realpathSync.native(folder) !== folder ||
-      path.resolve((await git(folder, ['rev-parse', '--show-toplevel'])).trim()) !== folder) refuse('Choose the root of a local Git project.');
-  const base = (await git(folder, ['rev-parse', '--verify', 'HEAD'])).trim();
+      path.resolve((await read(folder, ['rev-parse', '--show-toplevel'])).trim()) !== folder) refuse('Choose the root of a local Git project.');
+  const base = (await read(folder, ['rev-parse', '--verify', 'HEAD'])).trim();
   if (!/^[a-f0-9]{40,64}$/.test(base)) refuse('Commit the project before starting an objective.');
-  const origin = draft ? gitHubRepository((await git(folder, ['remote', 'get-url', '--push', 'origin'])).trim()) : '';
+  const origin = draft ? gitHubRepository((await read(folder, ['remote', 'get-url', '--push', 'origin'])).trim()) : '';
   if (draft && (!origin || !/^[\w.-]+\/[\w.-]+$/.test(origin))) refuse('Draft delivery needs a GitHub origin.');
   return { base, origin: origin ?? '' };
 }
@@ -79,18 +79,18 @@ export async function sandboxSources(folder: string, signal: AbortSignal) {
 }
 
 /** There is deliberately no command string or shell. Only Trace constructs argv. */
-export async function runCheck(folder: string, check: ProjectCheck) {
+export async function runCheck(folder: string, check: ProjectCheck, read = git) {
   if (check.kind === 'read' || check.kind === 'find') {
     const lines = source(folder, check.path).content.split(/\r?\n/);
     return lines.map((s, i) => ({ s, i })).filter(({ s, i }) => check.kind === 'find' ? s.includes(check.literal) : i >= (check.line ?? 1) - 1)
       .slice(0, 120).map(({ s, i }) => String(i + 1) + ' ' + s).join('\n').slice(0, 6000) || 'No matching lines.';
   }
   if (check.kind === 'diff-check') {
-    try { await git(folder, ['diff', '--no-ext-diff', '--no-textconv', '--check', 'HEAD', '--']); return 'No whitespace errors in tracked changes.'; }
+    try { await read(folder, ['diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=all', '--check', 'HEAD', '--']); return 'No whitespace errors in tracked changes.'; }
     catch { return 'Git diff check failed.'; }
   }
   const list = check.kind === 'files';
-  const names = (await git(folder, list ? ['ls-files', '-z'] : ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all']))
+  const names = (await read(folder, list ? ['ls-files', '-z'] : ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all']))
     .split('\0').filter(s => ordinary(list ? s : s.slice(3)));
   return names.join('\n').slice(0, 16000) || 'No matching files.';
 }

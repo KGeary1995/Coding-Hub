@@ -445,7 +445,7 @@ describe('a request with no name', () => {
     const sent = env.to(Scout.chatSessionId); expect(sent).toHaveLength(1); expect(env.to(Vera.chatSessionId)).toEqual([]);
     const message = sent[0].message;
     expect(message).toContain('The person asks the team:\nWhat needs me today?'); expect(message).toContain('- Vera (Reviewer): Reads every change'); expect(message).toContain('- Tess (Tester): Runs the checks');
-    expect(message).toContain('hand it over at once and do none of the work yourself'); expect(message).toContain('You may hand work only to "Vera", "Tess".');
+    expect(message).toContain('Give each separate change one owner'); expect(message).toContain('You may hand work only to "Vera", "Tess".');
     expect(env.turns.at(-1)!.level).toBe('ask');
     expect((await env.works())[0]).toMatchObject({ botId: Scout.id, routing: true, state: 'working' });
     // The lead's routing turn is room work: updates and backups wait for it.

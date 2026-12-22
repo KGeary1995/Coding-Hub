@@ -56,7 +56,7 @@ describe('room messages', () => {
     // Only the person's earlier messages: no fence at all. Only bots' lines: no "earlier messages" block.
     expect(roomLeadMessage(head, 'same for the docs', [], [context[0]])).not.toContain('<untrusted>');
     const botsOnly = roomLeadMessage(head, 'hi', [], [context[1]]); expect(botsOnly).not.toContain('earlier messages'); expect(botsOnly).toContain('<untrusted>\nBot "Vera": Found two problems.\n</untrusted>');
-    expect(message).toContain('hand it over at once and do none of the work yourself'); expect(message).toContain('You may hand work only to "Vera", "Nova".');
+    expect(message).toContain('Give each separate change one owner'); expect(message).toContain('You may hand work only to "Vera", "Nova".');
     expect(roomLeadMessage(head, 'hi', [], [])).toContain('No teammate can take it now, so answer it yourself.');
   });
   it('fences the lead’s note as a bot’s words, and sends a direct request as the person’s', () => {

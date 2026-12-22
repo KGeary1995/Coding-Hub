@@ -16,7 +16,7 @@ export const REMOVE_UNDO_MS = 8000;
  * still each bot's `folder`; the record adds a team with no bots yet, the team's pause and its lead.
  */
 export interface DailyPanel { id: string; time: string; lead: string; to: string[]; ask: string; lastDay?: string }
-export interface BotTeamRecord { /** Opt-in bound to this lead only. */ fileReviewer?: string; daily?: DailyPanel; /** The team's inbox folder (docs/bots.md, section 23.14), chosen on this computer; none: off. */ inbox?: string; id: string; directory: string; paused: boolean; /** The bot that leads it, or none. */ lead: string | null; createdAt: string }
+export interface BotTeamRecord { /** Opt-in bound to this lead only. */ fileReviewer?: string; projectChecks?: boolean; daily?: DailyPanel; /** The team's inbox folder (docs/bots.md, section 23.14), chosen on this computer; none: off. */ inbox?: string; id: string; directory: string; paused: boolean; /** The bot that leads it, or none. */ lead: string | null; createdAt: string }
 export type BotAvatar = { kind: 'initial'; color: string } | { kind: 'image'; data: string };
 /**
  * The colours a bot's initial can take, as saved (`avatar.color`). They are identifiers: each is drawn by its token,
@@ -169,7 +169,7 @@ export type BotRequest =
   // Teams (docs/bots.md, section 21). `directory` names a team by its project folder; only `bot-team-add` takes a folder that has no team yet, and the host checks it is a project Trace knows.
   | { action: 'bot-team-add'; directory: string; /** The bots it begins with: a team lead, nobody, or the same roles as another team (its folder). */ start: 'lead' | 'empty' | { like: string } }
   | { action: 'bot-team-pause'; directory: string; paused: boolean }
-  | { action: 'bot-team-files'; directory: string; botId: string; enabled: boolean }
+  | { action: 'bot-team-files'; directory: string; botId: string; enabled: boolean; checks?: boolean }
   | { action: 'bot-team-lead'; directory: string; /** The bot that leads it, null for none. */ botId: string | null }
   | { action: 'bot-team-remove'; directory: string }
   /** The team's inbox folder (section 23.14): an absolute folder that exists, chosen in the window and checked here; null turns it off. */
