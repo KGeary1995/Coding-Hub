@@ -55,18 +55,20 @@ if (ENGINE === 'codex' && args[0] === 'app-server') {
   });
   setInterval(() => {}, 1000);
 } else if (ENGINE === 'claude' && args.includes('stream-json')) {
-  log({ type: 'start', mode: 'chat', resumed: args.includes('--resume') });
+  const metadata = args.includes('--no-session-persistence') && args.includes('--strict-mcp-config') && args.includes('--tools');
+  log({ type: 'start', mode: metadata ? 'metadata' : 'chat', resumed: args.includes('--resume') });
   const out = (value) => process.stdout.write(JSON.stringify(value) + '\n');
   const session = randomUUID(); let count = 0;
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
     let message; try { message = JSON.parse(line); } catch { return; }
     if (message.type === 'control_request') {
       const subtype = message.request?.subtype;
-      out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: subtype === 'initialize' ? { commands: [] } : {} } });
+      out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: subtype === 'initialize' ? { commands: [], models: [{ value: 'opus', resolvedModel: 'claude-table-fixture', displayName: 'Table fixture' }] } : {} } });
       if (subtype === 'interrupt') out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted by the person.' });
       return;
     }
     if (message.type !== 'user') return;
+    if (metadata) throw Error('Model discovery must never send a prompt.');
     const text = message.message.content.filter((block) => block.type === 'text').map((block) => block.text).join(' '); log({ type: 'recv', text });
     if (!count++) out({ type: 'system', subtype: 'init', session_id: session, model: 'fixture-model', cwd: process.cwd(), tools: [] });
     const id = `msg-${count}`; const answer = answerFor(text);
