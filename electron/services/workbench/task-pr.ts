@@ -159,6 +159,9 @@ export class TaskPullRequests {
       const paths = [...new Set([...changes, ...changes.flatMap((file) => status.renames[file] ? [status.renames[file]] : [])])];
       const before = checks ? await filesState(root, paths) : null;
       if (checks && before === null) throw new Refusal(`No pull request: the task's changed files are too large for Trace to read (over 256 MB), so it cannot make sure it sends what the checks passed. Commit or set aside some of them. ${AGAIN}`);
+      // The commit checked out, read before the folder is compared with what the checks saw ('' in a repository with none): what
+      // the new commit holds is read against it, and with nothing to commit it is what is sent.
+      const from = await this.git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => ''); let send = from;
       if (checks && await repositoryState(task.directory).catch(() => null) !== checks.tested) throw new Refusal(`No pull request: files changed after the checks passed, so Trace would send something they did not check. ${AGAIN} Trace checks them again first.`);
       let branch = status.branch ?? '';
       // Its pull request's branch only when that is the one checked out here: committing elsewhere and pushing there could send other work.
@@ -178,9 +181,7 @@ export class TaskPullRequests {
         // Exactly these paths (literal, GIT_LITERAL_PATHSPECS), from a file: no command-line limit. A renamed file's old path goes too.
         const folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'trace-task-pr-')); const list = (name: string, names: string[]) => { const file = path.join(folder, name); fs.writeFileSync(file, names.join('\0')); return file; };
         /** Whether any of the task's paths differ from the last commit: in the index (`cached`), else on disk. */
-        const differs = (cached: boolean) => this.git(root, ['diff', ...(cached ? ['--cached'] : []), '--no-ext-diff', '--name-only', '-z', '--no-renames', 'HEAD']).then((text) => text.split('\0').some((file) => paths.includes(file)), () => true);
-        // The last commit before this one ('' in a repository with none): what the new commit holds is read against it.
-        const from = await this.git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => '');
+        const differs = (cached: boolean, commit = 'HEAD') => this.git(root, ['diff', ...(cached ? ['--cached'] : []), '--no-ext-diff', '--name-only', '-z', '--no-renames', commit]).then((text) => text.split('\0').some((file) => paths.includes(file)), () => true);
         try {
           const add = changes.filter((file) => status.unstaged.includes(file));
           if (add.length) await this.git(root, ['add', `--pathspec-from-file=${list('add', add)}`, '--pathspec-file-nul']);
@@ -188,20 +189,23 @@ export class TaskPullRequests {
           if (await differs(true)) await this.git(root, ['commit', '--only', `--pathspec-from-file=${list('commit', paths)}`, '--pathspec-file-nul', '-m', task.title, '-m', `Task: ${task.title}${task.details ? `\n\n${task.details}` : ''}`], 120000).catch((error) => { throw new Refusal(`No pull request: Git could not commit the changes on branch ${branch}. ${error instanceof HubError ? error.message : ''}`); });
           else if (!ahead) throw new Refusal(`No pull request: there are no changes in this task's files to send. ${AGAIN.replace('Then m', 'M')} once there are.`);
         } finally { await fs.promises.rm(folder, { recursive: true, force: true }).catch(() => {}); }
+        // From here on this commit, by its id: another program may commit on the branch before it is pushed.
+        send = await this.git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => '');
         // Files that changed while they were committed (another program, or the repository's own hooks, such as a formatter)
         // make a commit the checks did not see: it stays here, unpushed, and the next try checks it first.
         // A hook can also put other files in the commit (git add in pre-commit): files the task did not have, in a state no check saw.
-        const committed = (await this.git(root, from ? ['diff', '--no-ext-diff', '--name-only', '-z', '--no-renames', from, 'HEAD'] : ['ls-tree', '-r', '--name-only', '-z', 'HEAD']).catch(() => null))?.split('\0').filter(Boolean) ?? null;
+        const committed = (await this.git(root, from ? ['diff', '--no-ext-diff', '--name-only', '-z', '--no-renames', from, send] : ['ls-tree', '-r', '--name-only', '-z', send]).catch(() => null))?.split('\0').filter(Boolean) ?? null;
         const beyond = committed?.filter((file) => !paths.includes(file)) ?? [];
         if (checks && (committed === null || beyond.length)) throw new Refusal(`No pull request: ${committed === null ? `Trace could not read what the commit on branch ${branch} holds` : `the repository's own hooks put files in the commit on branch ${branch} that Trace did not (${some(beyond)})`}, so it is not what the checks passed. It was not pushed. ${AGAIN} Trace checks the commit first.`);
-        if (checks && (await differs(false) || await filesState(root, paths) !== before)) throw new Refusal(`No pull request: files changed while Trace committed them (the repository's own hooks, or another program), so the commit on branch ${branch} is not what the checks passed. It was not pushed. ${AGAIN} Trace checks the commit first.`);
+        if (checks && (await differs(false, send) || await filesState(root, paths) !== before)) throw new Refusal(`No pull request: files changed while Trace committed them (the repository's own hooks, or another program), so the commit on branch ${branch} is not what the checks passed. It was not pushed. ${AGAIN} Trace checks the commit first.`);
       }
       // The commit can take minutes (hooks): a task changed meanwhile is not sent as it was.
       if (!still()) return null;
-      // Never forced: a push GitHub refuses stops here, with what it said.
-      await this.git(root, ['push', '--', remote!, `HEAD:refs/heads/${branch}`], 120000).catch((error) => { throw new Refusal(`No pull request: GitHub did not accept the push of branch ${branch}. Your changes are committed on it here. ${error instanceof HubError ? error.message : ''}`); });
+      if (!send) throw new Refusal(`No pull request: Trace could not read the commit on branch ${branch}, so it was not pushed. ${AGAIN}`);
+      // Never forced: a push GitHub refuses stops here, with what it said. The commit's id, not HEAD, which may have moved on.
+      await this.git(root, ['push', '--', remote!, `${send}:refs/heads/${branch}`], 120000).catch((error) => { throw new Refusal(`No pull request: GitHub did not accept the push of branch ${branch}. Your changes are committed on it here. ${error instanceof HubError ? error.message : ''}`); });
       if (task.pullRequest) return { note: `Sent the new changes to its pull request on branch ${branch}.${leftOut}` };
-      const files = await this.git(root, ['diff', '--name-only', `refs/remotes/${remote}/${base}...HEAD`]).then((text) => text.split(/\r?\n/).filter(Boolean), () => changes);
+      const files = await this.git(root, ['diff', '--name-only', `refs/remotes/${remote}/${base}...${send}`]).then((text) => text.split(/\r?\n/).filter(Boolean), () => changes);
       const output = await (this.deps.openPullRequest ?? createPullRequest)(root, { head: branch, base, title: task.title, body: this.body(task, files, checks), draft: false });
       const url = pullRequestUrl(output);
       if (!url) throw new Refusal(`No pull request: branch ${branch} is on GitHub, but GitHub did not give back a pull request link. Open one from the branch on GitHub.`);
