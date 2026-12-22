@@ -37,6 +37,12 @@ describe('a bot routine in the window', () => {
     const resumed = { ...base, resumeId: '99999999-9999-4999-8999-999999999999', accountProfileId: profile } as typeof base;
     expect(botChatConfig(request({ profile }), resumed)).toMatchObject({ resumeId: resumed.engine === 'claude' ? resumed.resumeId : '' });
     expect(botChatConfig(request(), resumed)).not.toHaveProperty('resumeId');
+    for (const engine of ['claude', 'codex'] as const) {
+      const selected = botChatConfig(request({ engine: { engine, model: '', effort: 'high' } }), createSession(engine).config);
+      const key = engine === 'claude' ? 'effort' : 'reasoningEffort';
+      expect(selected).toHaveProperty(key, 'high');
+      expect(botChatConfig(request({ engine: { engine, model: '' } }), selected)).not.toHaveProperty(key, 'high');
+    }
     expect(botChatConfig(request({ engine: { engine: 'codex', model: '' }, profile }), createSession('codex').config)).toHaveProperty('accountProfileId', profile);
   });
 

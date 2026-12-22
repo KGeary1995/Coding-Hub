@@ -146,7 +146,7 @@ function AboutPanel({ bot, team, data, busy, jobDraft, agentName, actions }: Bot
       <dl className="bot-kv">
         <dt>Name</dt><dd>{bot.name}{bot.title && <small>{bot.title}</small>}</dd>
         <dt>Agent</dt><dd>{agentName(bot.engine)}</dd>
-        <dt>Model</dt><dd>{bot.engine.model || 'The agent’s default'}</dd>
+        <dt>Model</dt><dd>{bot.engine.model || 'The agent’s default'}{bot.engine.effort && ' · ' + bot.engine.effort}</dd>
         <dt>Works in</dt><dd>{bot.folder.kind === 'own' ? 'Its own folder, with its own memory' : bot.folder.directory}</dd>
         <dt>Permissions</dt><dd>Its chat: {LEVELS[bot.permissions]}<small>Its routines: {LEVELS[bot.routineLevel]}</small></dd>
         <dt>Limits</dt><dd>{bot.budgets.runsPerDay} {bot.budgets.runsPerDay === 1 ? 'run' : 'runs'} a day, {bot.budgets.minutesPerRun} {bot.budgets.minutesPerRun === 1 ? 'minute' : 'minutes'} each<small>Limits stop a bot that has gone wrong from running all day.</small></dd>

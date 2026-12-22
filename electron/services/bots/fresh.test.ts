@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineInfo } from '../../../shared/ipc';
-import { freshArgs, readFresh } from './fresh';
+import { dailyArgs, freshArgs, readFresh } from './fresh';
 
 const info = { available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true } as EngineInfo;
 
 describe('a routine’s fresh run', () => {
+  it('delivers bot effort for one-shot and tool-free runs while keeping MCP last', () => {
+    const cli = { ...info, supportsEffort: true, supportsMcpConfig: true };
+    expect(freshArgs('claude', '', 'ask', 'p', cli, [], undefined, 'file', 'max').slice(-4)).toEqual(['--effort', 'max', '--mcp-config', 'file']);
+    expect(dailyArgs('claude', '', 'high', cli).slice(-2)).toEqual(['--effort', 'high']);
+    for (const args of [dailyArgs('codex', '', 'xhigh', cli), freshArgs('codex', '', 'ask', 'p', cli, [], undefined, null, 'xhigh')]) {
+      expect(args).toContain('model_reasoning_effort="xhigh"');
+      expect(args.at(-1)).toBe('-');
+    }
+  });
   it('never starts above the routine level', () => {
     expect(freshArgs('claude', '', 'ask', 'You are Ops.', info)).toEqual(['-p', '--output-format', 'json', '--append-system-prompt', 'You are Ops.']);
     expect(freshArgs('claude', 'sonnet', 'edits', 'p', info)).toEqual(['-p', '--output-format', 'json', '--append-system-prompt', 'p', '--model', 'sonnet', '--permission-mode', 'acceptEdits']);

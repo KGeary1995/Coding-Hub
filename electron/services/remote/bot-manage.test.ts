@@ -75,10 +75,12 @@ describe('changing bots from a phone: GET /api/bot-settings, GET /api/bot-runs, 
     const { vera, scout, device, view, allow, app, service } = await served(); const phone = await device('phone'); allow();
     const key = (await phone.bots()).teams!.find((team) => team.name === 'App')!.key;
     // Settings: name, role, agent and model, the levels, the day's limits, instructions and facts. The skills, the folder and the picture stay.
-    const updated = await phone.manage({ action: 'bot-update', botId: vera.id, name: 'Verity', title: 'Lead reviewer', engine: 'codex', model: 'gpt-5.4', routineLevel: 'edits', runsPerDay: 5, minutesPerRun: 10, instructions: 'Review carefully.', facts: ['Uses npm', '  ', 'Ships Fridays'] });
+    const updated = await phone.manage({ action: 'bot-update', botId: vera.id, name: 'Verity', title: 'Lead reviewer', engine: 'codex', model: 'gpt-5.4', effort: 'xhigh', routineLevel: 'edits', runsPerDay: 5, minutesPerRun: 10, instructions: 'Review carefully.', facts: ['Uses npm', '  ', 'Ships Fridays'] });
     expect(updated).toMatchObject({ status: 200, body: { ok: true } }); const bot = view(vera.id);
-    expect(bot).toMatchObject({ name: 'Verity', title: 'Lead reviewer', engine: { engine: 'codex', model: 'gpt-5.4' }, permissions: 'edits', routineLevel: 'edits', budgets: { runsPerDay: 5, minutesPerRun: 10 }, instructions: 'Review carefully.', facts: ['Uses npm', 'Ships Fridays'] });
+    expect(bot).toMatchObject({ name: 'Verity', title: 'Lead reviewer', engine: { engine: 'codex', model: 'gpt-5.4', effort: 'xhigh' }, permissions: 'edits', routineLevel: 'edits', budgets: { runsPerDay: 5, minutesPerRun: 10 }, instructions: 'Review carefully.', facts: ['Uses npm', 'Ships Fridays'] });
     expect(bot.skills).toEqual([TRIAGE]); expect(bot.folder).toEqual({ kind: 'project', directory: app }); expect(bot.avatar).toEqual({ kind: 'initial', color: '#4f8cff' });
+    expect((await phone.manage({ action: 'bot-update', botId: vera.id, effort: null })).status).toBe(200);
+    expect(view(vera.id).engine.effort).toBeUndefined();
     // The computer's own rules hold: a routine level above the bot's, a model that is none, a blank name.
     expect((await phone.manage({ action: 'bot-update', botId: vera.id, routineLevel: 'full', confirmFull: true })).body.error).toContain('Routines cannot run with more permission');
     expect((await phone.manage({ action: 'bot-update', botId: vera.id, model: 'not a model!' })).status).toBe(409); expect((await phone.manage({ action: 'bot-update', botId: vera.id, name: '   ' })).status).toBe(409);

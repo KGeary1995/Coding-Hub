@@ -5,7 +5,7 @@ export interface CodexModel { model: string; displayName: string; description: s
 export interface CodexDefaults { model?: string; effort?: string }
 export interface CodexModelCatalog { defaults?: CodexDefaults; models: CodexModel[]; checkedAt: string; source: 'codex-app-server'; directory: string }
 /** The models `agy models` lists for the signed-in account: each ID names its effort too (gemini-4-neon-high). */
-export interface ClaudeModelCatalog { models: import('./model-name').ModelChoice[]; source: 'claude-cli' | 'catalog' }
+export interface ClaudeModelCatalog { defaults?: CodexDefaults; models: import('./model-name').ModelChoice[]; source: 'claude-cli' | 'catalog' }
 export interface GeminiModelCatalog { models: { model: string; displayName: string }[]; checkedAt: string; source: 'agy-models' }
 /** `stalls` (StallRecord in host-health.ts) is optional so an older host's report still matches. */
 export interface HostHealthReport { previousShutdown: 'clean' | 'unclean' | 'unknown'; events: { time: string; event: string; reason: string | null; exitCode: number | null }[]; stalls?: { time: string; side: 'main' | 'window' | 'gpu'; kind: string; ms: number | null; job: string | null }[] }

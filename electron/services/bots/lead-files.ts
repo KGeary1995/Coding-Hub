@@ -86,7 +86,7 @@ export class LeadFileReviews {
     const current = () => !check.cancelled && JSON.stringify(this.context(ref.sessionId)) === JSON.stringify(context) &&
       this.host.pendingFile?.(ref, directory, member.engine.engine) === request && sourceFile(directory, request.path)?.identity === file.identity;
     const input = prompt(context, request, file.relative); if (input.length > 24000 || !current()) return;
-    const spawn = await this.host.prepare(lead, () => dailyArgs(engine, lead.engine.model), input);
+    const spawn = await this.host.prepare(lead, info => dailyArgs(engine, lead.engine.model, lead.engine.effort, info), input);
     if (!current() || !this.reserve(lead, randomUUID())) return;
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-lead-'));
     try {

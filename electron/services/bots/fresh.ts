@@ -1,17 +1,18 @@
 import type { BotLevel } from '../../../shared/bots';
 import type { EngineInfo } from '../../../shared/ipc';
-import { HubError } from '../cli/engine-adapter';
+import { effortArgs, HubError } from '../cli/engine-adapter';
 import { rateLimited } from '../../../shared/routine-clock';
 import { withClaudeOwn, withCodexOwn } from './isolate';
 
 /** Scheduled reviews run in an empty temporary folder. No chat, tools from the bot, or workspace permissions. */
-export function dailyArgs(engine: 'claude' | 'codex', model: string) {
+export function dailyArgs(engine: 'claude' | 'codex', model: string, effort?: string, info?: EngineInfo) {
+  const flags = effortArgs(engine, effort, info);
   if (engine === 'claude') return ['-p', '--output-format', 'json', '--no-session-persistence', '--permission-mode', 'dontAsk',
     '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--settings', JSON.stringify({ disableAllHooks: true }),
-    ...(model ? ['--model', model] : [])];
+    ...(model ? ['--model', model] : []), ...flags];
   return ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--sandbox', 'read-only',
     ...['apps', 'plugins', 'hooks', 'shell_tool', 'unified_exec', 'multi_agent'].flatMap((feature) => ['--disable', feature]),
-    '-c', 'web_search="disabled"', ...(model ? ['-m', model] : []), '-'];
+    '-c', 'web_search="disabled"', ...(model ? ['-m', model] : []), ...flags, '-'];
 }
 
 /**
@@ -28,18 +29,19 @@ export const MAX_PROMPT = 24_000;
 /** `own`: what keeps the run to the bot's own skills and apps (isolate.ts), unless its switch lets in the rest: Claude Code's settings or Codex's config values. */
 export interface OwnOnly { settings?: Record<string, unknown>; config?: string[] }
 /** `memory`: a Claude Code run's shared memory server file (AutoMemory.botServer), given as `--mcp-config`, which stays last. */
-export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = [], own?: OwnOnly, memory?: string | null): string[] {
+export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = [], own?: OwnOnly, memory?: string | null, effort?: string): string[] {
   if (!info.available) throw new HubError('ENGINE_UNAVAILABLE', info.error ?? 'The bot’s CLI is unavailable.');
+  const flags = effortArgs(engine, effort, info);
   const system = prompt.slice(0, MAX_PROMPT);
   if (engine === 'claude') {
     // As a chat's levels (engine-adapter.ts permissionArgs): Ask keeps Claude's default mode, in which print mode declines what it would ask.
     const levels = level === 'edits' ? ['--permission-mode', 'acceptEdits'] : level === 'full' ? ['--allow-dangerously-skip-permissions', '--permission-mode', 'bypassPermissions'] : [];
-    const args = ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...levels, ...(allow.length && level !== 'full' && info.supportsSettings ? ['--settings', JSON.stringify({ permissions: { allow } })] : []), ...(memory && info.supportsMcpConfig ? ['--mcp-config', memory] : [])];
+    const args = ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...flags, ...levels, ...(allow.length && level !== 'full' && info.supportsSettings ? ['--settings', JSON.stringify({ permissions: { allow } })] : []), ...(memory && info.supportsMcpConfig ? ['--mcp-config', memory] : [])];
     return own?.settings ? withClaudeOwn(args, own.settings, info, true) : args;
   }
   // codex exec never asks (it is not interactive): the sandbox is what holds it to the level.
   const sandbox = level === 'edits' ? 'workspace-write' : level === 'full' ? 'danger-full-access' : 'read-only';
-  const args = ['exec', '--json', '--skip-git-repo-check', '-s', sandbox, ...(model ? ['-m', model] : []), ...(info.supportsConfig ? ['--config', `developer_instructions=${JSON.stringify(system)}`] : []), '-'];
+  const args = ['exec', '--json', '--skip-git-repo-check', '-s', sandbox, ...flags, ...(model ? ['-m', model] : []), ...(info.supportsConfig ? ['--config', `developer_instructions=${JSON.stringify(system)}`] : []), '-'];
   return own?.config && info.supportsConfig ? withCodexOwn(args, own.config) : args;
 }
 

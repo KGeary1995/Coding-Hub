@@ -71,6 +71,8 @@ export function botChatConfig(request: Pick<BotChatRequest, 'engine' | 'permissi
   if (engine.engine === 'custom') { const { resumeId, accountProfileId, ...rest } = base as Extract<ChannelConfig, { engine: 'custom' }>; return { ...rest, agentId: engine.agent, ...shared, ...(request.profile ? { accountProfileId: request.profile } : {}), ...(resumeId && accountProfileId === request.profile ? { resumeId } : {}) }; }
   const config = { ...(base as Extract<ChannelConfig, { engine: 'claude' | 'codex' }>), ...shared, ...(request.memoryKey ? { memoryKey: request.memoryKey } : {}) } as ChannelConfig;
   if (config.engine === 'shell') return config;
+  if (config.engine === 'codex') config.reasoningEffort = engine.effort ?? null;
+  if (config.engine === 'claude') { if (engine.effort) config.effort = engine.effort; else delete config.effort; }
   const { accountProfileId: was, resumeId, ...rest } = config;
   return { ...rest, ...(request.profile ? { accountProfileId: request.profile } : {}), ...(resumeId && (was ?? null) === (request.profile ?? null) ? { resumeId } : {}) };
 }

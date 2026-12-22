@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { effortChoices } from '../shared/model-name';
+import { EffortField } from '../src/components/EffortField';
 import { rolesOffered } from '../shared/bot-roles';
 import { NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../shared/bot-notify';
 import { GITHUB_EVENTS, GITHUB_EVENT_NAMES, MAX_BOT_SKILLS, MAX_ROUTINES, routineTargets, skillProblem, SKILL_NAME_MAX, SKILL_TEXT_MAX, SKILL_USE_MAX, type GitHubEvent, type RoutineTarget } from '../shared/bots';
@@ -42,8 +44,8 @@ export function BotModelPicker({ models, value, change }: { models?: RemoteBotSe
   </>;
 }
 
-export interface SettingsForm { name: string; title: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; model: string; permissions: RemoteLevel; routineLevel: RemoteLevel; runsPerDay: string; minutesPerRun: string; instructions: string; facts: string }
-export const settingsFormOf = (bot: RemoteBotSettings): SettingsForm => ({ name: bot.name, title: bot.title, engine: bot.engine, model: bot.model, permissions: bot.permissions, routineLevel: bot.routineLevel, runsPerDay: String(bot.runsPerDay), minutesPerRun: String(bot.minutesPerRun), instructions: bot.instructions, facts: bot.facts.join('\n') });
+export interface SettingsForm { name: string; title: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; model: string; effort: string; permissions: RemoteLevel; routineLevel: RemoteLevel; runsPerDay: string; minutesPerRun: string; instructions: string; facts: string }
+export const settingsFormOf = (bot: RemoteBotSettings): SettingsForm => ({ name: bot.name, title: bot.title, engine: bot.engine, model: bot.model, effort: bot.effort ?? '', permissions: bot.permissions, routineLevel: bot.routineLevel, runsPerDay: String(bot.runsPerDay), minutesPerRun: String(bot.minutesPerRun), instructions: bot.instructions, facts: bot.facts.join('\n') });
 const number = (text: string) => /^\d{1,4}$/.test(text.trim()) ? Number(text.trim()) : NaN;
 /** Whether saving this raises a level to Full access: the person is asked first, and the computer refuses it unconfirmed. */
 export const raisesToFull = (was: Pick<RemoteBotSettings, 'permissions' | 'routineLevel'>, form: Pick<SettingsForm, 'permissions' | 'routineLevel'>) => (form.permissions === 'full' && was.permissions !== 'full') || (form.routineLevel === 'full' && was.routineLevel !== 'full');
@@ -56,6 +58,7 @@ export function settingsChange(was: RemoteBotSettings, form: SettingsForm, confi
   const facts = form.facts.split('\n').map((fact) => fact.trim()).filter(Boolean); const change: Record<string, unknown> = {};
   if (form.name.trim() !== was.name) change.name = form.name.trim(); if (form.title !== was.title) change.title = form.title.trim();
   if (form.engine !== was.engine && form.engine !== 'custom') change.engine = form.engine; if (form.model.trim() !== was.model || change.engine) change.model = form.model.trim();
+  if ((form.engine === 'claude' || form.engine === 'codex') && form.effort !== (change.engine ? '' : was.effort ?? '')) change.effort = form.effort || null;
   if (form.permissions !== was.permissions) change.permissions = form.permissions; if (form.routineLevel !== was.routineLevel) change.routineLevel = form.routineLevel;
   if (runs !== was.runsPerDay) change.runsPerDay = runs; if (minutes !== was.minutesPerRun) change.minutesPerRun = minutes;
   if (form.instructions !== was.instructions) change.instructions = form.instructions; if (JSON.stringify(facts) !== JSON.stringify(was.facts)) change.facts = facts;
@@ -188,9 +191,10 @@ export function BotSettingsScreen({ botId, canRun, manage, approve, onBack, onRu
     <fieldset disabled={!canRun || busy} className="bot-form">
       <label className="field">Name<input value={form.name} maxLength={80} onChange={(event) => set({ name: event.target.value })} /></label>
       <label className="field">Role or title<input value={form.title} maxLength={120} onChange={(event) => set({ title: event.target.value })} /></label>
-      <label className="field">Agent<select value={form.engine} onChange={(event) => set({ engine: event.target.value as SettingsForm['engine'] })}>
+      <label className="field">Agent<select value={form.engine} onChange={(event) => set({ engine: event.target.value as SettingsForm['engine'], model: '', effort: '' })}>
         {bot.engine === 'custom' && <option value="custom">{bot.agent}</option>}<option value="claude">Claude Code</option><option value="codex">Codex</option><option value="gemini">Gemini CLI</option></select></label>
-      <BotModelPicker key={form.engine} models={form.engine === bot.engine ? bot.models : undefined} value={form.model} change={model => set({ model })} />
+      <BotModelPicker key={form.engine} models={form.engine === bot.engine ? bot.models : undefined} value={form.model} change={model => set({ model, effort: effortChoices(form.engine, form.engine === bot.engine ? bot.models ?? [] : [], model, bot.defaults).includes(form.effort) ? form.effort : '' })} />
+      {(form.engine === 'claude' || form.engine === 'codex') && <EffortField bot engine={form.engine} model={form.model} models={form.engine === bot.engine ? bot.models ?? [] : []} defaults={form.engine === bot.engine ? bot.defaults : undefined} value={form.effort} change={effort => set({ effort })} />}
       <label className="field">What it may do in its chat<select value={form.permissions} onChange={(event) => set({ permissions: event.target.value as RemoteLevel })}>{LEVELS.map((value) => <option key={value} value={value}>{level(value)}</option>)}</select></label>
       <label className="field">What its routines may do<select value={form.routineLevel} onChange={(event) => set({ routineLevel: event.target.value as RemoteLevel })}>{LEVELS.map((value) => <option key={value} value={value}>{level(value)}</option>)}</select></label>
       <small className="meta">Routines never get more than the bot itself. {FULL_NOTE}</small>

@@ -1901,7 +1901,7 @@ export class BotService {
     if (engine !== 'claude' && engine !== 'codex') throw new HubError('PANEL_TEAM', 'Unsupported daily review engine.');
     const input = ['You are ' + bot.name + '. ' + bot.instructions, message,
       'Scheduled read-only review. Use only the supplied data. No tools, file access, handoffs or external actions. Cite a visible numbered line. If evidence is missing, report the gap.'].join('\n\n');
-    const spawn = await this.host.prepare(bot, () => dailyArgs(engine, bot.engine.model), input);
+    const spawn = await this.host.prepare(bot, info => dailyArgs(engine, bot.engine.model, bot.engine.effort, info), input);
     if (!this.queue.includes(item)) return;
     const panel = this.rooms.read(room.teamId).messages.find((m): m is Panel => isPanel(m) && m.id === room.request);
     if (!panel || !room.dailyId || panel.dailyId !== room.dailyId) throw new HubError('PANEL_SCHEDULE', 'Daily review unavailable.');
@@ -2010,7 +2010,7 @@ export class BotService {
     this.queue.splice(this.queue.indexOf(item), 1);
     const engine = bot.engine.engine as 'claude' | 'codex';
     const own = this.ownOnly(bot);
-    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info)), message);
+    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort), message);
     // Paused or removed while its CLI was being found: it does not start.
     let stays = false; try { stays = !this.pausedBot(this.store.bot(bot.id)); } catch { /* Gone. */ }
     if (!stays) { this.finish(item, { result: 'skipped', note: 'Skipped: the bot was paused.' }, false); return; }
@@ -2196,7 +2196,7 @@ export class BotService {
       if (held) { try { tasks.note(task.id, 'It did not start: its bot was paused.'); } catch { /* Removed too. */ } this.finish(item, { result: 'skipped', where: 'task', note: 'Skipped: the bot was paused.', taskId: task.id }, false); tasks.changed(); return; }
       this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, active: { taskId: task.id, sessionId } }));
       this.record(item, { result: 'running', where: 'task', startedAt: this.now().toISOString(), note: 'Opening its channel.', taskId: task.id, sessionId }); this.host.changed();
-      try { await tasks.open({ taskId: task.id, sessionId, engine: bot.engine.engine, ...(bot.engine.engine === 'custom' ? { agent: bot.engine.agent } : {}), directory: task.directory, title: routine.name, permissions: bot.routineLevel, ...(bot.engine.model ? { model: bot.engine.model } : {}), ...(this.profileOf(bot) ? { profile: this.profileOf(bot)! } : {}), ...(replace ? { replace } : {}) }); }
+      try { await tasks.open({ taskId: task.id, sessionId, engine: bot.engine.engine, ...(bot.engine.engine === 'custom' ? { agent: bot.engine.agent } : {}), directory: task.directory, title: routine.name, permissions: bot.routineLevel, ...(bot.engine.model ? { model: bot.engine.model } : {}), ...(bot.engine.effort ? { effort: bot.engine.effort } : {}), ...(this.profileOf(bot) ? { profile: this.profileOf(bot)! } : {}), ...(replace ? { replace } : {}) }); }
       catch (error) {
         const why = error instanceof HubError ? error.message : 'the channel could not be opened.';
         try { tasks.note(task.id, `It did not start: ${why}`); } catch { /* The record says it. */ }
@@ -2479,7 +2479,7 @@ export class BotService {
       let own: OwnOnly | undefined; try { own = this.ownOnly(bot); } catch (error) { for (const routine of routines) problems.set(routine.id, why(error)); continue; }
       for (const routine of routines) {
         // A routine that cannot be sealed says why on the Bots page, rather than being left out of the runner unseen.
-        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine))); } catch (error) { problems.set(routine.id, why(error)); continue; }
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine))); } catch (error) { problems.set(routine.id, why(error)); continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }

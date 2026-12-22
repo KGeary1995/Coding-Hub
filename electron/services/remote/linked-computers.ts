@@ -91,7 +91,8 @@ const ROOM_SCHEMA = z.object({ team: z.object({ key: z.string().regex(/^t[0-9a-f
 /** Another computer's channel settings (its GET /api/channel-settings, from 1.27): fields it adds later are dropped, long lists cut. */
 const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean(), running: z.boolean(),
   permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(),
-  models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500),
+  defaults: z.object({ model: z.string().max(160).optional(), effort: z.string().max(40).optional() }).optional(),
+  models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), defaultEffort: z.string().max(40).optional(), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500),
   agent: z.object({ name: z.string().max(40), models: z.boolean(), permissions: z.boolean() }).optional(), directory: z.string().max(1000).optional() });
 /** Another computer's project list (GET /api/projects): a bounded list of full folders with names. */
 const PROJECTS_SCHEMA = z.array(z.object({ directory: z.string().min(1).max(1000), name: z.string().max(200), open: z.boolean() })).max(100);

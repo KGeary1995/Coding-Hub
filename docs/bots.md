@@ -26,6 +26,8 @@ Section 11 says what is built, what is not, and what has not been tried in the r
 
 ## 2. A bot
 
+In **Bot settings → Agent and folder**, choose **Reasoning effort** for Claude Code or Codex. Each bot can use its own level. CLI default clears the override. Gemini includes effort in the model name. A change waits for an active reply to finish before the chat restarts. It applies to direct and team chats, task channels, fresh routines, scheduled reviews and Team Objectives. Changing effort leaves permissions and budgets alone.
+
 Stored in `bots.json` in Trace's storage folder (`electron/services/bots/store.ts`), through the same atomic
 `load`/`save` as scheduled jobs had (`workbench/local-store.ts`: temp file and rename, links refused, 4 MB cap). This is
 Trace's own data, not a person's configuration file, so `updateConfig` (rule 3) does not apply; nothing in a project

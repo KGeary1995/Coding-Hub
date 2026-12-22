@@ -44,7 +44,7 @@ function sideConfig(config: ChatEngineConfig | CustomChannelConfig, conversation
   if (config.engine === 'custom') return { engine: 'custom', agentId: config.agentId, chat: true, forkOf: conversation, permissions: 'ask', model: config.model, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}) };
   const memory = config.memoryKey ? { memoryKey: config.memoryKey } : {};
   if (config.engine === 'codex') return { engine: 'codex', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, reasoningEffort: config.reasoningEffort, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}), ...memory };
-  return { engine: 'claude', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, thinking: config.thinking, tokenLimits: config.tokenLimits, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}), ...memory };
+  return { engine: 'claude', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, ...(config.effort ? { effort: config.effort } : {}), thinking: config.thinking, tokenLimits: config.tokenLimits, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}), ...memory };
 }
 /** The agent's name, as the panel and its thread say it. */
 export const sideAgent = (side: { engine: 'claude' | 'codex' | 'custom'; agent?: string; agentId?: string }) => side.engine === 'custom' ? side.agent ?? (side.agentId ? lookOf(useAgentStore.getState().agents, side.agentId).name : 'Agent') : side.engine === 'codex' ? 'Codex' : 'Claude';

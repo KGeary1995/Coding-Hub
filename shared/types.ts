@@ -28,6 +28,7 @@ export interface ClaudeCLIEngineConfig {
   /** The shared memory project this channel reads and writes, chosen by the person; absent uses the folder's automatic key. */
   memoryKey?: string;
   model: string;
+  effort?: string;
   thinking: { budget_tokens: number | null };
   tokenLimits: {
     maxOutputTokens: number | null;

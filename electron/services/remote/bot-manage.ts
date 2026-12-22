@@ -22,7 +22,7 @@ export const skillManageSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('skill-remove'), botId: z.uuid(), name: z.string().min(1).max(200) }).strict()]);
 /** The one list of what a device may ask: an action not here is refused (400) before anything is read. */
 export const botManageSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('bot-update'), botId: z.uuid(), name: z.string().max(200).optional(), title: z.string().max(200).optional(), engine: agent.optional(), model: z.string().max(200).optional(), permissions: level.optional(), routineLevel: level.optional(),
+  z.object({ action: z.literal('bot-update'), botId: z.uuid(), name: z.string().max(200).optional(), title: z.string().max(200).optional(), engine: agent.optional(), model: z.string().max(200).optional(), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable().optional(), permissions: level.optional(), routineLevel: level.optional(),
     runsPerDay: z.number().int().optional(), minutesPerRun: z.number().int().optional(), instructions: z.string().max(40_000).optional(), facts: z.array(z.string().max(1000)).max(100).optional(), confirmFull: z.literal(true).optional() }).strict(),
   // A schedule or GitHub routine only: a webhook routine's secret is shown once when it is made, and never leaves the computer.
   z.object({ action: z.literal('routine-save'), botId: z.uuid(), routineId: z.uuid().optional(), name: z.string().max(200), instruction: z.string().max(10_000), target: z.enum(['chat', 'fresh', 'task']), notify: z.enum(NOTIFY_POLICIES as [string, ...string[]]).optional(),
@@ -48,7 +48,7 @@ export function remoteBotSettings(data: Pick<BotData, 'bots' | 'teams'>, botId: 
     trigger: routine.trigger.kind === 'schedule' ? { kind: 'schedule', cron: routine.trigger.cron, timezone: routine.trigger.timezone } : routine.trigger.kind === 'github' ? { kind: 'github', repos: routine.trigger.repos, events: routine.trigger.events } : { kind: 'webhook' },
     ...(bot.secretLost?.includes(routine.id) ? { secretLost: true as const } : {}) }));
   return { id: bot.id, name: bot.name, title: bot.title, ...(bot.role ? { role: bot.role } : {}), ...(bot.lead ? { lead: true as const } : {}), engine: bot.engine.engine, agent: bot.engine.engine === 'custom' ? agentName(bot.engine.agent) : bot.engine.engine === 'claude' ? 'Claude Code' : bot.engine.engine === 'gemini' ? 'Gemini CLI' : 'Codex',
-    model: bot.engine.model, permissions: bot.permissions, routineLevel: bot.routineLevel, runsPerDay: bot.budgets.runsPerDay, minutesPerRun: bot.budgets.minutesPerRun, instructions: bot.instructions, facts: bot.facts, skills: bot.skills.map(({ name, description, instructions }) => ({ name, description, instructions })), ...(offers.length ? { offered: offers.map(({ routineId, routine, skill }) => ({ routineId, routine, skill: { name: skill.name, description: skill.description, instructions: skill.instructions } })) } : {}), routines, learning: bot.learning?.on === true, teamKey };
+    model: bot.engine.model, ...(bot.engine.engine === 'claude' || bot.engine.engine === 'codex' ? { effort: bot.engine.effort ?? null } : {}), permissions: bot.permissions, routineLevel: bot.routineLevel, runsPerDay: bot.budgets.runsPerDay, minutesPerRun: bot.budgets.minutesPerRun, instructions: bot.instructions, facts: bot.facts, skills: bot.skills.map(({ name, description, instructions }) => ({ name, description, instructions })), ...(offers.length ? { offered: offers.map(({ routineId, routine, skill }) => ({ routineId, routine, skill: { name: skill.name, description: skill.description, instructions: skill.instructions } })) } : {}), routines, learning: bot.learning?.on === true, teamKey };
 }
 /** A bot's newest runs for a device (already newest first): how each ended, never an event's details, its folder mark or its channel. */
 export const REMOTE_RUNS = 30;
@@ -80,8 +80,13 @@ export async function runBotManage(host: Host, action: RemoteBotManage): Promise
   if (action.action === 'bot-update') {
     const bot = botOf(host, action.botId); const next = inputOf(bot);
     if (action.name !== undefined) next.name = action.name; if (action.title !== undefined) next.title = action.title;
-    if (action.engine) next.engine = { engine: action.engine, model: action.model ?? (bot.engine.engine === action.engine ? bot.engine.model : '') };
+    if (action.engine && action.engine !== bot.engine.engine) next.engine = { engine: action.engine, model: action.model ?? '' };
     else if (action.model !== undefined) next.engine = { ...bot.engine, model: action.model } as BotInput['engine'];
+    if (action.effort !== undefined) {
+      if (next.engine.engine !== 'claude' && next.engine.engine !== 'codex') throw new HubError('BOT_ENGINE', 'Choose Claude Code or Codex to set effort.');
+      next.engine = { ...next.engine };
+      if (action.effort) next.engine.effort = action.effort; else delete next.engine.effort;
+    }
     if (action.permissions) next.permissions = action.permissions; if (action.routineLevel) next.routineLevel = action.routineLevel;
     if (action.runsPerDay !== undefined || action.minutesPerRun !== undefined) next.budgets = { runsPerDay: action.runsPerDay ?? bot.budgets.runsPerDay, minutesPerRun: action.minutesPerRun ?? bot.budgets.minutesPerRun };
     if (action.instructions !== undefined) next.instructions = action.instructions; if (action.facts) next.facts = action.facts.map((fact) => fact.trim()).filter(Boolean);

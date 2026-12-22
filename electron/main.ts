@@ -1211,7 +1211,7 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   const within = <T>(work: Promise<T>): Promise<T | null> => Promise.race([work.catch(() => null), new Promise<null>((resolve) => { setTimeout(() => resolve(null), 8000).unref(); })]);
   let models: RemoteChannelSettings['models'] = [];
   let defaults: RemoteChannelSettings['defaults'];
-  if (config.engine === 'claude') models = (await claudeCatalog({ action: 'claude-models', profileId: config.accountProfileId })).models;
+  if (config.engine === 'claude') ({ models, defaults } = await claudeCatalog({ action: 'claude-models', profileId: config.accountProfileId }));
   // A custom agent: the models its definition lists, and those its program listed when the computer last asked (it is
   // not run for a phone).
   else if (config.engine === 'custom') models = modelChoices({ engine: 'custom', ids: customAgents?.choices(config.agentId) ?? [] });
@@ -1222,7 +1222,7 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
     models = modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model || defaults?.model);
   } else models = modelChoices({ engine: 'gemini', models: (await within(geminiModels()))?.models ?? [] });
   const agent = config.engine === 'custom' ? { name: customAgents?.look(config.agentId)?.name ?? config.agentId, ...customAgents?.settings(config.agentId, isChatRun(config)) ?? { models: false, permissions: false } } : null;
-  return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort, ...(defaults ? { defaults } : {}) } : {}), models, ...(agent ? { agent } : {}) };
+  return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : config.engine === 'claude' ? { effort: config.effort ?? null } : {}), ...(defaults ? { defaults } : {}), models, ...(agent ? { agent } : {}) };
 }
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */
 function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string): Promise<void> {
@@ -2148,7 +2148,12 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.');
       const data = bots.data();
       const settings = remoteBotSettings(data, botId, (id) => customAgents?.look(id)?.name ?? id, (() => { try { return bots!.learning.summary(bots!.store.bot(botId)).offers; } catch { return []; } })());
-      if (settings.engine === 'claude') settings.models = (await claudeCatalog({ action: 'claude-models', profileId: data.bots.find(bot => bot.id === botId)?.profile })).models;
+      const bot = data.bots.find(bot => bot.id === botId);
+      if (settings.engine === 'claude') ({ models: settings.models, defaults: settings.defaults } = await claudeCatalog({ action: 'claude-models', profileId: bot?.profile }));
+      if (settings.engine === 'codex') {
+        const catalog = await modelCatalog.execute({ action: 'codex-models', directory: bot?.folder.kind === 'project' ? bot.folder.directory : null, profileId: bot?.profile }).catch(() => null);
+        if (catalog) { settings.models = modelChoices({ engine: 'codex', models: catalog.models }, settings.model); settings.defaults = catalog.defaults; }
+      }
       return settings;
     },
     botRuns: async (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotRuns(await bots.execute({ action: 'bot-runs', botId }) as never); },

@@ -2,7 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { LinkedComputer, RemoteChannel, RemoteChannelChange, RemoteChannelSettings } from '../../../shared/remote';
 import type { PermissionLevel } from '../../../shared/types';
-import { defaultReasoningLabel, modelLabel } from '../../../shared/model-name';
+import { EffortField } from '../EffortField';
+import { effortChoices, modelLabel } from '../../../shared/model-name';
 import { workbench } from '../../runtime/workbench';
 import { useLinkedStore } from '../../state/linked-store';
 import { FullAccessConfirm } from '../chat/ChatParts';
@@ -12,8 +13,6 @@ const PERMISSIONS: [PermissionLevel, string][] = [['ask', 'Ask'], ['edits', 'All
 /** What a permission level lets the agent do, in a line (as on the phone). */
 const PERMISSION_NOTE: Record<PermissionLevel, string> = { ask: 'The agent asks before edits and commands.', edits: 'The agent edits files in the project without asking.', auto: 'Claude decides: routine work without asking, and it asks about anything risky.', full: 'The agent never asks: any command, any file. Use it only for work you trust.' };
 const ENGINE_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', custom: 'Agent', shell: 'Terminal' } as const;
-/** Codex's usual levels, for a model that lists none. */
-const EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh'];
 
 /** Whether a change is held for the Full access question before anything is sent: only a change to that level (an unchanged level is not in the change). */
 export const asksFullAccess = (change: RemoteChannelChange) => change.permissions === 'full';
@@ -39,7 +38,7 @@ export function LinkedSettings({ computer, channel, onDone }: { computer: Linked
   // A custom agent (docs/custom-agents.md) has the levels and a model only when its definition maps them.
   const levels = !now.agent || now.agent.permissions; const takesModel = !now.agent || now.agent.models;
   const listed = now.models.some((item) => item.id === now.model);
-  const efforts = now.models.find((item) => item.id === (model || now.defaults?.model))?.efforts ?? EFFORTS;
+  const canSetEffort = now.engine === 'codex' || (now.engine === 'claude' && now.effort !== undefined);
   async function save(event: FormEvent) {
     event.preventDefault(); if (!now) return; setProblem(''); setSaved(false);
     // Only what was changed is sent, so a setting changed on that computer meanwhile is not put back.
@@ -48,7 +47,7 @@ export function LinkedSettings({ computer, channel, onDone }: { computer: Linked
     if (agent && levels && permissions && permissions !== now.permissions) change.permissions = permissions;
     if (agent && takesModel && now.models.length && !now.running && model !== (now.model ?? '')) change.model = model;
     if (projects.length && !now.running && folder && folder !== (now.directory ?? '')) change.directory = folder;
-    if (now.engine === 'codex' && !now.running && (effort || null) !== (now.effort ?? null)) change.effort = effort || null;
+    if (canSetEffort && !now.running && (effort || null) !== (now.effort ?? null)) change.effort = effort || null;
     if (Object.keys(change).length === 1) { onDone(); return; }
     // Full access never asks the agent again: asked first, as on this computer's own channels (FullAccessConfirm), and nothing is sent until it is confirmed.
     if (asksFullAccess(change)) { setPending(change); return; }
@@ -67,14 +66,12 @@ export function LinkedSettings({ computer, channel, onDone }: { computer: Linked
         ? <label className="ui-field">Permissions<select value={permissions} onChange={(event) => setPermissions(event.target.value as PermissionLevel)}>{PERMISSIONS.filter(([value]) => value !== 'auto' || now.engine === 'claude').map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{permissions && <small className="muted">{PERMISSION_NOTE[permissions]}</small>}</label>
         : <p className="control-note">This agent has no permission levels in Trace. It asks, or not, as its own settings say.</p>)}
       {agent && (!takesModel ? <p className="control-note">{cli} takes no model setting in Trace.</p>
-        : now.models.length ? <label className="ui-field">Model<select value={model} disabled={now.running} onChange={(event) => setModel(event.target.value)}>
+        : now.models.length ? <label className="ui-field">Model<select value={model} disabled={now.running} onChange={(event) => { setModel(event.target.value); if (!effortChoices(now.engine, now.models, event.target.value, now.defaults).includes(effort)) setEffort(''); }}>
           <option value="">{cli}’s default</option>{now.models.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           {now.model && !listed && <option value={now.model}>{modelLabel(now.model)} · saved</option>}</select></label>
         : <p className="control-note">{now.agent ? `${cli}’s definition lists no models, so the model stays ${now.model || 'its default'}. Choose another on ${computer.name}.` : `${cli} on ${computer.name} did not list its models, so the model stays ${now.model ? modelLabel(now.model) : 'its default'}. Try again in a moment, or change it there.`}</p>)}
-      {now.engine === 'codex' && <label className="ui-field">Reasoning effort<select value={effort} disabled={now.running} onChange={(event) => setEffort(event.target.value)}>
-        <option value="">{defaultReasoningLabel(now.models, model, now.defaults)}</option>{efforts.map((level) => <option key={level} value={level}>{level}</option>)}
-        {effort && !efforts.includes(effort) && <option value={effort}>{effort} · saved</option>}</select></label>}
-      {agent && now.running && (levels || takesModel) && <p className="control-note">The model{now.engine === 'codex' ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.{now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}</p>}
+      {canSetEffort && <EffortField engine={now.engine === 'claude' ? 'claude' : 'codex'} models={now.models} model={model} defaults={now.defaults} value={effort} disabled={now.running} change={setEffort} />}
+      {agent && now.running && (levels || takesModel) && <p className="control-note">The model{canSetEffort ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.{now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}</p>}
       {now.directory && (projects.length
         ? <label className="ui-field">Folder<select value={folder} disabled={now.running} onChange={(event) => setFolder(event.target.value)}>
           {projects.map((project) => <option key={project.directory} value={project.directory}>{project.name} · {project.directory}</option>)}

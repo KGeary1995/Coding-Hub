@@ -82,7 +82,7 @@ export type RemoteControlRequest = { requestId: string; sessionId: string; contr
  * /api/channel-settings): its name and, for an agent, what it may do without asking, its model and (Codex) its
  * reasoning effort. `models` are the ones to choose from, by name: Claude Code's current ones, or what Codex or Gemini
  * CLI lists for the signed-in account (empty when that CLI could not list them; the model then stays as it is).
- * `efforts`: the levels the chosen Codex model lists. `directory`: the folder the channel works in, which changes only while it is
+ * `efforts`: the levels the chosen Claude or Codex model lists. `directory`: the folder the channel works in, which changes only while it is
  * stopped and only to a project the computer lists (GET /api/projects). The account and budgets are changed on the computer.
  */
 export interface RemoteChannelSettings { sessionId: string; title: string; engine: RemoteEngine; chat: boolean; running: boolean; directory?: string;
@@ -242,7 +242,7 @@ export type RemoteLevel = 'ask' | 'edits' | 'full';
 export type RemoteRoutineTrigger = { kind: 'schedule'; cron: string; timezone: string } | { kind: 'github'; repos: string[]; events: import('./bots').GitHubEvent[] } | { kind: 'webhook' };
 export interface RemoteRoutineSettings { id: string; name: string; instruction: string; trigger: RemoteRoutineTrigger; target: 'chat' | 'fresh' | 'task'; paused: boolean; notify: 'important' | 'always' | 'never';
   /** Its webhook secret is kept but cannot be read on the computer: made again there. */ secretLost?: true }
-export interface RemoteBotSettings { models?: import('./model-name').ModelChoice[]; id: string; name: string; title: string; role?: string; lead?: true; engine: 'claude' | 'codex' | 'gemini' | 'custom'; agent: string; model: string; permissions: RemoteLevel; routineLevel: RemoteLevel; runsPerDay: number; minutesPerRun: number;
+export interface RemoteBotSettings { effort?: string | null; defaults?: import('./workbench').CodexDefaults; models?: import('./model-name').ModelChoice[]; id: string; name: string; title: string; role?: string; lead?: true; engine: 'claude' | 'codex' | 'gemini' | 'custom'; agent: string; model: string; permissions: RemoteLevel; routineLevel: RemoteLevel; runsPerDay: number; minutesPerRun: number;
   instructions: string; facts: string[]; skills: RemoteSkill[]; /** Absent for none. */ offered?: RemoteSkillOffer[]; routines: RemoteRoutineSettings[]; /** Whether it learns from its runs. */ learning: boolean; teamKey: string }
 /** One run of a routine as a phone is told it: how it ended, in the computer's words. Never its event details or its channel. */
 export interface RemoteBotRun { id: string; routineId: string; trigger: string; at: string; startedAt?: string; endedAt?: string; where?: 'chat' | 'fresh' | 'runner' | 'task'; result: string; note: string; summary?: string }
@@ -251,7 +251,7 @@ export interface RemoteBotRun { id: string; routineId: string; trigger: string; 
  * (the computer refuses any other). Each is a fixed request the computer makes of its bots, under every rule of the Bots page.
  */
 export type RemoteBotManage =
-  | { action: 'bot-update'; botId: string; name?: string; title?: string; engine?: 'claude' | 'codex' | 'gemini'; model?: string; permissions?: RemoteLevel; routineLevel?: RemoteLevel; runsPerDay?: number; minutesPerRun?: number; instructions?: string; facts?: string[]; /** Sent when the person confirmed Full access: the computer refuses a rise to it without. */ confirmFull?: true }
+  | { action: 'bot-update'; botId: string; name?: string; title?: string; engine?: 'claude' | 'codex' | 'gemini'; model?: string; effort?: string | null; permissions?: RemoteLevel; routineLevel?: RemoteLevel; runsPerDay?: number; minutesPerRun?: number; instructions?: string; facts?: string[]; /** Sent when the person confirmed Full access: the computer refuses a rise to it without. */ confirmFull?: true }
   | { action: 'routine-save'; botId: string; routineId?: string; name: string; instruction: string; trigger: Exclude<RemoteRoutineTrigger, { kind: 'webhook' }>; target: 'chat' | 'fresh' | 'task'; notify?: 'important' | 'always' | 'never' }
   | { action: 'routine-pause'; botId: string; routineId: string; paused: boolean }
   | { action: 'routine-delete'; botId: string; routineId: string }
@@ -292,7 +292,7 @@ export interface RemoteResumeRequest { requestId: string; engine: 'claude' | 'co
  */
 export interface ScheduledRunRequest { requestId: string; taskId: string; sessionId: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; /** A custom agent's id, with engine 'custom'. */ agent?: string; directory: string; title: string; replace?: string;
   /** A bot task routine's level (its routine level) and model; without them the channel starts as any new one does. */
-  permissions?: 'ask' | 'edits' | 'full'; model?: string;
+  permissions?: 'ask' | 'edits' | 'full'; model?: string; effort?: string;
   /** A Claude Code bot's account profile: the channel's `accountProfileId`. */ profile?: string }
 /** The URL fragment a pairing link carries; it never reaches a server log. */
 export const PAIRING_PREFIX = '#pair=';

@@ -20,6 +20,8 @@ describe('a bot’s settings form', () => {
     const form = settingsFormOf(bot); expect(settingsChange(bot, form, false)).toBeNull();
     expect(settingsChange(bot, { ...form, name: ' Verity ', facts: 'Uses npm\n\n  Ships Fridays ' }, false)).toEqual({ action: 'bot-update', botId: 'bot-1', name: 'Verity', facts: ['Uses npm', 'Ships Fridays'] });
     expect(settingsChange(bot, { ...form, engine: 'codex', runsPerDay: '5', minutesPerRun: '10', instructions: 'New.' }, false)).toEqual({ action: 'bot-update', botId: 'bot-1', engine: 'codex', model: '', runsPerDay: 5, minutesPerRun: 10, instructions: 'New.' });
+    expect(settingsChange(bot, { ...form, effort: 'max' }, false)).toEqual({ action: 'bot-update', botId: bot.id, effort: 'max' });
+    expect(settingsChange({ ...bot, effort: 'max' }, form, false)).toEqual({ action: 'bot-update', botId: bot.id, effort: null });
     // A custom agent keeps its own: only its model is sent.
     const custom = { ...bot, engine: 'custom' as const, agent: 'Aider', model: 'a' }; expect(settingsChange(custom, { ...settingsFormOf(custom), model: 'b' }, false)).toEqual({ action: 'bot-update', botId: 'bot-1', model: 'b' });
   });

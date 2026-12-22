@@ -6,6 +6,8 @@ import { refreshClaudeProfiles, useAccountStore } from '../state/account-store';
 import type { AgentConfig, ChatEngineConfig, ClaudeCLIEngineConfig, CLIEngineConfig, PermissionLevel } from '../../shared/types';
 import { CustomAgentControls } from './agents/CustomAgentControls';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, withPermissions } from '../runtime/permissions';
+import { EffortField } from './EffortField';
+import { effortChoices } from '../../shared/model-name';
 import { CodexModelPicker } from './CodexModelPicker';
 import { GeminiModelPicker } from './GeminiModelPicker';
 import { MAX_MODEL_LENGTH, MAX_TOKEN_SETTING, modelValue, permissionLevel } from '../../shared/schemas';
@@ -14,9 +16,9 @@ import { DEFAULT_ACCOUNT, PROFILE_NAME } from '../../shared/accounts';
 
 /** Claude Code's model, chosen by name; "Another model" takes an exact ID or alias for one not listed. */
 function ClaudeModelControl({ config, onChange }: { config: ClaudeCLIEngineConfig; onChange: (config: CLIEngineConfig) => void }) {
-  const { models, fallback, refresh } = useClaudeModels(true, config.accountProfileId); const listed = config.model === '' || models.some(item => item.id === config.model); const [other, setOther] = useState(false);
-  return <label className="model-control ui-field">Model
-    <select aria-label="claude model" value={listed && !other ? config.model : 'other'} onChange={(event) => { const value = event.target.value; setOther(value === 'other'); if (value !== 'other') onChange({ ...config, model: value }); }}>
+  const { models, defaults, fallback, refresh } = useClaudeModels(true, config.accountProfileId); const listed = config.model === '' || models.some(item => item.id === config.model); const [other, setOther] = useState(false);
+  return <><label className="model-control ui-field">Model
+    <select aria-label="claude model" value={listed && !other ? config.model : 'other'} onChange={(event) => { const value = event.target.value; setOther(value === 'other'); if (value !== 'other') onChange({ ...config, model: value, effort: config.effort && effortChoices('claude', models, value, defaults).includes(config.effort) ? config.effort : undefined }); }}>
       <option value="">Claude Code’s default</option>
       {models.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
       <option value="other">Another model…</option>
@@ -24,7 +26,8 @@ function ClaudeModelControl({ config, onChange }: { config: ClaudeCLIEngineConfi
     {(other || !listed) && <input aria-label="claude model ID" placeholder="Model ID or alias" maxLength={MAX_MODEL_LENGTH} value={config.model} onChange={(event) => { const model = modelValue(event.target.value); if (model !== null) onChange({ ...config, model }); }} spellCheck={false} />}
     <small className="ui-hint">{fallback && 'Claude Code did not return a list. Showing the Trace catalog. '}Applies when the channel starts.</small>
     <button type="button" className="quiet-button small" onClick={refresh}>Read models again</button>
-  </label>;
+  </label>
+  <EffortField engine="claude" model={config.model} models={models} defaults={defaults} value={config.effort} change={effort => onChange({ ...config, effort: effort || undefined })} /></>;
 }
 
 function tokenValue(value: string): number | null {

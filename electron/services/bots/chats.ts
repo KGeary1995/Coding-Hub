@@ -552,10 +552,10 @@ export class BotChats {
     let bots = given; if (!bots) try { bots = this.host.bots(); } catch { return; }
     for (const chat of this.chats.values()) {
       if (chat.status !== 'running' || !chat.runId || !chat.config || this.stops.has(chat.sessionId)) continue;
-      const bot = bots.find((item) => item.id === chat.botId); if (!bot) continue; const config = chat.config as { engine: string; model?: string; permissions?: BotLevel; agentId?: string };
+      const bot = bots.find((item) => item.id === chat.botId); if (!bot) continue; const config = chat.config as { engine: string; model?: string; effort?: string; reasoningEffort?: string | null; permissions?: BotLevel; agentId?: string };
       let cwd = chat.cwd; try { cwd = this.host.folderOf(bot); } catch { /* As it runs. */ }
       const level = config.permissions ?? 'ask';
-      const changed = config.engine !== bot.engine.engine || (config.model ?? '') !== bot.engine.model || level !== bot.permissions || (bot.engine.engine === 'custom' && config.agentId !== bot.engine.agent) || !sameFolder(chat.cwd, cwd);
+      const changed = config.engine !== bot.engine.engine || (config.model ?? '') !== bot.engine.model || (config.effort ?? config.reasoningEffort ?? undefined) !== bot.engine.effort || level !== bot.permissions || (bot.engine.engine === 'custom' && config.agentId !== bot.engine.agent) || !sameFolder(chat.cwd, cwd);
       if (!changed) { chat.stale = false; continue; }
       const state = this.host.state(chat.sessionId); if (!state) continue;
       if (!state.turnOpen && !state.awaiting) { void this.end(chat); continue; }

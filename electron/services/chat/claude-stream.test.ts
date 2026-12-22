@@ -4,6 +4,23 @@ import { ClaudeStream, limitNotice, resetTime, STRICT_REFUSED } from './claude-s
 import { Lines, readLines } from './lines';
 
 describe('Claude chat protocol', () => {
+  it('updates the header only for a confirmed effort change and ignores stale defaults', () => {
+    for (const live of [false, true]) {
+      const events: ChatEvent[] = [];
+      const stream = new ClaudeStream(() => {}, e => events.push(e), 'ask', 'ask', () => 'id', undefined, live);
+      const push = (data: object) => stream.push(JSON.stringify({ session_id: 'session', ...data }) + '\n');
+      stream.send('/effort xhigh', []);
+      push({ type: 'system', subtype: 'init', model: 'opus', per_turn_effort_active: true });
+      push({ type: 'result', subtype: 'success', result: 'Set effort level to xhigh (this session only): More work' });
+      push({ type: 'control_response', response: { request_id: 'id', subtype: 'success', response: { applied: { effort: 'low' } } } });
+      stream.send('/effort high', []);
+      push({ type: 'result', is_error: true, result: 'Set effort level to high' });
+      expect(events.filter(e => e.type === 'ready').at(-1)).toMatchObject({ effort: 'Extra High' });
+      stream.send('/effort auto', []);
+      push({ type: 'result', subtype: 'success', result: 'Effort level set to auto (this session only)' });
+      expect(events.filter(e => e.type === 'ready').at(-1)).toMatchObject({ effort: 'Auto' });
+    }
+  });
   it('reports only the applied effort, ignoring superseded settings and keeping them out of runner chats', () => {
     const events: ChatEvent[] = []; const written: Record<string, unknown>[] = []; let id = 0;
     const write = (line: string) => written.push(JSON.parse(line));
