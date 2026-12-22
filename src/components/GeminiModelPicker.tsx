@@ -9,10 +9,10 @@ export function GeminiModelPicker({ config, onChange }: { config: GeminiCLIEngin
   const [catalog, setCatalog] = useState<GeminiModelCatalog | null>(null);
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [revision, setRevision] = useState(0);
   useEffect(() => {
-    let cancelled = false; setBusy(true); setError('');
-    void workbench<GeminiModelCatalog>({ action: 'gemini-models' }).then((value) => { if (!cancelled) setCatalog(value); }).catch((failure) => { if (!cancelled) setError(failure.message); }).finally(() => { if (!cancelled) setBusy(false); });
+    let cancelled = false; setBusy(true); setError(''); setCatalog(null);
+    void workbench<GeminiModelCatalog>({ action: 'gemini-models', profileId: config.accountProfileId }).then((value) => { if (!cancelled) setCatalog(value); }).catch((failure) => { if (!cancelled) setError(failure.message); }).finally(() => { if (!cancelled) setBusy(false); });
     return () => { cancelled = true; };
-  }, [revision]);
+  }, [config.accountProfileId, revision]);
   const listed = catalog?.models.some((item) => item.model === config.model);
   return <label className="model-control ui-field">Model
     {catalog ? <select aria-label="gemini model" value={config.model} onChange={(event) => onChange({ ...config, model: event.target.value })}>

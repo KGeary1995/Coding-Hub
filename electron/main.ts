@@ -74,7 +74,7 @@ import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
 import { HOST_OWNER, isWithinDirectory, PtyManager } from './services/cli/pty-manager';
 import { AttentionServer, CODEX_ATTENTION_CONFIG, claudeAttentionSettings, ownStatusLine, supportsHttpHooks, supportsSessionHook, systemCurl, withLoopbackNoProxy } from './services/cli/attention';
-import { geminiModels, ModelCatalog } from './services/cli/model-catalog';
+import { ModelCatalog } from './services/cli/model-catalog';
 import { WorkspaceStorage } from './services/storage/workspace-storage';
 import { saveResume, takeResume } from './services/storage/resume-list';
 import { BackgroundRunner } from './services/runner/background';
@@ -1220,7 +1220,7 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
     const catalog = await within(Promise.resolve().then(() => modelCatalog.execute({ action: 'codex-models', directory: cwd ?? null, profileId: config.accountProfileId })));
     defaults = catalog?.defaults;
     models = modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model || defaults?.model);
-  } else models = modelChoices({ engine: 'gemini', models: (await within(geminiModels()))?.models ?? [] });
+  } else models = modelChoices({ engine: 'gemini', models: (await within(modelCatalog.gemini({ action: 'gemini-models', profileId: config.accountProfileId })))?.models ?? [] });
   const agent = config.engine === 'custom' ? { name: customAgents?.look(config.agentId)?.name ?? config.agentId, ...customAgents?.settings(config.agentId, isChatRun(config)) ?? { models: false, permissions: false } } : null;
   return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : config.engine === 'claude' ? { effort: config.effort ?? null } : {}), ...(defaults ? { defaults } : {}), models, ...(agent ? { agent } : {}) };
 }
@@ -2154,6 +2154,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
         const catalog = await modelCatalog.execute({ action: 'codex-models', directory: bot?.folder.kind === 'project' ? bot.folder.directory : null, profileId: bot?.profile }).catch(() => null);
         if (catalog) { settings.models = modelChoices({ engine: 'codex', models: catalog.models }, settings.model); settings.defaults = catalog.defaults; }
       }
+      if (settings.engine === 'gemini') {
+        const catalog = await modelCatalog.gemini({ action: 'gemini-models', profileId: bot?.profile }).catch(() => null);
+        if (catalog) settings.models = modelChoices({ engine: 'gemini', models: catalog.models });
+      }
       return settings;
     },
     botRuns: async (botId) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return remoteBotRuns(await bots.execute({ action: 'bot-runs', botId }) as never); },
@@ -2314,7 +2318,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'restart') { z.object({ action: z.literal('restart') }).strict().parse(payload); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.'); if (delivery?.running || workflows?.running) throw new HubError('DELIVERY_BUSY', 'Finish Git delivery before restarting.'); await readyForBackup(); /* Started again only once the quit is certain (before-quit): app.relaunch() here could not be undone when the quit was called off. */ restartAfterQuit = { hidden: false }; app.quit(); return null; }
     if (action === 'claude-models') return claudeCatalog(payload);
     if (action === 'codex-models') return modelCatalog.execute(payload);
-    if (action === 'gemini-models') { z.object({ action: z.literal('gemini-models') }).strict().parse(payload); return geminiModels(); }
+    if (action === 'gemini-models') return modelCatalog.gemini(payload);
     if (action === 'host-health') { z.object({ action: z.literal('host-health') }).strict().parse(payload); return hostHealth!.report(); }
     // Once: the window shows it as a notice (Toasts.tsx), also when it first opens long after a start in the tray.
     if (action === 'control-notice') { z.object({ action: z.literal('control-notice') }).strict().parse(payload); const text = controlNotice; controlNotice = null; return text ? { message: text } : null; }
