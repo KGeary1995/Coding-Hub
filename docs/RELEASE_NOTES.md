@@ -1,5 +1,10 @@
 ## What's new
 
+1.93.0 adds reasoning effort controls for each Round Table and Hierarchy seat and lets team leads review four read-only Git checks.
+
+- **Choose how much effort each seat uses.** In Round Table or Hierarchy setup, set **Reasoning effort** for each Claude Code or Codex seat. Saved presets remember your choices. If you start from an existing chat, it keeps its current model and effort. To change them, open **Seats** while the table is idle. For Gemini, choose a model variant with the thinking level you want.
+- **Let the team lead review project checks.** On desktop, open the team lead’s **About** tab. Under **In the team**, enable file review, then enable read-only Git checks and confirm the project. During delegated work, a teammate can ask the lead to approve a Git status check, a list of tracked files, the current commit, or a whitespace check. This option is off by default. It gives the lead no authority to approve shell commands or merge pull requests.
+
 1.92.0 adds account-aware model lists and a preview of Docker terminals, isolated bot routines and cloud checks.
 
 - **See models for the account you chose.** Gemini channel and bot settings use the selected login, including on paired devices. Named Gemini accounts require `agy` 1.6.1 or later. New Round Table seats use the lead’s account when they share its provider. Other providers use their own default login.
