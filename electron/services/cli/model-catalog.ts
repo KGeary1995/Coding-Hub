@@ -5,6 +5,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { isClaudeEffort, defaultReasoning, effortLabel, modelChoices, type ModelChoice } from '../../../shared/model-name';
 import type { ClaudeModelCatalog, CodexDefaults, CodexModelCatalog, GeminiModelCatalog } from '../../../shared/workbench';
 import { findExecutable, freshHostEnvironment, probeCLI } from './discovery';
+import { atLeast } from './attention';
 import { HubError } from './engine-adapter';
 import { directory } from '../workbench/local-store';
 
@@ -41,7 +42,7 @@ export class ModelCatalog {
   private claudeCache = new Map<string, { catalog: ClaudeModelCatalog; at: number }>();
   private children = new Set<ChildProcess>();
   private closing = false;
-  constructor(private dependencies: { find?: typeof findExecutable; spawn?: typeof spawn; timeout?: number; clientVersion?: string; profile?: (engine: 'claude' | 'codex', env: Record<string, string>, id: string) => Record<string, string> } = {}) {}
+  constructor(private dependencies: { find?: typeof findExecutable; spawn?: typeof spawn; probe?: typeof probeCLI; timeout?: number; clientVersion?: string; profile?: (engine: 'claude' | 'codex' | 'gemini', env: Record<string, string>, id: string) => Record<string, string> } = {}) {}
   private stop(child: ChildProcess) {
     child.stdin?.end(); child.kill();
     const force = setTimeout(() => process.platform === 'win32' ? child.kill() : child.kill('SIGKILL'), 1000); force.unref();
@@ -59,11 +60,28 @@ export class ModelCatalog {
     this.active.set(key, pending); return pending;
   }
 
-  private async launch(engine: 'claude' | 'codex', profileId?: string) {
+  private async launch(engine: 'claude' | 'codex' | 'gemini', profileId?: string) {
     const base = await freshHostEnvironment(); const executable = await (this.dependencies.find ?? findExecutable)(engine, base);
     const env = { ...base, ...executable.extraEnv };
     if (profileId && !this.dependencies.profile) throw new HubError('PROFILE_LOGIN_REQUIRED', 'Check the chosen account in Settings.');
     return { executable, env: profileId ? this.dependencies.profile!(engine, env, profileId) : env };
+  }
+
+  /** Read agy's list with the same sign-in as the channel, without sending a prompt. */
+  async gemini(input: unknown): Promise<GeminiModelCatalog> {
+    const { profileId } = z.object({ action: z.literal('gemini-models'), profileId: z.uuid().optional() }).strict().parse(input);
+    if (this.closing) throw new HubError('HOST_CLOSING', 'The application is shutting down.');
+    const { executable, env } = await this.launch('gemini', profileId);
+    const probe = this.dependencies.probe ?? probeCLI;
+    if (profileId) {
+      // Older agy versions can use the shared OS login even with a separate home.
+      const version = await probe(executable, ['--version'], env);
+      if (version.exitCode !== 0 || !atLeast(version.stdout, 1, 6, 1)) throw new HubError('MODEL_CATALOG', 'Update agy to 1.6.1 or later to use named profiles.');
+    }
+    const result = await probe(executable, ['models'], env);
+    const models = result.exitCode === 0 ? parseGeminiModels(result.stdout) : [];
+    if (!models.length) throw new HubError(result.timedOut ? 'MODEL_TIMEOUT' : 'MODEL_CATALOG', result.timedOut ? 'Gemini did not list its models in time. Check its connection, then refresh.' : 'Gemini listed no models. Sign in to agy in a terminal, then refresh. You can still enter an exact model ID or use its default.');
+    return { models, checkedAt: new Date().toISOString(), source: 'agy-models' };
   }
 
   private async query(cwd: string, profileId?: string): Promise<CodexModelCatalog> {
@@ -223,13 +241,4 @@ export function parseGeminiModels(output: string): GeminiModelCatalog['models'] 
   const models = new Map<string, string>();
   for (const line of output.split(/\r?\n/)) { const [id, name] = line.split('\t'); const model = id?.trim() ?? ''; if (name !== undefined && identifier.safeParse(model).success && !models.has(model)) models.set(model, name.trim().slice(0, 300) || model); }
   return [...models].slice(0, 1000).map(([model, displayName]) => ({ model, displayName }));
-}
-
-/** Gemini CLI's models for the signed-in account (`agy models`: no prompt, no quota). */
-export async function geminiModels(dependencies: { find?: typeof findExecutable; probe?: typeof probeCLI } = {}): Promise<GeminiModelCatalog> {
-  const env = await freshHostEnvironment(); const executable = await (dependencies.find ?? findExecutable)('gemini', env);
-  const result = await (dependencies.probe ?? probeCLI)(executable, ['models'], env);
-  const models = result.exitCode === 0 ? parseGeminiModels(result.stdout) : [];
-  if (!models.length) throw new HubError(result.timedOut ? 'MODEL_TIMEOUT' : 'MODEL_CATALOG', result.timedOut ? 'Gemini did not list its models in time. Check its connection, then refresh.' : 'Gemini listed no models. Sign in to agy in a terminal, then refresh. You can still enter an exact model ID or use its default.');
-  return { models, checkedAt: new Date().toISOString(), source: 'agy-models' };
 }

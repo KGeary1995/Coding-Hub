@@ -54,7 +54,7 @@ export type WorkbenchRequest = import('./team-ops').TeamOpsRequest | import('./b
  | { action: 'runtime' } | { action: 'restart' }
  | { action: 'codex-models'; directory: string | null; profileId?: string }
  | { action: 'claude-models'; profileId?: string; refresh?: boolean }
- | { action: 'gemini-models' }
+ | { action: 'gemini-models'; profileId?: string }
  /** Agent updates (AgentUpdateStatus): their lines, and Update now. Neither names a program: the host finds each CLI itself. */
  | { action: 'cli-updates' } | { action: 'cli-updates-run' }
  | { action: 'host-health' }

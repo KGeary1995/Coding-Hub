@@ -44,19 +44,24 @@ const live = (session: Session | null | undefined) => session?.status === 'runni
 const seatRecord = (session: string, seat: SeatSettings, hierarchy: boolean): SavedSeat => ({ session, ...(seat.name?.trim() ? { name: seat.name.trim() } : {}), ...(seat.instructions?.trim() ? { instructions: seat.instructions.trim() } : {}), ...(hierarchy && seat.duties?.length ? { duties: [...seat.duties] } : {}) });
 /** A seat as a request names it: its saved settings and its run. */
 const seatReference = (seat: SavedSeat, session: Session): SeatReference => ({ sessionId: seat.session, runId: session.runId!, ...(seat.name ? { name: seat.name } : {}), ...(seat.instructions ? { instructions: seat.instructions } : {}), ...(seat.duties ? { duties: seat.duties } : {}) });
+/** Model discovery and the seat launch must use the same provider's sign-in. */
+export function seatProfile(lead: Session | null, engine: SeatEngine): string | undefined {
+  return lead && lead.config.engine === engine && engine !== 'custom' ? lead.config.accountProfileId : undefined;
+}
 /** A hidden seat's chat: this agent and model, in the lead's folder, with the lead's permissions and memory project (one table, one setting). */
 function seatSession(lead: Session, seat: TablePresetSeat, cwd: string): Session {
   const added = createSession(seat.engine, { mode: 'independent', cwd }, agentOf(seat)); const from = lead.config;
   // A custom agent's seat (phase 2): its ACP chat, with the lead's permissions; Trace's memory tools go to it in its protocol.
   if (added.config.engine === 'custom') { added.config = { ...added.config, chat: true, model: seat.model ?? '', ...('permissions' in from && from.permissions ? { permissions: from.permissions } : {}) }; return added; }
+  const profileId = seatProfile(lead, seat.engine);
+  const account = profileId ? { accountProfileId: profileId } : {};
   // A Gemini seat: its agent protocol server (plan mode while read-only), with its own model; its memory tools come from Trace's agy plugin, and what a reviewer may do is the table's to decline.
   // It takes the lead's permissions like every seat: at Full access the table answers its commands for it. Up to 1.29.0
   // it was seated without them, so it asked before every command whatever the table was set to.
-  if (added.config.engine === 'gemini') { added.config = { engine: 'gemini', chat: true, model: seat.model ?? '', ...('permissions' in from && from.permissions ? { permissions: from.permissions } : {}) }; return added; }
+  if (added.config.engine === 'gemini') { added.config = { engine: 'gemini', chat: true, ...account, model: seat.model ?? '', ...('permissions' in from && from.permissions ? { permissions: from.permissions } : {}) }; return added; }
   if (!('model' in added.config)) return added;
   const shared = { chat: true, ...(seat.model ? { model: seat.model } : {}), ...('permissions' in from && from.permissions ? { permissions: from.permissions } : {}), ...('memoryKey' in from && from.memoryKey ? { memoryKey: from.memoryKey } : {}) };
-  // A Claude seat uses the lead's account when the lead is Claude, as the hierarchy's always did.
-  added.config = { ...added.config, ...shared, ...(added.config.engine === from.engine && from.accountProfileId ? { accountProfileId: from.accountProfileId } : {}) };
+  added.config = { ...added.config, ...shared, ...account };
   return added;
 }
 /** Whether a seat's session is up: running, with a run to name in a request. */

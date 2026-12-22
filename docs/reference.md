@@ -20,6 +20,12 @@ The installed CLI must advertise the requested flags. You need cloud access with
 
 The destination is used once. Save the session ID with the provider to reconnect later. Stopping the terminal or quitting Trace disconnects the client. Check the provider to stop the hosted job. Trace does not automatically reconnect or delegate bots to hosted sessions. Rich Chat, synced cloud history, and cloud cost tracking are outside this preview.
 
+## Accounts and model lists
+
+Trace asks Codex and Gemini CLI for the models available to the account selected in channel or bot settings. Named Gemini accounts require `agy` 1.6.1 or later. A phone or linked computer uses the account saved on the host. If the list is unavailable, you can keep the saved model or use the CLI default.
+
+At a Round Table, new Claude, Codex and Gemini seats use the lead’s account when they share its provider. Seats from other providers use their own provider’s default login. The model picker follows the same rule.
+
 ## Claude model discovery (1.91.0)
 
 Open a channel or bot’s model picker to see the models Claude Code lists for the selected account. Switching accounts requests that account’s choices. **Read models again** bypasses the one-minute cache. A paired phone gets the same choices when it opens channel settings or edits a Claude bot. Claude seats at a Round Table use the lead’s Claude account when it has one, otherwise the default login.

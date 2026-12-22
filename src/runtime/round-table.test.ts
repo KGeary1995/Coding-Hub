@@ -334,6 +334,15 @@ describe('Round Tables of any number of seats', () => {
     expect(codingHub.startSession).toHaveBeenCalledTimes(3);
     expect(tableSeats(lead.id).map((seat) => [seat.lead, seat.driver, seat.model])).toEqual([[true, false, ''], [false, true, 'gpt-x'], [false, false, 'opus-y']]);
   });
+  it.each(['codex', 'gemini'] as const)('shares the %s lead account with matching seats only', async (engine) => {
+    host(); const lead = await runningLead(); const accountProfileId = '11111111-1111-4111-8111-111111111111';
+    const other = engine === 'codex' ? 'gemini' : 'codex';
+    useWorkspaceStore.setState({ sessions: [{ ...lead, config: { ...createSession(engine).config, engine, chat: true, model: '', accountProfileId } as Session['config'] }] });
+    expect(await openTable(lead.id, { id: 't', name: 'Accounts', kind: 'discussion', rounds: 1, driver: 0, seats: [{ engine, model: '' }, { engine, model: '' }, { engine: other, model: '' }] })).toBeNull();
+    const hidden = useWorkspaceStore.getState().sessions.filter(session => session.id !== lead.id);
+    expect(hidden[0].config).toMatchObject({ engine, accountProfileId });
+    expect(hidden[1].config).not.toHaveProperty('accountProfileId');
+  });
   it('seats a Gemini CLI seat with the lead’s permissions, like every other seat', async () => {
     host(); const lead = await runningLead();
     useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === lead.id ? { ...session, config: { ...session.config, permissions: 'full' } as Session['config'] } : session) }));

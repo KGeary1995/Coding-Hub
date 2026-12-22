@@ -61,7 +61,7 @@ export function BotModelField({ engine, directory, profile, onChange }: { engine
     const timer = setTimeout(() => {
       let defaults: CodexModelCatalog['defaults'];
       const ask = engine.engine === 'codex' ? workbench<CodexModelCatalog>({ action: 'codex-models', directory, profileId: profile || undefined }).then((catalog) => { defaults = catalog.defaults; return modelChoices({ engine: 'codex', models: catalog.models }, engine.model); })
-        : engine.engine === 'gemini' ? workbench<GeminiModelCatalog>({ action: 'gemini-models' }).then((catalog) => modelChoices({ engine: 'gemini', models: catalog.models }))
+        : engine.engine === 'gemini' ? workbench<GeminiModelCatalog>({ action: 'gemini-models', profileId: profile || undefined }).then((catalog) => modelChoices({ engine: 'gemini', models: catalog.models }))
           : agentModels(agentId).then((ids) => modelChoices({ engine: 'custom', ids }));
       void ask.then((choices) => { if (!cancelled) setListed({ state: 'ready', choices, defaults }); }).catch((failure: Error) => { if (!cancelled) setListed({ state: 'failed', error: failure.message }); });
     }, engine.engine === 'codex' ? 400 : 0);

@@ -5,7 +5,7 @@ import { MAX_CHANNELS, MAX_MODEL_LENGTH } from '../../../shared/schemas';
 import { isAgentConfig, isChatRun, seatEngineOf, type SeatEngine } from '../../../shared/types';
 import { agentModels, choosesModels, lookOf, refreshAgents, useAgentModels, useAgentStore } from '../../state/agent-store';
 import type { CodexModelCatalog, GeminiModelCatalog } from '../../../shared/workbench';
-import { openTable, seatRoom, changeSeats, startTable, tableSeats } from '../../runtime/round-table';
+import { openTable, seatRoom, seatProfile, changeSeats, startTable, tableSeats } from '../../runtime/round-table';
 import { workbench } from '../../runtime/workbench';
 import { deletePreset, savePreset, useTablePresets } from '../../state/table-presets';
 import { useWorkspaceStore } from '../../state/workspace-store';
@@ -65,22 +65,24 @@ function SeatModel({ label, describedBy, invalid, model, models, disabled, onCha
   </>;
 }
 /** Gemini CLI's models for the signed-in account, by name (each names its effort); none while it has not listed them. */
-function useGeminiModels(wanted: boolean) {
+function useGeminiModels(wanted: boolean, profileId?: string) {
   const [models, setModels] = useState<NamedModel[]>([]);
   useEffect(() => {
+    setModels([]);
     if (!wanted || !window.codingHub) return; let live = true;
-    void workbench<GeminiModelCatalog>({ action: 'gemini-models' }).then((catalog) => { if (live) setModels(catalog.models.map((item) => ({ id: item.model, name: item.displayName || item.model }))); }).catch(() => {});
+    void workbench<GeminiModelCatalog>({ action: 'gemini-models', profileId }).then((catalog) => { if (live) setModels(catalog.models.map((item) => ({ id: item.model, name: item.displayName || item.model }))); }).catch(() => {});
     return () => { live = false; };
-  }, [wanted]);
+  }, [wanted, profileId]);
   return models;
 }
-function useCodexModels(wanted: boolean, directory: string | null) {
+function useCodexModels(wanted: boolean, directory: string | null, profileId?: string) {
   const [models, setModels] = useState<NamedModel[]>([]);
   useEffect(() => {
+    setModels([]);
     if (!wanted || !window.codingHub) return; let live = true;
-    void workbench<CodexModelCatalog>({ action: 'codex-models', directory }).then((catalog) => { if (live) setModels(catalog.models.filter((item) => !item.hidden).map((item) => ({ id: item.model, name: item.displayName || modelLabel(item.model) }))); }).catch(() => {});
+    void workbench<CodexModelCatalog>({ action: 'codex-models', directory, profileId }).then((catalog) => { if (live) setModels(catalog.models.filter((item) => !item.hidden).map((item) => ({ id: item.model, name: item.displayName || modelLabel(item.model) }))); }).catch(() => {});
     return () => { live = false; };
-  }, [wanted, directory]);
+  }, [wanted, directory, profileId]);
   return models;
 }
 
@@ -107,8 +109,9 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   const dialog = useRef<HTMLDialogElement>(null); const pressedOutside = useRef(false);
   // The lead's own folder when it has one (an independent repository), running or not (before, an idle lead's was ignored).
   const directory = lead ? channelDirectory(lead, rootDirectory) : rootDirectory;
-  const { models: claudeSeatModels } = useClaudeModels(draft.seats.some(seat => seat.engine === 'claude'), lead?.config.engine === 'claude' ? lead.config.accountProfileId : undefined);
-  const codexModels = useCodexModels(draft.seats.some((seat) => seat.engine === 'codex'), directory); const geminiModels = useGeminiModels(draft.seats.some((seat) => seat.engine === 'gemini'));
+  const { models: claudeSeatModels } = useClaudeModels(draft.seats.some(seat => seat.engine === 'claude'), seatProfile(lead, 'claude'));
+  const codexModels = useCodexModels(draft.seats.some((seat) => seat.engine === 'codex'), directory, seatProfile(lead, 'codex'));
+  const geminiModels = useGeminiModels(draft.seats.some((seat) => seat.engine === 'gemini'), seatProfile(lead, 'gemini'));
   // A custom seat lists what its agent offers (`agent-models`: its own list, or its ACP models, as Hermes'), asked once per agent as @mentions ask; its definition's choices meanwhile.
   const offered = useAgentModels((state) => state); const seatAgents = [...new Set(draft.seats.flatMap((seat) => seat.engine === 'custom' && seat.agent ? [seat.agent] : []))].join(' ');
   useEffect(() => { for (const agent of agents) if (seatAgents.split(' ').includes(agent.id) && choosesModels(agent)) void agentModels(agent.id).catch(() => {}); }, [seatAgents, agents]);
