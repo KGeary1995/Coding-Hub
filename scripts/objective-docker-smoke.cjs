@@ -11,6 +11,7 @@ const { Objectives } = require('../dist-electron/electron/services/bots/objectiv
 const { WorktreeService } = require('../dist-electron/electron/services/repository/worktrees.js');
 
 /** Stand-in Codex turns, real worktree and Docker. Only the repair makes the test pass. */
+const remote = process.argv.includes('--remote');
 async function objective(root) {
   const directory = path.join(root, 'app');
   fs.mkdirSync(directory);
@@ -44,7 +45,7 @@ async function objective(root) {
     },
   }, { team: () => team, profile: () => null, queue: () => [], reserve: () => true, post() {}, alert() {} });
   try {
-    await ops.execute({ action: 'bot-ops-start', directory, options: { objective: 'Add the correct answer', edits: true, mode: 'docker',
+    await ops.execute({ action: 'bot-ops-start', directory, options: { objective: 'Add the correct answer', edits: true, mode: remote ? 'remote' : 'docker',
       repairs: 1, minutes: 2, accounts: [], draft: false, maxJobs: 2, maxCalls: 10, maxTokens: 10000 } });
     while (ops.running) await new Promise(resolve => setTimeout(resolve, 100));
     const { goal } = await ops.execute({ action: 'bot-ops', directory });
@@ -57,7 +58,7 @@ async function objective(root) {
 }
 
 async function run() {
-  const endpoint = await dockerEndpoint(false);
+  const endpoint = await dockerEndpoint(remote);
   await requireImage(endpoint);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-docker-test-'));
   const git = (...args) => execFileSync('git', args, { cwd: dir, windowsHide: true, encoding: 'utf8' }).trim();
@@ -66,7 +67,7 @@ async function run() {
     fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { typecheck: 'node --check test.js', test: 'node test.js' } }));
     fs.writeFileSync(path.join(dir, 'test.js'), 'throw new Error("fixture failed")');
     git('add', 'package.json', 'test.js');
-    const check = () => dockerCheck(dir, git('write-tree'), endpoint, false, false, new AbortController().signal);
+    const check = () => dockerCheck(dir, git('write-tree'), endpoint, remote, false, new AbortController().signal);
     const failed = await check();
     assert.equal(failed.passed, false);
     assert.match(failed.summary, /fixture failed/);

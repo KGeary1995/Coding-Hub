@@ -16,7 +16,7 @@ import { Switch } from '../Switch';
  */
 /** What the page's parts ask for: the host's actions, the sheets kept from the page before (a bot's settings, a routine, its runs, a skill offered), and where to go. */
 export interface BotActions {
-  pause(bot: BotView): void; openChat(bot: BotView): void; runNow(bot: BotView, routine: Routine): void;
+  pause(bot: BotView): void; openChat(bot: BotView): void; runNow(bot: BotView, routine: Routine, docker?: boolean): void;
   /** Stop (docs/bots.md, section 22): what it is doing now stops, its run recorded "Stopped by you."; and a chat run's message shown where it is in its conversation. */
   stop(bot: BotView): void; showInChat(bot: BotView, run: BotRun): void;
   toggleRoutine(bot: BotView, routine: Routine): void; deleteRoutine(bot: BotView, routine: Routine): void; newSecret(bot: BotView, routine: Routine): void;
@@ -186,6 +186,8 @@ function RoutinesPanel({ bot, data, runs, busy, started, local, actions }: BotDe
         {/* Delete acts at once, with Undo in a notice for a few seconds (the approved mock-up); its past runs stay under Work. */}
         <span className="bot-item-acts">
             <button type="button" className="button secondary small" aria-label={`Run now, ${item.name}`} disabled={held} title={data.pausedAll ? 'Every bot is paused: resume them to run' : held ? 'It is paused: resume it to run' : undefined} {...whileBusy(busy)} onClick={() => actions.runNow(bot, item)}><Play aria-hidden="true" />Run now</button>
+            {item.target === 'fresh' && bot.folder.kind === 'project' && (bot.engine.engine === 'claude' || bot.engine.engine === 'codex') && bot.routineLevel !== 'full' &&
+              <button type="button" className="button secondary small" disabled={held} {...whileBusy(busy)} aria-label={`Run in Docker, ${item.name}`} onClick={() => actions.runNow(bot, item, true)}>Run in Docker</button>}
             <button type="button" className="quiet-button small" aria-label={`Edit ${item.name}`} onClick={() => actions.editRoutine(bot, item)}>Edit</button>
             {item.trigger.kind === 'webhook' && <button type="button" className="quiet-button small" aria-label={`New secret for ${item.name}`} {...whileBusy(busy)} onClick={() => actions.newSecret(bot, item)}>New secret</button>}
             <button type="button" className="quiet-button small" aria-label={`Delete routine ${item.name}`} {...whileBusy(busy)} onClick={() => actions.deleteRoutine(bot, item)}>Delete</button>

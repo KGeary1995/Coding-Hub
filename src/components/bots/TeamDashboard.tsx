@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Activity, X } from 'lucide-react';
 import type { BotTeam } from '../../../shared/bot-teams';
+import { managedMode, verifiedMode } from '../../../shared/team-ops';
 import type { GoalOptions, ObjectiveMode, ObjectiveReport, TeamOpsRequest, TeamOpsView } from '../../../shared/team-ops';
 import { workbench } from '../../runtime/workbench';
 
@@ -9,7 +10,7 @@ const initial: GoalOptions = { objective: '', edits: false, draft: false, accoun
 const when = (at: string | number) => new Date(at).toLocaleTimeString();
 const number = (n: number) => n.toLocaleString();
 
-const modes = { separate: 'Separate worktrees', combined: 'One combined worktree', sandbox: 'Offline Docker workers', docker: 'Combined with local Docker checks', remote: 'Combined with remote Docker checks' };
+const modes = { separate: 'Separate worktrees', combined: 'One combined worktree', sandbox: 'Offline Docker workers', docker: 'Combined with local Docker checks', remote: 'Combined with remote Docker checks', e2b: 'Combined with E2B checks', vercel: 'Combined with Vercel Sandbox checks' };
 
 function RunReport({ job, who }: { job: ObjectiveReport; who(id: string): string }) {
   return <>
@@ -20,7 +21,7 @@ function RunReport({ job, who }: { job: ObjectiveReport; who(id: string): string
     <p role="status">{job.status}</p>
     {job.snapshot && <small>Reviewed tree {job.snapshot.slice(0, 12)} · {job.verification?.at(-1)?.tree === job.snapshot ? job.verification.at(-1)?.passed ? 'Checks passed' : 'Checks failed' : 'Project tests not run on this revision'}</small>}
     {job.finalReview && <p>Final review · {job.finalReview.approved ? 'Approved' : 'Needs attention'} · {job.finalReview.reason}</p>}
-    {job.verification?.map((v, i) => <details key={i}><summary>Docker {v.passed ? 'passed' : 'failed'} · {v.tree.slice(0, 12)} · {Math.ceil(v.duration / 1000)}s</summary><p>{v.summary}</p></details>)}
+    {job.verification?.map((v, i) => <details key={i}><summary>{managedMode(job.options.mode) ? 'Sandbox' : 'Docker'} {v.passed ? 'passed' : 'failed'} · {v.tree.slice(0, 12)} · {Math.ceil(v.duration / 1000)}s</summary><p>{v.summary}</p></details>)}
     {job.jobs.map((j, i) => <details key={i}><summary>{i + 1}. {j.title} · {j.state} · {j.worker ? who(j.worker) : j.candidates.map(who).join(' or ')}{j.after.length > 0 && ' · After ' + j.after.join(', ')}</summary>
       <p>{j.assignment}</p><small>{j.tries} attempts · {j.steps} review steps</small>
       {j.reason && <p>{j.reason}</p>}{j.result && <p>{j.result}</p>}
@@ -43,7 +44,7 @@ export function TeamDashboard({ directory, team }: { directory: string; team: Bo
   const [profile, nameProfile] = useState('');
   const [page, turn] = useState(0);
   const archived = data?.history?.run;
-  const docker = options.mode === 'docker' || options.mode === 'remote';
+  const verified = verifiedMode(options.mode);
   const pending = useRef(false);
   const generation = useRef(0);
   const job = data?.goal;
@@ -131,10 +132,10 @@ export function TeamDashboard({ directory, team }: { directory: string; team: Bo
               {Object.entries(modes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             <small>{!options.mode || options.mode === 'separate' ? 'Jobs work independently from the same commit.' : 'Jobs run in order and see earlier edits. One branch holds the reviewed changes.'}</small>
             {options.mode === 'sandbox' && <p>Workers run commands on filtered source copies in local Docker with networking off. Their CLI stays on this computer with tools disabled. Only reviewed text edits reach the combined worktree. Requires node:22-bookworm. No automatic npm checks.</p>}
-            {docker && <>
-              <p>{options.mode === 'remote' ? 'The full tracked tree goes to the SSH Docker context trace-cloud.' : 'The full tracked tree goes to your local Docker engine.'} Checks require node:22-bookworm and npm test. Failed output can go to the team.</p>
+            {verified && <>
+              {managedMode(options.mode) ? <p>The entire tracked tree goes to {options.mode === 'e2b' ? 'E2B' : 'Vercel Sandbox'} for npm tests. Each attempt may cost money. Failed output can go to the team.</p> : <p>{options.mode === 'remote' ? 'The full tracked tree goes to the SSH Docker context trace-cloud.' : 'The full tracked tree goes to your local Docker engine.'} Checks require node:22-bookworm and npm test. Failed output can go to the team.</p>}
               <label>Repair attempts<input type="number" min={0} max={3} value={options.repairs ?? 0} onChange={e => set({ ...options, repairs: Number(e.target.value) })}/></label>
-              <label><input type="checkbox" checked={!!options.network} onChange={e => set({ ...options, network: e.target.checked })}/> Allow container network access for installs and tests</label>
+              <label><input type="checkbox" checked={!!options.network} onChange={e => set({ ...options, network: e.target.checked })}/> Allow sandbox network access for installs and tests</label>
               <small>Network access lets project code send data out. Offline installs may fail when dependencies need downloading.</small>
             </>}
           </>}

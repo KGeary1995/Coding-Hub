@@ -164,7 +164,7 @@ export type BotRequest =
   | { action: 'bot-quiet-hours'; quiet: import('./bot-notify').QuietHours | null }
   | { action: 'bot-routine-delete'; botId: string; routineId: string }
   | { action: 'bot-routine-secret'; botId: string; routineId: string }
-  | { action: 'bot-run-now'; botId: string; routineId: string; /** A line after the instruction, for this run only (at most MAX_RUN_EXTRA characters; the wizard's first run). */ extra?: string }
+  | { action: 'bot-run-now'; botId: string; routineId: string; docker?: true; /** A line after the instruction, for this run only (at most MAX_RUN_EXTRA characters; the wizard's first run). */ extra?: string }
   | { action: 'bot-runs'; botId: string }
   // Teams (docs/bots.md, section 21). `directory` names a team by its project folder; only `bot-team-add` takes a folder that has no team yet, and the host checks it is a project Trace knows.
   | { action: 'bot-team-add'; directory: string; /** The bots it begins with: a team lead, nobody, or the same roles as another team (its folder). */ start: 'lead' | 'empty' | { like: string } }

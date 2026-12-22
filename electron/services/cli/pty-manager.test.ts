@@ -1731,3 +1731,24 @@ describe('cloud terminal launch boundary', () => {
     expect(spawn.mock.calls[1][1]).not.toContain('--cloud'); expect(prepareLaunch).toHaveBeenCalledOnce();
   });
 });
+
+it('confines Docker to an explicit desktop terminal and removes the sandbox on stop or spawn failure', async () => {
+  const spawn = vi.fn((_file: string, _args: string[]) => new FakePty() as unknown as IPty);
+  const dispose = vi.fn(async () => {}); const discover = vi.fn(); const prepareLaunch = vi.fn();
+  const sandbox = vi.fn(async () => ({ file: 'docker', args: ['exec', '-it', 'fixture', 'codex'], cwd: process.cwd(), env: {}, dispose }));
+  const manager = new PtyManager(() => {}, { spawn, sandbox, discover, prepareLaunch, environment: () => ({}),
+    stopDependencies: { platform: 'linux', signalGroup: () => {} } });
+  managers.push(manager);
+  const launch = { ...request(), docker: 'offline' };
+  await expect(manager.start(HOST_OWNER, launch)).rejects.toMatchObject({ code: 'SANDBOX_CHANNEL' });
+  for (const payload of [{ cloud: { engine: 'codex' } }, { config: { ...launch.config, chat: true } }, { firstRequest: 'task' }])
+    await expect(manager.start(1, { ...launch, ...payload })).rejects.toMatchObject({ code: 'SANDBOX_CHANNEL' });
+  expect(sandbox).not.toHaveBeenCalled();
+  const session = await manager.start(1, launch);
+  expect(session.docker).toBe(true); expect(spawn.mock.calls[0][0]).toBe('docker');
+  await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
+  expect(dispose).toHaveBeenCalledOnce();
+  spawn.mockImplementationOnce(() => { throw new Error('cannot start'); });
+  await expect(manager.start(1, launch)).rejects.toMatchObject({ code: 'PTY_START_FAILED' });
+  expect(dispose).toHaveBeenCalledTimes(2); expect(discover).not.toHaveBeenCalled(); expect(prepareLaunch).not.toHaveBeenCalled();
+});

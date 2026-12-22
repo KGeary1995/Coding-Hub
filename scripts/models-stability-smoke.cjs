@@ -42,7 +42,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   assert.equal(await selectedEffort.textContent(),'CLI default (High)');
   await tile.getByLabel('Reasoning effort',{exact:true}).selectOption('none');await setCodexModel(tile,'fixture-hidden-model');assert.equal(await tile.getByLabel('Reasoning effort',{exact:true}).inputValue(),'');assert.equal(await selectedEffort.textContent(),'CLI default (High)');assert.ok((await tile.textContent()).includes('reasoning has been reset') || (await tile.textContent()).includes('Reasoning has been reset'));await tile.getByLabel('Reasoning effort',{exact:true}).selectOption('ultra');
   // Explicit hosted launch only. The next regular start must still use the saved local model.
-  await tile.locator('.cloud-terminal summary').click();
+  await tile.locator('.cloud-terminal:not(.docker-terminal) summary').click();
   await tile.getByLabel('Cloud environment ID').fill('env_fixture');
   await app.evaluate(({dialog})=>{dialog.showMessageBox=async(_parent,options)=>({response:options?.title==='Cloud terminal'&&options.detail.includes('env_fixture')?1:0,checkboxChecked:false});});
   await tile.getByRole('button',{name:'Review cloud launch'}).click();

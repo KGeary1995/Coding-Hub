@@ -1,3 +1,5 @@
+import './services/bots/managed-accounts';
+import { managedMode } from '../shared/team-ops';
 import { fitWindow } from './window-size';
 import { asksBeforeQuit, unattended, unsavedNote as unsavedWorkNote } from './services/updates/unsaved-work';
 import { redactDiagnostic } from '../shared/productivity';
@@ -68,6 +70,7 @@ import { adoptLoginShellPath, discoverEngine, findExecutable, freshHostEnvironme
 import { AgentUpdates } from './services/cli/agent-updates';
 import { geminiConversations, geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
+import { agentSandbox, sandboxBusy } from './services/cli/agent-sandbox';
 import { cloudDestination } from '../shared/cloud-terminal';
 import { LaunchError, LaunchRules } from './services/hub/launch-rules';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
@@ -205,6 +208,13 @@ const runOwners = new Map<string, number>();
 /** Small copies of a chat message's images, decoded and redrawn by Electron (chat/thumbnails.ts). */
 const pictureThumbnails = (images: readonly { data: string }[]) => thumbnails((bytes) => nativeImage.createFromBuffer(bytes), images);
 /** Whether anything an update or backup would cut off is running: channels, sign-ins and the other long jobs (set once they exist). */
+async function confirmSandbox(owner: number, detail: string) {
+  const parent = window;
+  if (!parent || parent.isDestroyed() || parent.webContents.id !== owner || updateRestart || backups?.busy) return false;
+  const choice = await dialog.showMessageBox(parent, { type: 'question', title: 'Docker sandbox', message: 'Run in this local Docker sandbox?',
+    detail, buttons: ['Cancel', 'Run in Docker'], defaultId: 0, cancelId: 0 });
+  return choice.response === 1 && !parent.isDestroyed() && !updateRestart && !backups?.busy;
+}
 let busyJobs = () => manager.hasSessions;
 /**
  * Whether the channels the background runner keeps go on running through an update here (runnerOutlivesUpdate): Windows,
@@ -386,7 +396,8 @@ const startsTurn = (request: unknown) => {
 function checkEvent(event: 'started' | 'turn-ended', sessionId: string) {
   try {
     const channels = workspaceChannels(); const own = channels.find((session) => session.id === sessionId); if (!own || own.seatedAt || own.engine === 'shell') return;
-    const folder = manager.running().find((run) => run.sessionId === sessionId)?.cwd; if (!folder) return;
+    const running = manager.running().find((run) => run.sessionId === sessionId); if (!running || running.docker || running.cloud) return;
+    const folder = running.cwd; if (!folder) return;
     void (event === 'started' ? turnSnapshots.started(own, folder) : turnSnapshots.turnEnded(own, folder)).catch(() => hostHealth?.record('turn-snapshot-failed'));
     if (event === 'started') void autoChecks.started(folder); else autoChecks.turnEnded(sessionId, folder);
   } catch { hostHealth?.record('auto-checks-failed'); }
@@ -551,12 +562,14 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     const config = meta.config; if (session.engine === 'claude' && isBuiltInAgent(config) && config.engine === 'claude') try { hub?.telemetry?.adopt(session as BuiltInRunningSession, config, config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); } catch { hostHealth?.record('telemetry-read-failed'); }
   },
   pluginTile: (plugin) => { if (!plugins) throw new HubError('PLUGIN_TILE', 'Plugins are unavailable: Trace\'s storage could not be opened.'); return plugins.tile(plugin.id, plugin.tile); },
+  sandbox: (owner, request) => agentSandbox(request, detail => confirmSandbox(owner, detail)),
   confirmCloud: async (owner, cwd, cloud, profile) => {
     const parent = window;
     if (!parent || parent.isDestroyed() || parent.webContents.id !== owner) return false;
     const provider = cloud.engine === 'claude' ? 'Claude Code' : cloud.engine === 'codex' ? 'Codex' : 'Antigravity';
     const account = channelAccount({ engine: cloud.engine, accountProfileId: profile })?.name ?? (profile || 'Default account');
     const detail = [`${provider} · ${account}\nLocal folder: ${cwd}`, cloudDestination(cloud),
+      ...('job' in cloud && cloud.job === 'exec' ? ['The task is passed on the command line and sent to Codex Cloud.'] : []),
       ...(cloud.engine === 'claude' && cloud.action === 'create' ? ['Claude may upload this repository, including uncommitted tracked changes. The task is passed on the command line.'] : []),
       'The provider controls remote access, billing and permissions. Stopping the terminal may leave the cloud task running.'].join('\n\n');
     const { response } = await dialog.showMessageBox(parent, { type: 'question', title: 'Cloud terminal', message: `Open ${provider} in the cloud?`, detail, buttons: ['Cancel', 'Open cloud terminal'], defaultId: 0, cancelId: 0 });
@@ -719,7 +732,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // A custom agent has no usage files Trace reads (docs/custom-agents.md): its run is recorded, with the tokens and cost
   // an ACP chat reports (onAgentUsage), so Sessions lists it, saying when it reported none.
   if (config.engine === 'custom') { try { hub?.telemetry?.startCustom(run, config.model || 'Agent default', customAgents?.look(config.agentId)?.name ?? config.agentId, config.agentId); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
-  if (run.cloud || !isBuiltInRun(run) || !isBuiltInAgent(config)) return;
+  if (run.docker || run.cloud || !isBuiltInRun(run) || !isBuiltInAgent(config)) return;
   if (config.engine === 'gemini') { try { hub?.telemetry?.startGemini(run, config); } catch { reportStorageError('Usage recording is unavailable for this run.'); } return; }
   try { hub?.telemetry?.start(run, config, config.accountProfileId ? claudeProfiles.forProvider(config.engine).directory(config.accountProfileId) : undefined); }
   catch {
@@ -1808,8 +1821,9 @@ else app.whenReady().then(() => {
         const detail = [team.directory, 'Lead: ' + team.bots.find(b => b.id === team.lead)?.name,
           'The lead can approve project source reads and Git checks. Project context is sent to the selected bots’ providers.',
           !options.edits ? 'Read only.' : options.mode && options.mode !== 'separate' ? 'Stage reviewed edits in order on one managed worktree.' : 'Allow reviewed text edits in separate worktrees.',
-          ...(options.mode === 'sandbox' ? ['Allow workers to run shell commands without individual prompts on filtered tracked source copies in local Docker at ' + endpoint + ' (node:22-bookworm). No host mounts or container network. The local CLI sends selected output to its provider. Only lead-reviewed text changes leave the container for the worktree. No automatic npm checks.'] : endpoint ? ['Send the entire tracked project snapshot to Docker at ' + endpoint + ' and run npm install scripts and checks in node:22-bookworm. ' +
-            (options.network ? 'Network access is ON. Project code can send data out.' : 'Container networking is off.') +
+          ...(options.mode === 'sandbox' ? ['Allow workers to run shell commands without individual prompts on filtered tracked source copies in local Docker at ' + endpoint + ' (node:22-bookworm). No host mounts or container network. The local CLI sends selected output to its provider. Only lead-reviewed text changes leave the container for the worktree. No automatic npm checks.'] : endpoint ? [(managedMode(options.mode) ? 'Send the entire tracked project snapshot, including committed secrets, to ' + endpoint + ' for npm installs and tests. Each attempt can incur provider charges outside the model budget. ' :
+            'Send the entire tracked project snapshot to Docker at ' + endpoint + ' and run npm install scripts and checks in node:22-bookworm. ') +
+            (options.network ? 'Network access is ON. Project code can send data out.' : 'Sandbox internet access is off.') +
             ' Failed output may go to your bots. Up to ' + (options.repairs ?? 0) + ' repair jobs.'] : []),
           ...(options.maxUsd ? ['Estimated cost limit $' + options.maxUsd + ' between calls. In-flight calls can exceed this.'] : []),
           ...(options.idleSeconds ? ['Stop a silent model call after ' + options.idleSeconds + ' seconds.'] : []),
@@ -1890,6 +1904,7 @@ else app.whenReady().then(() => {
     },
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
+    sandbox: request => agentSandbox(request, detail => window ? confirmSandbox(window.webContents.id, detail) : Promise.resolve(false)),
     prepare: async (bot, args, stdin, profileOverride) => {
       // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.
       const engine = bot.engine.engine as 'claude' | 'codex'; const env = await freshHostEnvironment(); const known = botEngines.get(engine);
@@ -2047,7 +2062,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   try { for (const { id } of claudeProfiles.forProvider('hermes').list()) { const left = hermesTurns(id).list(); if (left.length) cancelHermes(left, id); } } catch { hostHealth?.record('hermes-cancel-failed'); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
-  const longJobs = () => autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running) || Boolean(agentUpdates?.running);
+  const longJobs = () => sandboxBusy() || autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running) || Boolean(agentUpdates?.running);
   // A bot's chat on the Bots page is a running agent too (docs/bots.md, section 22): said by name, as it has no tile to stop.
   const readyForBackup = async () => { const chatting = botChats?.list().filter((chat) => chat.status !== 'stopped') ?? []; if (chatting.length && manager.hasSessions && manager.running().every((run) => chatting.some((chat) => chat.sessionId === run.sessionId)) && !longJobs()) throw new HubError('BACKUP_BUSY', `${chatting.length === 1 ? `${chatting[0].name || 'A bot'}’s chat is` : `${chatting.length} bots’ chats are`} running on the Bots page. Each stops by itself a few minutes after its reply ends and nothing waits for your answer; back up then.`);
     if (manager.hasSessions || longJobs()) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };

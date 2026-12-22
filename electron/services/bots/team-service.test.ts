@@ -819,3 +819,31 @@ describe('a phone’s and a linked computer’s bot actions, through to the bots
     } finally { await server.stop(); }
   });
 });
+
+describe('manual Docker routines', () => {
+  it('uses only the isolated process and instructions, records the answer and disposes the copy', async () => {
+    const { host, ask, app, bot, fresh, runs, notes } = setup();
+    const view = await bot(app, {}, { target: 'fresh' });
+    const dispose = vi.fn(async () => {});
+    host.sandbox = vi.fn(async () => ({ file: 'docker', args: ['exec'], cwd: app, env: {}, dispose }));
+    const prepare = vi.spyOn(host, 'prepare'); const run = vi.spyOn(host, 'run');
+    await ask({ action: 'bot-run-now', botId: view.id, routineId: view.routines[0].id, docker: true });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ file: 'docker', stdin: 'Keep releases moving.\n\nCheck the board.' });
+    fresh.end(JSON.stringify({ type: 'result', result: 'Done', is_error: false })); await flush();
+    expect(runs(view.id)[0]).toMatchObject({ result: 'done', summary: 'Done' });
+    expect(dispose).toHaveBeenCalledOnce(); expect(notes).toEqual([]);
+  });
+  it('never falls back to a host run after a refusal and rejects chat routines', async () => {
+    const { host, ask, app, bot, runs } = setup();
+    host.sandbox = vi.fn(async () => { throw new HubError('START_CANCELLED', 'Cancelled'); });
+    const prepare = vi.spyOn(host, 'prepare'); const run = vi.spyOn(host, 'run');
+    for (const target of ['chat', 'fresh'] as const) {
+      const view = await bot(app, { name: target }, { target });
+      const request = ask({ action: 'bot-run-now', botId: view.id, routineId: view.routines[0].id, docker: true });
+      if (target === 'chat') await expect(request).rejects.toMatchObject({ code: 'BOT_SANDBOX' });
+      else { await request; expect(runs(view.id)[0].result).toBe('failed'); }
+    }
+    expect(host.sandbox).toHaveBeenCalledOnce(); expect(prepare).not.toHaveBeenCalled(); expect(run).not.toHaveBeenCalled();
+  });
+});

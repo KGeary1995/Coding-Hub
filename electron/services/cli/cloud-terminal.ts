@@ -4,6 +4,13 @@ import { HubError } from './engine-adapter';
 
 /** Only the provider's hosted terminal flags. Local tools, permissions and prompt injection do not travel. */
 export function cloudArguments(cloud: CloudTerminal, info: EngineInfo): string[] {
+  // Some Codex installations advertise the task browser instead of interactive sessions.
+  if ('job' in cloud) {
+    if (info.engine !== 'codex' || !info.supportsCloudTasks) throw new HubError('CLOUD_UNAVAILABLE', 'This CLI does not advertise Codex Cloud tasks.');
+    if (cloud.job === 'browse') return ['cloud'];
+    if (cloud.job === 'exec') return ['cloud', 'exec', '--env', cloud.environment, cloud.task];
+    return ['cloud', cloud.job, cloud.session];
+  }
   if (info.engine !== cloud.engine || !info.supportsCloud || ('session' in cloud && cloud.session && cloud.engine !== 'claude' && !info.supportsResume)
     || (cloud.engine === 'gemini' && cloud.newProject && !info.supportsNewCloudProject)
     || ((cloud.engine === 'codex' && cloud.environment || cloud.engine === 'gemini' && cloud.project) && !info.supportsCloudTarget)) {

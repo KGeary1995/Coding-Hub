@@ -325,13 +325,13 @@ export async function resumeChannels(ids: string[], kept: string[] = [], interru
  * Starts a channel. `firstRequest`: a custom agent's first request, which its host gives the program as arguments when
  * the definition says how (docs/custom-agents.md). Whether it did: otherwise the caller types it once the agent is ready.
  */
-export async function startSession(id: string, options: { firstRequest?: string; cloud?: import('../../shared/cloud-terminal').CloudTerminal } = {}): Promise<boolean> {
+export async function startSession(id: string, options: { firstRequest?: string; docker?: 'terminal' | 'login' | 'offline'; cloud?: import('../../shared/cloud-terminal').CloudTerminal } = {}): Promise<boolean> {
   const state = useWorkspaceStore.getState();
   if (!state.persistenceReady) return false;
   const session = state.sessions.find((item) => item.id === id);
   if (!session || session.status === 'running' || session.status === 'starting') return false;
-  if (options.cloud && (session.preparedRequest || session.roundTable || session.startup || leadOf(state.sessions, id)?.roundTable)) {
-    state.setSessionError(id, 'Choose a terminal without pending tasks or startup actions for cloud work.', true); return false;
+  if ((options.cloud || options.docker) && (session.preparedRequest || session.roundTable || session.startup || leadOf(state.sessions, id)?.roundTable)) {
+    state.setSessionError(id, 'Choose a terminal without pending tasks or startup actions for cloud or Docker work.', true); return false;
   }
   // A hierarchy table's reviewer saved before it had a model of its own would start on whatever Codex's settings
   // default to, and one saved on a retired reviewer model (gpt-6-astra) on that: both get the table's (Models on the bar
@@ -347,10 +347,10 @@ export async function startSession(id: string, options: { firstRequest?: string;
   // A Round Table's lead starts in its table's folder (its hidden seats keep theirs), so the table can be seated again.
   const cwd = tableDirectory(state.sessions, session) ?? (session.binding.mode === 'independent' ? session.binding.cwd : state.rootDirectory);
   if (!cwd) { state.setSessionError(id, 'Choose a workspace root or an independent repository folder first.', true); return false; }
-  state.markStarting(id, Boolean(options.cloud)); let prompted = false;
+  state.markStarting(id, Boolean(options.cloud), Boolean(options.docker)); let prompted = false;
   const firstRequest = session.config.engine === 'custom' && options.firstRequest && promptFits(options.firstRequest) ? options.firstRequest : undefined;
   try {
-    const result = await window.codingHub.startSession({ sessionId: id, cwd, config: session.config, ...terminalDimensions(id), ...(options.cloud ? { cloud: options.cloud } : {}), ...(firstRequest ? { firstRequest } : {}) });
+    const result = await window.codingHub.startSession({ sessionId: id, cwd, config: session.config, ...terminalDimensions(id), ...(options.cloud ? { cloud: options.cloud } : {}), ...(options.docker ? { docker: options.docker } : {}), ...(firstRequest ? { firstRequest } : {}) });
     if (!result.ok) { useWorkspaceStore.getState().setSessionError(id, result.error.message, true); rulesOfFailure(result.error); }
     else {
       prompted = result.value.prompted === true;
@@ -364,7 +364,7 @@ export async function startSession(id: string, options: { firstRequest?: string;
       focusTerminal(id);
     }
   } catch { useWorkspaceStore.getState().setSessionError(id, 'The channel could not be started.', true); }
-  if (options.cloud) return false;
+  if (options.cloud || options.docker) return false;
   // A worktree setup that failed before this start (task-worktree.ts tellWhenStarted): the agent is told once it is ready
   // to read, or the note is offered on its tile. Taken off first, so the tile does not offer it while it waits to go.
   const told = useWorkspaceStore.getState().sessions.find((item) => item.id === id);

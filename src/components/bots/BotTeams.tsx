@@ -238,7 +238,7 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
         shown.classList.add('bot-found'); setTimeout(() => shown.classList.remove('bot-found'), 2000); }, 0);
     },
     openChat: sheets.openChat, settings: sheets.settings, editRoutine: sheets.editRoutine, newRoutine: sheets.newRoutine, history: sheets.history,
-    runNow: (view, routine) => void botRunNow(view.id, routine.id),
+    runNow: (view, routine, docker) => void botRunNow(view.id, routine.id, false, docker),
     // The routine's own Paused, saved as its editor saves it: nothing else of the routine changes.
     toggleRoutine: (view, routine) => void botAct(routineSave(view.id, { ...routineForm(routine, view.notify?.[routine.id], view.webhooks?.[routine.id]), paused: !routine.paused }, view.engine.engine)).then(said),
     // At once, with Undo for a few seconds (the host holds it meanwhile, so it cannot fire).

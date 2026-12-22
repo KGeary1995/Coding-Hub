@@ -77,7 +77,7 @@ const shellConfigSchema = z.object({ engine: z.literal('shell'), plugin: z.objec
 export const channelConfigSchema = z.discriminatedUnion('engine', [...engineConfigSchema.options, customConfigSchema, shellConfigSchema]);
 export const dimensions = { cols: z.number().int().min(2).max(500), rows: z.number().int().min(1).max(300) };
 export const runReferenceSchema = z.object({ sessionId: identifier, runId: z.string().uuid() }).strict();
-export const startSessionSchema = z.object({ cloud: cloudTerminalSchema.optional(), sessionId: identifier, cwd: z.string().min(1).max(4096).refine((value) => !value.includes('\0'), 'Invalid folder path.'), config: channelConfigSchema, ...dimensions, firstRequest: z.string().min(1).max(MAX_AGENT_PROMPT).refine((value) => !value.includes('\0')).optional() }).strict();
+export const startSessionSchema = z.object({ docker: z.enum(['terminal', 'login', 'offline']).optional(), cloud: cloudTerminalSchema.optional(), sessionId: identifier, cwd: z.string().min(1).max(4096).refine((value) => !value.includes('\0'), 'Invalid folder path.'), config: channelConfigSchema, ...dimensions, firstRequest: z.string().min(1).max(MAX_AGENT_PROMPT).refine((value) => !value.includes('\0')).optional() }).strict();
 export const writeSessionSchema = runReferenceSchema.extend({ data: z.string().max(64 * 1024) }).strict();
 export const submitSessionSchema = runReferenceSchema.extend({ text: z.string().min(1).max(64 * 1024), bracketed: z.boolean() }).strict();
 export const resizeSessionSchema = runReferenceSchema.extend(dimensions).strict();

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { HubError } from '../cli/engine-adapter';
 import { execFileTree } from '../repository/process-tree';
-import { containerArgs, docker, dockerEndpoint, environment, localImage } from './objective-checks';
+import { containerArgs, docker, dockerEndpoint, dockerEnvironment, localImage } from './objective-checks';
 import { ordinary, patch, proposed, sandboxSources } from './objective-project';
 import { redactSecrets } from './threats';
 
@@ -73,7 +73,7 @@ export async function runSandbox(dir: string, endpoint: string, edit: boolean, s
   const name = 'trace-worker-' + randomUUID();
   const call = async (args: string[], data?: unknown) => {
     current(); signal.throwIfAborted();
-    const result = await execFileTree(docker, ['--host', endpoint, ...args], { env: environment(), signal, windowsHide: true,
+    const result = await execFileTree(docker, ['--host', endpoint, ...args], { env: dockerEnvironment(), signal, windowsHide: true,
       timeout: 45000, maxBuffer: 8 * 1024 * 1024, ...(data ? { input: Buffer.from(JSON.stringify(data)) } : {}) })
       .catch(() => fail('The offline worker stopped. Check Docker, command limits and export paths. No unreviewed files were copied.'));
     current(); signal.throwIfAborted();
@@ -107,7 +107,7 @@ export async function runSandbox(dir: string, endpoint: string, edit: boolean, s
     }
     return fail('The sandbox worker reached its step limit.');
   } finally {
-    await execFileTree(docker, ['--host', endpoint, 'rm', '-f', name], { env: environment(), timeout: 15000, windowsHide: true, maxBuffer: 65536 })
+    await execFileTree(docker, ['--host', endpoint, 'rm', '-f', name], { env: dockerEnvironment(), timeout: 15000, windowsHide: true, maxBuffer: 65536 })
       .catch(() => fail('Could not confirm worker removal. Check local Docker. The worker has a ten-minute lifetime.'));
   }
 }

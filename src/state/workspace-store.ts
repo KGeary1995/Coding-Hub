@@ -167,7 +167,7 @@ interface WorkspaceState {
   discoveryError: string | null;
   setDiscovery: (engines: EngineInfo[], error?: string | null) => void;
   setDiscovering: () => void;
-  markStarting: (id: string, cloud?: boolean) => void;
+  markStarting: (id: string, cloud?: boolean, docker?: boolean) => void;
   setSessionError: (id: string, message: string, launchFailure?: boolean) => void;
   applyEvent: (event: SessionEvent) => void;
   /** The person answered: input sent at `sentAt` reached the CLI. A request that arrived after it stays. */
@@ -203,7 +203,7 @@ function imposedConfig(config: Exclude<Session['config'], { engine: 'shell' }>, 
 /** A session after one of its events; the same object when the event changes nothing. */
 function applied(session: Session, event: Exclude<SessionEvent, { type: 'data' }>): Session {
   if (session.id !== event.sessionId) return session;
-  if (event.type === 'started') return session.status === 'starting' ? { ...session, ...(event.imposed && session.config.engine !== 'shell' ? { config: imposedConfig(session.config, event.imposed) } : {}), ...(event.cloud || session.cloud ? { cloud: Boolean(event.cloud) } : {}), status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false, turnOpen: false } : session;
+  if (event.type === 'started') return session.status === 'starting' ? { ...session, ...(event.imposed && session.config.engine !== 'shell' ? { config: imposedConfig(session.config, event.imposed) } : {}), ...(event.cloud || session.cloud ? { cloud: Boolean(event.cloud) } : {}), ...(event.docker || session.docker ? { docker: Boolean(event.docker) } : {}), status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false, turnOpen: false } : session;
   if (event.runId !== session.runId) return session;
   if (event.type === 'answered') return session.attention && session.attention.at <= event.at ? { ...session, attention: null } : session;
   // The host's own check of a turn under way (PtyManager.midTurn), the one phones are given as `ready`: Working, else Ready.
@@ -254,7 +254,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   discoveryError: null,
   setDiscovering: () => set({ discovering: true, discoveryError: null }),
   setDiscovery: (engines, discoveryError = null) => set({ engines, discovering: false, discoveryError }),
-  markStarting: (id, cloud = false) => set((state) => ({ sessions: state.sessions.map((session) => session.id === id ? { ...session, ...(cloud || session.cloud ? { cloud } : {}), status: 'starting', runId: null, pid: null, runningCwd: null, error: null, exitCode: null, endedAt: null } : session) })),
+  markStarting: (id, cloud = false, docker = false) => set((state) => ({ sessions: state.sessions.map((session) => session.id === id ? { ...session, ...(cloud || session.cloud ? { cloud } : {}), ...(docker || session.docker ? { docker } : {}), status: 'starting', runId: null, pid: null, runningCwd: null, error: null, exitCode: null, endedAt: null } : session) })),
   setSessionError: (id, error, launchFailure = false) => set((state) => ({ sessions: state.sessions.map((session) => session.id === id ? { ...session, error, ...(launchFailure ? { status: 'error' as const, pid: null } : {}) } : session) })),
   clearAttention: (id, sentAt) => set((state) => {
     const answered = (session: Session) => session.id === id && session.attention && (!sentAt || session.attention.at <= sentAt);

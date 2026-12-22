@@ -53,7 +53,9 @@ import { INBOX_PER_HOUR, INBOX_SHOWN, inboxReport, type InboxView, type InboxWor
 
 export interface SealedSpawn { file: string; args: string[]; cwd: string; env: Record<string, string>; stdin: string }
 /** What the bots need of Trace (main.ts); tests give their own. */
+const DOCKER_RUN = 'run by hand in Docker';
 export interface BotHost {
+  sandbox?(request: import('../cli/agent-sandbox').SandboxRequest): Promise<import('../cli/agent-sandbox').SandboxProcess>;
   confirmFileReview?(name: string, directory: string): Promise<boolean>;
   pendingFile?(ref: Reference, cwd: string, engine: string): FileRequest | undefined;
   answerFile?(ref: Reference, allow: boolean): void;
@@ -177,7 +179,7 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-routine-delete'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-routine-secret'), botId: z.uuid(), routineId: z.uuid() }).strict(),
   // `extra`: a line the window adds after the instruction for this run only (the New bot wizard's first run); the person's own words, so not fenced.
-  z.object({ action: z.literal('bot-run-now'), botId: z.uuid(), routineId: z.uuid(), extra: z.string().trim().min(1).max(MAX_RUN_EXTRA).optional() }).strict(),
+  z.object({ action: z.literal('bot-run-now'), botId: z.uuid(), routineId: z.uuid(), docker: z.literal(true).optional(), extra: z.string().trim().min(1).max(MAX_RUN_EXTRA).optional() }).strict(),
   z.object({ action: z.literal('bot-runs'), botId: z.uuid() }).strict(),
   // Teams (docs/bots.md, section 21). A team is named by its project folder; only bot-team-add takes one that has no team yet, and checks it is a project Trace knows.
   z.object({ action: z.literal('bot-team-add'), directory: folderText, start: z.union([z.enum(['lead', 'empty']), z.object({ like: folderText }).strict()]), engine: roleEngine.optional() }).strict(),
@@ -443,7 +445,8 @@ export class BotService {
         }
         // A job another bot handed it runs again only while it still takes jobs from that bot (its hand-off in the log).
         const sent = routine?.id === handoffRoutineId(bot.id) ? this.handoffs.byRun(run.id) : undefined; const handoff = sent && this.handoffContext(bot, sent);
-        const again = Boolean(routine) && (routine!.id !== handoffRoutineId(bot.id) || Boolean(handoff)) && !data.pausedAll && !this.pausedBot(bot, teams) && !routine!.paused && !owed.some((other) => other.run.routineId === run.routineId && !other.run.details && !run.details);
+        // A one-time sandbox approval never authorizes a local retry after a restart.
+        const again = run.trigger !== DOCKER_RUN && Boolean(routine) && (routine!.id !== handoffRoutineId(bot.id) || Boolean(handoff)) && !data.pausedAll && !this.pausedBot(bot, teams) && !routine!.paused && !owed.some((other) => other.run.routineId === run.routineId && !other.run.details && !run.details);
         if (again) owed.push({ run, routine: routine!, ...(handoff ? { handoff } : {}) });
         const item = { id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false };
         this.record(item, { result: going ? 'failed' : 'skipped', endedAt: this.now().toISOString(), note: `Interrupted: Trace quit ${going ? 'while it ran' : 'before it ran'}.${again ? ' It runs once more.' : ''}` });
@@ -909,7 +912,9 @@ export class BotService {
     if (this.teams.paused(bot)) throw new HubError('TEAM_PAUSED', `${bot.name}’s team is paused, so nothing runs. Resume the team, then run this.`);
     if (this.queue.some((item) => item.routineId === routine.id)) throw new HubError('ROUTINE_QUEUED', 'This routine is already waiting to run.');
     if (this.whereOf(bot, routine) === 'task' && this.taskBusy(routine)) throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going. Wait for it to finish, or stop its channel first.');
-    this.enqueue(bot, routine, this.now(), 'run by hand', null, true, request.extra); await this.pump(); return this.data();
+    if (request.docker && (request.extra || !this.host.sandbox || bot.folder.kind !== 'project' || bot.routineLevel === 'full' || this.whereOf(bot, routine) !== 'fresh'))
+      throw new HubError('BOT_SANDBOX', 'Choose a project routine that runs on its own at Ask or Allow edits.');
+    this.enqueue(bot, routine, this.now(), request.docker ? DOCKER_RUN : 'run by hand', null, true, request.extra); await this.pump(); return this.data();
   }
 
   /**
@@ -1889,9 +1894,40 @@ export class BotService {
       if (this.host.held()) return;
       if (item.room?.dailyId && this.starting.size + [...this.active.values()].filter((run) => run.room?.dailyId).length >= BOT_CHAT_LIMIT) continue;
       this.starting.add(item.botId);
-      try { await this.begin(item).catch((error: unknown) => { const at = this.queue.indexOf(item); if (at < 0 && item.room?.dailyId) return; if (at >= 0) this.queue.splice(at, 1); this.finish(item, { result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}` }); }); }
+      try { await this.begin(item).catch((error: unknown) => { const at = this.queue.indexOf(item); if (at < 0 && (item.room?.dailyId || item.fired === DOCKER_RUN)) return; if (at >= 0) this.queue.splice(at, 1); this.finish(item, { result: 'failed', note: `Did not start: ${error instanceof HubError ? error.message : 'something unexpected went wrong.'}` }, item.fired === DOCKER_RUN ? false : {}); }); }
       finally { this.starting.delete(item.botId); }
     }
+  }
+
+  /** Keep this request queued during confirmation so a pause or removal can still cancel it. */
+  private async sandboxRun(bot: Bot, routine: Routine, item: Queued) {
+    const engine = bot.engine.engine;
+    if (!this.host.sandbox || bot.folder.kind !== 'project' || !item.folder || routine.target !== 'fresh' ||
+        (engine !== 'claude' && engine !== 'codex') || bot.routineLevel === 'full')
+      throw new HubError('BOT_SANDBOX', 'Review the project, agent and routine level before using Docker.');
+    const sandbox = await this.host.sandbox({ engine, cwd: item.folder, action: 'terminal',
+      routine: { name: routine.name, level: bot.routineLevel, minutes: bot.budgets.minutesPerRun, model: bot.engine.model } });
+    try {
+      if (!this.queue.includes(item)) { await sandbox.dispose(); return; }
+      const latest = this.store.bot(bot.id);
+      if (!this.host.ready() || this.host.held() || this.pausedBot(latest) || JSON.stringify(latest) !== JSON.stringify(bot))
+        throw new HubError('BOT_SANDBOX', 'The bot or project changed. Review the routine before running it again.');
+      this.queue.splice(this.queue.indexOf(item), 1);
+      // No memory, host tools, secrets, learning, webhooks or automatic hand-offs across the sandbox boundary.
+      const stdin = [bot.instructions, routine.instruction].filter(Boolean).join('\n\n');
+      const run = this.host.run({ file: sandbox.file, args: sandbox.args, cwd: sandbox.cwd, env: sandbox.env, stdin }, bot.budgets.minutesPerRun);
+      this.active.set(bot.id, { runId: item.id, where: 'fresh', stop: () => { void sandbox.dispose(); run.stop(); } });
+      this.record(item, { result: 'running', where: 'fresh', startedAt: this.now().toISOString(), note: 'Running in Docker.' }); this.host.changed();
+      const mine = () => this.active.get(bot.id)?.runId === item.id;
+      void run.done.then(({ exitCode, output, stderr, timedOut }) => {
+        if (!mine()) return;
+        const result = readFresh(engine, output, stderr, exitCode);
+        const failed = timedOut || exitCode !== 0 || result.error || !result.text;
+        this.finish(item, { result: failed ? 'failed' : 'done', note: timedOut ? 'Docker run timed out.' : failed ?
+          'Docker run failed. Check the sandbox sign-in and image.' : 'Finished in Docker. The project copy was discarded.',
+          ...(result.text ? { summary: result.text } : {}), ...(result.usage ? { usage: result.usage } : {}) }, false);
+      }).catch(() => { if (mine()) this.finish(item, { result: 'failed', note: 'Could not read the Docker run.' }, false); }).finally(sandbox.dispose);
+    } catch (error) { await sandbox.dispose(); throw error; }
   }
 
   /** Daily turns never enter a persistent chat or the ordinary fresh routine's handoff/learning path. */
@@ -1956,6 +1992,7 @@ export class BotService {
     const today = this.usedToday(bot, this.now(), item.id);
     if ((!item.room || item.room.panel || countsToday(item.room)) && today >= bot.budgets.runsPerDay) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} already made its ${bot.budgets.runsPerDay} runs today.` }); return; }
     const where = this.whereOf(bot, routine);
+    if (item.manual && item.fired === DOCKER_RUN) return this.sandboxRun(bot, routine, item);
     // A room request never becomes a task: a bot switched to Gemini CLI since it was queued has no chat to take it in.
     if (where !== 'chat' && item.room) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} is a Gemini CLI bot now, which has no chat in Trace, so it cannot take requests from the team room.` }); return; }
     // A job from another bot never becomes a task (its details hold neither the job nor its fence): a bot switched to Gemini CLI since it was queued refuses it, saying so.

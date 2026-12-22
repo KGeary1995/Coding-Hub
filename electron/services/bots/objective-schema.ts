@@ -8,7 +8,7 @@ export const goalOptions = z.object({
   maxJobs: z.number().int().min(1).max(64), maxCalls: z.number().int().min(4).max(300),
   maxTokens: z.number().int().min(10000).max(5000000),
   maxUsd: z.number().min(0.01).max(100000).optional(), idleSeconds: z.number().int().min(10).max(300).optional(),
-  mode: z.enum(['separate', 'combined', 'docker', 'remote', 'sandbox']).optional(),
+  mode: z.enum(['separate', 'combined', 'docker', 'remote', 'sandbox', 'e2b', 'vercel']).optional(),
   repairs: z.number().int().min(0).max(3).optional(), minutes: z.number().int().min(1).max(1440).optional(), network: z.boolean().optional(),
   edits: z.boolean(), draft: z.boolean(), accounts: z.array(id).max(10),
 }).strict();

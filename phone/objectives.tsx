@@ -46,9 +46,9 @@ export function ObjectiveProgress({ goal, team, canRun, paused, act }: {
     <strong>Objective · {words[goal.state]}</strong>
     <p className="meta">Started {new Date(goal.started).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</p>
     <p className="meta">{[goal.edits ? 'Reviewed edits' : 'Read only', goal.docker && (goal.docker === 'remote' ? 'Remote Docker' : 'Local Docker'),
-      goal.docker && (goal.network ? 'Network on' : 'Network off'), goal.draft && 'Draft PRs allowed'].filter(Boolean).join(' · ')}</p>
+      goal.managed && (goal.managed === 'e2b' ? 'E2B' : 'Vercel Sandbox'), (goal.docker || goal.managed) && (goal.network ? 'Network on' : 'Network off'), goal.draft && 'Draft PRs allowed'].filter(Boolean).join(' · ')}</p>
     <p className="meta">{goal.done} of {goal.jobs} jobs done · {goal.calls} of {goal.maxCalls} calls · {goal.tokens.toLocaleString()} tokens</p>
-    {goal.lastCheck !== undefined && <p className="meta">Last Docker check {goal.lastCheck ? 'passed' : 'failed'} · {goal.repairs} {goal.repairs === 1 ? 'repair' : 'repairs'}</p>}
+    {goal.lastCheck !== undefined && <p className="meta">Last {goal.managed ? 'sandbox' : 'Docker'} check {goal.lastCheck ? 'passed' : 'failed'} · {goal.repairs} {goal.repairs === 1 ? 'repair' : 'repairs'}</p>}
     {goal.state === 'blocked' && <p className="meta">Review the blocker on the computer.</p>}
     {canRun && active && (asking ? <Confirm text="Cancel this objective? Worktrees and drafts will remain." yes="Yes, cancel" no="Keep objective" onYes={() => control('cancel')} onNo={() => setAsking(false)} />
       : <div className="row">

@@ -20,6 +20,22 @@ describe('provider-hosted terminal arguments', () => {
     expect(cloudDestination(cloud)).toBeTruthy();
     expect(() => cloudArguments(cloud, { ...info(cloud.engine), supportsCloud: false })).toThrow(/does not advertise/);
   });
+  it('uses the task subcommand only when advertised, independently of interactive cloud sessions', () => {
+    const tasks = { ...info('codex'), supportsCloud: false, supportsCloudTasks: true, supportsResume: false };
+    for (const [input, args] of [
+      [{ job: 'browse' }, ['cloud']],
+      [{ job: 'exec', environment: 'env1', task: 'Review it' }, ['cloud', 'exec', '--env', 'env1', 'Review it']],
+      [{ job: 'status', session: 'task_123' }, ['cloud', 'status', 'task_123']],
+      [{ job: 'diff', session: 'task_123' }, ['cloud', 'diff', 'task_123']],
+    ] as const) {
+      const request = cloudTerminalSchema.parse({ engine: 'codex', ...input });
+      expect(cloudArguments(request, tasks)).toEqual(args);
+      expect(cloudDestination(request)).toBeTruthy();
+      expect(() => cloudArguments(request, info('codex'))).toThrow(/does not advertise/);
+    }
+    for (const input of [{ job: 'exec', task: 'Missing environment' }, { job: 'diff', session: '--help' }, { job: 'browse', task: 'extra' }])
+      expect(cloudTerminalSchema.safeParse({ engine: 'codex', ...input }).success).toBe(false);
+  });
   it('only creates a separate remote project with explicit CLI support', () => {
     const cloud = cloudTerminalSchema.parse({ engine: 'gemini', newProject: true });
     expect(cloudDestination(cloud)).toContain('New remote project');
