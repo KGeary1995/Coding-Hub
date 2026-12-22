@@ -1,7 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState } from 'react';
 import type { MemoryProject } from '../../shared/hub';
-import { hubCall, useHubStore } from '../state/hub-store';
+import { hubCall } from '../state/hub-store';
 import { refreshClaudeProfiles, useAccountStore } from '../state/account-store';
 import type { AgentConfig, ChatEngineConfig, ClaudeCLIEngineConfig, CLIEngineConfig, PermissionLevel } from '../../shared/types';
 import { CustomAgentControls } from './agents/CustomAgentControls';
@@ -9,20 +9,21 @@ import { PERMISSION_LABEL, levelsFor, permissionHelp, withPermissions } from '..
 import { CodexModelPicker } from './CodexModelPicker';
 import { GeminiModelPicker } from './GeminiModelPicker';
 import { MAX_MODEL_LENGTH, MAX_TOKEN_SETTING, modelValue, permissionLevel } from '../../shared/schemas';
-import { modelLabel } from '../../shared/model-name';
+import { useClaudeModels } from '../runtime/use-claude-models';
 import { DEFAULT_ACCOUNT, PROFILE_NAME } from '../../shared/accounts';
 
 /** Claude Code's model, chosen by name; "Another model" takes an exact ID or alias for one not listed. */
 function ClaudeModelControl({ config, onChange }: { config: ClaudeCLIEngineConfig; onChange: (config: CLIEngineConfig) => void }) {
-  const models = useHubStore((state) => state.catalog.claudeModels); const listed = config.model === '' || models.includes(config.model); const [other, setOther] = useState(false);
+  const { models, fallback, refresh } = useClaudeModels(true, config.accountProfileId); const listed = config.model === '' || models.some(item => item.id === config.model); const [other, setOther] = useState(false);
   return <label className="model-control ui-field">Model
     <select aria-label="claude model" value={listed && !other ? config.model : 'other'} onChange={(event) => { const value = event.target.value; setOther(value === 'other'); if (value !== 'other') onChange({ ...config, model: value }); }}>
       <option value="">Claude Code’s default</option>
-      {models.map((model) => <option key={model} value={model}>{modelLabel(model)}</option>)}
+      {models.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
       <option value="other">Another model…</option>
     </select>
     {(other || !listed) && <input aria-label="claude model ID" placeholder="Model ID or alias" maxLength={MAX_MODEL_LENGTH} value={config.model} onChange={(event) => { const model = modelValue(event.target.value); if (model !== null) onChange({ ...config, model }); }} spellCheck={false} />}
-    <small className="ui-hint">Applies when the channel starts.</small>
+    <small className="ui-hint">{fallback && 'Claude Code did not return a list. Showing the Trace catalog. '}Applies when the channel starts.</small>
+    <button type="button" className="quiet-button small" onClick={refresh}>Read models again</button>
   </label>;
 }
 
@@ -97,7 +98,7 @@ function BuiltInControls({ config, directory, onChange }: { config: CLIEngineCon
       </label>
       <ProfileControl key={config.engine} config={config} onChange={onChange} />
       {config.engine === 'gemini' ? <GeminiModelPicker config={config} onChange={onChange} /> : <MemoryProjectControl config={config} directory={directory} onChange={onChange} />}
-      {config.engine === 'claude' && <ClaudeModelControl config={config} onChange={onChange} />}
+      {config.engine === 'claude' && <ClaudeModelControl key={config.accountProfileId} config={config} onChange={onChange} />}
       {config.engine === 'claude' ? <>
         <div className="model-control ui-field">
           <label className="update-checkbox"><input type="checkbox" aria-label="Claude in Chrome" checked={config.chrome === true} onChange={(event) => { const { chrome: _old, ...rest } = config; onChange(event.target.checked ? { ...rest, chrome: true } : rest); }} />Claude in Chrome</label>

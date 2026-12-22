@@ -128,7 +128,7 @@ export interface RemoteHost {
   /** What to say back, when the computer words it (a pause: phone-data.ts `runBotAction`). */
   botAction?(action: import('../../../shared/remote').RemoteBotAction): Promise<string | void>;
   /** A bot's settings, its runs, and what a device may change of its bots (GET /api/bot-settings, GET /api/bot-runs, POST /api/bot-manage; docs/bots.md, section 24.9). */
-  botSettings?(botId: string): import('../../../shared/remote').RemoteBotSettings;
+  botSettings?(botId: string): import('../../../shared/remote').RemoteBotSettings | Promise<import('../../../shared/remote').RemoteBotSettings>;
   botRuns?(botId: string): Promise<import('../../../shared/remote').RemoteBotRun[]>;
   botManage?(action: import('../../../shared/remote').RemoteBotManage): Promise<import('../../../shared/remote').RemoteBotManaged>;
   /** A team's room for a phone or a linked computer (GET /api/bot-room, POST /api/bot-room-send and -stop; docs/bots.md, section 23.9): the team by its key, checked by the computer. */
@@ -1505,7 +1505,7 @@ export class RemoteServer {
     if (request.method === 'GET' && (url.pathname === '/api/bot-settings' || url.pathname === '/api/bot-runs')) {
       const botId = z.uuid().safeParse(url.searchParams.get('botId')); if (!botId.success) return this.send(response, 400, { error: 'Unknown bot.' });
       const settings = url.pathname === '/api/bot-settings'; if (!(settings ? this.host.botSettings : this.host.botRuns)) return this.send(response, 409, { error: 'This computer cannot show its bots’ settings right now.' });
-      try { return this.send(response, 200, settings ? this.host.botSettings!(botId.data) : await this.host.botRuns!(botId.data)); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be read.' }); }
+      try { return this.send(response, 200, settings ? await this.host.botSettings!(botId.data) : await this.host.botRuns!(botId.data)); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bot could not be read.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/bot-manage') {
       if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }

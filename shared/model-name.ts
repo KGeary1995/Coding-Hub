@@ -30,10 +30,10 @@ export function modelLabel(id: string): string {
 }
 
 /**
- * Claude Code's current models, most capable first, for pickers: chosen by name, never typed. The full IDs, not the
+ * Fallback when Claude Code cannot list the selected account's models. The full IDs, not the
  * aliases: Claude Code runs the alias `haiku` on Sonnet in plan mode.
  */
-export const CLAUDE_MODELS = ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] as const;
+export const CLAUDE_MODELS = ['claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5'] as const;
 
 /** A model to choose by name: what a phone's channel settings (main.ts, `channelSettings`) and the bot editor list. */
 export interface ModelChoice { id: string; name: string; efforts?: string[]; defaultEffort?: string }
@@ -51,7 +51,7 @@ export function defaultReasoningLabel(models: readonly ModelChoice[], model: str
   return level ? 'CLI default (' + level + ')' : 'CLI default (not reported)';
 }
 /**
- * An engine's models as Trace reads them, to choose by name: Claude Code's from the catalog, Codex's and Gemini CLI's as
+ * An engine's models as Trace reads them, to choose by name: Claude Code's fallback from the catalog, Codex's and Gemini CLI's as
  * the CLI lists them, a custom agent's as its definition or ACP server offers them (IDs such as Hermes' `provider:model`,
  * shown as they are). Codex's additional (hidden) models only when one is already chosen, as its picker shows them.
  */

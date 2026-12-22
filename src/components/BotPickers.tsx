@@ -8,7 +8,8 @@ import { modelChoices, type ModelChoice } from '../../shared/model-name';
 import { MAX_MODEL_LENGTH } from '../../shared/schemas';
 import { DEFAULT_ACCOUNT } from '../../shared/accounts';
 import { agentModels, choosesModels, useAgentStore } from '../state/agent-store';
-import { hubCall, useHubStore } from '../state/hub-store';
+import { useClaudeModels } from '../runtime/use-claude-models';
+import { hubCall } from '../state/hub-store';
 import { workbench } from '../runtime/workbench';
 import { useEngineUse } from '../state/engine-use';
 import { engineOffered } from '../../shared/engine-use';
@@ -41,17 +42,17 @@ type Listed = { state: 'loading' } | { state: 'ready'; choices: ModelChoice[] } 
 
 /**
  * A bot's model, chosen by name from the list Trace already reads for its agent (shared/model-name.ts `modelChoices`):
- * Claude Code's from the catalog, Codex's and Gemini CLI's from the CLI, a custom agent's from its definition or ACP
+ * Claude Code's, Codex's and Gemini CLI's from the CLI, a custom agent's from its definition or ACP
  * server (Hermes' `provider:model`). "Another model…" takes an exact ID; when the list cannot be read, the ID is typed.
  */
-export function BotModelField({ engine, directory, onChange }: { engine: BotEngine; directory: string | null; onChange: (model: string) => void }) {
-  const claudeIds = useHubStore((state) => state.catalog.claudeModels);
+export function BotModelField({ engine, directory, profile, onChange }: { engine: BotEngine; profile?: string; directory: string | null; onChange: (model: string) => void }) {
+  const claude = useClaudeModels(engine.engine === 'claude', profile);
   const agent = useAgentStore((state) => engine.engine === 'custom' ? state.agents.find((item) => item.id === engine.agent) : undefined);
   const takes = engine.engine !== 'custom' || Boolean(agent && choosesModels(agent));
   const name = engine.engine === 'custom' ? agent?.look.name ?? 'This agent' : ENGINE_NAMES[engine.engine];
   const agentId = engine.engine === 'custom' ? engine.agent : ''; const key = agentId ? `custom:${agentId}` : engine.engine;
   const [listed, setListed] = useState<Listed>({ state: 'loading' }); const [revision, setRevision] = useState(0); const [other, setOther] = useState(false);
-  useEffect(() => setOther(false), [key]);
+  useEffect(() => setOther(false), [key, profile]);
   useEffect(() => {
     if (engine.engine === 'claude' || !takes) return;
     let cancelled = false; setListed({ state: 'loading' });
@@ -66,11 +67,11 @@ export function BotModelField({ engine, directory, onChange }: { engine: BotEngi
   }, [key, takes, revision, engine.engine === 'codex' ? directory : null]);
   if (!takes) return <label className="ui-field bot-model">Model<select aria-label="Bot model" value="" disabled><option value="">The agent’s default</option></select>
     <small className="ui-hint">{name} does not take a model from Trace: it uses its own.</small></label>;
-  const ready = engine.engine === 'claude' ? { state: 'ready' as const, choices: modelChoices({ engine: 'claude', ids: claudeIds }) } : listed;
+  const ready = engine.engine === 'claude' ? { state: 'ready' as const, choices: claude.models } : listed;
   const choices = ready.state === 'ready' ? ready.choices : [];
   const typed = ready.state === 'failed' || ready.state === 'ready' && !choices.length;
   const custom = other || Boolean(engine.model) && !choices.some((item) => item.id === engine.model);
-  const again = engine.engine !== 'claude' && ready.state !== 'loading' && <button type="button" className="quiet-button small" onClick={() => setRevision((value) => value + 1)}><RefreshCw aria-hidden="true" />Read models again</button>;
+  const again = ready.state !== 'loading' && <button type="button" className="quiet-button small" onClick={engine.engine === 'claude' ? claude.refresh : () => setRevision((value) => value + 1)}><RefreshCw aria-hidden="true" />Read models again</button>;
   return <label className="ui-field bot-model">Model
     {ready.state === 'loading' ? <select aria-label="Bot model" value="" disabled><option value="">Loading models…</option></select>
       : !typed && <select aria-label="Bot model" value={custom ? 'other' : engine.model} onChange={(e) => { const value = e.target.value; setOther(value === 'other'); if (value !== 'other') onChange(value); }}>
@@ -83,7 +84,7 @@ export function BotModelField({ engine, directory, onChange }: { engine: BotEngi
     <small className={ready.state === 'failed' ? 'error-message' : 'ui-hint'} role={ready.state === 'failed' ? 'alert' : undefined}>
       {ready.state === 'loading' ? `Loading ${name}’s models…` : ready.state === 'failed' ? `Could not read ${name}’s models: ${ready.error} Type a model’s exact ID, or leave it blank for the agent’s default.`
         : !choices.length ? `${name} listed no models. Type a model’s exact ID, or leave it blank for the agent’s default.`
-          : engine.engine === 'claude' ? 'Claude Code’s current models. Another model… takes an exact ID or an alias.' : `${choices.length} ${choices.length === 1 ? 'model' : 'models'} ${name} offers.`}</small>
+          : engine.engine === 'claude' ? (claude.fallback ? 'Showing the Trace catalog. Claude Code did not return a list.' : 'Another model… takes an exact ID or an alias.') : `${choices.length} ${choices.length === 1 ? 'model' : 'models'} ${name} offers.`}</small>
     {again}
   </label>;
 }

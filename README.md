@@ -17,7 +17,7 @@ Run **Claude Code, OpenAI Codex, and Google Antigravity (Gemini)** side by side 
 | [OpenAI Codex](https://github.com/openai/codex) | `codex --version` |
 | [Google Antigravity CLI](https://antigravity.google/docs/cli/reference/) | `agy --version` |
 
-Use **Settings → Accounts** to connect additional profiles. Choose the account for each channel or bot. You can also configure [custom agents](docs/custom-agents.md), including [Hermes](docs/hermes.md).
+Use **Settings → Accounts** to connect additional profiles. Choose the account for each channel or bot. Trace [discovers Claude models](docs/reference.md#claude-model-discovery-1910) for that account and keeps a fallback list for offline use. You can also configure [custom agents](docs/custom-agents.md), including [Hermes](docs/hermes.md).
 
 ## Work with agents
 

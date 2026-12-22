@@ -13,6 +13,10 @@ const answering = (body: unknown, status = 200) => { const asked: string[] = [];
 const newer = { asOf: '2099-01-01', prices: [{ model: 'claude-fable-5-2', input: 6, output: 30, cacheRead: 0.15, cacheWrite: 12 }, { model: 'claude-nova-6', input: 1, output: 2, cacheRead: 0.1, cacheWrite: 2 }], claudeModels: ['claude-nova-6', 'claude-fable-5-2'] };
 
 describe('the price list and model names from the downloads page', () => {
+  it('prices Opus and Sonnet 5.6 independently of the account model list', () => {
+    expect(builtInRate('claude-opus-5-6')).toMatchObject({ input: 4, output: 20, cacheRead: 0.2, cacheWrite: 8 });
+    expect(builtInRate('claude-sonnet-5-6')).toMatchObject({ input: 2, output: 10, cacheRead: 0.1, cacheWrite: 4 });
+  });
   it('starts from what Trace was built with, and takes a newer list once a day', async () => {
     const root = temporary(); const { fetcher, asked } = answering(newer); const catalog = new PublishedCatalogService(root, fetcher);
     expect(catalog.current()).toMatchObject({ asOf: PRICES_AS_OF, claudeModels: [...CLAUDE_MODELS] }); expect(builtInRate('claude-fable-5-2')?.input).toBe(8);

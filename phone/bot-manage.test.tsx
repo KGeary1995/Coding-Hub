@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AddBotForm, BotSettingsScreen, BotTools, Confirm, FULL_NOTE, OfferedSkills, QuietHoursForm, RoutineEditor, RunList, SkillEditor, SkillList, TeamTools, raisesToFull, routineFormOf, routineManage, settingsChange, settingsFormOf, skillManage } from './bot-manage';
+import { BotModelPicker, AddBotForm, BotSettingsScreen, BotTools, Confirm, FULL_NOTE, OfferedSkills, QuietHoursForm, RoutineEditor, RunList, SkillEditor, SkillList, TeamTools, raisesToFull, routineFormOf, routineManage, settingsChange, settingsFormOf, skillManage } from './bot-manage';
 import { BotsList } from './screens';
 import type { RemoteBotRun, RemoteBotSettings, RemoteBots, RemoteRoutineSettings } from '../shared/remote';
 
@@ -9,6 +9,13 @@ const bot: RemoteBotSettings = { id: 'bot-1', name: 'Vera', title: 'Reviewer', e
 const morning: RemoteRoutineSettings = { id: 'r-1', name: 'Morning check', instruction: 'Look.', trigger: { kind: 'schedule', cron: '0 8 * * 1-5', timezone: 'Europe/London' }, target: 'fresh', paused: false, notify: 'important' };
 
 describe('a bot’s settings form', () => {
+  it('offers discovered names and keeps custom IDs when offline or unlisted', () => {
+    const models = [{ id: 'claude-opus-5-6', name: 'Opus 5.6' }];
+    const picker = (value: string, list = models) => renderToStaticMarkup(<BotModelPicker models={list} value={value} change={() => {}} />);
+    expect(picker(models[0].id)).toContain('value="claude-opus-5-6" selected="">Opus 5.6');
+    expect(picker('custom')).toContain('value="custom"');
+    expect(picker('custom', [])).not.toContain('<select');
+  });
   it('asks for only what changed, and nothing when nothing did', () => {
     const form = settingsFormOf(bot); expect(settingsChange(bot, form, false)).toBeNull();
     expect(settingsChange(bot, { ...form, name: ' Verity ', facts: 'Uses npm\n\n  Ships Fridays ' }, false)).toEqual({ action: 'bot-update', botId: 'bot-1', name: 'Verity', facts: ['Uses npm', 'Ships Fridays'] });

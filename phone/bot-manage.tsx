@@ -26,6 +26,22 @@ const LEVELS: RemoteLevel[] = ['ask', 'edits', 'full'];
 export const TARGET_WORDS: Record<RoutineTarget, string> = { chat: 'In its chat', fresh: 'A fresh run each time', task: 'As a task in a new channel' };
 
 /** The bot's settings as the form holds them: text where a person types text. */
+/** A saved ID outside the current list stays editable, including on older hosts that send no choices. */
+export function BotModelPicker({ models, value, change }: { models?: RemoteBotSettings['models']; value: string; change: (model: string) => void }) {
+  const [manual, setManual] = useState(false);
+  const custom = manual || !models?.length || Boolean(value && !models.some(item => item.id === value));
+  return <>
+    {Boolean(models?.length) && <label className="field">Model<select value={custom ? 'other' : value} onChange={event => {
+      const next = event.target.value; setManual(next === 'other'); if (next !== 'other') change(next);
+    }}>
+      <option value="">The agent’s default</option>
+      {models?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      <option value="other">Another model…</option>
+    </select></label>}
+    {custom && <label className="field">Model ID, or blank for the agent’s own<input value={value} maxLength={160} autoCapitalize="none" autoCorrect="off" onChange={event => change(event.target.value)} /></label>}
+  </>;
+}
+
 export interface SettingsForm { name: string; title: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; model: string; permissions: RemoteLevel; routineLevel: RemoteLevel; runsPerDay: string; minutesPerRun: string; instructions: string; facts: string }
 export const settingsFormOf = (bot: RemoteBotSettings): SettingsForm => ({ name: bot.name, title: bot.title, engine: bot.engine, model: bot.model, permissions: bot.permissions, routineLevel: bot.routineLevel, runsPerDay: String(bot.runsPerDay), minutesPerRun: String(bot.minutesPerRun), instructions: bot.instructions, facts: bot.facts.join('\n') });
 const number = (text: string) => /^\d{1,4}$/.test(text.trim()) ? Number(text.trim()) : NaN;
@@ -174,7 +190,7 @@ export function BotSettingsScreen({ botId, canRun, manage, approve, onBack, onRu
       <label className="field">Role or title<input value={form.title} maxLength={120} onChange={(event) => set({ title: event.target.value })} /></label>
       <label className="field">Agent<select value={form.engine} onChange={(event) => set({ engine: event.target.value as SettingsForm['engine'] })}>
         {bot.engine === 'custom' && <option value="custom">{bot.agent}</option>}<option value="claude">Claude Code</option><option value="codex">Codex</option><option value="gemini">Gemini CLI</option></select></label>
-      <label className="field">Model, or blank for the agent’s own<input value={form.model} maxLength={160} autoCapitalize="none" autoCorrect="off" onChange={(event) => set({ model: event.target.value })} /></label>
+      <BotModelPicker key={form.engine} models={form.engine === bot.engine ? bot.models : undefined} value={form.model} change={model => set({ model })} />
       <label className="field">What it may do in its chat<select value={form.permissions} onChange={(event) => set({ permissions: event.target.value as RemoteLevel })}>{LEVELS.map((value) => <option key={value} value={value}>{level(value)}</option>)}</select></label>
       <label className="field">What its routines may do<select value={form.routineLevel} onChange={(event) => set({ routineLevel: event.target.value as RemoteLevel })}>{LEVELS.map((value) => <option key={value} value={value}>{level(value)}</option>)}</select></label>
       <small className="meta">Routines never get more than the bot itself. {FULL_NOTE}</small>

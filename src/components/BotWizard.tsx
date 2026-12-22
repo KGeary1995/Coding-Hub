@@ -105,7 +105,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose,
       <fieldset className="bot-avatar-pick"><legend>Colour</legend><BotAvatar bot={{ name: answers.name, avatar: { kind: 'initial', color: answers.color } }} />
         {BOT_COLORS.map((color) => <button key={color} type="button" className={`bot-color ${botTone(color)}`} aria-label={`Colour ${botColorName(color)}`} aria-pressed={answers.color === color} onClick={() => set({ color })} />)}</fieldset>
       <div className="task-form-pair"><BotAgentField engine={answers.engine} agents={agents} onChange={(engine) => { setProfile(''); set({ engine }); }} />
-        <BotModelField engine={answers.engine} directory={template?.routine ? answers.directory : null} onChange={(model) => set({ engine: { ...answers.engine, model } })} /></div>
+        <BotModelField profile={profile} engine={answers.engine} directory={template?.routine ? answers.directory : null} onChange={(model) => set({ engine: { ...answers.engine, model } })} /></div>
       <BotAccountField engine={answers.engine} profile={profile} onChange={setProfile} />
       <label className="ui-field">Its chat may<select aria-label="Bot permission" value={answers.permissions} onChange={(e) => set({ permissions: e.target.value === 'edits' ? 'edits' : 'ask' })}>{(Object.keys(CHAT_MAY) as (keyof typeof CHAT_MAY)[]).map((key) => <option key={key} value={key}>{CHAT_MAY[key]}</option>)}</select>
         <small className="ui-hint">What it may do when you write to it. Its routines always start at Ask. You can change both in its settings.</small></label>
