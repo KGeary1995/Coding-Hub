@@ -26,7 +26,7 @@ function answerFor(text) {
 }
 
 if (args.includes('--version')) { console.log(ENGINE === 'codex' ? 'codex-cli 0.99.0 (table seats smoke)' : '2.1.311 (table seats smoke)'); process.exit(0); }
-if (args.includes('--help')) { console.log('--model <model> --config <value> --session-id <uuid> --resume <uuid> --settings <file-or-json> --append-system-prompt <text> --mcp-config <file>\nresume Resume conversation\nauth Manage authentication\nlogin Sign in\nstatus Show authentication status'); process.exit(0); }
+if (args.includes('--help')) { console.log('--model <model> --effort <level> --config <value> --session-id <uuid> --resume <uuid> --settings <file-or-json> --append-system-prompt <text> --mcp-config <file>\nresume Resume conversation\nauth Manage authentication\nlogin Sign in\nstatus Show authentication status'); process.exit(0); }
 if ((args[0] === 'auth' || args[0] === 'login') && args[1] === 'status') { if (args[0] === 'auth') console.log(JSON.stringify({ loggedIn: true })); else console.error('Logged in using table seats smoke'); process.exit(0); }
 
 if (ENGINE === 'codex' && args[0] === 'app-server') {
@@ -40,7 +40,7 @@ if (ENGINE === 'codex' && args[0] === 'app-server') {
     if (method === 'initialize') out({ id: message.id, result: { userAgent: 'table-seats-smoke' } });
     else if (method === 'model/list') out({ id: message.id, result: { data: [], nextCursor: null } });
     else if (method === 'thread/start' || method === 'thread/resume') {
-      thread = params.threadId ?? randomUUID(); log({ type: 'thread', method });
+      thread = params.threadId ?? randomUUID(); log({ type: 'thread', method, effort: params.config?.model_reasoning_effort });
       out({ id: message.id, result: { thread: { id: thread }, model: 'fixture-model', approvalPolicy: 'on-request', sandbox: { type: 'workspaceWrite' } } });
     } else if (method === 'turn/start') {
       const text = (params.input ?? []).filter((part) => part.type === 'text').map((part) => part.text).join(' '); log({ type: 'recv', text });
@@ -56,7 +56,7 @@ if (ENGINE === 'codex' && args[0] === 'app-server') {
   setInterval(() => {}, 1000);
 } else if (ENGINE === 'claude' && args.includes('stream-json')) {
   const metadata = args.includes('--no-session-persistence') && args.includes('--strict-mcp-config') && args.includes('--tools');
-  log({ type: 'start', mode: metadata ? 'metadata' : 'chat', resumed: args.includes('--resume') });
+  log({ type: 'start', mode: metadata ? 'metadata' : 'chat', resumed: args.includes('--resume'), effort: args.includes('--effort') ? args[args.indexOf('--effort') + 1] : undefined });
   const out = (value) => process.stdout.write(JSON.stringify(value) + '\n');
   const session = randomUUID(); let count = 0;
   readline.createInterface({ input: process.stdin }).on('line', (line) => {

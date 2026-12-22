@@ -1,6 +1,6 @@
 import { MAX_CHANNELS } from '../../shared/schemas';
 import type { ChatImage, RoundTableState } from '../../shared/chat';
-import type { SeatEngine, Session } from '../../shared/types';
+import type { AgentConfig, SeatEngine, Session } from '../../shared/types';
 import { BUILT_IN_PRESETS, checkSeats, leadingMentions, MAX_SEATS, mentionedEngine, mentionedSeats, numberedMentions, savedSeats, seatNames, type SavedSeat, type SeatReference, type SeatSettings, type TablePreset, type TablePresetSeat } from '../../shared/table-seats';
 import { createSession, fitTiles, hiddenSeats, seatsOf, useWorkspaceStore } from '../state/workspace-store';
 import { tableOpenFailed } from '../state/hierarchy-state';
@@ -48,6 +48,17 @@ const seatReference = (seat: SavedSeat, session: Session): SeatReference => ({ s
 export function seatProfile(lead: Session | null, engine: SeatEngine): string | undefined {
   return lead && lead.config.engine === engine && engine !== 'custom' ? lead.config.accountProfileId : undefined;
 }
+/** Presets have one effort field. Live channels use each CLI's native setting. */
+export function seatEffort(config: Session['config']) {
+  return config.engine === 'claude' ? config.effort : config.engine === 'codex' ? config.reasoningEffort ?? undefined : undefined;
+}
+function withEffort(config: AgentConfig, effort?: string): AgentConfig {
+  if (config.engine === 'codex') return { ...config, reasoningEffort: effort || null };
+  if (config.engine !== 'claude') return config;
+  const { effort: _old, ...rest } = config;
+  return effort ? { ...rest, effort } : rest;
+}
+
 /** A hidden seat's chat: this agent and model, in the lead's folder, with the lead's permissions and memory project (one table, one setting). */
 function seatSession(lead: Session, seat: TablePresetSeat, cwd: string): Session {
   const added = createSession(seat.engine, { mode: 'independent', cwd }, agentOf(seat)); const from = lead.config;
@@ -61,7 +72,7 @@ function seatSession(lead: Session, seat: TablePresetSeat, cwd: string): Session
   if (added.config.engine === 'gemini') { added.config = { engine: 'gemini', chat: true, ...account, model: seat.model ?? '', ...('permissions' in from && from.permissions ? { permissions: from.permissions } : {}) }; return added; }
   if (!('model' in added.config)) return added;
   const shared = { chat: true, ...(seat.model ? { model: seat.model } : {}), ...('permissions' in from && from.permissions ? { permissions: from.permissions } : {}), ...('memoryKey' in from && from.memoryKey ? { memoryKey: from.memoryKey } : {}) };
-  added.config = { ...added.config, ...shared, ...account };
+  added.config = withEffort({ ...added.config, ...shared, ...account }, seat.effort);
   return added;
 }
 /** Whether a seat's session is up: running, with a run to name in a request. */
@@ -353,7 +364,7 @@ export async function startTable(preset: TablePreset): Promise<string | null> {
   useWorkspaceStore.getState().addChatSession(seat.engine, agentOf(seat));
   const lead = useWorkspaceStore.getState().sessions.find((session) => !before.has(session.id));
   if (!lead || lead.config.engine !== seat.engine) return 'The Round Table could not be added.';
-  if (seat.model) useWorkspaceStore.getState().updateConfig(lead.id, { ...lead.config, model: seat.model });
+  if (seat.model || seat.effort) useWorkspaceStore.getState().updateConfig(lead.id, withEffort({ ...lead.config, ...(seat.model ? { model: seat.model } : {}) }, seat.effort));
   await startSession(lead.id);
   const started = useWorkspaceStore.getState().sessions.find((session) => session.id === lead.id);
   if (started?.status !== 'running') return started?.error ?? `${agentLabel(seat)} could not be started.`;
@@ -381,7 +392,7 @@ export function tableSeats(leadId: string): EditableSeat[] {
   const seats = seatsOf(sessions, leadId).flatMap(({ seat, session }) => session && isAgentConfig(session.config) ? [{ seat, session, model: session.config.model }] : []);
   // A table saved before seats were named has no driverSeat: the seat of the driver's agent.
   const driverId = table.kind === 'hierarchy' ? undefined : table.driverSeat ?? seats.find(({ session }) => session.config.engine === table.driver)?.seat.session;
-  return seats.map(({ seat, session, model }) => ({ engine: engineOf(session), model, ...(session.config.engine === 'custom' ? { agent: session.config.agentId } : {}), ...(seat.name ? { name: seat.name } : {}), ...(seat.instructions ? { instructions: seat.instructions } : {}), ...(seat.duties ? { duties: [...seat.duties] } : {}), session: session.id, lead: session.id === leadId, driver: session.id === driverId, status: session.status }));
+  return seats.map(({ seat, session, model }) => ({ engine: engineOf(session), model, ...(seatEffort(session.config) ? { effort: seatEffort(session.config) } : {}), ...(session.config.engine === 'custom' ? { agent: session.config.agentId } : {}), ...(seat.name ? { name: seat.name } : {}), ...(seat.instructions ? { instructions: seat.instructions } : {}), ...(seat.duties ? { duties: [...seat.duties] } : {}), session: session.id, lead: session.id === leadId, driver: session.id === driverId, status: session.status }));
 }
 
 /** A plan for the seats of a table that is already open or saved: `session` names a seat that stays (with what the person now set), none a seat to add; seats not listed go. */
@@ -461,21 +472,21 @@ export async function changeSeats(leadId: string, plan: SeatPlan): Promise<strin
       if (plan.rounds !== undefined && plan.rounds !== before.rounds) problem = await tableRequest(leadId, { action: 'table-rounds', rounds: plan.rounds });
       if (!problem && driverId && driverId !== previousDriver) problem = await tableRequest(leadId, { action: 'table-driver', driver: next.driver!, seat: driverId });
     }
-    // A seat whose model changed starts again with it, last: the table closes for the moment, and restoreTables seats it again.
-    const restart = seats.flatMap((seat) => { const session = seat.session ? known.get(seat.session) : null; return session && isAgentConfig(session.config) && session.config.model !== seat.model ? [{ session, model: seat.model }] : []; });
+    // A seat whose model or effort changed starts again with it, last: the table closes for the moment, and restoreTables seats it again.
+    const restart = seats.flatMap((seat) => { const session = seat.session ? known.get(seat.session) : null; return session && isAgentConfig(session.config) && (session.config.model !== seat.model || seatEffort(session.config) !== seat.effort) ? [{ session, model: seat.model, effort: seat.effort }] : []; });
     if (!problem && restart.length) problem = await restartWithModels(leadId, restart);
     return problem;
   } finally { changing.delete(leadId); if (added.length) { opening.delete(leadId); restoreTables(); } }
 }
 
 /** Stops each of these seats, sets its model and starts it again (the lead's restart takes every hidden seat with it). The error message, or null. */
-async function restartWithModels(leadId: string, changes: { session: Session; model: string }[]): Promise<string | null> {
+async function restartWithModels(leadId: string, changes: { session: Session; model: string; effort?: string }[]): Promise<string | null> {
   const ordered = [...changes.filter(({ session }) => session.id !== leadId), ...changes.filter(({ session }) => session.id === leadId)];
-  for (const { session, model } of ordered) {
+  for (const { session, model, effort } of ordered) {
     const now = () => useWorkspaceStore.getState().sessions.find((item) => item.id === session.id);
     if (live(now())) { await settled([session.id], 'starting'); await stopSession(session.id); await settled([session.id]); }
-    const stopped = now(); if (!stopped || live(stopped)) return 'A seat would not stop, so its model was not changed.';
-    if (isAgentConfig(stopped.config)) useWorkspaceStore.getState().updateConfig(session.id, { ...stopped.config, model });
+    const stopped = now(); if (!stopped || live(stopped)) return 'A seat would not stop, so its settings were not changed.';
+    if (isAgentConfig(stopped.config)) useWorkspaceStore.getState().updateConfig(session.id, withEffort({ ...stopped.config, model }, effort));
     await startSession(session.id);
   }
   const failed = useWorkspaceStore.getState().sessions.find((item) => changes.some(({ session }) => session.id === item.id) && !live(item));

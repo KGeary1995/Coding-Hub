@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { tablePresetSchema } from '../../../shared/schemas';
 import { BUILT_IN_PRESETS, type TablePreset } from '../../../shared/table-seats';
 import type { EditableSeat } from '../../runtime/round-table';
 import { addSeat, type Draft, draftFromPreset, draftFromTable, draftProblem, patchSeat, pickPreset, placeholders, removePreset, removeSeat, roomNote, runSetup, saveAsPreset, setDriver, setDuty, type SetupDeps, toPlan, toPreset, updatePreset, withKind } from './table-setup-model';
@@ -8,6 +9,16 @@ const mine: TablePreset = { id: 'mine-1', name: 'Two reviewers', kind: 'hierarch
 const deps = (failure: string | null = null): SetupDeps & { calls: unknown[][] } => { const calls: unknown[][] = []; return { calls, startTable: async (...args) => { calls.push(['start', ...args]); return failure; }, openTable: async (...args) => { calls.push(['open', ...args]); return failure; }, changeSeats: async (...args) => { calls.push(['change', ...args]); return failure; } }; };
 
 describe('picking a preset', () => {
+  it('round-trips seat effort in saved presets and keeps a live lead’s current level', () => {
+    const draft = patchSeat(patchSeat(draftFromPreset(mine), 0, { effort: 'high' }), 2, { effort: 'medium' });
+    const preset = tablePresetSchema.parse(toPreset(draft));
+    expect(toPlan(draftFromPreset(preset)).seats.map(seat => seat.effort)).toEqual(['high', undefined, 'medium', undefined]);
+    expect(draftFromPreset(preset, { engine: 'codex', model: '', effort: 'low' }).seats[0].effort).toBe('low');
+    expect(draftFromPreset(preset, { engine: 'claude', model: '' }).seats[0].effort).toBeUndefined();
+    for (const bad of [{ engine: 'gemini', effort: 'high' }, { engine: 'claude', effort: 'unknown' }, { engine: 'codex', effort: '--bad' }]) {
+      expect(tablePresetSchema.safeParse({ ...preset, seats: [{ ...preset.seats[0], ...bad }, ...preset.seats.slice(1)] }).success).toBe(false);
+    }
+  });
   it('starts from the built-in table of a kind, or the person’s last-used one while it exists', () => {
     const presets = [...BUILT_IN_PRESETS, mine];
     expect(pickPreset(presets, 'hierarchy', null).id).toBe('hierarchy'); expect(pickPreset(presets, 'hierarchy', 'mine-1').id).toBe('mine-1');

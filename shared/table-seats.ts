@@ -43,7 +43,7 @@ export interface TableSeatState extends SeatSettings { sessionId: string; runId:
 export interface SeatReference extends SeatSettings { sessionId: string; runId: string }
 /** A seat of a preset: started as a chat channel of this engine and model ('' for the CLI's default). */
 /** `agent`: a custom agent's id, for a seat of engine custom (its definition must have `acp`). */
-export interface TablePresetSeat extends SeatSettings { engine: SeatEngine; model: string; agent?: string }
+export interface TablePresetSeat extends SeatSettings { engine: SeatEngine; model: string; effort?: string; agent?: string }
 /**
  * A table the person can start again and again (HubPreferences.tablePresets, and the two built in). The lead, whose
  * channel shows the table, is the first seat at a discussion table and the builder at a hierarchy. `driver`: the index
