@@ -17,6 +17,7 @@ import { hubCall } from '../state/hub-store';
 import { itemTitle } from '../../shared/memory-items';
 import type { Finding } from '../../shared/findings';
 import { settled, startSession, stopSession } from './use-native-host';
+import type { TableCopy } from '../../shared/project-tools';
 import { isAgentConfig, isChatRun, seatEngineOf } from '../../shared/types';
 import { channelDirectory } from '../state/channel-names';
 
@@ -75,6 +76,22 @@ function seatSession(lead: Session, seat: TablePresetSeat, cwd: string): Session
   added.config = withEffort({ ...added.config, ...shared, ...account }, seat.effort);
   return added;
 }
+/**
+ * A copy of the table's folder for each of these seats, where everyone does their part (made by the host,
+ * table-copies.ts), with the shared rules applied. Their dependencies install meanwhile: the discussion comes first.
+ */
+async function seatCopies(seats: number, folder: string): Promise<string[]> {
+  // Loaded here, not at the top: it pulls in the task store and the terminals, which this module does not otherwise need.
+  const { installWorktree, setUpWorktree } = await import('./task-worktree');
+  // One after another, as the host makes them: after a refusal no other is still being made while its reason shows.
+  const copies: string[] = [];
+  while (copies.length < seats) {
+    const made = await window.codingHub!.projectTools({ action: 'table-copy', directory: folder }); if (!made.ok) throw new Error(made.error.message);
+    const copy = made.value as TableCopy; await setUpWorktree(copy.folder); void installWorktree(copy.id); copies.push(copy.folder);
+  }
+  void import('../state/projects').then(({ refreshWorktrees }) => refreshWorktrees()).catch(() => {}); return copies;
+}
+const reasonOf = (error: unknown) => error instanceof Error ? error.message : 'The agents’ copies of the project could not be made.';
 /** Whether a seat's session is up: running, with a run to name in a request. */
 const up = (session: Session | undefined): session is Session & { runId: string } => session?.status === 'running' && Boolean(session.runId);
 const engineOf = (session: Session | undefined): SeatEngine => session ? seatEngineOf(session.config) : 'claude';
@@ -100,16 +117,19 @@ export async function openTable(leadId: string, preset: TablePreset): Promise<st
   if (lead.roundTable) { const why = await retire(leadId); if (why) return why; }
   const hierarchy = preset.kind === 'hierarchy'; const at = Math.max(0, leadIndex(preset)); const others = preset.seats.filter((_, index) => index !== at);
   if (useWorkspaceStore.getState().sessions.length + others.length > MAX_CHANNELS) return tableFull(preset.seats.length);
-  // The same folder the leading chat runs in, whatever the workspace root is now.
-  const added = others.map((seat) => seatSession(lead, seat, lead.runningCwd!));
+  // The same folder the leading chat runs in, whatever the workspace root is now; or a copy of it each (work).
+  const work = hierarchy ? undefined : preset.work; const folder = lead.runningCwd; let folders = others.map(() => folder);
+  if (work) { opening.add(leadId); try { folders = await seatCopies(others.length, folder); } catch (error) { return reasonOf(error); } finally { opening.delete(leadId); } }
+  if (work && useWorkspaceStore.getState().sessions.length + others.length > MAX_CHANNELS) return tableFull(preset.seats.length);
+  const added = others.map((seat, index) => seatSession(lead, seat, folders[index]));
   // Each seat of the preset by its session, in the preset's order; the saved seats and the request list the lead first.
   let next = 0; const ids = preset.seats.map((_, index) => index === at ? leadId : added[next++].id);
   const records = [seatRecord(leadId, preset.seats[at], hierarchy), ...others.map((seat, index) => seatRecord(added[index].id, seat, hierarchy))];
   const planner = hierarchy ? records.find((seat) => seat.duties?.includes('plan'))?.session : undefined;
   // At a discussion table the seat that edits: the preset's, the first when it names none.
-  const driverId = hierarchy ? undefined : ids[preset.driver ?? 0];
+  const driverId = hierarchy ? undefined : work ? leadId : ids[preset.driver ?? 0];
   const driver = driverId === leadId || !driverId ? engineOf(lead) : engineOf(added.find((session) => session.id === driverId));
-  useWorkspaceStore.setState((state) => ({ sessions: [...state.sessions, ...added].map((session) => session.id === leadId ? { ...session, roundTable: { partner: added[0].id, driver, rounds: preset.rounds, ...(hierarchy ? { kind: 'hierarchy' as const, ...(planner ? { planner } : {}) } : {}), seats: records, ...(driverId ? { driverSeat: driverId } : {}) } } : session) }));
+  useWorkspaceStore.setState((state) => ({ sessions: [...state.sessions, ...added].map((session) => session.id === leadId ? { ...session, roundTable: { partner: added[0].id, driver, rounds: preset.rounds, ...(hierarchy ? { kind: 'hierarchy' as const, ...(planner ? { planner } : {}) } : {}), seats: records, ...(driverId ? { driverSeat: driverId } : {}), ...(work ? { work, folder } : {}) } } : session) }));
   opening.add(leadId);
   try {
     await Promise.all(added.map((seat) => startSession(seat.id)));
@@ -118,7 +138,7 @@ export async function openTable(leadId: string, preset: TablePreset): Promise<st
     const l = seat(leadId); if (!up(l)) { await retire(leadId); return 'This chat stopped before the Round Table opened.'; }
     const references = records.map((record) => seatReference(record, seat(record.session)!));
     const partner = references[1]; const plan = references.find((reference) => reference.sessionId === planner);
-    const result = await window.codingHub?.chat({ action: 'table-open', sessionId: leadId, runId: l.runId, partner: { sessionId: partner.sessionId, runId: partner.runId }, driver, rounds: preset.rounds, ...(hierarchy ? { kind: 'hierarchy' as const, ...(plan ? { planner: { sessionId: plan.sessionId, runId: plan.runId } } : {}) } : {}), seats: references, ...(driverId ? { driverSeat: driverId } : {}) }).catch(() => null);
+    const result = await window.codingHub?.chat({ action: 'table-open', sessionId: leadId, runId: l.runId, partner: { sessionId: partner.sessionId, runId: partner.runId }, driver, rounds: preset.rounds, ...(hierarchy ? { kind: 'hierarchy' as const, ...(plan ? { planner: { sessionId: plan.sessionId, runId: plan.runId } } : {}) } : {}), seats: references, ...(driverId ? { driverSeat: driverId } : {}), ...(work ? { work } : {}) }).catch(() => null);
     if (result?.ok) return null;
     await retire(leadId); return result?.error.message ?? 'The Round Table could not be opened.';
   } finally { opening.delete(leadId); }
@@ -305,13 +325,13 @@ function sameRecord(a: TableRecord, b: TableRecord) {
 export function rememberTable(leadId: string, table: RoundTableState) {
   // The review record, a waiting message and the seats' catch-up notes are kept with it, so a restart loses none.
   const seats = table.seats?.map(({ sessionId, name, instructions, duties }) => ({ session: sessionId, ...(name ? { name } : {}), ...(instructions ? { instructions } : {}), ...(duties?.length ? { duties } : {}) }));
-  const saved = { partner: table.partner.sessionId, driver: table.driver, rounds: table.rounds, ...(seats?.length ? { seats } : {}), ...(table.driverSeat ? { driverSeat: table.driverSeat } : {}), ...(table.kind === 'hierarchy' ? { kind: 'hierarchy' as const, ...(table.planner ? { planner: table.planner.sessionId } : {}), ...(table.chain ? { chain: table.chain } : {}) } : {}), ...(table.findings?.length ? { findings: table.findings } : {}), ...(table.waiting !== undefined ? { waiting: table.waiting } : {}), ...(table.waitingImages?.length ? { waitingImages: table.waitingImages } : {}), ...(table.missed?.length ? { missed: table.missed } : {}) };
+  const saved = { partner: table.partner.sessionId, driver: table.driver, rounds: table.rounds, ...(seats?.length ? { seats } : {}), ...(table.driverSeat ? { driverSeat: table.driverSeat } : {}), ...(table.kind === 'hierarchy' ? { kind: 'hierarchy' as const, ...(table.planner ? { planner: table.planner.sessionId } : {}), ...(table.chain ? { chain: table.chain } : {}) } : {}), ...(table.findings?.length ? { findings: table.findings } : {}), ...(table.waiting !== undefined ? { waiting: table.waiting } : {}), ...(table.waitingImages?.length ? { waitingImages: table.waitingImages } : {}), ...(table.missed?.length ? { missed: table.missed } : {}), ...(table.work ? { work: table.work } : {}) };
   useWorkspaceStore.setState((state) => {
     const lead = state.sessions.find((session) => session.id === leadId); const was = lead?.roundTable;
     // While changeSeats is under way the host publishes the new seats before it replies: the seats stay as that change
     // keeps them until it saves them itself, so a removed seat still running stays hidden and no tile moves meanwhile.
-    const record: TableRecord = was && changing.has(leadId) ? { ...saved, partner: was.partner, seats: was.seats, driverSeat: was.driverSeat, planner: was.planner } : saved;
-    for (const key of ['seats', 'driverSeat', 'planner'] as const) if (record[key] === undefined) delete record[key];
+    const record: TableRecord = was && changing.has(leadId) ? { ...saved, partner: was.partner, seats: was.seats, driverSeat: was.driverSeat, planner: was.planner, work: was.work, folder: was.folder } : { ...saved, ...(saved.work && was?.folder ? { folder: was.folder } : {}) };
+    for (const key of ['seats', 'driverSeat', 'planner', 'work', 'folder'] as const) if (record[key] === undefined) delete record[key];
     if (!lead || (was && sameRecord(was, record))) return state;
     const sessions = state.sessions.map((session) => session.id === leadId ? { ...session, roundTable: record } : session);
     // A seat added as a channel (a table opened from a phone) is hidden now: its tile goes.
@@ -346,7 +366,7 @@ export function restoreTables() {
     const leadId = lead.id; const runId = lead.runId;
     const failed = (why: string) => tableOpenFailed(leadId, runId, why);
     const seats = record.seats?.length ? savedSeats(record, lead.id).map((seat) => seatReference(seat, seat.session === lead.id ? lead : sessions.find((session) => session.id === seat.session)!)) : null;
-    void window.codingHub?.chat({ action: 'table-open', rejoin: true, sessionId: lead.id, runId: lead.runId, partner: { sessionId: partner.id, runId: partner.runId! }, driver: record.driver, rounds: record.rounds, ...(hierarchy && planner?.runId ? { kind: 'hierarchy' as const, planner: { sessionId: planner.id, runId: planner.runId }, ...(record.chain ? { chain: record.chain } : {}) } : {}), ...(seats ? { seats, ...(record.driverSeat ? { driverSeat: record.driverSeat } : {}) } : {}), ...(record.findings?.length ? { findings: record.findings } : {}), ...(record.waiting !== undefined ? { waiting: record.waiting } : {}), ...(record.waitingImages?.length ? { waitingImages: record.waitingImages } : {}), ...(record.missed?.length ? { missed: record.missed } : {}) })
+    void window.codingHub?.chat({ action: 'table-open', rejoin: true, sessionId: lead.id, runId: lead.runId, partner: { sessionId: partner.id, runId: partner.runId! }, driver: record.driver, rounds: record.rounds, ...(hierarchy && planner?.runId ? { kind: 'hierarchy' as const, planner: { sessionId: planner.id, runId: planner.runId }, ...(record.chain ? { chain: record.chain } : {}) } : {}), ...(seats ? { seats, ...(record.driverSeat ? { driverSeat: record.driverSeat } : {}) } : {}), ...(record.work ? { work: record.work } : {}), ...(record.findings?.length ? { findings: record.findings } : {}), ...(record.waiting !== undefined ? { waiting: record.waiting } : {}), ...(record.waitingImages?.length ? { waitingImages: record.waitingImages } : {}), ...(record.missed?.length ? { missed: record.missed } : {}) })
       .then((result) => { if (result && !result.ok) failed(result.error.message); }, (error: unknown) => failed(error instanceof Error ? error.message : 'Trace could not reach the Round Table.'));
   }
 }
@@ -396,20 +416,25 @@ export function tableSeats(leadId: string): EditableSeat[] {
 }
 
 /** A plan for the seats of a table that is already open or saved: `session` names a seat that stays (with what the person now set), none a seat to add; seats not listed go. */
-export interface SeatPlan { seats: (TablePresetSeat & { session?: string })[]; driver?: number; rounds?: number }
+/** `work`: what happens after a discussion from now on (`driver`: one agent does the work); absent, as it is. */
+export interface SeatPlan { seats: (TablePresetSeat & { session?: string })[]; driver?: number; rounds?: number; work?: 'driver' | 'everyone' }
 /**
  * Changes the seats of the table a channel leads. New seats are created and started first; the host is then told
  * (table-seats, with table-rounds and table-driver when those changed), and only once it accepted are the removed seats
  * stopped and removed and the new table saved: if it refuses, the seats just added are stopped and removed again and its
  * message is returned. A table that is saved but not open is changed on record only. A seat whose model changed is
  * stopped and started again last: its CLI cannot change model while it runs, and the table then closes for the moment
- * and is seated again by restoreTables once everyone runs, each conversation resumed. The error message, or null.
+ * and is seated again by restoreTables once everyone runs, each conversation resumed. Between one agent doing the work and
+ * everyone doing their part, every seat but the lead works in another folder, which no CLI changes for a running chat: new
+ * chats take those seats, and are given the latest messages. The error message, or null.
  */
-export async function changeSeats(leadId: string, plan: SeatPlan): Promise<string | null> {
+export async function changeSeats(leadId: string, asked: SeatPlan): Promise<string | null> {
   const sessions = useWorkspaceStore.getState().sessions; const lead = sessions.find((session) => session.id === leadId); const table = lead?.roundTable;
   if (!lead || !table || !isChatRun(lead.config)) return 'This channel has no Round Table to change.';
   if (opening.has(leadId) || retiring.has(leadId)) return 'The Round Table is opening or closing. Try again in a moment.';
   const hierarchy = table.kind === 'hierarchy'; const kind = hierarchy ? 'hierarchy' as const : 'discussion' as const;
+  const work = hierarchy ? undefined : asked.work === undefined ? table.work : asked.work === 'everyone' ? asked.work : undefined; const moved = work !== table.work;
+  const plan: SeatPlan = { ...asked, ...(work ? { driver: asked.seats.findIndex((seat) => seat.session === leadId), ...(asked.rounds !== undefined ? { rounds: Math.max(1, asked.rounds) } : {}) } : {}), seats: moved ? asked.seats.map(({ session, ...seat }) => session === leadId ? { ...seat, session } : seat) : asked.seats };
   const current = seatsOf(sessions, leadId); const known = new Map(current.map(({ seat, session }) => [seat.session, session]));
   // The lead first, then the others in the order given; each seat once, and only seats of this table.
   const at = plan.seats.findIndex((seat) => seat.session === leadId); if (at < 0) return 'The channel that leads the Round Table stays at it.';
@@ -422,20 +447,23 @@ export async function changeSeats(leadId: string, plan: SeatPlan): Promise<strin
   if (plan.rounds !== undefined && (!Number.isInteger(plan.rounds) || plan.rounds < (hierarchy ? 1 : 0) || plan.rounds > 5)) return hierarchy ? 'A hierarchy Round Table reviews between 1 and 5 rounds.' : 'A Round Table discusses between 0 and 5 rounds.';
   const fresh = seats.filter((seat) => !seat.session); const removed = current.filter(({ seat }) => seat.session !== leadId && !named.includes(seat.session)).map(({ seat }) => seat.session);
   if (sessions.length + fresh.length > MAX_CHANNELS) return tableFull(seats.length);
-  const cwd = channelDirectory(lead, useWorkspaceStore.getState().rootDirectory);
+  const cwd = table.folder ?? channelDirectory(lead, useWorkspaceStore.getState().rootDirectory);
   if (fresh.length && !cwd) return 'Choose a workspace root or an independent repository folder first.';
   const open = tableOf(leadId); const leadRun = lead.status === 'running' ? lead.runId : null; const previousDriver = tableSeats(leadId).find((seat) => seat.driver)?.session;
   if (open && !leadRun) return 'This chat is not running.';
+  let folders = fresh.map(() => cwd!);
+  if (work && fresh.length) { opening.add(leadId); try { folders = await seatCopies(fresh.length, cwd!); } catch (error) { return reasonOf(error); } finally { opening.delete(leadId); } }
+  if (work && useWorkspaceStore.getState().sessions.length + fresh.length > MAX_CHANNELS) return tableFull(seats.length);
 
   // New seats: created hidden (the lead's record lists them at once) and started.
-  const added = fresh.map((seat) => seatSession(lead, seat, cwd!)); const addedFor = new Map(fresh.map((seat, index) => [seat, added[index].id]));
+  const added = fresh.map((seat, index) => seatSession(lead, seat, folders[index])); const addedFor = new Map(fresh.map((seat, index) => [seat, added[index].id]));
   const idOf = (seat: (typeof seats)[number]) => seat.session ?? addedFor.get(seat)!;
   const records = seats.map((seat) => seatRecord(idOf(seat), seat, hierarchy));
   const planner = hierarchy ? records.find((seat) => seat.duties?.includes('plan'))?.session : undefined;
   const driverId = hierarchy ? undefined : plan.driver !== undefined ? idOf(plan.seats[plan.driver]) : previousDriver && (previousDriver === leadId || named.includes(previousDriver)) ? previousDriver : leadId;
   const driverSession = driverId === leadId ? lead : added.find((session) => session.id === driverId) ?? sessions.find((session) => session.id === driverId);
   // Only what this change sets: the rest of the record (the work, the review record) is kept as it is when it is saved.
-  const before = table; const next: Partial<NonNullable<Session['roundTable']>> = { partner: records[1].session, driver: driverSession && isAgentConfig(driverSession.config) ? engineOf(driverSession) : table.driver, rounds: plan.rounds ?? table.rounds, ...(planner ? { planner } : {}), seats: records, ...(driverId ? { driverSeat: driverId } : {}) };
+  const before = table; const next: Partial<NonNullable<Session['roundTable']>> = { partner: records[1].session, driver: driverSession && isAgentConfig(driverSession.config) ? engineOf(driverSession) : table.driver, rounds: plan.rounds ?? table.rounds, ...(planner ? { planner } : {}), seats: records, ...(driverId ? { driverSeat: driverId } : {}), work, folder: work ? cwd ?? undefined : undefined };
   const undo = async () => {
     const gone = new Set(added.map((session) => session.id));
     for (const session of added) { const now = useWorkspaceStore.getState().sessions.find((item) => item.id === session.id); if (live(now)) { await settled([session.id], 'starting'); await stopSession(session.id); await settled([session.id]); } }
@@ -456,7 +484,7 @@ export async function changeSeats(leadId: string, plan: SeatPlan): Promise<strin
       const state = useWorkspaceStore.getState().sessions; const find = (id: string) => state.find((session) => session.id === id);
       const missing = records.find((record) => !up(find(record.session))); if (missing) { await undo(); return 'A seat of this table is not running. Press Reopen first.'; }
       const request = { sessionId: leadId, runId: leadRun };
-      const seated = await window.codingHub?.chat({ action: 'table-seats', ...request, seats: records.map((record) => seatReference(record, find(record.session)!)), ...(driverId ? { driverSeat: driverId } : {}) }).catch(() => null);
+      const seated = await window.codingHub?.chat({ action: 'table-seats', ...request, seats: records.map((record) => seatReference(record, find(record.session)!)), ...(driverId ? { driverSeat: driverId } : {}), ...(work ? { work } : {}) }).catch(() => null);
       if (!seated?.ok) { await undo(); return seated?.error.message ?? 'Trace could not reach the Round Table.'; }
     }
     // Saved now, under the new seats; the removed seats are stopped while the old record still hides them.

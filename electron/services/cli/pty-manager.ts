@@ -337,6 +337,7 @@ export class PtyManager {
       refuseSend?: (sessionId: string) => void;
       launchStamp?: (sessionId: string, config: ChannelConfig) => string | undefined;
       /** Runs just seated at a Round Table without a tile of their own (partner, reviewer, planner). */
+      /** The seats' own copies of the project, where everyone at a Round Table does their part (repository/table-copies.ts). */ tableCopies?: NonNullable<TableHost['copies']>;
       onSeated?: (runIds: string[]) => void; /** The person declined an approval in a chat (a bot routine's run is then not clean: docs/bots.md, section 12). */ onDenied?: (sessionId: string) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
       /** Whether chats suggest the person's next message: Claude Code's own, and (`others`) one Trace asks for in Codex and Gemini chats. */
       /** `engines`: those used on this computer (Settings → Agents); a channel of one switched off asks for no suggestion. */
@@ -1233,7 +1234,7 @@ export class PtyManager {
       } else {
         const seats = request.seats ?? [request.partner];
         this.notSeated([request.runId, ...seats.map((seat) => seat.runId)], this.chains);
-        table = this.tables.open(owner, request.runId, seats, request.driverSeat ?? request.driver, request.rounds, { ...(request.rejoin ? { rejoin: true } : {}), ...saved });
+        table = this.tables.open(owner, request.runId, seats, request.driverSeat ?? request.driver, request.rounds, { ...(request.rejoin ? { rejoin: true } : {}), ...(request.work ? { everyone: true } : {}), ...saved });
       }
       this.atTable([request.runId, ...(table.seats ?? []).map((seat) => seat.runId)]);
       this.seated(hiddenRuns(table));
@@ -1242,7 +1243,7 @@ export class PtyManager {
       for (const seat of request.seats) if (find(seat).owner !== owner) throw new HubError('STALE_SESSION', 'Those chats are not in the same window.');
       const hierarchy = this.chains.has(request.runId);
       this.notSeated(request.seats.map((seat) => seat.runId).filter((runId) => runId !== request.runId), hierarchy ? this.tables : this.chains);
-      const table = hierarchy ? this.chains.setSeats(request.runId, request.seats) : this.tables.setSeats(request.runId, request.seats, request.driverSeat);
+      const table = hierarchy ? this.chains.setSeats(request.runId, request.seats) : this.tables.setSeats(request.runId, request.seats, request.driverSeat, request.work === 'everyone');
       this.atTable((table.seats ?? []).map((seat) => seat.runId)); this.seated(hiddenRuns(table));
     }
     else if (request.action === 'table-send') {
@@ -1292,6 +1293,7 @@ export class PtyManager {
     compact: (runId) => { const run = this.chatRun(runId); if (!run?.chat?.compact || run.turnOpen) return false; run.turnOpen = true; if (run.chat.compact() !== false) return true; run.turnOpen = false; return false; },
     emit: (owner, envelope) => { if (envelope.event.type === 'table' && atRest(envelope.event.table)) this.settleTable(envelope.runId); try { this.dependencies.onChat?.(owner, envelope); } catch { this.dependencies.onEventError?.(); } },
     stateOf: (cwd) => repositoryState(cwd),
+    copies: { projectOf: (cwd) => this.dependencies.tableCopies?.projectOf(cwd) ?? null, refresh: async (cwd) => await this.dependencies.tableCopies?.refresh(cwd) ?? null, collect: async (cwd) => await this.dependencies.tableCopies?.collect(cwd) ?? null },
   }; }
   private chatRun(runId: string) { const run = [...this.runs.values()].find((candidate) => candidate.session.runId === runId); return run && run.chat && !run.finished ? run : null; }
 

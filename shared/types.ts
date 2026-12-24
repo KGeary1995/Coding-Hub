@@ -127,6 +127,7 @@ export type WorkspaceBinding =
 export interface SavedRoundTable { partner: string; driver: SeatEngine; rounds: number;
   /** From 1.26: every seat (the lead too) with its name, instructions and duties, and the discussion seat that edits; absent in a table saved before (shared/table-seats.ts savedSeats). `partner` stays the first other seat. */
   seats?: import('./table-seats').SavedSeat[]; driverSeat?: string;
+  /** Everyone does their part after a discussion (from 1.95): each seat but the lead runs in its own copy of `folder`, the folder the table works in. */ work?: 'everyone'; folder?: string;
   /** A hierarchy table: its planner session, and where its work stands. */ kind?: 'hierarchy'; planner?: string; chain?: import('./chat').SavedChain; /** Kept across restarts: the review record, and a message that was waiting for the agents (its text only). */ findings?: import('./findings').Finding[]; waiting?: string; waitingImages?: import('./chat').ChatImage[];
   /** A discussion seat's catch-up notes, not yet given (from 1.59.2). */ missed?: import('./chat').MissedNotes[] }
 export interface Session {

@@ -20,7 +20,7 @@ export interface DraftSeat {
   /** Its model cannot change here: the channel a table is started on (change it in the channel's settings). */ keepsModel: boolean;
   status?: Session['status'];
 }
-export interface Draft { presetId: string; name: string; kind: TableKind; rounds: number; driver: number; seats: DraftSeat[] }
+export interface Draft { presetId: string; name: string; kind: TableKind; rounds: number; driver: number; /** After a discussion everyone does their part, and the lead combines them; absent, `driver` does the work. */ work?: 'everyone'; seats: DraftSeat[] }
 
 let counter = 0; const newKey = () => `seat-${++counter}`;
 const builtIn = (kind: TableKind) => BUILT_IN_PRESETS.find((preset) => preset.kind === kind)!;
@@ -35,11 +35,11 @@ export function draftFromPreset(preset: TablePreset, lead?: { engine: SeatEngine
     const { agent: _agent, ...rest } = draft; return { ...rest, engine: lead.engine, model: lead.model, effort: lead.effort, ...(lead.agent ? { agent: lead.agent } : {}), keepsAgent: true, keepsModel: true };
   });
   // The tables Trace comes with are copied, never changed: the name is left for the person to give.
-  return { presetId: preset.id, name: isBuiltInPreset(preset.id) ? '' : preset.name, kind: preset.kind, rounds: preset.rounds, driver: preset.driver ?? 0, seats };
+  return { presetId: preset.id, name: isBuiltInPreset(preset.id) ? '' : preset.name, kind: preset.kind, rounds: preset.rounds, driver: preset.driver ?? 0, ...(preset.work ? { work: preset.work } : {}), seats };
 }
 /** The seats of an open or saved table (tableSeats), to edit. */
-export function draftFromTable(seats: EditableSeat[], kind: TableKind, rounds: number): Draft {
-  return { presetId: '', name: '', kind, rounds, driver: Math.max(0, seats.findIndex((seat) => seat.driver)),
+export function draftFromTable(seats: EditableSeat[], kind: TableKind, rounds: number, work?: 'everyone'): Draft {
+  return { presetId: '', name: '', kind, rounds, ...(work ? { work } : {}), driver: Math.max(0, seats.findIndex((seat) => seat.driver)),
     seats: seats.map((seat): DraftSeat => ({ key: newKey(), engine: seat.engine, model: seat.model, effort: seat.effort, ...(seat.agent ? { agent: seat.agent } : {}), name: seat.name ?? '', instructions: seat.instructions ?? '', duties: [...(seat.duties ?? [])], session: seat.session, lead: seat.lead, keepsAgent: true, keepsModel: false, status: seat.status })) };
 }
 
@@ -51,8 +51,8 @@ export function rememberPreset(kind: TableKind, id: string) { try { localStorage
 export const pickPreset = (presets: TablePreset[], kind: TableKind, last: string | null = lastPreset(kind)): TablePreset => presets.find((preset) => preset.kind === kind && preset.id === last) ?? builtIn(kind);
 
 const seatOf = (seat: DraftSeat, kind: TableKind): TablePresetSeat => ({ engine: seat.engine, model: modelValue(seat.model) ?? '', ...((seat.engine === 'claude' || seat.engine === 'codex') && seat.effort ? { effort: seat.effort } : {}), ...(seat.engine === 'custom' && seat.agent ? { agent: seat.agent } : {}), ...(seat.name.trim() ? { name: seat.name.trim() } : {}), ...(seat.instructions.trim() ? { instructions: seat.instructions.trim() } : {}), ...(kind === 'hierarchy' ? { duties: [...seat.duties] } : {}) });
-export const toPreset = (draft: Draft, id = draft.presetId): TablePreset => ({ id, name: draft.name.trim() || DEFAULT_TABLE_NAME, kind: draft.kind, rounds: draft.rounds, ...(draft.kind === 'discussion' ? { driver: draft.driver } : {}), seats: draft.seats.map((seat) => seatOf(seat, draft.kind)) });
-export const toPlan = (draft: Draft): SeatPlan => ({ seats: draft.seats.map((seat) => ({ ...seatOf(seat, draft.kind), ...(seat.session ? { session: seat.session } : {}) })), ...(draft.kind === 'discussion' ? { driver: draft.driver } : {}), rounds: draft.rounds });
+export const toPreset = (draft: Draft, id = draft.presetId): TablePreset => ({ id, name: draft.name.trim() || DEFAULT_TABLE_NAME, kind: draft.kind, rounds: draft.rounds, ...(draft.kind === 'discussion' ? { driver: draft.driver, ...(draft.work ? { work: draft.work } : {}) } : {}), seats: draft.seats.map((seat) => seatOf(seat, draft.kind)) });
+export const toPlan = (draft: Draft): SeatPlan => ({ seats: draft.seats.map((seat) => ({ ...seatOf(seat, draft.kind), ...(seat.session ? { session: seat.session } : {}) })), ...(draft.kind === 'discussion' ? { driver: draft.driver, work: draft.work ?? 'driver' as const } : {}), rounds: draft.rounds });
 
 /** Why this draft cannot be started or applied, in words for the person, or null. */
 export function draftProblem(draft: Draft): string | null {
@@ -61,10 +61,11 @@ export function draftProblem(draft: Draft): string | null {
   const why = checkSeats(draft.kind, draft.seats.map((seat) => seatOf(seat, draft.kind)), Math.max(0, draft.seats.findIndex((seat) => seat.lead)), draft.kind === 'discussion' ? draft.driver : undefined);
   if (why) return why;
   if (draft.kind === 'discussion' && !draft.seats[draft.driver]) return 'Choose the agent that edits files.';
-  const [low, high] = roundsRange(draft.kind);
+  const [low, high] = roundsRange(draft.kind, draft.work);
   return Number.isInteger(draft.rounds) && draft.rounds >= low && draft.rounds <= high ? null : `Rounds are between ${low} and ${high}.`;
 }
-export const roundsRange = (kind: TableKind): [number, number] => kind === 'hierarchy' ? [1, 5] : [0, 5];
+/** Everyone doing their part needs a round: they agree there on who does what. */
+export const roundsRange = (kind: TableKind, work?: 'everyone'): [number, number] => kind === 'hierarchy' || work ? [1, 5] : [0, 5];
 
 /** The default name of each seat as it would be called with no name of its own: the field's placeholder. `agentName`: a custom agent's name by id. */
 export const placeholders = (draft: Draft, agentName: (id: string) => string = (id) => id): string[] => seatNames(draft.seats.map((seat) => ({ engine: seat.engine, duties: seat.duties, ...(seat.agent ? { agentName: agentName(seat.agent) } : {}) })), draft.kind);
@@ -96,6 +97,8 @@ export function setDuty(draft: Draft, index: number, duty: SeatDuty, on: boolean
   return patch(draft, index, { duties: on ? [...seat.duties.filter((item) => item !== duty), duty] : seat.duties.filter((item) => item !== duty) });
 }
 export const setDriver = (draft: Draft, index: number): Draft => ({ ...draft, driver: index });
+/** Who works after a discussion. Everyone: the lead combines the parts, so it is the one that edits the project folder. */
+export const setWork = (draft: Draft, everyone: boolean): Draft => everyone ? { ...draft, work: 'everyone', driver: Math.max(0, draft.seats.findIndex((seat) => seat.lead)), rounds: Math.max(1, draft.rounds) } : { ...draft, work: undefined };
 /** Another kind of table: the built-in (or last-used) preset of that kind, on the same fixed lead. */
 export const withKind = (draft: Draft, presets: TablePreset[], kind: TableKind, lead?: { engine: SeatEngine; model: string; effort?: string; agent?: string }): Draft => draft.kind === kind ? draft : draftFromPreset(pickPreset(presets, kind), lead);
 

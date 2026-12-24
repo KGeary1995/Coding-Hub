@@ -52,6 +52,7 @@ import { autoUpdater as squirrel, app, shell, nativeImage, clipboard, ClipboardI
 import path from 'node:path';
 import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
+import { TableCopies, tableCopySchema } from './services/repository/table-copies';
 import { WorktreeSetup } from './services/repository/worktree-setup';
 import { autoUpdater } from 'electron-updater';
 import { dropHiddenStart, noteHiddenStart, takeUpdateStart, UpdateService, updatesEnabled } from './services/updates/update-service';
@@ -176,7 +177,7 @@ let taskPullRequests: TaskPullRequests | null = null;
 let verification: Verification | null = null;
 let backups: Backups | null = null;
 let worktrees: WorktreeService | null = null;
-let worktreeSetup: WorktreeSetup | null = null;
+let worktreeSetup: WorktreeSetup | null = null; let tableCopies: TableCopies | null = null;
 const production = process.argv.includes('--production') || app.isPackaged;
 let window: BrowserWindow | null = null;
 let quitting = false;
@@ -553,6 +554,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   held: { spawn: (file, args, options, meta) => runner()?.spawn(file, args, options, meta) ?? Promise.reject(new Error('The background runner is off.')), take: (sessionId) => runner()?.take(sessionId) ?? Promise.resolve(null),
     // Chats only in a runner that keeps notes (background.ts).
     spawnChat: (file, args, options, meta) => runner()?.spawnChat(file, args, options, meta) ?? Promise.reject(new Error('The background runner does not keep chats.')) },
+  tableCopies: { projectOf: (cwd) => tableCopies?.projectOf(cwd) ?? null, refresh: async (cwd) => await tableCopies?.refresh(cwd) ?? null, collect: async (cwd) => await tableCopies?.collect(cwd) ?? null },
   // Preferences → Keep chats running after Trace quits (off unless turned on): with the runner on, new Claude Code and Codex chats start in it.
   chatsHeld: () => preference((saved) => saved.chatsInRunner === true, false),
   // A channel taken up after a restart: its agent's hooks and channel tools call with the tokens it was started with.
@@ -1575,7 +1577,8 @@ function createWindow(hidden = false) {
     // Not hidden, on Windows and Linux: closing the window ends Trace, so it is Trace's own quit (quit-plan.ts), which
     // asks the same questions, records the channels to start again and leaves the background runner its channels.
     if (closingQuits(process.platform)) { app.quit(); return; }
-    if (delivery?.running || workflows?.running || worktrees?.active) { void dialog.showMessageBox(current, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before closing the app.' }); return; }
+    // A Round Table's copies are Trace's own work, done after the window has gone too (before-quit waits for them).
+    if (delivery?.running || workflows?.running || (worktrees?.active && !tableCopies?.running)) { void dialog.showMessageBox(current, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before closing the app.' }); return; }
     if (unsavedWork) { void leaveUnsaved(current, false).then((leave) => { if (leave && !current.isDestroyed()) current.close(); }); return; }
     closing = true;
     void flushWorkspace().then(() => Promise.all([manager.stopOwner(owner), accounts.stopOwner(owner)])).catch(() => hostHealth?.record('shutdown-stop-failed')).then(async () => {
@@ -2072,7 +2075,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   try { for (const { id } of claudeProfiles.forProvider('hermes').list()) { const left = hermesTurns(id).list(); if (left.length) cancelHermes(left, id); } } catch { hostHealth?.record('hermes-cancel-failed'); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
-  const longJobs = () => sandboxBusy() || autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(worktreeSetup?.running) || Boolean(agentUpdates?.running);
+  const longJobs = () => sandboxBusy() || autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(tableCopies?.running) || Boolean(worktreeSetup?.running) || Boolean(agentUpdates?.running);
   // A bot's chat on the Bots page is a running agent too (docs/bots.md, section 22): said by name, as it has no tile to stop.
   const readyForBackup = async () => { const chatting = botChats?.list().filter((chat) => chat.status !== 'stopped') ?? []; if (chatting.length && manager.hasSessions && manager.running().every((run) => chatting.some((chat) => chat.sessionId === run.sessionId)) && !longJobs()) throw new HubError('BACKUP_BUSY', `${chatting.length === 1 ? `${chatting[0].name || 'A bot'}’s chat is` : `${chatting.length} bots’ chats are`} running on the Bots page. Each stops by itself a few minutes after its reply ends and nothing waits for your answer; back up then.`);
     if (manager.hasSessions || longJobs()) throw new HubError('BACKUP_BUSY', 'Stop all channels and verification jobs before backing up or restoring.'); if (!storage || !workspaceLoaded) throw new HubError('BACKUP_STORAGE', 'Load a writable workspace before backing up.'); await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('BACKUP_SAVE', 'Save the workspace successfully before backing up.'); };
@@ -2491,6 +2494,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   projectChecks = new ProjectChecks((directory) => { if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Shared rules storage is unavailable.'); hub.rules.verifyLaunch(directory); });
   handle(IPC_CHANNELS.projectChecks, (_owner, payload) => { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); return projectChecks!.execute(payload, async () => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run project code', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run project check', message: 'Run this project’s npm script?', detail: 'Tests, typecheck, or lint scripts and their npm pre/post hooks execute project code with your local permissions. Only run checks in projects you trust. Output is capped and the check stops after 60 seconds.' })).response === 0 && !updateRestart); });
   worktrees = new WorktreeService(storageRoot, directoryInUse, (id) => worktreeSetup?.settingUp(id) ?? false);
+  tableCopies = new TableCopies(worktrees, directoryInUse, () => quitting || updateRestart || scriptUpdate || Boolean(backups?.busy) || !workspaceLoaded);
   worktreeSetup = new WorktreeSetup({ enabled: () => { try { return hub?.preferences().worktreeSetup !== false; } catch { return false; } }, worktrees: () => worktrees!.list(), removing: (id) => worktrees?.removing(id) ?? false, root: storageRoot, known: knownProject,
     // A project's own setup command runs in each new worktree without asking again, so saving one asks here, with the exact command.
     confirm: async (setup) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Save setup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run a command in new worktrees', message: `In each new worktree of ${setup.directory}, after its dependencies are installed, Trace will run:`, detail: `${setup.command}\n\nIt runs as you, through ${process.platform === 'win32' ? 'cmd' : 'sh'}, in the new worktree, without asking again, before its agent starts. Save it only if you trust this command.` })).response === 0 });
@@ -2515,6 +2519,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if ((payload as { action?: string })?.action === 'worktree-setup-stop') return worktreeSetup!.execute(payload);
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate();
     if (['worktree-setup', 'worktree-project-setup', 'worktree-project-setup-save'].includes((payload as { action?: string })?.action ?? '')) return worktreeSetup!.execute(payload);
+    if ((payload as { action?: string })?.action === 'table-copy') { const asked = tableCopySchema.safeParse(payload); if (!asked.success) throw new HubError('INVALID_WORKTREE_REQUEST', 'Invalid worktree request.'); return tableCopies!.create(asked.data.directory); }
     const result = await worktrees!.execute(payload);
     // A new worktree: plugins hear it (worktree.created), with its folder and branch.
     const made = result as { directory?: string; branch?: string } | null; if ((payload as { action?: string })?.action === 'worktree-create' && made?.directory) plugins?.fire('worktree.created', made.directory, { project: storage?.load()?.rootDirectory ?? null, folder: made.directory, branch: made.branch ?? null });
@@ -2598,6 +2603,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     return { workspace, info: database.info, ...(removedChannels ? { removedChannels } : {}), ...(!workspace && rootDirectory ? { rootDirectory } : {}), ...(resume.length ? { resume } : {}), ...(interrupted.length ? { interrupted } : {}), ...(kept.length ? { kept } : {}) };
   });
   handle(IPC_CHANNELS.saveWorkspace, (_owner, payload) => {
+    // Copies whose seats are gone from the workspace are removed a little later (table-copies.ts).
+    tableCopies?.saved();
     if (!workspaceLoaded) throw new HubError('WORKSPACE_NOT_LOADED', 'Load the saved workspace before saving changes.');
     localStorage().save(payload); remote?.channelsChanged(); return null;
   });
@@ -2757,6 +2764,8 @@ app.on('before-quit', (event) => {
   if (asksBeforeQuit(unsavedWork, { updateRestart, scriptUpdate, remoteRestart: remoteRestarting })) { void leaveUnsaved(window, true).then((leave) => { if (leave) app.quit(); else quitAborted(); }); return; }
   // A start note left by the start service while this Trace ran would be shown at some later start (dropStartNote).
   dropStartNote(storageRoot);
+  // A Round Table's copy is being made, read or removed (its table was just closed): nobody started that, so the quit waits for it and goes on.
+  if (tableCopies?.running) { void tableCopies.settled().then(() => app.quit()); return; }
   if (delivery?.running || workflows?.running || worktrees?.active) { quitAborted(); if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }
   quitting = true; quitReady = false; editorBridge.stop();
   // Try stopping again runs this again with only the stuck runs left: the list, and whether channels were kept, are the first try's.

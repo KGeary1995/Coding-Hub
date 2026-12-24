@@ -21,6 +21,9 @@ import { AUTH_TIMED_OUT } from './auth-status';
 import { canSymlink } from '../hub/symlink.fixture';
 import { Drafts } from './drafts';
 import { ChannelTools } from './channel-tools';
+import { execFileSync } from 'node:child_process';
+import { TableCopies } from '../repository/table-copies';
+import { WorktreeService } from '../repository/worktrees';
 
 class FakePty {
   pid = 99999999;
@@ -917,13 +920,13 @@ describe('Chat channels', () => {
     expect(() => manager.chat(1, { action: 'table-handoff', ...reference, seat: other, percent: 140 })).toThrow(/Invalid chat request/);
   });
   /** Chats at Full access whose turns the test ends (`say`); `level`: a run's level now. */
-  async function routineTables() {
+  async function routineTables(tableCopies?: TableCopies) {
     const processes: (FakePty & { onStderr: () => void })[] = []; const chats: ChatEnvelope[] = [];
     const permitting = (engine: CLIEngine) => { const found = engines(engine); found.info.supportsPermissions = true; return found; };
-    const manager = new PtyManager(() => {}, { discover: async (engine) => permitting(engine as 'claude'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+    const manager = new PtyManager(() => {}, { discover: async (engine) => permitting(engine as 'claude'), environment: () => ({ PATH: '/bin' }), tableCopies, stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
       spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
     managers.push(manager);
-    const start = (sessionId: string) => { const base = chatRequest(sessionId); return manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } }); };
+    const start = (sessionId: string, cwd = process.cwd()) => { const base = chatRequest(sessionId); return manager.start(1, { ...base, cwd, config: { ...base.config, permissions: 'full' as const } }); };
     const level = (runId: string) => (manager as unknown as { tableHost(): { run(runId: string): { permissions?: string } | null } }).tableHost().run(runId)?.permissions;
     const say = (index: number, text: string) => { processes[index].data(JSON.stringify({ type: 'assistant', message: { id: `m-${Math.random()}`, content: [{ type: 'text', text }] } }) + '\n'); processes[index].data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text }) + '\n'); };
     const sentTo = (index: number) => processes[index].write.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('"type":"user"'));
@@ -931,6 +934,35 @@ describe('Chat channels', () => {
     const until = async (check: () => boolean) => { for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(check()).toBe(true); };
     return { manager, start, level, say, sentTo, table, until };
   }
+  it('lets everyone at a discussion table do their part in real Git copies, and the lead combine them', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace-table-'))); const project = path.join(root, 'project'); fs.mkdirSync(project);
+    try {
+      const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd }).toString().trim();
+      const put = (folder: string, name: string, text: string) => fs.writeFileSync(path.join(folder, name), text);
+      git(project, 'init'); put(project, 'a.txt', 'one\n'); git(project, 'add', '.'); git(project, 'commit', '-m', 'first');
+      const copies = new TableCopies(new WorktreeService(path.join(root, 'storage'), () => false), () => false); const copy = await copies.create(project);
+      const { manager, start, say, sentTo, table, until } = await routineTables(copies);
+      const lead = await start('lead', project); const seat = await start('seat', copy.folder); const stray = await start('stray', project); const reference = { sessionId: lead.sessionId, runId: lead.runId };
+      const open = (run: { sessionId: string; runId: string }) => manager.chat(1, { action: 'table-open', ...reference, partner: { sessionId: run.sessionId, runId: run.runId }, driver: 'claude', rounds: 1, work: 'everyone' });
+      // A seat that runs in the project folder itself could overwrite the others: no such table.
+      expect(() => open(stray)).toThrow(/its own copy/); open(seat); expect(table()?.work).toBe('everyone');
+      // The project changed since the copy was made: the seat gets it as it is when the message goes.
+      put(project, 'a.txt', 'edited\n'); manager.chat(1, { action: 'table-send', ...reference, text: 'Split the audit.', images: [] });
+      await until(() => sentTo(0).length === 1 && sentTo(1).length === 1); expect(fs.readFileSync(path.join(copy.folder, 'a.txt'), 'utf8')).toBe('edited\n');
+      say(1, 'I take the report.'); say(0, 'I take a.txt.'); await until(() => sentTo(0).length === 2 && sentTo(1).length === 2); say(1, 'AGREE'); say(0, 'AGREE');
+      // Both work at once, each in its own folder.
+      await until(() => sentTo(0).length === 3 && sentTo(1).length === 3); expect(table()).toMatchObject({ phase: 'acting', stage: 'parts' });
+      put(copy.folder, 'report.md', 'found\n'); say(0, 'a.txt done.'); expect(sentTo(0)).toHaveLength(3); say(1, 'Report written.');
+      await until(() => sentTo(0).length === 4); expect(table()).toMatchObject({ stage: 'combining' }); expect(sentTo(1)).toHaveLength(3);
+      const brief = sentTo(0)[3]; expect(brief).toContain('Report written.'); expect(brief).toContain('report.md');
+      // The commit the lead is given can be read from the project folder, which nobody else wrote to.
+      const commit = /commit ([0-9a-f]{12})/.exec(brief)![1]; expect(git(project, 'show', `${commit}:report.md`)).toBe('found'); expect(fs.existsSync(path.join(project, 'report.md'))).toBe(false);
+      put(project, 'report.md', 'found\n'); say(0, 'Combined.'); await until(() => table()?.phase === 'idle');
+      // The next message starts every seat from the combined project.
+      manager.chat(1, { action: 'table-send', ...reference, text: 'Now check it.', images: [] }); await until(() => sentTo(1).length === 4);
+      expect(git(copy.folder, 'status', '--porcelain')).toBe(git(project, 'status', '--porcelain'));
+    } finally { await Promise.all(managers.splice(0).map((manager) => manager.dispose())); fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }); }
+  }, 60_000);
   const ROUTINE = '[Routine "Check" · webhook]';
   it('runs every turn a discussion table takes over a bot routine’s message at the routine level, the carry-out too, until the table is at rest', async () => {
     const { manager, start, level, say, sentTo, table, until } = await routineTables();
