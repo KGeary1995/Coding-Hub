@@ -53,7 +53,7 @@ export function coachingWeek(tips: LiveTip[], now = new Date()): CoachingWeek {
   }
   return week;
 }
-const tokens = (record: UsageRecord) => record.input + record.output + (record.engine === 'claude' ? record.cached + record.cacheWrite : 0);
+const tokens = (record: UsageRecord) => record.input + record.output + (record.engine === 'claude' ? record.cached + record.cacheWrite : record.engine === 'gemini' ? record.cacheWrite : 0);
 /** Local descriptive analysis. These hints are heuristics, not model-generated judgments. */
 export function coachingFindings(usage: UsageRecord[], examples: PromptExample[]): CoachingFindings {
   const records = [...new Map(usage.map((record) => [record.runId, record])).values()];

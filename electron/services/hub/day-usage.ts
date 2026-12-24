@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { localDay, LOG_DAYS, type DayUsage as DayUsageTotals, type LogDay, type LogUsage, type PriceRate, type UsageRecord } from '../../../shared/hub';
 import { forkStart, shortWrites, subagentLogsAsync, usageCost } from './telemetry';
-import { CLAUDE_SUBSCRIPTION_PROVIDER } from '../../../shared/model-prices';
+import { billedGemini, CLAUDE_SUBSCRIPTION_PROVIDER } from '../../../shared/model-prices';
 import { geminiUsageFiles, readGeminiRequests } from './gemini-usage';
 import { hermesDatabase, hermesStamp, readHermesUsage } from './hermes-usage';
 import { COMPRESSED, isCompressed, plainName, readRollout } from './rollouts';
@@ -113,7 +113,7 @@ export class DayUsage {
   totals(): DayUsageTotals {
     const { days, complete } = this.days(); const day = localDay(this.now()); const today = days[day] ?? {};
     const cost = [today.claude?.cost, today.codex?.cost, today.gemini?.cost, today.hermes?.cost].reduce<number | null>((sum, value) => value === null || value === undefined ? sum : (sum ?? 0) + value, null);
-    return { day, claude: today.claude ? today.claude.input + today.claude.cacheWrite + today.claude.output : 0, codex: today.codex ? today.codex.input + today.codex.output : 0, ...(today.gemini ? { gemini: today.gemini.input + today.gemini.output } : {}), ...(today.hermes ? { hermes: today.hermes.input + today.hermes.cacheWrite + today.hermes.output } : {}), cost, complete };
+    return { day, claude: today.claude ? today.claude.input + today.claude.cacheWrite + today.claude.output : 0, codex: today.codex ? today.codex.input + today.codex.output : 0, ...(today.gemini ? { gemini: today.gemini.input + today.gemini.cacheWrite + today.gemini.output } : {}), ...(today.hermes ? { hermes: today.hermes.input + today.hermes.cacheWrite + today.hermes.output } : {}), cost, complete };
   }
   /**
    * A suggested reply's tokens (input as its CLI reports it: Codex's with cached input inside, agy's outside), on today,
@@ -122,7 +122,7 @@ export class DayUsage {
   addSuggestion(id: string, engine: 'codex' | 'gemini', usage: { model: string; input: number; output: number; cached: number }, conversation: string | null = null) {
     this.loadSuggested(); if (this.suggested.has(id)) return;
     const name = conversation?.toLowerCase(); const read = Boolean(name && [...this.gemini.keys()].some((file) => path.basename(file).toLowerCase() === `${name}.db`));
-    this.suggested.set(id.slice(0, 100), { day: localDay(this.now()), engine, model: usage.model, tokens: { input: count(usage.input), output: count(usage.output), cached: count(usage.cached), cacheWrite: 0 }, ...(name ? { conversation: name } : {}), ...(read ? { inLogs: true as const } : {}) });
+    this.suggested.set(id.slice(0, 100), { day: localDay(this.now()), engine, model: usage.model, tokens: { output: count(usage.output), cached: count(usage.cached), ...billedGemini({ model: usage.model, input: count(usage.input), cached: count(usage.cached) }, this.now()) }, ...(name ? { conversation: name } : {}), ...(read ? { inLogs: true as const } : {}) });
     this.dirty = true; this.suggestedDirty = true;
   }
   private suggestedDirty = false;
@@ -226,14 +226,14 @@ export class DayUsage {
       present.add(file); const state = this.gemini.get(file) ?? { settled: 0, mtime: 0, tail: null }; if (state.mtime === mtime) continue;
       await new Promise((resolve) => setImmediate(resolve));
       const read = readGeminiRequests(file, state.settled); if (!read) continue;
-      const negative = (used: Tokens): Tokens => ({ input: -used.input, output: -used.output, cached: -used.cached, cacheWrite: 0 });
+      const negative = (used: Tokens): Tokens => ({ input: -used.input, output: -used.output, cached: -used.cached, cacheWrite: -used.cacheWrite });
       if (state.tail) this.add(state.tail.day, 'gemini', state.tail.model, negative(state.tail.tokens));
       // Fewer rows than were counted: another file under the same name. What it holds now is not added to what the old one gave.
       if (read.rows < state.settled) { this.gemini.set(file, { settled: read.rows, mtime, tail: null }); this.dirty = true; continue; }
       let tail: GeminiFile['tail'] = null;
       for (const request of read.requests) {
         const day = localDay(new Date((request.at ?? mtime / 1000) * 1000)); if (day < oldest) continue;
-        const used = { input: request.input, output: request.output, cached: request.cached, cacheWrite: 0 }; this.add(day, 'gemini', request.model, used);
+        const used = { input: request.input, output: request.output, cached: request.cached, cacheWrite: request.cacheWrite }; this.add(day, 'gemini', request.model, used);
         if (request.row === read.rows - 1) tail = { day, model: request.model, tokens: used };
       }
       this.gemini.set(file, { settled: Math.max(0, read.rows - 1), mtime, tail }); this.dirty = true;

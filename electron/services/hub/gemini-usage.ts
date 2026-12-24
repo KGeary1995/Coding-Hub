@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { openGeminiDatabase } from '../cli/gemini-conversations';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { billedGemini } from '../../../shared/model-prices';
 
 /**
  * Gemini CLI's token usage, read from its own conversation files (`<home>/conversations/<id>.db`, SQLite). Every model
@@ -13,13 +14,13 @@ import { DatabaseSync } from 'node:sqlite';
  *   field 20, repeated key/value pairs, among them `last_step_index`: the step the request followed.
  * The usage message is agy's `exa.codeium_common_pb.ModelUsageStats` (its descriptor is in agy.exe 1.5, read 2026-12-06):
  * 1 `model` (an enum, not tokens: the constant ~1,535 in every request), 2 `input_tokens`, 3 `output_tokens`,
- * 4 `cache_write_tokens` (absent in every conversation seen), 5 `cache_read_tokens`, 6 `api_provider`, 9
+ * 4 `cache_write_tokens` (absent in every conversation seen, again on 2026-12-23 with 1.6.4: billedGemini), 5 `cache_read_tokens`, 6 `api_provider`, 9
  * `thinking_output_tokens`, 10 `response_output_tokens`. Each request's cache read is the last one's plus that request's
  * input (+1), so field 1 is not cached input either.
  * A step's time is `steps.metadata` field 1 → field 1 (seconds). A row that does not look like that is skipped, never
  * guessed at: usage then reads low, not wrong. Terminal channels and Round Table seats both write these files.
  */
-export interface GeminiRequest { model: string; input: number; output: number; cached: number; thinking: number; /** Seconds since 1970, or null when its step has no time. */ at: number | null }
+export interface GeminiRequest { model: string; input: number; output: number; cached: number; /** Input written to the cache, as reported (parseGeminiRequest) or as billed (readGeminiRequests); not in `input`. */ cacheWrite: number; thinking: number; /** Seconds since 1970, or null when its step has no time. */ at: number | null }
 
 export type Visit = (field: number, wire: number, value: number, length: number) => void;
 /** Walks one protobuf message's fields: `value` is a varint's value, or where a length-delimited field's bytes start. Throws on bytes that are no message. */
@@ -49,8 +50,8 @@ export function parseGeminiRequest(data: Uint8Array): (Omit<GeminiRequest, 'at'>
       else if (field === 20 && wire === 2 && size <= 200) { let key = ''; let entry = ''; fields(data, value, value + size, (inner, innerWire, at, innerSize) => { if (innerWire !== 2) return; if (inner === 1) key = text(data, at, innerSize); else if (inner === 2) entry = text(data, at, innerSize); }); if (key === 'last_step_index' && /^\d{1,9}$/.test(entry)) step = Number(entry); }
     });
     if (!found) return null;
-    const request = { model: /^[\w.:-]{1,120}$/.test(model) ? model : 'Gemini CLI default', input: count(usage.get(2)), output: count(usage.get(3)), cached: count(usage.get(5)), thinking: count(usage.get(9)), step };
-    return request.input || request.output || request.cached ? request : null;
+    const request = { model: /^[\w.:-]{1,120}$/.test(model) ? model : 'Gemini CLI default', input: count(usage.get(2)), output: count(usage.get(3)), cached: count(usage.get(5)), cacheWrite: count(usage.get(4)), thinking: count(usage.get(9)), step };
+    return request.input || request.output || request.cached || request.cacheWrite ? request : null;
   } catch { return null; }
 }
 /** A step's time from `steps.metadata` (field 1 → field 1, seconds); null when it has none. */
@@ -94,7 +95,8 @@ export function readGeminiRequests(file: string, from = 0): { rows: number; requ
       const parsed = parseGeminiRequest(data); if (!parsed) return;
       const { step, ...request } = parsed; let at: number | null = null;
       if (step !== null) { const metadata = stepTime.get(step)?.metadata; at = parseGeminiStepTime(metadata instanceof Uint8Array ? metadata : null); }
-      requests.push({ ...request, at, row: from + index });
+      // A step with no time: the file's last change, as its day is counted (day-usage.ts).
+      requests.push({ ...request, ...billedGemini(request, at === null ? fs.statSync(file).mtime : new Date(at * 1000)), at, row: from + index });
     });
     return { rows: total, requests };
   } catch { return null; }

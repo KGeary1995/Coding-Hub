@@ -6,6 +6,7 @@
 - **Bot routines stay at their own access level.** A routine's message that was sent late could run at the chat's level, Full access included. It now stays at the routine's level.
 - **Claude estimates come down where they were too high.** Claude Code's subagents write to a cheaper five-minute cache, which Trace priced as a one-hour one. Days already counted keep their old estimate. If you go back to an older Trace, it starts its daily counts over.
 - **Costs for Gemini Helium.** Usage of Google's new model now shows an estimate. All built-in prices were checked on December 23.
+- **Ready for Google's January price change.** From January 12, 2027, Google charges 1.25 times the input price for what Gemini 4 models write to the cache. Gemini CLI does not report those tokens, so Trace estimates them from that day on. Earlier usage keeps its price.
 - **Start channels again after an update.** When an update installed as you quit leaves channels stopped, the notice has **Start them again**. Each goes on with its conversation.
 - **Turn an added agent off without removing it.** Open its page and choose **Turn off**. Channels already running go on. **Turn on** asks you to confirm its command again.
 - **Task pull requests push only what was checked.** A commit another program adds at the last moment is no longer pushed with it.
