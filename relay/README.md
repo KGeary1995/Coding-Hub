@@ -3,7 +3,8 @@
 A small Cloudflare Worker that lets Claude or ChatGPT reach Trace on one computer. Trace dials out to it, so nothing on
 the computer is opened to the internet. The design and its limits: [docs/plans/trace-connector.md](../docs/plans/trace-connector.md).
 
-**Not released.** It is the owner's alone until its security reviews are done. It can only read: channels, replies and tasks.
+**Not released.** It is the owner's alone until its security reviews are done. Through it an assistant can read channels, replies and tasks, and
+ask to message, start, stop or open an agent or add a task. Trace decides each time, and asks the person.
 
 | File | What it does |
 |---|---|
@@ -26,8 +27,13 @@ the computer is opened to the internet. The design and its limits: [docs/plans/t
 3. Enter the address it prints in Trace, and turn on **Connect Trace to the relay**.
 4. Choose **Connect an assistant** and, within five minutes, add `https://<address>/mcp` as a custom connector to your
    account in Claude or on the ChatGPT website (**Server URL**, **OAuth**, nothing under advanced). Type the code Trace
-   shows on the page that opens, then choose its projects in Trace. The ChatGPT desktop app's own server list adds it to
+   shows on the page that opens, then set its projects in Trace to **Read** or **Read and control**. The ChatGPT desktop app's own server list adds it to
    Codex on this computer instead, which the relay refuses.
+
+5. To say yes from a phone: pair it in the same settings page, turn on **Can start and stop agents** for it, and turn on
+   alerts on the phone.
+
+A newer Trace may need a newer relay: publish it again with the same command. Sign-ins are kept.
 
 To take it down: **Remove the connector** in Trace, then `npm run remove` here.
 

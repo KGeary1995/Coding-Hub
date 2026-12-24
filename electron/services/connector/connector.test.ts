@@ -277,4 +277,11 @@ describe('the Trace connector', () => {
     for (const ask of open()) await near.connector.decide(ask.id, false); unasked(); for (let count = 0; count < 25; count++) expect(await said(`n${count}`)).toMatchObject({ status: 'done' }); expect(await said('n25')).toEqual({ code: 'BUSY' });
     near.connector.pause(); expect(near.connector.forPhones()).toEqual({ on: false, names: ['Claude'], asks: [] }); expect(near.connector.status().enabled).toBe(false);
   });
+
+  it('keeps one assistant’s requests, projects and 7 days from another', async () => {
+    const { near, far, use, id, open, share, set, unasked } = await control(); const code = near.ask({ action: 'connector-sign-in', open: true }).signIn!.code; const other = (await far.code(code, 'chatgpt.com', 'ChatGPT') as { value: { grant: string } }).value.grant; const ask = async (tool: string, args: object) => { const answer = await far.call(other, tool, args); return answer.ok ? answer.value as Asked : { code: answer.code } as Asked; };
+    const mine = await use('send_message', { channel: await id(), text: 'mine' }); expect(await ask('check_request', { request: mine.request })).toEqual({ code: 'REQUEST' }); expect((await ask('send_message', { channel: await id(), text: 'x' })).code).toBe('CHANNEL');
+    unasked(); share(at('app'), 'control', other); set({}); expect(await ask('send_message', { channel: await id(), text: 'theirs' })).toMatchObject({ status: 'waiting for the person' }); expect(open().map((item) => item.assistant)).toEqual(['Claude', 'ChatGPT']);
+    near.ask({ action: 'connector-disconnect', id: other }); expect(open().map((item) => item.assistant)).toEqual(['Claude']); expect(near.world.send).not.toHaveBeenCalled();
+  });
 });
