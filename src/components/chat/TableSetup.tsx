@@ -189,7 +189,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
               <div className="table-setup-seat-foot">
               {hierarchy
                 ? <div role="group" aria-label={`${label} duties`} className="table-setup-duties">{SEAT_DUTIES.map((duty) => <label key={duty} className="ui-check"><input type="checkbox" checked={seat.duties.includes(duty)} disabled={duty === 'build' || seat.lead} onChange={(event) => change(setDuty(draft, index, duty, event.target.checked))} />{DUTY_LABEL[duty]}</label>)}</div>
-                : <label className="ui-check"><input type="radio" name={`${id}-driver`} checked={draft.driver === index} onChange={() => change(setDriver(draft, index))} />Edits files <span className="ui-hint">(the others review and stay read-only)</span></label>}
+                : <label className="ui-check"><input type="radio" name={`${id}-driver`} checked={draft.driver === index} onChange={() => change(setDriver(draft, index))} />Edits files <span className="ui-hint">(works alone after the discussion; the others only discuss and review)</span></label>}
               {!seat.lead && <button type="button" className="quiet-button small" aria-label={`Remove ${label}`} onClick={() => change(removeSeat(draft, index))}><Trash2 size={13} />Remove seat</button>}
               </div>
               {hierarchy && seat.lead && <small className="ui-hint">The builder leads the table and only builds; the other seats stay read-only.</small>}

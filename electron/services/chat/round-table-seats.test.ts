@@ -84,6 +84,16 @@ describe('a discussion table with three seats', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(last().findings).toMatchObject([{ id: 'F1', text: 'leak' }, { id: 'F2', text: 'typo' }]);
   });
+  it('says from the start that only the driver works after the discussion, and gives it the parts the others were given', () => {
+    const { tables, reply, to } = setup(); tables.open(1, A, three, 'a', 1); tables.send(A, 'Audit it, each of you.', []);
+    // Before this, three seats shared an audit out and only the driver ever started (2026-12-23).
+    expect(to(B)[0].text).toContain('works alone, and you get no turn until the person writes again: take on no part of the work'); expect(to(A)[0].text).toContain('Only you work once the discussion is over: Codex and Opus get no turn then');
+    for (const run of [A, B, C]) expect(to(run)[0].text).toContain('carries it out alone, so do not share the work out between you.');
+    for (const run of [A, B, C]) reply(run, 'I take part 1.'); for (const run of [A, B, C]) reply(run, 'AGREE');
+    expect(to(A).at(-1)!.text).toContain('You do this alone: Codex and Opus have no turn now, so do any part the discussion gave to them yourself, or say plainly that it was not done.');
+    // Discussed twice, and nothing more for the others.
+    expect(to(B)).toHaveLength(2); expect(to(C)).toHaveLength(2);
+  });
   it('adds the person’s instructions to that seat’s brief only', () => {
     const { tables, to } = setup();
     tables.open(1, A, [{ sessionId: 'b', runId: B, instructions: 'Focus on security.' }], 'a', 1); tables.send(A, 'Go', []);

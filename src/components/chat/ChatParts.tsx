@@ -550,7 +550,8 @@ export function TableBar({ leadEngine, table, busy, onRequest, seats: given, sho
   // Narrower still, Rounds, Stop and Show keep only their field or icon, and then the title leaves: their words stay their names,
   // and each has a tooltip, as every control that shows only an icon has.
   // "Edits files", as the select and each message's label say it (before 1.72 the bar said drives and the label Driver).
-  const roles = `${driver.name} edits files · ${joinNames(others.map((seat) => seat.name))} ${others.length === 1 ? 'reviews' : 'review'}`;
+  // While the driver works the others have no turn: "review" read as if they were at work too.
+  const roles = `${driver.name} edits files · ${joinNames(others.map((seat) => seat.name))} ${table.phase === 'acting' ? `${others.length === 1 ? 'waits' : 'wait'} for your next message` : others.length === 1 ? 'reviews' : 'review'}`;
   const about = counted.length ? `${roles}. New tokens today: ${counted.map((seat) => `${seat.name} ${counts(seat)}`).join(' · ')}${counted.some((seat) => seat.tokens === null) ? ' (—: not measured yet)' : ''}` : roles;
   const swap = others[0]; const stopAll = many ? 'all' : 'both';
   // Grouped, so a narrow tile wraps whole groups, never one control alone: who sits there and where the table is (the
@@ -566,7 +567,7 @@ export function TableBar({ leadEngine, table, busy, onRequest, seats: given, sho
       <span className="table-status" aria-live="polite">{statusWords}</span>
       <span className="table-roles">{roles}</span>
       {counted.length > 0 && <span className="table-tokens tnum">New tokens today: {counted.map((seat, index) => <Fragment key={seat.id || index}>{index > 0 && ' · '}{seat.name} {counts(seat)}</Fragment>)}</span>}
-      <HelpTip label="About a discussion Round Table" text={`Each message goes to every seat; then they answer each other for up to the chosen rounds. Only ${driver.name} edits files, after the discussion; the others stay read-only.`} /></span>
+      <HelpTip label="About a discussion Round Table" text={`Each message goes to every seat; then they answer each other for up to the chosen rounds. Then only ${driver.name} works and edits files; the others stay read-only and wait for your next message. For work shared between agents, give each its own channel.`} /></span>
     {notable.length > 0 && <span className="table-group">
       {notable.map((seat) => <span key={seat.id} className={`table-partner ${seat.state === 'needs approval' ? 'waiting' : ''}`} title={`${seat.name} runs in the background in this channel`}><b className={seatTone('seat-text', seat)}>{seat.name}</b> {seat.state}</span>)}</span>}
     <span className="table-group">
