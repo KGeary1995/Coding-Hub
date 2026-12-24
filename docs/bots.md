@@ -3568,15 +3568,26 @@ computer already answers a linked computer's key (it may always start agents).
 running on MacBook: **Vera (Coding-Hub)** needs you ("Approve Write: notes.txt"); **Scout** is replying. Bots' chats are
 not channels, so this tab has no tile for them: open one from Bots." It is read with one small route,
 `/api/bot-chats` (`linked-bot-chats`, `LinkedComputers.botChats`), as the tab opens or connects and every 30 seconds
-while the tab is shown, never while Trace's window is hidden (`watchLinkedBots`). A chat that is still a channel there is
+while the tab is shown, never while Trace's window is hidden (`watchLinkedBots`, `LinkedBots.tsx`). A chat that is still a channel there is
 left out: it is among its channels.
 
-**The Bots view** (`LinkedBots.tsx`, the tab's **Bots** button; `linked-bot-teams` reads `/api/bots`, only when it
-opens, since that route carries every bot's picture, which the tab drops). For each team: its bots, each with what it is
-doing, its agent, last run and next run, its routines with **Run now**, what it learned (newest 20), what waits for the
-person (a lesson whole, **Approve** or **Dismiss** with **Undo**; an offered skill **Read skill** and **Dismiss**: its text
-is read in the bot's Skills, section 24.9), **Skills**, **Pause**/**Resume**, and **Chat**. A team has **Pause the
-team**/**Resume the team** and **Open team room** (24.8); **Pause all**/**Resume all** is on the list. Each is
+**The Bots view** (`LinkedBots.tsx`, the tab's **Bots** view; laid out again after 1.93.0, before which it was one long
+list of cards that a chat, a room or the skills replaced). It is two panes, as that computer's own Bots page is:
+
+- **The list** (`LinkedBotRoster`): each team with **Pause**/**Resume** and one line (its bots, what waits for you, its
+  lead), its **Team room** (24.8), and its bots, each with what it is doing in words and a bell where it needs you.
+  **Pause all**/**Resume all** is above it.
+- **Beside it**, a team's room or a bot (`LinkedBotPane`), with **Pause**/**Resume** and three parts: **Chat**;
+  **Overview** (what waits for the person: a lesson whole, **Approve** or **Dismiss** with **Undo**, an offered skill
+  **Read skill** and **Dismiss**; its agent, last run and next run; its routines with **Run now**; what it learned,
+  newest 20); and **Skills** (24.9). A bot with something waiting opens on Overview, any other on Chat. The first team's
+  room opens by itself. A skill being written is kept while another part of the same bot is looked at.
+- **Where the view is 720 px or narrower** the list shows alone, and what is chosen takes its place, with **Bots** as the way back.
+
+`linked-bot-teams` reads `/api/bots` as the view opens, on Refresh, after each change, and when a chat there has ended its
+reply, that last at most once a minute (`LIST_REST_MS`): the route carries every bot's picture, which the tab drops.
+Which chats run, reply or wait is the small `linked-bot-chats` read, every 10 seconds while this view and the window are
+shown, and it is said over the list's own word (`linkedDoing`, `linkedDoingWords`). Each change is
 `POST /api/bot-action` through `linked-bot-action` (`LinkedComputers.botAction`), and the computer's own words come
 back when it refuses (a lesson no longer waiting, a team that is gone) or words a pause; the list is read again after each.
 
@@ -3593,9 +3604,11 @@ conversation), and draws it for its new run. A chat that is still a channel ther
 computer passes on to its own phones, in Needs you and the channel counts here, and under every channel control
 (Start, Restart, Close, Settings, + Channel "like this one"). So the chat opens from Bots, in its own view.
 
-**Skills from a linked computer** (since 2026-12-19, 24.9): a bot's card has **Skills**, which reads that bot's skills with their text and what it offers (`linked-bot-skills`, `LinkedComputers.botSkills`, from its `/api/bot-settings`) and adds, edits and removes them (`linked-bot-manage`, from its `/api/bot-manage`); approving an offered one is a `linked-bot-action` with `skill-approve`. A Trace there from before this sends names only (`LINK_OLD`: asked to update).
+**Skills from a linked computer** (since 2026-12-19, 24.9): a bot has **Skills** beside its Chat and Overview, which reads that bot's skills with their text and what it offers (`linked-bot-skills`, `LinkedComputers.botSkills`, from its `/api/bot-settings`) and adds, edits and removes them (`linked-bot-manage`, from its `/api/bot-manage`); approving an offered one is a `linked-bot-action` with `skill-approve`. A Trace there from before this sends names only (`LINK_OLD`: asked to update).
 
 **Not done from a linked computer:** making a bot and changing its settings.
+
+**Tests:** `LinkedBots.test.tsx`, `LinkedComputerView.test.tsx`, and `scripts/linked-bots-smoke.cjs`: the running app against a stand-in computer that answers the link's own routes (the list, a room written to and stopped, a lesson approved, a skill kept half written, a bot and a team paused, four window sizes). Not tried with the new layout: a second real computer.
 
 ### 24.6 Where this departs from the brief, and why
 
@@ -3685,9 +3698,8 @@ it opens, after each message or Stop, and when the computer says bots changed (t
 Bots list already reads its chats on). **No live mirror of a bot's turn**: a card shows what the work message says.
 
 **The linked computer's tab** (`LinkedBots.tsx`, `LinkedComputers.botTeams` and `botRoom`, requests `linked-bot-teams`
-and `linked-bot-room`): a **Bots** button in the tab's header, beside History and Screen, lists that computer's teams
-(from its `/api/bots`, read when the view opens and on Refresh, never in the background: that route carries every bot's
-picture; only names, titles, what each is doing, what waits, and each team's pause and lead are kept) with **Open team
+and `linked-bot-room`): the tab's **Bots** view lists that computer's teams
+(from its `/api/bots`, read as section 24.5 says; only names, titles, what each is doing, what waits, and each team's pause and lead are kept) with a **Team
 room** on a team that has bots. The room there reads, takes a message (Enter sends, Shift+Enter a new line) and has Stop
 on a live card, and is read again every 5 seconds while a bot is working there and the window is shown. Pausing, lessons
 and every other change to a bot stay on that computer's Bots page. **An older Trace there** answers 404 for a route it

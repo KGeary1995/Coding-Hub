@@ -1,0 +1,96 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { _electron } = require('playwright-core');
+const { removeFolder } = require('./lib/cleanup.cjs');
+const { NO_DRIVE } = require('./lib/no-drive.cjs');
+// Another computer's Bots on its tab, end to end: a stand-in computer answers the link's own routes, and the tab lists its
+// teams and bots with what each is doing, opens a team's room and writes to it, a bot's chat, a lesson that waits and its
+// skills, pauses a bot and a team, and in a narrow window shows the list first, then what is chosen with a way back.
+// CODING_HUB_LINKED_SCREENSHOTS=<folder> keeps a picture of each view at each size.
+const MAC = '6c119c8a-b055-4476-b16f-b3e50e873bb8'; const TOKEN = 'a'.repeat(43); const SHOTS = process.env.CODING_HUB_LINKED_SCREENSHOTS;
+const TEAM = `t${'ab'.repeat(10)}`; const SITE = `t${'cd'.repeat(10)}`; const ago = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+/** The host takes a bot, a lesson and a job only by a UUID: each name's own. */
+const uuid = (name) => { const hex = require('node:crypto').createHash('sha256').update(name).digest('hex'); return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`; };
+/** Just enough of the other computer: its bots, their chats, a room and skills, changed by what the tab asks. */
+function computer() {
+  const asked = []; const made = { asked, lists: 0 };
+  const bot = (id, name, title, teamKey, more = {}) => ({ id: uuid(id), name, title, teamKey, agent: 'Claude Code', state: 'idle', doing: 'Ready', paused: false, avatar: { initial: name[0], color: '#4c9aff' }, chatSessionId: uuid(`chat-${id}`), lastRun: { at: ago(90), result: 'done', note: '' }, nextAt: new Date(Date.now() + 7_200_000).toISOString(), routines: [{ id: uuid(`${id}-r1`), name: 'Morning check', trigger: 'Weekdays at 8:00', paused: false }], ...more });
+  const state = { pausedAll: false, teams: [{ key: TEAM, name: 'Payments', paused: false, lead: uuid('scout') }, { key: SITE, name: 'Website', paused: false, lead: null }, { key: 'own', name: 'Not in a project', paused: false, lead: null, own: true }], bots: [
+    bot('scout', 'Scout', 'Team lead', TEAM, { state: 'running', doing: 'Working on Morning check' }),
+    bot('vera', 'Vera', 'Reviewer', TEAM, { needs: 1, doing: 'Wants to keep a lesson', waiting: [{ kind: 'lesson', id: uuid('l1'), routine: 'Morning check', at: ago(30), text: 'Run the type check before the unit tests: it fails faster.' }], learned: [{ kind: 'lesson', status: 'saved', routine: 'Morning check', at: ago(3000), text: 'Keep summaries under five lines.' }] }),
+    bot('tess', 'Tess', 'Tester', TEAM, { agent: 'Codex', lastRun: { at: ago(20), result: 'failed', note: '' } }),
+    bot('otto', 'Otto', 'Release notes', TEAM, { state: 'paused', doing: 'Paused', paused: true, nextAt: null }),
+    bot('ivy', 'Ivy', 'Content editor with quite a long title', SITE, { routines: [] , lastRun: null, nextAt: null }), bot('max', 'Max', 'Accessibility', SITE, { state: 'queued', doing: 'Waiting to start' }),
+    bot('solo', 'Solo', '', 'own')] };
+  const chats = () => state.bots.map((item) => ({ botId: item.id, name: item.name, sessionId: item.chatSessionId, running: ['Scout', 'Tess'].includes(item.name), runId: ['Scout', 'Tess'].includes(item.name) ? uuid(`run-${item.name}`) : null, busy: item.name === 'Scout', waiting: item.name === 'Tess' ? 'Approve Bash: npm test' : null, workspace: false, engine: item.agent === 'Codex' ? 'codex' : 'claude' }));
+  const messages = [{ kind: 'person', id: uuid('p1'), at: ago(12), text: 'Is the refund flow ready to ship?', ask: 'Is the refund flow ready to ship?' }, { kind: 'handoff', id: uuid('h1'), at: ago(11), fromName: 'Scout', toName: 'Tess', note: 'Run the refund tests.' },
+    { kind: 'work', id: uuid('w1'), at: ago(11), botId: uuid('vera'), name: 'Vera', request: uuid('p1'), state: 'done', text: 'The diff is sound. One question: partial refunds round down, is that meant?' }, { kind: 'work', id: uuid('w2'), at: ago(10), botId: uuid('tess'), name: 'Tess', request: uuid('p1'), state: 'working' }];
+  const skills = [{ name: 'Review a diff', description: 'When asked to review', instructions: 'Read the whole file first.\nThen list problems, worst first.' }];
+  const room = (key) => ({ team: state.teams.find((team) => team.key === key), messages: key === TEAM ? messages : [], working: key === TEAM && messages.some((item) => item.state === 'working') ? [{ botId: uuid('tess'), work: uuid('w2'), state: 'working' }] : [] });
+  const act = (request) => { const target = state.bots.find((item) => item.id === request.botId); const team = state.teams.find((item) => item.key === request.team);
+    if (request.action === 'pause' || request.action === 'resume') { target.paused = request.action === 'pause'; target.state = target.paused ? 'paused' : 'idle'; target.doing = target.paused ? 'Paused' : 'Ready'; }
+    if (request.action === 'team-pause' || request.action === 'team-resume') { team.paused = request.action === 'team-pause'; for (const item of state.bots.filter((bot) => bot.teamKey === team.key)) { item.state = team.paused || item.paused ? 'paused' : 'idle'; item.doing = item.paused ? 'Paused' : team.paused ? 'Paused with the team' : 'Ready'; if (team.paused) item.teamPaused = true; else delete item.teamPaused; } }
+    if (request.action === 'lesson-approve') { delete target.waiting; delete target.needs; target.doing = 'Ready'; } return {}; };
+  const server = http.createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://x'); const answer = (status, value) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)); };
+    if (request.headers.authorization !== `Bearer ${TOKEN}`) return answer(401, { error: 'Not paired.' });
+    let body = ''; for await (const part of request) body += part; const sent = body ? JSON.parse(body) : null; if (request.method === 'POST') asked.push({ path: url.pathname, sent });
+    if (url.pathname === '/api/stream') { response.writeHead(200, { 'Content-Type': 'text/event-stream' }); response.write('event: channels\ndata: []\n\n'); return; }
+    if (url.pathname === '/api/bots') { made.lists += 1; return answer(200, state); }
+    if (url.pathname === '/api/bot-chats') return answer(200, chats());
+    if (url.pathname === '/api/bot-room') return answer(200, room(url.searchParams.get('team')));
+    if (url.pathname === '/api/bot-room-send') { messages.push({ kind: 'person', id: uuid(`p${messages.length}`), at: ago(0), text: sent.text, ask: sent.text }); return answer(200, room(sent.team)); }
+    if (url.pathname === '/api/bot-room-stop') { messages.find((item) => item.id === sent.work).state = 'stopped'; return answer(200, { ...room(sent.team), stopped: { running: true, waiting: 0 } }); }
+    if (url.pathname === '/api/bot-action') return answer(200, act(sent));
+    if (url.pathname === '/api/bot-settings') return answer(200, { id: url.searchParams.get('botId'), name: 'Vera', skills, offered: [] });
+    answer(404, { error: 'Not found.' });
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(Object.assign(made, { server, url: `http://127.0.0.1:${server.address().port}/` }))));
+}
+
+(async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'hub-linked-bots-'))); const storage = path.join(root, 'storage'); await fs.mkdir(storage, { recursive: true }); if (SHOTS) await fs.mkdir(SHOTS, { recursive: true });
+  const other = await computer();
+  await fs.writeFile(path.join(storage, 'linked-computers.json'), JSON.stringify([{ id: MAC, name: 'Test-Mac', url: other.url, token: TOKEN, linkedAt: new Date().toISOString() }]));
+  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_STORAGE_DIR: storage, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex') }; delete env.ELECTRON_RUN_AS_NODE;
+  const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'];
+  if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
+  let app;
+  try {
+    app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(15000); await page.waitForSelector('.tr-empty, .session-tile');
+    const size = async (width, height) => { await app.evaluate(({ BrowserWindow }, box) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(320, 320); window.setContentSize(box.width, box.height); }, { width, height }); await page.waitForFunction((wide) => Math.abs(innerWidth - wide) < 3, width); };
+    const shot = async (name) => { if (!SHOTS) return; await page.waitForTimeout(300); const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')); await fs.writeFile(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64')); };
+    /** Nothing is wider than the tab: a part cut off at its edge fails here, whatever the size. */
+    const fits = async (what) => { const wide = await page.evaluate(() => [...document.querySelectorAll('.linked-computer, .linked-bots, .linked-bots-body, .linked-bot-roster, .linked-bots-main, .linked-bot-panel')].filter((node) => node.offsetParent && node.scrollWidth > node.clientWidth + 1).map((node) => node.className)); assert.deepEqual(wide, [], `${what}: nothing runs off its side`); };
+    await size(1440, 900); await page.locator('.tr-computer-tab', { hasText: 'Test-Mac' }).click();
+    const views = page.getByRole('navigation', { name: "Test-Mac's views", exact: true }); await shot('1440-channels');
+    await views.getByRole('button', { name: 'Bots', exact: true }).click();
+    const list = page.getByRole('navigation', { name: 'Teams and bots on Test-Mac', exact: true }); const row = (name) => list.locator('.bot-member').filter({ has: page.locator('b', { hasText: new RegExp(`^${name}$`) }) });
+    // The first team's room opens beside the list; what a chat there waits for is said over the list's own word.
+    const room = page.getByRole('region', { name: 'Payments team room on Test-Mac', exact: true }); await room.getByText('Is the refund flow ready to ship?', { exact: true }).first().waitFor();
+    await row('Tess').getByText('Needs you: Approve Bash: npm test', { exact: true }).waitFor(); assert.equal(await list.locator('.bot-member').count(), 9, 'Seven bots and two rooms'); await list.getByText('4 bots · 2 things wait for you · led by Scout', { exact: true }).waitFor(); await fits('The room'); await shot('1440-room');
+    await room.getByRole('textbox').fill('Ship it on Friday.'); await room.getByRole('button', { name: 'Send', exact: true }).click(); await room.getByText('Ship it on Friday.', { exact: true }).waitFor();
+    await room.getByRole('button', { name: 'Stop Tess’s work on this request', exact: true }).click(); await room.getByText('Stopped', { exact: true }).waitFor();
+    // A bot with something waiting opens on its Overview; approving it is asked there and the count goes.
+    await row('Vera').click(); const vera = page.getByRole('region', { name: 'Vera on Test-Mac', exact: true }); await vera.getByText('Run the type check before', { exact: false }).waitFor(); assert.deepEqual(await list.locator('[aria-current="true"] b').allTextContents(), ['Vera'], 'Only what is open is marked in the list'); await fits('Overview'); await shot('1440-overview');
+    await vera.getByRole('button', { name: 'Approve Vera’s lesson from Morning check', exact: true }).click(); await vera.getByRole('button', { name: 'Approve Vera’s lesson from Morning check', exact: true }).waitFor({ state: 'detached' });
+    assert.equal(await vera.getByRole('tab', { name: 'Overview', exact: true }).getAttribute('aria-selected'), 'true', 'The part shown stays as the list is read again');
+    // The keyboard goes along the parts, and a skill being written is there still after a look at the chat.
+    await vera.getByRole('tab', { name: 'Overview', exact: true }).focus(); await page.keyboard.press('ArrowRight'); await vera.getByText('Review a diff', { exact: true }).waitFor(); await vera.getByRole('button', { name: 'Add a skill', exact: true }).click(); await vera.getByLabel('Skill name').fill('Half written'); await shot('1440-skills');
+    await vera.getByRole('tab', { name: 'Chat', exact: true }).click(); await vera.locator('.linked-chat').waitFor(); await fits('Chat'); await shot('1440-chat'); await vera.getByRole('tab', { name: 'Skills', exact: true }).click(); assert.equal(await vera.getByLabel('Skill name').inputValue(), 'Half written');
+    const reads = other.lists; await page.locator('.linked-history-head').getByRole('button', { name: 'Refresh', exact: true }).click(); for (let tries = 0; other.lists === reads && tries < 100; tries++) await page.waitForTimeout(50); assert.ok(other.lists > reads, 'Refresh reads the list'); await page.waitForTimeout(200); assert.equal(await vera.getByLabel('Skill name').inputValue(), 'Half written', 'Refresh keeps what is being written');
+    await vera.getByRole('button', { name: 'Pause Vera', exact: true }).click(); await vera.getByRole('button', { name: 'Resume Vera', exact: true }).waitFor(); await row('Vera').getByText('Paused', { exact: true }).waitFor();
+    await list.getByRole('button', { name: 'Pause the team Website', exact: true }).click(); await list.getByRole('button', { name: 'Resume the team Website', exact: true }).waitFor(); await row('Max').getByText('Paused with the team', { exact: true }).waitFor();
+    assert.deepEqual(other.asked.filter((item) => item.path === '/api/bot-action').map((item) => item.sent.action), ['lesson-approve', 'pause', 'team-pause'], 'Each change is asked of that computer once');
+    // Other sizes: beside each other down to a small window; narrower, the list, then what is chosen with a way back.
+    for (const [width, height] of [[2560, 1440], [1024, 700]]) { await size(width, height); await fits(`${width}`); await shot(`${width}-skills`); await list.getByRole('button', { name: 'Open Payments’s team room', exact: true }).click(); await room.getByRole('textbox').waitFor(); await fits(`${width} room`); await shot(`${width}-room`); }
+    await size(640, 800); await room.getByRole('button', { name: 'Bots', exact: true }).click(); await list.waitFor(); assert.equal(await room.isVisible(), false, 'The list alone'); await fits('Narrow list'); assert.equal(await views.evaluate((node) => node.scrollWidth <= node.clientWidth), true, 'Every view is in sight in a small window'); await shot('640-list');
+    await row('Tess').click(); const tess = page.getByRole('region', { name: 'Tess on Test-Mac', exact: true }); await tess.waitFor(); assert.equal(await list.isVisible(), false, 'The bot alone'); await fits('Narrow bot'); await shot('640-bot');
+    await views.getByRole('button', { name: 'Channels', exact: true }).click(); await page.getByText('No channels on Test-Mac', { exact: true }).waitFor();
+    console.log('PASS: another computer’s Bots on its tab (teams, rooms, what each bot is doing, a lesson, skills, pauses, four window sizes, the way back).');
+  } finally { await app?.close().catch(() => {}); other.server.closeAllConnections(); other.server.close(); await removeFolder(root); }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

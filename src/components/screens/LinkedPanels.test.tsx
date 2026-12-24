@@ -8,7 +8,7 @@ const { UsageView } = await import('./LinkedUsage');
 const { TasksView, MOVES } = await import('./LinkedTasks');
 const { MemoryView } = await import('./LinkedMemory');
 const { PrefsView } = await import('./LinkedComputerSettings');
-const { LinkedBotCard, LinkedBotChat, LinkedBotSkills } = await import('./LinkedBots');
+const { LinkedBotOverview, LinkedBotChat, LinkedBotPane, LinkedBotSkills } = await import('./LinkedBots');
 const { LinkedPreviewPanel } = await import('./LinkedComputerView');
 const { LinkedPanel } = await import('./LinkedPanel');
 const { asksFullAccess } = await import('./LinkedSettings');
@@ -48,20 +48,26 @@ describe('another computer’s views on its tab', () => {
   const more = { agent: 'Claude Code', state: 'idle' as const, lastRun: { at: '2026-12-19T08:00:00.000Z', result: 'failed', note: '' }, nextAt: null, paused: false };
   const bot = (fields: Partial<LinkedBot>): LinkedBot => ({ ...more, id: 'b1', name: 'Scout', title: 'Lead', routines: [{ id: 'r1', name: 'Morning', trigger: 'Every day', paused: false }], ...fields });
   it('draws a bot with its runs, Run now, its chat and Pause, a lesson that waits and what it learned', () => {
-    const html = renderToStaticMarkup(<ul><LinkedBotCard bot={bot({ waiting: [{ kind: 'lesson', id: 'l1', routine: 'Morning', at: '2026-12-19T08:00:00.000Z', text: 'Keep <it> short' }, { kind: 'skill', id: 'r1', routine: 'Morning', at: '2026-12-19T08:00:00.000Z' }], learned: [{ kind: 'lesson', status: 'saved', routine: 'Morning', at: '2026-12-19T08:00:00.000Z', text: 'Be brief' }] })} pausedAll={false} connected act={() => {}} openChat={() => {}} openSkills={() => {}} /></ul>);
-    expect(html).toContain('Last run'); expect(html).toContain('Failed'); expect(html).toContain('aria-label="Run Morning now"'); expect(html).toContain('aria-label="Open Scout’s chat"'); expect(html).toContain('aria-label="Pause Scout"');
-    expect(html).toContain('Keep &lt;it&gt; short'); expect(html).toContain('aria-label="Approve Scout’s lesson from Morning"'); expect(html.match(/>Dismiss</g)).toHaveLength(2); expect(html).toContain('Its text is in Scout’s Skills.'); expect(html).toContain('aria-label="Read Scout’s skill from Morning"'); expect(html).toContain('aria-label="Open Scout’s skills"'); expect(html).toContain('What Scout learned (1)');
-    const off = renderToStaticMarkup(<ul><LinkedBotCard bot={bot({ state: 'paused', paused: true, chat: false })} pausedAll={false} connected act={() => {}} openChat={() => {}} openSkills={() => {}} /></ul>);
-    expect(off).toContain('Resume Scout'); expect(off).not.toContain('Open Scout’s chat'); expect(off).toContain('Paused: it runs nothing'); expect(off).toMatch(/aria-label="Run Morning now"[^>]*disabled|disabled=""[^>]*aria-label="Run Morning now"/);
+    const html = renderToStaticMarkup(<LinkedBotOverview bot={bot({ waiting: [{ kind: 'lesson', id: 'l1', routine: 'Morning', at: '2026-12-19T08:00:00.000Z', text: 'Keep <it> short' }, { kind: 'skill', id: 'r1', routine: 'Morning', at: '2026-12-19T08:00:00.000Z' }], learned: [{ kind: 'lesson', status: 'saved', routine: 'Morning', at: '2026-12-19T08:00:00.000Z', text: 'Be brief' }] })} pausedAll={false} connected act={() => {}} openSkills={() => {}} />);
+    expect(html).toContain('Last run'); expect(html).toContain('Failed'); expect(html).toContain('aria-label="Run Morning now"');
+    expect(html).toContain('Keep &lt;it&gt; short'); expect(html).toContain('aria-label="Approve Scout’s lesson from Morning"'); expect(html.match(/>Dismiss</g)).toHaveLength(2); expect(html).toContain('Its text is in Scout’s Skills.'); expect(html).toContain('aria-label="Read Scout’s skill from Morning"'); expect(html).toContain('What Scout learned (1)');
+    const off = renderToStaticMarkup(<LinkedBotOverview bot={bot({ state: 'paused', paused: true, chat: false })} pausedAll={false} connected act={() => {}} openSkills={() => {}} />);
+    expect(off).toContain('Paused: it runs nothing'); expect(off).toMatch(/aria-label="Run Morning now"[^>]*disabled|disabled=""[^>]*aria-label="Run Morning now"/);
   });
-  it('opens a bot’s skills with a way back, while it reads', () => {
-    const open = renderToStaticMarkup(<LinkedBotSkills computer={computer} bot={{ id: 'b1', name: 'Scout' }} onBack={() => {}} />); expect(open).toContain('Scout’s skills on MacBook'); expect(open).toContain('Reading Scout’s skills on MacBook');
+  it('draws a bot’s pane with its three parts, its chat first unless something waits or it has none, and Pause or Resume', () => {
+    const pane = (fields: Partial<LinkedBot>) => renderToStaticMarkup(<LinkedBotPane computer={computer} bot={bot(fields)} pausedAll={false} act={() => {}} onBack={() => {}} />);
+    const open = pane({}); expect(open).toContain('aria-label="Pause Scout"'); expect(open).toMatch(/data-tab="chat"[^>]*aria-selected="true"/); expect(open).toContain('Opening Scout’s chat on MacBook'); expect(open.match(/role="tab"/g)).toHaveLength(3);
+    const waits = pane({ waiting: [{ kind: 'lesson', id: 'l1', routine: 'Morning', at: '2026-12-19T08:00:00.000Z', text: 'Be brief' }] }); expect(waits).toMatch(/data-tab="overview"[^>]*aria-selected="true"/); expect(waits).toContain('aria-label="1 waiting for you"'); expect(waits).toContain('aria-label="Approve Scout’s lesson from Morning"');
+    const none = pane({ chat: false, paused: true, state: 'paused' }); expect(none).toContain('aria-label="Resume Scout"'); expect(none).not.toContain('data-tab="chat"');
   });
-  it('opens a bot’s chat with a way back and a note while it reads; a picture of an app and a panel say they read', () => {
-    const open = renderToStaticMarkup(<LinkedBotChat computer={computer} bot={{ id: 'b1', name: 'Scout' }} onBack={() => {}} />); expect(open).toContain('Scout’s chat on MacBook'); expect(open).toContain('Opening Scout’s chat on MacBook');
+  it('opens a bot’s skills, saying that it reads', () => {
+    const open = renderToStaticMarkup(<LinkedBotSkills computer={computer} bot={{ id: 'b1', name: 'Scout' }} />); expect(open).toContain('Scout’s skills on MacBook'); expect(open).toContain('Reading Scout’s skills on MacBook');
+  });
+  it('opens a bot’s chat with a note while it reads; a picture of an app and a panel say they read', () => {
+    const open = renderToStaticMarkup(<LinkedBotChat computer={computer} bot={{ id: 'b1', name: 'Scout' }} />); expect(open).toContain('Scout’s chat on MacBook'); expect(open).toContain('Opening Scout’s chat on MacBook');
     const channel = { sessionId: 's1', channel: 3, title: 'App', engine: 'claude' as const, runId: 'r', running: true, attention: null, cols: null, rows: null, preview: 'http://localhost:5173' };
     expect(renderToStaticMarkup(<LinkedPreviewPanel computer={computer} channel={channel} onClose={() => {}} />)).toContain('Taking a picture of the app on MacBook');
-    expect(renderToStaticMarkup(<LinkedPanel computer={computer} title="Usage" request={(id) => ({ action: 'linked-usage', id })} onChannels={() => {}}>{() => null}</LinkedPanel>)).toContain('Reading MacBook');
+    expect(renderToStaticMarkup(<LinkedPanel computer={computer} title="Usage" request={(id) => ({ action: 'linked-usage', id })}>{() => null}</LinkedPanel>)).toContain('Reading MacBook');
   });
   it('holds a change to Full access for the question, and only that change', () => {
     expect(asksFullAccess({ sessionId: 's', permissions: 'full' })).toBe(true); expect(asksFullAccess({ sessionId: 's', permissions: 'edits' })).toBe(false); expect(asksFullAccess({ sessionId: 's', title: 'x' })).toBe(false);

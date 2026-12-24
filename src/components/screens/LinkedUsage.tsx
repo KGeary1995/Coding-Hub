@@ -35,6 +35,6 @@ export function UsageView({ computer, usage }: { computer: LinkedComputer; usage
       </div>)}</div>
   </>;
 }
-export function LinkedUsage({ computer, onChannels }: { computer: LinkedComputer; onChannels: () => void }) {
-  return <LinkedPanel<RemoteUsage> computer={computer} title="Usage" request={(id) => ({ action: 'linked-usage', id })} onChannels={onChannels}>{(usage) => <UsageView computer={computer} usage={usage} />}</LinkedPanel>;
+export function LinkedUsage({ computer }: { computer: LinkedComputer }) {
+  return <LinkedPanel<RemoteUsage> computer={computer} title="Usage" request={(id) => ({ action: 'linked-usage', id })}>{(usage) => <UsageView computer={computer} usage={usage} />}</LinkedPanel>;
 }

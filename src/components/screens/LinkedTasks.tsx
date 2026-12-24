@@ -21,8 +21,8 @@ export function TasksView({ computer, tasks, move, busy }: { computer: LinkedCom
         <small>{task.channel ? `CH${task.channel} · ` : ''}{ago(task.updatedAt)}{task.files.length ? ` · ${task.files.length} ${task.files.length === 1 ? 'file' : 'files'}` : ''}{flag ? ` · ${flag}` : ''}</small></span>
         {step && <button className="button secondary small" disabled={busy || !computer.connected} aria-label={`${step.label}: ${task.title}`} onClick={() => move(task, step.to)}>{step.label}</button>}</li>; })}</ul></div> : null; })}</>;
 }
-export function LinkedTasks({ computer, onChannels }: { computer: LinkedComputer; onChannels: () => void }) {
+export function LinkedTasks({ computer }: { computer: LinkedComputer }) {
   const [busy, setBusy] = useState(false); const note = useNote();
-  return <LinkedPanel<RemoteTask[]> computer={computer} title="Tasks" request={(id) => ({ action: 'linked-tasks', id })} onChannels={onChannels}>{(tasks, reload) =>
+  return <LinkedPanel<RemoteTask[]> computer={computer} title="Tasks" request={(id) => ({ action: 'linked-tasks', id })}>{(tasks, reload) =>
     <><TasksView computer={computer} tasks={tasks} busy={busy} move={(task, to) => { setBusy(true); note.clear(); void workbench({ action: 'linked-task-move', id: computer.id, taskId: task.id, status: to }).then(() => note.say(`${task.title} moved on ${computer.name}.`)).catch(note.fail).finally(() => { setBusy(false); reload(); }); }} />{note.line}</>}</LinkedPanel>;
 }

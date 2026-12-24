@@ -25,6 +25,6 @@ export function MemoryView({ computer, projects, reload }: { computer: LinkedCom
     {!shown.notes.length && <p className="muted">No handoff notes in this project yet.</p>}
     {shown.notes.map((note) => <details key={note.id} className="ui-card linked-note"><summary><strong>{note.title}</strong> <span className="muted">{note.author} · {ago(note.createdAt)}</span></summary><p className="linked-note-body">{note.content}</p></details>)}</>;
 }
-export function LinkedMemory({ computer, onChannels }: { computer: LinkedComputer; onChannels: () => void }) {
-  return <LinkedPanel<RemoteMemory[]> computer={computer} title="Memory" request={(id) => ({ action: 'linked-memory', id })} onChannels={onChannels}>{(projects, reload) => <MemoryView computer={computer} projects={projects} reload={reload} />}</LinkedPanel>;
+export function LinkedMemory({ computer }: { computer: LinkedComputer }) {
+  return <LinkedPanel<RemoteMemory[]> computer={computer} title="Memory" request={(id) => ({ action: 'linked-memory', id })}>{(projects, reload) => <MemoryView computer={computer} projects={projects} reload={reload} />}</LinkedPanel>;
 }

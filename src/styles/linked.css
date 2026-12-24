@@ -62,8 +62,43 @@
 .linked-history-head { display: flex; align-items: center; gap: 8px; }
 .linked-history-head .ui-input { flex: 1; min-width: 0; max-width: 420px; }
 .linked-history-list .ui-row { align-items: center; }
-.linked-bots, .linked-room { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow: auto; padding: 12px; }
-.linked-bot-team-head, .linked-room-head { display: flex; align-items: center; gap: 8px; } .linked-bot-team-head h3, .linked-room-head h2 { margin: 0; font: var(--tr-t-title); }
+/* That computer's views: underlined tabs (ui.css [role="tab"]) in one row that scrolls sideways where it does not fit. */
+.linked-views { flex: none; display: flex; min-width: 0; overflow: auto hidden; scrollbar-width: none; border-bottom: 1px solid var(--tr-line-faint); }
+.linked-views > button { flex: none; height: 32px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-radius: 0; background: none; box-shadow: inset 0 -2px 0 transparent; color: var(--tr-fg-dim); font: 500 13px/16px var(--tr-font-ui); white-space: nowrap; }
+.linked-views > button svg { flex: none; width: 14px; height: 14px; }
+.linked-views > button:hover:not(:disabled) { color: var(--tr-fg-strong); } .linked-views > button:disabled { opacity: .5; cursor: default; }
+.linked-views > button[aria-current="page"] { box-shadow: inset 0 -2px 0 var(--tr-accent); color: var(--tr-fg-strong); font-weight: 600; }
+.linked-views > button:focus-visible { outline-offset: -2px; }
+/* In a small window the words alone, so that every view is in sight. */
+@media (max-width: 860px) { .linked-views > button { padding: 0 8px; } .linked-views > button svg { display: none; } }
+[data-contrast="high"] .linked-views { border-color: var(--tr-line-strong); }
+/* Bots: the list of teams and bots, and beside it what is chosen. Each side scrolls by itself. */
+.linked-bots { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; container: linked-bots / inline-size; } .linked-bot-note { margin: 0; }
+.linked-bots-body { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(256px, 24cqi, 340px) minmax(0, 1fr); border-top: 1px solid var(--tr-line-faint); }
+.linked-bot-roster { display: flex; flex-direction: column; gap: 16px; min-width: 0; min-height: 0; overflow: hidden auto; padding: 12px 8px; border-right: 1px solid var(--tr-line-faint); background: var(--tr-panel); }
+.linked-bot-team { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; } .linked-bot-team > p { margin: 0 8px 4px; font: var(--tr-t-small); } .linked-bot-made { margin: auto 8px 0; font: var(--tr-t-small); }
+.linked-bot-team-head { padding: 0 8px; } .linked-bot-team-head h3 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.linked-bots-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; } .linked-bots-main > * { flex: 1; min-height: 0; }
+.linked-bots .linked-panel-title { font: var(--tr-t-heading); }
+/* A room keeps a chat's column: its messages and box do not stretch across a wide window. */
+.linked-room { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 12px max(16px, (100% - var(--tr-chat-max)) / 2); } .linked-room > .linked-room-log { flex: 1; min-height: 0; overflow-y: auto; } .linked-room > :not(.linked-room-log, .linked-empty) { flex: none; margin-top: 0; margin-bottom: 0; }
+.linked-back { display: none; }
+.linked-bot-team-head, .linked-room-head { display: flex; align-items: center; gap: 8px; } .linked-bot-team-head h3, .linked-room-head :is(h2, h3) { margin: 0; font: var(--tr-t-heading); } .linked-room-head h2 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.linked-bot-pane { display: flex; flex-direction: column; min-width: 0; }
+.linked-bot-pane-head { flex: none; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 16px 8px; } .linked-bot-pane-head .bot-face { --ring: var(--tr-bg); }
+.linked-bot-who { flex: 1; min-width: 0; } .linked-bot-who h2 { margin: 0; font: var(--tr-t-heading); } .linked-bot-who :is(h2, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .linked-bot-who p { margin: 4px 0 0; color: var(--tr-fg-dim); font: var(--tr-t-small); }
+.linked-bot-tabs { flex: none; padding: 0 4px; border-bottom: 1px solid var(--tr-line-faint); }
+.linked-bot-panel { flex: 1; min-height: 0; overflow-y: auto; } .linked-bot-panel.chat { display: flex; flex-direction: column; overflow: hidden; } .linked-bot-panel[hidden] { display: none; }
+.linked-bot-talk { flex: 1; min-height: 0; display: flex; flex-direction: column; } .linked-bot-talk > :is(p, .ui-banner) { margin: 12px 16px 0; }
+.linked-bot-overview { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; max-width: 760px; padding: 16px; } .linked-bot-overview p { margin: 0; overflow-wrap: anywhere; } .linked-bot-overview > h3 { margin: 4px 0 0; font: var(--tr-t-heading); }
+.linked-bot-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px; margin: 0; } .linked-bot-facts > div { padding: 8px 12px; border-radius: var(--tr-r-panel); background: var(--tr-surface); } .linked-bot-facts dt { color: var(--tr-fg-dim); font: var(--tr-t-small); } .linked-bot-facts dd { margin: 4px 0 0; color: var(--tr-fg-strong); font: 600 13px/20px var(--tr-font-ui); overflow-wrap: anywhere; }
+/* No room for both: the list, then what is chosen in its place, with the way back. */
+@container linked-bots (max-width: 720px) {
+  .linked-bots-body { grid-template-columns: minmax(0, 1fr); } .linked-bot-roster { border-right: 0; } .linked-back { display: inline-flex; }
+  .linked-bots-body:not(.picked) > .linked-bots-main, .linked-bots-body.picked > .linked-bot-roster { display: none; }
+  .linked-bots-body:not(.picked) .bot-member[aria-current="true"]:not(:hover) { border-color: transparent; background: none; }
+}
+[data-contrast="high"] :is(.linked-bots-body, .linked-bot-roster, .linked-bot-tabs) { border-color: var(--tr-line-strong); }
 .linked-room-log { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .linked-room-person { align-self: flex-end; max-width: min(560px, 100%); padding: 8px 12px; border-radius: var(--tr-radius-md, 8px); background: var(--tr-hover); } .linked-room-person p, .linked-room-result { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .linked-room-line { display: flex; flex-direction: column; align-items: center; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
@@ -76,11 +111,10 @@
 .linked-usage-total { margin: 0; font: var(--tr-t-heading); } .linked-usage-meter { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .linked-usage-limit { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; }
 .linked-note-body { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; } .linked-note summary { cursor: pointer; }
 .linked-prefs-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0; } .linked-prefs-row > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; } .linked-prefs-number { width: 140px; flex: none; }
-/* Bots: a card for each (state, runs, routines, what waits), and a bot's own chat in the room's frame. */
-.linked-bot-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.linked-bot-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-radius-md, 8px); } .linked-bot-card p { margin: 0; overflow-wrap: anywhere; }
-.linked-bot-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; } .linked-bot-routine { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .linked-bot-waiting { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--tr-radius-md, 8px); background: var(--tr-hover); }
-.linked-bot-chat { flex: 1; min-height: 360px; display: flex; flex-direction: column; } .linked-bot-chat > .linked-chat { flex: 1; min-height: 0; }
+/* A bot's Overview and Skills: routines and what waits as rows; its chat fills the pane. */
+.linked-skills { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.linked-bot-routine { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .linked-bot-waiting { display: flex; flex-direction: column; gap: 6px; padding: 8px 12px; border-radius: var(--tr-radius-md, 8px); background: var(--tr-hover); }
+.linked-bot-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; } .linked-bot-chat > .linked-chat { flex: 1; min-height: 0; }
 /* A chat tile's conversation overlay and an app's picture. */
 .linked-chat-frame { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; } .linked-chat-frame > .linked-chat { flex: 1; min-height: 0; }
 .linked-preview img { max-width: 100%; max-height: 320px; object-fit: contain; border-radius: var(--tr-r-small); } .linked-preview p { margin: 4px 0; overflow-wrap: anywhere; }

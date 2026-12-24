@@ -5,7 +5,7 @@ import type { LinkedComputer, RemoteChannel } from '../../../shared/remote';
 // The real modules draw terminals and need a DOM; a chat tile uses neither.
 vi.mock('../../runtime/linked-terminals', () => ({ linkedTerminal: () => { throw new Error('A chat tile has no terminal.'); } }));
 vi.mock('../../runtime/terminals', () => ({ focusTerminal: () => {}, routeTerminalEvent: () => {}, terminalDimensions: () => ({ cols: 100, rows: 24 }), releaseRemovedTerminals: () => {} }));
-const { LinkedBotChatsLine, LinkedTile, watchLinkedBots } = await import('./LinkedComputerView');
+const { LinkedBotChatsLine, LinkedTile } = await import('./LinkedComputerView'); const { watchLinkedBots } = await import('./LinkedBots');
 
 const channel = (fields: Partial<RemoteChannel>): RemoteChannel => ({ sessionId: 's1', channel: 1, title: 'Notes', engine: 'claude', runId: 'r1', running: true, attention: null, cols: null, rows: null, ...fields });
 const computer = (channels: RemoteChannel[]): LinkedComputer => ({ id: 'c1', name: 'MacBook', url: null, linked: true, connected: true, error: null, channels });
