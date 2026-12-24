@@ -438,4 +438,27 @@ describe('Claude Code gets the shared rules once', () => {
     expect(() => rules.verifyLaunch(project)).toThrow('Apply'); expect(rules.launchRules(project, true)).toBe('applied');
     expect(read(claude)).toBe('@AGENTS.md\n'); expect(blocks(path.join(project, 'AGENTS.md'))).toBe(1);
   });
+  it('a CLAUDE.md that Git tracks keeps its block, brought up to date, on a start and on Save and apply', () => {
+    const { project, rules } = setup(); const inner = path.join(project, 'inner'); fs.mkdirSync(inner); const claude = path.join(inner, 'CLAUDE.md'); const git = (...args: string[]) => execFileSync('git', args, { cwd: inner, stdio: 'ignore' });
+    const block = (text: string) => replaceRules('', text); const page = (text: string) => { const now = rules.read([project, inner]); rules.save(text, now.revision, now.targets, true); };
+    page('First'); expect(fs.existsSync(claude)).toBe(false);
+    // The file holds the rules alone, so taking them out would delete it.
+    fs.writeFileSync(claude, block('First')); git('init'); git('add', 'CLAUDE.md');
+    page('First'); expect(read(claude)).toBe(block('First'));
+    page('Second'); expect(read(claude)).toBe(block('Second')); expect(() => rules.verifyLaunch(inner)).not.toThrow();
+    // A checkout of an older commit.
+    fs.writeFileSync(claude, block('First')); expect(rules.launchRules(inner, true)).toBe('applied'); expect(read(claude)).toBe(block('Second'));
+    // Its own import of AGENTS.md changes nothing about that, and one without a block is still given none.
+    fs.writeFileSync(claude, '@AGENTS.md\n\n' + block('First')); page('Second'); expect(read(claude)).toBe('@AGENTS.md\n\n' + block('Second'));
+    fs.writeFileSync(claude, '# Mine\n'); page('Second'); expect(read(claude)).toBe('# Mine\n');
+    // Clearing the rules still takes them out everywhere.
+    fs.writeFileSync(claude, '# Mine\n\n' + block('Second')); page(''); expect(read(claude)).toBe('# Mine\n');
+  });
+  it('an untracked CLAUDE.md in a repository loses its doubled block, and one Git cannot tell about keeps it', () => {
+    const { project, rules } = setup(); const inner = path.join(project, 'inner'); fs.mkdirSync(inner); const claude = path.join(inner, 'CLAUDE.md');
+    const page = () => { const now = rules.read([project, inner]); rules.save('Shared instructions', now.revision, now.targets, true); };
+    page(); const block = replaceRules('# Mine\n', 'Shared instructions'); execFileSync('git', ['init'], { cwd: inner, stdio: 'ignore' });
+    fs.writeFileSync(claude, block); page(); expect(read(claude)).toBe('# Mine\n');
+    fs.writeFileSync(claude, block); fs.writeFileSync(path.join(inner, '.git', 'config'), '[broken'); page(); expect(read(claude)).toBe(block);
+  });
 });

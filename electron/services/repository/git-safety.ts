@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { execFileTree, type TreeError } from './process-tree';
 import { HubError } from '../cli/engine-adapter';
@@ -8,6 +9,17 @@ import { hostEnvironment } from '../cli/discovery';
 export const noHooksPath = () => process.platform === 'win32' ? 'NUL' : '/dev/null';
 /** fsmonitor and hooks off: enough for commands that never read file contents (`rev-parse`), without a lookup first. */
 export const noHookGitOptions = () => ['-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${noHooksPath()}`];
+/**
+ * Whether Git tracks the file (staged counts), whatever case its name was committed in. When Git cannot say (not
+ * installed, too slow, a repository it refuses), a file inside a repository counts as tracked. Synchronous, for callers
+ * that must not be interrupted between looking and writing (RulesService.save).
+ */
+export function gitTracks(file: string): boolean {
+  const directory = path.dirname(file);
+  try { execFileSync('git', ['-C', directory, ...noHookGitOptions(), 'ls-files', '--error-unmatch', '--', `:(icase)${path.basename(file)}`], { timeout: 5000, windowsHide: true, stdio: 'ignore', env: { ...hostEnvironment(), GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } }); return true; }
+  catch (error) { if ((error as { status?: number | null }).status === 1) return false; }
+  for (let cursor = directory; ; cursor = path.dirname(cursor)) { if (fs.existsSync(path.join(cursor, '.git'))) return true; if (path.dirname(cursor) === cursor) return false; }
+}
 /**
  * What a Git command printed; nothing when it exited non-zero (no repository, no match, no such blob). Fails closed when
  * the listing itself could not be read in full (too long, timed out, no Git): a filter missing from it would not be blanked.

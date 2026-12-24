@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { SharedRules, RulesTargetReference } from '../../../shared/hub';
 import { HubError } from '../cli/engine-adapter';
 import { keepBackup } from './file-backups';
+import { gitTracks } from '../repository/git-safety';
 
 const START = '<!-- coding-hub-rules:start -->';
 const END = '<!-- coding-hub-rules:end -->';
@@ -206,7 +207,9 @@ export class RulesService {
     for (const target of selected) for (const [name, expected] of [['CLAUDE.md', target.claudeHash], ['AGENTS.md', target.codexHash]]) {
       const before = this.readFile(path.join(target.directory, name)); if (before.fingerprint !== expected) throw new HubError('RULES_CHANGED', 'Project instructions changed since inspection. Reload to preserve those changes. Your unsaved rules remain in the editor.');
       // A CLAUDE.md whose folder gets the rules for Claude Code another way (covered) is given no block, so they come once.
-      const covered = name === 'CLAUDE.md' && !!content.trim() && this.covered(target.directory, before.text ?? '', content, coming);
+      // One Git tracks keeps the block it has, brought up to date: the project's other copies may lack that other way, and
+      // taking it out would change, or delete, a file of the repository.
+      const covered = name === 'CLAUDE.md' && !!content.trim() && this.covered(target.directory, before.text ?? '', content, coming) && !(before.text?.includes(START) && gitTracks(before.file));
       const result = replaceRules(before.text ?? '', covered ? '' : content); if (Buffer.byteLength(result) > 1024 * 1024) throw new HubError('RULES_FILE', 'Applying rules would exceed the 1 MiB instruction-file limit.');
       const after = before.text !== null && before.text.includes(START) && !result.trim() ? null : result;
       // A file that holds the current block already (applied() reads CRLF and LF alike) is left as it is: a worktree's
