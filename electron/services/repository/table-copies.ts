@@ -3,8 +3,8 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { ManagedWorktree, TableCopy } from '../../../shared/project-tools';
 import { HubError } from '../cli/engine-adapter';
-import { changes, currentTree, guardIgnored, indexFile, openRepo, type Repo, restoreFiles, runGit, snapshotRoot } from './turn-snapshots';
-import { isInside, PLAIN_EOL, worktreeGitFolder } from './worktrees';
+import { changes, currentTree, guardIgnored, openRepo, type Repo, restoreFiles, runGit, snapshotRoot } from './turn-snapshots';
+import { isInside, worktreeGitFolder } from './worktrees';
 
 /** Names a worktree as a Round Table seat's copy, and the project folder it copies; in the worktree's own Git folder, so it goes with it. */
 const MARKER = 'trace-table-copy.json';
@@ -15,6 +15,12 @@ const NEW_COPY_MS = 60 * 60_000;
 /** After the workspace is saved, before copies no channel uses any more are looked for. */
 const SWEEP_MS = 10_000;
 const refs = (id: string) => `refs/trace/table/${id}`;
+/**
+ * The project and its copies are read as the person's own Git reads them, unlike Undo's snapshots (byte for byte): the
+ * index says a file is unchanged by Git's rules, and a file read by others would then be a change its seat never made
+ * (every line of it, where Git for Windows writes CRLF).
+ */
+const repoOf = (root: string) => openRepo(root, true);
 
 /** The window's request for a seat's copy (projectTools). */
 export const tableCopySchema = z.object({ action: z.literal('table-copy'), directory: z.string().min(1).max(4096).refine((value) => path.isAbsolute(value) && !value.includes('\0')) }).strict();
@@ -67,7 +73,7 @@ export class TableCopies {
       try {
         const git = worktreeGitFolder(record.directory); if (!git) throw new HubError('TABLE_COPY_GIT', 'Git did not make this agent’s copy of the project. Try again.');
         await fs.promises.writeFile(path.join(git, MARKER), JSON.stringify({ project }));
-        await this.bring(record, project, true); await fs.promises.mkdir(folder, { recursive: true });
+        await this.bring(record, project); await fs.promises.mkdir(folder, { recursive: true });
       } catch (error) {
         // Nothing was done in it yet. One that cannot be removed stays listed under Worktrees.
         await this.remove(record).catch(() => {}); throw said(error);
@@ -85,33 +91,27 @@ export class TableCopies {
   /** What a seat changed in its copy since it was last made the same as the project; null when nothing. */
   collect(cwd: string): Promise<CopyPart | null> { return this.serial(async () => { try { return await this.keep(this.known(cwd).record); } catch (error) { throw said(error); } }); }
 
-  private async bring(record: ManagedWorktree, project: string, made = false) {
+  private async bring(record: ManagedWorktree, project: string) {
     const root = await snapshotRoot(project); if (!root) throw new HubError('TABLE_COPY_GIT', 'The project folder is no longer a Git repository.');
-    const from = await openRepo(root); const wanted = await currentTree(from); const head = (await runGit(from, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim();
-    const copy = await openRepo(record.directory);
-    // Already so, and written before: left alone, which spares the wait in `write`.
-    const same = !made && await currentTree(copy) === wanted && (await runGit(copy, ['rev-parse', 'HEAD'])).trim() === head; if (!same) await this.write(copy, wanted, head);
+    const from = await repoOf(root); const wanted = await currentTree(from); const head = (await runGit(from, ['rev-parse', '--verify', 'HEAD^{commit}'])).trim();
+    const copy = await repoOf(record.directory); await this.write(copy, wanted, head);
     // The copy's own tree, not `wanted`: a submodule is not checked out in it, and must not read as the seat's change.
     const base = (await runGit(copy, ['commit-tree', '--no-gpg-sign', '-p', head, '-m', 'Trace Round Table: the project as the agent was given it', await currentTree(copy)])).trim();
     await runGit(copy, ['update-ref', `${refs(record.id)}/base`, base]);
   }
   /**
    * The copy's files as `tree` has them, on `head`: what Git shows as changed there is then what it shows in the project.
-   * First as `head` has them, by Git's own checkout, attributes and all: its index then knows each file as it is on disk.
-   * Files written past that index (or the index reset with conversions off) read as changed where Git converts line
-   * endings: a part held files its seat never touched, and no copy could be removed (Windows). Then what `tree` has otherwise.
+   * First as `head` has them, by Git's own checkout, so its index knows each file as it is on disk: a file whose size
+   * alone is not what the index says reads as changed to Git, and a copy with one could not be removed.
    */
   private async write(copy: Repo, tree: string, head: string) {
     const committed = (await runGit(copy, ['rev-parse', '--verify', `${head}^{tree}`])).trim();
     const back = await changes(copy, await currentTree(copy), committed); await guardIgnored(copy, back.remove, back.write); await restoreFiles(copy, committed, { ...back, write: [] });
-    await runGit({ ...copy, attr: undefined }, [...PLAIN_EOL, '-c', 'submodule.recurse=false', 'reset', '-q', '--hard', head]);
-    // Git takes a file as old as its index for one that may have changed since, and compares its content, here without the
-    // conversions it was checked out with (`*.bat text eol=crlf`, Git LFS). From the next second on, the times tell them apart.
-    await new Promise((resolve) => setTimeout(resolve, 1020 - Date.now() % 1000)); const now = new Date(); await fs.promises.utimes(await indexFile(copy), now, now);
+    await runGit(copy, ['-c', 'submodule.recurse=false', 'reset', '-q', '--hard', head]);
     if (tree !== committed) { const plan = await changes(copy, committed, tree); await guardIgnored(copy, plan.remove, plan.write); await restoreFiles(copy, tree, plan); }
   }
   private async keep(record: ManagedWorktree): Promise<CopyPart | null> {
-    const copy = await openRepo(record.directory);
+    const copy = await repoOf(record.directory);
     const listed = (await runGit(copy, ['for-each-ref', '--format=%(refname)%00%(objectname)%00%(tree)%00%(parent)', refs(record.id)])).split('\n').map((line) => line.replace(/\r$/, '').split('\0')).filter((fields) => fields.length === 4)
       .map(([ref, commit, tree, parent]) => ({ name: ref.slice(ref.lastIndexOf('/') + 1), commit, tree, parent }));
     const base = listed.find((item) => item.name === 'base'); if (!base) return null;
@@ -144,7 +144,7 @@ export class TableCopies {
     }
   }
   private async remove(record: ManagedWorktree) {
-    await this.keep(record); const copy = await openRepo(record.directory);
+    await this.keep(record); const copy = await repoOf(record.directory);
     // Its files back as its last commit has them, so what is left is only what Git ignores, for WorktreeService to judge.
     await this.write(copy, (await runGit(copy, ['rev-parse', 'HEAD^{tree}'])).trim(), 'HEAD'); await runGit(copy, ['update-ref', '-d', `${refs(record.id)}/base`]);
     await this.worktrees.execute({ action: 'worktree-remove', id: record.id });
