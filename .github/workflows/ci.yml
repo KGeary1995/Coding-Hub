@@ -44,3 +44,11 @@ jobs:
           node scripts/channel-tools-smoke.cjs
           node scripts/run-pty-smoke.cjs
           node scripts/runner-smoke.cjs
+      # The Trace connector's relay in Cloudflare's own runtime, alone and with Trace's side of it (dist-electron, built above).
+      - name: Connector relay
+        working-directory: relay
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run test:trace

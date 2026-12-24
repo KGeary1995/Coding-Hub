@@ -110,6 +110,8 @@ import { remoteGuard } from './services/remote/remote-guard';
 import { RemoteWork, parseWork } from './services/remote/remote-work';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
+import { Connector } from './services/connector/connector';
+import { redactSecrets } from './services/bots/threats';
 import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from './services/remote/screen-sharing';
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
 import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './services/remote/mac-start-agent';
@@ -205,6 +207,7 @@ let hub: HubService | null = null;
 let remote: RemoteServer | null = null;
 let linked: LinkedComputers | null = null;
 let screens: ScreenSharing | null = null;
+let connector: Connector | null = null;
 let screenShare: ScreenShare | null = null;
 /** Start/stop requests from linked computers, waiting for the desktop window to carry them out. */
 const pendingControls = new Map<string, { resolve: (held?: 'held') => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
@@ -1676,7 +1679,7 @@ else app.whenReady().then(() => {
   hostHealth = new HostHealth(storageRoot);
   // About once a second: a main process blocked 250 ms or more is recorded with the job that ran (see timed()).
   mainStalls.start((ms, job) => hostHealth?.stall('main', 'main-stall', ms, job));
-  powerMonitor.on('suspend', () => mainStalls.skip()); powerMonitor.on('resume', () => { mainStalls.skip(); linked?.resumed(); });
+  powerMonitor.on('suspend', () => mainStalls.skip()); powerMonitor.on('resume', () => { mainStalls.skip(); linked?.resumed(); connector?.wake(); });
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu()));
   // The kept process lister starts a few seconds in, so the first Stop does not wait for PowerShell to start (windows-tree.ts).
   setTimeout(() => warmProcessList(), 5000).unref?.();
@@ -2103,9 +2106,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // A phone's and a linked computer's repository, checks and backups (remote-work.ts), with views of its own (never a window's) and the same refusals as the window's requests.
   const remoteFiles = new RepositoryFiles();
   const channelFactsOf = channelFactsMemo();
+  // Never browsed from a phone: Trace's storage and the Electron profile, and the agents' and tools' sign-ins in the home folder (remote-guard.ts).
+  const folderGuard = remoteGuard(() => [storageRoot, storageBase, profileRoot, ...['.claude', '.codex', '.ssh', '.aws', '.gnupg', path.join('.config', 'gh')].map((name) => path.join(homedir(), name)), ...[process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter((folder): folder is string => Boolean(folder))], [path.basename(storageRoot), path.basename(storageBase), path.basename(profileRoot)]);
   const remoteWork = new RemoteWork({ projects: () => remoteProjects(), files: remoteFiles, git: new RepositoryGit(remoteFiles), delivery: () => delivery, verification: () => verification, backups: () => backups,
-    // Never browsed from a phone: Trace's storage and the Electron profile, and the agents' and tools' sign-ins in the home folder (remote-guard.ts).
-    guard: remoteGuard(() => [storageRoot, storageBase, profileRoot, ...['.claude', '.codex', '.ssh', '.aws', '.gnupg', path.join('.config', 'gh')].map((name) => path.join(homedir(), name)), ...[process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter((folder): folder is string => Boolean(folder))], [path.basename(storageRoot), path.basename(storageBase), path.basename(profileRoot)]),
+    guard: folderGuard,
     hold: (kind) => {
       if (kind !== 'ship') { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); }
       if (kind !== 'backup' && backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');
@@ -2352,6 +2356,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'control-notice') { z.object({ action: z.literal('control-notice') }).strict().parse(payload); const text = controlNotice; const start = notStarted; controlNotice = null; notStarted = null; return text ? { message: text, ...(start ? { start } : {}) } : null; }
     if (action.startsWith('remote-')) return remoteControl(payload);
     if (action.startsWith('linked-')) return linkedRequest(payload);
+    if (action.startsWith('connector-')) { if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'The connector needs writable local storage.'); return connector.request(payload); }
     if (action === 'channel-transcript') return channelTranscript(z.object({ action: z.literal('channel-transcript'), sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId);
     if (action === 'channel-task-transcript') { const request = z.object({ action: z.literal('channel-task-transcript'), sessionId: z.string().min(1).max(100), mark: z.string().regex(/^Task t-[0-9a-f]{8}:$/) }).strict().parse(payload); return taskTranscript(request.sessionId, request.mark); }
     // Waiting (at most 2 s) for the logs' latest growth answers with current numbers in one ask.
@@ -2457,6 +2462,15 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     }
     listedProjects = { at: Date.now(), list: found }; return found;
   };
+  // The Trace connector (docs/plans/trace-connector.md): not shown or started without its preview file.
+  try {
+    connector = new Connector(storageRoot, systemCipher, {
+      channels: () => { const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); const folders = new Map(workspaceChannels().map((channel) => [channel.id, channel.directory ?? null])); return channelList().map((channel) => ({ sessionId: channel.sessionId, run: running.get(channel.sessionId) ?? null, name: channel.name, engine: channel.engine, agent: agentName(channel.sessionId, channel.engine as ChannelEngine), directory: folders.get(channel.sessionId) ?? null, waiting: Boolean(channelTools.waitingOf(channel.sessionId)) })); },
+      projects: () => remoteProjects(), refusal: (directory) => folderGuard.folderRefusal(directory), redact: (text) => redactSecrets(text).text,
+      joined: (name) => desktopAlert({ title: `${name} connected to Trace`, body: 'It sees nothing until you choose projects for it in Settings → Phone and computers → Assistants. Not you? Disconnect it there.', target: { view: 'settings', section: 'devices' } }, true),
+    });
+    connector.start();
+  } catch { hostHealth?.record('connector-unreadable'); }
   // The run history is a database read of up to 2000 runs: its folders are kept for half a minute (a page asks for a dozen).
   /** The usage records phones read (a channel's facts, Usage's longer windows): the database read is kept 15 seconds, as the channel list and a Usage page ask often. */
   let usageKept: { at: number; list: UsageRecord[] } | null = null;
@@ -2807,7 +2821,7 @@ app.on('before-quit', (event) => {
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
-    try { mainStalls.stop(); bots?.close(); botChats?.stop(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
+    try { mainStalls.stop(); bots?.close(); botChats?.stop(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); connector?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
       // From here every quit passes before-quit: this one's own, Windows' updater's (updates.quitting) and Squirrel's on a Mac.
       quitReady = true;

@@ -21,6 +21,7 @@ import { VSCodeCard } from '../VSCodeCard';
 import { EventHooksCard } from '../EventHooksCard';
 import { WorktreeManager } from '../WorktreeManager';
 import { PhoneAccessCard } from '../PhoneAccess';
+import { AssistantsCard } from '../Assistants';
 import { OtherComputersCard } from '../OtherComputers';
 import { DeviceSyncCard } from '../DeviceSync';
 import { UpdatesPanel } from '../UpdatesPanel';
@@ -72,7 +73,7 @@ function DevicesSection() {
   // The folder first, then the sync that uses it (until 1.65 the form saved both at once): the switch waits for a folder.
   const driveDirectory = useHubStore((state) => state.preferences.driveDirectory.trim()); const syncing = useHubStore((state) => Boolean(state.preferences.syncDevices));
   return <>
-    <PhoneAccessCard /><OtherComputersCard />
+    <PhoneAccessCard /><OtherComputersCard /><AssistantsCard />
     <SettingsCard title="Google Drive folder" icon={Cloud} caption="Settings, rules, templates, custom agents and usage follow you through this folder. Running channels and recorded output stay on each computer.">
       <PrefFolder field="driveDirectory" label="Local Drive folder" hint="Trace mirrors handoff notes into a subfolder; Drive for desktop uploads them." placeholder={MAC ? '/Users/you/Library/CloudStorage/GoogleDrive-you/My Drive/Coding Hub' : 'G:\\My Drive\\Coding Hub'} />
       <PrefSwitch field="syncDevices" on={(value) => Boolean(value)} disabled={!driveDirectory && !syncing} label="Sync settings, rules, templates and usage between computers" hint={driveDirectory ? 'Uses this Drive folder. Turn it on with the same folder on each computer.' : 'Choose a Local Drive folder first.'} />

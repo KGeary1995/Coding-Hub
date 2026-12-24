@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "trace-connector",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Needed for reading an assistant's published document safely (the sign-in library checks for it).
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  // Nothing about a call is kept.
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Relay"] }],
+  // Requests a minute from one address: strangers must not use up the free daily allowance easily.
+  "ratelimits": [
+    { "name": "SIGN_IN_LIMIT", "namespace_id": "4101", "simple": { "limit": 30, "period": 60 } },
+    { "name": "CALL_LIMIT", "namespace_id": "4102", "simple": { "limit": 240, "period": 60 } }
+  ],
+  // The computer's PUBLIC key (Trace shows it); given when deploying: --var TRACE_PUBLIC_KEY:<key>
+  "vars": { "TRACE_PUBLIC_KEY": "" }
+}

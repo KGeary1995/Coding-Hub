@@ -1,0 +1,122 @@
+import { createPublicKey, verify } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo, Socket } from 'node:net';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { challengeText, type ConnectorRequest, type RelayMessage, type TraceMessage } from '../../../shared/connector';
+import { acceptKey, frame, FrameReader } from '../remote/websocket';
+import { allowed } from '../workbench/backups';
+import { Connector, type ConnectorChannel } from './connector';
+
+const ends: (() => void)[] = []; afterEach(() => { for (const end of ends.splice(0)) end(); });
+const NONCE = Buffer.alloc(32, 7).toString('base64');
+const until = async <T,>(find: () => T | undefined | false | null) => { for (let tries = 0; tries < 200; tries++) { const found = find(); if (found) return found; await new Promise((done) => setTimeout(done, 10)); } throw new Error('It never came.'); };
+
+/** A stand-in for the relay that says whatever a test wants, right or wrong. */
+async function relay(options: { greet?: RelayMessage[]; accept?: boolean } = {}) {
+  const got: TraceMessage[] = []; const sockets: Socket[] = [];
+  const server = http.createServer(); server.on('upgrade', (request, socket: Socket) => {
+    sockets.push(socket); socket.on('error', () => {}); const reader = new FrameReader();
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey(request.headers['sec-websocket-key']!)}\r\n\r\n`);
+    socket.on('data', (data) => { for (const event of reader.push(data)) if (event.type === 'data') { const text = event.data.toString(); if (text === 'ping') continue; const message = JSON.parse(text) as TraceMessage; got.push(message); if (message.type === 'answer' && options.accept !== false) say({ type: 'ready', now: Date.now() }); } else if (event.type === 'close') socket.end(); });
+    for (const message of options.greet ?? [{ type: 'challenge', protocol: 1, nonce: NONCE } as const]) say(message);
+  });
+  const say = (message: RelayMessage | object) => sockets.at(-1)!.write(frame(Buffer.from(JSON.stringify(message)), 0x1));
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done)); ends.push(() => { for (const socket of sockets) socket.destroy(); server.close(); });
+  let number = 0;
+  /** Asks as an assistant would, and gives Trace's answer. */
+  const ask = async (message: object) => { const id = `q${++number}`; say({ id, deadline: Date.now() + 10_000, ...message }); return until(() => got.find((item) => item.type === 'result' && item.id === id)) as Promise<Extract<TraceMessage, { type: 'result' }>>; };
+  return { host: `127.0.0.1:${(server.address() as AddressInfo).port}`, got, sockets, say, ask, call: (grant: string, tool = 'list_channels', args: unknown = {}) => ask({ type: 'call', grant, tool, args }), code: (code: string, domain = 'claude.ai', name = 'Claude') => ask({ type: 'code', code, client: { name, domain } }) };
+}
+
+const HOME = path.join(path.parse(os.homedir()).root, 'work'); const at = (...parts: string[]) => path.join(HOME, ...parts);
+function trace(change: { preview?: boolean; encrypts?: boolean; root?: string } = {}) {
+  const root = change.root ?? fs.mkdtempSync(path.join(os.tmpdir(), 'connector-')); if (change.preview !== false) fs.writeFileSync(path.join(root, 'connector-preview'), '');
+  const channel = (sessionId: string, directory: string | null, more: Partial<ConnectorChannel> = {}): ConnectorChannel => ({ sessionId, run: 'r1', name: `Channel ${sessionId}`, engine: 'claude', agent: 'Claude Code', directory, waiting: false, ...more });
+  const world = { joined: vi.fn(), refused: [] as string[], projects: [{ directory: at('app'), name: 'app', open: true }, { directory: at('app', 'inner'), name: 'inner', open: false }, { directory: at('other'), name: 'other', open: false }], channels: [channel('one', at('app', 'src')), channel('two', at('other'))] };
+  const connector = new Connector(root, { available: () => change.encrypts !== false, encrypt: (text) => Buffer.from(text).reverse().toString('base64'), decrypt: (value) => Buffer.from(value, 'base64').reverse().toString() },
+    { channels: () => world.channels, projects: () => world.projects, refusal: (directory) => world.refused.includes(directory) ? 'This folder holds sign-ins.' : null, redact: (text) => text.replaceAll('sk-secret', '…'), joined: world.joined }, true);
+  ends.push(() => connector.stop());
+  return { root, connector, world, channel, ask: (request: ConnectorRequest) => connector.request(request) };
+}
+/** Trace connected to a relay, with Claude signed in and `app` shared. */
+async function connected() {
+  const far = await relay(); const near = trace(); near.ask({ action: 'connector-key' }); near.ask({ action: 'connector-address', address: `http://${far.host}/mcp` }); near.ask({ action: 'connector-enable', enabled: true });
+  await until(() => near.connector.status().state === 'connected');
+  const open = () => near.ask({ action: 'connector-sign-in', open: true }).signIn!.code;
+  const answer = await far.code(open()); const grant = (answer as { value: { grant: string } }).value.grant;
+  return { far, near, open, grant, share: (directory: string, on = true, id = grant) => near.ask({ action: 'connector-project', id, directory, on }), list: async (id = grant) => { const answer = await far.call(id); if (!answer.ok) throw new Error(answer.code); return (answer.value as { channels: { id: string; name: string; project: string; state: string }[] }).channels; } };
+}
+
+describe('the Trace connector', () => {
+  it('signs the relay’s challenge for the saved address with a key kept only encrypted, and leaves it out of backups', async () => {
+    const { far, near } = await connected(); const { publicKey } = near.connector.status();
+    const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(publicKey!, 'base64').toString('base64url') }, format: 'jwk' }); const answer = far.got.find((item) => item.type === 'answer')!;
+    expect(verify(null, Buffer.from(challengeText(far.host, NONCE)), key, Buffer.from((answer as { signature: string }).signature, 'base64'))).toBe(true);
+    const file = fs.readFileSync(path.join(near.root, 'connector.json'), 'utf8'); const plain = Buffer.from(JSON.parse(file).key, 'base64').reverse().toString(); expect(plain).toMatch(/^MC4CAQAw/); expect(file).not.toContain(plain);
+    expect(allowed('connector.json', true)).toBe(false); expect(JSON.stringify(near.connector.status())).not.toContain(plain);
+  });
+
+  it('does nothing without the preview file, or where the key cannot be encrypted', () => {
+    const hidden = trace({ preview: false }); expect(hidden.connector.status().preview).toBe(false); expect(() => hidden.ask({ action: 'connector-key' })).toThrow(/not available/); expect(fs.existsSync(path.join(hidden.root, 'connector.json'))).toBe(false);
+    expect(() => trace({ encrypts: false }).ask({ action: 'connector-key' })).toThrow(/cannot encrypt/); expect(() => trace().ask({ action: 'connector-enable', enabled: true })).toThrow(/enter its address/);
+  });
+
+  it('takes only a plain https address', () => {
+    const { ask } = trace(); expect(ask({ action: 'connector-address', address: ' trace.me.workers.dev ' }).host).toBe('trace.me.workers.dev'); expect(ask({ action: 'connector-address', address: 'https://Trace.me.workers.dev/mcp' }).host).toBe('trace.me.workers.dev');
+    for (const address of ['http://trace.me.workers.dev', 'https://a:b@trace.me.workers.dev', 'https://trace.me.workers.dev:8443', 'https://trace.me.workers.dev/other', 'https://trace.me.workers.dev/?x=1', 'https://10.0.0.1', 'https://localhost', 'wss://trace.me.workers.dev', 'nonsense', '']) expect(() => ask({ action: 'connector-address', address }), address).toThrow(/address the relay/);
+  });
+
+  it('signs in with the shown code, once; five wrong ones close it', async () => {
+    const { far, near, open } = await connected(); expect(near.world.joined).toHaveBeenCalledWith('Claude'); expect(near.connector.status().signIn).toBeNull();
+    const code = open(); expect(code).toMatch(/^\d{8}$/); const wrong = code === '00000000' ? '11111111' : '00000000';
+    expect(await far.code(code, 'evil.example')).toMatchObject({ ok: false, code: 'CLOSED' });
+    for (let left = 4; left > 0; left--) expect(await far.code(wrong)).toMatchObject({ ok: false, code: 'WRONG', message: expect.stringContaining(`${left} `) });
+    expect(await far.code(wrong)).toMatchObject({ code: 'CLOSED' }); expect(await far.code(code)).toMatchObject({ code: 'CLOSED' }); expect(near.connector.status().signIn).toBeNull();
+    const next = open(); expect(await far.code(next, 'chatgpt.com', 'Chat\u202eGPT\n')).toMatchObject({ ok: true }); expect(await far.code(next, 'chatgpt.com')).toMatchObject({ code: 'CLOSED' }); expect(near.connector.status().assistants.map((item) => item.name)).toEqual(['Claude', 'Chat GPT']);
+  });
+
+  it('a new sign-in sees nothing, and replaces the same maker’s earlier one', async () => {
+    const { far, near, open, share, list, grant } = await connected(); expect(await list()).toEqual([]); share(at('app')); expect(await list()).toHaveLength(1);
+    const answer = await far.code(open()) as { value: { grant: string } }; expect(await list(answer.value.grant)).toEqual([]); expect(await far.call(grant)).toMatchObject({ ok: false, code: 'GRANT' });
+    expect(near.connector.status().assistants).toHaveLength(1); await until(() => far.got.some((item) => item.type === 'grants' && item.ids.length === 1 && item.ids[0] === answer.value.grant));
+  });
+
+  it('lists only agents in the shared projects, by ids that belong to one run', async () => {
+    const { near, share, list } = await connected(); const { world, channel } = near; share(at('app'));
+    world.channels = [channel('one', at('app', 'src'), { name: 'Key sk-secret\n\u202eyes' }), channel('shell', at('app'), { engine: 'shell' }), channel('own', at('app'), { engine: 'custom' }), channel('inner', at('app', 'inner')), channel('beside', at('app-two')), channel('two', at('other')), channel('none', null), channel('off', at('app'), { run: null }), channel('asks', at('app'), { waiting: true })];
+    const seen = await list(); expect(seen.map(({ name, project, state }) => [name, project, state])).toEqual([['Key … yes', 'app', 'running'], ['Channel off', 'app', 'stopped'], ['Channel asks', 'app', 'waiting for the person']]);
+    expect(JSON.stringify(seen)).not.toMatch(/work|"one"|r1/); expect((await list())[0].id).toBe(seen[0].id); world.channels[0] = { ...world.channels[0], run: 'r2' }; expect((await list())[0].id).not.toBe(seen[0].id);
+    world.refused = [at('app')]; expect(await list()).toEqual([]); expect(() => share(at('app'))).toThrow(/holds sign-ins/); expect(() => share(at('nowhere'))).toThrow(/not one of/); world.refused = []; share(at('app'), false); expect(await list()).toEqual([]);
+  });
+
+  it('holds its own against a relay that lies', async () => {
+    const { far, near, grant, share, list } = await connected(); share(at('app'));
+    expect(await far.call('made-up')).toMatchObject({ code: 'GRANT' }); expect(await far.call(grant, 'send_message')).toMatchObject({ code: 'TOOL' }); expect(await far.call(grant, 'list_channels', { all: true })).toMatchObject({ code: 'ARGUMENTS' });
+    const call = { type: 'call', grant, tool: 'list_channels', args: {} }; const answers = (id: string) => far.got.filter((item) => item.type === 'result' && item.id === id);
+    far.say({ ...call, id: 'twice', deadline: Date.now() + 5000 }); far.say({ ...call, id: 'twice', deadline: Date.now() + 5000 }); await until(() => answers('twice').length === 2); expect(answers('twice').filter((item) => (item as { ok: boolean }).ok)).toHaveLength(1);
+    far.say({ ...call, id: 'late', deadline: Date.now() - 1 }); far.say({ ...call, id: 'far', deadline: Date.now() + 86_400_000 }); expect(await until(() => answers('far')[0])).toMatchObject({ code: 'LATE' }); expect(answers('late')[0]).toMatchObject({ code: 'LATE' });
+    for (let count = 0; count < 60; count++) await far.call(grant); expect(await far.call(grant)).toMatchObject({ code: 'BUSY' });
+    const before = far.sockets.length; far.say({ type: 'run', command: 'rm' }); await until(() => far.sockets.length > before); await until(() => near.connector.status().state === 'connected'); await expect(list()).rejects.toThrow('BUSY');
+  });
+
+  it('answers no question before the relay has taken its signature', async () => {
+    const far = await relay({ greet: [{ type: 'ready', now: Date.now() }, { type: 'call', id: 'early', deadline: Date.now() + 5000, grant: 'x', tool: 'list_channels', args: {} }] }); const near = trace();
+    near.ask({ action: 'connector-key' }); near.ask({ action: 'connector-address', address: `http://${far.host}` }); near.ask({ action: 'connector-enable', enabled: true });
+    await until(() => far.sockets.length); await new Promise((done) => setTimeout(done, 100)); expect(far.got).toEqual([]); expect(near.connector.status().state).not.toBe('connected');
+  });
+
+  it('Disconnect works at once and is told to the relay; access ends after 90 days; Remove deletes the key', async () => {
+    const { far, near, grant, list } = await connected(); const now = Date.now(); vi.spyOn(Date, 'now').mockReturnValue(now + 91 * 86_400_000);
+    try { far.say({ type: 'call', id: 'old', deadline: Date.now() + 5000, grant, tool: 'list_channels', args: {} }); expect(await until(() => far.got.find((item) => item.type === 'result' && item.id === 'old'))).toMatchObject({ code: 'GRANT' }); } finally { vi.restoreAllMocks(); }
+    expect(await list()).toEqual([]); near.ask({ action: 'connector-disconnect', id: grant }); await expect(list()).rejects.toThrow('GRANT'); expect(far.got.filter((item) => item.type === 'grants').at(-1)).toEqual({ type: 'grants', ids: [] });
+    expect(near.ask({ action: 'connector-remove' })).toMatchObject({ publicKey: null, host: null, enabled: false, state: 'off' }); expect(fs.existsSync(path.join(near.root, 'connector.json'))).toBe(false);
+  });
+
+  it('connects again by itself, and after a restart with the same key', async () => {
+    const { far, near, share, list } = await connected(); share(at('app')); far.sockets.at(-1)!.destroy(); await until(() => near.connector.status().state !== 'connected'); await until(() => near.connector.status().state === 'connected'); expect(await list()).toHaveLength(1);
+    near.connector.stop(); const again = trace({ root: near.root }); again.connector.start(); await until(() => again.connector.status().state === 'connected'); expect(await list()).toHaveLength(1);
+  });
+});
