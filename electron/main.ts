@@ -791,6 +791,8 @@ function testDiscord(): { api: string } | null {
   const value = process.env.CODING_HUB_TEST_DISCORD; if (!value || app.isPackaged) return null;
   try { const url = new URL(value); return url.protocol === 'http:' && url.hostname === '127.0.0.1' ? { api: url.href.replace(/\/+$/, '') } : null; } catch { return null; }
 }
+/** Lets the connector's relay be on this computer, without HTTPS (scripts/connector-smoke.cjs): a copy run from source alone, as above. */
+const testConnector = () => process.env.CODING_HUB_TEST_CONNECTOR === '1' && !app.isPackaged;
 /** Bot webhooks on this computer, 127.0.0.1 only (docs/bots.md, section 5.3); the phone server takes them over Tailscale too. */
 const localHooks = new LocalHookServer((routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 }, BOT_HOOK_PORT);
 /** The bots' CLIs as last found (prepare, below). */
@@ -2478,7 +2480,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       replies: (sessionId, count) => channelReplies(sessionId, count, Infinity), wait: (sessionId, seconds) => channelTools.waitFor(sessionId, seconds), tasks: () => tasks.list(),
       projects: () => remoteProjects(), refusal: (directory) => folderGuard.folderRefusal(directory), redact: (text) => redactSecrets(text).text,
       joined: (name) => desktopAlert({ title: `${name} connected to Trace`, body: 'It sees nothing until you choose projects for it in Settings → Phone and computers → Assistants. Not you? Disconnect it there.', target: { view: 'settings', section: 'devices' } }, true),
-    });
+    }, testConnector());
     connector.start();
   } catch { hostHealth?.record('connector-unreadable'); }
   // The run history is a database read of up to 2000 runs: its folders are kept for half a minute (a page asks for a dozen).

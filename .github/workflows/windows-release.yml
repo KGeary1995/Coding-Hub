@@ -78,6 +78,7 @@ jobs:
       - run: node scripts/remote-smoke.cjs
         timeout-minutes: 10
       - run: node scripts/linked-bots-smoke.cjs
+      - run: node scripts/connector-smoke.cjs
       - run: node scripts/screen-smoke.cjs
       - run: node scripts/screen-service-smoke.cjs
       - run: node scripts/phone-screen-smoke.cjs

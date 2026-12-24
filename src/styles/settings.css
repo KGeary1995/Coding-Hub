@@ -57,7 +57,7 @@
 .link-this > * { margin: 0; }
 .link-this > :is(.button, .ui-check, .ui-switch-line) { justify-self: start; }
 /* What assistants asked for (the Trace connector's log): one line a call, in a box of its own that scrolls. */
-.connector-log { display: grid; gap: 4px; max-height: 240px; overflow: auto; padding: 0; list-style: none; font: var(--tr-t-small); overflow-wrap: anywhere; }
+.connector-log { display: grid; gap: 4px; max-height: 240px; margin: 8px 0 0; overflow: auto; padding: 0; list-style: none; font: var(--tr-t-small); overflow-wrap: anywhere; }
 .connector-log time { color: var(--tr-fg-muted); font-variant-numeric: tabular-nums; }
 
 /* Higher contrast: the wells this sheet draws take the stronger line that shared rows take. */
