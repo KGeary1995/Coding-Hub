@@ -54,6 +54,32 @@ describe('a seat’s own copy of the project (table-copies.ts)', () => {
     put(copy.folder, 'b.txt', 'b\n'); await copies.collect(copy.folder); expect(await copies.refresh(copy.folder)).toBeNull(); expect(read(copy.folder, 'b.txt')).toBeNull();
   });
 
+  it.each([['CRLF, as Git for Windows checks files out', '\r\n', 'true', true], ['CRLF, checked out this second', '\r\n', 'true', false], ['LF where Git would write CRLF', '\n', 'true', true], ['LF', '\n', 'false', true]])('holds only what the seat changed, and can be removed: files with %s', async (_name, eol, autocrlf, settled) => {
+    const { project, put, read, service, copies } = setup(); const lines = (...items: string[]) => items.map((item) => item + eol).join('');
+    // The person's own Git settings, which `git` in setup() overrides.
+    const own = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+    own(project, 'config', 'core.autocrlf', autocrlf); put(project, '.gitattributes', '*.bat text eol=crlf\n'); for (const name of ['a.txt', 'b.txt', 'c.txt', 'd.txt']) put(project, name, lines('one', 'two', 'three')); put(project, 'run.bat', 'echo one\r\necho two\r\n');
+    own(project, 'add', '.'); own(project, 'commit', '-m', 'second');
+    // Git reads a file as old as its index again; a status from the next second on (Trace asks for one all the time) settles that.
+    if (settled) { await new Promise((resolve) => setTimeout(resolve, 1050)); own(project, 'status'); }
+    put(project, 'c.txt', lines('one', 'two', 'three', 'not committed')); const before = own(project, 'status', '--porcelain'); expect(before).toBe(' M c.txt\n');
+    const copy = await copies.create(project); const sameStatus = () => { if (settled) expect(own(copy.folder, 'status', '--porcelain')).toBe(before); }; sameStatus(); expect(read(copy.folder, 'c.txt')).toBe(read(project, 'c.txt')); expect(await copies.collect(copy.folder)).toBeNull();
+    for (const round of ['first', 'second']) {
+      put(copy.folder, 'a.txt', read(copy.folder, 'a.txt')!.replace('two', round)); put(copy.folder, 'c.txt', read(copy.folder, 'c.txt')!.replace('two', round)); own(copy.folder, 'status');
+      const part = (await copies.collect(copy.folder))!; expect(part.files).toEqual(['a.txt', 'c.txt']);
+      // One line of each, not every line of a file whose line endings differ.
+      expect(own(project, 'show', '--numstat', '--format=', part.commit).trim().split('\n')).toEqual(['1\t1\ta.txt', '1\t1\tc.txt']);
+      expect(await copies.refresh(copy.folder)).toBeNull(); sameStatus(); expect(await copies.collect(copy.folder)).toBeNull();
+    }
+    await copies.sweep(); expect(service.list()).toEqual([]); expect(fs.existsSync(copy.directory)).toBe(false); expect(own(project, 'status', '--porcelain')).toBe(before);
+  });
+
+  it('never deletes a file the seat told Git to ignore: the copy stays instead', async () => {
+    const { project, put, read, service, copies } = setup(); const copy = await copies.create(project); await copies.refresh(copy.folder);
+    put(copy.folder, '.gitignore', 'secret.env\nbuild/\nown.log\n'); put(copy.folder, 'own.log', 'kept nowhere else\n'); await copies.sweep();
+    expect(service.list().map((item) => item.id)).toEqual([copy.id]); expect(read(copy.folder, 'own.log')).toBe('kept nowhere else\n');
+  });
+
   it('keeps a seat’s own commits as part of what it changed', async () => {
     const { project, put, git, copies } = setup(); const copy = await copies.create(project);
     put(copy.folder, 'c.txt', 'c\n'); git(copy.folder, 'add', '.'); git(copy.folder, 'commit', '-m', 'committed anyway');

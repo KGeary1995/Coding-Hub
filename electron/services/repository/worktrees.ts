@@ -108,6 +108,8 @@ async function removable(repository: string, directory: string) {
   const paths = !fs.existsSync(path.join(directory, '.gitmodules')) ? [] : (await git(directory, ['config', '--file', '.gitmodules', '--get-regexp', '^submodule\\..*\\.path$']).catch(() => '')).split(/\r?\n/).flatMap((line) => line.includes(' ') ? [line.slice(line.indexOf(' ') + 1)] : []);
   if (fs.existsSync(path.join(gitDirectory, 'modules')) || paths.some((item) => fs.existsSync(path.join(directory, item, '.git')))) throw new HubError('WORKTREE_SUBMODULES', 'This worktree has submodules checked out, so Git will not remove it by itself. Check that nothing in it is needed, then remove it with git worktree remove --force.');
 }
+/** A Round Table seat's copy (`isolated`, table-copies.ts) has line endings as Git stores them, not CRLF as Git for Windows writes them: its files are read back with no conversion, so every line of a file a seat edits would count as changed. */
+export const PLAIN_EOL = ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf'];
 export class WorktreeService {
   private busy = false; private removal: ManagedWorktree | null = null;
   get active() { return this.busy; }
@@ -155,7 +157,7 @@ export class WorktreeService {
         // Recorded first: a checkout that fails or times out can still leave a worktree and branch behind, which Trace
         // must then remove or at least list.
         try { this.save([...records, record]); } catch { throw new HubError('WORKTREE_STORAGE', 'Worktree records could not be saved, so no worktree was created. Check that Trace’s data folder is writable.'); }
-        try { await git(repository, [...(isolated ? await readOnlyGitOptions(repository) : []), 'worktree', 'add', '-b', branch, directory, 'HEAD'], true); }
+        try { await git(repository, [...(isolated ? [...await readOnlyGitOptions(repository), ...PLAIN_EOL] : []), 'worktree', 'add', '-b', branch, directory, 'HEAD'], true); }
         catch (error) {
           // The new branch is at HEAD and nothing was done in the new folder yet, so forcing both away loses no work.
           let left = false;

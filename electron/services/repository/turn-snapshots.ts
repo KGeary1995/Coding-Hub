@@ -66,11 +66,14 @@ export async function snapshotRoot(folder: string): Promise<string | null> {
   } catch { return null; }
 }
 
+/** The working tree's own index file. */
+const indexFile = async (repo: Repo) => path.resolve(repo.root, (await run(repo, ['rev-parse', '--git-path', 'index'])).trim());
 /** A temporary index for `work`, started from a copy of the person's (its file stats spare rereading every file) or empty. */
 async function withIndex<T>(repo: Repo, copy: boolean, work: (index: string) => Promise<T>): Promise<T> {
   const folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'trace-undo-')); const index = path.join(folder, 'index');
   try {
-    if (copy) { const real = path.resolve(repo.root, (await run(repo, ['rev-parse', '--git-path', 'index'])).trim()); await fs.promises.copyFile(real, index).catch(() => { /* No commits or files yet: an empty index. */ }); }
+    // With its time, which Git reads: a file no older than its index is compared by content. (Linux gives a copied file the time of the copy.)
+    if (copy) { const real = await indexFile(repo); await fs.promises.copyFile(real, index).then(async () => { const { atime, mtime } = await fs.promises.stat(real); await fs.promises.utimes(index, atime, mtime); }).catch(() => { /* No commits or files yet: an empty index. */ }); }
     return await work(index);
   } finally { await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => {}); }
 }
@@ -181,7 +184,7 @@ async function restoreFiles(repo: Repo, to: string, { remove, write, count }: Aw
 }
 
 /** Shared with a Round Table's copies of the project (table-copies.ts), which are read and written the same way. */
-export { changes, currentTree, guardIgnored, open as openRepo, restoreFiles, run as runGit, type Repo };
+export { changes, currentTree, guardIgnored, indexFile, open as openRepo, restoreFiles, run as runGit, type Repo };
 
 /** How long a message or Enter waits for its turn's snapshot before it goes anyway (the snapshot then may hold some of the turn). */
 export const TURN_WAIT_MS = 3000;
