@@ -544,14 +544,16 @@ export function TableBar({ leadEngine, table, busy, onRequest, seats: given, sho
   // but "Your turn" beside "… is working" read as two answers to one question: the bar says who is writing. A message
   // can still be sent; it waits as any message sent to a busy table does.
   // The one writing is a hidden seat when its state says so (the lead has no state of its own here), else the lead.
+  /** Who works after the discussion: everyone (each its part, then the lead combines them), or the driver alone. */
+  const everyone = table.work === 'everyone'; const acting = table.stage === 'parts' ? { who: 'Everyone', what: 'doing their part' } : { who: driver.name, what: table.stage === 'combining' ? 'combining the work' : 'making the changes' };
   const writing = seats.find((seat) => seat.state === 'working') ?? seats.find((seat) => seat.lead) ?? driver;
-  const status = table.phase === 'idle' && busy ? `${writing.name} is working` : table.phase === 'discussing' ? `Round ${table.round} of ${table.rounds}` : table.phase === 'acting' ? `${driver.name} making the changes` : table.phase === 'idle' && table.agreed ? (many ? 'They all agree. Your turn' : 'They agree. Your turn') : PHASE(many)[table.phase];
+  const status = table.phase === 'idle' && busy ? `${writing.name} is working` : table.phase === 'discussing' ? `Round ${table.round} of ${table.rounds}` : table.phase === 'acting' ? `${acting.who} ${acting.what}` : table.phase === 'idle' && table.agreed ? (many ? 'They all agree. Your turn' : 'They agree. Your turn') : PHASE(many)[table.phase];
   // In a narrow tile the token counts, then who drives, leave the bar (chat.css): there they are this tooltip, and still read out.
   // Narrower still, Rounds, Stop and Show keep only their field or icon, and then the title leaves: their words stay their names,
   // and each has a tooltip, as every control that shows only an icon has.
   // "Edits files", as the select and each message's label say it (before 1.72 the bar said drives and the label Driver).
   // While the driver works the others have no turn: "review" read as if they were at work too.
-  const roles = `${driver.name} edits files · ${joinNames(others.map((seat) => seat.name))} ${table.phase === 'acting' ? `${others.length === 1 ? 'waits' : 'wait'} for your next message` : others.length === 1 ? 'reviews' : 'review'}`;
+  const roles = everyone ? `Everyone does their part · ${driver.name} combines the work` : `${driver.name} edits files · ${joinNames(others.map((seat) => seat.name))} ${table.phase === 'acting' ? `${others.length === 1 ? 'waits' : 'wait'} for your next message` : others.length === 1 ? 'reviews' : 'review'}`;
   const about = counted.length ? `${roles}. New tokens today: ${counted.map((seat) => `${seat.name} ${counts(seat)}`).join(' · ')}${counted.some((seat) => seat.tokens === null) ? ' (—: not measured yet)' : ''}` : roles;
   const swap = others[0]; const stopAll = many ? 'all' : 'both';
   // Grouped, so a narrow tile wraps whole groups, never one control alone: who sits there and where the table is (the
@@ -559,21 +561,21 @@ export function TableBar({ leadEngine, table, busy, onRequest, seats: given, sho
   // and Close. The token counts are the first group's tooltip and are read out, not drawn (1.72: the bar held 13 items).
   // A seat that is simply running is not listed: only a state that asks something of the person.
   const notable = hidden.filter((seat) => seat.state && seat.state !== 'running');
-  const statusWords = table.phase === 'acting' ? <><span className="table-acting-who">{driver.name} </span><span className="table-acting-what">making the changes</span></> : status;
-  return <BarFold className="table-bar" toggle="Round Table controls" summary={<span className="chain-summary" aria-live="polite" title={about}>{table.phase === 'acting' ? `${driver.name} making the changes` : status}</span>}>
+  const statusWords = table.phase === 'acting' ? <><span className="table-acting-who">{acting.who} </span><span className="table-acting-what">{acting.what}</span></> : status;
+  return <BarFold className="table-bar" toggle="Round Table controls" summary={<span className="chain-summary" aria-live="polite" title={about}>{status}</span>}>
     <span className="table-group table-lead" title={about}>
       <SeatDots seats={seats} />
       <strong>Round Table</strong>
       <span className="table-status" aria-live="polite">{statusWords}</span>
       <span className="table-roles">{roles}</span>
       {counted.length > 0 && <span className="table-tokens tnum">New tokens today: {counted.map((seat, index) => <Fragment key={seat.id || index}>{index > 0 && ' · '}{seat.name} {counts(seat)}</Fragment>)}</span>}
-      <HelpTip label="About a discussion Round Table" text={`Each message goes to every seat; then they answer each other for up to the chosen rounds. Then only ${driver.name} works and edits files; the others stay read-only and wait for your next message. For work shared between agents, give each its own channel.`} /></span>
+      <HelpTip label="About a discussion Round Table" text={`Each message goes to every seat; then they answer each other for up to the chosen rounds. ${everyone ? `Then everyone does the part they agreed on at the same time, each in its own copy of the project, and ${driver.name} combines the work in the project folder.` : `Then only ${driver.name} works and edits files; the others stay read-only and wait for your next message.${onSeats ? ' To have all of them work, choose “Everyone does their part” under Seats.' : ''}`}`} /></span>
     {notable.length > 0 && <span className="table-group">
       {notable.map((seat) => <span key={seat.id} className={`table-partner ${seat.state === 'needs approval' ? 'waiting' : ''}`} title={`${seat.name} runs in the background in this channel`}><b className={seatTone('seat-text', seat)}>{seat.name}</b> {seat.state}</span>)}</span>}
     <span className="table-group">
-      {!many && swap && <button className="quiet-button small" title={`Let ${swap.name} edit files and make ${driver.name} the reviewer`} onClick={() => run({ action: 'table-driver', driver: swap.engine, ...(table.seats && swap.id ? { seat: swap.id } : {}) })}><ArrowLeftRight size={13} /><span className="table-swap">Swap</span></button>}
-      {many && <label className="table-rounds" title="The agent that edits files; the others review and stay read-only"><span className="table-label">Edits files</span><select aria-label="Agent that edits files" value={driver.id} onChange={(event) => { const next = seats.find((seat) => seat.id === event.target.value); if (next) run({ action: 'table-driver', driver: next.engine, seat: next.id }); }}>{seats.map((seat) => <option key={seat.id} value={seat.id}>{seat.name}</option>)}</select></label>}
-      <label className="table-rounds" title={`Rounds: how many times each agent replies to the ${many ? 'others' : 'other'}`}><span className="table-label">Rounds</span><select value={table.rounds} onChange={(event) => run({ action: 'table-rounds', rounds: Number(event.target.value) })}>{[0, 1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count}</option>)}</select></label>
+      {!many && !everyone && swap && <button className="quiet-button small" title={`Let ${swap.name} edit files and make ${driver.name} the reviewer`} onClick={() => run({ action: 'table-driver', driver: swap.engine, ...(table.seats && swap.id ? { seat: swap.id } : {}) })}><ArrowLeftRight size={13} /><span className="table-swap">Swap</span></button>}
+      {many && !everyone && <label className="table-rounds" title="The agent that edits files; the others review and stay read-only"><span className="table-label">Edits files</span><select aria-label="Agent that edits files" value={driver.id} onChange={(event) => { const next = seats.find((seat) => seat.id === event.target.value); if (next) run({ action: 'table-driver', driver: next.engine, seat: next.id }); }}>{seats.map((seat) => <option key={seat.id} value={seat.id}>{seat.name}</option>)}</select></label>}
+      <label className="table-rounds" title={`Rounds: how many times each agent replies to the ${many ? 'others' : 'other'}`}><span className="table-label">Rounds</span><select value={table.rounds} onChange={(event) => run({ action: 'table-rounds', rounds: Number(event.target.value) })}>{[...(everyone ? [] : [0]), 1, 2, 3, 4, 5].map((count) => <option key={count} value={count}>{count}</option>)}</select></label>
       {onSeats && <button className="quiet-button small table-seats-button" disabled={busy} title={busy ? 'Seats can be changed when the Round Table is not working' : 'Add or remove agents, and change their names, instructions and models'} onClick={onSeats}><Settings2 size={13} /><span className="table-label">Seats</span></button>}</span>
     <span className="table-group table-end">
       {busy && <button className="button danger small chain-act" title={`Stop ${stopAll} agents and the discussion (Esc in the empty message box)`} onClick={() => run({ action: 'table-stop' })}><Square size={12} /><span className="table-label">Stop {stopAll}</span></button>}

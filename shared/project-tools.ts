@@ -1,4 +1,6 @@
 export interface ManagedWorktree { id: string; repository: string; directory: string; branch: string; createdAt: string }
+/** A Round Table seat's own copy of the project (electron/services/repository/table-copies.ts). `folder`: where the seat runs in it. */
+export interface TableCopy extends ManagedWorktree { folder: string }
 /**
  * Setting up a new worktree before its agent starts (electron/services/repository/worktree-setup.ts): its dependencies
  * installed from its lockfile, then the project's own setup if the person set one. `done` all of it ran; `skipped`
@@ -24,6 +26,6 @@ export function setupNote(result: WorktreeSetupResult) {
 export const SETUP_NOTE_LABEL = 'Tell the agent about the setup';
 /** The steps of a project's setup in a few words, as the person set them: shown before a worktree is made. */
 export function projectSetupText(setup: Pick<WorktreeProjectSetup, 'copy' | 'command'>) { return [setup.copy.length ? `copy ${setup.copy.join(', ')} from the main folder` : '', setup.command ? `run ${setup.command}` : ''].filter(Boolean).join(', then '); }
-export type ProjectToolsRequest = { action: 'worktree-list' } | { action: 'worktree-create'; directory: string } | { action: 'worktree-remove'; id: string } | { action: 'worktree-setup'; id: string } | { action: 'worktree-setup-stop'; id: string }
+export type ProjectToolsRequest = { action: 'worktree-list' } | { action: 'worktree-create'; directory: string } | { action: 'worktree-remove'; id: string } | { action: 'table-copy'; directory: string } | { action: 'worktree-setup'; id: string } | { action: 'worktree-setup-stop'; id: string }
   | { action: 'worktree-project-setup'; directory: string } | { action: 'worktree-project-setup-save'; directory: string; copy: string[]; command: string | null };
-export type ProjectToolsResponse = ManagedWorktree[] | ManagedWorktree | WorktreeSetupResult | WorktreeProjectSetup | null;
+export type ProjectToolsResponse = ManagedWorktree[] | ManagedWorktree | TableCopy | WorktreeSetupResult | WorktreeProjectSetup | null;

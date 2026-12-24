@@ -190,6 +190,11 @@ export interface RoundTableState {
   partner: { sessionId: string; runId: string; engine: SeatEngine };
   /** `gemini` from 1.39: a Gemini seat can lead and edit. */
   driver: SeatEngine; rounds: number; round: number;
+  /**
+   * `work`: after a discussion everyone does their part, each seat but the lead in its own copy of the project, and the lead
+   * combines them (from 1.95); absent, the driver works alone. `stage`: which of the two is under way, in phase `acting`.
+   */
+  work?: 'everyone'; stage?: 'parts' | 'combining';
   /** joining: the leading agent summarizes for the newcomer; answering: both answer the person; discussing: they answer each other. */
   /** `acting`: the discussion is over and the driver is carrying out what the person asked (from 1.29). */
   phase: 'joining' | 'answering' | 'discussing' | 'acting' | 'idle';
@@ -232,7 +237,7 @@ export type ChatRequest =
     /** From 1.26: every seat, the lead's own entry included (in any place), with what the person set for each; `partner` and `planner` are then not read. Absent: Claude Code with Codex, or planner, builder and reviewer, as before 1.26. */
     seats?: SeatReference[]; driverSeat?: string;
     /** A saved table seated again (after a restart, or a seat started again): both conversations resumed, so no joining summary. */
-    rejoin?: true }
+    rejoin?: true; work?: 'everyone' }
   /** A hierarchy table's plan: approve it (the builder starts), or send it back with what to change. */
   | { action: 'table-plan'; sessionId: string; runId: string; approve: boolean; note: string }
   /** Picks a stopped hierarchy table up at its step; `skipChallenge`: a stopped challenge is left out instead. */
@@ -258,7 +263,7 @@ export type ChatRequest =
    * hierarchy between tasks (idle or done) to add, remove or change duties, and at rest to change names or instructions.
    * The lead stays. Every seat is told about the table again with its next message.
    */
-  | { action: 'table-seats'; sessionId: string; runId: string; seats: SeatReference[]; driverSeat?: string }
+  | { action: 'table-seats'; sessionId: string; runId: string; seats: SeatReference[]; driverSeat?: string; work?: 'everyone' }
   | { action: 'table-rounds'; sessionId: string; runId: string; rounds: number }
   /** Stops both agents and the discussion; the table stays open. */
   | { action: 'table-stop'; sessionId: string; runId: string }

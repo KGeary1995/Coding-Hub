@@ -18,7 +18,7 @@ export interface SeatView {
   driver: boolean;
   /** The avatar class: its engine's, or the planner's for the seat that plans. */
   colour: SeatColour;
-  /** What its messages say beside its name: 'driver' or 'reviewer' (discussion), or what it does (hierarchy). */
+  /** What its messages say beside its name: 'driver' or 'reviewer' (discussion; where everyone does their part only the lead has one), or what it does (hierarchy). */
   role?: string;
   /** A second (fourth …) seat of the same colour: drawn in a lighter shade of it, so two Codex seats can be told apart (withShades). */
   shade?: boolean;
@@ -50,7 +50,7 @@ function seatViewsOf(table: RoundTableState, leadEngine: SeatEngine, legacy: Leg
     const driverId = hierarchy ? undefined : table.driverSeat ?? table.seats.find((seat) => seat.engine === table.driver)?.sessionId;
     return table.seats.map((seat, index) => {
       const duties = hierarchy ? seat.duties ?? [] : []; const driver = seat.sessionId === driverId; const name = names[index];
-      return { id: seat.sessionId, engine: seat.engine, lead: index === 0, name, working: name, duties, driver, colour: hierarchy && duties.includes('plan') ? 'planner' as const : seat.engine, role: hierarchy ? dutyRole({ engine: seat.engine, duties }, name) : driver ? 'driver' : 'reviewer' };
+      return { id: seat.sessionId, engine: seat.engine, lead: index === 0, name, working: name, duties, driver, colour: hierarchy && duties.includes('plan') ? 'planner' as const : seat.engine, role: hierarchy ? dutyRole({ engine: seat.engine, duties }, name) : table.work === 'everyone' ? driver ? 'Leads' : undefined : driver ? 'driver' : 'reviewer' };
     });
   }
   const partner = table.partner.engine;

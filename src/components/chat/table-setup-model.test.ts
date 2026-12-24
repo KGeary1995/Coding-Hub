@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { tablePresetSchema } from '../../../shared/schemas';
 import { BUILT_IN_PRESETS, type TablePreset } from '../../../shared/table-seats';
 import type { EditableSeat } from '../../runtime/round-table';
-import { addSeat, type Draft, draftFromPreset, draftFromTable, draftProblem, patchSeat, pickPreset, placeholders, removePreset, removeSeat, roomNote, runSetup, saveAsPreset, setDriver, setDuty, type SetupDeps, toPlan, toPreset, updatePreset, withKind } from './table-setup-model';
+import { addSeat, type Draft, draftFromPreset, draftFromTable, draftProblem, patchSeat, pickPreset, placeholders, removePreset, removeSeat, roomNote, runSetup, saveAsPreset, setDriver, setWork, setDuty, type SetupDeps, toPlan, toPreset, updatePreset, withKind } from './table-setup-model';
 
 const discussion = BUILT_IN_PRESETS.find((preset) => preset.kind === 'discussion')!; const hierarchy = BUILT_IN_PRESETS.find((preset) => preset.kind === 'hierarchy')!;
 const mine: TablePreset = { id: 'mine-1', name: 'Two reviewers', kind: 'hierarchy', rounds: 3, seats: [{ engine: 'claude', model: '', duties: ['build'] }, { engine: 'claude', model: '', duties: ['plan'] }, { engine: 'codex', model: '', duties: ['review'] }, { engine: 'claude', model: '', duties: ['review'] }] };
@@ -119,7 +119,12 @@ describe('starting, opening and applying', () => {
     draft = setDriver(patchSeat(addSeat(draft, 8), 1, { model: 'gpt-6' }), 1); draft = { ...draft, rounds: 3 };
     expect(await runSetup({ type: 'edit', leadId: 'lead' }, draft, calls)).toBeNull();
     const [kind, lead, plan] = calls.calls[0] as ['change', string, ReturnType<typeof toPlan>]; expect(kind).toBe('change'); expect(lead).toBe('lead');
-    expect(plan).toEqual({ seats: [{ engine: 'claude', model: '', session: 'lead' }, { engine: 'codex', model: 'gpt-6', name: 'Skeptic', session: 'b' }, { engine: 'claude', model: '' }], driver: 1, rounds: 3 });
+    expect(plan).toEqual({ seats: [{ engine: 'claude', model: '', session: 'lead' }, { engine: 'codex', model: 'gpt-6', name: 'Skeptic', session: 'b' }, { engine: 'claude', model: '' }], driver: 1, work: 'driver', rounds: 3 });
+  });
+  it('everyone doing their part has the lead combine the work and needs a round; it goes with the preset and the plan', () => {
+    const shared = setWork({ ...setDriver(draftFromPreset(discussion), 1), rounds: 0 }, true); expect(shared).toMatchObject({ work: 'everyone', driver: 0, rounds: 1 });
+    expect(toPreset(shared)).toMatchObject({ work: 'everyone', driver: 0 }); expect(toPlan(shared).work).toBe('everyone'); expect(draftFromPreset(toPreset(shared)).work).toBe('everyone');
+    expect(draftProblem({ ...shared, rounds: 0 })).toBe('Rounds are between 1 and 5.'); const back = setWork(shared, false); expect(toPlan(back).work).toBe('driver'); expect(toPreset(back).work).toBeUndefined();
   });
   it('a hierarchy’s plan has duties and no driver', () => {
     const plan = toPlan({ ...draftFromPreset(mine), rounds: 3 }); expect(plan.driver).toBeUndefined(); expect(plan.rounds).toBe(3); expect(plan.seats[3]).toEqual({ engine: 'claude', model: '', duties: ['review'] });

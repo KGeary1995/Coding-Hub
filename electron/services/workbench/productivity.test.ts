@@ -95,7 +95,8 @@ describe('durable workflow records and bounded search',()=>{
  it('gives a template’s named seats (1.26) their new ids, so every seat stays hidden and the same seat edits',async()=>{
   const data=root();const project=root();const target=root();const storage=new WorkspaceStorage(data);try{const rules=new RulesService(data);const checks=new Verification(data,async()=>true);const service=new Workflows(data,new NativeSessions(new ClaudeProfiles(data)),checks,rules,storage,async()=>true);
    const original=workspace(project);const [lead,second]=original.sessions;const third={...lead,id:randomUUID(),title:'Third'};original.sessions.push(third);original.tiles=[{...original.tiles[0],w:12}];
-   lead.roundTable={partner:second.id,driver:'claude',rounds:3,driverSeat:third.id,seats:[{session:lead.id},{session:second.id,name:'Tests',instructions:'Check the tests.'},{session:third.id}]};
+   // Each seat's own copy of the project belongs to the table it was saved from: the choice is not kept.
+   lead.roundTable={partner:second.id,driver:'claude',rounds:3,work:'everyone',folder:project,driverSeat:third.id,seats:[{session:lead.id},{session:second.id,name:'Tests',instructions:'Check the tests.'},{session:third.id}]};
    const item=await service.execute({action:'flow-template-save',name:'Trio',description:'',workspace:original,includeRules:false,includeChecks:false}) as any;
    const applied=await service.execute({action:'flow-template-apply',id:item.id,directory:target,applyRules:false,applyChecks:false}) as SavedWorkspace;
    const ids=applied.sessions.map((session)=>session.id);expect(ids).not.toContain(third.id);

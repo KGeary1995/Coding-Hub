@@ -37,7 +37,7 @@ export async function pruneBranches(repository: string, keep: string[] = []) {
 /** The files a project's setup copied into a worktree, kept in the worktree's own Git folder so they go with it. */
 const COPIED = 'trace-setup-copies.json';
 /** A worktree's own Git folder (its `.git` file names it), or null. */
-function worktreeGitFolder(worktree: string) {
+export function worktreeGitFolder(worktree: string) {
   try { const named = /^gitdir: (.+)$/m.exec(fs.readFileSync(path.join(worktree, '.git'), 'utf8'))?.[1]?.trim(); return named ? path.resolve(worktree, named) : null; } catch { return null; }
 }
 /**
@@ -95,6 +95,8 @@ export function dependencyFolder(worktree: string, line: string): string | null 
 }
 /** A folder as one key: Windows paths are compared without case, as Windows does. */
 const pathKey = (value: string) => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+/** Whether `folder` is `parent` or in it. */
+export const isInside = (parent: string, folder: string) => { const inside = path.relative(pathKey(parent), pathKey(folder)); return !inside.startsWith('..') && !path.isAbsolute(inside); };
 /**
  * Whether `git worktree remove` will take this worktree: it refuses a locked one and one with submodules checked out.
  * Asked before Trace deletes anything in it, so a refusal leaves the worktree whole.
@@ -112,7 +114,7 @@ export class WorktreeService {
   /** This worktree is being removed: Setup must not install into it (worktree-setup.ts). */
   removing(id: string) { return this.removal?.id === id; }
   /** A folder in the worktree being removed: no channel may start there (main.ts). */
-  removingFolder(folder: string) { if (!this.removal) return false; const inside = path.relative(pathKey(this.removal.directory), pathKey(folder)); return !inside.startsWith('..') && !path.isAbsolute(inside); }
+  removingFolder(folder: string) { return this.removal !== null && isInside(this.removal.directory, folder); }
   private file: string;
   private root: string;
   /** `settingUp`: a worktree whose dependencies are being installed (worktree-setup.ts) is not removed under the install. */

@@ -48,9 +48,10 @@ export interface TablePresetSeat extends SeatSettings { engine: SeatEngine; mode
  * A table the person can start again and again (HubPreferences.tablePresets, and the two built in). The lead, whose
  * channel shows the table, is the first seat at a discussion table and the builder at a hierarchy. `driver`: the index
  * of the discussion seat that edits files (0 when absent). `rounds`: discussion rounds (0 to 5), or a hierarchy's
- * review rounds (1 to 5).
+ * review rounds (1 to 5). `work`: at a discussion table everyone does their part after the discussion, and the lead (its
+ * driver) combines them; absent, the driver works alone.
  */
-export interface TablePreset { id: string; name: string; kind: TableKind; rounds: number; driver?: number; seats: TablePresetSeat[] }
+export interface TablePreset { id: string; name: string; kind: TableKind; rounds: number; driver?: number; work?: 'everyone'; seats: TablePresetSeat[] }
 
 export const BUILT_IN_PRESETS: readonly TablePreset[] = [
   { id: 'discussion', name: 'Claude Code and Codex', kind: 'discussion', rounds: 2, driver: 0, seats: [{ engine: 'claude', model: '' }, { engine: 'codex', model: '' }] },

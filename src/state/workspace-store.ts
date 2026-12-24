@@ -71,6 +71,8 @@ export const channelNumber = (sessions: Session[], id: string | null) => id ? ch
  */
 export function tableDirectory(sessions: Session[], session: Session): string | null {
   if (!session.roundTable) return null;
+  // Where everyone does their part the hidden seats run in copies: the table keeps the folder itself.
+  if (session.roundTable.folder) return session.roundTable.folder;
   const seat = hiddenSeats(sessions, session.id).find((item) => item.binding.mode === 'independent');
   return seat?.binding.mode === 'independent' ? seat.binding.cwd : null;
 }
