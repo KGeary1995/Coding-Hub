@@ -142,7 +142,7 @@ describe('a scheduled run in the window', () => {
   });
   it('with every channel taken, says so and adds nothing', async () => {
     host(); const sessions = Array.from({ length: MAX_CHANNELS }, () => createSession('shell')); useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid') });
-    expect(await scheduledRun(request('claude'))).toBe("This computer already has 8 channels. Close one there first."); expect(find(CHANNEL)).toBeUndefined();
+    expect(await scheduledRun(request('claude'))).toBe(`This computer already has ${MAX_CHANNELS} channels. Close one there first.`); expect(find(CHANNEL)).toBeUndefined();
   });
   it('closes the job’s previous channel first, which frees its place', async () => {
     const { codingHub } = host(); const sessions = Array.from({ length: MAX_CHANNELS }, () => createSession('shell')); useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid') });

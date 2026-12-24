@@ -14,7 +14,7 @@ import { EffortField } from '../EffortField';
 import { useClaudeModels } from '../../runtime/use-claude-models';
 import { ConfirmStep } from '../ConfirmStep';
 import { modelProblem } from './seat-model';
-import { addSeat, draftFromPreset, draftFromTable, draftProblem, patchSeat, pickPreset, placeholders, removePreset, removeSeat, roomNote, roundsRange, runSetup, saveAsPreset, setDriver, setDuty, updatePreset, withKind, type Draft, type SetupDeps, type SetupMode } from './table-setup-model';
+import { addSeat, draftFromPreset, draftFromTable, draftProblem, patchSeat, pickPreset, placeholders, removePreset, removeSeat, roomNote, roundsRange, runSetup, saveAsPreset, setDriver, setWork, setDuty, updatePreset, withKind, type Draft, type SetupDeps, type SetupMode } from './table-setup-model';
 import { channelDirectory } from '../../state/channel-names';
 import { engineOffered } from '../../../shared/engine-use';
 import { useEngineUse } from '../../state/engine-use';
@@ -103,7 +103,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   const agents = useAgentStore((state) => state.agents); useEffect(() => { void refreshAgents(); }, []);
   const nameOf = (agentId: string) => lookOf(agents, agentId).name;
   const [draft, setDraft] = useState<Draft>(() => {
-    if (mode.type === 'edit') return draftFromTable(tableSeats(mode.leadId), lead?.roundTable?.kind === 'hierarchy' ? 'hierarchy' : 'discussion', lead?.roundTable?.rounds ?? 2);
+    if (mode.type === 'edit') return draftFromTable(tableSeats(mode.leadId), lead?.roundTable?.kind === 'hierarchy' ? 'hierarchy' : 'discussion', lead?.roundTable?.rounds ?? 2, lead?.roundTable?.work);
     return draftFromPreset(pickPreset(presets, mode.type === 'new' ? mode.table ?? 'discussion' : 'discussion'), fixed);
   });
   const [error, setError] = useState(''); const [note, setNote] = useState(''); const [busy, setBusy] = useState(false); const [deleting, setDeleting] = useState(false);
@@ -129,8 +129,9 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   // An engine switched off in Settings → Agents is not offered, unless a seat (a preset's) already has it, so it can be changed.
   const choices = [...AGENTS.filter((item) => engineOffered(use, item.value) || draft.seats.some((seat) => seat.engine === item.value)), ...agents.filter((agent) => agent.active && agent.look.chat).map((agent) => ({ value: `custom:${agent.id}`, label: agent.look.name })),
     ...draft.seats.filter((seat) => seat.engine === 'custom' && seat.agent && !agents.some((agent) => agent.active && agent.look.chat && agent.id === seat.agent)).map((seat) => ({ value: agentValue(seat), label: nameOf(seat.agent!) }))];
-  // More seats than the eight agents and terminals leave room for: the host would refuse it, so it is said here.
-  const problem = draftProblem(draft) ?? (draft.seats.length > room ? `This table has ${draft.seats.length} seats, but only ${room} fit now: Trace runs at most ${MAX_CHANNELS} agents and terminals at once, and every seat is one. Take a seat away or close a channel.` : null); const [low, high] = roundsRange(draft.kind);
+  // More seats than the agents and terminals already open leave room for: the host would refuse it, so it is said here.
+  const problem = draftProblem(draft) ?? (draft.seats.length > room ? `This table has ${draft.seats.length} seats, but only ${room} fit now: Trace runs at most ${MAX_CHANNELS} agents and terminals at once, and every seat is one. Take a seat away or close a channel.` : null); const [low, high] = roundsRange(draft.kind, draft.work);
+  const moving = editing && draft.work !== lead?.roundTable?.work;
   const own = presets.some((preset) => preset.id === draft.presetId && !isBuiltInPreset(preset.id));
   const change = (next: Draft) => { setDraft(next); setError(''); setNote(''); };
   /**
@@ -189,6 +190,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
               <div className="table-setup-seat-foot">
               {hierarchy
                 ? <div role="group" aria-label={`${label} duties`} className="table-setup-duties">{SEAT_DUTIES.map((duty) => <label key={duty} className="ui-check"><input type="checkbox" checked={seat.duties.includes(duty)} disabled={duty === 'build' || seat.lead} onChange={(event) => change(setDuty(draft, index, duty, event.target.checked))} />{DUTY_LABEL[duty]}</label>)}</div>
+                : draft.work ? <span className="ui-hint">{seat.lead ? 'Does its part in the project folder, then combines everyone’s work there.' : 'Does its part in its own copy of the project.'}</span>
                 : <label className="ui-check"><input type="radio" name={`${id}-driver`} checked={draft.driver === index} onChange={() => change(setDriver(draft, index))} />Edits files <span className="ui-hint">(works alone after the discussion; the others only discuss and review)</span></label>}
               {!seat.lead && <button type="button" className="quiet-button small" aria-label={`Remove ${label}`} onClick={() => change(removeSeat(draft, index))}><Trash2 size={13} />Remove seat</button>}
               </div>
@@ -199,6 +201,9 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
           <button type="button" className="button secondary small" disabled={space.left === 0} onClick={() => change(addSeat(draft, room))}><Plus size={13} />Add seat</button>
           <span className="ui-hint" aria-live="polite">{draft.seats.length} {draft.seats.length === 1 ? 'seat' : 'seats'}. {space.text}</span>
         </div>
+        {!hierarchy && <label className="ui-field table-setup-rounds">After the discussion
+          <select aria-label="After the discussion" value={draft.work ?? 'driver'} onChange={(event) => change(setWork(draft, event.target.value === 'everyone'))}><option value="driver">One agent does the work</option><option value="everyone">Everyone does their part</option></select>
+          <small className="ui-hint">{draft.work ? 'All work at the same time, each in its own copy of the project, then the agent that leads the table combines the work. Needs a Git repository. Uses more tokens.' : 'The agent marked “Edits files” works alone; the others only discuss and review.'}{moving && ' Changing this starts the other agents again: they get the latest messages, not the whole conversation.'}</small></label>}
         <label className="ui-field table-setup-rounds">{hierarchy ? 'Review rounds' : 'Rounds'}
           <select aria-label={hierarchy ? 'Review rounds' : 'Rounds'} value={draft.rounds} onChange={(event) => change({ ...draft, rounds: Number(event.target.value) })}>{Array.from({ length: high - low + 1 }, (_, at) => low + at).map((count) => <option key={count} value={count}>{count}</option>)}</select>
           <small className="ui-hint">{hierarchy ? 'How many times the reviewers review and the builder fixes, before the final review (if there is one).' : 'How many times each agent replies to the others.'}</small></label>

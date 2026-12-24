@@ -180,6 +180,9 @@ async function restoreFiles(repo: Repo, to: string, { remove, write, count }: Aw
   return count;
 }
 
+/** Shared with a Round Table's copies of the project (table-copies.ts), which are read and written the same way. */
+export { changes, currentTree, guardIgnored, open as openRepo, restoreFiles, run as runGit, type Repo };
+
 /** How long a message or Enter waits for its turn's snapshot before it goes anyway (the snapshot then may hold some of the turn). */
 export const TURN_WAIT_MS = 3000;
 interface GateDeps {

@@ -1,5 +1,18 @@
 ## What's new
 
+1.95.0 lets every agent at a discussion Round Table do part of the work, and runs up to twelve agents and terminals at once.
+
+- **Everyone does their part.** In a discussion table's setup, or under **Seats**, set **After the discussion** to **Everyone does their part**. The agents agree on who does what, then all work at once, each in its own copy of the project. The agent that leads the table then combines the work in your project folder. **One agent does the work** stays the default.
+- **What it needs.** The project must be a Git repository with at least one commit. Files Git ignores, such as `.env`, are not in the copies. It uses more tokens than one agent working alone.
+- **Unfinished work is kept.** If you press **Stop** before the work is combined, each agent's changes are kept as a commit in your repository, on no branch, and the thread names it.
+- **Switching an open table.** The other agents start again and get the latest messages, not the whole conversation. The leading agent keeps its conversation.
+- **Up to twelve channels.** The limit was eight. Each agent at a Round Table takes a place, and a table still seats at most eight. In the grid, nine or more channels sit in three rows; a small window scrolls. Each agent uses memory, so how many run well depends on your computer.
+- **See how many places are taken.** The status bar shows a count such as **8/12**. In a wide window it also says how many are agents inside a Round Table, which have no tile of their own; in a narrower one, point at it. It turns bold when all twelve are taken.
+- **One more shortcut.** Alt+9 (Cmd+9 on a Mac) focuses the ninth channel. Reach channels 10 to 12 from the command menu or the status bar.
+- **If you go back to an older version.** An older Trace cannot open a workspace saved with more than eight places taken. It offers its newest layout backup instead. Close channels until eight or fewer are taken before you go back.
+
+**What was tested.** On a Mac, real Claude Code, Codex and Gemini agents shared one small job at a Round Table, and the result ran. Larger jobs, real agents sharing work on Windows, and twelve real agents open at once have not been tried.
+
 1.94.0 lays out another computer's tab again, corrects Claude cost estimates that read too high, and fixes a bot routine that could run with more access than you gave it.
 
 - **Find your way around another computer.** Its tab now has one row of views: Channels, Bots, Project, Tasks, Memory, History, Usage, Settings and Screen. **Bots** lists its teams and bots with what each is doing. Beside the list you see a team's room, or one bot's **Chat**, **Overview** and **Skills**. In a small window the list comes first. **Refresh** keeps a message or skill you are writing.

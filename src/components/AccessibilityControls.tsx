@@ -43,7 +43,7 @@ export function useAccessibility() {
     const stopScreenReader = window.codingHub?.onScreenReader?.(setScreenReaderSystem);
     const handler = (event: KeyboardEvent) => {
       // Keys typed into another computer's screen are that computer's: this listener runs first (capture, on the window),
-      // so it took Ctrl+Shift+F, F1 and Alt+1–8 and its page change closed the screen (before 1.31.1).
+      // so it took Ctrl+Shift+F, F1 and Alt+1–9 and its page change closed the screen (before 1.31.1).
       if (event.target instanceof Element && event.target.closest('.linked-screen')) return;
       // Ctrl+=, Ctrl+- and Ctrl+0 (Cmd on a Mac) step Interface scale, which is kept, instead of Chromium's zoom, which
       // was not (the menu has no zoom from 1.60.0); never while the person types in a field (interface-scale.ts).

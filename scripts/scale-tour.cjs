@@ -127,12 +127,12 @@ function measure() {
           });
         });
       }
-      await step('grid8', async () => {
+      await step('grid12', async () => {
         // A Round Table's hidden partner takes a channel too: Terminals are added until + Channel is full.
         await openView(page, 'Workspace'); const add = page.getByRole('button', { name: 'New channel', exact: true });
         while (await add.isEnabled()) { const count = await page.locator('.session-tile').count(); await addChannel(page, 'Terminal'); await page.waitForFunction((before) => document.querySelectorAll('.session-tile').length > before, count); }
         await arrange(page, 'Grid');
-        await each((screen) => shot(screen, 'grid8'));
+        await each((screen) => shot(screen, 'grid12'));
       });
     } finally {
       await app?.close().catch(() => {}); await removeFolder(root);

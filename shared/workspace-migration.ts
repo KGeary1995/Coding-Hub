@@ -35,15 +35,18 @@ export function migrateWorkspace(saved: LegacySavedWorkspace | SavedWorkspace): 
   };
 }
 
+/** The rows a grid of this many channels has. */
+export const gridRows = (count: number) => count <= 2 ? 1 : count <= 8 ? 2 : 3;
 /**
  * Tiles for channels in order, as a layout lays them out: columns wrap after four, rows stack, and the grid keeps two
- * rows (five to eight channels sit three or four across). A grid's second row with fewer channels than the first shares
+ * rows up to eight channels (five to eight sit three or four across) and three above, never more than four across, the
+ * most a tile's least width allows. A grid's last row with fewer channels than the first shares
  * the whole width (three channels: two above, one wide below), so no part of the window stays empty; in columns every
  * tile keeps one width. The window's arrangeTiles calls this.
  */
 export function arrangeChannels(ids: string[], mode: SavedWorkspace['layoutMode']): GridTile[] {
-  const columns = mode === 'rows' ? 1 : mode === 'columns' ? Math.min(4, ids.length) : ids.length <= 2 ? ids.length : Math.ceil(ids.length / 2);
-  // The channels of a grid's short last row (one fewer than the row above, so 12 always divides evenly).
+  const columns = mode === 'rows' ? 1 : mode === 'columns' ? Math.min(4, ids.length) : Math.ceil(ids.length / gridRows(ids.length));
+  // The channels of a grid's short last row (one to three, so 12 always divides evenly).
   const short = mode === 'grid' ? ids.length % columns : 0;
   return ids.map((sessionId, index) => { const width = 12 / (index < ids.length - short ? columns : short); return { sessionId, x: (index % columns) * width, y: Math.floor(index / columns) * 12, w: width, h: 12, minW: 3, minH: 10 }; });
 }

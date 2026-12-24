@@ -135,6 +135,11 @@ describe('a Round Table bar and its token counts', () => {
     // Any other state is its plain words.
     expect(renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy={false} onRequest={() => {}} />)).toContain('<span class="table-status" aria-live="polite">Your turn</span>');
   });
+  it('says who works where everyone does their part, and offers no other agent to edit files', () => {
+    const bar = (stage?: 'parts' | 'combining') => renderToStaticMarkup(<TableBar leadEngine="claude" table={{ ...table, work: 'everyone', phase: stage ? 'acting' : 'idle', ...(stage ? { stage } : {}) }} busy={Boolean(stage)} onRequest={() => {}} />);
+    expect(bar('parts')).toContain('<span class="table-acting-who">Everyone </span><span class="table-acting-what">doing their part</span>'); expect(bar('combining')).toContain('<span class="table-acting-what">combining the work</span>');
+    expect(bar()).toContain('Everyone does their part · '); expect(bar()).not.toContain('Swap'); expect(bar()).not.toContain('Agent that edits files'); expect(bar()).not.toContain('<option value="0"');
+  });
   it('shows a seat whose usage is not measured yet as a dash, and keeps 0 for a counted zero', () => {
     const seats = [...counted(12_400, 0), { ...counted(0, 0)[1], id: 'g', engine: 'gemini' as const, name: 'Gemini CLI', working: 'Gemini CLI', colour: 'gemini' as const, tokens: null }];
     const html = renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy={false} seats={seats} onRequest={() => {}} />);

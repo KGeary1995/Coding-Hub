@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { askedQuestions, type ChatEnvelope, type ChatEvent, type ChatImage, MISSED_NOTE_LENGTH, MISSED_NOTES, type MissedNotes, type RoundTableState, type StopBy } from '../../../shared/chat';
 import { HubError } from '../cli/engine-adapter';
 import type { PermissionLevel, SeatEngine } from '../../../shared/types';
@@ -21,7 +22,15 @@ export interface TableHost {
   emit(owner: number, envelope: ChatEnvelope): void;
   /** The files in a folder now, as a hash (repositoryState); null outside Git. Findings record it. */
   stateOf?(cwd: string): Promise<string | null>;
+  /**
+   * The seats' own copies of the project, for a table where everyone does their part (repository/table-copies.ts).
+   * `projectOf`: the folder a seat's folder copies, null when it is no copy. `refresh`: makes the copy the same as the
+   * project now, and returns work found there that nobody was given. `collect`: what the seat changed there.
+   */
+  copies?: { projectOf(cwd: string): string | null; refresh(cwd: string): Promise<Part | null>; collect(cwd: string): Promise<Part | null> };
 }
+/** A seat's changes: a commit on no branch, readable in the project folder, and the files in it. */
+interface Part { commit: string; files: string[] }
 /** A seat named for a table (table-open, table-seats): a running chat, with what the person set for it. Its session is read from the run (pty-manager checks a request's pair). */
 export interface SeatInput extends SeatSettings { runId: string; sessionId?: string }
 
@@ -32,15 +41,17 @@ export const agentName = (seat: { engine: Engine; agentName?: string }) => (seat
 export const list = (names: readonly string[]) => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 /**
  * Checks the seats of a table before anything changes: each chat once, seats that make a table of this kind
- * (checkSeats), every chat running, in one folder and in this window. Returns their runs, in order.
+ * (checkSeats), every chat running, in one folder and in this window. `everyone`: each seat but the lead (the first) runs
+ * in a copy of the lead's folder of its own instead. Returns their runs, in order.
  */
-export function checkTable(host: TableHost, owner: number, kind: TableKind, seats: readonly SeatInput[], lead = 0) {
+export function checkTable(host: TableHost, owner: number, kind: TableKind, seats: readonly SeatInput[], lead = 0, everyone = false) {
   if (new Set(seats.map((seat) => seat.runId)).size !== seats.length) throw new HubError('TABLE_SEATS', 'The same chat is seated twice. Seat each chat once.');
   const problem = checkSeats(kind, seats, lead); if (problem) throw new HubError('TABLE_SEATS', problem);
   const runs = seats.map((seat) => { const run = host.run(seat.runId); if (!run) throw new HubError('TABLE_RUN', 'That chat is not running.'); return run; });
   if (new Set(runs.map((run) => run.sessionId)).size !== runs.length) throw new HubError('TABLE_SEATS', 'The same chat is seated twice. Seat each chat once.');
   const both = runs.length === 2;
-  if (runs.some((run) => run.cwd !== runs[0].cwd)) throw new HubError('TABLE_FOLDER', both ? 'Both agents must work in the same folder.' : 'All the agents must work in the same folder.');
+  if (everyone) { if (new Set(runs.map((run) => run.cwd)).size !== runs.length || runs.slice(1).some((run) => host.copies?.projectOf(run.cwd) !== runs[0].cwd)) throw new HubError('TABLE_COPIES', 'When everyone does their part, each agent but the lead works in its own copy of the lead’s folder. Close the table and start it again, so Trace makes the copies.'); }
+  else if (runs.some((run) => run.cwd !== runs[0].cwd)) throw new HubError('TABLE_FOLDER', both ? 'Both agents must work in the same folder.' : 'All the agents must work in the same folder.');
   if (runs.some((run) => run.owner !== owner)) throw new HubError('TABLE_OWNER', both ? 'Both chats must be open in this window.' : 'All the chats must be open in this window.');
   return runs;
 }
@@ -92,16 +103,24 @@ export function allowAtFull(host: TableHost, runId: string, event: { requestId: 
   if (host.run(runId)?.permissions !== 'full' || askedQuestions(event.toolName, event.input)) return false;
   host.answer(runId, event.requestId, true); return true;
 }
+/** The paths a permission request names for an edit (Claude's tools), or none. */
+const editedPaths = (input: Record<string, unknown>) => [input.file_path, input.notebook_path].filter((value): value is string => typeof value === 'string' && path.isAbsolute(value));
+/** A seat's reply when the discussion gave it nothing to do. */
+const NO_PART = /^\s*\**NO PART\**\s*[.!]?\s*$/i;
+/** Files named when a seat's part is handed over; the commit has them all. */
+const FILES_NAMED = 40;
 /** An answer saying the agent agrees and has nothing to add. */
 const AGREES = /^\s*\**AGREE\**\s*[.!]?\s*$/i;
 
-interface Seat { runId: string; sessionId: string; engine: Engine; agentName?: string; agentId?: string; name?: string; instructions?: string; busy: boolean; text: string; answer: string | null; briefed: boolean;
+interface Seat { runId: string; sessionId: string; engine: Engine; cwd: string; agentName?: string; agentId?: string; name?: string; instructions?: string; busy: boolean; text: string; answer: string | null; briefed: boolean;
   /** Seated after the table opened (setSeats): its first brief carries the latest messages, word for word. */
   newcomer?: boolean;
   /** Still in a turn from before this table opened: its `done` ends that old turn and is never taken as an answer. */
   stale?: boolean;
   /** In a turn Trace gave it alone (`aside`: its handoff, or compacting): its `done` frees it and is never an answer. */
   aside?: boolean;
+  /** Its part of the work ended in an error (everyone does their part): what it did is handed over all the same. */
+  failed?: boolean;
   /** Messages the person sent to other seats only (@names) and their answers, given to this seat with its next message. */
   missed?: string[] }
 interface Table {
@@ -132,6 +151,17 @@ interface Table {
    * summary): raising Rounds meanwhile does not start it again. Cleared by the person's next message.
    */
   over?: boolean;
+  /**
+   * After the discussion every seat does the part it was given, at the same time, the lead in the project folder and each
+   * other seat in its own copy of it; then the lead combines the work (from 1.95). False: the driver works alone.
+   */
+  everyone: boolean;
+  /** With `everyone`: the seats are doing their parts, or the lead is combining them. */
+  stage?: 'parts' | 'combining';
+  /** With `everyone`: a copy could not be brought up to date for this message, so the lead does the work alone. */
+  alone?: boolean;
+  /** The seats' copies are being brought up to date or read: nobody is started, and a message waits, as while they work. */
+  copying?: boolean;
   /** The lead's joining summary ended in an error: it is not passed on as a summary (noSummary). */
   summaryFailed?: boolean;
   /** The lead's joining summary ended complete before any Stop: a Stop after it (a newcomer's old turn still ending) does not lose it. */
@@ -146,7 +176,7 @@ interface Table {
  * in view (from 1.29; before, it started on the person's message at once, beside the others and before it had heard
  * them, and nothing told it to act on what was said). Only the driver edits files, and only in that last turn: every
  * other turn is read-only, and Trace declines any edit asked for in one. With no rounds there is no discussion: the
- * driver starts at once.
+ * driver starts at once. A table can instead have everyone do their part (Table.everyone).
  */
 export class RoundTables {
   private tables = new Map<string, Table>();
@@ -173,9 +203,9 @@ export class RoundTables {
   }
   private seat(input: SeatInput): Seat {
     const run = this.host.run(input.runId); if (!run) throw new HubError('TABLE_RUN', 'That chat is not running.');
-    return { runId: input.runId, sessionId: run.sessionId, engine: run.engine, ...(run.agentName ? { agentName: run.agentName } : {}), ...(run.agentId ? { agentId: run.agentId } : {}), ...settings(input), busy: run.busy === true, text: '', answer: null, briefed: false, ...(run.busy ? { stale: true } : {}) };
+    return { runId: input.runId, sessionId: run.sessionId, engine: run.engine, cwd: run.cwd, ...(run.agentName ? { agentName: run.agentName } : {}), ...(run.agentId ? { agentId: run.agentId } : {}), ...settings(input), busy: run.busy === true, text: '', answer: null, briefed: false, ...(run.busy ? { stale: true } : {}) };
   }
-  private busy(table: Table) { return table.seats.some((seat) => seat.busy); }
+  private busy(table: Table) { return table.copying === true || table.seats.some((seat) => seat.busy); }
   /** Each seat's name (its own, or its agent's; numbered when two would share one). */
   private names(table: Table) { const names = seatNames(table.seats, 'discussion'); return new Map(table.seats.map((seat, index) => [seat, names[index]])); }
   private nameOf(table: Table, seat: Seat) { return this.names(table).get(seat)!; }
@@ -191,7 +221,7 @@ export class RoundTables {
   private state(table: Table): RoundTableState {
     const partner = table.seats[1];
     return { seats: table.seats.map((seat) => ({ sessionId: seat.sessionId, runId: seat.runId, engine: seat.engine, ...(seat.agentName ? { agentName: seat.agentName } : {}), ...(seat.agentId ? { agentId: seat.agentId } : {}), ...settings(seat) })), driverSeat: table.driver.sessionId,
-      partner: { sessionId: partner.sessionId, runId: partner.runId, engine: partner.engine }, driver: table.driver.engine, rounds: table.rounds, round: table.round, phase: table.phase, agreed: table.agreed, findings: table.findings.map((finding) => ({ ...finding })), ...(table.queued ? { waiting: table.queued.text, ...this.keptImages(table.queued.images), ...(table.kept ? { waitingKept: true } : {}) } : {}), ...this.missedState(table) };
+      partner: { sessionId: partner.sessionId, runId: partner.runId, engine: partner.engine }, driver: table.driver.engine, ...(table.everyone ? { work: 'everyone' as const } : {}), ...(table.stage ? { stage: table.stage } : {}), rounds: table.rounds, round: table.round, phase: table.phase, agreed: table.agreed, findings: table.findings.map((finding) => ({ ...finding })), ...(table.queued ? { waiting: table.queued.text, ...this.keptImages(table.queued.images), ...(table.kept ? { waitingKept: true } : {}) } : {}), ...this.missedState(table) };
   }
   /** The seats' catch-up notes not yet given, so the window saves them with the table and a restart keeps them. */
   private missedState(table: Table): { missed?: MissedNotes[] } {
@@ -205,8 +235,10 @@ export class RoundTables {
   }
   private publish(table: Table) { this.host.emit(table.owner, { sessionId: table.lead.sessionId, runId: table.lead.runId, event: { type: 'table', table: this.state(table) } }); }
   private notice(table: Table, text: string) { this.host.emit(table.owner, { sessionId: table.lead.sessionId, runId: table.lead.runId, event: { type: 'notice', text } }); }
-  /** Whether a seat may change files now: the driver, once the discussion of the person's message is over. */
-  private edits(table: Table, seat: Seat) { return seat === table.driver && !table.act; }
+  /** Whether a seat may change files now: the driver, once the discussion of the person's message is over; every seat, each in its own folder, while all do their parts. */
+  private edits(table: Table, seat: Seat) { return (seat === table.driver || table.stage === 'parts') && !table.act; }
+  /** After this message's discussion everyone does their part, rather than the driver alone. */
+  private shares(table: Table) { return table.everyone && !table.alone; }
   private roles(table: Table) {
     for (const seat of table.seats) { try { this.host.setReadOnly(seat.runId, !this.edits(table, seat)); } catch { /* Ended. */ } }
   }
@@ -217,12 +249,12 @@ export class RoundTables {
     const otherNames = table.seats.filter((other) => other !== seat).map((other) => names.get(other)!); const others = list(otherNames);
     // A seat whose name is not simply its agent's (two Claudes, a name the person gave) is told what the others call it.
     const self = !two || name !== agentName(seat) ? ` The others call you ${name}.` : '';
-    const role = seat === table.driver
+    const role = table.everyone ? this.shareRole(table, seat, others) : seat === table.driver
       ? `You are the driver: you make the file changes, once the discussion is over. While Trace says to discuss, say how you would do it and change nothing (Trace keeps you read-only until then). When Trace tells you the discussion is over, carry out what the person asked without asking again whether to proceed; ask only about choices that are theirs to make, or before anything that publishes, deletes or cannot be undone.`
       : two ? `You are the reviewer: read files, give your own view of what the person asked and check the driver's plan and work, but do not edit files (Trace keeps you read-only).`
         : `You are a reviewer: read files, give your own view of what the person asked and check the plan and work of the driver, ${names.get(table.driver)}, but do not edit files (Trace keeps you read-only).`;
     // Without this the seats shared the work out, and the parts given to the reviewers were never done (owner's report, 2026-12-23).
-    const alone = seat === table.driver
+    const alone = table.everyone ? '' : seat === table.driver
       ? `Only you work once the discussion is over: ${others} ${two ? 'gets' : 'get'} no turn then until the person writes again, so plan no part of the work for ${two ? 'it' : 'them'}.`
       : `Once the discussion is over ${names.get(table.driver)} works alone, and you get no turn until the person writes again: take on no part of the work and offer none. Say now what you know, what to check and how.`;
     // The fixed forms Trace reads into the review record (shared/findings.ts).
@@ -230,7 +262,14 @@ export class RoundTables {
       ? `When Trace lists open findings, answer each on its own line as "FIXED F<n>: what you changed" or "DECLINED F<n>: why".`
       : `Report each problem on its own line as "FINDING high|medium|low path:line — the problem" (Trace numbers them F1, F2, …). When the driver answers one, check it, then write "VERIFIED F<n>" or "REOPENED F<n>: why".`;
     const shown = two ? `${others}'s answer, reply to it` : `the others' answers, reply to them`;
-    return `[Trace Round Table] You are in one conversation with ${list(['the person', ...otherNames])}.${self} Trace passes each of you what the ${two ? 'other says' : 'others say'}. ${role} ${alone} When Trace shows you ${shown} briefly: agree, disagree or add what is missing. If you fully agree and have nothing to add, reply with exactly AGREE. ${record}${instructionsFor(seat)}`;
+    return `[Trace Round Table] You are in one conversation with ${list(['the person', ...otherNames])}.${self} Trace passes each of you what the ${two ? 'other says' : 'others say'}. ${role}${alone && ` ${alone}`} When Trace shows you ${shown} briefly: agree, disagree or add what is missing. If you fully agree and have nothing to add, reply with exactly AGREE. ${record}${instructionsFor(seat)}`;
+  }
+  /** A seat's role where everyone does their part: discuss first, then each its own part, then the lead combines them. */
+  private shareRole(table: Table, seat: Seat, others: string) {
+    const lead = this.nameOf(table, table.driver); const discuss = `While Trace says to discuss, agree on who does what and change nothing (Trace keeps you read-only until then). Give each agent files of its own where you can, so the parts fit together.`;
+    return seat === table.driver
+      ? `You lead the table. ${discuss} Once the discussion is over, each of you does its own part at the same time: you in the project folder, ${others} in ${table.seats.length === 2 ? 'its own copy' : 'copies of their own'}. When all have finished, Trace gives you their work and you combine it into the project folder. Then act without asking again whether to proceed; ask only about choices that are the person's to make, or before anything that publishes, deletes or cannot be undone.`
+      : `${discuss} Once the discussion is over, each of you does its own part at the same time. You work in your own copy of the project, ${seat.cwd}, which Trace makes the same as the project folder, ${table.cwd}, before each message: change files only in your copy, with paths inside it. Files Git ignores (.env, build output) are not copied, and dependencies may still be installing there. When all have finished, ${lead} combines the work into the project folder: Trace gives it your reply and every change you made that Git does not ignore. Do not commit, push or publish.`;
   }
   /** The brief a seat gets with its next message, if it has not had it; a newcomer's carries the latest messages too. */
   private intro(table: Table, seat: Seat) {
@@ -244,12 +283,12 @@ export class RoundTables {
    * the person set for each (the lead's own entry may be among them). `driver`: the seat that edits, by session id, or
    * an engine for the first seat of that agent.
    */
-  open(owner: number, leadRunId: string, seats: string | readonly SeatInput[], driver: string, rounds: number, saved: { findings?: Finding[]; waiting?: string; waitingImages?: ChatImage[]; missed?: MissedNotes[]; rejoin?: boolean } = {}): RoundTableState {
+  open(owner: number, leadRunId: string, seats: string | readonly SeatInput[], driver: string, rounds: number, saved: { findings?: Finding[]; waiting?: string; waitingImages?: ChatImage[]; missed?: MissedNotes[]; rejoin?: boolean; everyone?: boolean } = {}): RoundTableState {
     const inputs = leadFirst(leadRunId, typeof seats === 'string' ? [{ runId: seats }] : seats);
     if (inputs.some((input) => this.tableOf(input.runId))) throw new HubError('TABLE_TAKEN', 'One of these chats is already at a Round Table.');
-    const runs = checkTable(this.host, owner, 'discussion', inputs);
+    const everyone = saved.everyone === true; const runs = checkTable(this.host, owner, 'discussion', inputs, 0, everyone);
     const made = inputs.map((input) => this.seat(input)); const lead = made[0];
-    const table: Table = { owner, lead, seats: made, driver: this.driverOf(made, driver), rounds: Math.max(0, Math.min(5, rounds)), round: 0, phase: 'idle', agreed: false, act: false, queued: null, recent: [...(this.recent.get(leadRunId) ?? [])], cwd: runs[0].cwd, findings: (saved.findings ?? []).slice(0, MAX_FINDINGS).map((finding) => ({ ...finding })), turnStart: null, reviewing: false, kept: false, halted: false };
+    const table: Table = { owner, lead, seats: made, driver: everyone ? lead : this.driverOf(made, driver), everyone, rounds: roundsOf(rounds, everyone), round: 0, phase: 'idle', agreed: false, act: false, queued: null, recent: [...(this.recent.get(leadRunId) ?? [])], cwd: runs[0].cwd, findings: (saved.findings ?? []).slice(0, MAX_FINDINGS).map((finding) => ({ ...finding })), turnStart: null, reviewing: false, kept: false, halted: false };
     table.queued = keptWaiting(saved); table.kept = Boolean(table.queued);
     if (saved.waiting !== undefined && !table.queued) this.notice(table, KEPT_IMAGES_LOST);
     // Catch-up notes kept through a restart go to their seats again, for their next message.
@@ -296,18 +335,57 @@ export class RoundTables {
   }
   private ask(table: Table, text: string, images: ChatImage[]) {
     const to = this.to(table, text, false); if (to) { this.askDirect(table, to, text, images); return; }
-    table.round = 0; table.over = false; table.agreed = false; table.halted = false; table.phase = 'answering'; this.snapshot(table);
+    table.round = 0; table.over = false; table.agreed = false; table.halted = false; table.phase = 'answering'; table.stage = undefined; table.alone = false; this.snapshot(table);
     // With rounds to discuss in, nobody changes files yet: the driver does once the discussion is over.
     table.act = table.rounds > 0; this.roles(table);
-    const first = table.act ? `\n\n[Trace Round Table] Discuss this first: say how you would handle it and what to watch for, and change no files yet. You will see what the ${table.seats.length === 2 ? 'other says' : 'others say'}; once the discussion is over, ${this.nameOf(table, table.driver)} carries it out alone, so do not share the work out between you.` : '';
-    // Before this message is remembered: a newcomer's latest messages are those before it.
-    const intros = new Map(table.seats.map((seat) => [seat, this.intro(table, seat)]));
-    // The person's messages reach the agents from here, not from the window, so they are remembered here.
-    for (const seat of table.seats) this.remember(seat.runId, { type: 'user', text, images: images.length });
-    // Every seat is busy before any is sent to: a seat whose chat already failed ends its turn inside send(), and the
-    // table must not settle (and lift the driver's read-only) while the seats after it are still to start.
-    for (const seat of table.seats) { seat.busy = true; seat.text = ''; seat.answer = null; }
-    for (const seat of table.seats) this.host.send(seat.runId, `${intros.get(seat)}${this.catchUp(seat)}${text}${first}`, images);
+    this.refreshed(table, table.seats, () => {
+      const after = this.shares(table) ? 'each of you does its own part at the same time, so agree on who does what, by files where you can' : `${this.nameOf(table, table.driver)} carries it out alone, so do not share the work out between you`;
+      const first = table.act ? `\n\n[Trace Round Table] Discuss this first: say how you would handle it and what to watch for, and change no files yet. You will see what the ${table.seats.length === 2 ? 'other says' : 'others say'}; once the discussion is over, ${after}.` : '';
+      // Before this message is remembered: a newcomer's latest messages are those before it.
+      const intros = new Map(table.seats.map((seat) => [seat, this.intro(table, seat)]));
+      // The person's messages reach the agents from here, not from the window, so they are remembered here.
+      for (const seat of table.seats) this.remember(seat.runId, { type: 'user', text, images: images.length });
+      // Every seat is busy before any is sent to: a seat whose chat already failed ends its turn inside send(), and the
+      // table must not settle (and lift the driver's read-only) while the seats after it are still to start.
+      for (const seat of table.seats) { seat.busy = true; seat.text = ''; seat.answer = null; }
+      for (const seat of table.seats) this.host.send(seat.runId, `${intros.get(seat)}${this.catchUp(seat)}${text}${first}`, images);
+      this.publish(table);
+    }, 'the agents were given your message. Send it again when you are ready.');
+  }
+
+  /**
+   * Runs `go` once these seats' copies are the same as the project folder (at once for a table without copies). Until then
+   * the table counts as busy. Stop meanwhile starts nobody. A copy that cannot be brought up to date is said, and the lead
+   * then does this message's work alone: a seat never changes files it has an old version of.
+   */
+  private refreshed(table: Table, seats: Seat[], go: () => void, stopped: string) {
+    const copies = this.host.copies; const own = table.everyone ? seats.filter((seat) => seat !== table.lead) : [];
+    if (!own.length || !copies) { go(); return; }
+    this.copying(table, own, (seat) => copies.refresh(seat.cwd), (results) => {
+      for (const [seat, result] of results) {
+        if (result.error !== undefined) { table.alone = true; this.notice(table, `${this.nameOf(table, seat)}’s copy of the project could not be brought up to date: ${result.error} ${this.nameOf(table, table.driver)} does the work for this message alone.`); }
+        else if (result.part) this.leftover(table, seat, result.part, 'and nobody was given it (Trace closed, or the work was stopped)');
+      }
+      if (table.halted) { this.notice(table, `Stopped before ${stopped}`); this.rest(table); return; }
+      go();
+    });
+  }
+  /** Reads or refreshes the copies of these seats together, with the table busy meanwhile; `then` only while the table is still open. */
+  private copying(table: Table, seats: Seat[], work: (seat: Seat) => Promise<Part | null>, then: (results: Map<Seat, { part: Part | null; error?: string }>) => void) {
+    table.copying = true; this.publish(table);
+    void Promise.all(seats.map(async (seat) => [seat, await work(seat).then((part) => ({ part }), (error: unknown) => ({ part: null, error: error instanceof HubError ? error.message : 'Git could not read or write it.' }))] as const)).then((results) => {
+      table.copying = false; if (this.tables.get(table.lead.runId) === table) then(new Map(results));
+    });
+  }
+  /** Work in a seat's copy that was not combined: the lead hears of it with its next message, and the person now. */
+  private leftover(table: Table, seat: Seat, part: Part, why: string) {
+    const text = `${this.nameOf(table, seat)} had changed ${files(part)} in its copy of the project, ${why}. The changes are kept as commit ${part.commit.slice(0, 12)} in this repository, on no branch: git show ${part.commit.slice(0, 12)}`;
+    table.driver.missed = [...(table.driver.missed ?? []), keepNote(`[Trace Round Table] ${text}`)].slice(-MISSED); this.notice(table, `${text}.`);
+  }
+  /** Nobody works any more: the message waiting goes now, or it is the person's turn. */
+  private rest(table: Table) {
+    table.act = false; table.stage = undefined; table.direct = null; table.phase = 'idle'; this.roles(table);
+    if (table.queued && !table.kept) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); return; }
     this.publish(table);
   }
 
@@ -328,19 +406,20 @@ export class RoundTables {
    * with their next message (endDirect), so they are not left without what was said.
    */
   private askDirect(table: Table, to: Seat[], text: string, images: ChatImage[]) {
-    table.round = table.rounds; table.over = true; table.agreed = false; table.halted = false; table.phase = 'answering'; table.act = false; this.snapshot(table);
-    table.direct = { seats: to, text }; this.roles(table);
-    for (const seat of table.seats) { seat.answer = null; seat.text = ''; this.remember(seat.runId, { type: 'user', text, images: images.length }); }
-    const others = table.seats.filter((seat) => !to.includes(seat));
-    // All busy before any is sent to (as in ask).
-    for (const seat of to) seat.busy = true;
-    for (const seat of to) {
-      const also = to.filter((other) => other !== seat);
-      const intro = this.intro(table, seat);
-      this.host.send(seat.runId, `${intro}${this.catchUp(seat)}${text}\n\n[Trace Round Table] The person wrote this to you${also.length ? ` and ${this.whom(table, also)}` : ''} only: answer it. ${this.whom(table, others)} ${others.length === 1 ? 'does' : 'do'} not answer this one, and there is no discussion round after it.`, images);
-    }
-    this.notice(table, `Sent to ${this.whom(table, to)} only. ${others.length === 1 ? 'The other seat sees' : 'The others see'} it, and the answer, with ${others.length === 1 ? 'its' : 'their'} next message.`);
-    this.publish(table);
+    table.round = table.rounds; table.over = true; table.agreed = false; table.halted = false; table.phase = 'answering'; table.act = false; table.stage = undefined; this.snapshot(table);
+    table.direct = { seats: to, text }; this.roles(table); const others = table.seats.filter((seat) => !to.includes(seat));
+    this.refreshed(table, to, () => {
+      for (const seat of table.seats) { seat.answer = null; seat.text = ''; this.remember(seat.runId, { type: 'user', text, images: images.length }); }
+      // All busy before any is sent to (as in ask).
+      for (const seat of to) seat.busy = true;
+      for (const seat of to) {
+        const also = to.filter((other) => other !== seat);
+        const intro = this.intro(table, seat);
+        this.host.send(seat.runId, `${intro}${this.catchUp(seat)}${text}\n\n[Trace Round Table] The person wrote this to you${also.length ? ` and ${this.whom(table, also)}` : ''} only: answer it. ${this.whom(table, others)} ${others.length === 1 ? 'does' : 'do'} not answer this one, and there is no discussion round after it.`, images);
+      }
+      this.notice(table, `Sent to ${this.whom(table, to)} only. ${others.length === 1 ? 'The other seat sees' : 'The others see'} it, and the answer, with ${others.length === 1 ? 'its' : 'their'} next message.`);
+      this.publish(table);
+    }, `${this.whom(table, to)} got your message. Send it again when you are ready.`);
   }
   /** A message for some seats only has its answers: each other seat keeps a note of both for its next message. */
   private endDirect(table: Table) {
@@ -404,19 +483,21 @@ export class RoundTables {
   /** The seat that edits from now on: a seat's session id, or an engine (the first seat of that agent). */
   setDriver(leadRunId: string, driver: string) {
     const table = this.leading(leadRunId); const seat = this.driverOf(table.seats, driver); if (table.driver === seat) return this.state(table);
+    if (table.everyone) throw new HubError('TABLE_EVERYONE', 'Everyone does their part at this Round Table, and the agent whose channel shows it combines the work. Choose “One agent does the work” under Seats to have another agent edit the files.');
     table.driver = seat; this.roles(table);
     // Each agent hears about the change with its next message.
     for (const each of table.seats) each.briefed = false;
     this.publish(table); return this.state(table);
   }
-  setRounds(leadRunId: string, rounds: number) { const table = this.leading(leadRunId); table.rounds = Math.max(0, Math.min(5, rounds)); this.publish(table); return this.state(table); }
+  setRounds(leadRunId: string, rounds: number) { const table = this.leading(leadRunId); table.rounds = roundsOf(rounds, table.everyone); this.publish(table); return this.state(table); }
   /**
    * The table's seats from now on, while it is idle: seats not listed leave (read-only lifted; their window stops them),
    * new ones are checked as at open, names and instructions change. The lead stays. `driverSeat`: the seat that edits
    * (by session id); without it the driver stays, or the lead drives if the driver left. Everyone is briefed again
-   * with their next message; a newcomer's brief carries the latest messages.
+   * with their next message; a newcomer's brief carries the latest messages. `everyone`: whether all do their part after
+   * a discussion from now on (each seat but the lead then runs in its own copy: the window seats new chats for it).
    */
-  setSeats(leadRunId: string, seats: readonly SeatInput[], driverSeat?: string) {
+  setSeats(leadRunId: string, seats: readonly SeatInput[], driverSeat?: string, everyone = false) {
     const table = this.leading(leadRunId);
     if (this.busy(table) || table.reviewing || table.phase !== 'idle') throw new HubError('TABLE_BUSY', 'Change the seats once the agents have finished: wait for them, or press Stop.');
     if (!seats.some((seat) => seat.runId === leadRunId)) throw new HubError('TABLE_LEAD', 'The channel that shows the Round Table keeps its seat. Keep it in the list.');
@@ -424,14 +505,14 @@ export class RoundTables {
     const current = new Map(table.seats.map((seat) => [seat.runId, seat]));
     if (inputs.some((input) => !current.has(input.runId) && this.tableOf(input.runId))) throw new HubError('TABLE_TAKEN', 'One of these chats is already at a Round Table.');
     // The lead's run is checked with the rest, so every seat works in the table's folder.
-    checkTable(this.host, table.owner, 'discussion', inputs);
+    checkTable(this.host, table.owner, 'discussion', inputs, 0, everyone);
     const made = inputs.map((input) => current.get(input.runId) ?? { ...this.seat(input), newcomer: true });
-    const driver = driverSeat !== undefined ? this.driverOf(made, driverSeat) : made.includes(table.driver) ? table.driver : made[0];
+    const driver = everyone ? made[0] : driverSeat !== undefined ? this.driverOf(made, driverSeat) : made.includes(table.driver) ? table.driver : made[0];
     // Every check is done: from here nothing throws.
     made.forEach((seat, index) => { delete seat.name; delete seat.instructions; Object.assign(seat, settings(inputs[index])); });
     const left = table.seats.filter((seat) => !made.includes(seat));
     for (const seat of left) { try { this.host.setReadOnly(seat.runId, false); } catch { /* Ended. */ } }
-    table.seats = made; table.driver = driver; this.roles(table);
+    table.seats = made; table.driver = driver; table.everyone = everyone; table.rounds = roundsOf(table.rounds, everyone); this.roles(table);
     for (const seat of made) { seat.briefed = false; if (seat.stale) { try { this.host.interrupt(seat.runId, 'trace'); } catch { /* Ended. */ } } }
     this.publish(table); return this.state(table);
   }
@@ -481,8 +562,13 @@ export class RoundTables {
     if (event.type === 'assistant') { const words = event.blocks.filter((block) => block.type === 'text').map((block) => (block as { text: string }).text).join('\n'); if (words) seat.text = seat.text ? `${seat.text}\n${words}` : words; return null; }
     if (event.type === 'permission' && !this.edits(table, seat) && isEdit(event)) {
       this.host.answer(runId, event.requestId, false);
-      return seat === table.driver ? `Trace declined ${event.toolName} for ${this.nameOf(table, seat)}: files change once the discussion is over.`
+      return seat === table.driver || table.everyone ? `Trace declined ${event.toolName} for ${this.nameOf(table, seat)}: files change once the discussion is over.`
         : `Trace declined ${event.toolName} for ${this.nameOf(table, seat)}: the reviewer does not edit files. Swap the driver to let it.`;
+    }
+    // In its own copy a seat may edit; the project folder is the lead's, and another seat's copy that seat's.
+    if (event.type === 'permission' && table.everyone && seat !== table.driver && isEdit(event)) {
+      const outside = editedPaths(event.input).find((file) => { const inside = path.relative(seat.cwd, file); return inside.startsWith('..') || path.isAbsolute(inside); });
+      if (outside) { this.host.answer(runId, event.requestId, false); return `Trace declined ${event.toolName} for ${this.nameOf(table, seat)}: ${outside} is outside its own copy of the project.`; }
     }
     if (event.type === 'permission' && !this.edits(table, seat) && allowAtFull(this.host, runId, event)) return '';
     if (event.type !== 'done' || !seat.busy) return null;
@@ -502,7 +588,10 @@ export class RoundTables {
     // The lead's joining summary failed: remembered, since a newcomer's old turn may settle the table later (stale branch).
     if (event.isError && table.phase === 'joining' && seat === table.lead) table.summaryFailed = true;
     else if (table.phase === 'joining' && seat === table.lead && !table.halted) table.summarized = true;
-    if (event.isError && !table.halted) {
+    // While all do their parts, one that fails does not stop the others: the lead is told, and gets what it had done.
+    if (event.isError && !table.halted && table.stage === 'parts') {
+      seat.failed = true; this.notice(table, `${this.nameOf(table, seat)} ended its turn before its part was done${event.error ? `: ${event.error}` : '.'}`);
+    } else if (event.isError && !table.halted) {
       table.round = table.rounds; table.over = true; table.act = false;
       this.notice(table, `${this.nameOf(table, seat)} ended its turn early, so the Round Table discussion ends here${event.error ? `: ${event.error}` : '.'}`);
     }
@@ -549,6 +638,8 @@ export class RoundTables {
   }
   /** A message the person sent meanwhile goes next, in place of further rounds; otherwise the discussion goes on. */
   private next(table: Table) {
+    // Before a message that waits: bringing the copies up to date for it would take away work not combined yet.
+    if (table.stage === 'parts') { this.gather(table); return; }
     this.endDirect(table);
     if (table.queued && !table.kept) { const { text, images } = table.queued; table.queued = null; this.ask(table, text, images); return; }
     this.discuss(table);
@@ -569,8 +660,8 @@ export class RoundTables {
     if (table.phase !== 'acting') table.agreed = table.round > 0 && answers.every((answer) => AGREES.test(answer));
     if (table.phase === 'acting' || table.agreed || table.over || table.round >= table.rounds || answers.every((answer) => !answer)) {
       // Stop, a failed turn or no answer at all ends it without the work; so does a table that lost its rounds meanwhile.
-      if (table.act && !table.halted && answers.some(Boolean)) { this.carryOut(table); return; }
-      table.act = false; this.roles(table); table.phase = 'idle'; this.publish(table); return;
+      if (table.act && !table.halted && answers.some(Boolean)) { if (this.shares(table)) this.shareOut(table); else this.carryOut(table); return; }
+      table.act = false; table.stage = undefined; this.roles(table); table.phase = 'idle'; this.publish(table); return;
     }
     table.round++; table.phase = 'discussing'; this.snapshot(table);
     // Every answer is read before any seat starts its next turn (which clears its answer).
@@ -593,7 +684,7 @@ export class RoundTables {
    */
   private carryOut(table: Table) {
     const driver = table.driver; const given = new Map(table.seats.map((seat) => [seat, seat.answer]));
-    const how = table.agreed ? (table.seats.length === 2 ? 'you both agree' : 'you all agree') : `after ${table.round} of ${table.rounds} ${table.rounds === 1 ? 'round' : 'rounds'}`;
+    const how = this.how(table);
     const relayed = table.agreed ? '' : `${this.relayed(table, driver, given)}\n\n`; const intro = this.intro(table, driver);
     table.act = false; table.phase = 'acting'; this.roles(table); this.snapshot(table);
     for (const seat of table.seats) { seat.answer = null; seat.text = ''; }
@@ -601,6 +692,56 @@ export class RoundTables {
     const waiting = findingsFor(table.findings, 'driver');
     this.host.send(driver.runId, `${intro}${this.catchUp(driver)}[Trace Round Table · the discussion is over: ${how}] ${relayed}${waiting ? `${waiting}\n\n` : ''}Now carry out what the person asked. You may change files again. You do this alone: ${this.whom(table, table.seats.filter((seat) => seat !== driver))} ${table.seats.length === 2 ? 'has' : 'have'} no turn now, so do any part the discussion gave to ${table.seats.length === 2 ? 'it' : 'them'} yourself, or say plainly that it was not done. Go by the whole conversation: use what the others said where they are right, and say in a line where you chose otherwise and why. If nothing is left to do (the person only asked a question, say), give the answer you reached in a few lines instead. End with a short summary of what you changed.`, []);
     this.publish(table);
+  }
+
+  /** How the discussion ended, for the seats. */
+  private how(table: Table) { return table.agreed ? (table.seats.length === 2 ? 'you both agree' : 'you all agree') : `after ${table.round} of ${table.rounds} ${table.rounds === 1 ? 'round' : 'rounds'}`; }
+  /**
+   * The discussion is over and everyone does their part: each seat gets a turn of its own at the same time, the lead in the
+   * project folder and the others in their copies, which are made the same as it first (before the lead changes anything).
+   */
+  private shareOut(table: Table) {
+    const how = this.how(table); const given = new Map(table.seats.map((seat) => [seat, seat.answer]));
+    this.refreshed(table, table.seats, () => {
+      // A copy could not be brought up to date: the lead does it alone after all (its answers are still there).
+      if (table.alone) { this.carryOut(table); return; }
+      table.act = false; table.phase = 'acting'; table.stage = 'parts'; this.roles(table); this.snapshot(table);
+      for (const seat of table.seats) { seat.answer = null; seat.text = ''; seat.failed = false; seat.busy = true; }
+      for (const seat of table.seats) {
+        const relayed = table.agreed ? '' : `${this.relayed(table, seat, given)}\n\n`; const waiting = findingsFor(table.findings, seat === table.driver ? 'driver' : 'reviewer'); const lead = seat === table.driver;
+        this.host.send(seat.runId, `${this.intro(table, seat)}${this.catchUp(seat)}[Trace Round Table · the discussion is over: ${how}] ${relayed}${waiting ? `${waiting}\n\n` : ''}Now do the part of the work that is yours by the discussion, and only that. You may change files again${lead ? ', in the project folder' : `, only in your own copy of the project: ${seat.cwd}`}. ${this.whom(table, table.seats.filter((other) => other !== seat))} ${table.seats.length === 2 ? 'does its part' : 'do theirs'} at the same time, and you do not see each other's changes yet. ${lead
+          ? `When everyone has finished, Trace gives you their work to combine, so leave their parts to them; if you were asked for a closing line about the whole task, keep it for then. If there is nothing to do (the person only asked a question, say), give the answer you reached in a few lines instead.`
+          : `Put what matters in files Git does not ignore or in your reply: only those reach ${this.nameOf(table, table.driver)}, who combines the work. Do not commit. If no part is yours, change nothing and reply with exactly NO PART.`} End with a short summary: what you did, what you found, the files you changed and anything left undone.`, []);
+      }
+      this.publish(table);
+    }, 'the work was started.');
+  }
+  /**
+   * Everyone has finished their part: what each seat changed is saved as a commit, and the lead is given it with their
+   * replies, to combine into the project folder. Nothing to combine (no other seat had a part): it is the person's turn.
+   * After Stop, or when the lead's own turn failed, nothing is started; the lead hears of the work with its next message.
+   */
+  private gather(table: Table) {
+    const others = table.seats.filter((seat) => seat !== table.driver); const driver = table.driver; const given = new Map(table.seats.map((seat) => [seat, seat.answer]));
+    this.copying(table, others, (seat) => this.host.copies!.collect(seat.cwd), (results) => {
+      const nothing = others.every((seat) => { const result = results.get(seat)!; return !result.part && result.error === undefined && !seat.failed && NO_PART.test(given.get(seat) ?? ''); });
+      if (table.halted || driver.failed || nothing) {
+        for (const seat of others) { const { part, error } = results.get(seat)!; if (part) this.leftover(table, seat, part, 'and it was not combined'); else if (error) this.notice(table, `${this.nameOf(table, seat)}’s changes could not be read: ${error} They are still in its copy, ${seat.cwd}.`); }
+        this.rest(table); return;
+      }
+      const parts = others.map((seat) => {
+        const { part, error } = results.get(seat)!; const said = given.get(seat) ?? '';
+        const changed = part ? `Its changes are commit ${part.commit.slice(0, 12)}, ${files(part)}: ${part.files.slice(0, FILES_NAMED).join(', ')}${part.files.length > FILES_NAMED ? ', …' : ''}` : error ? `Its changes could not be read (${error}). Look in its copy, ${seat.cwd}` : 'It changed no files';
+        return `${this.nameOf(table, seat)}${seat.failed ? ', whose turn ended early,' : ''} answered:\n\n${NO_PART.test(said) ? '(it had no part)' : cut(said || '(no answer)')}\n\n[${changed}.]`;
+      }).join('\n\n');
+      const counts = new Map<string, number>(); for (const { part } of results.values()) for (const file of part?.files ?? []) counts.set(file, (counts.get(file) ?? 0) + 1);
+      const shared = [...counts].filter(([, count]) => count > 1).map(([file]) => file); const any = [...results.values()].some(({ part }) => part);
+      table.stage = 'combining'; this.roles(table); this.snapshot(table);
+      for (const seat of table.seats) { seat.answer = null; seat.text = ''; }
+      driver.busy = true;
+      this.host.send(driver.runId, `[Trace Round Table · everyone has finished their part] ${parts}\n\nNow combine the work: bring what the others did into the project folder with your own, and make one result of it. ${any ? `Each commit is in this repository but on no branch, and holds only that agent's changes: git show <commit> shows them, git show <commit>:<path> one file. Bring the changes over yourself; leave the branches as they are. ` : ''}${shared.length ? `More than one agent changed ${shared.slice(0, FILES_NAMED).join(', ')}: keep what each meant. ` : ''}Check that it works together, do what was left undone or say plainly that it was not done, and say in a line where you left something out and why. The others have no turn now. End with a short summary for the person of what everyone did.`, []);
+      this.publish(table);
+    });
   }
 
   /** The files as the coming turns start, to compare with how they are when the answers are in. */
@@ -644,6 +785,9 @@ export class RoundTables {
   }
 }
 
+/** Discussion rounds, 0 to 5; at least 1 where everyone does their part, since they agree there on who does what. */
+const roundsOf = (rounds: number, everyone: boolean) => Math.max(everyone ? 1 : 0, Math.min(5, rounds));
+const files = (part: Part) => `${part.files.length} ${part.files.length === 1 ? 'file' : 'files'}`;
 /** The name and instructions the person set for a seat, only those given. */
 export function settings(seat: SeatSettings): SeatSettings {
   const name = seat.name?.trim(); const instructions = seat.instructions?.trim();

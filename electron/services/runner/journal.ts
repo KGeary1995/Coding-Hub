@@ -10,8 +10,8 @@ export type JournalDirection = 'in' | 'out' | 'note';
 const CODE: Record<JournalDirection, number> = { in: 0, out: 1, note: 2 }; const DIRECTION: JournalDirection[] = ['in', 'out', 'note'];
 export interface JournalEntry { dir: JournalDirection; data: Buffer }
 /**
- * 32 MB a chat, as its `journal` frame carries it (each entry's 5-byte head counts): with Trace's eight channels at most,
- * 256 MB in the runner. 8 MB until 1.71.2 (the owner's figure then); a busy chat kept all day passed it, so after an
+ * 32 MB a chat, as its `journal` frame carries it (each entry's 5-byte head counts): with Trace's twelve channels at most,
+ * 384 MB in the runner (eight and 256 MB up to 1.94). 8 MB until 1.71.2 (the owner's figure then); a busy chat kept all day passed it, so after an
  * update it was started again on its conversation and its reply cut off. The owner chose 32 MB (2026-12-12).
  */
 export const JOURNAL_BYTES = 32 * 1024 * 1024;

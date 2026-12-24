@@ -1,13 +1,15 @@
 // Round Table seats end to end, against stand-in CLIs (scripts/fixtures/table-seats-cli.cjs) that log what they receive:
 // the setup panel (seats, names, instructions, who edits), changing the seats of an open table, saved tables ("Yours"), a
-// hierarchy with a second reviewer and no final review, and the table seated again after a restart on the same profile.
+// hierarchy with a second reviewer and no final review, the table seated again after a restart on the same profile, and
+// everyone doing their part in Git copies of the project, which the lead combines and which go when the table is closed.
 // Set TABLE_SMOKE_SHOTS to a folder to keep a screenshot of each stage.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
-const { startTable, tileControl } = require('./lib/navigate.cjs');
+const { addChannel, startTable, tileControl } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 
@@ -37,6 +39,11 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000);
     page.on('pageerror', (error) => errors.push(error.stack ?? String(error)));
     await page.waitForSelector('.tr-empty, .session-tile');
+  };
+  /** Closes Trace. One that does not end is stopped and fails the test, which would otherwise wait for ever (a question open at the quit). */
+  const closeApp = async () => {
+    const child = app.process(); let timer; const late = new Promise((_, reject) => { timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Timed out: Trace ends when it is closed')); }, 60000); });
+    try { await Promise.race([app.close(), late]); } finally { clearTimeout(timer); }
   };
   const shot = async (name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') }); };
   const received = async () => (await fs.readFile(logFile, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -101,8 +108,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     assert.ok(tests.text.includes("[The person's own instructions for you at this table]\n" + INSTRUCTIONS) && tests.text.includes('Hello table'), 'the Tests seat received its instructions with the first prompt');
     for (const entry of (await received()).filter((item) => item.type === 'recv' && item.pid !== tests.pid)) assert.ok(!entry.text.includes(INSTRUCTIONS), 'another seat was sent the Tests instructions');
     await shot('2-three-seat-thread');
-    // The two starting channels are closed (each time the first one: the rest are renumbered), to leave room for the hierarchy
-    // below: Trace runs at most eight agents and terminals, and this table (3 now) and that one (4) use seven of them.
+    // The two starting channels are closed (each time the first one: the rest are renumbered), so the two tables
+    // below are the only tiles.
     for (let closed = 0; closed < firstTiles; closed++) {
       const first = page.locator('.session-tile').filter({ has: page.locator('[aria-label="Close channel 1"]') }); await (await tileControl(first, 'Close channel 1')).click();
       await until(async () => (await page.locator('.session-tile').count()) === firstTiles + 1 - (closed + 1), `starting channel ${closed + 1} is closed`);
@@ -213,7 +220,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await until(async () => !(await bar.getAttribute('class')).includes('folded'), 'the hierarchy bar unfolds with room again', 15000);
 
     // 6. Restart on the same profile: the three-seat table is seated again with the same names.
-    await sleep(1500); await app.close(); app = null;
+    await sleep(1500); await closeApp(); app = null;
     await launch();
     const started2 = (await seated()).length;
     let pressed = [];
@@ -228,11 +235,45 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     console.log(`restart: channels started by the person: ${pressed.length ? pressed.join(', ') : 'none (they started themselves)'}; processes started before the restart: ${started2}`);
     await shot('7-after-restart');
 
-    // 7. No page errors anywhere.
+    // 7. Everyone does their part: the two Codex seats start again in copies of the project, all three work at once, and the
+    // lead combines their files. The project folder is not in Git until now, which is refused with the reason.
+    const git = (...parts) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...parts], { cwd: project, windowsHide: true }).toString().trim();
+    await (await tileControl(hierarchyTile(), await hierarchyTile().locator('[aria-label^="Close channel"]').first().getAttribute('aria-label'))).click();
+    await until(async () => (await page.locator('.session-tile').count()) === 1, 'the hierarchy is closed, which leaves room for the new seats');
+    const shared = discussionTile(); panel = await openSeats(shared); const after = panel.getByLabel('After the discussion', { exact: true }); assert.equal(await after.inputValue(), 'driver');
+    await after.selectOption('everyone'); await panel.getByRole('button', { name: 'Apply', exact: true }).click(); await panel.getByText('needs a Git repository with at least one commit').waitFor({ timeout: 60000 });
+    await fs.writeFile(path.join(project, 'readme.txt'), 'project\n'); git('init'); git('add', '.'); git('commit', '-m', 'first'); await fs.writeFile(path.join(project, 'readme.txt'), 'not committed\n');
+    await shot('8-everyone-setup'); await apply(panel);
+    await roles(shared).filter({ hasText: 'Everyone does their part · Claude Code combines the work' }).waitFor({ state: 'attached', timeout: 90000 }); await idle(shared);
+    assert.equal(git('worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).length, 3, `a copy for each seat but the lead: ${git('worktree', 'list')}\n${JSON.stringify(await page.evaluate(async () => (await window.codingHub.projectTools({ action: 'worktree-list' })).value))}`);
+    await sendTo(shared, 'Share this out'); await until(async () => (await received()).some((entry) => entry.type === 'combined'), 'the lead combined the work', 90000); await idle(shared);
+    const log = await received(); const parts = log.filter((entry) => entry.type === 'part'); const combined = log.filter((entry) => entry.type === 'combined');
+    assert.equal(parts.length, 3, 'every seat did a part'); assert.equal(new Set(parts.map((entry) => entry.cwd)).size, 3, 'each in a folder of its own');
+    assert.equal(await fs.realpath(parts.find((entry) => entry.engine === 'claude').cwd), project, 'the lead works in the project folder'); assert.deepEqual(combined.map((entry) => entry.commits), [2]);
+    assert.deepEqual((await fs.readdir(project)).filter((name) => name.startsWith('part-')).sort(), parts.map((entry) => entry.name).sort(), 'the project folder has every part'); assert.equal(await fs.readFile(path.join(project, 'readme.txt'), 'utf8'), 'not committed\n');
+    await shot('9-everyone-combined');
+    // Closed, its seats' copies go; what they changed stays readable in the repository.
+    // Trace keeps at least one channel, so another is added first.
+    await addChannel(page, 'Terminal'); await until(async () => (await page.locator('.session-tile').count()) === 2, 'a second channel');
+    await (await tileControl(shared, await shared.locator('[aria-label^="Close channel"]').first().getAttribute('aria-label'))).click(); await shared.getByRole('button', { name: 'Stop and close', exact: true }).click();
+    await until(async () => (await page.locator('.session-tile').count()) === 1, 'the table is closed');
+    // Quit with the first copy gone and the other still being removed: Trace finishes what it is on and ends, without asking
+    // anyone to wait. It may leave the second whole for its next start, never part way: its folder, Git and Trace's list agree.
+    const copies = () => git('worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).length - 1;
+    { const end = Date.now() + 60000; while (copies() === 2) { assert.ok(Date.now() < end, 'a copy is removed'); await sleep(10); } }
+    await closeApp(); app = null;
+    const store = await fs.readFile(path.join(root, 'storage', 'worktrees.json'), 'utf8').then(JSON.parse); assert.equal(store.length, copies(), 'Trace lists the copies Git has'); assert.ok(store.length <= 1, 'one at most is left');
+    for (const copy of store) assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: copy.directory }).toString().split('\n').filter((line) => line.startsWith(' D')).length, 0, 'a copy left for later is whole');
+    assert.equal(git('for-each-ref', '--format=%(refname)', 'refs/trace/table').split('\n').filter((ref) => ref && !ref.endsWith('/base')).length, 2, 'the two parts are kept');
+
+    // 8. No page errors anywhere.
     assert.deepEqual(errors, [], 'no page errors');
-    console.log('PASS: Round Table seats: three-seat discussion (each seat answers under its own name, the third seat got its instructions), who edits, renaming and removing a seat (its process stopped, no leftover tile) and adding one, saving and deleting a table, a hierarchy with two reviewers and no final review running to done, the three-seat table seated again after a restart, and no page errors.');
+    console.log('PASS: Round Table seats: three-seat discussion (each seat answers under its own name, the third seat got its instructions), who edits, renaming and removing a seat (its process stopped, no leftover tile) and adding one, saving and deleting a table, a hierarchy with two reviewers and no final review running to done, the three-seat table seated again after a restart, everyone doing their part in copies of the project and the lead combining them, quitting while those copies are being removed, and no page errors.');
+  } catch (error) {
+    if (page && !page.isClosed()) await shot('failed').catch(() => {});
+    throw error;
   } finally {
-    await app?.close().catch(() => {});
+    if (app) await closeApp().catch(() => {});
     await removeFolder(root);
   }
 })().catch((error) => { console.error(error); process.exit(1); });

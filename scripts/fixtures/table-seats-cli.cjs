@@ -5,7 +5,9 @@
 // Its answers follow the steps of a Round Table: a plan ends PLAN READY, a challenge is NO CHALLENGES, a review is NO FINDINGS,
 // the final review is APPROVED, a round of discussion is AGREE; the first message at a discussion table is answered with
 // "Answer from <the seat's name>." (the name the brief gives it: "The others call you <name>."), so each seat's answer is told apart.
+// Where everyone does their part, each writes part-<engine>-<pid>.txt in the folder it runs in, and the lead brings the commits it is given into its own.
 const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const readline = require('node:readline');
 const ENGINE = process.env.TABLE_SMOKE_ENGINE === 'codex' ? 'codex' : 'claude';
@@ -22,6 +24,12 @@ function answerFor(text) {
   if (/\[Step: (fix|changes from the final)/.test(text)) return 'Fixed what was asked.';
   if (/\[Step: final review/.test(text)) return 'APPROVED';
   if (/\[Trace Round Table · round/.test(text)) return 'AGREE';
+  if (/Now do the part of the work that is yours/.test(text)) { const name = `part-${ENGINE}-${process.pid}.txt`; fs.writeFileSync(name, `by ${ENGINE}\n`); log({ type: 'part', cwd: process.cwd(), name }); return `Wrote ${name}.`; }
+  if (/Now combine the work/.test(text)) {
+    const git = (...parts) => execFileSync('git', parts, { windowsHide: true }).toString(); const commits = [...text.matchAll(/Its changes are commit ([0-9a-f]{12})/g)].map((match) => match[1]);
+    for (const commit of commits) for (const name of git('show', '--format=', '--name-only', commit).split(/\r?\n/).filter(Boolean)) fs.writeFileSync(name, git('show', `${commit}:${name}`));
+    log({ type: 'combined', cwd: process.cwd(), commits: commits.length }); return 'Combined the work.';
+  }
   return `Answer from ${/The others call you ([^.]+)\./.exec(text)?.[1] ?? NAME}.`;
 }
 

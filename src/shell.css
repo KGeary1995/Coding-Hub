@@ -235,7 +235,7 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
       clips. The 16 px before the item are inside it, so nothing is left of it; and these items stand beside the spacer
       in the order they leave, so no gap shows where one was.
    2. A part inside an item cannot shrink before other items, so it is given the width the bar must have for it, added
-      up from what the bar holds: 116 px a channel with its state word (--sb-channels, set by StatusBar), 56 for its
+      up from what the bar holds: 52 px for the places taken ("8/12"), 116 px a channel with its state word (--sb-channels, set by StatusBar), 56 for its
       tokens, 132 a plan with its engine's mark and its fullest limit's short name, 84 for its second limit and 56 for its two meters, 186 for today's total as a chip, 136 for the
       project, and what :has() finds of Needs you. clamp() turns "the bar is at least that wide" into 1px or 0px, which the part multiplies
       into its width or none. The sums are of typical words: where they fall short, an item of means 1 leaves instead. */
@@ -246,17 +246,19 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-sb-project { flex-shrink: 1e12; }
 .tr-sb-today { flex-shrink: 1e6; }
 .tr-statusbar { --sb-plans: 0; --sb-needs: 0px;
-  --sb-need: calc(24px + 186px + var(--sb-channels) * 116px + var(--sb-plans) * 132px + var(--sb-needs) + var(--sb-turn, 0px));
+  --sb-need: calc(24px + 52px + 186px + var(--sb-channels) * 116px + var(--sb-plans) * 132px + var(--sb-needs) + var(--sb-turn, 0px));
   --sb-words: clamp(0px, (100cqw - var(--sb-need)) * 99, 1px);
   --sb-detail: clamp(0px, (100cqw - var(--sb-need) - 136px - var(--sb-plans) * 84px) * 99, 1px);
-  --sb-tokens: clamp(0px, (100cqw - var(--sb-need) - 136px - var(--sb-plans) * 84px - var(--sb-channels) * 56px) * 99, 1px);
-  --sb-meters: clamp(0px, (100cqw - var(--sb-need) - 136px - var(--sb-plans) * 140px - var(--sb-channels) * 56px) * 99, 1px);
+  /* How many places a Round Table's hidden agents take, before the channels' tokens; its room (--sb-seat) is counted only while there are any. */
+  --sb-seated: clamp(0px, (100cqw - var(--sb-need) - 136px - var(--sb-plans) * 84px - var(--sb-seat, 0px)) * 99, 1px);
+  --sb-tokens: clamp(0px, (100cqw - var(--sb-need) - var(--sb-seat, 0px) - 136px - var(--sb-plans) * 84px - var(--sb-channels) * 56px) * 99, 1px);
+  --sb-meters: clamp(0px, (100cqw - var(--sb-need) - var(--sb-seat, 0px) - 136px - var(--sb-plans) * 140px - var(--sb-channels) * 56px) * 99, 1px);
   /* Room to spare past every meter: the short forms give way to words ("tok" to "tokens", "wk" to "week", "limits
      unknown"; audit 1.72, F8). Each channel's "ens" and each plan's longer limit names are counted. */
-  --sb-roomy: clamp(0px, (100cqw - var(--sb-need) - 136px - var(--sb-plans) * 196px - var(--sb-channels) * 80px - 40px) * 99, 1px);
+  --sb-roomy: clamp(0px, (100cqw - var(--sb-need) - var(--sb-seat, 0px) - 136px - var(--sb-plans) * 196px - var(--sb-channels) * 80px - 40px) * 99, 1px);
   /* A plan's name stays after the channels' state words leave, while the bar still holds every channel as a glyph and
      every plan with its name (audit 1.72, F10: the icon alone did not say whose limits). */
-  --sb-plan-names: clamp(0px, (100cqw - 24px - var(--sb-channels) * 76px - var(--sb-needs) - var(--sb-plans) * 128px - var(--sb-turn, 0px) - var(--sb-warn, 0px) - 48px) * 99, 1px); }
+  --sb-plan-names: clamp(0px, (100cqw - 24px - 52px - var(--sb-channels) * 76px - var(--sb-needs) - var(--sb-plans) * 128px - var(--sb-turn, 0px) - var(--sb-warn, 0px) - 48px) * 99, 1px); }
 .tr-sb-long { display: inline-block; overflow: hidden; vertical-align: bottom; max-width: calc(var(--sb-roomy) * 999); }
 .tr-sb-short { display: inline-block; overflow: hidden; vertical-align: bottom; max-width: calc((1px - var(--sb-roomy)) * 999); }
 .tr-statusbar:has(.tr-sb-plan) { --sb-plans: 1; }
@@ -264,6 +266,7 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 3; }
 .tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 4; }
 .tr-statusbar:has(.needs-you) { --sb-needs: 124px; }
+.tr-statusbar:has(.tr-sb-seated) { --sb-seat: 174px; }
 /* Claude's accounts taking turns: room for the account's name (" · Personal"). */
 .tr-statusbar:has(.tr-sb-plan-account) { --sb-turn: 88px; }
 /* A named account near its cap ("Work 92%") and a failed check's mark widen a plan's chip: the names leave sooner. */
@@ -303,23 +306,33 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-statusbar .storage-status { max-width: calc(var(--sb-detail) * 9999); }
 /* A storage failure is not a detail: it never leaves the bar, whatever else gives way. */
 .tr-statusbar .storage-status.error { flex-shrink: 0; max-width: none; }
-/* The last step, when even the glyph forms do not fit beside what asks for the person (eight channels in the narrowest
+/* The last step, when even the glyph forms do not fit beside what asks for the person (twelve channels in the narrowest
    window with Needs you and a storage failure): --sb-tight is 1px, and each channel's chip keeps its dot, its number
    and its state glyph ("CH" and half its padding leave), and a storage failure keeps its mark (its words are its
    tooltip). So Needs you and the failure are always in view. */
-.tr-statusbar { --sb-error: 0px; --sb-tight: clamp(0px, (24px + var(--sb-channels) * 76px + var(--sb-needs) + var(--sb-error) + 48px - 100cqw) * 99, 1px); }
+.tr-statusbar { --sb-error: 0px; --sb-tight: clamp(0px, (24px + 52px + var(--sb-channels) * 76px + var(--sb-needs) + var(--sb-error) + 48px - 100cqw) * 99, 1px); }
 .tr-statusbar:has(.storage-status.error) { --sb-error: 190px; }
+/* Past even that (more than eight channels in the smallest window at 150%): --sb-least is 1px, and each chip's engine dot
+   and half its padding leave, as does the count of places, so every channel keeps its number and state (+ Channel's tooltip still says the count). */
+.tr-statusbar { --sb-least: clamp(0px, (24px + 52px + var(--sb-channels) * 48px + var(--sb-needs) + var(--sb-error) * .2 - 100cqw) * 99, 1px); }
+.tr-sb-channel .tr-sb-dot { max-width: calc((1px - var(--sb-least)) * 99); margin-right: calc(var(--sb-least) * -6); }
+.tr-sb-places { overflow: hidden; max-width: calc((1px - var(--sb-least)) * 9999); margin-right: calc(var(--sb-least) * -16); }
 /* "CH" and the number are one item, so the chip's 6 px gap does not part them. */
 .tr-sb-number { display: inline-flex; }
 .tr-sb-ch, .tr-sb-error-words { overflow: hidden; max-width: calc((1px - var(--sb-tight)) * 999); }
-button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4); }
+button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4 - var(--sb-least) * 2); }
 .tr-statusbar .storage-status.error .tr-sb-inner { gap: calc(6px - var(--sb-tight) * 6); }
+/* How many places are taken: the numbers always show, "in use" with the details, and those in a Round Table next. */
+.tr-sb-places { color: var(--tr-fg-muted); font-variant-numeric: tabular-nums; }
+.tr-sb-places.full { color: var(--tr-fg-strong); font-weight: 600; }
+.tr-sb-places .tr-sb-word { display: inline-block; vertical-align: bottom; white-space: pre; max-width: calc(var(--sb-detail) * 999); }
+.tr-sb-seated { display: inline-block; overflow: hidden; vertical-align: bottom; white-space: pre; max-width: calc(var(--sb-seated) * 999); }
 .tr-sb-project { max-width: calc(var(--sb-words) * 9999); }
 /* A chip that asks for the person (Needs you, Failed) keeps its word when the others keep only their glyphs, until the
    last step: "◆" alone did not say what the channel wanted. */
 .tr-sb-channel:has(.tr-state:is(.waiting, .failed)) .tr-sb-word { max-width: calc((1px - var(--sb-tight)) * 999); }
 .tr-sb-channel:has(.tr-state:is(.waiting, .failed)) .tr-sb-glyph { max-width: calc(var(--sb-tight) * 99); }
-/* Seven or eight channels in a narrow window: the plan limits go too (Usage shows them). */
+/* Seven channels or more in a narrow window: the plan limits go too (Usage shows them). */
 @container shell (max-width: 980px) { .tr-statusbar:has(> .tr-sb-channel:nth-child(7)) .tr-sb-plan { display: none; } }
 
 /* ---------- Needs you ---------- */

@@ -1,3 +1,4 @@
+import { MAX_CHANNELS } from '../../shared/schemas';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HIERARCHY_MODELS, type RoundTableState } from '../../shared/chat';
 import type { Session } from '../../shared/types';
@@ -193,11 +194,11 @@ describe('A Round Table in one tile', () => {
     const partner = useWorkspaceStore.getState().sessions.at(-1)!;
     expect(startedModel(codingHub, partner.id)).toBe('');
   });
-  it('counts the hidden partner toward the eight, and says so', () => {
+  it('counts the hidden partner toward the limit, and says so', () => {
     const { lead, partner, table } = seated(); rememberTable(lead.id, table);
-    const more = Array.from({ length: 6 }, () => createSession('shell'));
+    const more = Array.from({ length: MAX_CHANNELS - 2 }, () => createSession('shell'));
     const sessions = [...useWorkspaceStore.getState().sessions, ...more];
-    expect(channelsOf(sessions)).toHaveLength(7); expect(sessions.find((session) => session.id === partner.id)).toBeDefined();
+    expect(channelsOf(sessions)).toHaveLength(MAX_CHANNELS - 1); expect(sessions.find((session) => session.id === partner.id)).toBeDefined();
     expect(channelsFullNote(sessions)).toContain('a Round Table runs several agents in one channel');
     expect(channelsFullNote(more)).toBeNull();
   });
@@ -399,9 +400,9 @@ describe('Round Tables of any number of seats', () => {
     expect(useWorkspaceStore.getState().sessions.map((session) => session.id)).toEqual([lead.id]);
   });
   it('refuses a table with more seats than there are places left', async () => {
-    host(); const lead = await runningLead(Array.from({ length: 6 }, () => createSession('shell')));
+    host(); const lead = await runningLead(Array.from({ length: MAX_CHANNELS - 2 }, () => createSession('shell')));
     expect(seatRoom(lead.id)).toBe(2); expect(seatRoom()).toBe(1); expect(await openTable(lead.id, discussion)).toMatch(/Close a channel first/);
-    expect(useWorkspaceStore.getState().sessions).toHaveLength(7);
+    expect(useWorkspaceStore.getState().sessions).toHaveLength(MAX_CHANNELS - 1);
   });
   it('seats a saved table again only once every one of its seats runs, with all of them named', async () => {
     const { chats } = host(); const lead = await runningLead(); await openTable(lead.id, discussion);
@@ -593,5 +594,43 @@ describe('agents an @name calls into a chat (from 1.59.1)', () => {
     expect(leadAnswers(lead.id, '@Nobody check it')).toBe(false);
     // A hierarchy's lead is made busy by its chain.
     open('hierarchy'); expect(leadAnswers(lead.id, 'build it')).toBe(false);
+  });
+});
+
+describe('a table where everyone does their part', () => {
+  const preset: TablePreset = { id: 'shared', name: 'Shared', kind: 'discussion', rounds: 2, driver: 0, work: 'everyone', seats: [{ engine: 'claude', model: '' }, { engine: 'codex', model: '' }, { engine: 'claude', model: '', name: 'Third' }] };
+  /** The host makes the copies, one a request, and applies the shared rules there (none saved here). */
+  function copies(refuse?: string) {
+    const desktop = host(); let made = 0; const asked: { action: string; directory?: string; id?: string }[] = [];
+    Object.assign(desktop.codingHub, {
+      projectTools: vi.fn(async (request: { action: string; directory?: string; id?: string }) => { asked.push(request); if (request.action === 'worktree-list') return { ok: true, value: [] }; if (request.action === 'worktree-setup') return { ok: true, value: { state: 'skipped', command: null, summary: '' } }; return refuse ? { ok: false, error: { message: refuse } } : { ok: true, value: { id: `copy-${++made}`, repository: '/project', directory: `/copies/${made}`, folder: `/copies/${made}/app`, branch: 'x', createdAt: '' } }; }),
+      hub: vi.fn(async () => ({ ok: true, value: { content: '', revision: null, targets: [] } })) });
+    return { ...desktop, asked };
+  }
+  it('starts each other seat in a copy of its own, and saves the table with the folder it works in', async () => {
+    const { codingHub, chats, asked } = copies(); const lead = await runningLead(); expect(await openTable(lead.id, preset)).toBeNull();
+    expect(codingHub.startSession.mock.calls.map(([request]) => request.cwd)).toEqual(['/project', '/copies/1/app', '/copies/2/app']);
+    expect(asked.filter((request) => request.action === 'table-copy')).toEqual([{ action: 'table-copy', directory: '/project' }, { action: 'table-copy', directory: '/project' }]); expect(asked.filter((request) => request.action === 'worktree-setup')).toHaveLength(2);
+    expect(chats[0]).toMatchObject({ action: 'table-open', work: 'everyone', driverSeat: lead.id }); expect(find(lead.id)!.roundTable).toMatchObject({ work: 'everyone', folder: '/project' });
+    expect(savedWorkspaceSchema.safeParse(savedWorkspace()).success).toBe(true);
+    // The lead starts again in the project folder, not in a seat's copy; the host's own events keep the folder.
+    expect(tableDirectory(useWorkspaceStore.getState().sessions, find(lead.id)!)).toBe('/project'); const seats = find(lead.id)!.roundTable!.seats!.map((seat) => ({ sessionId: seat.session, runId: find(seat.session)!.runId!, engine: 'claude' as const }));
+    rememberTable(lead.id, { seats, driverSeat: lead.id, work: 'everyone', partner: seats[1], driver: 'claude', rounds: 2, round: 1, phase: 'idle', agreed: true }); expect(find(lead.id)!.roundTable).toMatchObject({ work: 'everyone', folder: '/project' });
+  });
+  it('opens no table when a copy cannot be made, and says why', async () => {
+    const { chats, asked } = copies('It needs a Git repository.'); const lead = await runningLead(); expect(await openTable(lead.id, preset)).toBe('It needs a Git repository.');
+    // Asked once: with all asked for together, the second was still being made after the first was refused, and stayed behind.
+    expect(asked.filter((request) => request.action === 'table-copy')).toHaveLength(1);
+    expect(chats).toEqual([]); expect(useWorkspaceStore.getState().sessions).toHaveLength(1); expect(find(lead.id)!.roundTable).toBeUndefined();
+  });
+  it('changes an open table to it with new chats in copies, and back with new chats in the project folder', async () => {
+    const { codingHub, chats, stops } = copies(); const lead = await runningLead(); await openTable(lead.id, { ...preset, work: undefined, rounds: 0 }); const show = () => { const record = find(lead.id)!.roundTable!; const seats = record.seats!.map((seat) => ({ sessionId: seat.session, runId: find(seat.session)!.runId!, engine: 'claude' as const })); useChatStore.setState((state) => ({ threads: { ...state.threads, [lead.id]: { ...state.threads[lead.id], table: { seats, driverSeat: lead.id, partner: seats[1], driver: 'claude', rounds: 0, round: 0, phase: 'idle', agreed: false } } as never } })); };
+    show(); const old = find(lead.id)!.roundTable!.seats!.slice(1).map((seat) => seat.session); const plan = () => ({ seats: tableSeats(lead.id).map(({ lead: _lead, driver: _driver, status: _status, ...seat }) => seat) }); chats.length = 0;
+    expect(await changeSeats(lead.id, { ...plan(), driver: 1, rounds: 0, work: 'everyone' })).toBeNull();
+    const now = find(lead.id)!.roundTable!; expect(now).toMatchObject({ work: 'everyone', folder: '/project', driverSeat: lead.id, rounds: 1 }); expect(stops.sort()).toEqual([...old].sort()); expect(old.some((id) => find(id))).toBe(false);
+    expect(codingHub.startSession.mock.calls.slice(-2).map(([request]) => request.cwd).sort()).toEqual(['/copies/1/app', '/copies/2/app']); expect(chats[0]).toMatchObject({ action: 'table-seats', work: 'everyone', driverSeat: lead.id });
+    // Without saying which, it stays as it is, and a seat added gets a copy too.
+    show(); const kept = plan(); expect(await changeSeats(lead.id, { seats: [...kept.seats, { engine: 'codex', model: '' }] })).toBeNull(); expect(codingHub.startSession.mock.lastCall![0].cwd).toBe('/copies/3/app'); expect(find(lead.id)!.roundTable!.work).toBe('everyone');
+    show(); expect(await changeSeats(lead.id, { ...plan(), work: 'driver' })).toBeNull(); expect(find(lead.id)!.roundTable!.work).toBeUndefined(); expect(find(lead.id)!.roundTable!.folder).toBeUndefined(); expect(codingHub.startSession.mock.lastCall![0].cwd).toBe('/project');
   });
 });

@@ -12,7 +12,7 @@ import { useBotWindow } from '../../state/bot-window';
 import { botAttention, refreshBots, useBotStore } from '../../state/bot-store';
 import { useBotChats } from '../../state/bot-chats';
 import { BellRing, Bot, Puzzle, ChartColumn, CircleHelp, ClipboardList, Columns2, Files, Folder, FolderCog, FolderOpen, Grid2X2, GraduationCap, History, ListChecks, Monitor, Network, PanelLeft, Plus, Rows2, Settings2, UsersRound, type LucideIcon } from 'lucide-react';
-import { channelsFullNote, channelsOf, useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
+import { channelsFullNote, channelsOf, placesUsed, useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
 import { CommandMenu } from '../CommandMenu';
 import { StartOrderButton } from './StartOrderButton';
 import { shownViews, useAdvanced } from '../../state/simple-mode';
@@ -193,7 +193,7 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
         // A chat only (its program is the ACP server itself): no CLI to offer.
         if (agent.look.chatOnly) return { ...item, label: `${agent.look.name} chat`, onSelect: () => useWorkspaceStore.getState().addChatSession('custom', { id: agent.id, name: agent.look.name }) };
         return agent.look.chat ? channelRow(item, agentChoices(agent.look.name, `${agent.look.name} chat`, item.onSelect, () => useWorkspaceStore.getState().addChatSession('custom', { id: agent.id, name: agent.look.name }))) : item; }),
-      // A table is at least two agents, each a channel's worth of the eight: offered while two places are free. The panel opens with that kind's built-in (or last-used) table.
+      // A table is at least two agents, each taking a place of its own: offered while two places are free. The panel opens with that kind's built-in (or last-used) table.
       ...(seatRoom() >= 2 ? [channelRow(channelItem('table', () => setSetup('discussion')), [{ label: 'Discuss', name: `${CHANNEL_KINDS.table.label}: discuss`, title: 'Round Table discussion: the agents talk your question over in rounds, then one makes the changes', onSelect: () => setSetup('discussion') }, { label: 'Plan and build', name: `${CHANNEL_KINDS.table.label}: plan and build`, title: 'Round Table hierarchy: one agent plans, you approve the plan, others build and review it', onSelect: () => setSetup('hierarchy') }], 'Two or more agents on one question')] : []),
       ...tiles.map((item): MenuItem => ({ label: `${item.title} (${item.name})`, icon: <span className="ui-avatar small shell" aria-hidden="true"><Puzzle /></span>, onSelect: () => addPluginTile({ id: item.plugin, tile: item.tile }, item.title) }))];
   return <header className="tr-topbar">
@@ -229,6 +229,6 @@ export function Topbar({ explorer, onToggleExplorer }: { explorer: boolean; onTo
     {other && theirProjects.length > 0 && <MenuButton className="tr-project" buttonClassName="quiet-button" ariaLabel={`Folder for new channels on ${other.name}${chosenProject ? `: ${chosenProject.name}` : ''}`} title={chosenProject?.directory} disabled={!other.connected}
       label={<><Folder className="tr-project-icon" size={16} aria-hidden="true" /><span className="tr-project-name">{chosenProject?.name ?? 'Folder'}</span></>}
       items={theirProjects.map((project): MenuItem => ({ label: project.name, detail: `${project.directory}${project.open ? ' · open project' : ''}`, role: 'menuitemradio', checked: project.directory === chosenProject?.directory, onSelect: () => useLinkedStore.setState((state) => ({ folder: { ...state.folder, [other.id]: project.directory } })) }))} />}
-    <MenuButton className="tr-new-channel" buttonClassName="button primary" ariaLabel="New channel" title={!other && sessions.length >= MAX_CHANNELS ? channelsFullNote(sessions) ?? undefined : undefined} disabled={other ? !other.connected || other.channels.length >= MAX_CHANNELS : sessions.length >= MAX_CHANNELS} label={<><Plus size={16} aria-hidden="true" /><span className="tr-wide-label">Channel</span></>} items={channelMenu} />
+    <MenuButton className="tr-new-channel" buttonClassName="button primary" ariaLabel="New channel" title={other ? undefined : channelsFullNote(sessions) ?? placesUsed(sessions).note} disabled={other ? !other.connected || other.channels.length >= MAX_CHANNELS : sessions.length >= MAX_CHANNELS} label={<><Plus size={16} aria-hidden="true" /><span className="tr-wide-label">Channel</span></>} items={channelMenu} />
   </header>;
 }
