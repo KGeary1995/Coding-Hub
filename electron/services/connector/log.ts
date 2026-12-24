@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { ConnectorLogEntry } from '../../../shared/connector';
 
 export const LOG_FILE = 'connector-log.jsonl';
-const KEEP_MS = 30 * 24 * 60 * 60_000; const KEEP = 5000;
+const DAY = 24 * 60 * 60_000; const KEEP_MS = 30 * DAY; const KEEP = 5000;
 const entrySchema = z.object({ at: z.iso.datetime(), assistant: z.string().max(253), tool: z.string().max(100), channel: z.string().max(200).nullable(), result: z.string().max(40) }).strict() satisfies z.ZodType<ConnectorLogEntry>;
 
 /**
@@ -22,8 +22,8 @@ export class ConnectorLog {
   }
   add(entry: Omit<ConnectorLogEntry, 'at'>) {
     const made = { at: new Date().toISOString(), ...entry }; this.entries.push(made);
-    // A tenth over before the file is written again, so a full log does not do that at every call.
-    if (this.entries.length > KEEP * 1.1) { this.trim(); this.rewrite(); return; }
+    // A tenth over, or a day past its time, before the file is written again, so a full log does not do that at every call.
+    if (this.entries.length > KEEP * 1.1 || Date.parse(this.entries[0].at) < Date.now() - KEEP_MS - DAY) { this.trim(); this.rewrite(); return; }
     // Never through a link; a log that cannot be written is still shown until Trace closes.
     try { const handle = fs.openSync(this.file, fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_WRONLY | (fs.constants.O_NOFOLLOW ?? 0), 0o600); try { fs.writeSync(handle, JSON.stringify(made) + '\n'); } finally { fs.closeSync(handle); } } catch { /* As above. */ }
   }

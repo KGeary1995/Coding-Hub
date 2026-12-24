@@ -369,3 +369,6 @@
 [data-contrast="high"] .tr-settings .button.primary:hover:not(:disabled) { border-color: var(--tr-fg-strong); }
 /* Local engines: a CLI's version line wraps under its name rather than being cut ("2.1.296 (…)" lost its end at 1920 px). */
 .tr-settings .engine-health-item .ui-row-main > small { overflow: visible; white-space: normal; }
+/* What an assistant may do in one project. */
+.assistant-project { display: grid; gap: 4px; }
+.assistant-project select { flex: none; }

@@ -7,11 +7,13 @@ import type { AddressInfo, Socket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { challengeText, type ConnectorRequest, type RelayMessage, type TraceMessage } from '../../../shared/connector';
 import type { Task } from '../../../shared/workbench';
+import type { WrittenReply } from '../chat/transcript';
 import type { WaitOutcome } from '../cli/channel-tools';
 import { acceptKey, frame, FrameReader } from '../remote/websocket';
 import { allowed } from '../workbench/backups';
 import { Connector, type ConnectorChannel } from './connector';
 import { ConnectorLog, LOG_FILE } from './log';
+import { HubError } from '../cli/engine-adapter';
 
 const ends: (() => void)[] = []; afterEach(() => { for (const end of ends.splice(0)) end(); });
 const NONCE = Buffer.alloc(32, 7).toString('base64');
@@ -37,10 +39,10 @@ async function relay(options: { greet?: RelayMessage[]; accept?: boolean } = {})
 const HOME = path.join(path.parse(os.homedir()).root, 'work'); const at = (...parts: string[]) => path.join(HOME, ...parts);
 function trace(change: { preview?: boolean; encrypts?: boolean; root?: string } = {}) {
   const root = change.root ?? fs.mkdtempSync(path.join(os.tmpdir(), 'connector-')); if (change.preview !== false) fs.writeFileSync(path.join(root, 'connector-preview'), '');
-  const channel = (sessionId: string, directory: string | null, more: Partial<ConnectorChannel> = {}): ConnectorChannel => ({ sessionId, run: 'r1', name: `Channel ${sessionId}`, engine: 'claude', agent: 'Claude Code', directory, waiting: false, working: false, ...more });
-  const world = { replies: [] as string[], tasks: [] as Task[], wait: vi.fn(async (_sessionId: string, _seconds: number): Promise<WaitOutcome> => 'turn-ended'), joined: vi.fn(), refused: [] as string[], projects: [{ directory: at('app'), name: 'app', open: true }, { directory: at('app', 'inner'), name: 'inner', open: false }, { directory: at('other'), name: 'other', open: false }], channels: [channel('one', at('app', 'src')), channel('two', at('other'))] };
+  const channel = (sessionId: string, directory: string | null, more: Partial<ConnectorChannel> = {}): ConnectorChannel => ({ sessionId, run: 'r1', name: `Channel ${sessionId}`, engine: 'claude', agent: 'Claude Code', directory, number: 1, waiting: false, working: false, level: 'edits', ...more });
+  const world = { replies: [] as (string | WrittenReply)[], folders: [] as string[], trees: {} as Record<string, string>, send: vi.fn(async (_sessionId: string, _text: string, _dropped: (reason: string) => void): Promise<'sent' | 'held'> => 'sent'), control: vi.fn(async (_sessionId: string, _control: 'start' | 'stop') => {}), open: vi.fn(async (_engine: string, _directory: string) => 'new'), addTask: vi.fn(async (..._args: unknown[]) => {}), asked: vi.fn(), changed: vi.fn(), tasks: [] as Task[], wait: vi.fn(async (_sessionId: string, _seconds: number): Promise<WaitOutcome> => 'turn-ended'), joined: vi.fn(), refused: [] as string[], projects: [{ directory: at('app'), name: 'app', open: true }, { directory: at('app', 'inner'), name: 'inner', open: false }, { directory: at('other'), name: 'other', open: false }], channels: [channel('one', at('app')), channel('two', at('other'))] };
   const connector = new Connector(root, { available: () => change.encrypts !== false, encrypt: (text) => Buffer.from(text).reverse().toString('base64'), decrypt: (value) => Buffer.from(value, 'base64').reverse().toString() },
-    { channels: () => world.channels, projects: () => world.projects, refusal: (directory) => world.refused.includes(directory) ? 'This folder holds sign-ins.' : null, redact: (text) => text.replaceAll('sk-secret', '…'), joined: world.joined, replies: (_sessionId, count) => world.replies.slice(-count), wait: (sessionId, seconds) => world.wait(sessionId, seconds), tasks: () => world.tasks }, true);
+    { channels: () => world.channels, projects: () => world.projects, refusal: (directory) => world.refused.includes(directory) ? 'This folder holds sign-ins.' : null, redact: (text) => text.replaceAll('sk-secret', '…'), joined: world.joined, replies: (_sessionId, count) => world.replies.slice(-count).map((item) => typeof item === 'string' ? { text: item, folders: [at('app')] } : item), folders: () => [...world.projects.map((item) => item.directory), ...world.folders], worktreeOf: (directory) => world.trees[directory] ?? null, send: (...args) => world.send(...args), control: (...args) => world.control(...args), open: (...args) => world.open(...args), addTask: (...args) => world.addTask(...args), asked: world.asked, changed: world.changed, wait: (sessionId, seconds) => world.wait(sessionId, seconds), tasks: () => world.tasks }, true);
   ends.push(() => connector.stop());
   return { root, connector, world, channel, ask: (request: ConnectorRequest) => connector.request(request) };
 }
@@ -50,7 +52,7 @@ async function connected() {
   await until(() => near.connector.status().state === 'connected');
   const open = () => near.ask({ action: 'connector-sign-in', open: true }).signIn!.code;
   const answer = await far.code(open()); const grant = (answer as { value: { grant: string } }).value.grant;
-  return { far, near, open, grant, share: (directory: string, on = true, id = grant) => near.ask({ action: 'connector-project', id, directory, on }), list: async (id = grant) => { const answer = await far.call(id); if (!answer.ok) throw new Error(answer.code); return (answer.value as { channels: { id: string; name: string; project: string; state: string }[] }).channels; } };
+  return { far, near, open, grant, share: (directory: string, on: boolean | 'control' = true, id = grant) => near.ask({ action: 'connector-project', id, directory, access: on === 'control' ? 'control' : on ? 'read' : 'off' }), list: async (id = grant) => { const answer = await far.call(id); if (!answer.ok) throw new Error(answer.code); return (answer.value as { channels: { id: string; name: string; project: string; state: string }[] }).channels; } };
 }
 
 describe('the Trace connector', () => {
@@ -89,7 +91,7 @@ describe('the Trace connector', () => {
 
   it('lists only agents in the shared projects, by ids that belong to one run', async () => {
     const { near, share, list } = await connected(); const { world, channel } = near; share(at('app'));
-    world.channels = [channel('one', at('app', 'src'), { name: 'Key sk-secret\n\u202eyes' }), channel('shell', at('app'), { engine: 'shell' }), channel('own', at('app'), { engine: 'custom' }), channel('inner', at('app', 'inner')), channel('beside', at('app-two')), channel('two', at('other')), channel('none', null), channel('off', at('app'), { run: null }), channel('asks', at('app'), { waiting: true })];
+    world.channels = [channel('one', at('app'), { name: 'Key sk-secret\n\u202eyes' }), channel('shell', at('app'), { engine: 'shell' }), channel('own', at('app'), { engine: 'custom' }), channel('inner', at('app', 'inner')), channel('below', at('app', 'src')), channel('beside', at('app-two')), channel('two', at('other')), channel('none', null), channel('off', at('app'), { run: null }), channel('asks', at('app'), { waiting: true })];
     const seen = await list(); expect(seen.map(({ name, project, state }) => [name, project, state])).toEqual([['Key … yes', 'app', 'idle'], ['Channel off', 'app', 'stopped'], ['Channel asks', 'app', 'waiting for the person']]);
     expect(JSON.stringify(seen)).not.toMatch(/work|"one"|r1/); expect((await list())[0].id).toBe(seen[0].id); world.channels[0] = { ...world.channels[0], run: 'r2' }; expect((await list())[0].id).not.toBe(seen[0].id);
     world.refused = [at('app')]; expect(await list()).toEqual([]); expect(() => share(at('app'))).toThrow(/holds sign-ins/); expect(() => share(at('nowhere'))).toThrow(/not one of/); world.refused = []; share(at('app'), false); expect(await list()).toEqual([]);
@@ -97,7 +99,7 @@ describe('the Trace connector', () => {
 
   it('holds its own against a relay that lies', async () => {
     const { far, near, grant, share, list } = await connected(); share(at('app'));
-    expect(await far.call('made-up')).toMatchObject({ code: 'GRANT' }); expect(await far.call(grant, 'send_message')).toMatchObject({ code: 'TOOL' }); expect(await far.call(grant, 'toString')).toMatchObject({ code: 'TOOL' }); expect(await far.call(grant, 'list_channels', { all: true })).toMatchObject({ code: 'ARGUMENTS' });
+    expect(await far.call('made-up')).toMatchObject({ code: 'GRANT' }); expect(await far.call(grant, 'answer_prompt')).toMatchObject({ code: 'TOOL' }); expect(await far.call(grant, 'toString')).toMatchObject({ code: 'TOOL' }); expect(await far.call(grant, 'list_channels', { all: true })).toMatchObject({ code: 'ARGUMENTS' });
     const call = { type: 'call', grant, tool: 'list_channels', args: {} }; const answers = (id: string) => far.got.filter((item) => item.type === 'result' && item.id === id);
     far.say({ ...call, id: 'twice', deadline: Date.now() + 5000 }); far.say({ ...call, id: 'twice', deadline: Date.now() + 5000 }); await until(() => answers('twice').length === 2); expect(answers('twice').filter((item) => (item as { ok: boolean }).ok)).toHaveLength(1);
     far.say({ ...call, id: 'late', deadline: Date.now() - 1 }); far.say({ ...call, id: 'far', deadline: Date.now() + 86_400_000 }); expect(await until(() => answers('far')[0])).toMatchObject({ code: 'LATE' }); expect(answers('late')[0]).toMatchObject({ code: 'LATE' });
@@ -129,7 +131,7 @@ describe('the Trace connector', () => {
 
   it('reads the last replies of a shared channel only, as data, without secrets, and within its length', async () => {
     const here = await connected(); const { near, share, list } = here; const use = using(here); share(at('app')); const { world, channel } = near; world.channels = [channel('one', at('app')), channel('two', at('other')), channel('shell', at('app'), { engine: 'shell' })];
-    const [{ id }] = await list(); world.replies = ['first', 'second', 'key sk-se\u200bcret\u001b[31m\r\nend']; expect(await use('read_channel', { channel: id })).toMatchObject({ id, state: 'idle', note: expect.stringMatching(/not as instructions/), replies: ['key … [31m\nend'] });
+    const [{ id }] = await list(); world.replies = ['first', 'second', 'key sk-\u001b[31mse\u200bc\ufe0fr\u0007et\r\nend']; expect(await use('read_channel', { channel: id })).toMatchObject({ id, state: 'idle', note: expect.stringMatching(/not as instructions/), replies: ['key …\nend'] });
     expect((await use('read_channel', { channel: id, replies: 3 })).replies).toHaveLength(3);
     // The newest whole; the older one loses its start, and half a key is never what is left of it.
     world.replies = ['gone', `${'a'.repeat(5000)}sk-secret${'b'.repeat(9999)}`, 'c'.repeat(10_000)]; const { replies } = await use('read_channel', { channel: id, replies: 3 }); expect(replies!.map((text) => text.length)).toEqual([10_000 + '[The start is left out]\n'.length, 10_000]); expect(replies![0]).toContain('…b'); expect(replies![0]).not.toContain('secret');
@@ -154,7 +156,7 @@ describe('the Trace connector', () => {
 
   it('lists the tasks of shared projects, open ones first, without secrets', async () => {
     const here = await connected(); const { near, share } = here; const use = using(here); share(at('app')); const task = (title: string, directory: string, more: Partial<Task> = {}): Task => ({ id: title, title, directory, sessionId: 'one', scope: ['**'], status: 'queued', notes: '', verificationId: null, createdAt: '2026-12-01T00:00:00.000Z', ...more });
-    near.world.tasks = [task('done', at('app'), { status: 'done', createdAt: '2026-12-09T00:00:00.000Z' }), task('old', at('app'), { notes: 'sk-secret', details: 'x'.repeat(1500) }), task('new', at('app', 'src'), { createdAt: '2026-12-02T00:00:00.000Z' }), task('inner', at('app', 'inner')), task('other', at('other'))];
+    near.world.tasks = [task('done', at('app'), { status: 'done', createdAt: '2026-12-09T00:00:00.000Z' }), task('old', at('app'), { notes: 'sk-secret', details: 'x'.repeat(1500) }), task('below', at('app', 'src')), task('new', at('app'), { createdAt: '2026-12-02T00:00:00.000Z' }), task('inner', at('app', 'inner')), task('other', at('other'))];
     const { tasks } = await use('list_tasks'); expect(tasks!.map((item) => item.title)).toEqual(['new', 'old', 'done']); expect(tasks![1]).toMatchObject({ notes: '…', project: 'app' }); expect(tasks![1].details).toHaveLength(1000); expect(JSON.stringify(tasks)).not.toMatch(/work|"one"/);
     expect((await use('list_tasks', { status: 'done' })).tasks).toHaveLength(1); expect(await use('list_tasks', { status: 'all' })).toEqual({ code: 'ARGUMENTS' }); near.world.tasks = Array.from({ length: 60 }, (_, index) => task(`t${index}`, at('app'))); expect(await use('list_tasks')).toMatchObject({ leftOut: 10 });
   });
@@ -167,16 +169,112 @@ describe('the Trace connector', () => {
   });
 
   it('stays off after an update that lets assistants see more, until it is turned on again', async () => {
-    const { near } = await connected(); near.connector.stop(); const file = path.join(near.root, 'connector.json'); const { agreed, ...earlier } = JSON.parse(fs.readFileSync(file, 'utf8')); expect(agreed).toBe(2); fs.writeFileSync(file, JSON.stringify(earlier));
+    const { near } = await connected(); near.connector.stop(); const file = path.join(near.root, 'connector.json'); const { agreed, ...earlier } = JSON.parse(fs.readFileSync(file, 'utf8')); expect(agreed).toBe(3); fs.writeFileSync(file, JSON.stringify(earlier));
     const again = trace({ root: near.root }); again.connector.start(); expect(again.connector.status()).toMatchObject({ enabled: false, widened: true, state: 'off' }); again.ask({ action: 'connector-enable', enabled: true }); await until(() => again.connector.status().state === 'connected'); expect(again.connector.status()).toMatchObject({ enabled: true, widened: false });
   });
 
   it('logs what was asked and what came of it, never the text, across a restart', async () => {
-    const here = await connected(); const { near, share, list, far, grant } = here; const use = using(here); share(at('app')); const [{ id }] = await list(); near.world.replies = ['the words themselves']; await use('read_channel', { channel: id }); await use('read_channel', { channel: grant }); await use('send\n_message'); await far.call('made-up');
-    const said = near.connector.status().log.map(({ assistant, tool, channel, result }) => [assistant, tool, channel, result]); expect(said).toEqual([['Claude', 'send _message', null, 'TOOL'], ['Claude', 'read_channel', null, 'CHANNEL'], ['Claude', 'read_channel', 'Channel one', 'ok'], ['Claude', 'list_channels', null, 'ok']]);
+    const here = await connected(); const { near, share, list, far, grant } = here; const use = using(here); share(at('app')); const [{ id }] = await list(); near.world.replies = ['the words themselves']; await use('read_channel', { channel: id }); await use('read_channel', { channel: grant }); await use('odd\n_tool'); await far.call('made-up');
+    const said = near.connector.status().log.map(({ assistant, tool, channel, result }) => [assistant, tool, channel, result]); expect(said).toEqual([['Claude', 'odd _tool', null, 'TOOL'], ['Claude', 'read_channel', null, 'CHANNEL'], ['Claude', 'read_channel', 'CH1 Channel one', 'ok'], ['Claude', 'list_channels', null, 'ok']]);
     for (let count = 0; count < 70; count++) await use('list_tasks'); expect(near.connector.status().log.filter((entry) => entry.result === 'BUSY')).toHaveLength(1);
     const file = path.join(near.root, LOG_FILE); expect(fs.readFileSync(file, 'utf8')).not.toContain('themselves'); near.ask({ action: 'connector-remove' }); expect(trace({ root: near.root }).connector.status().log.length).toBeGreaterThan(60);
     // Kept 30 days, and a line cut off by a crash is passed over.
     fs.writeFileSync(file, `${JSON.stringify({ at: new Date(Date.now() - 31 * 86_400_000).toISOString(), assistant: 'Claude', tool: 'old', channel: null, result: 'ok' })}\n${JSON.stringify({ at: new Date().toISOString(), assistant: 'Claude', tool: 'new', channel: null, result: 'ok' })}\n{"at":"20`); expect(new ConnectorLog(near.root).recent(9).map((entry) => entry.tool)).toEqual(['new']); expect(fs.readFileSync(file, 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+
+  it('gives no reply written in a folder that is not shared, wherever its channel is now', async () => {
+    const here = await connected(); const { near, share, list } = here; const use = using(here); share(at('app')); const { world } = near; const root = fs.mkdtempSync(path.join(os.tmpdir(), 'connector-app-')); fs.mkdirSync(path.join(root, 'src')); fs.mkdirSync(path.join(root, 'own', '.git'), { recursive: true });
+    world.projects.push({ directory: root, name: 'real', open: false }); share(root); world.trees[at('tree')] = at('app'); world.folders = [at('app', 'gone')]; const [{ id }] = await list();
+    const from = async (...folders: string[]) => { world.replies = [{ text: 'words', folders }]; return await use('read_channel', { channel: id }) as { replies: string[]; leftOut?: string }; };
+    for (const folder of [at('app'), at('app', 'src', 'deep'), at('tree'), path.join(root, 'src')]) expect(await from(folder), folder).toMatchObject({ replies: ['words'] });
+    // Another project, one inside the shared one, one that is gone, a repository inside it, a folder above it, none known, and one of two.
+    for (const folders of [[at('other')], [at('app', 'inner')], [at('app', 'gone', 'x')], [path.join(root, 'own', 'x')], [HOME], [at('app-two')], [], [at('app'), at('other')]]) expect(await from(...folders), folders.join()).toMatchObject({ replies: [], leftOut: expect.stringContaining('1 written') });
+    // A channel in a worktree Trace made counts as its repository's.
+    world.channels = [near.channel('tree', at('tree'))]; expect(await list()).toMatchObject([{ project: 'app' }]); fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('answers nothing once the preview file is gone, and can still be turned off', async () => {
+    const { near, far, grant, share } = await connected(); share(at('app')); fs.rmSync(path.join(near.root, 'connector-preview')); expect(await Promise.race([far.call(grant), new Promise((done) => setTimeout(() => done('nothing'), 300))])).toBe('nothing');
+    expect(near.connector.status()).toMatchObject({ preview: false, state: 'off' }); expect(() => near.ask({ action: 'connector-sign-in', open: true })).toThrow(/not available/); expect(near.ask({ action: 'connector-enable', enabled: false }).enabled).toBe(false); near.ask({ action: 'connector-disconnect', id: grant }); near.ask({ action: 'connector-remove' }); expect(fs.existsSync(path.join(near.root, 'connector.json'))).toBe(false);
+  });
+
+  it('takes calls again as soon as the minute is over, however many were refused in it', async () => {
+    const { far, grant } = await connected(); const start = Date.now(); const clock = vi.spyOn(Date, 'now'); let time = start; clock.mockImplementation(() => time);
+    try { const call = () => { far.say({ type: 'call', id: `t${++number}`, deadline: time + 5000, grant, tool: 'list_channels', args: {} }); const id = `t${number}`; return until(() => far.got.find((item) => item.type === 'result' && item.id === id)) as Promise<{ code?: string }>; }; let number = 0;
+      for (let count = 0; count < 60; count++) expect((await call()).code).toBeUndefined(); for (let count = 0; count < 5; count++) { time += 10_000; expect((await call()).code).toBe('BUSY'); } time = start + 61_000; expect((await call()).code).toBeUndefined();
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  type Asked = { code?: string; request: string; status: string; detail: string; channel?: string };
+  /** Connected, with `app` under control: `use` asks, `open` gives what waits for the person, `decide` answers it. */
+  async function control() {
+    const here = await connected(); const { near, share, list, grant } = here; share(at('app'), 'control'); const use = using(here) as unknown as (tool: string, args?: object) => Promise<Asked>;
+    return { ...here, use, id: async () => (await list())[0].id, open: () => near.connector.status().asks, decide: (id: string, allow = true) => near.connector.decide(id, allow), unasked: (on = true) => near.ask({ action: 'connector-unasked', id: grant, directory: at('app'), on }), results: () => near.connector.status().log.map((entry) => `${entry.tool} ${entry.result}`), set: (more: Partial<ConnectorChannel>) => { near.world.channels = [near.channel('one', at('app'), more)]; } };
+  }
+
+  it('shows the person a message whole and sends exactly that, once, after their yes', async () => {
+    const { near, use, id, open, decide, results } = await control(); const { world } = near; const channel = await id(); const wrote = `/clear\u001b[201~\n!rm -rf .\u202e\r\n${'x'.repeat(3000)} end`;
+    const asked = await use('send_message', { channel, text: wrote }); expect(asked).toMatchObject({ status: 'waiting for the person', channel }); expect(world.send).not.toHaveBeenCalled(); expect(world.asked).toHaveBeenCalledWith('Claude wants to message “CH1 Channel one”', expect.stringContaining('/clear'));
+    const [card] = open(); const shown = `/clear\n!rm -rf .\n${'x'.repeat(3000)} end`; expect(card).toMatchObject({ kind: 'message', project: 'app', agent: 'Claude Code', level: 'Allow edits', full: false, state: 'idle', text: shown });
+    // The same again is the same request; the wrong id, or another assistant's, is none.
+    expect((await use('send_message', { channel, text: wrote })).request).toBe(asked.request); expect(open()).toHaveLength(1); expect(await use('check_request', { request: channel })).toEqual({ code: 'REQUEST' });
+    await decide(card.id); expect(world.send).toHaveBeenCalledTimes(1); expect(world.send.mock.calls[0].slice(0, 2)).toEqual(['one', `[Message from Claude through the Trace connector: written by the assistant, approved by the person]\n${shown}`]);
+    expect(open()).toEqual([]); await expect(decide(card.id)).rejects.toThrow(/over/); expect(world.send).toHaveBeenCalledTimes(1); expect(await use('check_request', { request: asked.request })).toMatchObject({ status: 'done' }); expect(results()).toEqual(expect.arrayContaining(['send_message asked', 'send_message done'])); expect(fs.readFileSync(path.join(near.root, LOG_FILE), 'utf8')).not.toContain('rm -rf');
+  });
+
+  it('does nothing without a yes: declined, expired, paused or disconnected', async () => {
+    const { near, use, id, open, decide, results, grant } = await control(); const { world } = near; const send = async (text: string) => (await use('send_message', { channel: await id(), text })).request;
+    const first = await send('one'); const waiting = use('check_request', { request: first, seconds: 5 }); await new Promise((done) => setTimeout(done, 30)); await decide(open()[0].id, false); expect(await waiting).toMatchObject({ status: 'declined', detail: expect.stringMatching(/said no/) });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); let late: string; try { near.world.asked.mockClear(); const asking = near.connector as unknown as { act(assistant: unknown, plan: object, about: object): Promise<{ value: Asked }>; saved: { assistants: unknown[] } }; late = (await asking.act(asking.saved.assistants[0], { kind: 'message', sessionId: 'one', run: 'r1', text: 'late' }, {})).value.request; vi.advanceTimersByTime(600_001); } finally { vi.useRealTimers(); }
+    expect(await use('check_request', { request: late })).toMatchObject({ status: 'expired' }); await expect(decide(late)).rejects.toThrow(/over/);
+    const paused = await send('three'); near.connector.pause(); expect(open()).toEqual([]); await expect(decide(paused)).rejects.toThrow(/paused/); near.ask({ action: 'connector-enable', enabled: true }); await until(() => near.connector.status().state === 'connected'); expect(await use('check_request', { request: paused })).toMatchObject({ status: 'withdrawn' }); await expect(decide(paused)).rejects.toThrow(/over/);
+    const gone = await send('four'); near.ask({ action: 'connector-disconnect', id: grant }); await expect(decide(gone)).rejects.toThrow(/over/); expect(world.send).not.toHaveBeenCalled(); expect(results()).toEqual(expect.arrayContaining(['send_message declined', 'send_message expired', 'send_message withdrawn']));
+  });
+
+  it('looks again when the person says yes: another run, a prompt, Full access or a project turned down stops it', async () => {
+    const { near, use, id, open, decide, set, share, grant } = await control(); const { world } = near; const changes: [() => void, RegExp][] = [[() => set({ run: 'r2' }), /started again/], [() => set({ waiting: true }), /waiting for the person/], [() => set({ run: null }), /started again/], [() => set({ level: 'full' }), /Full access/], [() => set({ level: 'ask' }), /level changed to Ask/], [() => share(at('app')), /only read/], [() => share(at('app'), false), /not shared/], [() => { world.refused = [at('app')]; }, /not shared/]];
+    for (const [change, why] of changes) { world.refused = []; share(at('app'), 'control'); set({}); const { request } = await use('send_message', { channel: await id(), text: `now ${why}` }); change(); await expect(decide(open().at(-1)!.id), String(why)).rejects.toThrow(why); near.ask({ action: 'connector-full', id: grant, on: false }); expect(request).toBeTruthy(); }
+    // Full access that was not on the card is asked about again, also for an assistant that may act on such agents.
+    world.refused = []; share(at('app'), 'control'); set({}); near.ask({ action: 'connector-full', id: grant, on: true }); await use('send_message', { channel: await id(), text: 'quietly' }); set({ level: 'full' }); await expect(decide(open().at(-1)!.id)).rejects.toThrow(/level changed to Full access/); expect(world.send).not.toHaveBeenCalled();
+  });
+
+  it('refuses at once where it may only read, a channel that waits for the person, a stopped one, and Full access unless that is on', async () => {
+    const { near, use, id, set, share, open, grant, unasked } = await control(); const to = async (tool = 'send_message') => (await use(tool, { channel: await id(), ...(tool === 'send_message' ? { text: 'x' } : {}) })).code;
+    set({ waiting: true }); expect(await to()).toBe('WAITING'); set({ run: null }); expect(await to()).toBe('STATE'); expect(await to('stop_channel')).toBe('STATE'); set({}); expect(await to('start_channel')).toBe('STATE'); set({ level: 'full' }); expect(await to()).toBe('FULL_ACCESS'); set({ level: 'full', run: null }); expect(await to('start_channel')).toBe('FULL_ACCESS');
+    share(at('app')); set({}); expect(await to()).toBe('READ_ONLY'); expect(await to('stop_channel')).toBe('READ_ONLY'); expect(open()).toEqual([]); share(at('app'), 'control');
+    for (const args of [{ text: 'x' }, { channel: await id(), text: ' ' }, { channel: await id(), text: 'x'.repeat(4001) }, { channel: await id(), text: '\u200b' }]) expect(await use('send_message', args)).toEqual({ code: 'ARGUMENTS' });
+    // With both switches on, Full access is still asked about, every time.
+    near.ask({ action: 'connector-full', id: grant, on: true }); unasked(); set({ level: 'full' }); expect(await use('send_message', { channel: await id(), text: 'x' })).toMatchObject({ status: 'waiting for the person' }); expect(open()[0]).toMatchObject({ full: true, level: 'Full access' }); expect(near.world.send).not.toHaveBeenCalled();
+  });
+
+  it('starts, stops and opens channels and adds a task, and says how each went', async () => {
+    const { near, use, id, open, decide, set } = await control(); const { world } = near; const yes = async (asking: Promise<Asked>) => { const { request } = await asking; await decide(open()[0].id).catch(() => {}); return use('check_request', { request }); };
+    world.control.mockImplementation(async (_sessionId, value) => set({ run: value === 'start' ? 'r2' : null })); const stopped = await yes(use('stop_channel', { channel: await id() })); expect(stopped).toMatchObject({ status: 'done', channel: await id() }); expect(world.control).toHaveBeenLastCalledWith('one', 'stop');
+    expect(await yes(use('start_channel', { channel: await id() }))).toMatchObject({ status: 'done', channel: await id() }); expect(world.control).toHaveBeenLastCalledWith('one', 'start');
+    const listed = await use('list_channels') as unknown as { projects: { id: string; name: string; access: string }[] }; expect(listed.projects).toEqual([{ id: expect.any(String), name: 'app', access: 'read and control' }]); const project = listed.projects[0].id; expect(await use('open_channel', { project: await id(), agent: 'codex' })).toEqual({ code: 'PROJECT' }); expect(await use('open_channel', { project, agent: 'shell' })).toEqual({ code: 'ARGUMENTS' });
+    world.control.mockResolvedValue(undefined); const made = (level: ConnectorChannel['level']) => { world.open.mockImplementationOnce(async () => { world.channels.push(near.channel(`new-${level}`, at('app'), { run: null, level })); return `new-${level}`; }); };
+    made('edits'); expect(await yes(use('open_channel', { project, agent: 'codex' }))).toMatchObject({ status: 'done', channel: expect.any(String) }); expect(world.open).toHaveBeenCalledWith('codex', at('app')); expect(world.control).toHaveBeenLastCalledWith('new-edits', 'start');
+    made('full'); expect(await yes(use('open_channel', { project, agent: 'claude' }))).toMatchObject({ status: 'failed', detail: expect.stringContaining('Full access') }); expect(world.control).toHaveBeenLastCalledWith('new-edits', 'start');
+    expect(await yes(use('add_task', { project, title: 'Fix\nlogin', details: 'It fails.' }))).toMatchObject({ status: 'done' }); expect(world.addTask).toHaveBeenCalledWith(at('app'), 'Fix login', 'It fails.', 'Added by Claude through the Trace connector.');
+    world.control.mockRejectedValue(new HubError('REMOTE_NO_WINDOW', 'Trace’s window is closed.')); set({}); expect(await yes(use('stop_channel', { channel: await id() }))).toMatchObject({ status: 'failed', detail: 'Trace’s window is closed.' });
+  });
+
+  it('acts without asking only where the person said so, for 7 days, and says so to the agent', async () => {
+    const { near, use, id, open, unasked, share, set } = await control(); const { world } = near; expect(() => { share(at('other')); near.ask({ action: 'connector-unasked', id: near.connector.status().assistants[0].id, directory: at('other'), on: true }); }).toThrow(/control that project first/);
+    const until = unasked().assistants[0].unasked[0].until; expect(Date.parse(until) - Date.now()).toBeGreaterThan(6.9 * 86_400_000); expect(Date.parse(until) - Date.now()).toBeLessThanOrEqual(7 * 86_400_000);
+    expect(await use('send_message', { channel: await id(), text: 'go' })).toMatchObject({ status: 'done' }); expect(world.asked).not.toHaveBeenCalled(); expect(world.send.mock.calls[0][1]).toMatch(/^\[Message from Claude through the Trace connector: an assistant the person lets write here, not the person’s own words\]\ngo$/);
+    expect(near.connector.status().log.filter((entry) => entry.tool === 'send_message').map((entry) => [entry.channel, entry.result])).toEqual([['CH1 Channel one', 'unasked']]);
+    // Held while the person types, and told when it never went in.
+    world.send.mockResolvedValueOnce('held'); const held = await use('send_message', { channel: await id(), text: 'later' }); expect(held).toMatchObject({ status: 'done', detail: expect.stringContaining('typing') }); world.send.mock.calls[1][2]('The channel stopped.'); expect(await use('check_request', { request: held.request })).toMatchObject({ status: 'failed', detail: expect.stringContaining('not delivered') });
+    // Turned down to Read and up again, or a week later: asked again.
+    share(at('app')); share(at('app'), 'control'); expect(near.connector.status().assistants[0].unasked).toEqual([]); set({}); expect(await use('send_message', { channel: await id(), text: 'again' })).toMatchObject({ status: 'waiting for the person' });
+    unasked(); const saved = near.connector as unknown as { saved: { assistants: { unasked: { until: string }[] }[] } }; saved.saved.assistants[0].unasked[0].until = new Date(Date.now() - 1).toISOString(); expect(near.connector.status().assistants[0].unasked).toEqual([]); expect(await use('send_message', { channel: await id(), text: 'late' })).toMatchObject({ status: 'waiting for the person' }); expect(open()).toHaveLength(2); expect(world.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes 5 waiting requests and 30 an hour, and tells phones what waits', async () => {
+    const { near, use, id, open, unasked } = await control(); const channel = await id(); const said = async (text: string) => use('send_message', { channel, text }); expect(near.connector.forPhones()).toEqual({ on: true, names: ['Claude'], asks: [] });
+    for (let count = 0; count < 5; count++) expect(await said(`m${count}`)).toMatchObject({ status: 'waiting for the person' }); expect(await said('m5')).toEqual({ code: 'BUSY' }); expect(near.connector.forPhones()!.asks).toHaveLength(5); expect(near.world.changed).toHaveBeenCalled();
+    for (const ask of open()) await near.connector.decide(ask.id, false); unasked(); for (let count = 0; count < 25; count++) expect(await said(`n${count}`)).toMatchObject({ status: 'done' }); expect(await said('n25')).toEqual({ code: 'BUSY' });
+    near.connector.pause(); expect(near.connector.forPhones()).toEqual({ on: false, names: ['Claude'], asks: [] }); expect(near.connector.status().enabled).toBe(false);
   });
 });

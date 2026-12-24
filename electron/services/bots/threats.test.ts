@@ -108,4 +108,8 @@ describe('threat screening of learned text', () => {
     expect(redactSecrets(`Authorization: Bot ${token}`).text).not.toContain(token.split('.')[2]);
     for (const text of ['Read Make.Something.Long-enough-to-matter-here.ts', 'node.example.com and v1.68.0', 'Mostly.harmless.words']) expect(redactSecrets(text).redacted).toBe(0);
   });
+  it('takes out a private key that is cut off, and stays quick on a long run of token-like text', () => {
+    expect(redactSecrets('here:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKC\nabc').text).toBe('here:\n[redacted private key]'); expect(redactSecrets('-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\nafter').text).toBe('[redacted private key]\nafter');
+    expect(redactSecrets(`token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl.`).text).not.toContain('eyJ'); const start = performance.now(); redactSecrets('eyJ'.repeat(80_000)); expect(performance.now() - start).toBeLessThan(2000);
+  });
 });

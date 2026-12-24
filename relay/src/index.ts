@@ -92,7 +92,7 @@ async function bodyOf(request: Request) {
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
-    const url = new URL(request.url); const from = request.headers.get('cf-connecting-ip') ?? 'none'; const assistant = url.pathname === '/mcp';
+    const url = new URL(request.url); const from = request.headers.get('cf-connecting-ip') ?? 'none'; const assistant = url.pathname === '/mcp' || url.pathname.startsWith('/mcp/');
     if (!(await (assistant ? env.CALL_LIMIT : env.SIGN_IN_LIMIT).limit({ key: from })).success) return new Response('Too many requests\n', { status: 429, headers: { 'retry-after': '60' } });
     // Assistants call from their servers and Trace is not a web page: neither sends an Origin.
     if ((assistant || url.pathname === CONNECTOR_SOCKET_PATH) && request.headers.has('origin')) return new Response('Forbidden\n', { status: 403 });

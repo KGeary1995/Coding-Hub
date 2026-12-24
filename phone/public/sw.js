@@ -53,7 +53,7 @@ self.addEventListener('push', (event) => {
   let message = {};
   try { message = event.data ? event.data.json() : {}; } catch { message = { title: 'Trace', body: event.data ? event.data.text() : '' }; }
   event.waitUntil(self.registration.showNotification(message.title || 'Trace', {
-    body: message.body || '', tag: message.tag, renotify: true, icon: '/icon-192.png', badge: '/icon-192.png', data: { sessionId: message.sessionId || null, view: message.view === 'bots' ? 'bots' : null, botId: typeof message.botId === 'string' ? message.botId : null },
+    body: message.body || '', tag: message.tag, renotify: true, icon: '/icon-192.png', badge: '/icon-192.png', data: { sessionId: message.sessionId || null, view: message.view === 'bots' || message.view === 'assistants' ? message.view : null, botId: typeof message.botId === 'string' ? message.botId : null },
   }));
 });
 
@@ -61,10 +61,11 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const data = event.notification.data || {}; const sessionId = data.sessionId;
   // A bot's alert opens the Bots page (docs/bots.md, section 14), at its bot when it is about one.
-  const bots = data.view === 'bots'; const botId = bots && data.botId ? data.botId : null;
+  // What an assistant asks opens over the channels, with its answers.
+  const assistants = data.view === 'assistants'; const bots = data.view === 'bots'; const botId = bots && data.botId ? data.botId : null;
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of windows) { client.postMessage(bots ? { view: 'bots', botId } : { open: sessionId }); return client.focus(); }
-    return self.clients.openWindow(bots ? `/#bots${botId ? `=${encodeURIComponent(botId)}` : ''}` : sessionId ? `/#channel=${encodeURIComponent(sessionId)}` : '/');
+    for (const client of windows) { client.postMessage(assistants ? { view: 'assistants' } : bots ? { view: 'bots', botId } : { open: sessionId }); return client.focus(); }
+    return self.clients.openWindow(assistants ? '/#assistants' : bots ? `/#bots${botId ? `=${encodeURIComponent(botId)}` : ''}` : sessionId ? `/#channel=${encodeURIComponent(sessionId)}` : '/');
   })());
 });

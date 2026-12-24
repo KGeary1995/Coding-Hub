@@ -2,7 +2,7 @@
  * What Trace and its connector relay (relay/, a Cloudflare Worker) say to each other: docs/plans/trace-connector.md.
  * Both sides use this file, so it has no imports and nothing of Node's or the browser's.
  */
-/** 2: reading (step 3 of the design). A relay and a Trace that differ here do not talk: the relay is published again. */
+/** 2: reading, messages and control. A relay and a Trace that differ here do not talk: the relay is published again. */
 export const CONNECTOR_PROTOCOL = 2;
 /** Where Trace connects on the relay; the MCP endpoint assistants use is `/mcp`. */
 export const CONNECTOR_SOCKET_PATH = '/trace';
@@ -13,8 +13,14 @@ export const CONNECTOR_CHALLENGE_MS = 30_000;
 export const CONNECTOR_CALL_MS = 15_000;
 /** The longest `wait_for_channel` waits before it says the agent is still working; the assistant then asks again. */
 export const CONNECTOR_WAIT_SECONDS = 45;
+/** The tools that wait for an agent or the person, or that Trace's window may take a while to carry out. */
+const SLOW = ['wait_for_channel', 'check_request', 'send_message', 'start_channel', 'stop_channel', 'open_channel'];
 /** How long the relay gives Trace for one tool. */
-export const connectorCallMs = (tool: string) => CONNECTOR_CALL_MS + (tool === 'wait_for_channel' ? CONNECTOR_WAIT_SECONDS * 1000 : 0);
+export const connectorCallMs = (tool: string) => CONNECTOR_CALL_MS + (SLOW.includes(tool) ? CONNECTOR_WAIT_SECONDS * 1000 : 0);
+/** The longest message an assistant may write to an agent, in characters. */
+export const CONNECTOR_MAX_TEXT = 4000;
+/** How long a request waits for the person's yes, and how long "Don't ask me" lasts. */
+export const CONNECTOR_ASK_MS = 10 * 60_000; export const CONNECTOR_UNASKED_MS = 7 * 24 * 60 * 60_000;
 /** How long "Connect an assistant" lets a sign-in page open. */
 export const CONNECTOR_WINDOW_MS = 5 * 60_000;
 /** An assistant's access ends this long after it was given, however much it is used. */
@@ -43,22 +49,47 @@ export type TraceMessage =
 
 // --- Trace's own window: Settings → Phone and computers → Assistants
 
-/** One assistant the person connected. `projects`: the folders whose channels it may see; none until the person adds one. */
-export interface ConnectedAssistant { id: string; name: string; domain: string; added: string; lastUsed: string | null; projects: string[] }
-/** One thing an assistant asked for. `channel`: its name, where the tool is about one. `result`: `ok`, or why it was refused. */
+/** What an assistant may do in a project: nothing, read, or also write to its agents and start, stop and open them. */
+export type ConnectorAccess = 'off' | 'read' | 'control';
+/**
+ * One assistant the person connected. `projects`: the folders whose channels it may see; none until the person adds one.
+ * `control`: those of them where it may also act. `unasked`: where it does so without the person's yes, until when.
+ * `full`: it may act on agents with Full access (each time with the person's yes). `ended`: its 90 days are over.
+ */
+export interface ConnectedAssistant { id: string; name: string; domain: string; added: string; lastUsed: string | null; projects: string[]; control: string[]; unasked: { directory: string; until: string }[]; full: boolean; ended?: boolean }
+/** One thing an assistant asked for. `channel`: its number and name (CH3 Fix the login), where the tool is about one. `result`: `ok`, or what came of it. */
 export interface ConnectorLogEntry { at: string; assistant: string; tool: string; channel: string | null; result: string }
+/**
+ * Something an assistant wants to do, waiting for the person: shown whole, in the window and on phones that may start and
+ * stop agents. `level`: the agent's permission level in words, `full` when that is Full access. `state`: the channel's now.
+ * `text`: the message, or the task's title and details, whole.
+ */
+export interface ConnectorAsk { id: string; assistant: string; kind: 'message' | 'start' | 'stop' | 'open' | 'task'; project: string; channel: string | null; agent: string | null; level: string | null; full: boolean; state: string | null; text: string | null; at: string; expiresAt: string }
+/** What a phone that may start and stop agents is told: whether assistants can reach Trace, which, and what waits. Null where there is no connector. */
+export interface RemoteAssistants { on: boolean; names: string[]; asks: ConnectorAsk[] }
+/** A request in one line, and its button's word. */
+export function askWords(ask: Pick<ConnectorAsk, 'assistant' | 'kind' | 'channel' | 'agent' | 'project'>): { title: string; yes: string; no: string } {
+  const { assistant, channel, agent, project } = ask;
+  switch (ask.kind) {
+    case 'message': return { title: `${assistant} wants to message “${channel}”`, yes: 'Send', no: 'Don’t send' };
+    case 'start': return { title: `${assistant} wants to start “${channel}”`, yes: 'Start', no: 'Don’t start' };
+    case 'stop': return { title: `${assistant} wants to stop “${channel}”`, yes: 'Stop it', no: 'Leave it' };
+    case 'open': return { title: `${assistant} wants to open a new ${agent} channel in ${project}`, yes: 'Open', no: 'Don’t open' };
+    case 'task': return { title: `${assistant} wants to add a task to ${project}`, yes: 'Add', no: 'Don’t add' };
+  }
+}
 export interface ConnectorStatus {
   /** Off for everyone until its security reviews are done: only a computer with the preview file has it. */
   preview: boolean;
   /** Whether this computer can encrypt the key. `enabled`: false is paused, too: nothing is connected or answered. */
   canEncrypt: boolean; enabled: boolean;
-  /** It was on, and this version of Trace lets assistants see more than the person agreed to: off until they turn it on. */
+  /** It was on, and this version of Trace lets assistants do more than the person agreed to: off until they turn it on. */
   widened: boolean; host: string | null; publicKey: string | null;
   state: 'off' | 'connecting' | 'connected' | 'problem'; problem: string | null;
   /** While "Connect an assistant" is open: the code to type into its page. */
   signIn: { code: string; expiresAt: string } | null;
-  /** The newest calls, newest first. */
-  log: ConnectorLogEntry[];
+  /** The newest calls, newest first. `asks`: what waits for the person, oldest first. */
+  log: ConnectorLogEntry[]; asks: ConnectorAsk[];
   assistants: ConnectedAssistant[]; projects: { directory: string; name: string; refusal: string | null }[];
 }
 export type ConnectorRequest =
@@ -67,6 +98,9 @@ export type ConnectorRequest =
   | { action: 'connector-address'; address: string }
   | { action: 'connector-enable'; enabled: boolean }
   | { action: 'connector-sign-in'; open: boolean }
-  | { action: 'connector-project'; id: string; directory: string; on: boolean }
+  | { action: 'connector-project'; id: string; directory: string; access: ConnectorAccess }
+  | { action: 'connector-unasked'; id: string; directory: string; on: boolean }
+  | { action: 'connector-full'; id: string; on: boolean }
+  | { action: 'connector-decide'; id: string; allow: boolean }
   | { action: 'connector-disconnect'; id: string }
   | { action: 'connector-remove' };

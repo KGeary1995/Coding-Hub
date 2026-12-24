@@ -1,3 +1,4 @@
+import type { RemoteAssistants } from '../shared/connector';
 import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteMe, RemoteProject } from '../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../shared/chat';
 import type { ChannelEngine } from '../shared/types';
@@ -150,6 +151,8 @@ export type StreamEvent =
   | { type: 'me'; data: RemoteMe }
   /** A bot's chat on the computer's Bots page started, stopped or changed what it is doing: read `/api/bot-chats` again (docs/bots.md, section 22). */
   | { type: 'bot-chats'; data: Record<string, never> }
+  /** What assistants in the cloud ask the person, and whether they can reach Trace; sent only to a phone that may start and stop agents. */
+  | { type: 'assistants'; data: { assistants: RemoteAssistants | null } }
   /** The Trace version of the computer the stream is from, sent as it opens (from 1.27). */
   | { type: 'version'; data: string };
 

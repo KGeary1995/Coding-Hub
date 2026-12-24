@@ -96,9 +96,11 @@ const KEY_PREFIXES = [
   String.raw`[MNO][A-Za-z0-9_-]{22,30}\.[A-Za-z0-9_-]{5,8}\.[A-Za-z0-9_-]{25,45}`,
 ];
 const SECRETS: [RegExp, (match: string, ...groups: string[]) => string][] = [
-  [/-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g, () => '[redacted private key]'],
+  // Without its last line (cut off, or still being written) it is a key to the end of the text.
+  [/-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY-----|$)/g, () => '[redacted private key]'],
   [new RegExp(`(?<![A-Za-z0-9_-])(?:${KEY_PREFIXES.join('|')})`, 'g'), () => '[redacted]'],
-  [/eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){1,2}/g, () => '[redacted]'],
+  // From where such a word starts only, so a long run of these characters is not tried again from every `eyJ` in it.
+  [/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){1,2}/g, () => '[redacted]'],
   // A password in a link (https://user:password@host).
   [/((?:https?|wss?|ftp):\/\/[^/\s:@]+):[^/\s@]+@/g, (_all, head: string) => `${head}:[redacted]@`],
   // NAME=value where the name says it is a secret (API_KEY=…, GITHUB_TOKEN=…).

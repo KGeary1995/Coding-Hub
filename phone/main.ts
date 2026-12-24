@@ -7,6 +7,8 @@ import { ENGINE_ICON, iconSvg } from './icons';
 import type { PhoneScreen, ScreenLinks } from './screens';
 import { closeSheets, openSheet } from './sheets';
 import { drawKeyed } from './keyed';
+import { answerAsk, askFacts, askWords, assistantsLine, pauseAssistants } from './assistants';
+import type { RemoteAssistants } from '../shared/connector';
 import { wireMenu } from '../src/runtime/menu-keys';
 import { followTextScale } from './text-scale';
 import type { Terminal } from '@xterm/xterm';
@@ -529,7 +531,7 @@ function showList() {
   void whoAmI().then((value) => { me = value; renderList(); tabAgain(); }).catch(() => {});
   const list = h('ul', { id: 'channel-list', className: 'channels' });
   const remove = h('button', { className: 'quiet', onclick: async () => { if (!confirm('Remove this device from all your computers? You will need a new pairing code to use it again.')) return; await unpair().catch(() => {}); showPair(); } }, 'Remove this device');
-  app.replaceChildren(header(undefined, undefined, screenButton()), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, emptyList(), alertsPanel(), addMenu()), h('footer', {}, remove));
+  app.replaceChildren(header(undefined, undefined, screenButton()), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, emptyList(), h('p', { id: 'assistants', className: 'assistants dim', hidden: true }), alertsPanel(), addMenu()), h('footer', {}, remove));
   // + Channel sits in the page's main landmark (it is fixed at the thumb wherever it is in the page), so all of it is in a landmark (audit A12).
   app.append(tabBar('channels'));
   renderList(); listen(null);
@@ -670,16 +672,46 @@ function renderNeeds() {
   const planned = channels.filter((channel) => channel.review && !channel.attention && (!shownComputer || channel.computer?.id === shownComputer));
   const flagged = phoneTasks.filter((task) => taskFlag(task));
   const why = (task: RemoteTask) => taskFlag(task) ?? '';
-  box.hidden = !asking.length && !planned.length && !flagged.length;
+  const asks = me?.canRun && assistants?.on ? assistants.asks : [];
+  box.hidden = !asking.length && !planned.length && !flagged.length && !asks.length;
   // Its heading and list are kept and updated in place (audit A2), so a focused request keeps the focus.
-  const count = String(asking.length + planned.length + flagged.length);
+  const count = String(asking.length + planned.length + flagged.length + asks.length);
   let heading = box.querySelector<HTMLElement>(':scope > h2'); let items = box.querySelector<HTMLElement>(':scope > ul');
   if (!heading || !items) { heading = h('h2', {}, 'Needs you ', h('span', { className: 'count waiting' })); items = h('ul'); box.replaceChildren(heading, items); }
   const badge = heading.querySelector('.count')!; if (badge.textContent !== count) badge.textContent = count;
   drawKeyed(items, [
+    ...asks.map((ask) => ({ key: `assistant:${ask.id}`, element: h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showAsks() }, h('strong', {}, askWords(ask).title), h('span', {}, (ask.text ?? askFacts(ask)).slice(0, 200)))) })),
     ...asking.map((channel) => ({ key: `ask:${channel.sessionId}`, element: h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel} needs approval`), h('span', {}, channel.attention ?? ''))) })),
     ...planned.map((channel) => ({ key: `plan:${channel.sessionId}`, element: h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel}: a Round Table plan waits for your approval`), h('span', {}, channel.title))) })),
     ...flagged.map((task) => ({ key: `task:${task.id}`, element: h('li', {}, h('button', { type: 'button', className: `need ${task.outcome ?? 'review'}`, onclick: () => showTab('tasks') }, h('strong', {}, task.title), h('span', {}, `${task.channel ? `CH${task.channel} · ` : ''}${why(task)}`))) }))]);
+}
+/** What assistants in the cloud ask (the Trace connector), as the computer last said; null where there are none, or this phone may not answer. */
+let assistants: RemoteAssistants | null = null; let asksOpen: { draw: () => void } | null = null;
+/** Everything an assistant wrote, with the two answers; it stays open, and says so, once nothing waits any more. */
+function showAsks() {
+  if (asksOpen) return asksOpen.draw();
+  const body = h('div', { className: 'assistant-asks' }); const said = h('p', { className: 'error', aria: { role: 'alert' } });
+  const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'Assistants' } }, h('div', { className: 'copy-bar' }, h('strong', {}, 'Assistants'), h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')), said, body);
+  const draw = () => {
+    const asks = assistants?.on ? assistants.asks : [];
+    drawKeyed(body, asks.length ? asks.map((ask) => {
+      const { title, yes, no } = askWords(ask); const answer = (allow: boolean) => async (event: Event) => {
+        const buttons = [...((event.currentTarget as HTMLElement).parentElement?.querySelectorAll('button') ?? [])]; for (const button of buttons) button.disabled = true; said.textContent = '';
+        try { await answerAsk(ask.id, allow); } catch (e) { said.textContent = (e as Error).message; for (const button of buttons) button.disabled = false; }
+      };
+      return { key: ask.id, element: h('section', { className: 'assistant-ask', aria: { label: title } }, h('h2', {}, title), h('p', { className: `dim${ask.full ? ' full' : ''}` }, askFacts(ask)), ask.text && h('p', { className: 'assistant-ask-text' }, ask.text),
+        h('div', { className: 'row' }, h('button', { type: 'button', onclick: answer(false) }, no), h('button', { type: 'button', className: 'primary', onclick: answer(true) }, yes))) };
+    }) : [{ key: 'none', element: h('p', { className: 'dim' }, assistants ? 'Nothing waits for you.' : 'This phone cannot answer assistants, or none is connected.') }]);
+  };
+  asksOpen = { draw }; draw(); const close = openSheet(sheet, () => { asksOpen = null; });
+}
+/** Who can reach Trace, with Pause: asked once more in place, as it can only be turned on again at the computer. */
+function renderAssistants() {
+  const box = document.getElementById('assistants'); if (!box) return; const line = me?.canRun ? assistantsLine(assistants) : null; const look = `${line}:${assistants?.on}`; box.hidden = !line; if (box.dataset.look === look) return; box.dataset.look = look;
+  const idle = () => box.replaceChildren(h('span', {}, line), assistants?.on ? h('button', { type: 'button', className: 'small', onclick: ask }, 'Pause') : '');
+  const ask = () => { const problem = h('span', { className: 'error', aria: { role: 'alert' } }); const go = h('button', { type: 'button', className: 'small stop', onclick: async () => { go.disabled = true; try { await pauseAssistants(); } catch (e) { problem.textContent = (e as Error).message; go.disabled = false; } } }, 'Pause now');
+    box.replaceChildren(h('span', {}, 'Close their connection at once? It is turned on again on the computer.'), go, h('button', { type: 'button', className: 'small', onclick: idle }, 'Keep'), problem); go.focus(); };
+  idle();
 }
 /** What a channel is, under its name: the engine (unless that is its name), a chat or a Round Table (two agents in one channel), and whose computer. */
 const meta = (channel: RemoteChannel, several: boolean) => [channel.engine === 'custom' ? (channel.agent && channel.title !== channel.agent.name ? channel.agent.name : null) : channel.title !== ENGINE[channel.engine] ? ENGINE[channel.engine] : null, channel.table ? 'Round Table' : channel.chat ? 'Chat' : null, several && !shownComputer ? channel.computer?.name : null].filter(Boolean).join(' · ');
@@ -687,7 +719,7 @@ const meta = (channel: RemoteChannel, several: boolean) => [channel.engine === '
 function showEmpty() { const empty = document.getElementById('empty'); if (empty) empty.hidden = channels.length > 0 || !connected; }
 function renderList() {
   const list = document.getElementById('channel-list'); if (!list) return;
-  renderNeeds(); readTasks(); readFacts();
+  renderNeeds(); renderAssistants(); readTasks(); readFacts();
   computerSwitcher();
   const shown = channels.filter((channel) => !shownComputer || channel.computer?.id === shownComputer);
   const several = new Set(channels.map((channel) => channel.computer?.id)).size > 1;
@@ -1171,8 +1203,9 @@ function onEvent(event: StreamEvent) {
   if (event.type === 'chat') { chatModule?.receiveChat(event.data); return; }
   if (event.type === 'chat-replay') { chatModule?.receiveReplay(event.data); return; }
   // A bot's chat is no channel: drawn again as itself when what this phone may do changes (its message box comes or goes).
-  if (event.type === 'me') { me = event.data; renderList(); tabAgain(); const bot = botShown(); if (bot) void showBotChat(bot.botId, bot.name); else if (current) showChannel(current); return; }
+  if (event.type === 'me') { me = event.data; if (!me.canRun) { assistants = null; asksOpen?.draw(); } renderList(); tabAgain(); const bot = botShown(); if (bot) void showBotChat(bot.botId, bot.name); else if (current) showChannel(current); return; }
   if (event.type === 'bot-chats') { void readBotAttention(); botShown()?.again(); window.dispatchEvent(new Event(BOT_CHATS_EVENT)); return; }
+  if (event.type === 'assistants') { assistants = event.data.assistants; renderNeeds(); renderAssistants(); asksOpen?.draw(); return; }
   if (event.type === 'version') { computerVersion(event.data); return; }
   if (event.type === 'channels') {
     channels = event.data; pruneAnswered(answered, channels); renderList(); renderChannel();
@@ -1231,7 +1264,7 @@ if ('serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', (event) => {
     const data = event.data as { open?: string; view?: string; botId?: string | null }; if (!token.get()) return;
-    if (data.view === 'bots') showTab('more', 'bots', data.botId ?? null); else if (data.open) openChannel(data.open);
+    if (data.view === 'assistants') { showList(); showAsks(); } else if (data.view === 'bots') showTab('more', 'bots', data.botId ?? null); else if (data.open) openChannel(data.open);
   });
 }
 /**
@@ -1319,5 +1352,6 @@ const linked = location.hash.startsWith('#channel=') ? decoded(location.hash.sli
 /** A bot's alert opened the app: `#bots`, or `#bots=<bot id>` for one bot. */
 const botsLink = location.hash === '#bots' || location.hash.startsWith('#bots=') ? { bot: location.hash.startsWith('#bots=') ? decoded(location.hash.slice(6)) || null : null } : null;
 if (!token.get() || location.hash.startsWith(PAIRING_PREFIX)) showPair();
+else if (location.hash === '#assistants') { history.replaceState(null, '', '/'); showList(); showAsks(); }
 else if (botsLink) { history.replaceState(null, '', '/'); showList(); showTab('more', 'bots', botsLink.bot); }
 else { if (linked) history.replaceState(null, '', '/'); showList(); if (linked) openChannel(linked); }

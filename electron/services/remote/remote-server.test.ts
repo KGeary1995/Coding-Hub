@@ -1003,6 +1003,23 @@ describe('phone alerts', () => {
     ]);
     expect(alerts[0].topic).toMatch(/^b[A-Za-z0-9_-]{24}$/); expect(alerts[2].topic).not.toBe(alerts[0].topic);
   });
+  const RUN = '11111111-2222-4333-8444-555555555555';
+  const post = (server: RemoteServer, token: string, pathname: string, body: unknown) => fetch(base(server) + pathname, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  it('tells only a phone that may start and stop agents what an assistant asks, and takes its answer or Pause', async () => {
+    const { server, alerts } = await remote(); const did: unknown[] = []; const waiting = { on: true, names: ['Claude'], asks: [{ id: RUN, assistant: 'Claude', kind: 'message', text: 'whole words' }] }; const host = (server as unknown as { host: RemoteHost }).host;
+    host.assistants = { read: () => waiting as never, decide: async (id, allow) => { if (!allow) throw new HubError('CONNECTOR_REQUEST', 'That request is over.'); did.push([id, allow]); }, pause: () => { did.push('pause'); } }; await server.setEnabled(true);
+    const yes = await runner(server); const no = await paired(server); const laptop = await computer(server); const devices = server.status().devices; for (const [index, token] of [yes, no].entries()) expect((await alertsApi(server, token, 'POST', { ...subscription, endpoint: `https://fcm.googleapis.com/${index}` })).status).toBe(200); expect(devices).toHaveLength(3);
+    const decide = { action: 'decide', id: RUN, allow: true }; expect((await post(server, yes, '/api/assistants', decide)).status).toBe(200); expect(did).toEqual([[RUN, true]]);
+    const over = await post(server, yes, '/api/assistants', { ...decide, allow: false }); expect(over.status).toBe(409); expect(await over.json()).toEqual({ error: 'That request is over.' });
+    for (const token of [no, laptop]) for (const body of [decide, { action: 'pause' }]) expect((await post(server, token, '/api/assistants', body)).status).toBe(403); expect((await fetch(base(server) + '/api/assistants', { method: 'POST', body: '{}' })).status).toBe(401);
+    for (const bad of [{ ...decide, id: 'x' }, { ...decide, allow: 'yes' }, { action: 'resume' }, { action: 'pause', on: true }, {}]) expect((await post(server, yes, '/api/assistants', bad)).status).toBe(400); expect((await post(server, yes, '/api/assistants', { action: 'pause' })).status).toBe(200); expect(did).toEqual([[RUN, true], 'pause']);
+    expect(await server.assistantAlert('Claude wants to message “One”', 'whole words')).toBe(true); expect(alerts.map((item) => [item.device, item.message.view, item.message.title])).toEqual([['https://fcm.googleapis.com/0', 'assistants', 'Claude wants to message “One”']]);
+    // The stream: at once and at each change for the one that may answer, never for the other.
+    const seen = await events(server, yes, null, 3, () => server.assistantsChanged()); expect(seen.filter((item) => item.type === 'assistants').map((item) => item.data)).toEqual([{ assistants: waiting }, { assistants: waiting }]);
+    const other = await events(server, no, null, 2, () => { server.assistantsChanged(); server.setCanRun(devices[1].id, false); }); expect(other.map((item) => item.type)).not.toContain('assistants');
+    // Allowed while it is open: what waits already comes at once.
+    const allowed = await events(server, no, null, 3, () => { server.setCanRun(devices[1].id, true); }); expect(allowed.map((item) => item.type)).toContain('assistants');
+  });
 });
 
 describe('tailscale state', () => {

@@ -59,7 +59,7 @@ import { dropHiddenStart, noteHiddenStart, takeUpdateStart, UpdateService, updat
 import { pathToFileURL } from 'node:url';
 import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { chatHistory, chatText, resumedHistory, taskHistory } from './services/chat/transcript';
+import { chatHistory, chatText, resumedHistory, taskHistory, writtenReplies } from './services/chat/transcript';
 import { thumbnails } from './services/chat/thumbnails';
 import { cancelHermesTurns, HermesTurnLedger, onGatewayUp, watchHermesSession } from './services/chat/hermes-gateway';
 import { forWindow } from './services/remote/chat-replay';
@@ -76,7 +76,7 @@ import { cloudDestination } from '../shared/cloud-terminal';
 import { LaunchError, LaunchRules } from './services/hub/launch-rules';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
-import { HOST_OWNER, isWithinDirectory, PtyManager } from './services/cli/pty-manager';
+import { HOST_OWNER, isWithinDirectory, LEVEL_RANK, PtyManager } from './services/cli/pty-manager';
 import { AttentionServer, CODEX_ATTENTION_CONFIG, claudeAttentionSettings, ownStatusLine, supportsHttpHooks, supportsSessionHook, systemCurl, withLoopbackNoProxy } from './services/cli/attention';
 import { ModelCatalog } from './services/cli/model-catalog';
 import { WorkspaceStorage } from './services/storage/workspace-storage';
@@ -110,7 +110,7 @@ import { remoteGuard } from './services/remote/remote-guard';
 import { RemoteWork, parseWork } from './services/remote/remote-work';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
-import { Connector } from './services/connector/connector';
+import { Connector, decideSchema } from './services/connector/connector';
 import { redactSecrets } from './services/bots/threats';
 import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from './services/remote/screen-sharing';
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
@@ -136,7 +136,7 @@ import { TelemetryService, totalTokens } from './services/hub/telemetry';
 import { AutoMemory, codexInstructions, projectMemoryKey } from './services/hub/auto-memory';
 import { GEMINI_PLUGIN, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin } from './services/hub/gemini-plugin';
 import { setBackupRoot } from './services/hub/file-backups';
-import { isAgentConfig, isBuiltInAgent, isChatRun } from '../shared/types';
+import { isAgentConfig, isBuiltInAgent, isChatRun, type PermissionLevel } from '../shared/types';
 import { CustomAgents } from './services/agents/agents';
 import { buildAcpLaunch, buildCustomLaunch, serversInArguments, takesTools, type McpServer } from './services/agents/launch';
 import { AGENT_ID } from '../shared/agent-definition';
@@ -2124,6 +2124,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     running: () => manager.running(),
     write: (reference, data) => { const held = heldInput(turnGate.deliver(reference.sessionId, data.includes('\r'), () => manager.writeRemote(reference, data))); drafts.input(reference.sessionId, data); return held; },
     control: (sessionId, control) => controlChannel(sessionId, control),
+    assistants: { read: () => connector?.forPhones() ?? null, decide: async (id, allow) => { if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'Assistants are not available on this computer.'); await connector.decide(id, allow); }, pause: () => connector?.pause() },
     work: (family, who, body) => remoteWork.handle(family, who, body),
     channelSettings, changeChannel: (change) => askWindow({ settings: change }),
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
@@ -2358,7 +2359,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'control-notice') { z.object({ action: z.literal('control-notice') }).strict().parse(payload); const text = controlNotice; const start = notStarted; controlNotice = null; notStarted = null; return text ? { message: text, ...(start ? { start } : {}) } : null; }
     if (action.startsWith('remote-')) return remoteControl(payload);
     if (action.startsWith('linked-')) return linkedRequest(payload);
-    if (action.startsWith('connector-')) { if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'The connector needs writable local storage.'); return connector.request(payload); }
+    if (action.startsWith('connector-')) { if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'The connector needs writable local storage.'); return action === 'connector-decide' ? (({ id, allow }) => connector.decide(id, allow))(decideSchema.parse(payload)) : connector.request(payload); }
     if (action === 'channel-transcript') return channelTranscript(z.object({ action: z.literal('channel-transcript'), sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId);
     if (action === 'channel-task-transcript') { const request = z.object({ action: z.literal('channel-task-transcript'), sessionId: z.string().min(1).max(100), mark: z.string().regex(/^Task t-[0-9a-f]{8}:$/) }).strict().parse(payload); return taskTranscript(request.sessionId, request.mark); }
     // Waiting (at most 2 s) for the logs' latest growth answers with current numbers in one ask.
@@ -2468,16 +2469,30 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   try {
     connector = new Connector(storageRoot, systemCipher, {
       channels: () => {
-        const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); const all = workspaceChannels(); const folders = new Map(all.map((channel) => [channel.id, channel.directory ?? null]));
+        const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); const all = workspaceChannels(); const saved = new Map((storage?.load()?.sessions ?? []).map((session) => [session.id, session.config])); const folders = new Map(all.map((channel) => [channel.id, channel.directory ?? null]));
         // A bot's chat may still hold a tile saved by an earlier Trace. Bots that cannot be read stop the answer, rather than let one through.
         const botChat = new Set((bots?.store.bots() ?? []).map((bot) => bot.chatSessionId));
         return channelList().filter((channel) => !botChat.has(channel.sessionId)).map((channel) => {
           // A Round Table is one channel: it works, or waits, while any of its seats does.
           const seats = [channel.sessionId, ...all.filter((item) => item.seatedAt === channel.sessionId).map((item) => item.id)];
-          return { sessionId: channel.sessionId, run: running.get(channel.sessionId) ?? null, name: channel.name, engine: channel.engine, agent: agentName(channel.sessionId, channel.engine as ChannelEngine), directory: folders.get(channel.sessionId) ?? null, waiting: seats.some((id) => Boolean(channelTools.waitingOf(id))), working: seats.some((id) => manager.midTurn(id)) };
+          return { sessionId: channel.sessionId, run: running.get(channel.sessionId) ?? null, number: channel.channel, name: channel.name, engine: channel.engine, agent: agentName(channel.sessionId, channel.engine as ChannelEngine), directory: folders.get(channel.sessionId) ?? null, waiting: seats.some((id) => Boolean(channelTools.waitingOf(id))), working: seats.some((id) => manager.midTurn(id)),
+            // The most of any seat's, as saved and as it runs: a change saved now holds for a terminal from its next start.
+            level: seats.flatMap((id) => { const config = saved.get(id); return [config && isAgentConfig(config) ? permissionLevel(config) : null, manager.levelOf(id)]; }).reduce<PermissionLevel>((most, level) => level && LEVEL_RANK[level] > LEVEL_RANK[most] ? level : most, 'ask') };
         });
       },
-      replies: (sessionId, count) => channelReplies(sessionId, count, Infinity), wait: (sessionId, seconds) => channelTools.waitFor(sessionId, seconds), tasks: () => tasks.list(),
+      replies: (sessionId, count) => { const source = transcriptSource(sessionId); return source ? writtenReplies(source.engine, source.file, count) : []; }, wait: (sessionId, seconds) => channelTools.waitFor(sessionId, seconds), tasks: () => tasks.list(),
+      folders: () => cheapFolders().filter((folder) => folder && path.isAbsolute(folder)),
+      worktreeOf: (directory) => { let trees: ReturnType<WorktreeService['list']> = []; try { trees = worktrees?.list() ?? []; } catch { /* Unreadable records: then it is no worktree Trace knows. */ } for (const tree of trees) { const inside = path.relative(tree.directory, directory); if (inside !== '..' && !inside.startsWith('..' + path.sep) && !path.isAbsolute(inside)) return path.join(tree.repository, inside); } return null; },
+      send: async (sessionId, text, dropped) => await sendToChannel(sessionId, text, dropped), control: (sessionId, control) => controlChannel(sessionId, control),
+      open: async (engine, directory) => {
+        const before = new Set(workspaceChannels().map((channel) => channel.id)); await addChannel(engine, true, undefined, undefined, directory);
+        // The window saves its channels a moment after it adds one, and that is where the host reads them.
+        for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) { const made = workspaceChannels().filter((channel) => !before.has(channel.id) && channel.engine === engine && channel.directory && folderKey(channel.directory) === folderKey(directory)).at(-1); if (made) return made.id; }
+        throw new HubError('CONNECTOR_OPEN', 'The channel was added, and Trace did not hear back from its window in time, so it was not started. The person can start it in Trace.');
+      },
+      addTask: async (directory, title, details, notes) => { refuseDataWrite(); await tasks.execute({ action: 'task-save', title, ...(details ? { details } : {}), directory, notes, sessionId: null, scope: ['**'], status: 'queued', verificationId: null }); tasksChanged(); },
+      asked: (title, body) => { desktopAlert({ title, body, target: { view: 'settings', section: 'devices' } }); void remote?.assistantAlert(title, body).catch(() => {}); },
+      changed: () => { sendToRenderer(IPC_CHANNELS.connectorChanged, null); remote?.assistantsChanged(); },
       projects: () => remoteProjects(), refusal: (directory) => folderGuard.folderRefusal(directory), redact: (text) => redactSecrets(text).text,
       joined: (name) => desktopAlert({ title: `${name} connected to Trace`, body: 'It sees nothing until you choose projects for it in Settings → Phone and computers → Assistants. Not you? Disconnect it there.', target: { view: 'settings', section: 'devices' } }, true),
     }, testConnector());

@@ -12,7 +12,9 @@ const messageSchema = z.discriminatedUnion('type', [
 ]);
 export type Asked = Extract<RelayMessage, { id: string }>;
 export type Reply = { ok: true; value: unknown } | { ok: false; code: string; message: string };
-const HEARTBEAT = 30_000; const SILENCE = 75_000; const CONNECT = 20_000; const SLOW_RETRY = 5 * 60_000; const MAX_SEEN = 5000;
+const HEARTBEAT = 30_000; const SILENCE = 75_000; const CONNECT = 20_000; const SLOW_RETRY = 5 * 60_000; const MAX_SEEN = 5000; const STEADY = 60_000;
+/** No question may be this far from its deadline. */
+const LONGEST = connectorCallMs('wait_for_channel') + CONNECTOR_CALL_MS;
 
 /**
  * Trace's one connection to its relay: dialled out, signed with this computer's key, kept open and made again when it
@@ -21,7 +23,9 @@ const HEARTBEAT = 30_000; const SILENCE = 75_000; const CONNECT = 20_000; const 
 export class ConnectorLink {
   state: 'connecting' | 'connected' | 'problem' = 'connecting'; problem: string | null = null;
   private socket: WebSocket | null = null; private stopped = false; private failures = 0; private heard = 0; private clock = 0;
-  private retry: ReturnType<typeof setTimeout> | null = null; private beat: ReturnType<typeof setInterval> | null = null; private seen = new Set<string>();
+  private retry: ReturnType<typeof setTimeout> | null = null; private beat: ReturnType<typeof setInterval> | null = null; private since = 0;
+  /** The ids answered, each until no question with it could still be in time. */
+  private seen = new Map<string, number>();
   constructor(private origin: string, private key: KeyObject, private on: { ready: () => void; asked: (message: Asked) => Promise<Reply> | Reply }) { this.connect(); }
 
   say(message: TraceMessage) { if (this.state === 'connected' && this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message)); }
@@ -43,7 +47,7 @@ export class ConnectorLink {
         socket.send(JSON.stringify({ type: 'answer', protocol: CONNECTOR_PROTOCOL, signature: sign(null, Buffer.from(challengeText(new URL(this.origin).host, message.nonce)), this.key).toString('base64') } satisfies TraceMessage));
       } else if (message.type === 'ready') {
         if (!answered || this.state === 'connected') return this.ended(socket, null);
-        clearTimeout(late); this.failures = 0; this.clock = message.now - Date.now(); this.set('connected', null); this.on.ready();
+        clearTimeout(late); this.since = Date.now(); this.clock = message.now - Date.now(); this.set('connected', null); this.on.ready();
         this.beat = setInterval(() => { if (Date.now() - this.heard > SILENCE) this.ended(socket, null); else try { socket.send(CONNECTOR_PING); } catch { this.ended(socket, null); } }, HEARTBEAT); this.beat.unref?.();
       } else if (this.state !== 'connected') this.ended(socket, null); else void this.answer(message);
     };
@@ -53,14 +57,17 @@ export class ConnectorLink {
   private async answer(message: Asked) {
     const reply = (answer: Reply) => { const text = JSON.stringify({ type: 'result', id: message.id, ...answer }); this.say(text.length > CONNECTOR_MAX_MESSAGE ? { type: 'result', id: message.id, ok: false, code: 'TOO_LARGE', message: 'The answer is too large.' } : { type: 'result', id: message.id, ...answer }); };
     // Once, and in time: a question held back or sent again is not answered, whatever it asks.
-    const left = message.deadline - (Date.now() + this.clock); if (this.seen.has(message.id) || left <= 0 || left > (message.type === 'call' ? connectorCallMs(message.tool) : CONNECTOR_CALL_MS) + CONNECTOR_CALL_MS) return reply({ ok: false, code: 'LATE', message: 'That request came too late.' });
-    if (this.seen.size >= MAX_SEEN) this.seen.delete(this.seen.values().next().value!); this.seen.add(message.id);
+    const left = message.deadline - (Date.now() + this.clock); if (this.seen.has(message.id) || left <= 0 || left > Math.min(LONGEST, (message.type === 'call' ? connectorCallMs(message.tool) : CONNECTOR_CALL_MS) + CONNECTOR_CALL_MS)) return reply({ ok: false, code: 'LATE', message: 'That request came too late.' });
+    // Never forgotten early to make room: a question could then be asked twice.
+    if (this.seen.size >= MAX_SEEN) { const now = Date.now(); for (const [id, until] of this.seen) if (until < now) this.seen.delete(id); if (this.seen.size >= MAX_SEEN) return reply({ ok: false, code: 'BUSY', message: 'Too many requests. Wait a minute.' }); }
+    this.seen.set(message.id, Date.now() + LONGEST);
     let answer: Reply; try { answer = await this.on.asked(message); } catch { answer = { ok: false, code: 'FAILED', message: 'Trace could not answer.' }; }
     reply(answer);
   }
 
   private ended(socket: WebSocket, code: number | null) {
-    if (this.socket !== socket) return; this.drop(); if (this.stopped) return; this.failures++;
+    // A connection that held counts as good; one that ends as soon as it is made is tried ever less often.
+    if (this.socket !== socket) return; if (this.state === 'connected' && Date.now() - this.since > STEADY) this.failures = 0; this.drop(); if (this.stopped) return; this.failures++;
     // Another Trace with this key took over: taking it back would make the two fight.
     if (code === 4000) return this.set('problem', 'Another copy of Trace uses this connector now. Turn it off and on here to take it back.');
     const problem = code === 4003 ? 'The relay was set up for another computer. Publish it again with the key shown here.' : code === 4001 ? 'The relay and Trace do not match. Publish the relay again.' : null;

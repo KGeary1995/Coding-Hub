@@ -621,3 +621,16 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
 .team-tools { margin: 0 0 8px; } .team-tools .row { flex-wrap: wrap; align-items: center; } .field.inline { margin: 0; grid-auto-flow: column; align-items: center; }
 .routine-form fieldset { margin: 0 0 12px; padding: 0; border: 0; } .routine-form .check { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 .routine-runs { margin: 8px 0 0; } .routine-runs .run-failed { color: var(--tr-danger, #e05a4f); }
+
+/* What an assistant in the cloud wants to do: all of what it wrote, and the two answers. */
+.assistant-asks { flex: 1; min-height: 0; display: grid; align-content: start; gap: 12px; overflow-y: auto; }
+.assistant-ask { display: grid; gap: 8px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); }
+.assistant-ask h2 { margin: 0; font: var(--tr-t-section); overflow-wrap: anywhere; }
+.assistant-ask p { margin: 0; }
+.assistant-ask .full { color: var(--tr-danger); }
+.assistant-ask-text { padding: 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); font: var(--tr-t-body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.assistant-ask .row { display: flex; gap: 8px; }
+.assistant-ask .row button { flex: 1; min-height: 44px; }
+.assistants { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; font: var(--tr-t-small); }
+.assistants[hidden] { display: none; }
+.assistants span { flex: 1; min-width: 160px; }

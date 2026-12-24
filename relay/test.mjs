@@ -65,7 +65,7 @@ test('without a sign-in there is nothing but where to sign in', async () => {
   const about = await (await send('/.well-known/oauth-authorization-server')).json(); assert.equal(about.issuer, HOME); assert.equal(about.client_id_metadata_document_supported, true); assert.equal(about.registration_endpoint, undefined); assert.deepEqual(about.code_challenge_methods_supported, ['S256']);
   assert.equal((await send('/.well-known/oauth-protected-resource/mcp')).status, 200);
   for (const where of ['/', '/oauth/register', '/admin']) assert.equal((await send(where)).status, 404, where);
-  assert.equal((await call('made-up')).status, 401); assert.equal((await call(null, undefined, { origin: 'https://example.com' })).status, 403);
+  assert.equal((await call('made-up')).status, 401); assert.equal((await call(null, undefined, { origin: 'https://example.com' })).status, 403); assert.equal((await send('/mcp/x', { method: 'POST', headers: { origin: 'https://example.com' }, body: '{}' })).status, 403);
 });
 
 test('sign-in is refused while it is not open in Trace, and nothing is fetched', async () => {
@@ -78,7 +78,7 @@ for (const [name, who] of [['Claude', CLAUDE], ['ChatGPT', CHATGPT]]) test(`${na
   assert.equal(link.client.domain, new URL(who.client).host);
   const client = new Client({ name: 'test', version: '1' }, { versionNegotiation: { mode: 'auto' } });
   await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', HOME), { fetch: (url, options) => send(url, { ...options, headers: Object.fromEntries(new Headers(options?.headers)) }), requestInit: { headers: { authorization: `Bearer ${access_token}` } } }));
-  assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name), ['list_channels', 'read_channel', 'wait_for_channel', 'list_tasks']); const answer = await client.callTool({ name: 'list_channels', arguments: {} });
+  assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name), ['list_channels', 'read_channel', 'wait_for_channel', 'list_tasks', 'send_message', 'start_channel', 'stop_channel', 'open_channel', 'add_task', 'check_request']); const answer = await client.callTool({ name: 'list_channels', arguments: {} });
   assert.deepEqual(JSON.parse(answer.content[0].text), [{ id: 'a', name: 'Fix it' }]); assert.equal(link.calls[0].grant, link.grants[0]); assert.ok(link.calls[0].deadline > Date.now()); await client.close(); link.close();
 });
 
@@ -148,16 +148,16 @@ test('a call says plainly when Trace is away, refuses, or goes while it is asked
   link = await trace({ answer: () => { link.close(); return undefined; } }); await link.next('ready'); assert.match(await said(), /Trace cannot be reached/);
 });
 
-test('every tool only reads, and its arguments go to Trace as they are; a wait gets the time it needs', async () => {
+test('the tools that act say so, none answers a prompt or changes a level, and arguments go to Trace as they are; a wait gets the time it needs', async () => {
   const link = await openTrace(); const { access_token } = await signIn(); const ask = (method, params) => call(access_token, { jsonrpc: '2.0', id: 1, method, params }).then((response) => response.json());
-  const { tools } = (await ask('tools/list')).result; for (const tool of tools) { assert.equal(tool.annotations.readOnlyHint, true); assert.equal(tool.annotations.destructiveHint, false); assert.equal(tool.inputSchema.additionalProperties, false); }
+  const { tools } = (await ask('tools/list')).result; for (const tool of tools) { assert.equal(tool.annotations.readOnlyHint, /^(list|read|wait|check)_/.test(tool.name), tool.name); assert.equal(tool.annotations.destructiveHint, ['send_message', 'stop_channel'].includes(tool.name), tool.name); assert.equal(tool.inputSchema.additionalProperties, false); assert.doesNotMatch(tool.name, /approve|answer|permission|setting/); }
   await ask('tools/call', { name: 'read_channel', arguments: { channel: 'c', replies: 2 } }); await ask('tools/call', { name: 'wait_for_channel', arguments: { channel: 'c' } }); const [read, wait] = link.calls; assert.deepEqual([read.tool, read.args], ['read_channel', { channel: 'c', replies: 2 }]);
   const left = (message) => message.deadline - Date.now(); assert.ok(left(read) > 10_000 && left(read) <= 15_000, String(left(read))); assert.ok(left(wait) > 55_000 && left(wait) <= 60_000, String(left(wait))); link.close();
 });
 
 test('odd requests are refused, and one address cannot ask without end', async () => {
   const link = await openTrace(); const { access_token } = await signIn(); link.close();
-  assert.equal((await (await call(access_token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message' } })).json()).error.code, -32602); assert.equal((await (await call(access_token, { jsonrpc: '2.0', id: 1, method: 'nothing' })).json()).error.code, -32601);
+  assert.equal((await (await call(access_token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'answer_prompt' } })).json()).error.code, -32602); assert.equal((await (await call(access_token, { jsonrpc: '2.0', id: 1, method: 'nothing' })).json()).error.code, -32601);
   assert.equal((await call(access_token, { jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202); assert.equal((await call(access_token, 'x'.repeat(70000))).status, 413); assert.equal((await call(access_token, undefined, { 'mcp-protocol-version': '1999-01-01' })).status, 400);
   const answers = await Promise.all(Array.from({ length: 40 }, () => send('/authorize'))); assert.ok(answers.some((response) => response.status === 429));
 });

@@ -13,7 +13,7 @@ import { isAgentConfig, isBuiltInAgent, isChatRun, submitDelay, typedRequest } f
 import { inputPieces } from '../../../shared/input-pieces';
 import type { AgentRunningSession, BuiltInRunningSession, RunningSession, RunReference, SessionEvent, EngineInfo } from '../../../shared/ipc';
 import { isPersonInput } from '../../../shared/terminal-input';
-import { MAX_CHANNELS, ackSessionSchema, levelFor, chatRequestSchema, resizeSessionSchema, runReferenceSchema, startSessionSchema, writeSessionSchema } from '../../../shared/schemas';
+import { MAX_CHANNELS, ackSessionSchema, levelFor, permissionLevel, chatRequestSchema, resizeSessionSchema, runReferenceSchema, startSessionSchema, writeSessionSchema } from '../../../shared/schemas';
 import { cloudArguments } from './cloud-terminal';
 import { buildGeminiSeatLaunch, buildLaunch, HubError, launchedLevel } from './engine-adapter';
 import { discoverEngine, freshHostEnvironment } from './discovery';
@@ -206,6 +206,8 @@ interface ManagedRun {
   chat?: ChatStream;
   /** A chat run was sent a message and has not ended that turn yet (its `done` has not come). */
   turnOpen?: boolean;
+  /** The level a terminal was started at: what its CLI runs at until it is started again. */
+  launchLevel?: PermissionLevel;
   /** The level the person set, while a bot routine's turn runs this chat at less (capTurn): it goes back to it when the turn ends. */
   restoreLevel?: PermissionLevel;
   /** A turn from Discord made its Ask Claude's default mode (strictAsk), until its cap ends. */
@@ -249,7 +251,7 @@ export const HOST_OWNER = 0;
 interface Replayed { ready?: ChatEvent; permissions?: ChatEvent; contextWindow?: ChatEvent; commands?: ChatEvent; open: Map<string, ChatEvent>; live?: () => void }
 /** What Needs you says for an approval or a question, cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes. */
 /** How much each level lets an agent do without asking (Auto: Claude's classifier approves, so above Allow edits). */
-const LEVEL_RANK: Record<PermissionLevel, number> = { ask: 0, edits: 1, auto: 2, full: 3 };
+export const LEVEL_RANK: Record<PermissionLevel, number> = { ask: 0, edits: 1, auto: 2, full: 3 };
 const LEVEL_WORDS: Record<PermissionLevel, string> = { ask: 'Ask', edits: 'Allow edits', auto: 'Auto', full: 'Full access' };
 /** How long a routine's cap waits for its message (a chat that must start first: sendWhenReady waits up to 2 minutes). */
 export const TURN_CAP_MS = 5 * 60_000;
@@ -458,6 +460,11 @@ export class PtyManager {
     return run.custom?.turnOpen === true || said?.last === 'working' || said?.last === 'blocked' || (run.workingAt ?? 0) > (run.turnEndAt ?? 0);
   }
 
+  /** The most a running agent may do without asking, as it runs now (not as its channel is saved); Full access when Trace cannot tell. Null when it is not running. */
+  levelOf(sessionId: string): PermissionLevel | null {
+    const run = this.runs.get(sessionId); if (!run || run.finished) return null; if (!run.chat) return run.launchLevel ?? 'full';
+    const now = run.chat.permissions(); return run.restoreLevel !== undefined && LEVEL_RANK[run.restoreLevel] > LEVEL_RANK[now] ? run.restoreLevel : now;
+  }
   /** Runs still going, for the phone remote. */
   running(): (RunningSession & { cols: number; rows: number; title?: string })[] { return [...this.runs.values()].filter((run) => !run.finished).map((run) => ({ ...run.session, cols: run.pty.cols, rows: run.pty.rows, ...(run.title ? { title: run.title } : {}) })); }
 
@@ -703,7 +710,7 @@ export class PtyManager {
       session.pid = pty.pid;
       let resolveExit!: () => void;
       const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-      const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(stamp ? { stamp } : {}), ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown(session.accountProfileId) } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
+      const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, launchLevel: cloud ? permissionLevel(request.config) : level, ...(stamp ? { stamp } : {}), ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown(session.accountProfileId) } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
       if (sandbox) run.sandbox = sandbox;
       if (held) run.held = true; else if (this.dependencies.jobs) { run.job = true; void this.dependencies.jobs.add(pty.pid); }
       if (request.config.engine === 'custom') { run.agentName = agentName; run.agentId = request.config.agentId; if (!chat) run.custom = this.customReader(run, customStatus, request.cols, request.rows); }
@@ -745,7 +752,7 @@ export class PtyManager {
     // for among those changed since the run's own start (kept with it); one kept by an older Trace has none, as before.
     const geminiSince = typeof held.meta.geminiSince === 'number' ? held.meta.geminiSince : null;
     let resolveExit!: () => void; const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
-    const run: ManagedRun = { owner, session, pty: held.pty, ...(held.meta.nativeKey ? { nativeKey: held.meta.nativeKey } : {}), outputTail: held.tail.slice(-OUTPUT_TAIL), pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(session.engine === 'gemini' ? { gemini: { reader: new GeminiStatusReader(), last: null, since: geminiSince ?? Date.now(), known: geminiSince === null ? this.geminiKnown(session.accountProfileId) : new Set<string>() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
+    const run: ManagedRun = { owner, session, pty: held.pty, ...(held.meta.config ? { launchLevel: permissionLevel(held.meta.config) } : {}), ...(held.meta.nativeKey ? { nativeKey: held.meta.nativeKey } : {}), outputTail: held.tail.slice(-OUTPUT_TAIL), pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(session.engine === 'gemini' ? { gemini: { reader: new GeminiStatusReader(), last: null, since: geminiSince ?? Date.now(), known: geminiSince === null ? this.geminiKnown(session.accountProfileId) : new Set<string>() } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
     run.held = true; this.runs.set(session.sessionId, run);
     if (held.meta.config.engine === 'custom') { let status: AgentDefinition['status'] | null = null; try { status = this.dependencies.customStatus?.(held.meta.config.agentId) ?? null; } catch { /* Read without signals. */ } run.custom = this.customReader(run, status, held.pty.cols, held.pty.rows); }
     this.watchTerminal(run); held.pty.onExit(({ exitCode, signal }) => this.finish(run, exitCode, signal));

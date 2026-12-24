@@ -236,7 +236,7 @@ const SAVED = { saved: 'Workspace saved locally', saving: 'Saving workspace…',
  * usage, plan limits and Needs you. What can be pressed is a chip (a channel, a plan, Needs you); what
  * only informs is a mark and its words.
  */
-/** An assistant in the cloud can read channels here (the Trace connector): said for as long as it can, wherever the person is. */
+/** An assistant in the cloud can read or act on channels here (the Trace connector): said for as long as it can, wherever the person is. */
 export function AssistantsCell() {
   const note = useConnector((state) => connectorNote(state.status)); const preview = useConnector((state) => state.status?.preview);
   useEffect(() => { void askConnector().catch(() => {}); }, []);
