@@ -10,8 +10,7 @@ import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
 import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
-import { botSkillSchema, chatImage, chatRequestSchema, modelValue, permissionLevelSchema } from '../../../shared/schemas';
-import { MAX_SEATS } from '../../../shared/table-seats';
+import { botSkillSchema, chatImage, chatRequestSchema, MAX_CHANNELS, modelValue, permissionLevelSchema } from '../../../shared/schemas';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
 import { exitReason } from '../../../shared/bot-chat';
 import { MAX_ROOM_TEXT } from '../../../shared/bot-room';
@@ -261,10 +260,11 @@ const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custo
 const CHAT_BODY = 10 * 14 * 1024 * 1024 + 256 * 1024;
 /**
  * Chat requests one device may have in progress at once (each up to CHAT_BODY), and streams it may hold open (its oldest
- * goes). A phone showing a Round Table follows every seat on a stream of its own, so the largest table must fit, with
- * room for two connections it left behind: at four, a table of five seats ended and reopened a stream every 2 seconds.
+ * goes). A phone showing a Round Table follows every seat on a stream of its own, and a linked computer's tab every
+ * channel, so all this computer can run must fit, with room for two connections it left behind: at four, a table of five
+ * seats ended and reopened a stream every 2 seconds.
  */
-const CHAT_AT_ONCE = 2; export const STREAMS_PER_DEVICE = MAX_SEATS + 2;
+const CHAT_AT_ONCE = 2; export const STREAMS_PER_DEVICE = MAX_CHANNELS + 2;
 /**
  * Requests that steer a run (Stop, an approval or answer, its permissions), read with CONTROL_BODY: they never wait on
  * sends in progress. A linked computer is one device for its window and every phone it relays, so two image sends in

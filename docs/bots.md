@@ -2254,7 +2254,7 @@ A Gemini CLI bot still has no chat and works through its `task` routines.
 
 ### 22.2 Eight at once, beside the channels
 
-`PtyManager.start` counts the host's runs apart from the windows': 8 (`BOT_CHAT_LIMIT`) and 8 (`MAX_CHANNELS`), each
+`PtyManager.start` counts the host's runs apart from the windows': 8 (`BOT_CHAT_LIMIT`) and 12 (`MAX_CHANNELS`; 8 up to 1.94), each
 refused only by its own count. When a ninth bot's chat is needed, `BotChats.room` stops the one **idle longest** (the same
 "may be stopped" rule as the idle stop: never one mid-reply, waiting for an approval, or being typed in). When all eight
 are busy:

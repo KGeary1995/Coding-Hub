@@ -1,6 +1,6 @@
 import { BUILT_IN_PRESETS, checkSeats, isBuiltInPreset, seatNames, type SeatDuty, type TableKind, type TablePreset, type TablePresetSeat } from '../../../shared/table-seats';
 import type { SeatEngine, Session } from '../../../shared/types';
-import { modelValue } from '../../../shared/schemas';
+import { MAX_CHANNELS, modelValue } from '../../../shared/schemas';
 import type { EditableSeat, SeatPlan } from '../../runtime/round-table';
 import { leadIndex } from '../../state/table-presets';
 import { modelProblem } from './seat-model';
@@ -70,11 +70,11 @@ export const roundsRange = (kind: TableKind, work?: 'everyone'): [number, number
 /** The default name of each seat as it would be called with no name of its own: the field's placeholder. `agentName`: a custom agent's name by id. */
 export const placeholders = (draft: Draft, agentName: (id: string) => string = (id) => id): string[] => seatNames(draft.seats.map((seat) => ({ engine: seat.engine, duties: seat.duties, ...(seat.agent ? { agentName: agentName(seat.agent) } : {}) })), draft.kind);
 
-/** How many more seats fit, and why none does when none does. `room` is seatRoom(): what the eight CLIs and the channels leave. */
+/** How many more seats fit, and why none does when none does. `room` is seatRoom(): what Trace's limit and the channels leave. */
 export function roomNote(draft: Draft, room: number, max: number): { left: number; text: string } {
   const left = Math.max(0, room - draft.seats.length);
   if (left > 0) return { left, text: `${left} more ${left === 1 ? 'seat fits' : 'seats fit'}.` };
-  return { left, text: room < max ? `This table has all the ${room} seats that fit: Trace runs at most 8 agents and terminals at once, and every seat is one. Close a channel to make room.` : `A Round Table seats at most ${max} agents.` };
+  return { left, text: room < max ? `This table has all the ${room} seats that fit: Trace runs at most ${MAX_CHANNELS} agents and terminals at once, and every seat is one. Close a channel to make room.` : `A Round Table seats at most ${max} agents.` };
 }
 
 const patch = (draft: Draft, index: number, change: Partial<DraftSeat>): Draft => ({ ...draft, seats: draft.seats.map((seat, at) => at === index ? { ...seat, ...change } : seat) });

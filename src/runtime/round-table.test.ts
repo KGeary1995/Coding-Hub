@@ -1,3 +1,4 @@
+import { MAX_CHANNELS } from '../../shared/schemas';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HIERARCHY_MODELS, type RoundTableState } from '../../shared/chat';
 import type { Session } from '../../shared/types';
@@ -193,11 +194,11 @@ describe('A Round Table in one tile', () => {
     const partner = useWorkspaceStore.getState().sessions.at(-1)!;
     expect(startedModel(codingHub, partner.id)).toBe('');
   });
-  it('counts the hidden partner toward the eight, and says so', () => {
+  it('counts the hidden partner toward the limit, and says so', () => {
     const { lead, partner, table } = seated(); rememberTable(lead.id, table);
-    const more = Array.from({ length: 6 }, () => createSession('shell'));
+    const more = Array.from({ length: MAX_CHANNELS - 2 }, () => createSession('shell'));
     const sessions = [...useWorkspaceStore.getState().sessions, ...more];
-    expect(channelsOf(sessions)).toHaveLength(7); expect(sessions.find((session) => session.id === partner.id)).toBeDefined();
+    expect(channelsOf(sessions)).toHaveLength(MAX_CHANNELS - 1); expect(sessions.find((session) => session.id === partner.id)).toBeDefined();
     expect(channelsFullNote(sessions)).toContain('a Round Table runs several agents in one channel');
     expect(channelsFullNote(more)).toBeNull();
   });
@@ -399,9 +400,9 @@ describe('Round Tables of any number of seats', () => {
     expect(useWorkspaceStore.getState().sessions.map((session) => session.id)).toEqual([lead.id]);
   });
   it('refuses a table with more seats than there are places left', async () => {
-    host(); const lead = await runningLead(Array.from({ length: 6 }, () => createSession('shell')));
+    host(); const lead = await runningLead(Array.from({ length: MAX_CHANNELS - 2 }, () => createSession('shell')));
     expect(seatRoom(lead.id)).toBe(2); expect(seatRoom()).toBe(1); expect(await openTable(lead.id, discussion)).toMatch(/Close a channel first/);
-    expect(useWorkspaceStore.getState().sessions).toHaveLength(7);
+    expect(useWorkspaceStore.getState().sessions).toHaveLength(MAX_CHANNELS - 1);
   });
   it('seats a saved table again only once every one of its seats runs, with all of them named', async () => {
     const { chats } = host(); const lead = await runningLead(); await openTable(lead.id, discussion);

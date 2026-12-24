@@ -69,7 +69,7 @@ as they are, beside plugins.
 A plugin tile is a channel whose terminal runs the plugin's program instead of a shell or an agent. Examples are a task
 board, a log viewer, or a TUI such as lazygit wrapped by a plugin.
 - **+ Channel → Plugin tile** lists the tiles of the plugins that are on.
-- A plugin tile counts toward the eight channels, moves and resizes like any tile, shows on the phone as a terminal, and
+- A plugin tile counts toward the twelve channels, moves and resizes like any tile, shows on the phone as a terminal, and
   is started and stopped like a shell channel. Its output is not recorded, as with a shell.
 - The window only names the plugin and the tile. The main process looks up the command in the installed manifest, so
   the window can never make Trace run a command of its own choosing (rule 1 in AGENTS.md).

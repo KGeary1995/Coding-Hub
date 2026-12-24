@@ -1,3 +1,4 @@
+import { MAX_CHANNELS } from '../../../shared/schemas';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -524,7 +525,7 @@ describe('BotService', () => {
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'task' }) }) as BotData).bots[0].routines[0];
     board.full = true; await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
-    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: all 8 channels were in use.' }); expect(board.tasks[0].sessionId).toBeNull(); expect(board.opened).toHaveLength(0);
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'skipped', note: `Skipped: all ${MAX_CHANNELS} channels were in use.` }); expect(board.tasks[0].sessionId).toBeNull(); expect(board.opened).toHaveLength(0);
     board.full = false; board.refuse = 'The agent is turned off.'; await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: 'Did not start: The agent is turned off. Told you.' }); expect(board.tasks[1].notes).toContain('It did not start');
   });

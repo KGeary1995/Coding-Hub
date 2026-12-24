@@ -77,14 +77,20 @@ export function tableDirectory(sessions: Session[], session: Session): string | 
   return seat?.binding.mode === 'independent' ? seat.binding.cwd : null;
 }
 /**
- * Why no channel can be added: every session counts toward the eight, a hidden Round Table partner too (it is a running
- * CLI), so the message says so when one is why the person sees fewer than eight tiles.
+ * Why no channel can be added: every session counts toward the limit, a hidden Round Table partner too (it is a running
+ * CLI), so the message says so when one is why the person sees fewer tiles than that.
  */
 export function channelsFullNote(sessions: Session[]) {
   if (sessions.length < MAX_CHANNELS) return null;
   return seatedIds(sessions).size
     ? `This computer already runs ${MAX_CHANNELS} agents and terminals, the most Trace runs at once (a Round Table runs several agents in one channel). Close a channel first.`
     : `This computer already has ${MAX_CHANNELS} channels. Close one there first.`;
+}
+
+/** How many of the places Trace has are taken, for the status bar: `seated` of them by a Round Table's agents that have no tile of their own. */
+export function placesUsed(sessions: Session[]) {
+  const seated = sessions.length - channelsOf(sessions).length;
+  return { used: sessions.length, seated, full: sessions.length >= MAX_CHANNELS, note: `${sessions.length} of ${MAX_CHANNELS} agents and terminals are open${seated ? `, ${seated} of them inside a Round Table without a tile of ${seated === 1 ? 'its' : 'their'} own` : ''}. A stopped channel counts until you close it.` };
 }
 
 /** The channels the person sees, laid out as the host lays out a migrated workspace (one copy of the rule). */
@@ -282,7 +288,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     set({ sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid', focusedSessionId: null, activeView: 'workspace' });
     return true;
   },
-  // Only the session just added becomes a chat: with eight already, none is added, and the last one is left as it was.
+  // Only the session just added becomes a chat: with all places taken, none is added, and the last one is left as it was.
   addChatSession: (engine, agent) => { const before = new Set(get().sessions.map((session) => session.id)); get().addSession(engine, undefined, agent); set((state) => { const added = state.sessions.find((session) => !before.has(session.id)); return added && added.config.engine === engine ? { sessions: state.sessions.map((session) => session.id === added.id && isAgentConfig(session.config) ? { ...session, config: { ...session.config, chat: true } } : session) } : state; }); },
   addSession: (engine, sourceSessionId, agent) => set((state) => {
     if (state.sessions.length >= MAX_CHANNELS) return state;

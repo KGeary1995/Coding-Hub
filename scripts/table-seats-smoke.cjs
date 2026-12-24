@@ -108,8 +108,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     assert.ok(tests.text.includes("[The person's own instructions for you at this table]\n" + INSTRUCTIONS) && tests.text.includes('Hello table'), 'the Tests seat received its instructions with the first prompt');
     for (const entry of (await received()).filter((item) => item.type === 'recv' && item.pid !== tests.pid)) assert.ok(!entry.text.includes(INSTRUCTIONS), 'another seat was sent the Tests instructions');
     await shot('2-three-seat-thread');
-    // The two starting channels are closed (each time the first one: the rest are renumbered), to leave room for the hierarchy
-    // below: Trace runs at most eight agents and terminals, and this table (3 now) and that one (4) use seven of them.
+    // The two starting channels are closed (each time the first one: the rest are renumbered), so the two tables
+    // below are the only tiles.
     for (let closed = 0; closed < firstTiles; closed++) {
       const first = page.locator('.session-tile').filter({ has: page.locator('[aria-label="Close channel 1"]') }); await (await tileControl(first, 'Close channel 1')).click();
       await until(async () => (await page.locator('.session-tile').count()) === firstTiles + 1 - (closed + 1), `starting channel ${closed + 1} is closed`);

@@ -2,7 +2,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { channelNameNow } from '../../state/channel-names';
 import { limitLevel, refreshPlanLimits, resetText, setPlanLimits, usePlanLimits } from '../../state/plan-limits-store';
-import { channelsOf, leadOf, useWorkspaceStore } from '../../state/workspace-store';
+import { channelsOf, leadOf, placesUsed, useWorkspaceStore } from '../../state/workspace-store';
+import { MAX_CHANNELS } from '../../../shared/schemas';
 import { useHubStore, formatNumber, dollars } from '../../state/hub-store';
 import { CHANNEL_STATES, channelState, channelTokensToday, chatTurnOf, todayTotals, usageFor } from '../../state/channel-state';
 import { useChatStore } from '../../state/chat-store';
@@ -40,7 +41,7 @@ export function scrollToTile(tile: { top: number; bottom: number }, view: { top:
 }
 
 /**
- * Shows a channel in the workspace and focuses its terminal, isolating it if another channel is isolated (as Alt+1–8
+ * Shows a channel in the workspace and focuses its terminal, isolating it if another channel is isolated (as Alt+1–9
  * does), and scrolls its grid to the tile: a terminal takes the focus without scrolling to it.
  */
 export function jumpToChannel(id: string) {
@@ -263,7 +264,7 @@ export function StatusBar() {
   const allProjects = useAllProjects((state) => state.on); const project = statusProject(rootDirectory, allProjects);
   // The start screen draws no tiles yet: the bar names no channels and no plan limits until it does.
   const startShown = useStartScreen((state) => state.shown);
-  const channels = startShown ? [] : channelsOf(sessions);
+  const channels = startShown ? [] : channelsOf(sessions); const places = placesUsed(sessions);
   // Each chat channel's turn, as one string so a reply streaming in does not draw the bar again.
   const turns = useChatStore((state) => channels.map((session) => chatTurnOf(session, sessions, state.threads) ?? '').join(' ')).split(' ');
   const jump = jumpToChannel;
@@ -282,6 +283,8 @@ export function StatusBar() {
         {tokens > 0 && <span className="tr-sb-tokens" title="New tokens in this channel today (input outside the cache, plus output), across restarts, with every agent of a Round Table; cache reads not counted">{compact(tokens)} tok<span className="tr-sb-long">ens</span></span>}
       </button>;
     })}
+    {/* How many of Trace's places are taken: a Round Table's agents take some without a tile, so the tiles alone do not say. */}
+    {!startShown && <span className={`tr-sb-cell tr-sb-places ${places.full ? 'full' : ''}`} title={places.note}><span aria-hidden="true">{places.used}/{MAX_CHANNELS}<span className="tr-sb-word"> in use</span>{places.seated > 0 && <span className="tr-sb-seated"> · {places.seated} inside a Round Table</span>}</span><span className="tr-sr-only">{places.note}</span></span>}
     <span className="tr-sb-cell tr-sb-project tr-sb-drop" title={rootDirectory ?? undefined}><span className="tr-sb-inner"><Folder size={12} aria-hidden="true" /><span className="tr-sb-text">{project}</span></span></span>
     <span className="tr-spacer" />
     {/* The saved state in a word, with its sentence as the tooltip. Only a failure is spelled out. */}

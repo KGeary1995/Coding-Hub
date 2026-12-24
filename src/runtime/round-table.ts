@@ -26,7 +26,7 @@ const NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', custom: 
 const agentLabel = (seat: TablePresetSeat) => seat.engine === 'custom' && seat.agent ? lookOf(useAgentStore.getState().agents, seat.agent).name : NAME[seat.engine];
 /** The custom agent a preset seat names, as a new channel takes it. */
 const agentOf = (seat: TablePresetSeat) => seat.engine === 'custom' && seat.agent ? { id: seat.agent, name: agentLabel(seat) } : undefined;
-/** The person sees one channel for a Round Table, but each seat is a CLI process of its own, so each counts toward the eight. */
+/** The person sees one channel for a Round Table, but each seat is a CLI process of its own, so each counts toward the limit. */
 export const TABLE_FULL = `Close a channel first: a Round Table runs several agents in one channel, and Trace runs at most ${MAX_CHANNELS} agents and terminals at once.`;
 const tableFull = (seats: number) => seats <= 2 ? TABLE_FULL : `A Round Table of ${seats} agents runs ${seats} CLIs, and Trace runs at most ${MAX_CHANNELS} agents and terminals at once. Close a channel first, or take a seat away.`;
 /** One of the two tables Trace comes with (shared/table-seats.ts). */
@@ -96,7 +96,7 @@ const reasonOf = (error: unknown) => error instanceof Error ? error.message : 'T
 const up = (session: Session | undefined): session is Session & { runId: string } => session?.status === 'running' && Boolean(session.runId);
 const engineOf = (session: Session | undefined): SeatEngine => session ? seatEngineOf(session.config) : 'claude';
 
-/** How many seats a table led by this channel (or, with no channel, a new table) can have now, from the eight CLIs Trace runs and the channels that exist. */
+/** How many seats a table led by this channel (or, with no channel, a new table) can have now, from the CLIs Trace runs at most and the channels that exist. */
 export function seatRoom(leadId?: string): number {
   const sessions = useWorkspaceStore.getState().sessions; const free = Math.max(0, MAX_CHANNELS - sessions.length);
   return Math.min(MAX_SEATS, (leadId ? 1 + hiddenSeats(sessions, leadId).length : 0) + free);

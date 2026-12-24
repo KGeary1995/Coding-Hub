@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { legacyWorkspaceSchema, savedWorkspaceSchema } from './schemas';
+import { legacyWorkspaceSchema, MAX_CHANNELS, savedWorkspaceSchema } from './schemas';
 import { arrangeChannels, migrateWorkspace, widenShortRow } from './workspace-migration';
 
 const config = (engine: 'claude' | 'codex' | 'gemini') => engine === 'claude' ? { engine, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } } : engine === 'codex' ? { engine, model: '', reasoningEffort: null } : { engine, model: '' };
@@ -45,14 +45,15 @@ describe('the grid arrangement', () => {
   const ids = (count: number) => Array.from({ length: count }, (_, index) => `c${index + 1}`);
   /** Each row's tile widths, top to bottom (twelve columns). */
   const rows = (count: number, mode: 'grid' | 'columns' | 'rows') => { const out: number[][] = []; for (const tile of arrangeChannels(ids(count), mode)) (out[tile.y / 12] ??= []).push(tile.w); return out; };
-  it('gives a short last row the whole width, for one to eight channels', () => {
-    expect(Array.from({ length: 8 }, (_, index) => rows(index + 1, 'grid'))).toEqual([
+  it('gives a short last row the whole width, for one to twelve channels, in three rows from nine on', () => {
+    expect(Array.from({ length: MAX_CHANNELS }, (_, index) => rows(index + 1, 'grid'))).toEqual([
       [[12]], [[6, 6]], [[6, 6], [12]], [[6, 6], [6, 6]],
       [[4, 4, 4], [6, 6]], [[4, 4, 4], [4, 4, 4]], [[3, 3, 3, 3], [4, 4, 4]], [[3, 3, 3, 3], [3, 3, 3, 3]],
+      [[4, 4, 4], [4, 4, 4], [4, 4, 4]], [[3, 3, 3, 3], [3, 3, 3, 3], [6, 6]], [[3, 3, 3, 3], [3, 3, 3, 3], [4, 4, 4]], [[3, 3, 3, 3], [3, 3, 3, 3], [3, 3, 3, 3]],
     ]);
   });
   it('leaves no part of a row empty and no tiles overlapping', () => {
-    for (let count = 1; count <= 8; count++) {
+    for (let count = 1; count <= MAX_CHANNELS; count++) {
       const tiles = arrangeChannels(ids(count), 'grid');
       expect(tiles.map((tile) => tile.sessionId)).toEqual(ids(count));
       for (const y of new Set(tiles.map((tile) => tile.y))) {
