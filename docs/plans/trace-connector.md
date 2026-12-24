@@ -1,6 +1,6 @@
 # The Trace connector: security design
 
-Status: **reviewed by the owner** (2026-12-24, section 13). Nothing here is built. It depends on a test that is still open: whether Claude Duet and OpenAI's dots can use a custom connector at all (section 11).
+Status: **reviewed by the owner** (2026-12-24, section 13). Nothing here is built. The test it depended on has passed: the owner reports that Claude Duet and OpenAI's dots can both use a custom connector (section 11).
 
 ## 1. What it is for
 
@@ -144,14 +144,15 @@ The relay's code ships with Trace and runs in the person's own account. First ve
 
 ## 11. Not known yet
 
-- Whether Duet and dots can use a custom connector. Anthropic says web connectors work in Duet and does not name custom ones; OpenAI documents custom ones for ChatGPT on the web for Business, Enterprise and Edu, and says nothing about dots. **If neither works, this is not built.**
+**Settled on 2026-12-24:** Duet and dots can both use a custom connector. The owner added a test connector (one read-only tool, no sign-in, no link to Trace) to each, and reports that both work. Neither company documents this, so it could change. The test had no sign-in, so it says nothing about signing in.
+
 - Whether their background runs use connectors, and how each asks before a write.
 - Whether ChatGPT and Claude both sign in cleanly with the library (client metadata documents or registration). Tested first.
 - Whether Workers' free CPU limit (10 ms a request) is enough for signing in.
 
 ## 12. Order of work
 
-1. The open test (section 11). Stop here if it fails.
+1. The open test (section 11). **Passed.**
 2. The relay with sign-in and the computer's key, answering `list_channels` only.
 3. Reading, with projects, the log, Pause and Disconnect. Security review. **Usable from here.**
 4. Messages, each approved by the person, at the computer and on the phone. Security review.
