@@ -1577,7 +1577,8 @@ function createWindow(hidden = false) {
     // Not hidden, on Windows and Linux: closing the window ends Trace, so it is Trace's own quit (quit-plan.ts), which
     // asks the same questions, records the channels to start again and leaves the background runner its channels.
     if (closingQuits(process.platform)) { app.quit(); return; }
-    if (delivery?.running || workflows?.running || worktrees?.active) { void dialog.showMessageBox(current, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before closing the app.' }); return; }
+    // A Round Table's copies are Trace's own work, done after the window has gone too (before-quit waits for them).
+    if (delivery?.running || workflows?.running || (worktrees?.active && !tableCopies?.running)) { void dialog.showMessageBox(current, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before closing the app.' }); return; }
     if (unsavedWork) { void leaveUnsaved(current, false).then((leave) => { if (leave && !current.isDestroyed()) current.close(); }); return; }
     closing = true;
     void flushWorkspace().then(() => Promise.all([manager.stopOwner(owner), accounts.stopOwner(owner)])).catch(() => hostHealth?.record('shutdown-stop-failed')).then(async () => {
@@ -2493,7 +2494,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   projectChecks = new ProjectChecks((directory) => { if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Shared rules storage is unavailable.'); hub.rules.verifyLaunch(directory); });
   handle(IPC_CHANNELS.projectChecks, (_owner, payload) => { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); return projectChecks!.execute(payload, async () => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Run project code', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run project check', message: 'Run this project’s npm script?', detail: 'Tests, typecheck, or lint scripts and their npm pre/post hooks execute project code with your local permissions. Only run checks in projects you trust. Output is capped and the check stops after 60 seconds.' })).response === 0 && !updateRestart); });
   worktrees = new WorktreeService(storageRoot, directoryInUse, (id) => worktreeSetup?.settingUp(id) ?? false);
-  tableCopies = new TableCopies(worktrees, directoryInUse, () => updateRestart || scriptUpdate || Boolean(backups?.busy) || !workspaceLoaded);
+  tableCopies = new TableCopies(worktrees, directoryInUse, () => quitting || updateRestart || scriptUpdate || Boolean(backups?.busy) || !workspaceLoaded);
   worktreeSetup = new WorktreeSetup({ enabled: () => { try { return hub?.preferences().worktreeSetup !== false; } catch { return false; } }, worktrees: () => worktrees!.list(), removing: (id) => worktrees?.removing(id) ?? false, root: storageRoot, known: knownProject,
     // A project's own setup command runs in each new worktree without asking again, so saving one asks here, with the exact command.
     confirm: async (setup) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Save setup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run a command in new worktrees', message: `In each new worktree of ${setup.directory}, after its dependencies are installed, Trace will run:`, detail: `${setup.command}\n\nIt runs as you, through ${process.platform === 'win32' ? 'cmd' : 'sh'}, in the new worktree, without asking again, before its agent starts. Save it only if you trust this command.` })).response === 0 });
@@ -2763,6 +2764,8 @@ app.on('before-quit', (event) => {
   if (asksBeforeQuit(unsavedWork, { updateRestart, scriptUpdate, remoteRestart: remoteRestarting })) { void leaveUnsaved(window, true).then((leave) => { if (leave) app.quit(); else quitAborted(); }); return; }
   // A start note left by the start service while this Trace ran would be shown at some later start (dropStartNote).
   dropStartNote(storageRoot);
+  // A Round Table's copy is being made, read or removed (its table was just closed): nobody started that, so the quit waits for it and goes on.
+  if (tableCopies?.running) { void tableCopies.settled().then(() => app.quit()); return; }
   if (delivery?.running || workflows?.running || worktrees?.active) { quitAborted(); if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }
   quitting = true; quitReady = false; editorBridge.stop();
   // Try stopping again runs this again with only the stuck runs left: the list, and whether channels were kept, are the first try's.

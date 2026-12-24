@@ -81,6 +81,22 @@ describe('a seat’s own copy of the project (table-copies.ts)', () => {
     const parts = git(project, 'for-each-ref', '--format=%(objectname)', `refs/trace/table/${a.id}`); expect(git(project, 'show', `${parts}:left.txt`)).toBe('left');
   });
 
+  it('says when its work is done, for a quit that waits for a closed table’s copies, whether that work succeeds or not', async () => {
+    const { root, project, service, copies } = setup(); await copies.settled();
+    const copy = await copies.create(project); await copies.refresh(copy.folder);
+    const sweep = copies.sweep(); await vi.waitFor(() => expect(service.active).toBe(true), { interval: 1, timeout: 30_000 }); expect(copies.running).toBe(true);
+    await copies.settled(); expect(copies.running).toBe(false); expect(service.active).toBe(false); expect(service.list()).toEqual([]); await sweep;
+    const refused = expect(copies.create(root)).rejects.toMatchObject({ code: 'TABLE_COPY_GIT' }); await copies.settled(); expect(copies.running).toBe(false); await refused;
+  });
+
+  it('begins no other removal once Trace is quitting, and leaves that copy whole', async () => {
+    const { project, service, used } = setup(); let quitting = false; const copies = new TableCopies(service, (directory) => used.has(directory), () => quitting, 1);
+    const [a, b] = await Promise.all([copies.create(project), copies.create(project)]); await copies.refresh(a.folder); await copies.refresh(b.folder);
+    const sweep = copies.sweep(); await vi.waitFor(() => expect(service.active).toBe(true), { interval: 1, timeout: 30_000 }); quitting = true; await copies.settled(); await sweep;
+    expect(service.list().map((item) => item.id)).toEqual([b.id]); expect(fs.existsSync(path.join(b.folder, 'a.txt'))).toBe(true);
+    quitting = false; await copies.sweep(); expect(service.list()).toEqual([]);
+  });
+
   it('never takes a person’s own worktree for a copy', async () => {
     const { project, service, copies } = setup(); const own = await service.execute({ action: 'worktree-create', directory: project }) as ManagedWorktree;
     expect(copies.projectOf(own.directory)).toBeNull(); await expect(copies.refresh(own.directory)).rejects.toMatchObject({ code: 'TABLE_COPY_GONE' }); await expect(copies.collect(own.directory)).rejects.toMatchObject({ code: 'TABLE_COPY_GONE' });

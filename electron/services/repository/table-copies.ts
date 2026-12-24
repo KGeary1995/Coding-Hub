@@ -36,6 +36,8 @@ export class TableCopies {
   constructor(private worktrees: Worktrees, private inUse: (directory: string) => boolean, private held: () => boolean = () => false, private sweepMs = SWEEP_MS) {}
   /** A copy is being made, read or removed (updates and backups wait for it). */
   get running() { return this.jobs > 0; }
+  /** Once the copies being made, read or removed now are done: a quit waits for this (main.ts). Never rejects. */
+  async settled(): Promise<void> { await this.queue; }
   /** One at a time: WorktreeService refuses a second operation, and a table asks for several copies. */
   private serial<T>(work: () => Promise<T>): Promise<T> {
     const next = this.queue.then(async () => { this.jobs++; try { return await work(); } finally { this.jobs--; } });
@@ -125,8 +127,9 @@ export class TableCopies {
     for (const record of records) {
       if (this.stuck.has(record.id) || this.marker(record) === null) continue;
       if (!this.used.has(record.id) && Date.now() - Date.parse(record.createdAt) < NEW_COPY_MS) continue;
+      // None is begun once Trace is quitting (`held`), so none is cut off part way: the next Trace removes the rest.
       // One only busy for now (another worktree operation, its dependencies still being installed) is tried again later.
-      await this.serial(async () => { if (!this.inUse(record.directory)) await this.remove(record); }).catch((error: unknown) => { if (!(error instanceof HubError && ['WORKTREE_BUSY', 'WORKTREE_IN_USE', 'WORKTREE_SETTING_UP'].includes(error.code))) this.stuck.add(record.id); });
+      await this.serial(async () => { if (!this.held() && !this.inUse(record.directory)) await this.remove(record); }).catch((error: unknown) => { if (!(error instanceof HubError && ['WORKTREE_BUSY', 'WORKTREE_IN_USE', 'WORKTREE_SETTING_UP'].includes(error.code))) this.stuck.add(record.id); });
     }
   }
   private async remove(record: ManagedWorktree) {

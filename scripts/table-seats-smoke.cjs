@@ -40,6 +40,11 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     page.on('pageerror', (error) => errors.push(error.stack ?? String(error)));
     await page.waitForSelector('.tr-empty, .session-tile');
   };
+  /** Closes Trace. One that does not end is stopped and fails the test, which would otherwise wait for ever (a question open at the quit). */
+  const closeApp = async () => {
+    const child = app.process(); let timer; const late = new Promise((_, reject) => { timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Timed out: Trace ends when it is closed')); }, 60000); });
+    try { await Promise.race([app.close(), late]); } finally { clearTimeout(timer); }
+  };
   const shot = async (name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, name + '.png') }); };
   const received = async () => (await fs.readFile(logFile, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const until = async (check, message, timeout = 30000) => { const end = Date.now() + timeout; let last; while (Date.now() < end) { last = await check(); if (last) return last; await sleep(150); } throw new Error('Timed out: ' + message); };
@@ -215,7 +220,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await until(async () => !(await bar.getAttribute('class')).includes('folded'), 'the hierarchy bar unfolds with room again', 15000);
 
     // 6. Restart on the same profile: the three-seat table is seated again with the same names.
-    await sleep(1500); await app.close(); app = null;
+    await sleep(1500); await closeApp(); app = null;
     await launch();
     const started2 = (await seated()).length;
     let pressed = [];
@@ -252,17 +257,23 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await addChannel(page, 'Terminal'); await until(async () => (await page.locator('.session-tile').count()) === 2, 'a second channel');
     await (await tileControl(shared, await shared.locator('[aria-label^="Close channel"]').first().getAttribute('aria-label'))).click(); await shared.getByRole('button', { name: 'Stop and close', exact: true }).click();
     await until(async () => (await page.locator('.session-tile').count()) === 1, 'the table is closed');
-    await until(async () => git('worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).length === 1, 'the copies are removed', 60000);
-    assert.equal(git('for-each-ref', 'refs/trace/table').split('\n').filter(Boolean).length, 2, 'the two parts are kept');
+    // Quit with the first copy gone and the other still being removed: Trace finishes what it is on and ends, without asking
+    // anyone to wait. It may leave the second whole for its next start, never part way: its folder, Git and Trace's list agree.
+    const copies = () => git('worktree', 'list', '--porcelain').split('\n').filter((line) => line.startsWith('worktree ')).length - 1;
+    { const end = Date.now() + 60000; while (copies() === 2) { assert.ok(Date.now() < end, 'a copy is removed'); await sleep(10); } }
+    await closeApp(); app = null;
+    const store = await fs.readFile(path.join(root, 'storage', 'worktrees.json'), 'utf8').then(JSON.parse); assert.equal(store.length, copies(), 'Trace lists the copies Git has'); assert.ok(store.length <= 1, 'one at most is left');
+    for (const copy of store) assert.equal(execFileSync('git', ['status', '--porcelain'], { cwd: copy.directory }).toString().split('\n').filter((line) => line.startsWith(' D')).length, 0, 'a copy left for later is whole');
+    assert.equal(git('for-each-ref', '--format=%(refname)', 'refs/trace/table').split('\n').filter((ref) => ref && !ref.endsWith('/base')).length, 2, 'the two parts are kept');
 
     // 8. No page errors anywhere.
     assert.deepEqual(errors, [], 'no page errors');
-    console.log('PASS: Round Table seats: three-seat discussion (each seat answers under its own name, the third seat got its instructions), who edits, renaming and removing a seat (its process stopped, no leftover tile) and adding one, saving and deleting a table, a hierarchy with two reviewers and no final review running to done, the three-seat table seated again after a restart, everyone doing their part in copies of the project and the lead combining them, and no page errors.');
+    console.log('PASS: Round Table seats: three-seat discussion (each seat answers under its own name, the third seat got its instructions), who edits, renaming and removing a seat (its process stopped, no leftover tile) and adding one, saving and deleting a table, a hierarchy with two reviewers and no final review running to done, the three-seat table seated again after a restart, everyone doing their part in copies of the project and the lead combining them, quitting while those copies are being removed, and no page errors.');
   } catch (error) {
     if (page && !page.isClosed()) await shot('failed').catch(() => {});
     throw error;
   } finally {
-    await app?.close().catch(() => {});
+    if (app) await closeApp().catch(() => {});
     await removeFolder(root);
   }
 })().catch((error) => { console.error(error); process.exit(1); });
