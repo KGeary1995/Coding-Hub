@@ -1,5 +1,11 @@
 ## What's new
 
+1.96.0 stops agents from running commands in your plain terminals, and leaves the shared rules in place in projects that share their `CLAUDE.md`.
+
+- **Agents can no longer message a plain terminal.** With **Let agents see and message other channels** on, an agent could send a message to a plain terminal, whose shell could run it as commands. Trace now refuses it and tells the agent why. This covers Claude Code, Codex and Gemini CLI. They can still message each other's channels. A Trace plugin you allowed to send messages can still type in a terminal.
+- **Shared rules stay in a `CLAUDE.md` that Git tracks.** When a folder above already gave Claude Code the rules, Trace could take them out of the project's own `CLAUDE.md`. Committed, that also took them from your other computers and teammates. Trace now keeps them there and up to date. Claude Code then reads the rules twice in that project on this computer. `AGENTS.md`, which Codex reads, always kept them.
+- **If a project already lost its rules.** Trace does not put them back by itself. Restore the project's `CLAUDE.md` from Git, and the next start keeps it current.
+
 1.95.0 lets every agent at a discussion Round Table do part of the work, and runs up to twelve agents and terminals at once.
 
 - **Everyone does their part.** In a discussion table's setup, or under **Seats**, set **After the discussion** to **Everyone does their part**. The agents agree on who does what, then all work at once, each in its own copy of the project. The agent that leads the table then combines the work in your project folder. **One agent does the work** stays the default.
