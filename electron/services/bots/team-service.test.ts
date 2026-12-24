@@ -412,7 +412,7 @@ describe('pausing a team while the background runner has its runs (audit finding
   });
 
   it('says the run finishes, not that it is stopping, when the runner is an earlier one that cannot stop one bot’s run', async () => {
-    const { ask, bot, service, host, app, fired, runnerOn, view } = setup(); runnerOn(); const tess = await bot(app, { name: 'Tess' }, { target: 'fresh' });
+    const { bot, service, host, app, fired, runnerOn, view } = setup(); runnerOn(); const tess = await bot(app, { name: 'Tess' }, { target: 'fresh' });
     fired.push({ id: randomUUID(), botId: tess.id, routineId: tess.routines[0].id, at: '2026-12-15T11:50:00.000Z', checkedAt: '2026-12-15T11:50:20.000Z', startedAt: '2026-12-15T11:50:20.000Z' }); await service.tick();
     const runner = host.runner()!; let answer: FiredRun[] | null | false = false; host.runner = () => ({ ...runner, cancelRoutines: async () => answer });
     // Paused from a phone: the computer words its confirmation from the same state.

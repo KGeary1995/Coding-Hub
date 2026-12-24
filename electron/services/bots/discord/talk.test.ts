@@ -29,6 +29,8 @@ let answers: { requestId: string; allow: boolean; allowEdits?: boolean; answers?
 let during: ((text: string) => void) | null;
 /** How long an approval waits before it counts as No. Long, so a busy computer never expires one mid-test (150 ms did: the press came after it); the test about waiting too long sets its own. */
 let approvalWait = 60_000;
+/** How long a turn waits once its chat failed before taking the message. */
+let failedWait = 60_000;
 function talkHost(): TalkHost {
   return {
     turn: async (botId, text, images, level, marker) => { if (hold) await hold; if (answer === 'sent') { turns.push({ botId, text, images, level, marker }); during?.(text); } return answer; },
@@ -38,7 +40,7 @@ function talkHost(): TalkHost {
     answer: (reference, requestId, allow, allowEdits, given) => { if (requestId === 'gone') throw new HubError('ANSWERED', 'That request was already answered.'); answers.push({ requestId, allow, ...(allowEdits ? { allowEdits } : {}), ...(given ? { answers: given } : {}) }); },
     notify: (title, body) => notes.push({ title, body }),
     download: async (url) => { downloads.push(url); if (url.includes('big')) return new Uint8Array(6 * 1024 * 1024); if (url.includes('text')) return Uint8Array.from([104, 105]); return PNG; },
-    timing: { retryMs: 50, approvalMs: () => approvalWait },
+    timing: { retryMs: 50, failedMs: failedWait, approvalMs: () => approvalWait },
   };
 }
 beforeEach(async () => {
@@ -46,7 +48,7 @@ beforeEach(async () => {
   // Both in one team, so each channel is named after its bot alone (docs/bots.md, section 24).
   bots = [{ id: OPS, name: 'Ops', team: HUB, discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
     { id: CODEX, name: 'Coder', team: HUB, discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
-  pausedView = undefined; turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
+  pausedView = undefined; turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; failedWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
   fake.members.set(PERSON.id, { username: PERSON.username, global_name: PERSON.global_name });
   service = make();
 });
@@ -123,6 +125,21 @@ describe('Discord: owners’ messages become turns in the bot’s chat', () => {
     await until(() => last(ops)?.content === 'Busy in Trace right now; I’ll answer after.');
     answer = 'sent'; await until(() => turns.length === 1); reply('Here now.'); await until(() => last(ops)?.content === 'Here now.');
     expect(posts(ops).some((message) => /Claude refused|ended without/.test(message.content))).toBe(false);
+  });
+
+  it('a chat that failed before it took the message says so soon, and the next message goes; one that takes it after all still answers', async () => {
+    failedWait = 50; service.close(); service = make(); await paired(); const ops = channelOf('ops');
+    // The stream fails while the message is being sent, so the chat never says it took it.
+    during = () => chat({ type: 'done', isError: true, error: 'stream closed' });
+    fake.say(PERSON, 'first', ops, GUILD); await until(() => last(ops)?.content === 'The reply ended with an error: stream closed');
+    // It fails right after the message was sent.
+    during = null; fake.say(PERSON, 'second', ops, GUILD); await until(() => turns.length === 2); await until(() => fake.typing.length > 1);
+    chat({ type: 'done', isError: true, error: null }); await until(() => last(ops)?.content === 'The reply ended with an error.');
+    // Another reply's error, and the message is taken after it: only its own reply is posted.
+    during = (text) => { chat({ type: 'done', isError: true, error: 'another reply' }); chat({ type: 'user', text, images: 0 }); };
+    fake.say(PERSON, 'third', ops, GUILD); await until(() => turns.length === 3); await new Promise((resolve) => setTimeout(resolve, 200));
+    chat({ type: 'assistant', messageId: 'm1', blocks: [{ type: 'text', text: 'Three.' }] }); chat({ type: 'done', isError: false, error: null });
+    await until(() => last(ops)?.content === 'Three.'); expect(posts(ops).some((message) => message.content.includes('another reply'))).toBe(false);
   });
 
   it('stops at 60 turns a day per bot, counted in discord.json', async () => {

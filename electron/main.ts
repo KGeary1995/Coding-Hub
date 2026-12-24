@@ -1881,12 +1881,13 @@ else app.whenReady().then(() => {
     ready: () => workspaceLoaded && Boolean(window && !window.isDestroyed()),
     held: () => updateRestart || scriptUpdate ? 'Trace is installing an update.' : backups?.busy ? 'A backup or restore is running.' : null,
     // The routine's turn is capped at the routine level here, where the chat runs (docs/bots.md, section 7): the window
-    // only sends the message. A message not sent (held, or the chat could not open) lifts the cap at once.
+    // only sends the message. A message not sent (held, or the chat could not open) lifts the cap at once. A window that
+    // did not answer may still send it later: that message is capped when it comes.
     deliver: async (request, turn) => {
       // A bot's chat that is no channel is the host's own (docs/bots.md, section 22): delivered here, with no window needed.
       if (botChats && !botChats.tiled(request.sessionId)) return botChats.deliver(request, turn);
       manager.capTurn(request.sessionId, turn.level, turn.marker, undefined, turn.strict);
-      let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId); throw error; }
+      let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId, true); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
     claudeHome: (profileId, provider = 'claude') => claudeProfiles.forProvider(provider).directory(profileId),

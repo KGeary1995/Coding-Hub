@@ -191,6 +191,8 @@ main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .channel.running { --edge: var(--tr-ch-codex); }
 .channel.running[data-engine="claude"] { --edge: var(--tr-ch-claude); } .channel.running[data-engine="gemini"] { --edge: var(--tr-ch-gemini); }
 .channel.running[data-engine="custom"] { --edge: var(--tr-ch-custom); } .channel.running[data-engine="shell"] { --edge: var(--tr-ch-shell); }
+/* Ready: the same colour softened toward the card, as on the computer's tiles (tile.css), quieter than a turn under way. */
+.channel.running.ready { box-shadow: inset var(--tr-edge) 0 0 color-mix(in srgb, var(--edge) 60%, var(--tr-card)); }
 .channel.waiting { --edge: var(--tr-st-waiting); border-color: var(--tr-st-waiting); box-shadow: inset var(--tr-edge) 0 0 var(--edge), var(--tr-glow-waiting); }
 .channel.failed { --edge: var(--tr-danger); border-color: var(--tr-danger); }
 /* Replied (the agent finished a turn nobody has looked at yet), as on the computer's tiles. */
@@ -593,6 +595,9 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
   .channel { grid-template-columns: minmax(0, 1fr) auto; }
   .channel > .avatar { display: none; }
   .channel .topic, .channel .ask { grid-column: 1 / -1; }
+  /* The message box had 26 px beside the microphone and Send: the keyboard's own microphone stays. */
+  .compose .mic, .phone-chat .chat-icon.mic { display: none; }
+  .phone-chat .chat-composer { padding-left: 8px; padding-right: 8px; }
 }
 /* Higher contrast (the phone's own setting): the top bar and the tab bar are edged too, as every card is (audit A15). */
 :root[data-contrast="high"] .bar { border-bottom-color: var(--tr-line-strong); }
