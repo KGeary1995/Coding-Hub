@@ -9,7 +9,7 @@ import type { PriceRate } from './hub';
  * What the estimates leave out: a prompt over a model's long-context threshold costs more (Claude Haiku 5.5 over 100K
  * tokens, OpenAI's models over 272K), and the logs Trace reads do not say which requests those were.
  */
-export const PRICES_AS_OF = '2026-12-21';
+export const PRICES_AS_OF = '2026-12-23';
 
 /**
  * Claude: cache reads at the model's own rate. Cache writes at the 1-hour rate (2x input), which Claude Code uses in a
@@ -48,8 +48,8 @@ export const BUILT_IN_PRICES: readonly PriceRate[] = [
   openai('gpt-5.5', 5, 0.5, 30), openai('gpt-5.5-pro', 30, null, 180), openai('gpt-5.4', 2.5, 0.25, 15), openai('gpt-5.4-pro', 30, null, 180), openai('gpt-5.4-mini', 0.75, 0.075, 4.5), openai('gpt-5.4-nano', 0.2, 0.02, 1.25),
   openai('gpt-5.3-codex', 1.75, 0.175, 14), openai('gpt-5.2', 1.75, 0.175, 14), openai('gpt-5.2-pro', 21, null, 168), openai('gpt-5.1', 1.25, 0.125, 10),
   openai('gpt-5', 1.25, 0.125, 10), openai('gpt-5-mini', 0.25, 0.025, 2), openai('gpt-5-nano', 0.05, 0.005, 0.4), openai('gpt-5-pro', 15, null, 120),
-  gemini('gemini-4-neon', 3, 15, 0.15), gemini('gemini-4-hydrogen', 1.5, 7.5, 0.075),
-  // Argon and Carbon doubled on 2026-12-01; the Flash models double on 2027-01-01 (as the price page announces).
+  gemini('gemini-4-neon', 3, 15, 0.15), gemini('gemini-4-hydrogen', 1.5, 7.5, 0.075), gemini('gemini-helium', 1.5, 7.5, 0.075),
+  // Argon and Carbon doubled on 2026-12-01, and Google runs a request for Argon on Carbon since 2026-12-15; the Flash models double on 2027-01-01 (as the price page announces).
   gemini('gemini-4-argon', 4, 20, 0.2), gemini('gemini-4-carbon', 4, 20, 0.2),
   gemini('gemini-3.8-flash', ...from('2027-01-01', [0.75, 3.75, 0.075], [1.5, 7.5, 0.15])), gemini('gemini-3.6-flash', ...from('2027-01-01', [0.75, 3.75, 0.075], [1.5, 7.5, 0.15])),
   gemini('gemini-3.5-flash-lite', 0.3, 2.5, 0.03),

@@ -41,6 +41,7 @@ describe('price rates', () => {
     expect(usageCost(record, [])).toBeCloseTo(18.15);
     for (const model of ['gemini-4-neon-high', 'gemini-4-neon-xhigh']) expect(usageCost({ ...record, model }, [])).toBeCloseTo(18.15);
     expect(rateFor('gemini-4-hydrogen-tiered-high', [])?.model).toBe('gemini-4-hydrogen'); expect(rateFor('gemini-4-argon-trial', [])?.model).toBe('gemini-4-argon'); expect(rateFor('gemini-3.5-flash-lite', [])?.input).toBe(0.3);
+    expect(rateFor('gemini-helium-xhigh', [])).toMatchObject({ model: 'gemini-helium', input: 1.5, output: 7.5, cacheRead: 0.075 });
     expect(rateFor('gemini-9-unknown-high', [])).toBeUndefined();
   });
   it('prices a run’s subagent cache writes, kept for five minutes, at their own rate', () => {
