@@ -82,6 +82,7 @@ jobs:
       - run: node scripts/phone-screen-smoke.cjs
       - run: node scripts/runner-smoke.cjs
       - run: node scripts/runner-desktop-smoke.cjs
+      - run: node scripts/close-window-smoke.cjs
       - run: npm run dist:win
         env:
           CSC_LINK: ${{ secrets.WINDOWS_CERTIFICATE }}
