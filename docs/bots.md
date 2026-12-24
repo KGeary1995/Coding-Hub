@@ -1627,7 +1627,8 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
 - **The reply:** the turn's last assistant text, with keys and passwords masked (`redactSecrets`), posted in the channel
   when its `done` comes (split as posts are, no mentions, no previews; not counted toward the 30 posts an hour). A `done`
   counts only after the chat's `user` event carrying the marker, so an earlier turn's end is never taken for it. No reply
-  within the bot's minutes a run: Trace says so. While it works, `POST /channels/{id}/typing` every 8 seconds (Discord's
+  within the bot's minutes a run: Trace says so. One whose chat fails before it takes the message is given 30 seconds
+  instead (`FAILED_MS`), then Trace posts the error. While it works, `POST /channels/{id}/typing` every 8 seconds (Discord's
   indicator lasts 10). Steps are not streamed.
 - **Pictures:** only attachments whose address is https on `cdn.discordapp.com` or `media.discordapp.net` (no port, user
   or password), at most 4, at most 5 MB each (Discord's `size` and the bytes read), downloaded with no Trace credential, no

@@ -505,7 +505,7 @@ describe('a follow-up once the final review is reached goes back to the planner'
     expect(last().chain).toMatchObject({ step: 'implementing', nextTasks: [`Task: Add a header. ${SIGNAL_INSTRUCTION}`] }); expect(last().waiting).toBeUndefined();
   });
   it('Stop while planning again, then Continue: the prompt still has the follow-up, the old plan and the final review’s request (C4)', async () => {
-    const { chains, sent, reply, last } = await atFinal();
+    const { chains, sent, reply } = await atFinal();
     chains.send(BUILDER, 'Also add a header.', []); await reply(PLANNER, 'CHANGES NEEDED: rename it'); const first = sent.at(-1)!.text;
     chains.stop(BUILDER); await reply(PLANNER, 'partial'); chains.continue(BUILDER);
     const again = sent.at(-1)!.text; expect(sent.at(-1)!.runId).toBe(PLANNER);

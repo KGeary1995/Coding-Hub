@@ -240,6 +240,19 @@ describe('what is pushed is what the checks passed', () => {
     await service.ready(id);
     expect(git(work, 'rev-list', '--count', 'HEAD')).toBe('2'); expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBe(git(work, 'rev-parse', 'HEAD')); expect(opened).toHaveLength(1);
   });
+  it('sends the commit it checked, not one another program added to the branch just before the push', async () => {
+    for (const edited of [true, false]) {
+      const { work, remote, tasks, service, opened, task, id } = await setup(); let checked = '';
+      if (edited) fs.writeFileSync(path.join(work, 'switch.ts'), 'export const dark = true;\n');
+      else { git(work, 'switch', '-c', 'trace/add-a-dark-mode-switch'); fs.writeFileSync(path.join(work, 'switch.ts'), 'export const dark = true;\n'); git(work, 'add', '.'); git(work, 'commit', '-m', 'Switch'); checked = git(work, 'rev-parse', 'HEAD'); }
+      // The last read of the task comes right before the push: an agent still working in the folder commits there.
+      const list = tasks.list.bind(tasks); let reads = 0; const start = git(work, 'rev-parse', 'HEAD');
+      vi.spyOn(tasks, 'list').mockImplementation(() => { const now = list(); if (fs.existsSync(path.join(work, 'late.ts'))) return now; const head = git(work, 'rev-parse', 'HEAD'); if (edited ? head !== start : ++reads === 4) { checked = head; fs.writeFileSync(path.join(work, 'late.ts'), 'unchecked\n'); git(work, 'add', 'late.ts'); git(work, 'commit', '-m', 'Late'); } return now; });
+      await service.ready(id);
+      expect(git(work, 'log', '-1', '--format=%s')).toBe('Late'); expect(opened, task().notes).toHaveLength(1);
+      expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBe(checked); expect(opened[0].body).not.toContain('late.ts');
+    }
+  });
   it('a commit the repository’s own hook added another file to is not pushed; the next try checks it, then sends it', async () => {
     const { work, remote, service, opened, task, id } = await setup();
     const hook = path.join(work, '.git', 'hooks', 'pre-commit'); fs.writeFileSync(hook, '#!/bin/sh\necho generated > extra.ts\ngit add extra.ts\n'); fs.chmodSync(hook, 0o755);

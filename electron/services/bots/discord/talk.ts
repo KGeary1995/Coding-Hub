@@ -44,7 +44,7 @@ export interface TalkHost {
   /** A desktop notice in Trace. */
   notify(title: string, body: string): void;
   /** Tests: a picture's download, and shorter waits (a busy bot's retry; an approval's minutes as milliseconds). */
-  download?: (url: string) => Promise<Uint8Array>; timing?: { retryMs?: number; approvalMs?: (minutes: number) => number };
+  download?: (url: string) => Promise<Uint8Array>; timing?: { retryMs?: number; failedMs?: number; approvalMs?: (minutes: number) => number };
 }
 /** An approval message posted in Discord, kept in discord.json so a restart can say it is no longer answered there. */
 export interface PendingApproval { channel: string; message: string; content: string }
@@ -70,11 +70,11 @@ interface Waiting { text: string; images: ChatImage[]; author: string; late: boo
  * A turn from Discord under way: `seen` once the chat said it took the message (its first line), so the next `done` is its end;
  * `stopped`: Discord's stop came before the chat took it, so it is stopped when it does and nothing is posted. Its timers start once it is sent.
  */
-interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; stopped?: boolean; reply: string; problem?: string; typing: ReturnType<typeof setInterval> | null; limit: ReturnType<typeof setTimeout> | null }
+interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; stopped?: boolean; /** An error ended a reply before the chat took this message: how it is said if the chat never does (arm). */ failed?: string; reply: string; problem?: string; typing: ReturnType<typeof setInterval> | null; limit: ReturnType<typeof setTimeout> | null }
 /** An approval posted in Discord: what answers it, the message that shows it, who may answer, and when it counts as No. */
 interface Approval { botId: string; bot: string; sessionId: string; runId: string; requestId: string; channelId: string; messageId: string | null; content: string; what: string; minutes: number; options: string[] | null; question: string | null; timer: ReturnType<typeof setTimeout> | null; settled: boolean; /** Whether "Yes, and allow edits for this chat" was offered: a press of `e` counts only then. */ edits: boolean }
 /** How long a message waits while its bot is busy, how often it is tried again, and how often the typing indicator is sent (Discord's lasts 10 s). */
-export const WAIT_LIMIT_MS = 30 * 60_000; export const RETRY_MS = 30_000; export const TYPING_MS = 8_000;
+export const WAIT_LIMIT_MS = 30 * 60_000; export const RETRY_MS = 30_000; export const FAILED_MS = 30_000; export const TYPING_MS = 8_000;
 /** Messages that may wait for one bot at a time; pages a catch-up reads per channel at most. */
 export const MAX_WAITING = 5; const CATCH_UP_PAGES = 20;
 const CUSTOM_ID = /^ap:([0-9a-f]{32}):(y|n|e|[0-4])$/;
@@ -221,9 +221,16 @@ export class DiscordTalk {
     if (this.turns.get(botId) !== turn) return this.pump(botId);
     const channel = this.port.channel(botId); const type = () => { if (channel) void this.port.rest.request('POST', `/channels/${channel}/typing`).catch(() => {}); };
     if (!turn.stopped) { type(); turn.typing = setInterval(type, TYPING_MS); turn.typing.unref?.(); }
-    // No reply within the bot's minutes a run (as a routine's chat run): the turn is let go, saying so.
-    const minutes = bot.minutesPerRun ?? 30;
-    turn.limit = setTimeout(() => { if (turn.stopped) { this.drop(turn); void this.pump(botId).catch(() => {}); } else void this.finish(turn, `No reply within ${minutes} minutes. It may still answer in Trace.`).catch(() => {}); }, minutes * 60_000); turn.limit.unref?.();
+    this.arm(turn);
+  }
+  /**
+   * How long a sent turn may take: the bot's minutes a run (as a routine's chat run), then it is let go, saying so. One
+   * whose chat failed before it took the message (`failed`) will most likely never answer: it waits only a moment, as the
+   * error may have been another reply's and the message still on its way.
+   */
+  private arm(turn: Turn) {
+    if (turn.limit) clearTimeout(turn.limit); const minutes = this.bot(turn.botId)?.minutesPerRun ?? 30; const failed = turn.seen ? undefined : turn.failed;
+    turn.limit = setTimeout(() => { if (turn.stopped) { this.drop(turn); void this.pump(turn.botId).catch(() => {}); } else void this.finish(turn, failed ?? `No reply within ${minutes} minutes. It may still answer in Trace.`).catch(() => {}); }, failed ? this.host.timing?.failedMs ?? FAILED_MS : minutes * 60_000); turn.limit.unref?.();
   }
   /** A turn's end: its reply (keys and passwords masked) posted in the channel, then the next waiting message. */
   private async finish(turn: Turn, problem?: string) {
@@ -240,12 +247,18 @@ export class DiscordTalk {
       if (!turn || turn.seen || !event.text.includes(turn.marker)) return;
       // Stopped from Discord before the chat took it (the chat was starting, or the message was on its way): stopped now, and nothing is posted.
       if (turn.stopped) { this.drop(turn); try { this.host.interrupt(sessionId); } catch { /* Ended already. */ } void this.pump(turn.botId).catch(() => {}); return; }
-      turn.seen = true; return;
+      turn.seen = true; if (turn.failed && turn.limit) this.arm(turn); return;
     }
     if (event.type === 'assistant') { if (turn?.seen) { const text = event.blocks.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n\n'); if (text.trim()) turn.reply = text; } return; }
     // Claude refused a lowering for this turn (Ask's default mode, or accept edits), and the chat stopped it (claude-stream): said with its reply.
     if (event.type === 'notice') { if (turn?.seen && event.text === STRICT_REFUSED) turn.problem = 'Claude refused to lower its permissions for this turn (to ask before edits and commands, or to edit files only), so Trace stopped it. Talk to it in Trace, or check its permission settings.'; return; }
-    if (event.type === 'done') { if (turn?.seen) void this.finish(turn, event.isError ? `The reply ended with an error${event.error ? `: ${redactSecrets(event.error.slice(0, 300)).text}` : '.'}` : undefined).catch(() => {}); return; }
+    if (event.type === 'done') {
+      const problem = event.isError ? `The reply ended with an error${event.error ? `: ${redactSecrets(event.error.slice(0, 300)).text}` : '.'}` : undefined;
+      if (turn?.seen) void this.finish(turn, problem).catch(() => {});
+      // Not taken yet: while it is being sent this is only noted (it may not go at all); once sent, its wait is shortened.
+      else if (turn && problem) { turn.failed = problem; if (turn.limit) this.arm(turn); }
+      return;
+    }
     if (event.type === 'permission') { void this.ask(sessionId, runId, event, Boolean(turn?.seen)).catch(() => {}); return; }
     if (event.type === 'permission-done') this.settled(sessionId, event.requestId);
   }

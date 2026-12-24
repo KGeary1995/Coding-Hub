@@ -38,7 +38,7 @@ describe('Round Table', () => {
     tables.close(CLAUDE); expect(tables.leads(CLAUDE)).toBe(false);
   });
   it('keeps what a seat said by itself, between turns, out of its next answer, and does not move on its end', () => {
-    const { tables, sent, say, done, last, runs } = setup();
+    const { tables, sent, say, last, runs } = setup();
     tables.open(1, CLAUDE, CODEX, 'claude', 0);
     // The lead reports on a background task of its own: nobody asked, and the table stays as it is.
     say(CLAUDE, 'The release is published.');
