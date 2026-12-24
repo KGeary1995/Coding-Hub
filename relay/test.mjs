@@ -105,6 +105,8 @@ test('only the two assistants, at their own return addresses, with S256', async 
   for (const change of [{ client_id: 'https://evil.example/oauth/client.json' }, { client_id: 'https://claude.ai.evil.example/oauth/x' }, { client_id: 'https://claude.ai/oauth/../x' }, { redirect_uri: 'https://evil.example/' }, { redirect_uri: 'http://localhost:1/callback' }, { redirect_uri: CHATGPT.back }, { redirect_uri: `${CLAUDE.back}/x` }, { redirect_uri: undefined }, { client_id: undefined }]) {
     const { response } = await open(authorizeUrl(CLAUDE, challenge, change)); assert.equal(response.status, 400, JSON.stringify(change)); assert.equal(response.headers.get('location'), null);
   }
+  // Codex on the computer itself, as the ChatGPT desktop app adds it (seen 2026-12-24): refused, and told what to do.
+  const codex = await open(authorizeUrl(CHATGPT, challenge, { client_id: 'https://chatgpt.com/oauth/codex/client.json', redirect_uri: 'http://127.0.0.1:4321/callback' })); assert.equal(codex.response.status, 400); assert.match(codex.html, /on claude\.ai or chatgpt\.com instead/);
   assert.equal(fetched.length, before);
   for (const change of [{ code_challenge: undefined, code_challenge_method: undefined }, { code_challenge_method: 'plain' }, { resource: 'https://other.example/mcp' }, { response_type: 'token' }]) { const page = await open(authorizeUrl(CLAUDE, challenge, change)); assert.equal(page.response.status, 400, JSON.stringify(change)); assert.equal(page.handle, undefined); }
   assert.equal((await token({ grant_type: 'refresh_token', refresh_token: 'x', client_id: 'https://evil.example/oauth/client.json' })).status, 401); assert.equal((await token({ grant_type: 'refresh_token', refresh_token: 'x' })).status, 401);

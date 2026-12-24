@@ -53,7 +53,9 @@ async function authorize(request: Request, env: SignInEnv): Promise<Response> {
     if (request.method === 'GET') {
       const asked = new URL(request.url).searchParams; const assistant = known(asked.get('client_id') ?? '');
       // Checked before the library reads the client's document, and never answered with a redirect.
-      if (!assistant || !assistant.returns.test(asked.get('redirect_uri') ?? '')) return problemPage('Not an assistant Trace knows', 'Only Claude and ChatGPT can connect.');
+      if (!assistant) return problemPage('Not an assistant Trace knows', 'Only Claude and ChatGPT can connect.');
+      // Codex and Claude Code sign in from the computer itself, and return to an address on it: any program there could do the same.
+      if (!assistant.returns.test(asked.get('redirect_uri') ?? '')) return problemPage('Add it on the website', 'This request came from an app on a computer, such as Codex or Claude Code. Add the connector to your account on claude.ai or chatgpt.com instead.');
       const parsed = await oauth.parseAuthRequest(request); if (parsed.codeChallengeMethod !== 'S256' || !parsed.codeChallenge) return problemPage('This sign-in is not safe', 'The assistant did not protect its sign-in (PKCE).');
       return await ask(oauth, parsed);
     }

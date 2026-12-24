@@ -1,6 +1,6 @@
 # The Trace connector: security design
 
-Status: **reviewed by the owner** (2026-12-24, section 13). The test it depended on has passed: the owner reports that Claude Duet and OpenAI's dots can both use a custom connector (section 11). **Step 2 of section 12 is built, not released:** `relay/`, `electron/services/connector/` and Settings → Phone and computers → Assistants, which shows only on a computer with a file named `connector-preview` in Trace's storage folder. No real assistant has signed in to it yet.
+Status: **reviewed by the owner** (2026-12-24, section 13). The test it depended on has passed: the owner reports that Claude Duet and OpenAI's dots can both use a custom connector (section 11). **Step 2 of section 12 is built, not released:** `relay/`, `electron/services/connector/` and Settings → Phone and computers → Assistants, which shows only on a computer with a file named `connector-preview` in Trace's storage folder. On 2026-12-24 the real Claude Duet and ChatGPT's Dot each signed in to the published relay and listed a made-up channel.
 
 ## 1. What it is for
 
@@ -55,7 +55,7 @@ There is no password to guess or steal. Approval needs the person **at Trace**:
 
 Rules:
 - **Only Claude and ChatGPT.** The relay offers no registration. It takes an assistant only by the address of the document its maker publishes about it (a Client ID Metadata Document, on `claude.ai/oauth/` or `chatgpt.com/oauth/`; both makers document this), and reads no other address.
-- **Return addresses** are an exact list, each for its own maker: `https://claude.ai/api/mcp/auth_callback`, `https://chatgpt.com/connector_platform_oauth_redirect`, and `https://chatgpt.com/connector/oauth/<id>`. No loopback address, so a program on the computer cannot sign itself in. Anything else is refused and never redirected to.
+- **Return addresses** are an exact list, each for its own maker: `https://claude.ai/api/mcp/auth_callback`, `https://chatgpt.com/connector_platform_oauth_redirect`, and `https://chatgpt.com/connector/oauth/<id>`. No loopback address, so a program on the computer cannot sign itself in. That refuses Codex and Claude Code on the computer too, which have Trace's own channel tools. Anything else is refused and never redirected to.
 - **The page** cannot be framed, uses a single-use browser-bound form token, and shows names from the assistant as escaped text.
 - **One sign-in for each maker.** Connecting Claude again replaces the earlier Claude, and starts with no project.
 - **Records** are in the relay's own Durable Object, not Workers KV: a used code or an ended sign-in is gone everywhere at once, and the free daily allowance is larger.
@@ -147,16 +147,15 @@ The relay's code ships with Trace and runs in the person's own account. First ve
 
 ## 11. Not known yet
 
-**Settled on 2026-12-24:** Duet and dots can both use a custom connector. The owner added a test connector (one read-only tool, no sign-in, no link to Trace) to each, and reports that both work. Neither company documents this, so it could change. The test had no sign-in, so it says nothing about signing in.
+**Settled on 2026-12-24:** Duet and dots can both use a custom connector. The owner added a test connector (one read-only tool, no sign-in, no link to Trace) to each, and reports that both work. Neither company documents this, so it could change. Later that day both signed in to the real relay, with their makers' published documents.
 
+- Whether Workers' free CPU limit (10 ms a request) is enough. Signing in worked, but the plan of the account it ran on was not checked.
 - Whether their background runs use connectors, and how each asks before a write.
-- Whether Claude and ChatGPT sign in cleanly for real. The tests use stand-ins for both, with their published addresses.
-- Whether Workers' free CPU limit (10 ms a request) is enough for signing in.
 
 ## 12. Order of work
 
 1. The open test (section 11). **Passed.**
-2. The relay with sign-in and the computer's key, answering `list_channels` only, with a switch for each project. **Built; to be tried with the real assistants.**
+2. The relay with sign-in and the computer's key, answering `list_channels` only, with a switch for each project. **Built, and tried with both assistants.**
 3. Reading, with projects, the log, Pause and Disconnect. Security review. **Usable from here.**
 4. Messages, each approved by the person, at the computer and on the phone. Security review.
 5. **Send without asking**, only if approving proves to be a burden.

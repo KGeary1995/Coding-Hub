@@ -24,8 +24,10 @@ the computer is opened to the internet. The design and its limits: [docs/plans/t
 
    The public key is not a secret. The private one never leaves the computer.
 3. Enter the address it prints in Trace, and turn on **Connect Trace to the relay**.
-4. Choose **Connect an assistant**, add `https://<address>/mcp` as a custom connector in Claude or ChatGPT within five
-   minutes, and type the code Trace shows on the page that opens. Then choose its projects in Trace.
+4. Choose **Connect an assistant** and, within five minutes, add `https://<address>/mcp` as a custom connector to your
+   account in Claude or on the ChatGPT website (**Server URL**, **OAuth**, nothing under advanced). Type the code Trace
+   shows on the page that opens, then choose its projects in Trace. The ChatGPT desktop app's own server list adds it to
+   Codex on this computer instead, which the relay refuses.
 
 To take it down: **Remove the connector** in Trace, then `npm run remove` here.
 
