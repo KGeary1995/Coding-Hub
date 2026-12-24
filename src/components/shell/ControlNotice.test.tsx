@@ -6,7 +6,7 @@ afterEach(() => resetControlNotice());
 describe('the notice of what another computer did here', () => {
   it('is asked for once per window, as the host hands it out once', async () => {
     const ask = vi.fn(async () => ({ message: 'Restarted from Laptop.' }));
-    expect(await controlNotice(ask)).toBe('Restarted from Laptop.'); expect(await controlNotice(ask)).toBe('Restarted from Laptop.'); expect(ask).toHaveBeenCalledOnce();
+    expect(await controlNotice(ask)).toEqual({ message: 'Restarted from Laptop.' }); expect(await controlNotice(ask)).toEqual({ message: 'Restarted from Laptop.' }); expect(ask).toHaveBeenCalledOnce();
   });
   it('is nothing when there is none, or the host cannot say', async () => {
     expect(await controlNotice(async () => null)).toBeNull(); resetControlNotice();

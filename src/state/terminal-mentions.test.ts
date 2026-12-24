@@ -14,6 +14,10 @@ describe('the @name note in a terminal channel', () => {
     expect(terminalMentionNote('@HermesAgent-opus-5.5 look', [hermes])).toContain('to bring HermesAgent in.');
     expect(terminalMentionNote('@codex and @Claude, @gemini: compare', [hermes])).toContain('to bring Codex, Claude Code and Gemini in.');
   });
+  it('leaves out the terminal’s own agent, which its name there does not call in', () => {
+    expect(terminalMentionNote('@Claude fix it', [hermes], 'claude')).toBeNull(); expect(terminalMentionNote('@Hermes-opus-5.5 look', [hermes], hermes.id)).toBeNull();
+    expect(terminalMentionNote('@Claude @Codex compare', [hermes], 'claude')).toContain('to bring Codex in.'); expect(terminalMentionNote('@Claude fix it', [hermes], 'codex')).toContain('to bring Claude Code in.');
+  });
   it('says nothing for plain text, an @name later in the line, a file mention, or an agent that is off or does not chat', () => {
     for (const line of ['hello', 'ask @Hermes later', '@src/main.ts explain', '@Aider hi', '', '   ']) expect(terminalMentionNote(line, [hermes])).toBeNull();
     expect(terminalMentionNote('@Hermes hi', [{ ...hermes, active: false } as AgentEntry])).toBeNull();

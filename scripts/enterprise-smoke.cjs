@@ -82,7 +82,6 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const verification = await wb(page, { action: 'verification-run', id: profile.id }); assert.equal(verification.passed, true); assert.ok(verification.steps[0].output.includes('12345'));
     const taskRequest = { action: 'task-save', title: 'Frontend', directory: project, sessionId: null, scope: ['src/**'], status: 'active', notes: '', verificationId: null };
     const task = await wb(page, taskRequest); await wb(page, { ...taskRequest, title: 'Styles', scope: ['src/app.txt'] });
-    const audit = await wb(page, { action: 'task-audit' }); assert.equal(audit.overlaps.length, 1); assert.ok(audit.changes.some((c) => c.path === 'src/app.txt' && c.tasks.length === 2));
     await wb(page, { ...taskRequest, id: task.id, status: 'done', notes: 'Fixture check passed; reviewed src/app.txt', verificationId: verification.id });
     const experiment = await wb(page, { action: 'experiment-save', name: 'Scope comparison', hypothesis: 'Explicit scope reduces rework', criterion: 'Verified result', promptA: 'Fix it', promptB: 'Fix src/app.txt and run the check' });
     await wb(page, { action: 'trial-add', experimentId: experiment.id, variant: 'A', runId: original.runId, minutes: 5, rework: 1, outcome: 'partial', evidence: 'Fixture measured run' });

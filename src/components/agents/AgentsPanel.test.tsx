@@ -52,11 +52,11 @@ describe('Remove agent', () => {
     expect(renderToStaticMarkup(RemoveAgentStep({ name: 'Hermes Agent', asking: false, busy: false, error: 'The agent could not be removed.', onAsk: () => {}, onCancel: () => {}, onConfirm: () => {} }))).toContain('role="alert">The agent could not be removed.');
   });
 
-  it('is in an added agent’s page title, beside its state, and no longer an icon in the Definition row', () => {
+  it('is in an added agent’s page title, beside its state and Turn off, and no longer an icon in the Definition row', () => {
     seed([entry]);
     const html = renderToStaticMarkup(<AgentPage id="hermes" />);
     const title = /<header class="tr-agent-title"[\s\S]*?<\/header>/.exec(html)![0];
-    expect(title).toMatch(/<span class="tr-agent-on"><span class="ui-badge dot success">On<\/span><button type="button" class="button danger small" aria-label="Remove agent Hermes Agent">.*Remove agent<\/button><\/span>/);
+    expect(title).toMatch(/<span class="tr-agent-on"><span class="ui-badge dot success">On<\/span><button type="button" class="button secondary small">.*Turn off<\/button><button type="button" class="button danger small" aria-label="Remove agent Hermes Agent">.*Remove agent<\/button><\/span>/);
     expect(html.match(/Remove agent Hermes Agent/g)).toHaveLength(1);
     expect(html).toContain('class="ui-list agent-definition"');
   });

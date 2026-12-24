@@ -10,6 +10,7 @@ import { attachCopy, terminalFont } from './terminals';
 import { inputPieces } from '../../shared/input-pieces';
 import { forgetLinkedChatsExcept } from '../state/chat-store';
 import { onScreenReader, screenReaderOn } from '../state/screen-reader';
+import { onTerminalContrast, terminalContrast } from '../state/terminal-contrast';
 
 /**
  * Terminals showing channels that run on a linked computer. Each is drawn at that CLI's own size: the other computer
@@ -18,6 +19,7 @@ import { onScreenReader, screenReaderOn } from '../state/screen-reader';
 interface Entry { terminal: Terminal; element: HTMLDivElement; runId: string | null; queue: Promise<unknown>; failures: number }
 const terminals = new Map<string, Entry>();
 onScreenReader((on) => { for (const entry of terminals.values()) entry.terminal.options.screenReaderMode = on; });
+onTerminalContrast((ratio) => { for (const entry of terminals.values()) entry.terminal.options.minimumContrastRatio = ratio; });
 const MAC = navigator.userAgent.includes('Mac'); const WINDOWS = navigator.userAgent.includes('Windows');
 /** The most a linked computer takes in one 'linked-input' request (main.ts and remote-server.ts check it). */
 export const LINKED_INPUT_LIMIT = 4096;
@@ -60,7 +62,7 @@ const key = (computerId: string, sessionId: string) => `${computerId}:${sessionI
 export function linkedTerminal(computerId: string, sessionId: string, engine: ChannelEngine, size: { cols: number | null; rows: number | null }): Entry {
   const id = key(computerId, sessionId); const existing = terminals.get(id); if (existing) return existing;
   const element = document.createElement('div'); element.className = 'terminal-surface linked-surface';
-  const terminal = new Terminal({ cols: size.cols ?? 100, rows: size.rows ?? 30, scrollback: 5000, fontFamily: TERMINAL_FONT, fontSize: terminalFont(), lineHeight: 1.3, allowProposedApi: true, screenReaderMode: screenReaderOn(), theme: { ...TERMINAL_THEME, cursor: ENGINE_CURSOR[engine] } });
+  const terminal = new Terminal({ cols: size.cols ?? 100, rows: size.rows ?? 30, scrollback: 5000, fontFamily: TERMINAL_FONT, fontSize: terminalFont(), lineHeight: 1.3, allowProposedApi: true, screenReaderMode: screenReaderOn(), minimumContrastRatio: terminalContrast(), theme: { ...TERMINAL_THEME, cursor: ENGINE_CURSOR[engine] } });
   measureLikeTheCLIs(terminal); terminal.open(element);
   const entry: Entry = { terminal, element, runId: null, queue: Promise.resolve(), failures: 0 };
   terminal.onData((data) => {

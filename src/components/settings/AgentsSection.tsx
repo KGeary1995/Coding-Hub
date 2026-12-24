@@ -196,15 +196,15 @@ export function AgentPage({ id }: { id: string }) {
   const custom = agent!; const state = customState(custom);
   return <>{back}
     <header className="tr-agent-title" style={{ '--edge': custom.look.color } as CSSProperties}><EngineAvatar engine="custom" agentId={custom.id} size="large" /><div><h2 id="settings-page-title" tabIndex={-1}>{custom.look.name} <span className="ui-badge neutral">Added</span></h2><p>{custom.problem ?? custom.program ?? 'An agent you added.'}</p></div>
-      <span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span>{!custom.active && custom.definition && <TurnOn id={custom.id} />}<RemoveAgent agent={custom} /></span><AgentTabs current={custom.id} /></header>
+      <span className="tr-agent-on"><span className={`ui-badge dot ${state.tone}`}>{state.word}</span>{custom.definition && <TurnOnOff id={custom.id} on={custom.active} />}<RemoveAgent agent={custom} /></span><AgentTabs current={custom.id} /></header>
     <div className="tr-settings-cards three">
       <NowCard records={usage.filter((record) => custom.id === 'hermes' ? record.engine === 'hermes' : record.engine === 'custom' && record.agent === custom.look.name)} channels={agentChannels(sessions, 'custom', custom.id)} limits={custom.id === 'hermes' && custom.active ? limitsFor(limits, 'hermes') : null} note={custom.id === 'hermes' ? 'Hermes Agent signs in on its own; Trace never sees its credentials.' : undefined} />
       <SharedCard engine="custom" />
       <AgentDefinitionCard agentId={custom.id} />
     </div></>;
 }
-/** Turns on an added agent copied in or changed elsewhere: the host confirms the command it runs first. */
-function TurnOn({ id }: { id: string }) {
+/** Turns an added agent on (the host confirms the command it runs first) or off: its running channels go on, and none starts. */
+export function TurnOnOff({ id, on }: { id: string; on: boolean }) {
   const save = useSave();
-  return <><button type="button" className="button secondary small" aria-disabled={save.busy || undefined} onClick={() => save.busy || void save.run(async () => setAgents(await workbench<AgentList>({ action: 'agent-activate', id })))}><Power aria-hidden="true" />Turn on</button>{save.error && <span className="error-message" role="alert">{save.error}</span>}</>;
+  return <><button type="button" className="button secondary small" aria-disabled={save.busy || undefined} onClick={() => save.busy || void save.run(async () => setAgents(await workbench<AgentList>({ action: on ? 'agent-deactivate' : 'agent-activate', id })))}><Power aria-hidden="true" />{on ? 'Turn off' : 'Turn on'}</button>{save.error && <span className="error-message" role="alert">{save.error}</span>}</>;
 }

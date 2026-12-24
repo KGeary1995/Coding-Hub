@@ -12,13 +12,14 @@ import { MOD_KEY } from './platform';
 import { f6IsProgram, movePane } from './shell/pane-keys';
 import { INTERFACE_SCALES, stepScale, zoomKey, zoomKeyIsTrace } from './interface-scale';
 import { setScreenReaderChoice, setScreenReaderSystem } from '../state/screen-reader';
+import { setTerminalContrast } from '../state/terminal-contrast';
 /** `screenReader`: terminals build xterm's accessibility tree even when the OS reports no screen reader (state/screen-reader.ts; absent before 1.71.0). */
 export interface DisplaySettings { scale: number; density: 'comfortable' | 'compact'; contrast: boolean; screenReader?: boolean }
 const defaults: DisplaySettings = { scale: 100, density: 'comfortable', contrast: false };
 /** Until the person chooses, Higher contrast follows the system's own setting (macOS Increase contrast, a Windows contrast theme). */
 const systemContrast = () => typeof matchMedia === 'function' && matchMedia('(prefers-contrast: more)').matches;
 function load(): DisplaySettings { const unset = { ...defaults, contrast: systemContrast() }; try { const value = JSON.parse(localStorage.getItem('coding-hub-display') ?? 'null'); return value && (INTERFACE_SCALES as readonly number[]).includes(value.scale) && ['comfortable', 'compact'].includes(value.density) && typeof value.contrast === 'boolean' ? value : unset; } catch { return unset; } }
-function apply(value: DisplaySettings) { document.documentElement.style.zoom = String(value.scale / 100); document.documentElement.style.setProperty('--display-scale', String(value.scale / 100)); document.documentElement.dataset.density = value.density; document.documentElement.dataset.contrast = value.contrast ? 'high' : 'normal'; setScreenReaderChoice(value.screenReader === true); }
+function apply(value: DisplaySettings) { document.documentElement.style.zoom = String(value.scale / 100); document.documentElement.style.setProperty('--display-scale', String(value.scale / 100)); document.documentElement.dataset.density = value.density; document.documentElement.dataset.contrast = value.contrast ? 'high' : 'normal'; setScreenReaderChoice(value.screenReader === true); setTerminalContrast(value.contrast); }
 /** Who hears of new display settings: the Settings card, which shows them, and the notice a zoom key raises (`byKey`). */
 const listeners = new Set<(value: DisplaySettings, saved: boolean, byKey: boolean) => void>();
 /** Applies display settings at once and keeps them in this Electron profile; `saved` false when they could not be kept. */

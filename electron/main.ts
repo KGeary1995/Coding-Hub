@@ -81,7 +81,6 @@ import { ModelCatalog } from './services/cli/model-catalog';
 import { WorkspaceStorage } from './services/storage/workspace-storage';
 import { saveResume, takeResume } from './services/storage/resume-list';
 import { BackgroundRunner } from './services/runner/background';
-import { HerdrTerminals } from './services/runner/herdr';
 import { Jobs } from './services/runner/jobs';
 import { readPorts, runnerOutlivesUpdate, runnerPlace, SERVER_SCRIPTS, writePorts } from './services/runner/kit';
 import { ChannelTools } from './services/cli/channel-tools';
@@ -182,6 +181,12 @@ const production = process.argv.includes('--production') || app.isPackaged;
 let window: BrowserWindow | null = null;
 let quitting = false;
 let updateRestart = false;
+/** Ends a restart to install that never came (updateRestartOverdue). */
+let updateRestartTimer: ReturnType<typeof setTimeout> | undefined;
+/** How long Trace may refuse work as "restarting" without quitting: past Squirrel's longest wait. */
+const UPDATE_RESTART_LIMIT_MS = 10 * 60_000;
+/** The installer never closed Trace: it takes work again, and the update waits, ready, instead of "restarting" until a quit by hand. */
+function updateRestartOverdue() { if (!updateRestart || quitting) return; updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); updates?.installCalledOff(); hostHealth?.record('update-restart-overdue'); }
 /** A linked computer started the Mac install script here: it quits Trace once its download checks out. */
 let scriptUpdate = false;
 /** Jobs the install script would cut off do not start while it downloads; everything else keeps working. */
@@ -218,7 +223,7 @@ async function confirmSandbox(owner: number, detail: string) {
 let busyJobs = () => manager.hasSessions;
 /**
  * Whether the channels the background runner keeps go on running through an update here (runnerOutlivesUpdate): Windows,
- * and a Mac unless Trace or the runner runs from App Translocation. herdr-core's server is outside Trace altogether.
+ * and a Mac unless Trace or the runner runs from App Translocation.
  */
 const keptThroughUpdate = () => Boolean(background) && runnerOutlivesUpdate(process.platform, [process.execPath, background instanceof BackgroundRunner ? background.program : null]);
 /** What holds back a restart or update a linked computer asks for (remote-update.ts); everything, until the jobs exist. */
@@ -229,6 +234,8 @@ let restartAfterQuit: { hidden: boolean } | null = null;
 let quietStart = false;
 /** What another computer did to Trace before this start ("Restarted from Laptop."), for the window once shown; then null. */
 let controlNotice: string | null = null;
+/** The channels an install on quit did not start again (startedHidden), which the notice about them offers to start. */
+let notStarted: ReturnType<typeof takeResume> | null = null;
 /** Pairings a restore that became active could not carry over (yet) at this start, for the same notice. */
 let restoreNotice: string | null = null;
 /** A Mac's LaunchAgent for Let my other computers start Trace here (mac-start-agent.ts); null elsewhere and in source runs. */
@@ -428,11 +435,8 @@ function hookEvent(event: 'needs-you' | 'turn-ended' | 'failed' | 'started' | 's
  * The background runner (docs/background-runner.md): terminal channels run in it, so they keep running after Trace quits
  * or fails, and Trace takes them up again when it opens. On in the installed app unless turned off in Settings;
  * CODING_HUB_RUNNER=1 turns it on for a source run or a smoke test, CODING_HUB_NO_RUNNER=1 off.
- * Trial: CODING_HUB_HERDR=<absolute path to hc> holds them in herdr-core instead (runner/herdr.ts); only from the
- * environment Trace starts with, never from the window.
  */
-let background: BackgroundRunner | HerdrTerminals | null = null;
-const herdrCore = () => { const hc = process.env.CODING_HUB_HERDR; return hc && path.isAbsolute(hc) && fs.existsSync(hc) ? hc : null; };
+let background: BackgroundRunner | null = null;
 /**
  * A setting read where a preferences file that fails its schema must not stop the work (loading the workspace, starting a
  * channel, an update): its default instead, and the problem said once.
@@ -450,15 +454,15 @@ function preference<T>(read: (preferences: ReturnType<HubService['preferences']>
 }
 /** The built-in engines used on this computer (Settings → Agents; shared/engine-use.ts). */
 function engineUse() { return preference((saved) => enginesInUse(saved), ALL_ENGINES_ON); }
-function runnerOn() { if (process.env.CODING_HUB_NO_RUNNER) return false; return Boolean(herdrCore()) || process.env.CODING_HUB_RUNNER === '1' || (app.isPackaged && preference((saved) => saved.backgroundRunner !== false, true)); }
+function runnerOn() { if (process.env.CODING_HUB_NO_RUNNER) return false; return process.env.CODING_HUB_RUNNER === '1' || (app.isPackaged && preference((saved) => saved.backgroundRunner !== false, true)); }
 /** What Trace's MCP servers run with: on Windows the background runner's kit, which an update does not stop (background.ts). */
-function serverProgram() { const held = runner(); return (held instanceof BackgroundRunner ? held.serverProgram() : null) ?? process.execPath; }
+function serverProgram() { return runner()?.serverProgram() ?? process.execPath; }
 /**
  * The script of one of Trace's MCP servers as a launch names it: on Windows this Trace's copy in that kit, since the
  * installer removes the install folder and writes it again while it updates (kit.ts ensureServers); else its own.
  */
-function serverScript(name: keyof typeof SERVER_SCRIPTS) { const held = runner(); return (held instanceof BackgroundRunner ? held.serverScripts()?.[name] : null) ?? path.join(__dirname, 'services', 'hub', SERVER_SCRIPTS[name]); }
-function runner() { if (!runnerOn()) return null; if (!background) { const hc = herdrCore(); background = hc ? new HerdrTerminals(hc) : new BackgroundRunner(storageRoot, app.getAppPath(), process.execPath); background.meta = (meta) => ({ attention: attention.token(meta.session.runId), tools: channelTools.token(meta.session.runId) }); background.onProblem = (message) => reportStorageError(message); } return background; }
+function serverScript(name: keyof typeof SERVER_SCRIPTS) { return runner()?.serverScripts()?.[name] ?? path.join(__dirname, 'services', 'hub', SERVER_SCRIPTS[name]); }
+function runner() { if (!runnerOn()) return null; if (!background) { background = new BackgroundRunner(storageRoot, app.getAppPath(), process.execPath); background.meta = (meta) => ({ attention: attention.token(meta.session.runId), tools: channelTools.token(meta.session.runId) }); background.onProblem = (message) => reportStorageError(message); } return background; }
 /**
  * Windows job objects for the channels Trace runs itself (chats, and terminals with the runner off), through the same
  * helper as the runner's (dist-electron/native/trace-jobs.exe), started the first time a channel starts.
@@ -547,8 +551,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
 }), {
   ...(process.platform === 'win32' ? { jobs: { add: (pid: number) => jobs().add(pid), kill: (pid: number) => jobs().kill(pid), drop: (pid: number) => jobs().drop(pid) } } : {}),
   held: { spawn: (file, args, options, meta) => runner()?.spawn(file, args, options, meta) ?? Promise.reject(new Error('The background runner is off.')), take: (sessionId) => runner()?.take(sessionId) ?? Promise.resolve(null),
-    // Chats only in Trace's own runner (herdr-core holds terminals alone), and only one that keeps notes (background.ts).
-    spawnChat: (file, args, options, meta) => { const held = runner(); return held instanceof BackgroundRunner ? held.spawnChat(file, args, options, meta) : Promise.reject(new Error('The background runner does not keep chats.')); } },
+    // Chats only in a runner that keeps notes (background.ts).
+    spawnChat: (file, args, options, meta) => runner()?.spawnChat(file, args, options, meta) ?? Promise.reject(new Error('The background runner does not keep chats.')) },
   // Preferences → Keep chats running after Trace quits (off unless turned on): with the runner on, new Claude Code and Codex chats start in it.
   chatsHeld: () => preference((saved) => saved.chatsInRunner === true, false),
   // A channel taken up after a restart: its agent's hooks and channel tools call with the tokens it was started with.
@@ -1423,7 +1427,8 @@ function startedHidden() {
   // the tray off (then minimized on the taskbar, hiddenStartWindow), and the quit's channels are not started again: their
   // list is used up here, before the workspace loads, and the window says so once opened.
   if (updated === 'quiet') {
-    quietStart = true; const listed = takeResume(storageRoot).sessions.length;
+    quietStart = true; const left = takeResume(storageRoot); const listed = left.sessions.length;
+    if (listed && !controlNotice) notStarted = left;
     if (listed) controlNotice ??= `Trace was updated to ${app.getVersion()} when you quit. ${listed === 1 ? 'Its channel was' : `Its ${listed} channels were`} not started again.`;
     return true;
   }
@@ -2079,7 +2084,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     confirmDelete: async (record) => (await dialog.showMessageBox(window!, { type: 'warning', buttons: ['Delete backup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Delete local backup', message: `${new Date(record.createdAt).toLocaleString()} · ${record.files} files`, detail: DELETE_DETAIL })).response === 0,
   });
   const confirmWorkflow = async (title: string, detail: string) => (await dialog.showMessageBox(window!, { type: 'question', title, message: title, detail, buttons: ['Confirm reviewed action', 'Cancel'], defaultId: 1, cancelId: 1 })).response === 0 && !updateRestart && !backups?.busy;
-  const workflowReady = () => { if (manager.hasSessions || projectChecks?.running || verification?.running || workflows?.running || updateRestart || scriptUpdate || backups?.busy) throw new HubError('WORKFLOW_BUSY', 'Stop running channels and verification before changing repositories or applying templates.'); };
+  const workflowReady = () => { const open = manager.running().map((run) => channelLabel(run.sessionId)); if (open.length) throw new HubError('WORKFLOW_BUSY', `Stop these channels before changing repositories or applying templates: ${[...new Set(open)].join(', ')}.`); if (manager.hasSessions || projectChecks?.running || verification?.running || workflows?.running || updateRestart || scriptUpdate || backups?.busy) throw new HubError('WORKFLOW_BUSY', 'Stop running channels and verification before changing repositories or applying templates.'); };
   delivery = new Delivery(confirmWorkflow, workflowReady);
   // The person turned this on in Settings (on by default): it stands in for Ship's confirmations, for this flow only.
   taskPullRequests = new TaskPullRequests({ tasks, delivery, changed: tasksChanged, channelFolder,
@@ -2341,7 +2346,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'gemini-models') return modelCatalog.gemini(payload);
     if (action === 'host-health') { z.object({ action: z.literal('host-health') }).strict().parse(payload); return hostHealth!.report(); }
     // Once: the window shows it as a notice (Toasts.tsx), also when it first opens long after a start in the tray.
-    if (action === 'control-notice') { z.object({ action: z.literal('control-notice') }).strict().parse(payload); const text = controlNotice; controlNotice = null; return text ? { message: text } : null; }
+    if (action === 'control-notice') { z.object({ action: z.literal('control-notice') }).strict().parse(payload); const text = controlNotice; const start = notStarted; controlNotice = null; notStarted = null; return text ? { message: text, ...(start ? { start } : {}) } : null; }
     if (action.startsWith('remote-')) return remoteControl(payload);
     if (action.startsWith('linked-')) return linkedRequest(payload);
     if (action === 'channel-transcript') return channelTranscript(z.object({ action: z.literal('channel-transcript'), sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId);
@@ -2554,6 +2559,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
         // Then those summaries (and other notes still on their way) reach Drive for the other computers.
         await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
         if (stopKept) stopChannelsOnQuit = true;
+        clearTimeout(updateRestartTimer); updateRestartTimer = setTimeout(updateRestartOverdue, UPDATE_RESTART_LIMIT_MS); updateRestartTimer.unref?.();
         return true;
       } catch (error) { updateRestart = false; throw error; }
     },

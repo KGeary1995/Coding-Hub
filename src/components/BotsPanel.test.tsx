@@ -284,6 +284,10 @@ describe('the Bots page, after the December 2026 critique', () => {
     expect(fresh.match(/<details class="bot-section bot-more">/g)).toHaveLength(4); expect(fresh).not.toContain('bot-more" open');
     expect(fresh).toContain('aria-label="Colour Blue"'); expect(fresh).not.toContain('aria-label="Colour #');
     expect(fresh).toContain('Give the bot a name.'); expect(fresh).not.toContain('Saving a change stops its chat, and any reply in progress; it then starts');
+    // Codex at Ask reads beyond the bot's folder, which only a Codex bot's settings say.
+    expect(fresh).not.toContain('it can read files outside the bot’s folder'); const codex = { ...NEW_BOT(), engine: { engine: 'codex' as const, model: '' } };
+    const settings = (form: typeof codex) => renderToStaticMarkup(<BotEditor form={form} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} discord={{ state: 'off', test: async () => null }} />);
+    expect(settings({ ...codex, permissions: 'ask', routineLevel: 'ask' })).toContain('it can read files outside the bot’s folder'); expect(settings({ ...codex, permissions: 'edits', routineLevel: 'edits' })).not.toContain('it can read files outside the bot’s folder');
     // The signing details are for developers, behind their own fold.
     expect(fresh).toMatch(/<summary>For developers<\/summary>[\s\S]*X-Trace-Signature/);
     const saved = renderToStaticMarkup(<BotEditor form={{ ...NEW_BOT(), id: botId, name: 'Ops', webhook: { url: 'https://x.example.com/h', send: 'important', local: false } }} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} remove={{ asking: false, ask: () => {}, keep: () => {}, confirm: () => {} }} />);

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import type { Task, TaskAudit, TaskDetail, TaskSent, TaskWatch, TaskWarning } from '../../../shared/workbench';
+import type { Task, TaskDetail, TaskSent, TaskWatch, TaskWarning } from '../../../shared/workbench';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { hostEnvironment } from '../cli/discovery';
@@ -18,7 +18,7 @@ const scope = z.string().trim().min(1).max(300).refine((s) => !s.includes('\\') 
 const signature = z.string().max(60);
 /** designRef linked a task to an annotation in the removed Design workspace. Saved tasks may still carry it, so it is read and kept, but never set. */
 const task = z.object({ id: z.uuid(), designRef: z.object({ snapshotId: z.uuid(), annotationId: z.uuid() }).strict().optional(), title: z.string().trim().min(1).max(150), details: z.string().max(2000).optional(), directory: z.string().max(4096), sessionId: z.uuid().nullable(), scope: z.array(scope).min(1).max(30), status: z.enum(['queued', 'active', 'review', 'done']), notes: z.string().max(2000), verificationId: z.uuid().nullable(), createdAt: z.iso.datetime(), sentAt: z.iso.datetime().optional(), baseline: z.record(z.string().max(4096), signature).optional(), outcome: z.enum(['finished', 'quiet', 'stopped', 'failed', 'blocked', 'unconfirmed']).optional(), outcomeNote: z.string().max(500).optional(), sendId: z.string().regex(/^t-[0-9a-f]{8}$/).optional(), pullRequest: z.string().regex(/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/).optional() }).strict();
-const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('task-list') }).strict(), z.object({ action: z.literal('task-audit') }).strict(), z.object({ action: z.literal('task-watch') }).strict(),
+const schema = z.discriminatedUnion('action', [z.object({ action: z.literal('task-list') }).strict(), z.object({ action: z.literal('task-watch') }).strict(),
   z.object({ action: z.literal('task-send'), id: z.uuid() }).strict(), z.object({ action: z.literal('task-detail'), id: z.uuid() }).strict(), z.object({ action: z.literal('task-pr'), id: z.uuid(), url: task.shape.pullRequest.unwrap() }).strict(), z.object({ action: z.literal('task-remove'), id: z.uuid() }).strict(), z.object({ action: z.literal('task-status'), id: z.uuid(), status: task.shape.status, outcome: task.shape.outcome, outcomeNote: task.shape.outcomeNote }).strict(),
   task.omit({ createdAt: true, id: true, sentAt: true, baseline: true, designRef: true, outcome: true, outcomeNote: true, pullRequest: true, sendId: true }).extend({ action: z.literal('task-save'), id: z.uuid().optional() }).strict()]);
 export function matchesScope(file: string, patterns: string[]) { return patterns.some((pattern) => pattern === '**' || pattern === '*' || pattern.endsWith('/**') ? pattern === '**' || pattern === '*' || file.startsWith(pattern.slice(0, -2)) : file === pattern || file.startsWith(pattern.replace(/\/$/, '') + '/')); }
@@ -62,7 +62,7 @@ export class Tasks {
     const tasks = this.list(); const current = tasks.find((t) => t.id === id); if (!current) throw new HubError('TASK_MISSING', 'This task is no longer here.');
     const value = task.parse({ ...current, notes }) as Task; this.write([...tasks.filter((t) => t.id !== id), value]); return value;
   }
-  async execute(input: unknown): Promise<Task[] | Task | TaskAudit | TaskSent | TaskWatch | TaskDetail | null> {
+  async execute(input: unknown): Promise<Task[] | Task | TaskSent | TaskWatch | TaskDetail | null> {
     const request = schema.parse(input); let tasks = this.list(); if (request.action === 'task-list') return tasks;
     if (request.action === 'task-save') {
       if (!request.id && tasks.length >= 200) throw new HubError('TASK_LIMIT', 'Up to 200 tasks are kept. Remove finished ones to add more.');
@@ -101,19 +101,11 @@ export class Tasks {
     if (request.action === 'task-watch') return this.watch(tasks);
     // A pull request belongs to the one task the person chose when opening it (Changes → Delivery), never to a folder's tasks.
     if (request.action === 'task-pr') { const current = tasks.find((t) => t.id === request.id); if (!current) throw new HubError('TASK_MISSING', 'This task is no longer here.'); const value = { ...current, pullRequest: request.url }; this.write([...tasks.filter((t) => t.id !== value.id), value]); return value; }
-    if (request.action === 'task-detail') {
-      const current = tasks.find((t) => t.id === request.id); if (!current) throw new HubError('TASK_MISSING', 'This task is no longer here.');
-      const git = async (args: string[]) => { try { const safe = await readOnlyGitOptions(current.directory); return (await promisify(execFile)('git', [...safe, '-C', current.directory, ...args], { timeout: 8000, windowsHide: true, env: { ...hostEnvironment(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 65536 })).stdout.trim() || null; } catch { return null; } };
-      const [branch, head] = await Promise.all([git(['symbolic-ref', '--short', '-q', 'HEAD']), git(['rev-parse', '--short', '-q', '--verify', 'HEAD'])]);
-      return { branch, head };
-    }
-    const active = tasks.filter((t) => t.status !== 'done'); const report: TaskAudit = { tasks, overlaps: [], changes: [], warnings: ['Git changes can come from humans, either agent, or earlier work. This audit identifies scope conflicts, not edit authorship or enforced permissions.'] };
-    for (let i = 0; i < active.length; i++) for (const other of active.slice(i + 1)) if (active[i].directory === other.directory && scopesOverlap(active[i].scope, other.scope)) report.overlaps.push(`${active[i].title} ↔ ${other.title}`);
-    for (const cwd of [...new Set(active.map((t) => t.directory))]) {
-      const files = await changedFiles(cwd); if (!files) { report.warnings.push(`Git status unavailable: ${cwd}`); continue; }
-      for (const relative of files.keys()) { const covered = active.filter((t) => t.directory === cwd && matchesScope(relative, t.scope)); report.changes.push({ directory: cwd, path: relative, tasks: covered.map((t) => t.title), outsideScope: !covered.length }); }
-    }
-    return report;
+    // task-detail: the branch and commit its folder is on.
+    const current = tasks.find((t) => t.id === request.id); if (!current) throw new HubError('TASK_MISSING', 'This task is no longer here.');
+    const git = async (args: string[]) => { try { const safe = await readOnlyGitOptions(current.directory); return (await promisify(execFile)('git', [...safe, '-C', current.directory, ...args], { timeout: 8000, windowsHide: true, env: { ...hostEnvironment(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 65536 })).stdout.trim() || null; } catch { return null; } };
+    const [branch, head] = await Promise.all([git(['symbolic-ref', '--short', '-q', 'HEAD']), git(['rev-parse', '--short', '-q', '--verify', 'HEAD'])]);
+    return { branch, head };
   }
 
   /**

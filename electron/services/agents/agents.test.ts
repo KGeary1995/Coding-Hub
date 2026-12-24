@@ -39,6 +39,9 @@ describe('custom agent store', () => {
     expect((await agents.list()).agents[0].active).toBe(false);
     await expect(agents.launchable('fake', process.env as Record<string, string>)).rejects.toMatchObject({ code: 'AGENT_NOT_CONFIRMED' });
     expect((await agents.execute({ action: 'agent-activate', id: 'fake' }) as AgentList).agents[0].active).toBe(true);
+    // Turned off by the person: kept, but no channel starts with it until it is confirmed again.
+    expect((await agents.execute({ action: 'agent-deactivate', id: 'fake' }) as AgentList).agents).toMatchObject([{ id: 'fake', active: false, problem: null }]);
+    await expect(agents.launchable('fake', process.env as Record<string, string>)).rejects.toMatchObject({ code: 'AGENT_NOT_CONFIRMED', message: expect.stringContaining('is off') });
   });
   it('keeps a backup of an edited and a removed definition, and refuses a second agent with the same id', async () => {
     const { root, agents } = store(); const file = program(root, 'fake.js');

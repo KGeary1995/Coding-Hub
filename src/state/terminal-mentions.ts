@@ -36,11 +36,15 @@ export function typedLine(state: { line: string; pasting: boolean }, data: strin
   return { line, pasting, sent };
 }
 
-/** The note for a sent line whose leading @names call Claude Code, Codex, Gemini or an added agent that chats; null otherwise. */
-export function terminalMentionNote(line: string, agents: readonly AgentEntry[]): string | null {
+/**
+ * The note for a sent line whose leading @names call Claude Code, Codex, Gemini or an added agent that chats; null otherwise.
+ * `own`: the terminal's own agent, an engine or an added agent's id: its name there calls nobody else in, so it is left out.
+ */
+export function terminalMentionNote(line: string, agents: readonly AgentEntry[], own?: string): string | null {
   const names: string[] = [];
   for (const token of leadingMentions(line)) {
-    const engine = mentionedEngine(token); const name = engine ? NAME[engine] : mentionedAgent(token, agents)?.agent;
+    const engine = mentionedEngine(token); const added = engine ? undefined : mentionedAgent(token, agents); if (own && (engine ?? added?.entry.id) === own) continue;
+    const name = engine ? NAME[engine] : added?.agent;
     if (name && !names.includes(name)) names.push(name);
   }
   if (!names.length) return null;
@@ -52,10 +56,10 @@ export function terminalMentionNote(line: string, agents: readonly AgentEntry[])
 export const useTerminalNotes = create<Record<string, string>>(() => ({}));
 const lines = new Map<string, { line: string; pasting: boolean }>();
 /** Follows a terminal channel's input; on Enter its note is set from the line sent, or cleared when that line calls no agent. */
-export function noteTerminalInput(sessionId: string, data: string) {
+export function noteTerminalInput(sessionId: string, data: string, own?: string) {
   const next = typedLine(lines.get(sessionId) ?? { line: '', pasting: false }, data); lines.set(sessionId, { line: next.line, pasting: next.pasting });
   if (!next.sent.length) return;
-  const note = next.sent.map((line) => terminalMentionNote(line, useAgentStore.getState().agents)).find(Boolean) ?? null;
+  const note = next.sent.map((line) => terminalMentionNote(line, useAgentStore.getState().agents, own)).find(Boolean) ?? null;
   if ((useTerminalNotes.getState()[sessionId] ?? null) !== note) dismissTerminalNote(sessionId, note);
 }
 /** Closes a channel's note (its close button); `note` puts another in its place. */
