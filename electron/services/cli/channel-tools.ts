@@ -122,6 +122,8 @@ export class ChannelTools {
     if (action === 'send') {
       const request = sendSchema.parse(body); const channel = target(request.channel); const from = channels.find((item) => item.sessionId === self);
       if (channel.sessionId === self) throw new HubError('CHANNEL_TOOLS_SELF', 'That is your own channel.');
+      // A shell runs what is typed into it, so a message there would be commands, past the sending agent's own permissions.
+      if (channel.engine === 'shell') throw new HubError('CHANNEL_TOOLS_TERMINAL', `CH${channel.channel} is a plain terminal, which would run a message as commands. Only an agent's channel can be messaged.`);
       if (!channel.running) throw new HubError('CHANNEL_TOOLS_STOPPED', `CH${channel.channel} is not running. The person can start it.`);
       // Its Enter would answer the approval it waits for: that is the person's to answer.
       if (channel.waiting) throw new HubError('CHANNEL_TOOLS_WAITING', `CH${channel.channel} is waiting for the person to answer: ${channel.waiting}. It can be messaged once they have.`);
