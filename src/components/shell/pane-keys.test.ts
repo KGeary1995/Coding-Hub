@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { f6IsProgram, landing, movePane, orderPanes, paneMove, type PaneInfo } from './pane-keys';
+import { f6IsProgram, landing, leavesAny, movePane, orderPanes, paneMove, type PaneInfo } from './pane-keys';
 
 const pane = (kind: PaneInfo['kind'], top = 0, left = 0, holds = false, inBody = false): PaneInfo => ({ kind, top, left, holds, inBody });
 
@@ -51,5 +51,10 @@ describe('F6 in a terminal (audit-all A6)', () => {
     expect(f6IsProgram('shell', true)).toBe(true); expect(f6IsProgram('custom', true)).toBe(true); expect(f6IsProgram(undefined, true)).toBe(true);
     for (const engine of ['claude', 'codex', 'gemini']) expect(f6IsProgram(engine, true)).toBe(false);
     expect(f6IsProgram('shell', false)).toBe(false);
+  });
+  it('leaves any terminal with Ctrl+F6, and on a Mac, which may keep that for itself, with Cmd+F6 too', () => {
+    const plain = { ctrlKey: false, metaKey: false }; const ctrl = { ...plain, ctrlKey: true }; const cmd = { ...plain, metaKey: true };
+    for (const mac of [true, false]) { expect(leavesAny(ctrl, mac)).toBe(true); expect(leavesAny(plain, mac)).toBe(false); }
+    expect(leavesAny(cmd, true)).toBe(true); expect(leavesAny(cmd, false)).toBe(false);
   });
 });

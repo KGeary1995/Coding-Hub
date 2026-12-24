@@ -5,7 +5,7 @@
  * and clears a "needs you" left behind once the agent is working again. Blocked is read strictly, as herdr does: only
  * a known approval or question form counts, and anything unknown is not blocked.
  */
-import { CODEX_HOOK_QUESTION, CODEX_TRUST_QUESTION } from '../../../shared/start-order';
+import { CLAUDE_STARTUP_QUESTION, CODEX_HOOK_QUESTION, CODEX_TRUST_QUESTION } from '../../../shared/start-order';
 
 export type ScreenState = 'working' | 'blocked' | 'idle' | 'unknown';
 const BRAILLE = /^[⠀-⣿◐-◓] /;
@@ -13,6 +13,8 @@ const CODEX_SPINNER = /(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)/;
 const RULE = /^\s*[─━]{3,}/;
 /** The non-empty lines at the bottom of the screen, last `count`. */
 const bottom = (lines: string[], count: number) => lines.filter((line) => line.trim()).slice(-count);
+/** The last line that matches, or -1. */
+const lastLine = (lines: string[], mark: RegExp) => lines.map((line, index) => mark.test(line) ? index : -1).filter((index) => index >= 0).at(-1) ?? -1;
 /** The words of the approval and question forms the rules below read (Claude Code's and Codex's): any rules out the idle box. */
 const FORM_WORDS = /esc to cancel|enter to|to navigate|allow command\?|enter continue|esc back|enter review|esc close/;
 /**
@@ -29,6 +31,16 @@ function composer(lines: string[], mark: string) {
   return after.length <= 3 && !FORM_WORDS.test(words);
 }
 
+/**
+ * Codex's idle box without rules (codex-cli 0.172.0, seen 2026-12-24 after Esc declined a command): the last prompt mark
+ * with only its placeholder, so nothing is typed there, and none of a form's words around it, read as strictly as above.
+ */
+function codexBox(lines: string[]) {
+  const at = lastLine(lines, /^›/); if (at < 0 || lines[at].trimEnd() !== '› Ask Codex to do anything') return false;
+  const after = lines.slice(at + 1).filter((line) => line.trim());
+  return after.length <= 4 && !FORM_WORDS.test([...lines.slice(Math.max(0, at - 12), at), ...after].join(' ').toLowerCase());
+}
+
 export function screenState(engine: string, lines: string[], title: string): { state: ScreenState; message?: string } {
   const lower = (items: string[]) => items.join('\n').toLowerCase();
   if (engine === 'claude') {
@@ -39,6 +51,14 @@ export function screenState(engine: string, lines: string[], title: string): { s
       const question = lines.slice(ruleAt + 1).find((line) => /\?\s*$/.test(line.trim()))?.trim();
       return { state: 'blocked', message: question ?? 'Claude Code is waiting for your answer' };
     }
+    // Its approval form ends in other words since 2.1.354 (seen 2026-12-24): "tab to amend · … · esc to cancel".
+    if (/^\s*tab to amend · .*esc to cancel\s*$/i.test(lines.filter((line) => line.trim()).at(-1) ?? '') && lastLine(lines, /^\s+❯ \d+\. \S/) > ruleAt)
+      return { state: 'blocked', message: lines.slice(ruleAt + 1).find((line) => /\?\s*$/.test(line.trim()))?.trim() ?? 'Claude Code is waiting for your answer' };
+    // Its questions as it starts (2.1.354, seen 2026-12-24: use my browser, autocompact at 400k): a choice marked ❯ and a
+    // last line "enter to confirm · esc to …", with esc doing something else than cancel. Unread, a first request typed
+    // into one was lost and its Enter chose for the person.
+    const ends = lines.filter((line) => line.trim()); const choice = lastLine(lines, /^\s+❯ \S/);
+    if (/^\s*enter to confirm · esc to \S/i.test(ends.at(-1) ?? '') && choice > ruleAt) return { state: 'blocked', message: CLAUDE_STARTUP_QUESTION };
     if (BRAILLE.test(title)) return { state: 'working' };
     if (bottom(lines, 12).some((line) => /^\s*[⏸⏵].*esc to interrupt(?:\s|·|$)/.test(line) || /^\s*[*·✢✳✶✻✽]\s+\S.*…(?:\s+\(\d+[smh](?:\s|·)|\s*$)/.test(line))) return { state: 'working' };
     return { state: composer(lines, '❯') ? 'idle' : 'unknown' };
@@ -55,7 +75,7 @@ export function screenState(engine: string, lines: string[], title: string): { s
     if (after.includes('enter review') && after.includes('esc close') && lower(lines).includes('needs review')) return { state: 'blocked', message: CODEX_HOOK_QUESTION };
     if (['allow command?', 'press enter to confirm or esc to cancel', 'enter to submit answer', 'enter to submit all'].some((text) => after.includes(text))) return { state: 'blocked', message: lines.slice(at + 1).find((line) => /\?\s*$/.test(line.trim()))?.trim() ?? 'Codex is waiting for your answer' };
     if (CODEX_SPINNER.test(title)) return { state: 'working' };
-    return { state: composer(lines, '›') ? 'idle' : 'unknown' };
+    return { state: composer(lines, '›') || codexBox(lines) ? 'idle' : 'unknown' };
   }
   return { state: 'unknown' };
 }
