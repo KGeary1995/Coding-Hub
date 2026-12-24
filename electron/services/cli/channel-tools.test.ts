@@ -77,4 +77,9 @@ describe('channel tools', () => {
     off(); const refused = await post(`${url}/list`); expect(refused.status).toBe(409); expect((await refused.json() as { error: string }).error).toMatch(/Channel tools are off/);
     expect(item.register('22222222-2222-4222-8222-222222222222')).toBeNull();
   });
+  it('keeps a channel an outside assistant may control to the channels it is limited to, in every tool', async () => {
+    const { item, sent } = setup({ limits: (sessionId) => sessionId === 'me' ? (target, act) => target === 'other' && !act : null });
+    expect((await item.run(RUN, 'list', {}) as { channels: { channel: number }[] }).channels.map((channel) => channel.channel)).toEqual([1, 2]); expect(await item.run(RUN, 'read', { channel: 2 })).toMatchObject({ replies: ['other:3'] });
+    for (const [action, body] of [['send', { channel: 2, text: 'x' }], ['read', { channel: 4 }], ['wait', { channel: 4 }], ['send', { channel: 4, text: 'x' }]] as const) await expect(item.run(RUN, action, body), action).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SHARED' }); expect(sent).toEqual([]);
+  });
 });

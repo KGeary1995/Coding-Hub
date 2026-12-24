@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "target": "ES2023", "lib": ["ES2023"], "module": "ESNext", "moduleResolution": "bundler", "strict": true, "noEmit": true, "skipLibCheck": true, "noUnusedLocals": true, "types": ["@cloudflare/workers-types"] },
+  "include": ["src", "../shared/connector.ts"]
+}

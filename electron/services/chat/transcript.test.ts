@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { KEPT_THUMBNAIL_DATA, KEPT_THUMBNAIL_MESSAGES } from '../../../shared/chat';
-import { chatHistory, chatText, geminiHistory, resumedHistory, taskHistory } from './transcript';
+import { chatHistory, chatText, geminiHistory, resumedHistory, taskHistory, writtenReplies } from './transcript';
 import { field, writeGeminiConversation } from './gemini-conversation.fixture';
 
 /** transcript.ts READ_LIMIT: the most read after a task's prompt. */
@@ -99,6 +99,14 @@ describe('chat transcripts', () => {
     expect(await taskHistory('claude', file([said('I saw Task t-0000ffff: in the log', 'q')]), 'Task t-0000ffff:')).toBeNull();
     expect((await taskHistory('codex', file([{ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Task t-00000002: Fix.' }] } }, { type: 'response_item', payload: { type: 'message', role: 'assistant', id: 'r', content: [{ type: 'output_text', text: 'Fixed.' }] } }]), 'Task t-00000002:'))?.messages).toEqual([{ role: 'user', text: 'Task t-00000002: Fix.', images: 0 }, { role: 'assistant', messageId: 'r', blocks: [{ type: 'text', text: 'Fixed.' }] }]);
     expect(await taskHistory('claude', path.join(os.tmpdir(), 'missing-transcript.jsonl'), 'Task t-00000003:')).toBeNull();
+  });
+  it('gives an agent’s last replies whole, with every folder each was written in', () => {
+    const long = 'x'.repeat(60_000) + 'end'; const said = (cwd: string | undefined, text: string, id: string, more = {}) => ({ type: 'assistant', cwd, message: { id, content: [{ type: 'text', text }] }, ...more });
+    const claude = file([{ type: 'user', cwd: '/a', message: { role: 'user', content: 'Hi' } }, said('/a', 'first', '1'), said('/a', long, '2'), said('/b', 'more', '2'), { type: 'assistant', cwd: '/b', message: { id: '3', content: [{ type: 'thinking', thinking: 'hm' }, { type: 'tool_use', id: 't', name: 'Bash', input: {} }] } }, said('/b', 'a helper', '4', { isSidechain: true }), said('/b', 'from b', '5'), said(undefined, 'nowhere', '6'), said('/a', 'half', '7'), said(undefined, 'known', '7')]);
+    expect(writtenReplies('claude', claude, 10)).toEqual([{ text: 'first', folders: ['/a'] }, { text: `${long}\nmore`, folders: ['/a', '/b'] }, { text: 'from b', folders: ['/b'] }, { text: 'nowhere', folders: [] }, { text: 'half\nknown', folders: [] }]); expect(writtenReplies('claude', claude, 2).map((reply) => reply.text)).toEqual(['nowhere', 'half\nknown']);
+    const codex = (text: string) => ({ type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] } });
+    expect(writtenReplies('codex', file([codex('before'), { type: 'session_meta', payload: { cwd: '/a' } }, codex('in a'), { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'move' }] } }, { type: 'turn_context', payload: { cwd: '/b' } }, codex('in b'), { type: 'turn_context', payload: {} }, codex('lost')]), 10)).toEqual([{ text: 'before', folders: [] }, { text: 'in a', folders: ['/a'] }, { text: 'in b', folders: ['/b'] }, { text: 'lost', folders: [] }]);
+    expect(writtenReplies('claude', '/nowhere/at/all.jsonl', 3)).toEqual([]);
   });
   it('writes the conversation as text for the run\'s saved output', () => {
     expect(chatText({ type: 'user', text: 'two\nlines', images: 2 })).toBe('\r\n› two\r\nlines [2 images]\r\n');

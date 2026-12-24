@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { redactSecrets, scanForThreats, screenLearned } from './threats';
+import { redactOutgoing, redactSecrets, scanForThreats, screenLearned } from './threats';
 
 /** Ported from Hermes Agent's tests/approval/test_threat_patterns.py (0.23.6), at the strict scope Trace uses. */
 const tags = (text: string) => [...text].map((c) => String.fromCodePoint(0xE0000 + c.charCodeAt(0))).join('');
@@ -107,5 +107,14 @@ describe('threat screening of learned text', () => {
     expect(redactSecrets(`Bot token: ${token} (keep it)`)).toEqual({ text: 'Bot token: [redacted] (keep it)', redacted: 1 });
     expect(redactSecrets(`Authorization: Bot ${token}`).text).not.toContain(token.split('.')[2]);
     for (const text of ['Read Make.Something.Long-enough-to-matter-here.ts', 'node.example.com and v1.68.0', 'Mostly.harmless.words']) expect(redactSecrets(text).redacted).toBe(0);
+  });
+  it('takes out a private key that is cut off, and stays quick on a long run of token-like text', () => {
+    expect(redactSecrets('here:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKC\nabc').text).toBe('here:\n[redacted private key]'); expect(redactSecrets('-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\nafter').text).toBe('[redacted private key]\nafter');
+    expect(redactSecrets(`token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl.`).text).not.toContain('eyJ'); const start = performance.now(); redactSecrets('eyJ'.repeat(80_000)); expect(performance.now() - start).toBeLessThan(2000);
+  });
+  it('takes out more of what leaves the computer: any link’s password, and a value beside a secret’s name', () => {
+    for (const [text, clean] of [['postgres://me:hunter' + '22@db/x', 'postgres://me:[redacted]@db/x'], ['aws_secret_access_key = ab/cd' + '1234EF', 'aws_secret_access_key = [redacted]'], ['password: hunter' + '22x', 'password: [redacted]'], ['{"apiKey":"abcd' + '1234", "a": 1}', '{"apiKey":"[redacted]", "a": 1}'],
+      ['DB_PASS=ab' + '12', 'DB_PASS=[redacted]'], ['pwd=ab' + '12c', 'pwd=[redacted]'], ['AccountKey=abcd' + '1234==', 'AccountKey=[redacted]'], ['**Password:** hunt' + '3r', '**Password:** [redacted]'], ['| password | hunt' + '3r |', '| password | [redacted] |'], ["password: 'correct " + "horse'", "password: '[redacted]'"], ['mysql://me:a/b' + 'c@db', 'mysql://me:[redacted]@db'], ['Authorization: Basic bWU6' + 'aHVudGVy', 'Authorization: Basic [redacted]'], ['whsec_abcdef' + '123456', '[redacted]']]) expect(redactOutgoing(text)).toBe(clean);
+    for (const text of ['token: string', 'The password: ask the person.', 'maxTokens: 8000', 'see https://host/a:b@c', 'http://localhost:8080/a@b', 'Basic authentication', 'All tests pass: good', 'bypass: 12345']) expect(redactOutgoing(text)).toBe(text); const start = performance.now(); for (const run of ['token-', 'a://', 'password', 'Basic ', 'pass:', 'a://b:']) redactOutgoing(run.repeat(200_000 / run.length)); expect(performance.now() - start).toBeLessThan(2000);
   });
 });

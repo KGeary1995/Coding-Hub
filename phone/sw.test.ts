@@ -28,6 +28,13 @@ function worker(network: (request: Page | string) => Promise<Response>, saved: R
   };
   return { open, store, saved: async (key: string) => store.get(key)?.clone().text() };
 }
+/** What tapping an alert with this message does: posts to the open app, or opens a page. */
+async function tapped(message: object, open: boolean) {
+  const listeners: Record<string, (event: unknown) => void> = {}; const did: unknown[] = []; let shown: unknown; const waits: Promise<unknown>[] = []; const waitUntil = (value: Promise<unknown>) => { waits.push(value); };
+  const self = { addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; }, location: { origin: ORIGIN }, registration: { showNotification: async (_title: string, options: { data: unknown }) => { shown = options.data; } }, clients: { matchAll: async () => open ? [{ postMessage: (value: unknown) => did.push(value), focus: () => {} }] : [], openWindow: async (url: string) => { did.push(url); } } };
+  vm.runInNewContext(SOURCE, { self, caches: {}, fetch: offline, setTimeout, URL, Response }); listeners.push({ data: { json: () => message, text: () => '' }, waitUntil }); await Promise.all(waits);
+  listeners.notificationclick({ notification: { data: shown, close: () => {} }, waitUntil }); await Promise.all(waits); return did;
+}
 const settled = async <T>(promise: Promise<T>) => { let done = false; void promise.then(() => { done = true; }, () => { done = true; }); await vi.advanceTimersByTimeAsync(0); return done; };
 const offline = async (): Promise<Response> => { throw new TypeError('Failed to fetch'); };
 
@@ -105,5 +112,10 @@ describe('the phone app’s saved copy', () => {
     const first = sw.open(PAGE); await vi.advanceTimersByTimeAsync(3000); await first.response;
     answer(new Response(page('new.js'))); await Promise.all(first.waits);
     expect(await sw.saved('/')).toBe(page('old.js')); expect(await sw.saved('/assets/old.js')).toBe('old script');
+  });
+  it('opens what an assistant asks from its alert, and nothing a message could name otherwise', async () => {
+    const message = { title: 'Claude wants to message “One”', body: 'x', tag: 't', view: 'assistants' };
+    expect(await tapped(message, true)).toEqual([{ view: 'assistants' }]); expect(await tapped(message, false)).toEqual(['/#assistants']);
+    expect(await tapped({ ...message, view: 'elsewhere' }, false)).toEqual(['/']); expect(await tapped({ ...message, view: 'bots', botId: 'b/1' }, false)).toEqual(['/#bots=b%2F1']);
   });
 });

@@ -27,6 +27,7 @@ import { phoneFile } from './phone-files';
 import { ScreenMirror } from './screen-mirror';
 import { MAX_DISPLAYS, SCREEN_CLIPBOARD_LIMIT } from '../../../shared/screen';
 import { acceptKey, frame, FrameReader } from './websocket';
+import type { RemoteAssistants } from '../../../shared/connector';
 import { pushEndpoint, pushSender, vapidKeys, type PushSender, type VapidKeys } from './web-push';
 import type { DayUsage, HubPreferences, MemoryNote } from '../../../shared/hub';
 import type { PlanLimits } from '../../../shared/plan-limits';
@@ -51,6 +52,8 @@ export interface RemoteHost {
   write(reference: RunReference, data: string): void | Promise<void>;
   /** Starts, stops or restarts a channel for a linked computer, through the desktop window that runs it. */
   control?(sessionId: string, control: ChannelControl): Promise<void>;
+  /** What assistants (the Trace connector) ask the person, for phones that may start and stop agents: read, answer, and turn it all off. Never on, or wider. */
+  assistants?: { read(): RemoteAssistants | null; decide(id: string, allow: boolean): Promise<void>; pause(): void };
   /** Adds a channel to this computer's workspace (a linked computer's + Channel); `chat` makes it a chat channel. */
   /** `like`: a channel on this computer whose folder the new one works in (a Round Table's partner). */
   /** `directory`: one of `projects()` (checked before the call); the channel works there. */
@@ -304,6 +307,7 @@ const taskSaveSchema = z.object({ id: z.uuid().optional(), title: z.string().tri
 const taskIdSchema = z.object({ id: z.uuid() }).strict();
 const usagePeriodSchema = z.object({ days: z.enum(['7', '14', '30']).transform((value) => Number(value) as 7 | 14 | 30) });
 const taskStatusSchema = z.object({ id: z.uuid(), status: z.enum(['todo', 'working', 'review', 'done']) }).strict();
+const assistantsSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('decide'), id: z.uuid(), allow: z.boolean() }).strict(), z.object({ action: z.literal('pause') }).strict()]);
 const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
 /** The same limits as the desktop's Memory (memory-write); a project must be one of this computer's channels'. */
 const handoffSchema = z.object({ project: z.string().min(1).max(80), title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000) }).strict();
@@ -446,11 +450,12 @@ export class RemoteServer {
     if (push) device.push = push; else delete device.push; this.saveDevices(devices); return true;
   }
   /** Sends an alert to every phone that turned alerts on; a subscription the push service reports gone is forgotten. Whether a push service took it for some phone. */
-  private async alert(sessionId: string, kind: 'waiting' | 'failed' | 'test' | 'bot', title: string, body: string, only?: string, data?: { view: 'bots'; botId: string | null }): Promise<boolean> {
+  private async alert(sessionId: string, kind: 'waiting' | 'failed' | 'test' | 'bot', title: string, body: string, only?: string, data?: { view: 'bots'; botId: string | null } | { view: 'assistants' }): Promise<boolean> {
     // A bot's alert is keyed `bot:<id>` (its sessionId here), and its pace is the bots' own (bots/notify.ts: dedupe and hourly caps).
     const key = kind === 'bot' ? sessionId : `${sessionId}:${kind}`; const now = Date.now();
     if (kind !== 'test' && kind !== 'bot') { if (now - (this.alerted.get(key) ?? 0) < ALERT_INTERVAL) return false; this.alerted.set(key, now); }
-    const targets = this.devices().filter((device) => device.push && (!only || device.id === only));
+    // Only a phone that may answer is told what an assistant asks.
+    const targets = this.devices().filter((device) => device.push && (!only || device.id === only) && (data?.view !== 'assistants' || this.me(device).canRun));
     const sent = await Promise.all(targets.map(async (device) => {
       // A newer alert replaces one still queued for the phone only for the same channel and kind (RFC 8030 topics, at
       // most 32 URL-safe characters), so a phone that was offline still hears about every channel.
@@ -478,6 +483,10 @@ export class RemoteServer {
     if (!this.server) return false;
     return await this.alert(`bot:${botId ?? 'all'}`, 'bot', title.slice(0, 200), body.slice(0, ALERT_BODY), undefined, { view: 'bots', botId });
   }
+  /** An assistant waits for the person's yes: phones that may give it, told each time (the requests waiting at once are few). */
+  async assistantAlert(title: string, body: string): Promise<boolean> { return this.server ? await this.alert('assistants', 'bot', title.slice(0, 200), body.slice(0, ALERT_BODY), undefined, { view: 'assistants' }) : false; }
+  /** What assistants ask, or whether they can reach Trace, changed. */
+  assistantsChanged() { if (!this.host.assistants) return; const devices = this.devices(); const text = `event: assistants\ndata: ${eventJSON({ assistants: this.host.assistants.read() })}\n\n`; for (const stream of this.streams) if (stream.kind === 'phone' && this.runs(stream.device, devices)) this.write(stream, text); }
   /** A test alert to one phone, from Settings on the computer. */
   async testAlert(id: string) {
     const device = this.devices().find((item) => item.id === id); if (!device) throw new HubError('REMOTE_DEVICE', 'That phone is no longer paired.');
@@ -650,6 +659,8 @@ export class RemoteServer {
     // Taken away: its open screens from Trace's screen service close (a Mac's own Screen Sharing asks its own password).
     if (!canRun) this.closeScreens((owner) => owner.device === id);
     const payload = `event: me\ndata: ${eventJSON(this.me(device))}\n\n`; for (const stream of this.streams) if (stream.device === id) this.write(stream, payload);
+    // Allowed now: what an assistant asks already waits for it too.
+    if (canRun) this.assistantsChanged();
     return this.status();
   }
   private me(device: Device): RemoteMe { const kind = device.kind ?? 'phone'; return { id: device.id, name: device.name, kind, canRun: kind === 'computer' || device.canRun === true, computer: this.identity?.id ?? null, ...(this.host.agents ? { agents: this.host.agents() } : {}), ...(this.host.engines ? { engines: this.host.engines() } : {}) }; }
@@ -1143,6 +1154,7 @@ export class RemoteServer {
       this.sentChannels = '';
       if (this.version && kind === 'phone') this.opening(stream, `event: version\ndata: ${eventJSON(this.version)}\n\n`);
       this.opening(stream, `event: channels\ndata: ${eventJSON(this.channels(kind, this.me(device).canRun))}\n\n`);
+      if (kind === 'phone' && this.host.assistants && this.me(device).canRun) this.opening(stream, `event: assistants\ndata: ${eventJSON({ assistants: this.host.assistants.read() })}\n\n`);
       // A chat's recent thread, ahead of its live events (written now, before any screen replay holds the stream back).
       for (const replay of all ? this.chats.sessionIds().filter((id) => this.local(id)).map((id) => this.chats.take(id)) : sessionId ? [this.chatReplay(sessionId, kind)] : [])
         if (replay?.runId) this.opening(stream, `event: chat-replay\ndata: ${eventJSON(replay)}\n\n`);
@@ -1366,6 +1378,17 @@ export class RemoteServer {
         return this.send(response, 200, { ok: true });
       };
       return kind === 'phone' ? this.counted(this.chatting, device.id, paste) : paste();
+    }
+    // What an assistant asks (the Trace connector): answered, or all of it paused, from a phone that may start and stop agents.
+    if (request.method === 'POST' && url.pathname === '/api/assistants') {
+      if (kind !== 'phone' || !this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      const parsed = assistantsSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid answer.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.assistants) return this.send(response, 409, { error: 'Assistants are not available on this computer.' });
+      try { if (parsed.data.action === 'pause') this.host.assistants.pause(); else await this.host.assistants.decide(parsed.data.id, parsed.data.allow); }
+      catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'That could not be done.' }); }
+      return this.send(response, 200, { ok: true });
     }
     if (request.method === 'POST' && url.pathname === '/api/control') {
       if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });

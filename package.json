@@ -1,6 +1,6 @@
 {
   "name": "ai-coding-hub",
-  "version": "1.96.0",
+  "version": "1.97.0",
   "private": true,
   "description": "A local desktop workspace for Claude Code and Codex CLI sessions.",
   "main": "dist-electron/electron/entry.js",
@@ -37,6 +37,7 @@
     "test:remote": "npm run build && node scripts/remote-smoke.cjs",
     "test:paste": "npm run build && node scripts/paste-smoke.cjs",
     "test:tables": "npm run build && node scripts/table-seats-smoke.cjs",
+    "test:connector": "npm run build && node scripts/connector-smoke.cjs",
     "test:linked-bots": "npm run build && node scripts/linked-bots-smoke.cjs",
     "test:screen": "npm run build && node scripts/screen-smoke.cjs",
     "test:screen-service": "npm run build && node scripts/screen-service-smoke.cjs",

@@ -96,9 +96,11 @@ const KEY_PREFIXES = [
   String.raw`[MNO][A-Za-z0-9_-]{22,30}\.[A-Za-z0-9_-]{5,8}\.[A-Za-z0-9_-]{25,45}`,
 ];
 const SECRETS: [RegExp, (match: string, ...groups: string[]) => string][] = [
-  [/-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?-----END[A-Z ]*PRIVATE KEY-----/g, () => '[redacted private key]'],
+  // Without its last line (cut off, or still being written) it is a key to the end of the text.
+  [/-----BEGIN[A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY-----|$)/g, () => '[redacted private key]'],
   [new RegExp(`(?<![A-Za-z0-9_-])(?:${KEY_PREFIXES.join('|')})`, 'g'), () => '[redacted]'],
-  [/eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){1,2}/g, () => '[redacted]'],
+  // From where such a word starts only, so a long run of these characters is not tried again from every `eyJ` in it.
+  [/(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_=-]{4,}){1,2}/g, () => '[redacted]'],
   // A password in a link (https://user:password@host).
   [/((?:https?|wss?|ftp):\/\/[^/\s:@]+):[^/\s@]+@/g, (_all, head: string) => `${head}:[redacted]@`],
   // NAME=value where the name says it is a secret (API_KEY=…, GITHUB_TOKEN=…).
@@ -111,6 +113,21 @@ export function redactSecrets(text: string): { text: string; redacted: number } 
   for (const [pattern, replace] of SECRETS) out = out.replace(pattern, (...args: string[]) => { redacted++; return replace(args[0], ...args.slice(1)); });
   return { text: out, redacted };
 }
+
+/**
+ * For text that leaves the computer (the Trace connector), where a missed password costs more than a word too many: also
+ * a password in any kind of link (postgres://user:password@host), `Authorization: Basic …`, and a value beside a secret's
+ * name however it is written (`password: …`, `**Password:** …`, `"apiKey": "…"`, a table's cells): anything in quotes, else
+ * what has a digit and 8 characters, 4 for a password. A password in plain words is not known as one.
+ */
+const OUTGOING: [RegExp, string][] = [
+  [/(?<![\w+.-])([a-z][a-z0-9+.-]{1,20}:\/\/[^/\s:@]{0,200}):(?!\d{1,5}\/)[^\s@]{1,500}@/gi, '$1:[redacted]@'],
+  [/\b(Basic)\s+(?=[A-Za-z0-9+/]{0,200}[0-9=])[A-Za-z0-9+/]{8,}={0,2}/gi, '$1 [redacted]'], [/\bwhsec_[A-Za-z0-9+/=]{10,}/g, '[redacted]'],
+  [/((?:api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|token|secret|passw(?:or)?d|passphrase|pwd|(?<![a-z])pass|credential)[\w-]{0,50}["'`*]{0,3}\s{0,5}[:=|]\s{0,5}\*{0,2}\s{0,3})(["'`])(?!\[redacted)[^"'`\n]{4,300}\2/gi, '$1$2[redacted]$2'],
+  [/((?:api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|token|secret|credential)[\w-]{0,50}["'`*]{0,3}\s{0,5}[:=|]\s{0,5}\*{0,2}\s{0,3})(?=[^\s"'`,;|]{0,200}\d)[^\s"'`,;|]{8,}/gi, '$1[redacted]'],
+  [/((?:passw(?:or)?d|passphrase|pwd|(?<![a-z])pass)[\w-]{0,50}["'`*]{0,3}\s{0,5}[:=|]\s{0,5}\*{0,2}\s{0,3})(?=[^\s"'`,;|]{0,200}\d)[^\s"'`,;|]{4,}/gi, '$1[redacted]'],
+];
+export const redactOutgoing = (text: string) => OUTGOING.reduce((out, [pattern, clean]) => out.replace(pattern, clean), redactSecrets(text).text);
 
 /**
  * A piece of learned text as it may be kept: redacted, or null with why when a threat pattern matched (it is then

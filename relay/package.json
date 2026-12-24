@@ -1,0 +1,21 @@
+{
+  "name": "trace-connector-relay",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.19" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node test.mjs",
+    "test:trace": "node test-trace.mjs",
+    "deploy": "wrangler deploy",
+    "remove": "wrangler delete"
+  },
+  "dependencies": { "@cloudflare/workers-oauth-provider": "1.5.0" },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@modelcontextprotocol/client": "2.6.0",
+    "typescript": "^5.7.2",
+    "wrangler": "4.177.0"
+  }
+}

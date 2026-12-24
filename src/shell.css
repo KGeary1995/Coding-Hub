@@ -265,7 +265,9 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 2; }
 .tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 3; }
 .tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 4; }
+.tr-statusbar:has(.tr-sb-assistants) { --sb-needs: 36px; }
 .tr-statusbar:has(.needs-you) { --sb-needs: 124px; }
+.tr-statusbar:has(.tr-sb-assistants):has(.needs-you) { --sb-needs: 160px; }
 .tr-statusbar:has(.tr-sb-seated) { --sb-seat: 174px; }
 /* Claude's accounts taking turns: room for the account's name (" · Personal"). */
 .tr-statusbar:has(.tr-sb-plan-account) { --sb-turn: 88px; }
@@ -442,3 +444,8 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4 - var(--sb-leas
 .getting-started-rail-count { font: var(--tr-t-small); }
 .app-shell:has(.getting-started.docked) .tr-toasts { right: calc(300px + 32px); }
 .app-shell:has(.getting-started.docked.folded) .tr-toasts { right: calc(40px + 32px); }
+/* What an assistant in the cloud wants to do (AssistantAsks): all of what it wrote, in a box that scrolls. */
+.assistant-ask header strong { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.tr-toast.assistant-ask p { display: block; }
+.assistant-ask-text { max-height: 240px; margin-top: 8px; padding: 8px 12px; overflow: auto; border: 1px solid var(--tr-line); border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 13px/20px var(--tr-font-ui); color: var(--tr-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.assistant-ask-full { color: var(--tr-danger); font-weight: 600; }

@@ -195,6 +195,8 @@ export interface CodingHubHost {
   onBuiltInScreen(listener: (internal: boolean | null) => void): () => void;
   /** The Tasks board changed outside the window (an agent's task tools, a plugin): read it again. */
   onTasksChanged(listener: () => void): () => void;
+  /** What the Trace connector's assistants ask for, or whether it is on, changed: read `connector-status` again. */
+  onConnectorChanged(listener: () => void): () => void;
   /** A desktop notification was clicked: open what it is about. */
   onAlertClick(listener: (target: AlertTarget) => void): () => void;
   /** A chat channel: send a message (with images), answer an approval, or interrupt the reply. */
@@ -299,6 +301,7 @@ export const IPC_CHANNELS = {
   unsavedWork: 'coding-hub:unsaved-work',
   builtInScreenEvent: 'coding-hub:built-in-screen-event',
   tasksChanged: 'coding-hub:tasks-changed',
+  connectorChanged: 'coding-hub:connector-changed',
   alertClick: 'coding-hub:alert-click',
   chat: 'coding-hub:chat',
   chatEvent: 'coding-hub:chat-event',

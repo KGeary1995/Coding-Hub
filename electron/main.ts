@@ -59,7 +59,7 @@ import { dropHiddenStart, noteHiddenStart, takeUpdateStart, UpdateService, updat
 import { pathToFileURL } from 'node:url';
 import os, { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { chatHistory, chatText, resumedHistory, taskHistory } from './services/chat/transcript';
+import { chatHistory, chatText, resumedHistory, taskHistory, writtenReplies } from './services/chat/transcript';
 import { thumbnails } from './services/chat/thumbnails';
 import { cancelHermesTurns, HermesTurnLedger, onGatewayUp, watchHermesSession } from './services/chat/hermes-gateway';
 import { forWindow } from './services/remote/chat-replay';
@@ -110,6 +110,9 @@ import { remoteGuard } from './services/remote/remote-guard';
 import { RemoteWork, parseWork } from './services/remote/remote-work';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
+import { connectorChannels } from './services/connector/channels';
+import { Connector, decideSchema } from './services/connector/connector';
+import { redactOutgoing } from './services/bots/threats';
 import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from './services/remote/screen-sharing';
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
 import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './services/remote/mac-start-agent';
@@ -205,6 +208,7 @@ let hub: HubService | null = null;
 let remote: RemoteServer | null = null;
 let linked: LinkedComputers | null = null;
 let screens: ScreenSharing | null = null;
+let connector: Connector | null = null;
 let screenShare: ScreenShare | null = null;
 /** Start/stop requests from linked computers, waiting for the desktop window to carry them out. */
 const pendingControls = new Map<string, { resolve: (held?: 'held') => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
@@ -306,8 +310,8 @@ const repositoryGit = new RepositoryGit(repositoryFiles);
 function channelList() { const running = new Map(manager.running().map((run) => [run.sessionId, run])); return workspaceChannels().filter((session) => !session.seatedAt).map((session, index) => ({ channel: index + 1, sessionId: session.id, name: session.title, engine: session.engine, running: running.has(session.id), waiting: null, folder: running.get(session.id)?.cwd ?? null })); }
 /** The agent a channel runs, by name: a custom agent's own (docs/custom-agents.md), else the engine's. */
 function agentName(sessionId: string, engine: ChannelEngine): string { return (engine === 'custom' ? workspaceChannels().find((session) => session.id === sessionId)?.agent?.name : undefined) ?? DEFAULT_TITLES[engine] ?? engine; }
-/** A channel's last `count` replies, from its CLI's own conversation, as text. */
-function channelReplies(sessionId: string, count: number) { return (channelTranscript(sessionId)?.messages ?? []).flatMap((message) => message.role === 'assistant' ? [message.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n').trim()] : []).filter(Boolean).slice(-count).map((text) => text.slice(-8000)); }
+/** A channel's last `count` replies, from its CLI's own conversation, as text; the end of each, `longest` characters at most. */
+function channelReplies(sessionId: string, count: number, longest = 8000) { return (channelTranscript(sessionId)?.messages ?? []).flatMap((message) => message.role === 'assistant' ? [message.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n').trim()] : []).filter(Boolean).slice(-count).map((text) => text.slice(-longest)); }
 /** Types a message into a running channel: a chat gets it as a message (a Round Table's lead passes it to the table), a terminal as a line. */
 async function typeIntoChannel(sessionId: string, text: string, bracketed?: boolean) {
   const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
@@ -349,6 +353,7 @@ const channelTools = new ChannelTools({
   sessionOf: (runId) => manager.running().find((run) => run.runId === runId)?.sessionId ?? null,
   replies: (sessionId, count) => channelReplies(sessionId, count),
   send: (sessionId, text, dropped) => sendToChannel(sessionId, text, dropped), heldFor: (sessionId) => drafts.reason(sessionId),
+  limits: (sessionId) => connector?.limits(workspaceChannels().find((session) => session.id === sessionId)?.seatedAt ?? sessionId) ?? null,
 });
 /** Automatic project checks (1.38.0): the project's own checks after an agent's turn changes files; a failure goes back to that agent. */
 const autoChecks = new AutoChecks({
@@ -788,6 +793,8 @@ function testDiscord(): { api: string } | null {
   const value = process.env.CODING_HUB_TEST_DISCORD; if (!value || app.isPackaged) return null;
   try { const url = new URL(value); return url.protocol === 'http:' && url.hostname === '127.0.0.1' ? { api: url.href.replace(/\/+$/, '') } : null; } catch { return null; }
 }
+/** Lets the connector's relay be on this computer, without HTTPS (scripts/connector-smoke.cjs): a copy run from source alone, as above. */
+const testConnector = () => process.env.CODING_HUB_TEST_CONNECTOR === '1' && !app.isPackaged;
 /** Bot webhooks on this computer, 127.0.0.1 only (docs/bots.md, section 5.3); the phone server takes them over Tailscale too. */
 const localHooks = new LocalHookServer((routineId, timestamp, signature, body) => bots ? bots.webhook(routineId, timestamp, signature, body) : { status: 401 }, BOT_HOOK_PORT);
 /** The bots' CLIs as last found (prepare, below). */
@@ -1676,7 +1683,7 @@ else app.whenReady().then(() => {
   hostHealth = new HostHealth(storageRoot);
   // About once a second: a main process blocked 250 ms or more is recorded with the job that ran (see timed()).
   mainStalls.start((ms, job) => hostHealth?.stall('main', 'main-stall', ms, job));
-  powerMonitor.on('suspend', () => mainStalls.skip()); powerMonitor.on('resume', () => { mainStalls.skip(); linked?.resumed(); });
+  powerMonitor.on('suspend', () => mainStalls.skip()); powerMonitor.on('resume', () => { mainStalls.skip(); linked?.resumed(); connector?.wake(); });
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu()));
   // The kept process lister starts a few seconds in, so the first Stop does not wait for PowerShell to start (windows-tree.ts).
   setTimeout(() => warmProcessList(), 5000).unref?.();
@@ -2103,9 +2110,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // A phone's and a linked computer's repository, checks and backups (remote-work.ts), with views of its own (never a window's) and the same refusals as the window's requests.
   const remoteFiles = new RepositoryFiles();
   const channelFactsOf = channelFactsMemo();
+  // Never browsed from a phone: Trace's storage and the Electron profile, and the agents' and tools' sign-ins in the home folder (remote-guard.ts).
+  const folderGuard = remoteGuard(() => [storageRoot, storageBase, profileRoot, ...['.claude', '.codex', '.ssh', '.aws', '.gnupg', path.join('.config', 'gh')].map((name) => path.join(homedir(), name)), ...[process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter((folder): folder is string => Boolean(folder))], [path.basename(storageRoot), path.basename(storageBase), path.basename(profileRoot)]);
   const remoteWork = new RemoteWork({ projects: () => remoteProjects(), files: remoteFiles, git: new RepositoryGit(remoteFiles), delivery: () => delivery, verification: () => verification, backups: () => backups,
-    // Never browsed from a phone: Trace's storage and the Electron profile, and the agents' and tools' sign-ins in the home folder (remote-guard.ts).
-    guard: remoteGuard(() => [storageRoot, storageBase, profileRoot, ...['.claude', '.codex', '.ssh', '.aws', '.gnupg', path.join('.config', 'gh')].map((name) => path.join(homedir(), name)), ...[process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter((folder): folder is string => Boolean(folder))], [path.basename(storageRoot), path.basename(storageBase), path.basename(profileRoot)]),
+    guard: folderGuard,
     hold: (kind) => {
       if (kind !== 'ship') { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); }
       if (kind !== 'backup' && backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');
@@ -2118,6 +2126,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     running: () => manager.running(),
     write: (reference, data) => { const held = heldInput(turnGate.deliver(reference.sessionId, data.includes('\r'), () => manager.writeRemote(reference, data))); drafts.input(reference.sessionId, data); return held; },
     control: (sessionId, control) => controlChannel(sessionId, control),
+    assistants: { read: () => connector?.forPhones() ?? null, decide: async (id, allow) => { if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'Assistants are not available on this computer.'); await connector.decide(id, allow); }, pause: () => connector?.pause() },
     work: (family, who, body) => remoteWork.handle(family, who, body),
     channelSettings, changeChannel: (change) => askWindow({ settings: change }),
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
@@ -2352,6 +2361,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'control-notice') { z.object({ action: z.literal('control-notice') }).strict().parse(payload); const text = controlNotice; const start = notStarted; controlNotice = null; notStarted = null; return text ? { message: text, ...(start ? { start } : {}) } : null; }
     if (action.startsWith('remote-')) return remoteControl(payload);
     if (action.startsWith('linked-')) return linkedRequest(payload);
+    if (action.startsWith('connector-')) { if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'The connector needs writable local storage.'); return action === 'connector-decide' ? (({ id, allow }) => connector.decide(id, allow))(decideSchema.parse(payload)) : connector.request(payload); }
     if (action === 'channel-transcript') return channelTranscript(z.object({ action: z.literal('channel-transcript'), sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId);
     if (action === 'channel-task-transcript') { const request = z.object({ action: z.literal('channel-task-transcript'), sessionId: z.string().min(1).max(100), mark: z.string().regex(/^Task t-[0-9a-f]{8}:$/) }).strict().parse(payload); return taskTranscript(request.sessionId, request.mark); }
     // Waiting (at most 2 s) for the logs' latest growth answers with current numbers in one ask.
@@ -2457,6 +2467,40 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     }
     listedProjects = { at: Date.now(), list: found }; return found;
   };
+  // The Trace connector (docs/plans/trace-connector.md): not shown or started without its preview file.
+  try {
+    connector = new Connector(storageRoot, systemCipher, {
+      channels: () => {
+        const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); const saved = new Map((storage?.load()?.sessions ?? []).map((session) => [session.id, session.config]));
+        // A bot's chat may still hold a tile saved by an earlier Trace. Bots that cannot be read stop the answer, rather than let one through.
+        return connectorChannels({ list: channelList(), all: workspaceChannels(), botChats: new Set((bots?.store.bots() ?? []).map((bot) => bot.chatSessionId)), run: (id) => running.get(id) ?? null, agent: (id, engine) => agentName(id, engine as ChannelEngine),
+          chat: (id) => { const config = saved.get(id); return running.has(id) ? manager.chatState(id) !== null : Boolean(config && isChatRun(config)); }, table: (id) => manager.seatedAtTable(id),
+          waiting: (id) => Boolean(channelTools.waitingOf(id)) || manager.chatState(id)?.awaiting === true, working: (id) => manager.midTurn(id),
+          // A change saved now holds for a terminal from its next start, so both count.
+          levels: (id) => { const config = saved.get(id); return [config && isAgentConfig(config) ? permissionLevel(config) : null, manager.levelOf(id)]; } });
+      },
+      replies: (sessionId, count) => { const source = transcriptSource(sessionId); return source ? writtenReplies(source.engine, source.file, count) : []; }, wait: (sessionId, seconds) => channelTools.waitFor(sessionId, seconds), tasks: () => tasks.list(),
+      folders: () => cheapFolders().filter((folder) => folder && path.isAbsolute(folder)),
+      worktreeOf: (directory) => { let trees: ReturnType<WorktreeService['list']> = []; try { trees = worktrees?.list() ?? []; } catch { /* Unreadable records: then it is no worktree Trace knows. */ } for (const tree of trees) { const inside = path.relative(tree.directory, directory); if (inside !== '..' && !inside.startsWith('..' + path.sep) && !path.isAbsolute(inside)) return path.join(tree.repository, inside); } return null; },
+      // Straight to the chat, past the hold for a terminal's half-written line (drafts), and looked at again once Undo's snapshot is taken.
+      send: async (sessionId, text, still) => {
+        const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
+        await turnGate.deliver(sessionId, true, () => { still(); manager.chatRemote({ action: 'send', sessionId, runId: run.runId, text, images: [] }); });
+      }, control: (sessionId, control) => controlChannel(sessionId, control),
+      open: async (engine, directory) => {
+        const before = new Set(workspaceChannels().map((channel) => channel.id)); await addChannel(engine, true, undefined, undefined, directory);
+        // The window saves its channels a moment after it adds one, and that is where the host reads them.
+        for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) { const made = workspaceChannels().filter((channel) => !before.has(channel.id) && channel.engine === engine && channel.directory && folderKey(channel.directory) === folderKey(directory)).at(-1); if (made) return made.id; }
+        throw new HubError('CONNECTOR_OPEN', 'The channel was added, and Trace did not hear back from its window in time, so it was not started. The person can start it in Trace.');
+      },
+      addTask: async (directory, title, details, notes) => { refuseDataWrite(); await tasks.execute({ action: 'task-save', title, ...(details ? { details } : {}), directory, notes, sessionId: null, scope: ['**'], status: 'queued', verificationId: null }); tasksChanged(); },
+      asked: (title, body) => { desktopAlert({ title, body, target: { view: 'settings', section: 'devices' } }); void remote?.assistantAlert(title, body).catch(() => {}); },
+      changed: () => { sendToRenderer(IPC_CHANNELS.connectorChanged, null); remote?.assistantsChanged(); },
+      projects: () => remoteProjects(), refusal: (directory) => folderGuard.folderRefusal(directory), redact: (text) => redactOutgoing(text),
+      joined: (name) => desktopAlert({ title: `${name} connected to Trace`, body: 'It sees nothing until you choose projects for it in Settings → Phone and computers → Assistants. Not you? Disconnect it there.', target: { view: 'settings', section: 'devices' } }, true),
+    }, testConnector());
+    connector.start();
+  } catch { hostHealth?.record('connector-unreadable'); }
   // The run history is a database read of up to 2000 runs: its folders are kept for half a minute (a page asks for a dozen).
   /** The usage records phones read (a channel's facts, Usage's longer windows): the database read is kept 15 seconds, as the channel list and a Usage page ask often. */
   let usageKept: { at: number; list: UsageRecord[] } | null = null;
@@ -2807,7 +2851,7 @@ app.on('before-quit', (event) => {
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
-    try { mainStalls.stop(); bots?.close(); botChats?.stop(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
+    try { mainStalls.stop(); bots?.close(); botChats?.stop(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); connector?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
       // From here every quit passes before-quit: this one's own, Windows' updater's (updates.quitting) and Squirrel's on a Mac.
       quitReady = true;

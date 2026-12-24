@@ -141,7 +141,7 @@ if (ENGINE === 'codex' && args[0] === 'exec' && args.includes('--ephemeral') && 
     log({ type: 'recv', text }); keep({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } });
     if (!begun) { begun = true; out({ type: 'system', subtype: 'init', session_id: session, model: 'fixture-model', cwd: process.cwd(), tools: [] }); }
     const id = `msg-${process.pid}-${++count}`;
-    if (/approve/.test(text)) {
+    if (/\bapprove\b/.test(text)) {
       const tool = 'toolu_' + process.pid + '_' + count;
       out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'tool_use', id: tool, name: 'Write', input: { file_path: 'notes.txt', content: 'hi' } }] } });
       if (!initialized) { out({ type: 'system', subtype: 'permission_denied', tool_name: 'Write', message: 'Write was not allowed.' }); return; }

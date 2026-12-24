@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { KEPT_THUMBNAIL_DATA, KEPT_THUMBNAIL_MESSAGES, TOOL_RESULT_LIMIT, type ChatBlock, type ChatEvent, type ChatHistoryMessage, type ChatImage } from '../../../shared/chat';
 import { nextTaskPrompt, SIGNAL_INSTRUCTION } from '../../../shared/task-signal';
-import { openGeminiDatabase } from '../cli/gemini-conversations';
+import path from 'node:path';
+import { geminiConversations, openGeminiDatabase } from '../cli/gemini-conversations';
 import { fields, text as protobufText } from '../hub/gemini-usage';
 import { isCompressed, readRolloutSync } from '../hub/rollouts';
 
@@ -83,13 +84,13 @@ const GEMINI_INPUT = 14; const GEMINI_TURN = 15;
  * Other kinds are left out: a tool's run and its output (132), messages between agents and agy's reminders (101).
  * A step of another shape is skipped, never guessed at; null when the file cannot be read.
  */
-export function geminiHistory(file: string): ChatHistoryMessage[] | null {
+export function geminiHistory(file: string, longest = TEXT_LIMIT): ChatHistoryMessage[] | null {
   let database: DatabaseSync | null = null;
   try {
     database = openGeminiDatabase(file); const messages: ChatHistoryMessage[] = [];
     for (const row of database.prepare('SELECT idx, step_type kind, step_payload payload FROM steps WHERE step_type IN (?, ?) ORDER BY idx').iterate(GEMINI_INPUT, GEMINI_TURN)) {
       if (!(row.payload instanceof Uint8Array)) continue;
-      try { const message = geminiStep(Number(row.kind), row.payload, Number(row.idx)); if (message) messages.push(message); } catch { /* Bytes that are no message. */ }
+      try { const message = geminiStep(Number(row.kind), row.payload, Number(row.idx), longest); if (message) messages.push(message); } catch { /* Bytes that are no message. */ }
     }
     return messages;
   } catch { return null; } finally { try { database?.close(); } catch { /* Not open. */ } }
@@ -99,10 +100,10 @@ function protobufPart(buffer: Uint8Array, start: number, end: number, field: num
   const found: [number, number][] = []; fields(buffer, start, end, (number, wire, value, length) => { if (number === field && wire === 2) found.push([value, length]); });
   return found[0] ?? null;
 }
-/** One step as a message (geminiHistory); null when it holds nothing said. Each text is cut to TEXT_LIMIT (a character is at most 4 bytes). */
-function geminiStep(kind: number, payload: Uint8Array, idx: number): ChatHistoryMessage | null {
+/** One step as a message (geminiHistory); null when it holds nothing said. Each text is cut to `longest` (a character is at most 4 bytes). */
+function geminiStep(kind: number, payload: Uint8Array, idx: number, longest: number): ChatHistoryMessage | null {
   const body = protobufPart(payload, 0, payload.length, kind === GEMINI_INPUT ? 19 : 20); if (!body) return null;
-  const [start, length] = body; const words = (at: number, size: number) => text(protobufText(payload, at, Math.min(size, TEXT_LIMIT * 4)));
+  const [start, length] = body; const words = (at: number, size: number) => protobufText(payload, at, Math.min(size, longest * 4)).slice(0, longest);
   if (kind === GEMINI_INPUT) {
     let typed = ''; const parts: string[] = []; let images = 0;
     fields(payload, start, start + length, (field, wire, at, size) => {
@@ -239,6 +240,34 @@ function readHistory(engine: 'claude' | 'codex', lines: string[], thumbnails: bo
     }
   }
   return { history: { type: 'history' as const, messages, results } satisfies Extract<ChatEvent, { type: 'history' }>, pictured };
+}
+
+/** One reply of an agent, whole, and every folder its lines were written in; none when the conversation does not say. */
+export interface WrittenReply { text: string; folders: string[] }
+/**
+ * An agent's last `count` replies as they were written, for the Trace connector: never cut, as half a key is not
+ * recognized as one, and with where each was written, as a conversation keeps its replies when its channel moves to
+ * another folder. Claude Code writes the folder on each line and Codex before each turn; agy names one for the whole
+ * conversation.
+ */
+export function writtenReplies(engine: 'claude' | 'codex' | 'gemini', file: string, count: number): WrittenReply[] {
+  if (engine === 'gemini') {
+    const id = path.basename(file, '.db').toLowerCase(); let folder: string | null = null; try { folder = geminiConversations(path.dirname(path.dirname(file))).find((item) => item.id === id)?.directory ?? null; } catch { /* Its list cannot be read: not known. */ }
+    return (geminiHistory(file, Infinity) ?? []).flatMap((message) => { const said = message.role === 'assistant' ? message.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n').trim() : ''; return said ? [{ text: said, folders: folder ? [folder] : [] }] : []; }).slice(-count);
+  }
+  const replies: (WrittenReply & { id: string })[] = []; let at: string | null = null; const whole = (value: unknown) => typeof value === 'string' ? value : '';
+  let lines: string[]; try { lines = tail(file); } catch { return []; }
+  for (const line of lines) {
+    const event = parse(line); if (!event) continue; const payload = record(engine === 'claude' ? event.message : event.payload);
+    if (engine === 'codex' && (event.type === 'session_meta' || event.type === 'turn_context')) { at = whole(payload.cwd) || null; continue; }
+    if (engine === 'claude' ? event.type !== 'assistant' || event.isSidechain || event.isMeta : event.type !== 'response_item' || payload.type !== 'message' || payload.role !== 'assistant') continue;
+    const said = list(payload.content).filter((block) => block.type === (engine === 'claude' ? 'text' : 'output_text')).map((block) => whole(block.text)).filter((value) => value && (engine === 'claude' || !value.startsWith('<'))).join('\n'); if (!said.trim()) continue;
+    const id = whole(payload.id); const folder = engine === 'claude' ? whole(event.cwd) || null : at; const last = replies.at(-1);
+    // Claude writes one line per block of a message; one whose folder is not known makes the whole reply's unknown.
+    if (last && id && last.id === id) { last.text += `\n${said}`; last.folders = folder && last.folders.length ? [...new Set([...last.folders, folder])] : []; }
+    else { replies.push({ id, text: said, folders: folder ? [folder] : [] }); if (replies.length > count) replies.shift(); }
+  }
+  return replies.map(({ text: said, folders }) => ({ text: said.trim(), folders }));
 }
 
 /** A chat event as plain text for the run's saved output, so chats can be searched and exported like terminals. */
