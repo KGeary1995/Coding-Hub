@@ -12,7 +12,7 @@ const STATES: Record<ConnectorStatus['state'], [string, string]> = { off: ['Off'
 const ASKED: Record<string, string> = { list_channels: 'listed the channels', read_channel: 'read', wait_for_channel: 'waited for', list_tasks: 'listed the tasks', send_message: 'message to', start_channel: 'start', stop_channel: 'stop', open_channel: 'open a channel', add_task: 'add a task', check_request: 'looked at its request' };
 /** What came of a request, step by step. */
 const CAME: Record<string, string> = { asked: 'asked for', done: 'done', unasked: 'done without asking you', declined: 'you said no', expired: 'nobody answered', withdrawn: 'dropped when paused or disconnected', failed: 'could not be done' };
-const REFUSED: Record<string, string> = { BUSY: 'refused: too many requests', CHANNEL: 'refused: no such channel for it', ARGUMENTS: 'refused: not understood', TOOL: 'refused: no such tool', GRANT: 'refused: disconnected', FAILED: 'Trace could not answer', OFF: 'refused: paused', READ_ONLY: 'refused: it may only read there', FULL_ACCESS: 'refused: Full access', WAITING: 'refused: the agent waits for you', STATE: 'refused: running or stopped already', PROJECT: 'refused: no such project for it', REQUEST: 'refused: no such request' };
+const REFUSED: Record<string, string> = { BUSY: 'refused: too many requests', CHANNEL: 'refused: no such channel for it', ARGUMENTS: 'refused: not understood', TOOL: 'refused: no such tool', GRANT: 'refused: disconnected', FAILED: 'Trace could not answer', OFF: 'refused: paused', READ_ONLY: 'refused: it may only read there', FULL_ACCESS: 'refused: Full access', WAITING: 'refused: the agent waits for you', STATE: 'refused: running or stopped already', NO_MESSAGES: 'refused: it takes no messages from assistants', AT_SIGN: 'refused: it named a file with @', PROJECT: 'refused: no such project for it', REQUEST: 'refused: no such request' };
 
 type Project = ConnectorStatus['projects'][number];
 /** The computer's projects, and any the assistant still has that are no longer among them, so each can be turned off. */
@@ -26,7 +26,7 @@ function ProjectAccess({ assistant, project, busy, act }: { assistant: Connected
         <option value="off">Off</option><option value="read" disabled={Boolean(project.refusal)}>Read</option><option value="control" disabled={Boolean(project.refusal)}>Read and control</option>
       </select></label>
     {access === 'control' && <><SwitchField checked={Boolean(unasked)} disabled={busy} onChange={(on) => act({ action: 'connector-unasked', id, directory, on })}>Don’t ask me in {project.name} for 7 days</SwitchField>
-      <p className="ui-hint">{unasked ? `Until ${new Date(unasked.until).toLocaleString()}. ` : ''}What {assistant.name} writes then reaches agents unread by you. It reads web pages and mail, which can mislead it. Agents with Full access still ask you.</p></>}
+      <p className="ui-hint">{unasked ? `Until ${new Date(unasked.until).toLocaleString()}. ` : ''}What {assistant.name} writes then reaches agents unread by you. It reads web pages and mail, which can mislead it. An agent that may edit files can then be led to run code on this computer. Agents with Full access still ask you.</p></>}
   </div>;
 }
 
@@ -51,7 +51,7 @@ export function AssistantsView({ status, ask }: { status: ConnectorStatus; ask: 
   return <article className="storage-card ui-card settings-card" aria-labelledby="assistants-title">
     <div className="ui-card-head"><Bot aria-hidden="true" /><h3 id="assistants-title">Assistants</h3><span className={`ui-badge dot storage-status ${tone}`}>{label}</span></div>
     <p>Let Claude or ChatGPT work with the agents in the projects you choose, from their own apps: read their replies and tasks, and, where you allow control, message, start, stop and open agents. Each of those waits for your yes, here or on your phone.</p>
-    <p className="ui-hint">They can never answer an agent’s own questions, change what an agent may do, or type in a terminal: messages go to agents in a chat. While an assistant may control a project, agents there reach only channels it may use too.</p>
+    <p className="ui-hint">They can never answer an agent’s own questions, change what an agent may do, or type in a terminal or at a Round Table: messages go to agents in a chat. The projects you choose are the agents they reach, not what those agents can open: an agent may read files elsewhere on this computer, as far as its permission level lets it. While an assistant may control a project, agents there reach only channels it may use too.</p>
     <p className="ui-hint">What they see passes through your own relay at Cloudflare, and goes to Anthropic or OpenAI. A reply can quote your files; Trace takes out only the keys and passwords it recognizes. Leave out projects with patient, client or other regulated information.</p>
     {!status.canEncrypt ? <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>This computer cannot encrypt the connector’s key, so it cannot be used here.</span></p>
       : !status.publicKey ? <button className="button primary" disabled={busy} onClick={() => act({ action: 'connector-key' })}>Set up the connector</button>

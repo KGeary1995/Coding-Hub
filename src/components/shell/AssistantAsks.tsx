@@ -19,8 +19,8 @@ export function AssistantAsks() {
 export function AskCard({ ask, more = 0, decide }: { ask: ConnectorAsk; more?: number; decide: (allow: boolean) => Promise<unknown> }) {
   const { title, yes, no } = askWords(ask); const [busy, setBusy] = useState(false); const [now, setNow] = useState(Date.now()); const [armed, setArmed] = useState(false); const card = useRef<HTMLElement>(null); const stood = useRef({ place: '', since: 0 });
   useEffect(() => { const tick = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(tick); }, []);
-  // Where it stands, looked at often while it is drawn: other notices come and go under and over it.
-  const still = () => { const box = card.current?.getBoundingClientRect(); const place = box ? `${Math.round(box.left)},${Math.round(box.top)},${Math.round(box.bottom)}` : ''; if (place !== stood.current.place) stood.current = { place, since: Date.now() }; return place !== '' && Date.now() - stood.current.since >= CONNECTOR_ARM_MS; };
+  // Where it stands, looked at often: other notices come and go under and over it, and the Needs you list hides it for a while.
+  const still = () => { const box = card.current?.checkVisibility({ visibilityProperty: true }) ? card.current.getBoundingClientRect() : undefined; const place = box ? `${Math.round(box.left)},${Math.round(box.top)},${Math.round(box.bottom)}` : ''; if (place !== stood.current.place) stood.current = { place, since: Date.now() }; return place !== '' && Date.now() - stood.current.since >= CONNECTOR_ARM_MS; };
   useEffect(() => { const look = setInterval(() => setArmed(still()), 100); return () => clearInterval(look); }, []);
   const answer = (allow: boolean) => { if (!still()) { setArmed(false); return; } setBusy(true); void decide(allow).finally(() => setBusy(false)); };
   const left = Math.max(1, Math.ceil((Date.parse(ask.expiresAt) - now) / 60_000));

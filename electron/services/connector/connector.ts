@@ -17,6 +17,11 @@ import { ConnectorLink, type Asked, type Reply } from './link';
 import { ConnectorLog } from './log';
 
 const FILE = 'connector.json';
+/**
+ * An `@` that could start a file's name: Claude Code puts such a file into the conversation without asking, past the agent's
+ * permission level. Any not right after a letter or digit, as in an address; the same for every agent.
+ */
+const AT_FILE = /(?<![A-Za-z0-9])@/;
 /** Its presence shows the feature (docs/plans/trace-connector.md, section 13: the owner alone until both security reviews). */
 const PREVIEW = 'connector-preview';
 const MAX_TRIES = 5; const MAX_CALLS = 60; const MAX_CHANNELS = 64; const MAX_WAITS = 3; const MAX_TASKS = 50; const MAX_LOG = 100;
@@ -25,7 +30,7 @@ const MAX_ACTS = 30; const MAX_ASKS = 5; const HOUR = 60 * 60_000;
 /** The most of an agent's replies one call gives, in characters; what is left out is the start of the oldest. */
 const MAX_WORDS = 20_000;
 /** A longer reply is not given at all: only a whole one can be looked through for keys. */
-const MAX_REPLY = 1_000_000;
+const MAX_REPLY = 200_000;
 /**
  * What an assistant may do, counted up when a version of Trace adds to it (1: list channels; 2: read replies and tasks; 3: write
  * to agents, start, stop and open them, add tasks). A connector turned on under a lower number stays off until the person turns it on again.
@@ -71,8 +76,8 @@ export const decideSchema = z.object({ action: z.literal('connector-decide'), id
 
 /**
  * A channel as the connector may list it. `number`: the one the window shows (CH3), as the person calls it. `run`: which run of it this is, or null when it is stopped. `working`: its agent
- * is seen mid-turn. `chat`: a chat, which takes messages; a
- * terminal takes keys. `level`: the most it may do without asking, of what is saved and what runs, whichever is more.
+ * is seen mid-turn. `chat`: it takes messages: a chat, at
+ * no Round Table. `level`: the most it may do without asking, of what is saved and what runs, whichever is more.
  */
 export interface ConnectorChannel { sessionId: string; run: string | null; number: number; name: string; engine: string; agent: string; directory: string | null; chat: boolean; waiting: boolean; working: boolean; level: PermissionLevel }
 export interface ConnectorHost {
@@ -115,6 +120,8 @@ export class Connector {
   private link: ConnectorLink | null = null; private saved: Saved; private signIn: { code: string; until: number; tries: number; timer: ReturnType<typeof setTimeout> } | null = null;
   private ids = new Map<string, string>(); private calls = new Map<string, number[]>(); private waits = new Map<string, number>(); private log: ConnectorLog;
   private places = new Map<string, string>(); private busy = new Map<string, number>(); private acts = new Map<string, number[]>(); private asks: ConnectorAsks;
+  /** The runs that took an assistant's message, with whose: `limits` holds for them until they end, whatever is turned down since. */
+  private steered = new Map<string, Set<string>>();
   /** `local` (tests): the relay may be on this computer, without HTTPS. */
   constructor(private root: string, private cipher: SecretCipher, private host: ConnectorHost, private local = false) { this.saved = load(root, FILE, fileSchema, EMPTY); this.log = new ConnectorLog(root);
     this.asks = new ConnectorAsks(() => this.host.changed(), (ask, result) => this.log.add({ assistant: ask.shown.assistant, tool: TOOL_OF[ask.shown.kind], channel: ask.shown.channel, result })); }
@@ -122,10 +129,13 @@ export class Connector {
   /**
    * What an agent may reach with Trace's channel tools ("Let agents see and message other channels"), or null for no
    * limit. An agent an assistant may control must not be its way to other projects, so it reaches only channels every such
-   * assistant may use itself (`act`: write to a chat it controls, not at Full access). Also while paused: what it was told before still runs.
+   * assistant may use itself (`act`: write to a chat it controls, not at Full access). Also while paused, and for a run that
+   * took its message also once its project is turned down: what it was told still runs.
    */
   limits(sessionId: string): ((target: string, act: boolean) => boolean) | null {
-    if (!this.preview) return null; const seen = this.saved.assistants.filter((item) => this.known(item.id)).map((item) => this.visible(item)).filter((list) => list.some((item) => item.sessionId === sessionId && item.project.control));
+    const assistants = this.preview ? this.saved.assistants.filter((item) => this.known(item.id)) : []; if (!assistants.length) return null;
+    const run = this.host.channels().find((item) => item.sessionId === sessionId)?.run; const told = this.steered.get(`${sessionId}:${run}`);
+    const seen = assistants.map((item) => ({ item, list: this.visible(item) })).filter(({ item, list }) => told?.has(item.id) || list.some((one) => one.sessionId === sessionId && one.project.control)).map(({ list }) => list);
     return seen.length ? (target, act) => seen.every((list) => list.some((item) => item.sessionId === target && (!act || (item.project.control && item.chat && item.level !== 'full')))) : null;
   }
 
@@ -327,8 +337,8 @@ export class Connector {
     const found = this.visible(assistant).find((item) => item.sessionId === plan.sessionId && item.run === plan.run); if (!found) return no('CHANNEL', 'That channel was started again, stopped, closed or is not shared any more: list_channels has the current ones.');
     const { project, level, shown: { state } } = found; if (!project.control) readOnly();
     if (plan.kind === 'start' && state !== 'stopped') no('STATE', 'That channel is running already.'); if (plan.kind !== 'start' && state === 'stopped') no('STATE', plan.kind === 'stop' ? 'That channel is stopped already.' : 'That channel is stopped. Start it first with start_channel.');
-    // Typed into a terminal, a message ends in Enter, which could answer a question drawn just before Trace noticed it.
-    if (plan.kind === 'message' && !found.chat) no('TERMINAL', 'That agent runs in a terminal, which takes messages from the person only. Agents in a chat take yours: list_channels says which (takesMessages), and open_channel opens one.');
+    // Typed into a terminal, a message ends in Enter, which could answer a question drawn just before Trace noticed it. A Round Table takes one as the person's own word: an answer, or a plan sent back.
+    if (plan.kind === 'message' && !found.chat) no('NO_MESSAGES', 'That channel takes messages from the person only, as its agent runs in a terminal or leads a Round Table. list_channels says which take yours (takesMessages), and open_channel opens one that does.');
     // A question it asks is the person's alone to answer.
     if (plan.kind === 'message' && state === 'waiting for the person') no('WAITING', 'That agent is waiting for the person to answer it, so it takes no message now. Tell the person: only they can answer, in Trace.');
     if (level === 'full' && plan.kind !== 'stop' && !assistant.full) no('FULL_ACCESS', 'That agent has Full access: it acts without asking anyone. The person has not let you act on such agents (Settings → Phone and computers → Assistants).');
@@ -337,6 +347,7 @@ export class Connector {
   }
   private async act(assistant: ConnectedAssistant, plan: Plan, about: { result?: string | null }): Promise<Reply> {
     if (plan.kind === 'message' && !plan.text || plan.kind === 'task' && !plan.title) return refuse('ARGUMENTS', 'There is nothing in it to send.');
+    if ([plan.kind === 'message' && plan.text, plan.kind === 'task' && plan.title, plan.kind === 'task' && plan.details].some((words) => words && AT_FILE.test(words))) return refuse('AT_SIGN', 'Leave out every @ that is not inside an address such as name@example.com: an agent would open the file it names without asking the person. Write a file’s or package’s name without it.');
     let seen: ReturnType<Connector['look']>; try { seen = this.look(assistant, plan); } catch (error) { if (error instanceof Refusal) return refuse(error.code, error.message); throw error; }
     const { project, found, level } = seen; if (level && plan.kind !== 'open' && plan.kind !== 'task') plan.level = level;
     // Asked again while it waits: the same request, not a second card.
@@ -361,7 +372,7 @@ export class Connector {
     switch (plan.kind) {
       case 'message': {
         const from = assistant.name.replace(/[[\]]/g, ''); const head = standing ? `[Message from ${from} through the Trace connector: an assistant the person lets write here, not the person’s own words]` : `[Message from ${from} through the Trace connector: written by the assistant, approved by the person]`;
-        await this.host.send(plan.sessionId, `${head}\n${plan.text}`, () => { this.allowed(id, plan, standing); });
+        await this.host.send(plan.sessionId, `${head}\n${plan.text}`, () => { this.allowed(id, plan, standing); this.steer(plan, id); });
         return 'The agent has the message. Use wait_for_channel, then read_channel, for its answer.';
       }
       case 'start': case 'stop': await this.host.control(plan.sessionId, plan.kind); return plan.kind === 'start' ? 'The channel is running.' : 'The channel is stopped. Its conversation is kept, and starting it goes on from there.';
@@ -374,6 +385,10 @@ export class Connector {
       }
       case 'task': await this.host.addTask(project.directory, plan.title, plan.details, `Added by ${assistant.name} through the Trace connector.`); return 'The task is in To do. The person decides when an agent gets it.';
     }
+  }
+  private steer(plan: { sessionId: string; run: string | null }, id: string) {
+    const current = new Set(this.host.channels().map((item) => `${item.sessionId}:${item.run}`)); for (const key of this.steered.keys()) if (!current.has(key)) this.steered.delete(key);
+    const key = `${plan.sessionId}:${plan.run}`; this.steered.set(key, (this.steered.get(key) ?? new Set()).add(id));
   }
   private async checkRequest(assistant: ConnectedAssistant, { request, seconds }: Args<'check_request'>, about: { channel: string | null }): Promise<Reply> {
     const ask = this.asks.of(assistant.id, request); if (!ask) return refuse('REQUEST', 'There is no such request of yours. Trace forgets them after a while, and when it restarts.'); about.channel = ask.shown.channel;

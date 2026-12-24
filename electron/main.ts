@@ -2474,7 +2474,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
         const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); const saved = new Map((storage?.load()?.sessions ?? []).map((session) => [session.id, session.config]));
         // A bot's chat may still hold a tile saved by an earlier Trace. Bots that cannot be read stop the answer, rather than let one through.
         return connectorChannels({ list: channelList(), all: workspaceChannels(), botChats: new Set((bots?.store.bots() ?? []).map((bot) => bot.chatSessionId)), run: (id) => running.get(id) ?? null, agent: (id, engine) => agentName(id, engine as ChannelEngine),
-          chat: (id) => { const config = saved.get(id); return running.has(id) ? manager.chatState(id) !== null : Boolean(config && isChatRun(config)); },
+          chat: (id) => { const config = saved.get(id); return running.has(id) ? manager.chatState(id) !== null : Boolean(config && isChatRun(config)); }, table: (id) => manager.seatedAtTable(id),
           waiting: (id) => Boolean(channelTools.waitingOf(id)) || manager.chatState(id)?.awaiting === true, working: (id) => manager.midTurn(id),
           // A change saved now holds for a terminal from its next start, so both count.
           levels: (id) => { const config = saved.get(id); return [config && isAgentConfig(config) ? permissionLevel(config) : null, manager.levelOf(id)]; } });
@@ -2485,7 +2485,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       // Straight to the chat, past the hold for a terminal's half-written line (drafts), and looked at again once Undo's snapshot is taken.
       send: async (sessionId, text, still) => {
         const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
-        await turnGate.deliver(sessionId, true, () => { still(); manager.chatRemote({ action: manager.leadsTable(run.runId) ? 'table-send' : 'send', sessionId, runId: run.runId, text, images: [] }); });
+        await turnGate.deliver(sessionId, true, () => { still(); manager.chatRemote({ action: 'send', sessionId, runId: run.runId, text, images: [] }); });
       }, control: (sessionId, control) => controlChannel(sessionId, control),
       open: async (engine, directory) => {
         const before = new Set(workspaceChannels().map((channel) => channel.id)); await addChannel(engine, true, undefined, undefined, directory);

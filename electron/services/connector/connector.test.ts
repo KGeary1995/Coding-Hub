@@ -285,8 +285,14 @@ describe('the Trace connector', () => {
   });
 
   it('writes to chats only, never into a terminal, whose Enter could answer a question', async () => {
-    const { near, use, id, set, unasked, open } = await control(); unasked(); set({ chat: false }); expect(await use('send_message', { channel: await id(), text: 'x' })).toEqual({ code: 'TERMINAL' }); expect(await use('stop_channel', { channel: await id() })).toMatchObject({ status: 'done' });
-    set({}); unasked(false); await use('send_message', { channel: await id(), text: 'x' }); set({ chat: false }); await expect(near.connector.decide(open()[0].id, true)).rejects.toThrow(/terminal/); expect(near.world.send).not.toHaveBeenCalled();
+    const { near, use, id, set, unasked, open } = await control(); unasked(); set({ chat: false }); expect(await use('send_message', { channel: await id(), text: 'x' })).toEqual({ code: 'NO_MESSAGES' }); expect(await use('stop_channel', { channel: await id() })).toMatchObject({ status: 'done' });
+    set({}); unasked(false); await use('send_message', { channel: await id(), text: 'x' }); set({ chat: false }); await expect(near.connector.decide(open()[0].id, true)).rejects.toThrow(/from the person only/); expect(near.world.send).not.toHaveBeenCalled();
+  });
+
+  it('takes no @ that could open a file in an agent’s conversation, also in a task', async () => {
+    const { use, id, open } = await control(); const project = ((await use('list_channels')) as unknown as { projects: { id: string }[] }).projects[0].id;
+    for (const text of ['@/etc/hosts', 'see @../x', 'a\n@"/a b"', '。@x', '(@x)', '`@x`', 'x:@y']) { expect(await use('send_message', { channel: await id(), text }), text).toEqual({ code: 'AT_SIGN' }); expect(await use('add_task', { project, title: 'T', details: text }), text).toEqual({ code: 'AT_SIGN' }); }
+    expect(await use('add_task', { project, title: '@x' })).toEqual({ code: 'AT_SIGN' }); expect(open()).toEqual([]); expect(await use('send_message', { channel: await id(), text: 'Mail me@example.com' })).toMatchObject({ status: 'waiting for the person' });
   });
 
   it('looks once more at the moment a message goes in, and before a channel it added is started', async () => {
@@ -315,9 +321,12 @@ describe('the Trace connector', () => {
   });
 
   it('keeps an agent it may control from being its way to other channels', async () => {
-    const { near, share, grant, far } = await control(); const { world, connector } = near; share(at('other')); world.channels = [near.channel('one', at('app')), near.channel('peer', at('app')), near.channel('strong', at('app'), { level: 'full' }), near.channel('terminal', at('app'), { chat: false }), near.channel('read', at('other')), near.channel('private', at('secret')), near.channel('custom', at('app'), { engine: 'custom' })];
+    const { near, share, grant, far, use } = await control(); const { world, connector } = near; share(at('other')); world.channels = [near.channel('one', at('app')), near.channel('peer', at('app')), near.channel('strong', at('app'), { level: 'full' }), near.channel('terminal', at('app'), { chat: false }), near.channel('read', at('other')), near.channel('private', at('secret')), near.channel('custom', at('app'), { engine: 'custom' })];
     const reach = (from: string) => { const may = connector.limits(from); return may && world.channels.map((item) => `${item.sessionId}${may(item.sessionId, false) ? ' read' : ''}${may(item.sessionId, true) ? ' write' : ''}`); };
     expect(reach('one')).toEqual(['one read write', 'peer read write', 'strong read', 'terminal read', 'read read', 'private', 'custom']); expect(reach('read')).toBeNull(); expect(reach('private')).toBeNull();
+    // A run that took a message keeps its limit when the project is turned down, until it is started again.
+    share(at('app')); expect(reach('one')).toBeNull(); share(at('app'), 'control'); const { channels } = await use('list_channels') as unknown as { channels: { id: string }[] }; await use('send_message', { channel: channels[0].id, text: 'go' }); await connector.decide(connector.status().asks[0].id, true); share(at('app'));
+    expect(reach('one')).toEqual(['one read', 'peer read', 'strong read', 'terminal read', 'read read', 'private', 'custom']); expect(reach('peer')).toBeNull(); world.channels[0] = near.channel('one', at('app'), { run: 'r2' }); expect(reach('one')).toBeNull(); share(at('app'), 'control');
     // Two assistants: only what both may use. Paused changes nothing; disconnected, there is no limit.
     const code = near.ask({ action: 'connector-sign-in', open: true }).signIn!.code; const other = (await far.code(code, 'chatgpt.com', 'ChatGPT') as { value: { grant: string } }).value.grant; share(at('app'), 'control', other); expect(reach('one')).toContain('read'); connector.pause(); expect(reach('one')).toContain('peer read write');
     near.ask({ action: 'connector-disconnect', id: grant }); near.ask({ action: 'connector-disconnect', id: other }); expect(reach('one')).toBeNull();
@@ -325,10 +334,11 @@ describe('the Trace connector', () => {
 });
 
 describe('connectorChannels', () => {
-  const facts = (more: Partial<ChannelFacts> = {}): ChannelFacts => ({ list: [{ channel: 1, sessionId: 'a', name: 'A', engine: 'claude' }, { channel: 2, sessionId: 'bot', name: 'Bot', engine: 'claude' }], all: [{ id: 'a', engine: 'claude', directory: '/p' }, { id: 'seat', engine: 'codex', seatedAt: 'a', directory: '/p' }], botChats: new Set(['bot']), run: () => 'r', agent: () => 'Claude Code', chat: () => true, waiting: () => false, working: () => false, levels: () => ['ask', null], ...more });
+  const facts = (more: Partial<ChannelFacts> = {}): ChannelFacts => ({ list: [{ channel: 1, sessionId: 'a', name: 'A', engine: 'claude' }, { channel: 2, sessionId: 'bot', name: 'Bot', engine: 'claude' }], all: [{ id: 'a', engine: 'claude', directory: '/p' }, { id: 'seat', engine: 'codex', seatedAt: 'a', directory: '/p' }], botChats: new Set(['bot']), run: () => 'r', agent: () => 'Claude Code', chat: () => true, table: () => false, waiting: () => false, working: () => false, levels: () => ['ask', null], ...more });
   it('takes a Round Table as one channel: any seat’s wait, work and highest level, and a custom seat makes it one', () => {
-    expect(connectorChannels(facts())).toEqual([{ sessionId: 'a', run: 'r', number: 1, name: 'A', engine: 'claude', agent: 'Claude Code', directory: '/p', chat: true, waiting: false, working: false, level: 'ask' }]);
+    expect(connectorChannels(facts())).toEqual([{ sessionId: 'a', run: 'r', number: 1, name: 'A', engine: 'claude', agent: 'Claude Code', directory: '/p', chat: false, waiting: false, working: false, level: 'ask' }]);
+    const alone = { all: [{ id: 'a', engine: 'claude' }] }; expect(connectorChannels(facts(alone))[0].chat).toBe(true); expect(connectorChannels(facts({ ...alone, table: () => true }))[0].chat).toBe(false);
     expect(connectorChannels(facts({ waiting: (id) => id === 'seat', working: (id) => id === 'seat', levels: (id) => id === 'seat' ? ['edits', 'full'] : ['auto'] }))[0]).toMatchObject({ waiting: true, working: true, level: 'full' });
-    expect(connectorChannels(facts({ chat: (id) => id !== 'seat' }))[0].chat).toBe(false); for (const engine of ['custom', 'shell']) expect(connectorChannels(facts({ all: [{ id: 'a', engine: 'claude' }, { id: 'seat', engine, seatedAt: 'a' }] }))[0]).toMatchObject({ engine, directory: null });
+    expect(connectorChannels(facts({ ...alone, chat: () => false }))[0].chat).toBe(false); for (const engine of ['custom', 'shell']) expect(connectorChannels(facts({ all: [{ id: 'a', engine: 'claude' }, { id: 'seat', engine, seatedAt: 'a' }] }))[0]).toMatchObject({ engine, directory: null });
   });
 });

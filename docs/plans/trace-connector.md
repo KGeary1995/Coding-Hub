@@ -18,6 +18,7 @@ An assistant that runs in the cloud (Claude Duet, OpenAI's dots) can see what th
 - Read or change settings, shared rules, memory, bots, routines, files, Git, screens or other computers.
 - Reach a plain terminal channel: text typed there is a command.
 - Type into any terminal, an agent's too: a message there ends in Enter, which could answer a question drawn a moment before Trace notices it.
+- Write to a Round Table: it takes a message as the person's own word, such as an answer to a blocked builder or a plan sent back.
 
 ## 2. The parts
 
@@ -89,7 +90,7 @@ Rules:
 | `read_channel` | Read | The last 1 to 5 replies, at most 20,000 characters together; the start of the oldest is what is left out |
 | `wait_for_channel` | Read | At most 45 seconds a call and 3 at once; the assistant asks again. Answers at once when the agent is not working. What it may see is checked again when the wait ends |
 | `list_tasks` | Read | At most 50, open ones first. The first 1,000 characters of the details and the last 1,000 of the notes |
-| `send_message` | Control | One running **chat**, at most 4,000 characters. An agent in a terminal can be read, started and stopped, not written to; `list_channels` says which take messages |
+| `send_message` | Control | One running **chat**, at most 4,000 characters. An agent in a terminal, or a Round Table, can be read, started and stopped, not written to; `list_channels` says which take messages |
 | `start_channel`, `stop_channel` | Control | A started channel goes on with its conversation |
 | `open_channel` | Control | A new Claude Code, Codex or Gemini CLI chat in a project, at the level a new channel has (Allow edits), and started. One that turns out to have Full access is not started |
 | `add_task` | Control | Goes to To do, marked with the assistant's name. Never sent to an agent by itself |
@@ -105,9 +106,9 @@ Channel ids are random and belong to one run, so an approved message cannot reac
 
 **Full access channels** can be read if their project allows it. An assistant may message or start one only when the person turned on **May act on agents with Full access** for that assistant (off at first for every one). An agent there acts without asking, so the person's yes is the only check left: **Don't ask me** never covers it, and its card says so. The level is the highest of any seat's, as saved and as it runs.
 
-**How a message arrives.** Trace, not the assistant, writes the first line: `[Message from Claude through the Trace connector: written by the assistant, approved by the person]`, or, without asking, `[… an assistant the person lets write here, not the person’s own words]`. The text always follows on its own line, so it cannot start a slash command or `!` shell line. Control, escape and invisible characters are removed before the person sees it, so what is shown is what is sent, and it cannot end a paste early or press a key. Long gaps are closed up and the length is shown, so an end far below is not missed. A channel waiting for the person takes no message. Everything is looked at once more at the moment the message goes in, so **Pause** a moment before still stops it.
+**How a message arrives.** Trace, not the assistant, writes the first line: `[Message from Claude through the Trace connector: written by the assistant, approved by the person]`, or, without asking, `[… an assistant the person lets write here, not the person’s own words]`. The text always follows on its own line, so it cannot start a slash command or `!` shell line. Control, escape and invisible characters are removed before the person sees it, so what is shown is what is sent, and it cannot end a paste early or press a key. A text with an `@` that could start a file's name is refused, in tasks too: Claude Code puts such a file into the conversation without asking, past the agent's level (seen with 2.1.354; not tried with Codex and Gemini CLI, which get the same rule). Long gaps are closed up and the length is shown, so an end far below is not missed. A channel waiting for the person takes no message. Everything is looked at once more at the moment the message goes in, so **Pause** a moment before still stops it.
 
-**Not through another agent.** With **Let agents see and message other channels** on, an agent could read or write to channels of any project, and so be an assistant's way there. While a connected assistant may control an agent's project, that agent reaches only channels the assistant may use too, and writes only to chats it controls, never at Full access. Files, commands and the network stay under the agent's own permission level.
+**Not through another agent.** With **Let agents see and message other channels** on, an agent could read or write to channels of any project, and so be an assistant's way there. While a connected assistant may control an agent's project, that agent reaches only channels the assistant may use too, and writes only to chats it controls, never at Full access. A run that took the assistant's message keeps that limit until it ends, also when the project is turned down. Files, commands and the network stay under the agent's own permission level.
 
 **What goes out.** `redactOutgoing` runs over replies and tasks, which catches known shapes of keys and not every secret. It runs before a text is cut to length, and after invisible characters are taken out, so neither leaves half a key. When something fails, the assistant is told only that, as an error can quote an agent's output; the person sees the rest. Replies are marked as an agent's words, to be treated as data. Trace adds no file contents, paths, account names or usage, **but a reply is passed on as the agent wrote it, and can quote any of them.**
 
@@ -164,7 +165,9 @@ Not known:
 - Whether claude.ai and chatgpt.com check the `state` they send with a sign-in. If one does not, someone could try to have the person's account finish a sign-in the person did not start; it would still need the code from Trace's screen.
 
 Known limits:
-- An assistant can ask an agent for anything its permission level lets it read, a file outside the project too, and read the answer. The projects chosen limit which agents it reaches, not what those agents can reach.
+- An assistant can ask an agent for anything its permission level lets it read, a file outside the project too, and read the answer. The projects chosen limit which agents it reaches, not what those agents can reach. With **Don't ask me**, an agent at Allow edits can change a script and then run it as a check, so that switch in effect lets the assistant have code run on the computer.
+- An agent's task tools also list the tasks of a project whose folder contains its own.
+- Secrets are found by their shape or the name beside them. A password in plain words is not found.
 - A card shows the channel's number as it was when asked. If the person reorders channels meanwhile, the act stays bound to the channel it was asked for.
 - The 256 KB limit is on a message as it is after decompression, as Node's WebSocket gives no way to refuse compression.
 - A level switched inside a terminal agent's own CLI (such as with Shift+Tab in Claude Code) is not seen by Trace, which knows the level it started the agent with or changed itself.
@@ -185,7 +188,7 @@ Known limits:
 2. The first version only reads (step 3). **Replaced by 5.**
 3. **Full access channels** may be messaged by Claude Duet, under section 6's rules. The draft had recommended never in the first version. The switch is per assistant and off until the owner turns it on.
 4. **The owner alone** gets it at first, until both security reviews are done.
-5. **The first version controls Trace, not only reads.** In the owner's words: "The first version should be ready to go so I can open Duet or Dot on my phone and fully control trace". Built as: message, start, stop, open and add tasks, each with a tap, or without one for 7 days where the owner says so. Raising a permission level and answering an agent's own prompts stay out, as an assistant that is misled by a web page could otherwise remove the last check there is. After the second review, messages go to chats only, not to agents in a terminal.
+5. **The first version controls Trace, not only reads.** In the owner's words: "The first version should be ready to go so I can open Duet or Dot on my phone and fully control trace". Built as: message, start, stop, open and add tasks, each with a tap, or without one for 7 days where the owner says so. Raising a permission level and answering an agent's own prompts stay out, as an assistant that is misled by a web page could otherwise remove the last check there is. After the second review, messages go to chats only, not to agents in a terminal or to Round Tables.
 
 ## Found while writing this
 
