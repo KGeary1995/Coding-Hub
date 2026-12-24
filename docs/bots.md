@@ -264,8 +264,7 @@ unattended run gets no hooks, channel tools or shared-memory server (it gets its
 
 **When the runner is not running:** Trace starts it for routines only when **Keep channels running after Trace quits**
 is on (as for channels: on by default in an installed Trace; a source run needs `CODING_HUB_RUNNER=1`), and only for a
-table with something to run. With it off, or with herdr-core holding channels (background-runner.md section 9),
-routines run only while Trace runs, and catch up when it opens.
+table with something to run. With it off, routines run only while Trace runs, and catch up when it opens.
 
 **Stop all channels and quit** (the tray; the owner's decision of 2026-12-07) stops routines too
 (`BotService.stopRunnerRoutines`, from the shutdown in `main.ts`): Trace stops its clock, waits for runner work already
@@ -819,6 +818,8 @@ cannot grant the commands to any other routine, and once the person changes the 
 any other. A later change to a template's text leaves routines made from the earlier text without their list. The routine
 editor says so: it names the commands with "Edits to this instruction remove the read-only commands it may run", and
 once the instruction differs, that it no longer has them (Cancel keeps them).
+
+**Codex at Ask can read outside the bot's folder:** its read-only sandbox stops changes, not reading. The bot's settings say so. The owner kept this on 2026-12-23.
 
 **Codex** has no such list: its run on its own at Ask is `codex exec -s read-only`, and Codex's `network_access` setting
 applies only to the workspace-write sandbox (nothing in `codex exec --help` 0.174 or its config opens the network to

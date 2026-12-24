@@ -21,6 +21,7 @@ import { osc52Text, unwrapCopied, type CopiedRow } from './copy-text';
 import { inputPieces } from '../../shared/input-pieces';
 import { forgetTerminalInput, noteTerminalInput } from '../state/terminal-mentions';
 import { onScreenReader, screenReaderOn } from '../state/screen-reader';
+import { onTerminalContrast, terminalContrast } from '../state/terminal-contrast';
 
 const MAC = /Mac/.test(navigator.userAgent);
 const WINDOWS = /Windows/.test(navigator.userAgent);
@@ -103,6 +104,7 @@ interface TerminalEntry { terminal: Terminal; element: HTMLDivElement; fit: FitA
 const terminals = new Map<string, TerminalEntry>();
 // Screen reader support (state/screen-reader.ts) reaches open terminals at once, not only new ones.
 onScreenReader((on) => { for (const entry of terminals.values()) entry.terminal.options.screenReaderMode = on; });
+onTerminalContrast((ratio) => { for (const entry of terminals.values()) entry.terminal.options.minimumContrastRatio = ratio; });
 useHubStore.subscribe((state, previous) => {
   // Terminals made before the preferences loaded, or before the setting changed, follow it now.
   if (state.preferences.terminalWebGL !== previous.preferences.terminalWebGL) for (const entry of terminals.values()) setWebGL(entry, webglWanted());
@@ -179,7 +181,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   element.className = 'terminal-surface';
   container?.appendChild(element);
   const terminal = new Terminal({
-    disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true, screenReaderMode: screenReaderOn(),
+    disableStdin: true, cursorBlink: false, scrollback: 5000, allowProposedApi: true, screenReaderMode: screenReaderOn(), minimumContrastRatio: terminalContrast(),
     windowsPty: windowsPty(WINDOWS, window.codingHub?.windowsBuild),
     fontFamily: TERMINAL_FONT,
     fontSize: terminalFont(), lineHeight: 1.45,
@@ -203,7 +205,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
     // Enter on its own is the person sending their message, and with it any images they attached.
     if (data === '\r') markPastedImagesSent(session.id);
     // A line starting with @Hermes or @Codex seats an agent only in a chat: here the tile says so, and the line still goes to the CLI.
-    noteTerminalInput(session.id, data);
+    noteTerminalInput(session.id, data, session.config.engine === 'custom' ? session.config.agentId : session.config.engine);
     void writeTerminal(session.id, data);
   });
   // The CLI's terminal title says what it is working on (Claude Code's task summary).

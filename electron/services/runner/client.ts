@@ -13,7 +13,7 @@ export const REQUEST_TIMEOUT_MS = 10_000;
  */
 export class RunnerPty {
   cols: number; rows: number; private data: Listener<string>[] = []; private errors: Listener<string>[] = []; private redraws: Listener<string>[] = []; private exits: Listener<{ exitCode: number; signal?: number }>[] = []; ended = false;
-  /** How it ended, told to a listener that comes later (PtyManager listens only once take has returned), as HerdrPty does. */
+  /** How it ended, told to a listener that comes later (PtyManager listens only once take has returned). */
   private exit: { exitCode: number; signal?: number } | null = null;
   /**
    * A chat being taken up (RunnerClient.adoptChat): its output is kept here, not passed on, until something listens.
@@ -99,15 +99,6 @@ export class RunnerClient {
         }
       });
       socket.once('connect', () => socket.write(encode(Kind.hello, 0, { version: RUNNER_PROTOCOL, secret: this.secret })));
-    });
-  }
-
-  /** Asks a runner on another protocol (one an update left behind) to close once its terminals end. */
-  static async drainOld(address: string, secret: string) {
-    await new Promise<void>((resolve) => {
-      const socket = net.connect(address); const done = () => { socket.destroy(); resolve(); };
-      socket.on('error', done); setTimeout(done, 3000).unref?.();
-      socket.once('connect', () => { socket.write(encode(Kind.hello, 0, { version: RUNNER_PROTOCOL, secret })); socket.write(encode(Kind.drain, 0)); setTimeout(done, 200); });
     });
   }
 

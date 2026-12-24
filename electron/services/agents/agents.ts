@@ -31,6 +31,7 @@ const requestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('agent-save'), definition: z.unknown(), replaces: z.string().regex(AGENT_ID).optional() }).strict(),
   z.object({ action: z.literal('agent-remove'), id: z.string().regex(AGENT_ID) }).strict(),
   z.object({ action: z.literal('agent-activate'), id: z.string().regex(AGENT_ID) }).strict(),
+  z.object({ action: z.literal('agent-deactivate'), id: z.string().regex(AGENT_ID) }).strict(),
   z.object({ action: z.literal('agent-test'), definition: z.unknown() }).strict(),
   z.object({ action: z.literal('agent-draft'), command: programCommand }).strict(),
   z.object({ action: z.literal('agent-models'), id: z.string().regex(AGENT_ID) }).strict(),
@@ -285,7 +286,7 @@ export class CustomAgents implements SyncedAgents {
     const read = this.read(id);
     if (!read) throw new HubError('AGENT_MISSING', 'This channel’s agent was removed. Add it again under Settings → Agents, or close the channel.');
     if (!read.definition) throw new HubError('AGENT_INVALID', `${read.problem} Fix it under Settings → Agents.`);
-    if (this.confirmed()[id] !== definitionHash(read.definition)) throw new HubError('AGENT_NOT_CONFIRMED', `${read.definition.name} changed or came from another computer, so it needs your confirmation before it runs. Open Settings → Agents, open the agent and choose Turn on.`);
+    if (this.confirmed()[id] !== definitionHash(read.definition)) throw new HubError('AGENT_NOT_CONFIRMED', `${read.definition.name} is off: it was turned off, changed or came from another computer, so it needs your confirmation before it runs. Open Settings → Agents, open the agent and choose Turn on.`);
     return { definition: read.definition, executable: await findProgram(read.definition.program.command, env) };
   }
 
@@ -425,6 +426,8 @@ export class CustomAgents implements SyncedAgents {
     if (request.action === 'agent-ready') return this.addReady(request.id);
     if (request.action === 'agent-remove') { this.remove(request.id); return this.list(); }
     if (request.action === 'agent-activate') return this.activate(request.id);
+    // Turned off: its confirmation is dropped, so no channel starts with it until Turn on asks again. One running goes on.
+    if (request.action === 'agent-deactivate') { this.setConfirmed(request.id, null); return this.list(); }
     if (request.action === 'agent-test') return this.test(request.definition);
     if (request.action === 'agent-models') return this.models(request.id);
     if (request.action === 'agent-conversations') return this.conversations(request.id, request.directory);

@@ -310,6 +310,7 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, nameE
           <label className="ui-field">Its chat may<select aria-label="Bot permission" value={form.permissions} onChange={(e) => level('permissions', e.target.value as BotLevel)}>{Object.entries(LEVELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
           <label className="ui-field">Routines may<select aria-label="Routine permission" value={form.routineLevel} onChange={(e) => level('routineLevel', e.target.value as BotLevel)}>{Object.entries(LEVELS).filter(([key]) => ORDER[key as BotLevel] <= ORDER[form.permissions]).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
         </div>
+        {form.engine.engine === 'codex' && (form.permissions === 'ask' || form.routineLevel === 'ask') && <p className="ui-hint">At Ask, Codex cannot change files without asking, but it can read files outside the bot’s folder.</p>}
         <p className="ui-hint">A routine sent to the chat runs that turn at what routines may do; the chat goes back to its own level when the turn ends.</p>
         <div className="bot-number-pair">
           <NumberField label="Runs a day, at most" aria="Runs a day" min={1} max={200} value={form.budgets.runsPerDay} onChange={(runsPerDay) => setForm({ ...form, budgets: { ...form.budgets, runsPerDay } })} />

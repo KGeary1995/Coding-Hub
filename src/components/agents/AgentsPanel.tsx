@@ -113,7 +113,7 @@ function AgentRow({ agent, busy, onEdit, onActivate }: { agent: AgentEntry; busy
   const state = agent.problem ? { word: 'Needs a fix', tone: 'warning' } : agent.active ? { word: 'On', tone: 'success' } : { word: 'Off', tone: 'neutral' };
   return <li className="ui-row">
     <EngineAvatar engine="custom" agentId={agent.id} size="" />
-    <span className="ui-row-main"><strong>{agent.look.name}</strong><small title={agent.problem ?? agent.program ?? undefined}>{agent.problem ?? (agent.active ? agent.program : agent.synced ? `${agent.synced.changed ? 'Changed on' : 'Added from'} your other computer (${agent.synced.from}). Check it, then turn it on.` : 'Changed or copied in: turn it on to confirm the command it runs.')}</small></span>
+    <span className="ui-row-main"><strong>{agent.look.name}</strong><small title={agent.problem ?? agent.program ?? undefined}>{agent.problem ?? (agent.active ? agent.program : agent.synced ? `${agent.synced.changed ? 'Changed on' : 'Added from'} your other computer (${agent.synced.from}). Check it, then turn it on.` : 'Turned off, changed or copied in: turn it on to confirm the command it runs.')}</small></span>
     <span className={`ui-badge dot ${state.tone}`}>{state.word}</span>
     {!agent.active && agent.definition && <button type="button" className="quiet-button small" disabled={busy} onClick={onActivate}><Power size={12} aria-hidden="true" />Turn on</button>}
     {agent.definition && <button type="button" className="quiet-button small" disabled={busy} onClick={onEdit}><Pencil size={12} aria-hidden="true" />Edit</button>}

@@ -1460,8 +1460,8 @@ export class PtyManager {
 
   private async terminate(run: ManagedRun): Promise<void> {
     const jobs = run.job ? this.dependencies.jobs : undefined;
-    // A held terminal whose process id its holder could not say (herdr-core reports none for some): no id is signalled
-    // (never 0); its holder ends it (HerdrPty.kill: hangup, terminate, kill).
+    // A held terminal whose process id its holder could not say: no id is signalled
+    // (never 0); its holder ends it.
     if (run.held && (!Number.isSafeInteger(run.pty.pid) || run.pty.pid <= 1)) {
       try { run.pty.kill(); } catch { /* Ended. */ }
       let timer: ReturnType<typeof setTimeout> | undefined;

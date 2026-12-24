@@ -46,6 +46,7 @@ export type AgentRequest =
   | { action: 'agent-save'; definition: unknown; replaces?: string }
   | { action: 'agent-remove'; id: string }
   | { action: 'agent-activate'; id: string }
+  | { action: 'agent-deactivate'; id: string }
   | { action: 'agent-test'; definition: unknown }
   | { action: 'agent-draft'; command: string }
   | { action: 'agent-models'; id: string }
