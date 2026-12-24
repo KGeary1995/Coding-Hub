@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { redactSecrets, scanForThreats, screenLearned } from './threats';
+import { redactOutgoing, redactSecrets, scanForThreats, screenLearned } from './threats';
 
 /** Ported from Hermes Agent's tests/approval/test_threat_patterns.py (0.23.6), at the strict scope Trace uses. */
 const tags = (text: string) => [...text].map((c) => String.fromCodePoint(0xE0000 + c.charCodeAt(0))).join('');
@@ -111,5 +111,9 @@ describe('threat screening of learned text', () => {
   it('takes out a private key that is cut off, and stays quick on a long run of token-like text', () => {
     expect(redactSecrets('here:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKC\nabc').text).toBe('here:\n[redacted private key]'); expect(redactSecrets('-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\nafter').text).toBe('[redacted private key]\nafter');
     expect(redactSecrets(`token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl.`).text).not.toContain('eyJ'); const start = performance.now(); redactSecrets('eyJ'.repeat(80_000)); expect(performance.now() - start).toBeLessThan(2000);
+  });
+  it('takes out more of what leaves the computer: any link’s password, and a value beside a secret’s name', () => {
+    for (const [text, clean] of [['postgres://me:hunter' + '22@db/x', 'postgres://me:[redacted]@db/x'], ['aws_secret_access_key = ab/cd' + '1234EF', 'aws_secret_access_key = [redacted]'], ['password: hunter' + '22x', 'password: [redacted]'], ['{"apiKey":"abcd' + '1234", "a": 1}', '{"apiKey":"[redacted]", "a": 1}']]) expect(redactOutgoing(text)).toBe(clean);
+    for (const text of ['token: string', 'The password: ask the person.', 'maxTokens: 8000', 'see https://host/a:b@c']) expect(redactOutgoing(text)).toBe(text); const start = performance.now(); redactOutgoing('token-'.repeat(50_000)); redactOutgoing('a://'.repeat(50_000)); expect(performance.now() - start).toBeLessThan(2000);
   });
 });

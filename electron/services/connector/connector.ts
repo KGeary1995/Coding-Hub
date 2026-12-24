@@ -12,7 +12,7 @@ import { HubError } from '../cli/engine-adapter';
 import { folderKey } from '../remote/project-folders';
 import type { SecretCipher } from '../remote/screen-sharing';
 import { load, save } from '../workbench/local-store';
-import { ConnectorAsks, type Ask, type AskState } from './asks';
+import { ConnectorAsks, Refusal, type Ask, type AskState } from './asks';
 import { ConnectorLink, type Asked, type Reply } from './link';
 import { ConnectorLog } from './log';
 
@@ -71,9 +71,10 @@ export const decideSchema = z.object({ action: z.literal('connector-decide'), id
 
 /**
  * A channel as the connector may list it. `number`: the one the window shows (CH3), as the person calls it. `run`: which run of it this is, or null when it is stopped. `working`: its agent
- * is seen mid-turn. `level`: the most it may do without asking, of what is saved and what runs, whichever is more.
+ * is seen mid-turn. `chat`: a chat, which takes messages; a
+ * terminal takes keys. `level`: the most it may do without asking, of what is saved and what runs, whichever is more.
  */
-export interface ConnectorChannel { sessionId: string; run: string | null; number: number; name: string; engine: string; agent: string; directory: string | null; waiting: boolean; working: boolean; level: PermissionLevel }
+export interface ConnectorChannel { sessionId: string; run: string | null; number: number; name: string; engine: string; agent: string; directory: string | null; chat: boolean; waiting: boolean; working: boolean; level: PermissionLevel }
 export interface ConnectorHost {
   channels(): ConnectorChannel[]; projects(): RemoteProject[];
   /** Every folder Trace knows as a project, those that are gone included: one inside a shared folder is not part of it. */
@@ -88,8 +89,8 @@ export interface ConnectorHost {
   /** The channel's next turn end, question for the person or stop. */
   wait(sessionId: string, seconds: number): Promise<WaitOutcome>;
   tasks(): Task[];
-  /** Types a message into a running channel; 'held' while the person is typing there, and `dropped` when it then never goes in. */
-  send(sessionId: string, text: string, dropped: (reason: string) => void): Promise<'sent' | 'held'>;
+  /** Gives a running chat a message. `still` is called at the very moment it goes in, and throws when it may not any more. */
+  send(sessionId: string, text: string, still: () => void): Promise<void>;
   control(sessionId: string, control: 'start' | 'stop'): Promise<void>;
   /** Adds a stopped chat channel in a project, and gives its session. */
   open(engine: 'claude' | 'codex' | 'gemini', directory: string): Promise<string>;
@@ -117,6 +118,16 @@ export class Connector {
   /** `local` (tests): the relay may be on this computer, without HTTPS. */
   constructor(private root: string, private cipher: SecretCipher, private host: ConnectorHost, private local = false) { this.saved = load(root, FILE, fileSchema, EMPTY); this.log = new ConnectorLog(root);
     this.asks = new ConnectorAsks(() => this.host.changed(), (ask, result) => this.log.add({ assistant: ask.shown.assistant, tool: TOOL_OF[ask.shown.kind], channel: ask.shown.channel, result })); }
+
+  /**
+   * What an agent may reach with Trace's channel tools ("Let agents see and message other channels"), or null for no
+   * limit. An agent an assistant may control must not be its way to other projects, so it reaches only channels every such
+   * assistant may use itself (`act`: write to a chat it controls, not at Full access). Also while paused: what it was told before still runs.
+   */
+  limits(sessionId: string): ((target: string, act: boolean) => boolean) | null {
+    if (!this.preview) return null; const seen = this.saved.assistants.filter((item) => this.known(item.id)).map((item) => this.visible(item)).filter((list) => list.some((item) => item.sessionId === sessionId && item.project.control));
+    return seen.length ? (target, act) => seen.every((list) => list.some((item) => item.sessionId === target && (!act || (item.project.control && item.chat && item.level !== 'full')))) : null;
+  }
 
   start() { if (this.preview && this.on) this.connect(); }
   stop() { this.asks.withdraw(); this.endSignIn(); this.link?.stop(); this.link = null; }
@@ -251,13 +262,13 @@ export class Connector {
     if (name === 'check_request') return this.checkRequest(assistant, parsed.data as Args<'check_request'>, about);
     if (name === 'open_channel' || name === 'add_task') {
       const asked = parsed.data as Args<'open_channel'> | Args<'add_task'>; const place = this.own(assistant).find((item) => this.placeId(item) === asked.project); if (!place) return refuse('PROJECT', 'There is no such project now: list_channels has the ones you may use.');
-      return this.act(assistant, 'agent' in asked ? { kind: 'open', directory: place.directory, engine: asked.agent } : { kind: 'task', directory: place.directory, title: this.said(asked.title).replace(/\s+/g, ' '), ...(asked.details ? { details: this.said(asked.details) } : {}) }, about);
+      return this.act(assistant, 'agent' in asked ? { kind: 'open', directory: place.directory, engine: asked.agent } : { kind: 'task', directory: place.directory, title: this.said(asked.title).replace(/\s+/g, ' '), ...(asked.details ? { details: this.close(asked.details) } : {}) }, about);
     }
     // The same answer for a channel that is not there and one it may not see.
     const missing = () => refuse('CHANNEL', 'There is no such channel now. A channel’s id changes when it is started again: list_channels has the current ones.');
     const { channel } = parsed.data as { channel: string };
     const found = this.visible(assistant).find((item) => item.shown.id === channel); if (!found) return missing(); about.channel = found.label;
-    if (name === 'send_message' || name === 'start_channel' || name === 'stop_channel') return this.act(assistant, { kind: name === 'send_message' ? 'message' : name === 'start_channel' ? 'start' : 'stop', sessionId: found.sessionId, run: found.run, ...(name === 'send_message' ? { text: this.said((parsed.data as Args<'send_message'>).text) } : {}) }, about);
+    if (name === 'send_message' || name === 'start_channel' || name === 'stop_channel') return this.act(assistant, { kind: name === 'send_message' ? 'message' : name === 'start_channel' ? 'start' : 'stop', sessionId: found.sessionId, run: found.run, ...(name === 'send_message' ? { text: this.close((parsed.data as Args<'send_message'>).text) } : {}) }, about);
     if (name === 'read_channel') {
       // A conversation keeps its replies when its channel moves: one written where this assistant may not look is left out.
       const near = this.near(assistant); const replies = this.host.replies(found.sessionId, (parsed.data as Args<'read_channel'>).replies); const given = replies.filter((reply) => reply.folders.length > 0 && reply.folders.every(near));
@@ -276,6 +287,8 @@ export class Connector {
     const control = new Set(assistant.control.map(folderKey)); const unasked = new Set(assistant.unasked.filter((item) => Date.parse(item.until) > Date.now()).map((item) => folderKey(item.directory)));
     return assistant.projects.filter((directory) => !this.host.refusal(directory)).map((directory) => { const key = folderKey(directory); return { directory, key, name: this.plain(path.basename(directory)) || 'project', control: control.has(key), unasked: control.has(key) && unasked.has(key) }; });
   }
+  /** A project as the person's card names it: with the folder it is in, where two have the same name. */
+  private placeName(assistant: ConnectedAssistant, place: Place) { return this.own(assistant).some((item) => item.name === place.name && item.key !== place.key) ? `${place.name} (in ${this.plain(path.basename(path.dirname(place.directory)))})` : place.name; }
   private access(place: Place) { return place.control ? 'read and control' : 'read'; }
   /** The project a channel or task belongs to: its folder is that project's own, or that of a worktree Trace made from it. Never a folder inside it, which may be a project the person did not share. */
   private shared(assistant: ConnectedAssistant) { const own = new Map(this.own(assistant).map((place) => [place.key, place])); return (directory: string | null) => directory ? own.get(folderKey(this.host.worktreeOf(directory) ?? directory)) ?? null : null; }
@@ -294,7 +307,7 @@ export class Connector {
     return channels.flatMap((channel) => {
       const project = channel.engine === 'shell' || channel.engine === 'custom' ? null : shared(channel.directory); if (!project) return [];
       const run = `${channel.sessionId}:${channel.run}`; const id = this.ids.get(run) ?? randomUUID(); this.ids.set(run, id);
-      return [{ sessionId: channel.sessionId, run: channel.run, level: channel.level, project, label: `CH${channel.number} ${this.plain(channel.name)}`, shown: { id, number: channel.number, name: this.plain(channel.name), agent: channel.agent, project: project.name, access: this.access(project), state: !channel.run ? 'stopped' : channel.waiting ? 'waiting for the person' : channel.working ? 'working' : 'idle' } }];
+      return [{ sessionId: channel.sessionId, run: channel.run, chat: channel.chat, level: channel.level, project, label: `CH${channel.number} ${this.plain(channel.name)}`, shown: { id, number: channel.number, name: this.plain(channel.name), agent: channel.agent, project: project.name, access: this.access(project), takesMessages: channel.chat, state: !channel.run ? 'stopped' : channel.waiting ? 'waiting for the person' : channel.working ? 'working' : 'idle' } }];
     });
   }
 
@@ -305,7 +318,7 @@ export class Connector {
    * done, as the channel may have moved, stopped, asked something or gone to Full access in between.
    */
   private look(assistant: ConnectedAssistant, plan: Plan) {
-    const no: (code: string, message: string) => never = (code, message) => { throw new HubError(code, message); }; const readOnly: () => never = () => no('READ_ONLY', 'You may only read in that project. The person can let you control it in Trace: Settings → Phone and computers → Assistants.');
+    const no: (code: string, message: string) => never = (code, message) => { throw new Refusal(code, message); }; const readOnly: () => never = () => no('READ_ONLY', 'You may only read in that project. The person can let you control it in Trace: Settings → Phone and computers → Assistants.');
     if (plan.kind === 'open' || plan.kind === 'task') {
       const project = this.own(assistant).find((place) => place.key === folderKey(plan.directory)); if (!project) return no('PROJECT', 'That project is not shared with you any more.'); if (!project.control) readOnly();
       // A new channel starts at Allow edits, as one added in the window does; `perform` looks at the level it really has.
@@ -314,7 +327,9 @@ export class Connector {
     const found = this.visible(assistant).find((item) => item.sessionId === plan.sessionId && item.run === plan.run); if (!found) return no('CHANNEL', 'That channel was started again, stopped, closed or is not shared any more: list_channels has the current ones.');
     const { project, level, shown: { state } } = found; if (!project.control) readOnly();
     if (plan.kind === 'start' && state !== 'stopped') no('STATE', 'That channel is running already.'); if (plan.kind !== 'start' && state === 'stopped') no('STATE', plan.kind === 'stop' ? 'That channel is stopped already.' : 'That channel is stopped. Start it first with start_channel.');
-    // Its Enter would answer the prompt, which is the person's alone.
+    // Typed into a terminal, a message ends in Enter, which could answer a question drawn just before Trace noticed it.
+    if (plan.kind === 'message' && !found.chat) no('TERMINAL', 'That agent runs in a terminal, which takes messages from the person only. Agents in a chat take yours: list_channels says which (takesMessages), and open_channel opens one.');
+    // A question it asks is the person's alone to answer.
     if (plan.kind === 'message' && state === 'waiting for the person') no('WAITING', 'That agent is waiting for the person to answer it, so it takes no message now. Tell the person: only they can answer, in Trace.');
     if (level === 'full' && plan.kind !== 'stop' && !assistant.full) no('FULL_ACCESS', 'That agent has Full access: it acts without asking anyone. The person has not let you act on such agents (Settings → Phone and computers → Assistants).');
     if (plan.level && plan.level !== level) no('LEVEL', `The agent’s permission level changed to ${LEVELS[level]} since the person was asked. Ask again.`);
@@ -322,7 +337,7 @@ export class Connector {
   }
   private async act(assistant: ConnectedAssistant, plan: Plan, about: { result?: string | null }): Promise<Reply> {
     if (plan.kind === 'message' && !plan.text || plan.kind === 'task' && !plan.title) return refuse('ARGUMENTS', 'There is nothing in it to send.');
-    let seen: ReturnType<Connector['look']>; try { seen = this.look(assistant, plan); } catch (error) { if (error instanceof HubError) return refuse(error.code, error.message); throw error; }
+    let seen: ReturnType<Connector['look']>; try { seen = this.look(assistant, plan); } catch (error) { if (error instanceof Refusal) return refuse(error.code, error.message); throw error; }
     const { project, found, level } = seen; if (level && plan.kind !== 'open' && plan.kind !== 'task') plan.level = level;
     // Asked again while it waits: the same request, not a second card.
     const same = JSON.stringify(plan); const open = this.asks.openOf(assistant.id); const before = open.find((ask) => ask.same === same); if (before) { about.result = 'asked'; return this.tell(before); }
@@ -330,27 +345,31 @@ export class Connector {
     const recent = (this.acts.get(assistant.id) ?? []).filter((at) => at > Date.now() - HOUR); if (recent.length >= MAX_ACTS) return refuse('BUSY', `That is ${MAX_ACTS} requests in an hour, the most Trace takes. Try again later.`); this.acts.set(assistant.id, [...recent, Date.now()]);
     const yes = project.unasked && level !== 'full';
     const ask = this.asks.add({ assistant: assistant.id, same, sessionId: found?.sessionId ?? null, act: (one) => this.perform(assistant.id, plan, yes, one),
-      shown: { assistant: assistant.name, kind: plan.kind, project: project.name, channel: found?.label ?? null, agent: found?.shown.agent ?? (plan.kind === 'open' ? AGENTS[plan.engine] : null), level: level ? LEVELS[level] : null, full: level === 'full', state: found?.shown.state ?? null, text: plan.kind === 'message' ? plan.text! : plan.kind === 'task' ? [plan.title, plan.details].filter(Boolean).join('\n\n') : null } }, yes);
+      shown: { assistant: assistant.name, kind: plan.kind, project: this.placeName(assistant, project), channel: found?.label ?? null, agent: found?.shown.agent ?? (plan.kind === 'open' ? AGENTS[plan.engine] : null), level: level ? LEVELS[level] : null, full: level === 'full', state: found?.shown.state ?? null, text: plan.kind === 'message' ? plan.text! : plan.kind === 'task' ? [plan.title, plan.details].filter(Boolean).join('\n\n') : null } }, yes);
     // Its end is logged too (`asks`); this line says that the person was asked.
     about.result = yes ? null : 'asked'; if (yes) await this.asks.wait(ask, CONNECTOR_WAIT_SECONDS, (state) => state !== 'under way'); else this.host.asked(askWords(ask.shown).title, ask.shown.text ?? 'Open Trace to say yes or no.');
     return this.tell(ask);
   }
+  /** Whether a plan may be done at this moment: the assistant still connected, nothing paused, and all that `look` asks. */
+  private allowed(id: string, plan: Plan, standing: boolean) {
+    const assistant = this.known(id); if (!assistant || !this.on || !this.preview) throw new Refusal('GRANT', 'The connection was paused or ended first. Nothing was done.');
+    const { project } = this.look(assistant, plan); if (standing && !project.unasked) throw new Refusal('ASK', 'The person wants to be asked again. Ask once more.'); return { assistant, project };
+  }
   /** Carries it out: with the person's yes to exactly this, or their standing one for the project. */
   private async perform(id: string, plan: Plan, standing: boolean, ask: Ask): Promise<string> {
-    const assistant = this.known(id); if (!assistant || !this.on || !this.preview) throw new HubError('GRANT', 'This assistant is not connected any more.');
-    const { project } = this.look(assistant, plan); if (standing && !project.unasked) throw new HubError('ASK', 'The person wants to be asked again. Ask once more.');
+    const { assistant, project } = this.allowed(id, plan, standing);
     switch (plan.kind) {
       case 'message': {
         const from = assistant.name.replace(/[[\]]/g, ''); const head = standing ? `[Message from ${from} through the Trace connector: an assistant the person lets write here, not the person’s own words]` : `[Message from ${from} through the Trace connector: written by the assistant, approved by the person]`;
-        const how = await this.host.send(plan.sessionId, `${head}\n${plan.text}`, (reason) => this.asks.dropped(ask, reason));
-        return how === 'held' ? 'Accepted. The person is typing in that channel, so it goes in once they have sent or cleared that.' : 'The agent has the message. Use wait_for_channel, then read_channel, for its answer.';
+        await this.host.send(plan.sessionId, `${head}\n${plan.text}`, () => { this.allowed(id, plan, standing); });
+        return 'The agent has the message. Use wait_for_channel, then read_channel, for its answer.';
       }
       case 'start': case 'stop': await this.host.control(plan.sessionId, plan.kind); return plan.kind === 'start' ? 'The channel is running.' : 'The channel is stopped. Its conversation is kept, and starting it goes on from there.';
       case 'open': {
         const sessionId = await this.host.open(plan.engine, project.directory); ask.sessionId = sessionId;
-        // What it really has decides, not what a new channel usually has.
-        const made = this.visible(assistant).find((item) => item.sessionId === sessionId); if (!made) throw new HubError('OPEN', 'The channel was added, and Trace could not tell that it is in that project, so it was not started. The person can start it in Trace.');
-        if (made.level === 'full') throw new HubError('OPEN', 'The channel was added at Full access, so it was not started. The person can start it in Trace.');
+        // It took a moment: paused, disconnected or turned down meanwhile, it is not started. Then what it really has decides, not what a new channel usually has.
+        this.allowed(id, plan, standing); const made = this.visible(assistant).find((item) => item.sessionId === sessionId); if (!made) throw new Refusal('OPEN', 'The channel was added, and Trace could not tell that it is in that project, so it was not started. The person can start it in Trace.');
+        if (made.level === 'full') throw new Refusal('OPEN', 'The channel was added at Full access, so it was not started. The person can start it in Trace.');
         await this.host.control(sessionId, 'start'); return 'The channel is open and running. Use send_message to give it work.';
       }
       case 'task': await this.host.addTask(project.directory, plan.title, plan.details, `Added by ${assistant.name} through the Trace connector.`); return 'The task is in To do. The person decides when an agent gets it.';
@@ -386,6 +405,8 @@ export class Connector {
   private clean(text: string) { return text.length > MAX_REPLY ? '[Left out: too long to look through for keys and passwords]' : this.host.redact(this.said(text)).trim(); }
   /** What an assistant wrote, or an agent, as it can be seen: no key presses, no end of a paste, nothing hidden. */
   private said(text: string) { return text.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?)/g, '').replace(/\t/g, '    ').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\n]/gu, '').trim(); }
+  /** What the person has to read before a yes, without long gaps that would leave its end out of sight. */
+  private close(text: string) { return this.said(text).replace(/\n(?:[^\S\n]*\n){2,}/g, '\n\n').replace(/[^\S\n]{40,}/g, ' '.repeat(8)); }
   /** One line of it. */
   private plain(text: string, length = 120) { return this.clean(text).replace(/\s+/gu, ' ').trim().slice(0, length); }
   private save(change: Partial<Saved>) { const next = { ...this.saved, ...change }; save(this.root, FILE, next); this.saved = next; }

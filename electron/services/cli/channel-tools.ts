@@ -24,6 +24,8 @@ export interface ChannelToolsHost {
   sessionOf(runId: string): string | null;
   /** The last `count` replies of a channel's conversation, as text. */
   replies(sessionId: string, count: number): string[];
+  /** What this channel's agent may reach (`act`: write to), when that is less than all: Connector.limits. */
+  limits?(sessionId: string): ((target: string, act: boolean) => boolean) | null;
   /** Types `text` into a running channel as a message, as a phone would; 'held' while the person is typing there (drafts.ts), and `dropped` is called if it never goes in. */
   send(sessionId: string, text: string, dropped?: (reason: string) => void): Promise<'sent' | 'held' | void>;
   /** Why a message just held for a channel waits (drafts.ts reason); typing when not told. */
@@ -116,8 +118,13 @@ export class ChannelTools {
       const own = channels.find((item) => item.sessionId === self);
       return runTaskTool(this.tasks, { runId, sessionId: self, label: own ? `CH${own.channel}` : 'Agent', name: own?.name ?? null }, action as TaskAction, body);
     }
-    const target = (channel: number) => { const found = channels.find((item) => item.channel === channel); if (!found) throw new HubError('CHANNEL_TOOLS_CHANNEL', `There is no CH${channel}. list_channels lists them.`); return found; };
-    if (action === 'list') { listSchema.parse(body); return { channels: channels.map(({ sessionId, ...item }) => ({ ...item, you: sessionId === self })) }; }
+    // An agent an assistant outside Trace may control reaches only what that assistant may (Connector.limits).
+    const limits = self ? this.host.limits?.(self) ?? null : null; const may = (sessionId: string, act: boolean) => !limits || sessionId === self || limits(sessionId, act);
+    const target = (channel: number) => {
+      const found = channels.find((item) => item.channel === channel); if (!found) throw new HubError('CHANNEL_TOOLS_CHANNEL', `There is no CH${channel}. list_channels lists them.`);
+      if (!may(found.sessionId, action === 'send')) throw new HubError('CHANNEL_TOOLS_SHARED', `CH${channel} is out of reach from here: an assistant outside Trace may control this channel, so it only reaches channels that assistant may use too (Settings → Phone and computers → Assistants).`); return found;
+    };
+    if (action === 'list') { listSchema.parse(body); return { channels: channels.filter((item) => may(item.sessionId, false)).map(({ sessionId, ...item }) => ({ ...item, you: sessionId === self })) }; }
     if (action === 'read') { const request = readSchema.parse(body); const channel = target(request.channel); return { channel: channel.channel, name: channel.name, replies: this.host.replies(channel.sessionId, request.replies) }; }
     if (action === 'send') {
       const request = sendSchema.parse(body); const channel = target(request.channel); const from = channels.find((item) => item.sessionId === self);

@@ -78,6 +78,10 @@ export function askWords(ask: Pick<ConnectorAsk, 'assistant' | 'kind' | 'channel
     case 'task': return { title: `${assistant} wants to add a task to ${project}`, yes: 'Add', no: 'Don’t add' };
   }
 }
+/** How long a request's buttons wait once it is drawn, or has moved, so that a click meant for something else never answers it. */
+export const CONNECTOR_ARM_MS = 1000;
+/** Said above a text that may not fit: how much there is to read. */
+export const askLength = (text: string) => `What it wrote, ${text.length.toLocaleString('en-US')} characters${text.length > 300 ? ': read it to the end' : ''}`;
 export interface ConnectorStatus {
   /** Off for everyone until its security reviews are done: only a computer with the preview file has it. */
   preview: boolean;

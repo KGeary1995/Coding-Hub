@@ -25,7 +25,7 @@ describe('the Assistants card', () => {
   });
   it('shows a request whole, with what the agent may do', () => {
     const ask = { id: 'q', assistant: 'Claude', kind: 'message' as const, project: 'app', channel: 'Fix <it>', agent: 'Codex', level: 'Full access', full: true, state: 'idle', text: `first\n${'x'.repeat(3900)}end`, at: new Date().toISOString(), expiresAt: new Date(Date.now() + 600_000).toISOString() };
-    const card = renderToStaticMarkup(<AskCard ask={ask} decide={async () => {}} />); expect(card).toContain('Claude wants to message “Fix &lt;it&gt;”'); expect(card).toContain('xend'); expect(card).toContain('Full access: it acts without asking you'); expect(card).toMatch(/Don’t send<\/button>.*>Send<\/button>/); expect(card).toContain('10 more minutes');
+    const card = renderToStaticMarkup(<AskCard ask={ask} decide={async () => {}} />); expect(card).toContain('Claude wants to message “Fix &lt;it&gt;”'); expect(card).toContain('xend'); expect(card).toContain('Full access: it acts without asking you'); expect(card).toMatch(/Don’t send<\/button>.*>Send<\/button>/); expect(card).toContain('10 more minutes'); expect(card).toContain('What it wrote, 3,909 characters: read it to the end'); expect(card.match(/disabled=""/g)).toHaveLength(2);
   });
   it('says why it cannot be used where the key cannot be encrypted', () => { expect(html({ canEncrypt: false, publicKey: null })).toContain('cannot encrypt'); expect(html({ canEncrypt: false, publicKey: null })).not.toContain('Set up the connector'); });
   it('offers Pause while on, says Paused and Resume while off, and asks again after an update that shows more', () => {

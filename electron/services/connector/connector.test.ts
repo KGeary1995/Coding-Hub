@@ -12,6 +12,7 @@ import type { WaitOutcome } from '../cli/channel-tools';
 import { acceptKey, frame, FrameReader } from '../remote/websocket';
 import { allowed } from '../workbench/backups';
 import { Connector, type ConnectorChannel } from './connector';
+import { connectorChannels, type ChannelFacts } from './channels';
 import { ConnectorLog, LOG_FILE } from './log';
 import { HubError } from '../cli/engine-adapter';
 
@@ -39,8 +40,8 @@ async function relay(options: { greet?: RelayMessage[]; accept?: boolean } = {})
 const HOME = path.join(path.parse(os.homedir()).root, 'work'); const at = (...parts: string[]) => path.join(HOME, ...parts);
 function trace(change: { preview?: boolean; encrypts?: boolean; root?: string } = {}) {
   const root = change.root ?? fs.mkdtempSync(path.join(os.tmpdir(), 'connector-')); if (change.preview !== false) fs.writeFileSync(path.join(root, 'connector-preview'), '');
-  const channel = (sessionId: string, directory: string | null, more: Partial<ConnectorChannel> = {}): ConnectorChannel => ({ sessionId, run: 'r1', name: `Channel ${sessionId}`, engine: 'claude', agent: 'Claude Code', directory, number: 1, waiting: false, working: false, level: 'edits', ...more });
-  const world = { replies: [] as (string | WrittenReply)[], folders: [] as string[], trees: {} as Record<string, string>, send: vi.fn(async (_sessionId: string, _text: string, _dropped: (reason: string) => void): Promise<'sent' | 'held'> => 'sent'), control: vi.fn(async (_sessionId: string, _control: 'start' | 'stop') => {}), open: vi.fn(async (_engine: string, _directory: string) => 'new'), addTask: vi.fn(async (..._args: unknown[]) => {}), asked: vi.fn(), changed: vi.fn(), tasks: [] as Task[], wait: vi.fn(async (_sessionId: string, _seconds: number): Promise<WaitOutcome> => 'turn-ended'), joined: vi.fn(), refused: [] as string[], projects: [{ directory: at('app'), name: 'app', open: true }, { directory: at('app', 'inner'), name: 'inner', open: false }, { directory: at('other'), name: 'other', open: false }], channels: [channel('one', at('app')), channel('two', at('other'))] };
+  const channel = (sessionId: string, directory: string | null, more: Partial<ConnectorChannel> = {}): ConnectorChannel => ({ sessionId, run: 'r1', name: `Channel ${sessionId}`, engine: 'claude', agent: 'Claude Code', directory, number: 1, chat: true, waiting: false, working: false, level: 'edits', ...more });
+  const world = { replies: [] as (string | WrittenReply)[], folders: [] as string[], trees: {} as Record<string, string>, send: vi.fn(async (_sessionId: string, _text: string, still: () => void): Promise<void> => { still(); }), control: vi.fn(async (_sessionId: string, _control: 'start' | 'stop') => {}), open: vi.fn(async (_engine: string, _directory: string) => 'new'), addTask: vi.fn(async (..._args: unknown[]) => {}), asked: vi.fn(), changed: vi.fn(), tasks: [] as Task[], wait: vi.fn(async (_sessionId: string, _seconds: number): Promise<WaitOutcome> => 'turn-ended'), joined: vi.fn(), refused: [] as string[], projects: [{ directory: at('app'), name: 'app', open: true }, { directory: at('app', 'inner'), name: 'inner', open: false }, { directory: at('other'), name: 'other', open: false }], channels: [channel('one', at('app')), channel('two', at('other'))] };
   const connector = new Connector(root, { available: () => change.encrypts !== false, encrypt: (text) => Buffer.from(text).reverse().toString('base64'), decrypt: (value) => Buffer.from(value, 'base64').reverse().toString() },
     { channels: () => world.channels, projects: () => world.projects, refusal: (directory) => world.refused.includes(directory) ? 'This folder holds sign-ins.' : null, redact: (text) => text.replaceAll('sk-secret', '…'), joined: world.joined, replies: (_sessionId, count) => world.replies.slice(-count).map((item) => typeof item === 'string' ? { text: item, folders: [at('app')] } : item), folders: () => [...world.projects.map((item) => item.directory), ...world.folders], worktreeOf: (directory) => world.trees[directory] ?? null, send: (...args) => world.send(...args), control: (...args) => world.control(...args), open: (...args) => world.open(...args), addTask: (...args) => world.addTask(...args), asked: world.asked, changed: world.changed, wait: (sessionId, seconds) => world.wait(sessionId, seconds), tasks: () => world.tasks }, true);
   ends.push(() => connector.stop());
@@ -264,11 +265,9 @@ describe('the Trace connector', () => {
     const until = unasked().assistants[0].unasked[0].until; expect(Date.parse(until) - Date.now()).toBeGreaterThan(6.9 * 86_400_000); expect(Date.parse(until) - Date.now()).toBeLessThanOrEqual(7 * 86_400_000);
     expect(await use('send_message', { channel: await id(), text: 'go' })).toMatchObject({ status: 'done' }); expect(world.asked).not.toHaveBeenCalled(); expect(world.send.mock.calls[0][1]).toMatch(/^\[Message from Claude through the Trace connector: an assistant the person lets write here, not the person’s own words\]\ngo$/);
     expect(near.connector.status().log.filter((entry) => entry.tool === 'send_message').map((entry) => [entry.channel, entry.result])).toEqual([['CH1 Channel one', 'unasked']]);
-    // Held while the person types, and told when it never went in.
-    world.send.mockResolvedValueOnce('held'); const held = await use('send_message', { channel: await id(), text: 'later' }); expect(held).toMatchObject({ status: 'done', detail: expect.stringContaining('typing') }); world.send.mock.calls[1][2]('The channel stopped.'); expect(await use('check_request', { request: held.request })).toMatchObject({ status: 'failed', detail: expect.stringContaining('not delivered') });
     // Turned down to Read and up again, or a week later: asked again.
     share(at('app')); share(at('app'), 'control'); expect(near.connector.status().assistants[0].unasked).toEqual([]); set({}); expect(await use('send_message', { channel: await id(), text: 'again' })).toMatchObject({ status: 'waiting for the person' });
-    unasked(); const saved = near.connector as unknown as { saved: { assistants: { unasked: { until: string }[] }[] } }; saved.saved.assistants[0].unasked[0].until = new Date(Date.now() - 1).toISOString(); expect(near.connector.status().assistants[0].unasked).toEqual([]); expect(await use('send_message', { channel: await id(), text: 'late' })).toMatchObject({ status: 'waiting for the person' }); expect(open()).toHaveLength(2); expect(world.send).toHaveBeenCalledTimes(2);
+    unasked(); const saved = near.connector as unknown as { saved: { assistants: { unasked: { until: string }[] }[] } }; saved.saved.assistants[0].unasked[0].until = new Date(Date.now() - 1).toISOString(); expect(near.connector.status().assistants[0].unasked).toEqual([]); expect(await use('send_message', { channel: await id(), text: 'late' })).toMatchObject({ status: 'waiting for the person' }); expect(open()).toHaveLength(2); expect(world.send).toHaveBeenCalledTimes(1);
   });
 
   it('takes 5 waiting requests and 30 an hour, and tells phones what waits', async () => {
@@ -283,5 +282,53 @@ describe('the Trace connector', () => {
     const mine = await use('send_message', { channel: await id(), text: 'mine' }); expect(await ask('check_request', { request: mine.request })).toEqual({ code: 'REQUEST' }); expect((await ask('send_message', { channel: await id(), text: 'x' })).code).toBe('CHANNEL');
     unasked(); share(at('app'), 'control', other); set({}); expect(await ask('send_message', { channel: await id(), text: 'theirs' })).toMatchObject({ status: 'waiting for the person' }); expect(open().map((item) => item.assistant)).toEqual(['Claude', 'ChatGPT']);
     near.ask({ action: 'connector-disconnect', id: other }); expect(open().map((item) => item.assistant)).toEqual(['Claude']); expect(near.world.send).not.toHaveBeenCalled();
+  });
+
+  it('writes to chats only, never into a terminal, whose Enter could answer a question', async () => {
+    const { near, use, id, set, unasked, open } = await control(); unasked(); set({ chat: false }); expect(await use('send_message', { channel: await id(), text: 'x' })).toEqual({ code: 'TERMINAL' }); expect(await use('stop_channel', { channel: await id() })).toMatchObject({ status: 'done' });
+    set({}); unasked(false); await use('send_message', { channel: await id(), text: 'x' }); set({ chat: false }); await expect(near.connector.decide(open()[0].id, true)).rejects.toThrow(/terminal/); expect(near.world.send).not.toHaveBeenCalled();
+  });
+
+  it('looks once more at the moment a message goes in, and before a channel it added is started', async () => {
+    const { near, use, id, open, set, share, grant } = await control(); const { world } = near; const went = vi.fn(); let meanwhile = () => {}; world.send.mockImplementation(async (_sessionId, text, still) => { meanwhile(); still(); went(text); });
+    const back = async () => { near.ask({ action: 'connector-enable', enabled: true }); await until(() => near.connector.status().state === 'connected'); };
+    for (const [change, why, undo] of [[() => near.connector.pause(), /paused or ended/, back], [() => share(at('app')), /only read/, () => share(at('app'), 'control')], [() => set({ waiting: true }), /waiting for the person/, () => set({})], [() => set({ level: 'full' }), /Full access/, () => set({})]] as [() => void, RegExp, () => unknown][]) {
+      await use('send_message', { channel: await id(), text: `m ${why}` }); meanwhile = change; await expect(near.connector.decide(open()[0].id, true), String(why)).rejects.toThrow(why); meanwhile = () => {}; await undo();
+    }
+    const project = ((await use('list_channels')) as unknown as { projects: { id: string }[] }).projects[0].id; world.open.mockImplementation(async () => { world.channels.push(near.channel('new', at('app'), { run: null })); near.ask({ action: 'connector-disconnect', id: grant }); return 'new'; });
+    await use('open_channel', { project, agent: 'codex' }); await expect(near.connector.decide(open()[0].id, true)).rejects.toThrow(/paused or ended/); expect(world.control).not.toHaveBeenCalled(); expect(went).not.toHaveBeenCalled();
+  });
+
+  it('tells the person why something failed, and the assistant only what holds none of the computer’s words', async () => {
+    const { near, use, id, open } = await control(); near.world.control.mockRejectedValue(new HubError('REMOTE_CONTROL', '/Users/me/app: API_KEY=abcd1234')); const { request } = await use('stop_channel', { channel: await id() });
+    await expect(near.connector.decide(open()[0].id, true)).rejects.toThrow(/API_KEY/); const told = await use('check_request', { request }); expect(told).toMatchObject({ status: 'failed' }); expect(JSON.stringify(told)).not.toMatch(/Users|abcd/);
+  });
+
+  it('counts the 10 minutes by the clock, also when the computer slept through its timer', async () => {
+    const { near, use, id, open } = await control(); await use('send_message', { channel: await id(), text: 'old' }); const [ask] = open(); const later = Date.now() + 8 * 3_600_000; const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    try { expect(open()).toEqual([]); await expect(near.connector.decide(ask.id, true)).rejects.toThrow(/over/); } finally { clock.mockRestore(); } expect(near.world.send).not.toHaveBeenCalled();
+  });
+
+  it('shows no long gaps before the end of a message, and which of two projects of one name it is', async () => {
+    const { near, use, id, open, share } = await control(); near.world.projects.push({ directory: at('more', 'app'), name: 'app', open: false }); share(at('more', 'app'), 'control');
+    await use('send_message', { channel: await id(), text: `Run the tests.${'\n  '.repeat(400)}\nThen${' '.repeat(900)}push\n\n    code` }); expect(open()[0]).toMatchObject({ project: `app (in ${path.basename(HOME)})`, text: `Run the tests.\n\nThen${' '.repeat(8)}push\n\n    code` });
+  });
+
+  it('keeps an agent it may control from being its way to other channels', async () => {
+    const { near, share, grant, far } = await control(); const { world, connector } = near; share(at('other')); world.channels = [near.channel('one', at('app')), near.channel('peer', at('app')), near.channel('strong', at('app'), { level: 'full' }), near.channel('terminal', at('app'), { chat: false }), near.channel('read', at('other')), near.channel('private', at('secret')), near.channel('custom', at('app'), { engine: 'custom' })];
+    const reach = (from: string) => { const may = connector.limits(from); return may && world.channels.map((item) => `${item.sessionId}${may(item.sessionId, false) ? ' read' : ''}${may(item.sessionId, true) ? ' write' : ''}`); };
+    expect(reach('one')).toEqual(['one read write', 'peer read write', 'strong read', 'terminal read', 'read read', 'private', 'custom']); expect(reach('read')).toBeNull(); expect(reach('private')).toBeNull();
+    // Two assistants: only what both may use. Paused changes nothing; disconnected, there is no limit.
+    const code = near.ask({ action: 'connector-sign-in', open: true }).signIn!.code; const other = (await far.code(code, 'chatgpt.com', 'ChatGPT') as { value: { grant: string } }).value.grant; share(at('app'), 'control', other); expect(reach('one')).toContain('read'); connector.pause(); expect(reach('one')).toContain('peer read write');
+    near.ask({ action: 'connector-disconnect', id: grant }); near.ask({ action: 'connector-disconnect', id: other }); expect(reach('one')).toBeNull();
+  });
+});
+
+describe('connectorChannels', () => {
+  const facts = (more: Partial<ChannelFacts> = {}): ChannelFacts => ({ list: [{ channel: 1, sessionId: 'a', name: 'A', engine: 'claude' }, { channel: 2, sessionId: 'bot', name: 'Bot', engine: 'claude' }], all: [{ id: 'a', engine: 'claude', directory: '/p' }, { id: 'seat', engine: 'codex', seatedAt: 'a', directory: '/p' }], botChats: new Set(['bot']), run: () => 'r', agent: () => 'Claude Code', chat: () => true, waiting: () => false, working: () => false, levels: () => ['ask', null], ...more });
+  it('takes a Round Table as one channel: any seat’s wait, work and highest level, and a custom seat makes it one', () => {
+    expect(connectorChannels(facts())).toEqual([{ sessionId: 'a', run: 'r', number: 1, name: 'A', engine: 'claude', agent: 'Claude Code', directory: '/p', chat: true, waiting: false, working: false, level: 'ask' }]);
+    expect(connectorChannels(facts({ waiting: (id) => id === 'seat', working: (id) => id === 'seat', levels: (id) => id === 'seat' ? ['edits', 'full'] : ['auto'] }))[0]).toMatchObject({ waiting: true, working: true, level: 'full' });
+    expect(connectorChannels(facts({ chat: (id) => id !== 'seat' }))[0].chat).toBe(false); for (const engine of ['custom', 'shell']) expect(connectorChannels(facts({ all: [{ id: 'a', engine: 'claude' }, { id: 'seat', engine, seatedAt: 'a' }] }))[0]).toMatchObject({ engine, directory: null });
   });
 });

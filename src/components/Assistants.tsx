@@ -51,7 +51,7 @@ export function AssistantsView({ status, ask }: { status: ConnectorStatus; ask: 
   return <article className="storage-card ui-card settings-card" aria-labelledby="assistants-title">
     <div className="ui-card-head"><Bot aria-hidden="true" /><h3 id="assistants-title">Assistants</h3><span className={`ui-badge dot storage-status ${tone}`}>{label}</span></div>
     <p>Let Claude or ChatGPT work with the agents in the projects you choose, from their own apps: read their replies and tasks, and, where you allow control, message, start, stop and open agents. Each of those waits for your yes, here or on your phone.</p>
-    <p className="ui-hint">They can never answer an agent’s own questions, change what an agent may do, or type in a plain terminal.</p>
+    <p className="ui-hint">They can never answer an agent’s own questions, change what an agent may do, or type in a terminal: messages go to agents in a chat. While an assistant may control a project, agents there reach only channels it may use too.</p>
     <p className="ui-hint">What they see passes through your own relay at Cloudflare, and goes to Anthropic or OpenAI. A reply can quote your files; Trace takes out only the keys and passwords it recognizes. Leave out projects with patient, client or other regulated information.</p>
     {!status.canEncrypt ? <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>This computer cannot encrypt the connector’s key, so it cannot be used here.</span></p>
       : !status.publicKey ? <button className="button primary" disabled={busy} onClick={() => act({ action: 'connector-key' })}>Set up the connector</button>

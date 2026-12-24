@@ -8,7 +8,7 @@ import type { PhoneScreen, ScreenLinks } from './screens';
 import { closeSheets, openSheet } from './sheets';
 import { drawKeyed } from './keyed';
 import { answerAsk, askFacts, askWords, assistantsLine, pauseAssistants } from './assistants';
-import type { RemoteAssistants } from '../shared/connector';
+import { askLength, CONNECTOR_ARM_MS, type RemoteAssistants } from '../shared/connector';
 import { wireMenu } from '../src/runtime/menu-keys';
 import { followTextScale } from './text-scale';
 import type { Terminal } from '@xterm/xterm';
@@ -694,13 +694,15 @@ function showAsks() {
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'Assistants' } }, h('div', { className: 'copy-bar' }, h('strong', {}, 'Assistants'), h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')), said, body);
   const draw = () => {
     const asks = assistants?.on ? assistants.asks : [];
-    drawKeyed(body, asks.length ? asks.map((ask) => {
-      const { title, yes, no } = askWords(ask); const answer = (allow: boolean) => async (event: Event) => {
-        const buttons = [...((event.currentTarget as HTMLElement).parentElement?.querySelectorAll('button') ?? [])]; for (const button of buttons) button.disabled = true; said.textContent = '';
+    // One at a time, its buttons after a moment: a second tap, or one meant for what was drawn here before, answers nothing.
+    drawKeyed(body, asks.length ? asks.slice(0, 1).map((ask) => {
+      const { title, yes, no } = askWords(ask); const answer = (allow: boolean) => async () => {
+        for (const button of buttons) button.disabled = true; said.textContent = '';
         try { await answerAsk(ask.id, allow); } catch (e) { said.textContent = (e as Error).message; for (const button of buttons) button.disabled = false; }
       };
-      return { key: ask.id, element: h('section', { className: 'assistant-ask', aria: { label: title } }, h('h2', {}, title), h('p', { className: `dim${ask.full ? ' full' : ''}` }, askFacts(ask)), ask.text && h('p', { className: 'assistant-ask-text' }, ask.text),
-        h('div', { className: 'row' }, h('button', { type: 'button', onclick: answer(false) }, no), h('button', { type: 'button', className: 'primary', onclick: answer(true) }, yes))) };
+      const buttons = [h('button', { type: 'button', disabled: true, onclick: answer(false) }, no), h('button', { type: 'button', className: 'primary', disabled: true, onclick: answer(true) }, yes)]; setTimeout(() => { for (const button of buttons) button.disabled = false; }, CONNECTOR_ARM_MS);
+      return { key: ask.id, element: h('section', { className: 'assistant-ask', aria: { label: title } }, h('h2', {}, title), h('p', { className: `dim${ask.full ? ' full' : ''}` }, askFacts(ask)), ask.text && h('p', { className: 'dim' }, askLength(ask.text)), ask.text && h('p', { className: 'assistant-ask-text' }, ask.text),
+        h('div', { className: 'row' }, ...buttons), asks.length > 1 && h('p', { className: 'dim' }, `${asks.length - 1} more after this one.`)) };
     }) : [{ key: 'none', element: h('p', { className: 'dim' }, assistants ? 'Nothing waits for you.' : 'This phone cannot answer assistants, or none is connected.') }]);
   };
   asksOpen = { draw }; draw(); const close = openSheet(sheet, () => { asksOpen = null; });

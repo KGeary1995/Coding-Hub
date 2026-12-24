@@ -115,6 +115,16 @@ export function redactSecrets(text: string): { text: string; redacted: number } 
 }
 
 /**
+ * For text that leaves the computer (the Trace connector), where a missed password costs more than a word too many: also
+ * a password in any kind of link (postgres://user:password@host), and a value beside a secret's name however it is
+ * written (`password: …`, `"apiKey": "…"`, aws_secret_access_key = …) when it has 8 characters or more and a digit.
+ */
+export function redactOutgoing(text: string): string {
+  return redactSecrets(text).text.replace(/\b([a-z][a-z0-9+.-]{1,20}:\/\/[^/\s:@]{0,200}):[^/\s@]{1,500}@/gi, (_all, head: string) => `${head}:[redacted]@`)
+    .replace(/\b([\w-]{0,50}(?:api[_-]?key|access[_-]?key|token|secret|passw(?:or)?d|passphrase|credential)[\w-]{0,50}["']?\s{0,5}[:=]\s{0,5})(["']?)(?=[^\s"',;]{0,200}\d)[^\s"',;]{8,}\2/gi, (_all, head: string, quote: string) => `${head}${quote}[redacted]${quote}`);
+}
+
+/**
  * A piece of learned text as it may be kept: redacted, or null with why when a threat pattern matched (it is then
  * dropped, and the ledger says which patterns, never the text).
  */
