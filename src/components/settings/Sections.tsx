@@ -168,6 +168,7 @@ function StartingSection() {
   return <SettingsCard title="Starting and quitting" icon={Power}>
     <PrefSwitch field="closeToTray" label="Keep running when the window is closed" hint="Closing the window hides Trace in the tray (the menu bar on a Mac); channels keep going." />
     <PrefSwitch field="openAtLogin" label="Open Trace when you sign in" hint="Starts in the tray so your devices reach it after a restart. Set on each computer." />
+    <PrefSwitch field="keepAwake" label="Keep this computer awake while it is plugged in" hint="So your phone, other computers and assistants can reach it. The screen still turns off. On battery, or with a laptop's lid closed, it sleeps as usual." />
     <PrefSwitch field="quitWarning" label="Ask before quitting while other devices use this computer" hint="Quitting cuts off your phones and other computers until Trace opens again here." />
     <PrefSwitch field="backgroundRunner" label="Keep channels running after Trace quits" hint="Terminal channels, in the installed app." applies="New channels use this." />
     {runner && <PrefSwitch field="chatsInRunner" on={(value) => value === true} applies="New chats use this." label="Keep chats running after Trace quits too" hint="New Claude Code and Codex chats, not Round Tables. Trace picks each one up where it is when it opens again." />}

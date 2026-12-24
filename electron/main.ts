@@ -48,7 +48,7 @@ import { CLAUDE_MODELS, modelChoices } from '../shared/model-name';
 import type { NativeResume, Task, TaskDetail, TaskSent } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
 import { AccountLoginManager } from './services/cli/account-login-manager';
-import { autoUpdater as squirrel, app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, safeStorage, Notification, screen, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { autoUpdater as squirrel, app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, powerSaveBlocker, safeStorage, Notification, screen, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
@@ -112,6 +112,7 @@ import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeer
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
 import { connectorChannels } from './services/connector/channels';
 import { Connector, decideSchema } from './services/connector/connector';
+import { KeepAwake } from './services/awake';
 import { redactOutgoing } from './services/bots/threats';
 import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from './services/remote/screen-sharing';
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
@@ -1383,6 +1384,8 @@ function applyLoginItem(changed = false) {
     app.setLoginItemSettings(windows ? { openAtLogin: wanted, path: process.execPath, args: LOGIN_ARGS, name: 'Trace' } : { openAtLogin: wanted });
   } catch { hostHealth?.record('login-item-failed'); }
 }
+/** Settings → Keep this computer awake: looked at every 10 seconds with Tailscale (below), and at once when the setting or the power changes. */
+const awake = new KeepAwake(powerSaveBlocker, () => ({ wanted: hub?.preferences().keepAwake !== false, onBattery: powerMonitor.isOnBatteryPower(), reached: Boolean(connector?.forPhones()?.on) || Boolean(remote?.enabled && remote.status().devices.length) }));
 /**
  * Trace's own Quit (the tray's, and Cmd+Q on a Mac; never a shutdown or sign-out, which quit without asking): while phones
  * or other computers hold a key to this one, quitting cuts them off, so it asks first and offers the tray instead.
@@ -1684,6 +1687,7 @@ else app.whenReady().then(() => {
   // About once a second: a main process blocked 250 ms or more is recorded with the job that ran (see timed()).
   mainStalls.start((ms, job) => hostHealth?.stall('main', 'main-stall', ms, job));
   powerMonitor.on('suspend', () => mainStalls.skip()); powerMonitor.on('resume', () => { mainStalls.skip(); linked?.resumed(); connector?.wake(); });
+  powerMonitor.on('on-ac', () => awake.apply()); powerMonitor.on('on-battery', () => awake.apply());
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu()));
   // The kept process lister starts a few seconds in, so the first Stop does not wait for PowerShell to start (windows-tree.ts).
   setTimeout(() => warmProcessList(), 5000).unref?.();
@@ -2309,7 +2313,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   })().finally(() => { checkingTailscale = null; });
   void phone.start().then(refreshTailscale).catch(() => hostHealth?.record('remote-start-failed'));
   // Every minute, and every ten seconds while the tailnet name is not known yet.
-  setInterval(() => { if (Date.now() - checkedTailscale >= 60000 || (phone.enabled && !phone.tailscale.host)) void timed('tailscale-check', refreshTailscale).catch(() => {}); }, 10000).unref();
+  setInterval(() => { awake.apply(); if (Date.now() - checkedTailscale >= 60000 || (phone.enabled && !phone.tailscale.host)) void timed('tailscale-check', refreshTailscale).catch(() => {}); }, 10000).unref();
   const remoteControl = async (payload: unknown) => {
     const request = z.discriminatedUnion('action', [
       z.object({ action: z.literal('remote-status') }).strict(), z.object({ action: z.literal('remote-enable'), enabled: z.boolean() }).strict(),
@@ -2622,7 +2626,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const signIn = openAtLogin(); const result = await hub.executeAsync(payload);
     // A saved setting takes effect now: the sign-in entry, and the tray (Keep running when the window is closed). The
     // entry only when Open Trace when you sign in changed, so one turned off in Windows' Startup apps stays off.
-    const action = (payload as { action?: unknown } | null)?.action; if (action === 'save-preferences' || action === 'update-preferences') { if (openAtLogin() !== signIn) applyLoginItem(true); try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } }
+    const action = (payload as { action?: unknown } | null)?.action; if (action === 'save-preferences' || action === 'update-preferences') { if (openAtLogin() !== signIn) applyLoginItem(true); awake.apply(); try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } }
     return result;
   });
   handle(IPC_CHANNELS.openRepository, (owner, payload) => repositoryFiles.open(owner, payload));

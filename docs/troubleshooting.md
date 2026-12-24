@@ -27,6 +27,16 @@ Note the time of a freeze, then look for an entry within a few seconds of it:
 
 A stall with no channel starting or ending around it, or many in a row, is worth reporting with those entries. **Settings → Running application → Application stability & crash diagnostics** shows the same record. A freeze with no entry at all, on either side, points outside Trace's processes: the GPU process (its deaths are recorded as `side: "gpu"`), the display driver, or the computer itself.
 
+### The phone keeps reconnecting
+
+**Symptom:** the phone shows its last screen, dimmed, with **Reconnecting to …** or that the computer can't be reached, often a few minutes after an agent finished.
+
+**Cause:** usually the computer is asleep. A Mac may sleep a minute after its last agent stops, also when plugged in, and then answers nobody.
+
+**Now:** Trace holds off idle sleep while the computer is plugged in and something is paired with it: **Settings → Starting and quitting → Keep this computer awake while it is plugged in** (`electron/services/awake.ts`). It does not on battery or with a laptop's lid closed.
+
+**Check on a Mac:** `pmset -g assertions` lists Trace under `NoIdleSleepAssertion` while it holds, and `pmset -g log | grep "Entering Sleep"` says when the computer slept and why. If it was awake, `tailscale ping <phone>` shows whether the phone answers, how fast, and whether through a relay (`via DERP`), which is slower.
+
 ### "Trace could not start"
 
 Something failed while Trace was starting (`app.whenReady` in `electron/main.ts`), before it could open its window. Trace records `host-start-failed` in `~/.coding-hub/host-health.json` and quits, instead of running on with no window. Open it again; if it keeps happening, the events just before `host-start-failed` in that file show how far it got.
