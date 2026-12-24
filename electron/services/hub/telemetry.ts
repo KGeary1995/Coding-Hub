@@ -6,7 +6,7 @@ import type { CLIEngineConfig } from '../../../shared/types';
 import { timed } from '../storage/host-health';
 import type { BuiltInRunningSession, EngineInfo } from '../../../shared/ipc';
 import { localDay, newTokens, type UsageRecord, type PriceRate } from '../../../shared/hub';
-import { baseModel, builtInRate, hermesIncluded, SHORT_CACHE_WRITE } from '../../../shared/model-prices';
+import { baseModel, billedGemini, builtInRate, hermesIncluded, SHORT_CACHE_WRITE } from '../../../shared/model-prices';
 import { readGeminiRequests } from './gemini-usage';
 import { HERMES_ID } from '../../../shared/hermes';
 import { isCompressed, plainName, readRolloutSync } from './rollouts';
@@ -137,7 +137,9 @@ export function usageCost(usage: UsageRecord, rates: PriceRate[]): number | null
   const rate = rateFor(usage.model, rates); if (!rate) return null;
   const input = usage.engine === 'codex' ? Math.max(0, usage.input - usage.cached) : usage.input;
   const short = rates.includes(rate) ? 0 : Math.min(usage.cacheWrite, usage.cacheWrite5m ?? 0);
-  return (input * rate.input + usage.output * rate.output + usage.cached * rate.cacheRead + (usage.cacheWrite - short + short * SHORT_CACHE_WRITE) * rate.cacheWrite) / 1000000;
+  // A Gemini cache write is input Trace set apart (billedGemini): a rate entered with none for it prices it as input, never as free.
+  const write = rate.cacheWrite || (/^gemini-/.test(baseModel(rate.model)) ? rate.input : 0);
+  return (input * rate.input + usage.output * rate.output + usage.cached * rate.cacheRead + (usage.cacheWrite - short + short * SHORT_CACHE_WRITE) * write) / 1000000;
 }
 /**
  * Another computer's run priced with this computer's rates, so every estimate follows the rates configured here: each
@@ -360,9 +362,11 @@ export class TelemetryService {
     try {
       for (const request of read.requests) {
         if (request.row < state.baseline) continue;
-        const snapshot: Snapshot = { key: `gemini:${conversation}:${request.row}`, model: request.model, input: request.input, output: request.output, cached: request.cached, cacheWrite: 0, reasoning: request.thinking || null, context: null, day: request.at === null ? started : localDay(new Date(request.at * 1000)), ...(sub ? { sub: true as const } : {}) };
+        const snapshot: Snapshot = { key: `gemini:${conversation}:${request.row}`, model: request.model, input: request.input, output: request.output, cached: request.cached, cacheWrite: request.cacheWrite, reasoning: request.thinking || null, context: null, day: request.at === null ? started : localDay(new Date(request.at * 1000)), ...(sub ? { sub: true as const } : {}) };
         const old = this.select.get(w.run.runId, snapshot.key);
-        if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; if ((['input', 'output', 'cached'] as const).every((key) => prev[key] >= snapshot[key])) continue; for (const key of ['input', 'output', 'cached'] as const) snapshot[key] = Math.max(snapshot[key], prev[key]); }
+        if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; const fresh = (of: Snapshot) => of.input + of.cacheWrite; if (fresh(prev) >= fresh(snapshot) && prev.output >= snapshot.output && prev.cached >= snapshot.cached) continue;
+          // Its new input is one amount, whichever of the two it is billed as.
+          if (fresh(prev) > fresh(snapshot)) { snapshot.input = prev.input; snapshot.cacheWrite = prev.cacheWrite; } for (const key of ['output', 'cached'] as const) snapshot[key] = Math.max(snapshot[key], prev[key]); }
         this.upsert.run(w.run.runId, snapshot.key, JSON.stringify(snapshot)); changed = true;
       }
       if (own) this.database.exec('COMMIT');
@@ -390,7 +394,7 @@ export class TelemetryService {
    */
   addSuggestion(runId: string, id: string, usage: { model: string; input: number; output: number; cached: number; reasoning: number | null }) {
     if (this.closed || !this.database.prepare('SELECT 1 FROM metadata WHERE run=?').get(runId)) return;
-    const snapshot: Snapshot = { key: `suggestion:${id}`.slice(0, 200), model: usage.model, input: usage.input, output: usage.output, cached: usage.cached, cacheWrite: 0, reasoning: usage.reasoning, context: null, day: localDay(new Date()), at: new Date().toISOString(), extra: true };
+    const snapshot: Snapshot = { key: `suggestion:${id}`.slice(0, 200), model: usage.model, output: usage.output, cached: usage.cached, ...billedGemini(usage, new Date()), reasoning: usage.reasoning, context: null, day: localDay(new Date()), at: new Date().toISOString(), extra: true };
     this.upsert.run(runId, snapshot.key, JSON.stringify(snapshot)); this.totals.delete(runId);
     const record = this.runUsage(runId); if (record) this.publish(record);
   }

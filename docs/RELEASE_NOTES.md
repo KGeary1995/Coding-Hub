@@ -1,5 +1,23 @@
 ## What's new
 
+1.94.0 lays out another computer's tab again, corrects Claude cost estimates that read too high, and fixes a bot routine that could run with more access than you gave it.
+
+- **Find your way around another computer.** Its tab now has one row of views: Channels, Bots, Project, Tasks, Memory, History, Usage, Settings and Screen. **Bots** lists its teams and bots with what each is doing. Beside the list you see a team's room, or one bot's **Chat**, **Overview** and **Skills**. In a small window the list comes first. **Refresh** keeps a message or skill you are writing.
+- **Bot routines stay at their own access level.** A routine's message that was sent late could run at the chat's level, Full access included. It now stays at the routine's level.
+- **Claude estimates come down where they were too high.** Claude Code's subagents write to a cheaper five-minute cache, which Trace priced as a one-hour one. Days already counted keep their old estimate. If you go back to an older Trace, it starts its daily counts over.
+- **Costs for Gemini Helium.** Usage of Google's new model now shows an estimate. All built-in prices were checked on December 23.
+- **Ready for Google's January price change.** From January 12, 2027, Google charges 1.25 times the input price for what Gemini 4 models write to the cache. Gemini CLI does not report those tokens, so Trace estimates them from that day on. Earlier usage keeps its price.
+- **Start channels again after an update.** When an update installed as you quit leaves channels stopped, the notice has **Start them again**. Each goes on with its conversation.
+- **Turn an added agent off without removing it.** Open its page and choose **Turn off**. Channels already running go on. **Turn on** asks you to confirm its command again.
+- **Task pull requests push only what was checked.** A commit another program adds at the last moment is no longer pushed with it.
+- **Easier to read terminals.** With **Higher contrast** on, terminal text is raised to a contrast of at least 4.5:1, which can change a CLI's own colors. With it off, each CLI keeps its colors.
+- **Round Table says who does the work.** At a discussion table only the seat that edits files works once the discussion ends. The seats could still plan to share the work, and the other parts never started. They are now told before they discuss, and the setup panel, the bar and Help say it too. To share work between agents, give each its own channel.
+- **Clearer messages.** A Discord bot whose chat fails before it takes your message says so after 30 seconds. **Ship** names the channels in its way. A Codex bot's settings say that at Ask it can still read files outside its folder.
+- **Smaller fixes.** **Undo** in Settings leaves the list once the setting is back, and Escape clears letters typed in a number field. The folder button stays visible on very narrow tiles, and the phone's chat box has room on very narrow screens. If a restart to install an update never happens, Trace takes new work again after 10 minutes.
+- **Security updates.** Several bundled packages were updated for published advisories. The herdr-core trial has ended, so `CODING_HUB_HERDR` no longer does anything.
+
+**Not tested yet.** The new Bots view was tested against a simulated computer, not a second real one.
+
 1.93.0 adds reasoning effort controls for each Round Table and Hierarchy seat and lets team leads review four read-only Git checks.
 
 - **Choose how much effort each seat uses.** In Round Table or Hierarchy setup, set **Reasoning effort** for each Claude Code or Codex seat. Saved presets remember your choices. If you start from an existing chat, it keeps its current model and effort. To change them, open **Seats** while the table is idle. For Gemini, choose a model variant with the thinking level you want.

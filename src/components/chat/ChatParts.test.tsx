@@ -131,6 +131,7 @@ describe('a Round Table bar and its token counts', () => {
   it('names who is making the changes in a part of its own, so a narrow tile can take the name out and keep the status on its line', () => {
     const html = renderToStaticMarkup(<TableBar leadEngine="claude" table={{ ...table, phase: 'acting' as const }} busy onRequest={() => {}} />);
     expect(html).toMatch(/<span class="table-status" aria-live="polite"><span class="table-acting-who">[^<]+ <\/span><span class="table-acting-what">making the changes<\/span><\/span>/);
+    expect(html).toContain('Codex waits for your next message'); expect(html).not.toContain('Codex reviews');
     // Any other state is its plain words.
     expect(renderToStaticMarkup(<TableBar leadEngine="claude" table={table} busy={false} onRequest={() => {}} />)).toContain('<span class="table-status" aria-live="polite">Your turn</span>');
   });

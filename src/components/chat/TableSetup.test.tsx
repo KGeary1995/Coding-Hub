@@ -106,7 +106,7 @@ describe('the setup panel after the 1.72 audit', () => {
   });
   it('puts a seat\'s Edits files and Remove seat on one line, and folds saving a preset (F17, R3)', () => {
     const html = draw({ type: 'new', table: 'discussion' });
-    expect(html).toMatch(/<div class="table-setup-seat-foot"><label class="ui-check"><input type="radio"[^>]*\/>Edits files <span class="ui-hint">\(the others review and stay read-only\)<\/span><\/label><button type="button" class="quiet-button small" aria-label="Remove Seat 2"/);
+    expect(html).toMatch(/<div class="table-setup-seat-foot"><label class="ui-check"><input type="radio"[^>]*\/>Edits files <span class="ui-hint">\(works alone after the discussion; the others only discuss and review\)<\/span><\/label><button type="button" class="quiet-button small" aria-label="Remove Seat 2"/);
     expect(html).toMatch(/<details class="table-setup-presets"><summary>Save as a preset<\/summary>/); expect(html).toContain('Save as preset');
   });
   it('keeps a folded section\'s open state its own: what it holds decides only as it first shows (B3)', async () => {

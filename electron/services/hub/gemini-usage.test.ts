@@ -5,7 +5,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { localDay, newTokens, type PriceRate, type UsageRecord } from '../../../shared/hub';
 import { DayUsage } from './day-usage';
-import { TelemetryService } from './telemetry';
+import { TelemetryService, usageCost } from './telemetry';
+import { billedGemini } from '../../../shared/model-prices';
 import { dayTotal } from '../../../src/state/day-usage-store';
 import { geminiUsageFiles, parseGeminiRequest, parseGeminiStepTime, readGeminiRequests } from './gemini-usage';
 
@@ -18,9 +19,9 @@ const number = (field: number, value: number) => Buffer.concat([varint(field * 8
 const bytes = (field: number, value: Buffer | string) => { const body = typeof value === 'string' ? Buffer.from(value) : value; return Buffer.concat([varint(field * 8 + 2), varint(body.length), body]); };
 const pair = (key: string, value: string) => bytes(20, Buffer.concat([bytes(1, key), bytes(2, value)]));
 /** A request's record as found in real conversations (2026-11-22): other fields first, the record (field 1) anywhere. */
-const request = (usage: { input: number; output: number; cached?: number; thinking?: number }, model: string, step: number) => Buffer.concat([
+const request = (usage: { input: number; output: number; cached?: number; written?: number; thinking?: number }, model: string, step: number) => Buffer.concat([
   bytes(3, Buffer.concat([number(1, 1532), number(6, 262144)])),
-  bytes(1, Buffer.concat([number(3, 1532), bytes(4, Buffer.concat([number(1, 1532), number(2, usage.input), number(3, usage.output), ...(usage.cached ? [number(5, usage.cached)] : []), number(9, usage.thinking ?? 0), bytes(7, 'Q4QCa5PtK6KB0PEPk6SU8Qo')])), bytes(19, model), pair('used_claude', 'false'), pair('last_step_index', String(step)), pair('cascade_id', 'x')])),
+  bytes(1, Buffer.concat([number(3, 1532), bytes(4, Buffer.concat([number(1, 1532), number(2, usage.input), number(3, usage.output), ...(usage.written ? [number(4, usage.written)] : []), ...(usage.cached ? [number(5, usage.cached)] : []), number(9, usage.thinking ?? 0), bytes(7, 'Q4QCa5PtK6KB0PEPk6SU8Qo')])), bytes(19, model), pair('used_claude', 'false'), pair('last_step_index', String(step)), pair('cascade_id', 'x')])),
 ]);
 const stepMetadata = (seconds: number) => Buffer.concat([bytes(1, number(1, seconds)), bytes(26, bytes(1, bytes(2, number(1, seconds))))]);
 
@@ -38,7 +39,7 @@ const ID = '11111111-2222-4333-8444-555555555555';
 describe('Gemini CLI usage from its conversation files', () => {
   it('reads a request\'s tokens, model and time, as its structured output reports them', () => {
     // The numbers of a real request (stream-json said: input 2946, output 38, thinking 36, cache read 8635).
-    expect(parseGeminiRequest(request({ input: 2946, output: 38, cached: 8635, thinking: 36 }, 'gemini-4-neon', 2))).toEqual({ model: 'gemini-4-neon', input: 2946, output: 38, cached: 8635, thinking: 36, step: 2 });
+    expect(parseGeminiRequest(request({ input: 2946, output: 38, cached: 8635, thinking: 36 }, 'gemini-4-neon', 2))).toEqual({ model: 'gemini-4-neon', input: 2946, output: 38, cached: 8635, cacheWrite: 0, thinking: 36, step: 2 });
     expect(parseGeminiStepTime(stepMetadata(1795361320))).toBe(1795361320);
     // Not a request record, a record with no usage, bytes that are no message, and a time that is no time: nothing is made up.
     expect(parseGeminiRequest(bytes(3, number(1, 5)))).toBeNull(); expect(parseGeminiRequest(bytes(1, bytes(19, 'gemini-4-neon')))).toBeNull();
@@ -47,7 +48,7 @@ describe('Gemini CLI usage from its conversation files', () => {
   });
   it('lists a conversation\'s requests from a row on, and nothing for a file that is no conversation', () => {
     const root = home(); const file = conversation(root, ID, [{ data: request({ input: 100, output: 10 }, 'gemini-4-neon', 0), step: 0, at: 1795361277 }, { data: request({ input: 20, output: 5, cached: 90 }, 'gemini-4-argon-trial', 2), step: 2, at: 1795361320 }]);
-    expect(readGeminiRequests(file)).toEqual({ rows: 2, requests: [{ model: 'gemini-4-neon', input: 100, output: 10, cached: 0, thinking: 0, at: 1795361277, row: 0 }, { model: 'gemini-4-argon-trial', input: 20, output: 5, cached: 90, thinking: 0, at: 1795361320, row: 1 }] });
+    expect(readGeminiRequests(file)).toEqual({ rows: 2, requests: [{ model: 'gemini-4-neon', input: 100, output: 10, cached: 0, cacheWrite: 0, thinking: 0, at: 1795361277, row: 0 }, { model: 'gemini-4-argon-trial', input: 20, output: 5, cached: 90, cacheWrite: 0, thinking: 0, at: 1795361320, row: 1 }] });
     expect(readGeminiRequests(file, 1)?.requests.map((item) => item.row)).toEqual([1]);
     expect(geminiUsageFiles(root, 0).map((item) => item.file)).toEqual([file]); expect(geminiUsageFiles(root, Date.now() + 60000)).toEqual([]);
     const other = path.join(root, 'conversations', '99999999-2222-4333-8444-555555555555.db'); fs.writeFileSync(other, 'not a database'); expect(readGeminiRequests(other)).toBeNull();
@@ -68,6 +69,40 @@ describe('Gemini CLI usage from its conversation files', () => {
     await usage.refresh(); expect(usage.totals().gemini).toBe(200 + 60 + 30 + 3);
     // What was counted is kept for the next start, which reads only what is new.
     await usage.save(); const again = make(); await again.refresh(); expect(again.totals().gemini).toBe(293);
+  });
+});
+
+describe('Gemini 4 cache writes, billed from 2027-01-12', () => {
+  const before = new Date('2027-01-11T23:59:59Z'); const after = new Date('2027-01-12T00:00:00Z');
+  it('sets a request\'s new input apart from that day on, for a Gemini 4 prompt long enough to be cached', () => {
+    const neon = { model: 'gemini-4-neon-high', input: 3000, cached: 5000 };
+    expect(billedGemini(neon, before)).toEqual({ input: 3000, cacheWrite: 0 }); expect(billedGemini(neon, after)).toEqual({ input: 0, cacheWrite: 3000 });
+    expect(billedGemini({ ...neon, model: 'gemini-helium-low' }, after)).toEqual({ input: 0, cacheWrite: 3000 });
+    // Under 4,096 tokens nothing is cached; Gemini 3 and earlier do not change; agy's Claude models are not Google's.
+    expect(billedGemini({ ...neon, cached: 1095 }, after)).toEqual({ input: 3000, cacheWrite: 0 }); expect(billedGemini({ ...neon, cached: 1096 }, after)).toEqual({ input: 0, cacheWrite: 3000 });
+    for (const model of ['gemini-3.8-flash', 'claude-opus-5-5-high']) expect(billedGemini({ ...neon, model }, after)).toEqual({ input: 3000, cacheWrite: 0 });
+    // What agy reports itself comes first; before that day it cost what input does.
+    expect(billedGemini({ ...neon, cacheWrite: 700 }, after)).toEqual({ input: 3000, cacheWrite: 700 }); expect(billedGemini({ ...neon, cacheWrite: 700 }, before)).toEqual({ input: 3700, cacheWrite: 0 });
+  });
+  it('prices them at 1.25 times the input price, and at the input price under a rate entered without one', () => {
+    const record = { engine: 'gemini', model: 'gemini-4-neon-high', input: 0, output: 0, cached: 0, cacheWrite: 1_000_000 } as UsageRecord;
+    expect(usageCost(record, [])).toBeCloseTo(3.75); expect(usageCost({ ...record, model: 'gemini-helium-high' }, [])).toBeCloseTo(1.875); expect(usageCost({ ...record, model: 'gemini-4-carbon' }, [])).toBeCloseTo(5);
+    expect(usageCost(record, [{ model: 'gemini-4-neon-high', input: 2, output: 9, cacheRead: 0.1, cacheWrite: 0 }])).toBeCloseTo(2); expect(usageCost(record, [{ model: 'gemini-4-neon-high', input: 2, output: 9, cacheRead: 0.1, cacheWrite: 6 }])).toBeCloseTo(6);
+  });
+  it('counts and prices each request by its own day, in the day\'s totals and in a run, with the same new tokens as before', async () => {
+    const root = home(); const day = (date: number) => Math.floor(new Date(2027, 0, date, 12).getTime() / 1000); const now = new Date(2027, 0, 13, 15);
+    const rows = [{ data: request({ input: 5000, output: 100 }, 'gemini-4-neon', 0), step: 0, at: day(10) }, { data: request({ input: 6000, output: 200, cached: 5000 }, 'gemini-4-neon', 2), step: 2, at: day(13) }];
+    const cost = { old: (5000 * 3 + 100 * 15) / 1e6, now: (6000 * 3.75 + 200 * 15 + 5000 * 0.15) / 1e6 };
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}); telemetry.geminiHome = () => root;
+    telemetry.startGemini({ runId: 'r1', sessionId: 's1', engine: 'gemini', cwd: 'C:/project', pid: 1, startedAt: now.toISOString() } as never, { engine: 'gemini', chat: true, model: '' } as never); telemetry.setGeminiConversation('r1', ID);
+    const file = conversation(root, ID, rows); const usage = new DayUsage(() => [], () => [], () => now, null, () => root); await usage.refresh();
+    expect(usage.totals().gemini).toBe(6200); expect(usage.totals().cost).toBeCloseTo(cost.now, 10); expect(usage.days().days['2027-01-10'].gemini!.cost).toBeCloseTo(cost.old, 10);
+    // The last request grows: what was counted of it is taken off first, its cache write too.
+    const database = new DatabaseSync(file); database.prepare('UPDATE gen_metadata SET data = ? WHERE idx = 1').run(request({ input: 6000, output: 300, cached: 5000 }, 'gemini-4-neon', 2)); database.close();
+    fs.utimesSync(file, new Date(), new Date(Date.now() + 5000)); (usage as unknown as { geminiReadAt: number }).geminiReadAt = 0; await usage.refresh();
+    expect(usage.days().days['2027-01-13'].gemini).toMatchObject({ input: 0, output: 300, cached: 5000, cacheWrite: 6000 });
+    await telemetry.end('r1'); const run = telemetry.runUsage('r1')!; expect(run).toMatchObject({ input: 5000, output: 400, cached: 5000, cacheWrite: 6000 }); expect(newTokens(run)).toBe(11400);
+    expect(run.cost).toBeCloseTo(cost.old + cost.now + 100 * 15 / 1e6, 10); telemetry.close();
   });
 });
 

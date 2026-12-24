@@ -221,12 +221,16 @@ export class RoundTables {
       ? `You are the driver: you make the file changes, once the discussion is over. While Trace says to discuss, say how you would do it and change nothing (Trace keeps you read-only until then). When Trace tells you the discussion is over, carry out what the person asked without asking again whether to proceed; ask only about choices that are theirs to make, or before anything that publishes, deletes or cannot be undone.`
       : two ? `You are the reviewer: read files, give your own view of what the person asked and check the driver's plan and work, but do not edit files (Trace keeps you read-only).`
         : `You are a reviewer: read files, give your own view of what the person asked and check the plan and work of the driver, ${names.get(table.driver)}, but do not edit files (Trace keeps you read-only).`;
+    // Without this the seats shared the work out, and the parts given to the reviewers were never done (owner's report, 2026-12-23).
+    const alone = seat === table.driver
+      ? `Only you work once the discussion is over: ${others} ${two ? 'gets' : 'get'} no turn then until the person writes again, so plan no part of the work for ${two ? 'it' : 'them'}.`
+      : `Once the discussion is over ${names.get(table.driver)} works alone, and you get no turn until the person writes again: take on no part of the work and offer none. Say now what you know, what to check and how.`;
     // The fixed forms Trace reads into the review record (shared/findings.ts).
     const record = seat === table.driver
       ? `When Trace lists open findings, answer each on its own line as "FIXED F<n>: what you changed" or "DECLINED F<n>: why".`
       : `Report each problem on its own line as "FINDING high|medium|low path:line — the problem" (Trace numbers them F1, F2, …). When the driver answers one, check it, then write "VERIFIED F<n>" or "REOPENED F<n>: why".`;
     const shown = two ? `${others}'s answer, reply to it` : `the others' answers, reply to them`;
-    return `[Trace Round Table] You are in one conversation with ${list(['the person', ...otherNames])}.${self} Trace passes each of you what the ${two ? 'other says' : 'others say'}. ${role} When Trace shows you ${shown} briefly: agree, disagree or add what is missing. If you fully agree and have nothing to add, reply with exactly AGREE. ${record}${instructionsFor(seat)}`;
+    return `[Trace Round Table] You are in one conversation with ${list(['the person', ...otherNames])}.${self} Trace passes each of you what the ${two ? 'other says' : 'others say'}. ${role} ${alone} When Trace shows you ${shown} briefly: agree, disagree or add what is missing. If you fully agree and have nothing to add, reply with exactly AGREE. ${record}${instructionsFor(seat)}`;
   }
   /** The brief a seat gets with its next message, if it has not had it; a newcomer's carries the latest messages too. */
   private intro(table: Table, seat: Seat) {
@@ -295,7 +299,7 @@ export class RoundTables {
     table.round = 0; table.over = false; table.agreed = false; table.halted = false; table.phase = 'answering'; this.snapshot(table);
     // With rounds to discuss in, nobody changes files yet: the driver does once the discussion is over.
     table.act = table.rounds > 0; this.roles(table);
-    const first = table.act ? `\n\n[Trace Round Table] Discuss this first: say how you would handle it and what to watch for, and change no files yet. You will see what the ${table.seats.length === 2 ? 'other says' : 'others say'}; once the discussion is over, ${this.nameOf(table, table.driver)} carries it out.` : '';
+    const first = table.act ? `\n\n[Trace Round Table] Discuss this first: say how you would handle it and what to watch for, and change no files yet. You will see what the ${table.seats.length === 2 ? 'other says' : 'others say'}; once the discussion is over, ${this.nameOf(table, table.driver)} carries it out alone, so do not share the work out between you.` : '';
     // Before this message is remembered: a newcomer's latest messages are those before it.
     const intros = new Map(table.seats.map((seat) => [seat, this.intro(table, seat)]));
     // The person's messages reach the agents from here, not from the window, so they are remembered here.
@@ -595,7 +599,7 @@ export class RoundTables {
     for (const seat of table.seats) { seat.answer = null; seat.text = ''; }
     driver.busy = true;
     const waiting = findingsFor(table.findings, 'driver');
-    this.host.send(driver.runId, `${intro}${this.catchUp(driver)}[Trace Round Table · the discussion is over: ${how}] ${relayed}${waiting ? `${waiting}\n\n` : ''}Now carry out what the person asked. You may change files again. Go by the whole conversation: use what the others said where they are right, and say in a line where you chose otherwise and why. If nothing is left to do (the person only asked a question, say), give the answer you reached in a few lines instead. End with a short summary of what you changed.`, []);
+    this.host.send(driver.runId, `${intro}${this.catchUp(driver)}[Trace Round Table · the discussion is over: ${how}] ${relayed}${waiting ? `${waiting}\n\n` : ''}Now carry out what the person asked. You may change files again. You do this alone: ${this.whom(table, table.seats.filter((seat) => seat !== driver))} ${table.seats.length === 2 ? 'has' : 'have'} no turn now, so do any part the discussion gave to ${table.seats.length === 2 ? 'it' : 'them'} yourself, or say plainly that it was not done. Go by the whole conversation: use what the others said where they are right, and say in a line where you chose otherwise and why. If nothing is left to do (the person only asked a question, say), give the answer you reached in a few lines instead. End with a short summary of what you changed.`, []);
     this.publish(table);
   }
 

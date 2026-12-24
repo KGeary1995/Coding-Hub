@@ -9,7 +9,7 @@ import type { PriceRate } from './hub';
  * What the estimates leave out: a prompt over a model's long-context threshold costs more (Claude Haiku 5.5 over 100K
  * tokens, OpenAI's models over 272K), and the logs Trace reads do not say which requests those were.
  */
-export const PRICES_AS_OF = '2026-12-21';
+export const PRICES_AS_OF = '2026-12-23';
 
 /**
  * Claude: cache reads at the model's own rate. Cache writes at the 1-hour rate (2x input), which Claude Code uses in a
@@ -23,6 +23,8 @@ export const SHORT_CACHE_WRITE = 1.25 / 2;
  * Gemini CLI on a subscription is not billed by the token: these are what the same use would cost through the API.
  */
 const gemini = (model: string, input: number, output: number, cacheRead: number): PriceRate => ({ model, input, output, cacheRead, cacheWrite: 0 });
+/** Gemini 4: what is written to the cache costs 1.25x the input price from GEMINI_WRITES_BILLED (billedGemini). */
+const gemini4 = (model: string, input: number, output: number, cacheRead: number): PriceRate => ({ ...gemini(model, input, output, cacheRead), cacheWrite: input * 1.25 });
 /**
  * A price Google has announced to change on a date (YYYY-MM-DD): the one in effect when Trace starts. catalog.json
  * (scripts/make-catalog.cjs) holds the one in effect when it was built: a copy edited by hand on or after the date
@@ -48,9 +50,9 @@ export const BUILT_IN_PRICES: readonly PriceRate[] = [
   openai('gpt-5.5', 5, 0.5, 30), openai('gpt-5.5-pro', 30, null, 180), openai('gpt-5.4', 2.5, 0.25, 15), openai('gpt-5.4-pro', 30, null, 180), openai('gpt-5.4-mini', 0.75, 0.075, 4.5), openai('gpt-5.4-nano', 0.2, 0.02, 1.25),
   openai('gpt-5.3-codex', 1.75, 0.175, 14), openai('gpt-5.2', 1.75, 0.175, 14), openai('gpt-5.2-pro', 21, null, 168), openai('gpt-5.1', 1.25, 0.125, 10),
   openai('gpt-5', 1.25, 0.125, 10), openai('gpt-5-mini', 0.25, 0.025, 2), openai('gpt-5-nano', 0.05, 0.005, 0.4), openai('gpt-5-pro', 15, null, 120),
-  gemini('gemini-4-neon', 3, 15, 0.15), gemini('gemini-4-hydrogen', 1.5, 7.5, 0.075),
-  // Argon and Carbon doubled on 2026-12-01; the Flash models double on 2027-01-01 (as the price page announces).
-  gemini('gemini-4-argon', 4, 20, 0.2), gemini('gemini-4-carbon', 4, 20, 0.2),
+  gemini4('gemini-4-neon', 3, 15, 0.15), gemini4('gemini-4-hydrogen', 1.5, 7.5, 0.075), gemini4('gemini-helium', 1.5, 7.5, 0.075),
+  // Argon and Carbon doubled on 2026-12-01, and Google runs a request for Argon on Carbon since 2026-12-15; the Flash models double on 2027-01-01 (as the price page announces).
+  gemini4('gemini-4-argon', 4, 20, 0.2), gemini4('gemini-4-carbon', 4, 20, 0.2),
   gemini('gemini-3.8-flash', ...from('2027-01-01', [0.75, 3.75, 0.075], [1.5, 7.5, 0.15])), gemini('gemini-3.6-flash', ...from('2027-01-01', [0.75, 3.75, 0.075], [1.5, 7.5, 0.15])),
   gemini('gemini-3.5-flash-lite', 0.3, 2.5, 0.03),
 ];
@@ -74,6 +76,25 @@ export function setPublishedPrices(catalog: { prices: readonly PriceRate[] } | n
  * trial is priced as its model: Google lists no price of its own for one.
  */
 const geminiModel = (base: string) => base.startsWith('gemini-') ? base.replace(/-(low|medium|high|xhigh|max)$/, '').replace(/-tiered$/, '').replace(/-trial$/, '') : base;
+/** The day (UTC) from which Google bills Gemini 4's cache writes (https://aistudio.google.com/docs/caching, read 2026-12-23); until then they cost what input does. */
+export const GEMINI_WRITES_BILLED = '2027-01-12';
+/** Google caches a prompt of at least this many tokens. */
+const GEMINI_CACHED_FROM = 4096;
+/** Gemini Helium's name has no 4, but Google's models page lists it under Gemini 4. */
+const isGemini4 = (model: string) => /^gemini-(4-|helium)/.test(baseModel(model));
+/**
+ * One Gemini CLI request's new input as Google bills it: `cacheWrite` is what is billed as written to the cache. agy has
+ * a count for it but has never filled it in (580 requests looked at on 2026-12-23), so for Gemini 4 it is worked out:
+ * Google writes a prompt long enough to the cache unless a request turns that off, and in agy's conversations a request's
+ * input is read from the cache by the next. An estimate, then: a request that turned it off reads up to a quarter high.
+ */
+export function billedGemini(request: { model: string; input: number; cached: number; cacheWrite?: number }, at: Date): { input: number; cacheWrite: number } {
+  const { input, cached, cacheWrite: reported = 0 } = request;
+  if (!baseModel(request.model).startsWith('gemini-')) return { input, cacheWrite: reported };
+  if (!isGemini4(request.model) || at.toISOString().slice(0, 10) < GEMINI_WRITES_BILLED) return { input: input + reported, cacheWrite: 0 };
+  if (reported) return { input, cacheWrite: reported };
+  return input + cached >= GEMINI_CACHED_FROM ? { input: 0, cacheWrite: input } : { input, cacheWrite: 0 };
+}
 /**
  * A provider-qualified model ID reduced to the model itself. Hermes Agent (docs/hermes.md) names a model with the provider
  * that runs it and, for some, its maker or a region: `nous:openai/gpt-5.5`, `anthropic:claude-opus-5-5`,
