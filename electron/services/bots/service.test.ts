@@ -266,6 +266,14 @@ describe('BotService', () => {
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'limited' });
     expect(service.store.bot(bot.id).routines[0].pausedUntil).toBe('2026-12-07T14:00:20.000Z'); expect(alerts[0]).toMatch(/^Ops: Morning check: Rate limited: API Error: 429/);
   });
+  it('a routine whose sign-in ran out says which account to connect', async () => {
+    const { service, host, output } = setup(); const asked: unknown[] = []; host.nameAccount = (error, run) => { asked.push(run.engine); return `${error} [Work]`; };
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    output({ exitCode: 1, output: '{"type":"result","is_error":true,"result":"Not logged in"}', stderr: '', timedOut: false });
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
+    expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: expect.stringMatching(/^Failed: Not logged in \[Work\]/) }); expect(asked).toEqual(['claude']);
+  });
 
   it('keeps to the bot’s runs for the day', async () => {
     const { service, delivered } = setup('2026-12-07T13:00:20Z');

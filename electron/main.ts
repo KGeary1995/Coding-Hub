@@ -39,7 +39,7 @@ import { z } from 'zod';
 import { CoachingService } from './services/coaching/service';
 import { LiveCoach } from './services/coaching/live';
 import { HandoffImport } from './services/design/handoff';
-import type { AccountLabel, AccountLabels } from '../shared/accounts';
+import { nameAccount, type AccountLabel, type AccountLabels } from '../shared/accounts';
 import type { ChannelConfig, ChannelEngine, CustomChannelConfig } from '../shared/types';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
 import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteProject, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
@@ -255,6 +255,7 @@ const channelAccount = (config: { engine: string; accountProfileId?: string }): 
   if (!labelCache || Date.now() - labelCache.at > 30000) { let value: AccountLabels = { default: null, profiles: {} }; try { value = claudeProfiles.labels(); } catch { /* No profile registry: no names. */ } labelCache = { at: Date.now(), value }; }
   return (config.accountProfileId ? labelCache.value.profiles[config.accountProfileId] : labelCache.value.default) ?? undefined;
 };
+const accountError = (error: string, run: { engine: string; accountProfileId?: string }) => nameAccount(error, run.engine, run.accountProfileId, channelAccount(run)?.name);
 /** The CLI data folders used for history and daily totals, without inspecting sign-ins. */
 function namedHomes(provider: 'gemini' | 'hermes') {
   const registry = claudeProfiles.forProvider(provider);
@@ -629,6 +630,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   launchConfig: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchConfig(bot, config) : config; },
   // A paused bot's chat takes no message, nor one just removed (docs/bots.md, section 21); approvals and Stop still reach it.
   refuseSend: (sessionId) => { let why: string | null = null; try { why = bots?.chatRefusal(sessionId) ?? null; } catch { /* Unreadable bots: sent as to any chat. */ } if (why) throw new HubError('BOT_PAUSED', why); },
+  nameAccount: accountError,
   launchStamp: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchStamp(bot) : undefined; },
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
   launchRules.check(run);
@@ -1898,6 +1900,7 @@ else app.whenReady().then(() => {
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId, true); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
+    nameAccount: accountError,
     claudeHome: (profileId, provider = 'claude') => claudeProfiles.forProvider(provider).directory(profileId),
     // Outgoing webhooks' signing secrets are kept only as the system encrypts them (docs/bots.md, section 17).
     cipher: systemCipher,
