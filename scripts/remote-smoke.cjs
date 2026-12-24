@@ -388,6 +388,9 @@ else if (args.startsWith('serve --bg --https=443')) {
     await box.fill('hello from the phone'); await phone.getByRole('button', { name: 'Send', exact: true }).click();
     await phone.locator('.phone-chat').filter({ hasText: 'You said: hello from the phone' }).waitFor();
     await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'hello from the phone' }).waitFor();
+    // However long the conversation (made long here), only it scrolls: the message box stays at the foot of the screen.
+    const scrolled = await phone.locator('.phone-chat .chat-thread').evaluate((thread) => { const at = thread.scrollTop; thread.style.gap = '1500px'; try { const long = thread.scrollHeight > thread.clientHeight + 500; const moved = []; for (let box = thread.parentElement; box; box = box.parentElement) { const top = box.scrollTop; box.scrollTop = top + 400; if (box.scrollTop !== top) moved.push(box.className || box.tagName); box.scrollTop = top; } return { long, moved }; } finally { thread.style.gap = ''; thread.scrollTop = at; } });
+    assert.deepEqual(scrolled, { long: true, moved: [] }, 'only the conversation scrolls on the phone');
     await openView(page, 'Workspace');
     await page.locator('[data-chat-session]').filter({ hasText: 'hello from the phone' }).filter({ hasText: 'You said: hello from the phone' }).waitFor();
     await page.locator('.session-tile').filter({ has: page.locator('[data-chat-session]') }).locator('.tr-tile-head .tr-tile-model').filter({ hasText: 'fixture-model | High' }).waitFor({ state: 'attached' });
