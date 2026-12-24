@@ -9,8 +9,9 @@ function setup(extra: Partial<ChannelToolsHost> = {}) {
   const channels: ChannelSummary[] = [
     { channel: 1, sessionId: 'me', name: 'Claude Code', engine: 'claude', running: true, waiting: null, folder: '/p' },
     { channel: 2, sessionId: 'other', name: 'Codex', engine: 'codex', running: true, waiting: null, folder: '/p' },
-    { channel: 3, sessionId: 'asking', name: 'Shell', engine: 'shell', running: true, waiting: 'Allow rm?', folder: '/p' },
+    { channel: 3, sessionId: 'asking', name: 'Gemini CLI', engine: 'gemini', running: true, waiting: 'Allow rm?', folder: '/p' },
     { channel: 4, sessionId: 'off', name: 'Stopped', engine: 'claude', running: false, waiting: null, folder: null },
+    { channel: 5, sessionId: 'shell', name: 'Terminal', engine: 'shell', running: true, waiting: null, folder: '/p' },
   ];
   const host: ChannelToolsHost = { enabled: () => on, channels: () => channels, sessionOf: (runId) => runId === RUN ? 'me' : null, replies: (sessionId, count) => [`${sessionId}:${count}`], send: async (sessionId, text) => { sent.push([sessionId, text]); }, ...extra };
   const item = new ChannelTools(host); tools.push(item);
@@ -21,15 +22,17 @@ describe('channel tools', () => {
   it('lists the channels, marking the caller\'s own', async () => {
     const { item } = setup();
     const { channels } = await item.run(RUN, 'list', {}) as { channels: { channel: number; you: boolean }[] };
-    expect(channels.map((channel) => [channel.channel, channel.you])).toEqual([[1, true], [2, false], [3, false], [4, false]]);
+    expect(channels.map((channel) => [channel.channel, channel.you])).toEqual([[1, true], [2, false], [3, false], [4, false], [5, false]]);
   });
-  it('sends another channel a message marked as from an agent, never to itself, a stopped one or one waiting for the person', async () => {
+  it('sends another channel a message marked as from an agent, never to itself, a plain terminal, a stopped one or one waiting for the person', async () => {
     const { item, sent } = setup();
     expect(await item.run(RUN, 'send', { channel: 2, text: 'Review the diff' })).toEqual({ sent: true, channel: 2 });
     expect(sent).toEqual([['other', '[Message from CH1 (Claude Code): an agent, not the person]\nReview the diff']]);
     await expect(item.run(RUN, 'send', { channel: 1, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SELF' });
     await expect(item.run(RUN, 'send', { channel: 4, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_STOPPED' });
     await expect(item.run(RUN, 'send', { channel: 3, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_WAITING' });
+    // A shell would run the text as commands.
+    await expect(item.run(RUN, 'send', { channel: 5, text: 'touch here' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_TERMINAL' });
     await expect(item.run(RUN, 'send', { channel: 9, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_CHANNEL' });
     expect(sent).toHaveLength(1);
   });
