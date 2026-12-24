@@ -95,7 +95,7 @@ shared/  typed contracts and pure logic used by both sides
 1. **Renderer:** `startSession` (`src/runtime/use-native-host.ts`) calls `window.codingHub.startSession`.
 2. **Host checks:** it refuses during a pending update restart, or while the Claude profile is signing in.
 3. **`PtyManager.start`** (`electron/services/cli/pty-manager.ts`):
-   - validates the request and the 8-channel limit (`MAX_CHANNELS` in `shared/schemas.ts`)
+   - validates the request and the 12-channel limit (`MAX_CHANNELS` in `shared/schemas.ts`; 8 up to 1.94. An older Trace cannot read a workspace saved with more than 8 and offers its newest layout backup instead)
    - refuses to resume a conversation that is already open
    - real-paths the cwd and discovers the engine
    - builds arguments with `buildLaunch` for local runs

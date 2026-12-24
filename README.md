@@ -1,6 +1,6 @@
 # Trace
 
-Run **Claude Code, OpenAI Codex, and Google Antigravity (Gemini)** side by side on Windows and macOS. Open up to eight channels, use Chat or the provider’s own terminal, and review the resulting Git changes in the same workspace.
+Run **Claude Code, OpenAI Codex, and Google Antigravity (Gemini)** side by side on Windows and macOS. Open up to twelve channels, use Chat or the provider’s own terminal, and review the resulting Git changes in the same workspace.
 
 [Download Trace](https://github.com/KGeary1995/trace-releases/releases/latest) · [What's new](docs/RELEASE_NOTES.md) · [User guide](docs/reference.md) · [Troubleshooting](docs/troubleshooting.md)
 
@@ -33,7 +33,7 @@ Use **Settings → Accounts** to connect additional profiles. Choose the account
 
 A team can have more members than active chat slots. A single Team room request supports up to **128 delegated jobs**, with up to **eight active bot chats** at once. Daily budgets still apply. See [how bot teams work](docs/bots.md) for delegation, review permissions, routines and Discord.
 
-**Shortcuts** — Open the command menu with Ctrl+Shift+P or Cmd+Shift+P. Use Alt+1–8 on Windows or Cmd+1–8 on Mac to jump between channels.
+**Shortcuts** — Open the command menu with Ctrl+Shift+P or Cmd+Shift+P. Use Alt+1–9 on Windows or Cmd+1–9 on Mac to jump to one of the first nine channels.
 
 ## Use your phone or another computer
 

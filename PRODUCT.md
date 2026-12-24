@@ -18,7 +18,7 @@ Small teams sharing projects between different people are not a target yet.
 
 ## Product Purpose
 
-Trace is **one place for all your coding agents**. It runs the real Claude Code, Codex and Gemini CLIs (and plain shells and custom agents) in up to eight channels side by side, as terminals or chats. Around them it adds what no single CLI gives:
+Trace is **one place for all your coding agents**. It runs the real Claude Code, Codex and Gemini CLIs (and plain shells and custom agents) in up to twelve channels side by side, as terminals or chats. Around them it adds what no single CLI gives:
 - Git review
 - usage and cost, combined across your computers
 - shared rules and handoff memory for every agent

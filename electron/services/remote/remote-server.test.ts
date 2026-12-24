@@ -11,6 +11,7 @@ import { Duplex } from 'node:stream';
 import type { RunReference, RunningSession } from '../../../shared/ipc';
 import { eventJSON, RemoteServer, STREAMS_PER_DEVICE, type RemoteHost } from './remote-server';
 import { MAX_SEATS } from '../../../shared/table-seats';
+import { MAX_CHANNELS } from '../../../shared/schemas';
 import { HubError } from '../cli/engine-adapter';
 import { DEFAULT_PREFERENCES, type HubPreferences } from '../../../shared/hub';
 import { phoneSettings, withPhoneSettings } from '../../../shared/phone-settings';
@@ -149,15 +150,15 @@ describe('phone remote', () => {
     expect((await chat(other)).status).toBe(400);
     first.req.end('"x":1}'); expect(await first.answer).toBe(400); expect((await chat(token)).status).toBe(400);
     second.req.end('}'); await second.answer;
-    // A phone showing a full Round Table follows each seat on a stream of its own: all stay open (at four, a table of five reconnected in a loop).
-    expect(STREAMS_PER_DEVICE).toBeGreaterThanOrEqual(MAX_SEATS);
+    // A phone follows each seat of a Round Table on a stream of its own, and a linked computer's tab each channel: all stay open (at four, a table of five reconnected in a loop).
+    expect(STREAMS_PER_DEVICE).toBeGreaterThanOrEqual(Math.max(MAX_SEATS, MAX_CHANNELS));
     const live = (server as unknown as { streams: Set<{ device: string }> }).streams;
     const streams = Array.from({ length: STREAMS_PER_DEVICE + 1 }, () => new AbortController()); cleanup.push(() => { for (const controller of streams) controller.abort(); });
     const follow = async (controller: AbortController) => (await fetch(base(server) + '/api/stream?sessionId=s1', { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })).body!.getReader();
-    const readers = []; for (const controller of streams.slice(0, MAX_SEATS)) readers.push(await follow(controller));
-    expect(live.size).toBe(MAX_SEATS);
+    const readers = []; for (const controller of streams.slice(0, MAX_CHANNELS)) readers.push(await follow(controller));
+    expect(live.size).toBe(MAX_CHANNELS);
     // One more than the limit ends the device's oldest, not itself.
-    for (const controller of streams.slice(MAX_SEATS)) readers.push(await follow(controller));
+    for (const controller of streams.slice(MAX_CHANNELS)) readers.push(await follow(controller));
     const ended = async (reader: ReadableStreamDefaultReader<Uint8Array>) => { for (;;) { const { done } = await reader.read(); if (done) return true; } };
     expect(await ended(readers[0])).toBe(true);
     expect(live.size).toBe(STREAMS_PER_DEVICE);

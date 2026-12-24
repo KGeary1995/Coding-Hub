@@ -129,7 +129,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   // An engine switched off in Settings → Agents is not offered, unless a seat (a preset's) already has it, so it can be changed.
   const choices = [...AGENTS.filter((item) => engineOffered(use, item.value) || draft.seats.some((seat) => seat.engine === item.value)), ...agents.filter((agent) => agent.active && agent.look.chat).map((agent) => ({ value: `custom:${agent.id}`, label: agent.look.name })),
     ...draft.seats.filter((seat) => seat.engine === 'custom' && seat.agent && !agents.some((agent) => agent.active && agent.look.chat && agent.id === seat.agent)).map((seat) => ({ value: agentValue(seat), label: nameOf(seat.agent!) }))];
-  // More seats than the eight agents and terminals leave room for: the host would refuse it, so it is said here.
+  // More seats than the agents and terminals already open leave room for: the host would refuse it, so it is said here.
   const problem = draftProblem(draft) ?? (draft.seats.length > room ? `This table has ${draft.seats.length} seats, but only ${room} fit now: Trace runs at most ${MAX_CHANNELS} agents and terminals at once, and every seat is one. Take a seat away or close a channel.` : null); const [low, high] = roundsRange(draft.kind);
   const own = presets.some((preset) => preset.id === draft.presetId && !isBuiltInPreset(preset.id));
   const change = (next: Draft) => { setDraft(next); setError(''); setNote(''); };

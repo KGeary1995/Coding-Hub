@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
 import { arrangeTiles, createSession, useWorkspaceStore } from '../../state/workspace-store';
 import { useHubStore } from '../../state/hub-store';
@@ -58,8 +59,8 @@ describe('the Round Table setup panel', () => {
     expect(fresh).toMatch(/<select aria-label="Seat 1 model"[^>]*><option value="" selected="">Default model<\/option><option value="claude-fable-5-2">Fable 5\.2<\/option><option value="claude-opus-5-6">Opus 5\.6<\/option><option value="claude-sonnet-5-6">Sonnet 5\.6<\/option><option value="claude-haiku-5-5">Haiku 5\.5<\/option><option value="claude-opus-5-5">Opus 5\.5<\/option><option value="claude-sonnet-5-5">Sonnet 5\.5<\/option><option value="other">Another model…<\/option><\/select>/); expect(fresh).not.toContain('aria-label="Seat 1 model ID"');
     expect(html).toContain('This chat keeps its model and effort. Change them in channel settings.'); expect(html).toMatch(/aria-label="Seat 2 agent"(?![^>]*disabled)/);
   });
-  it('says no more seats fit when the eight agents and terminals leave no room, and disables Add seat and Start', () => {
-    const lead = chat('claude'); put([lead, ...Array.from({ length: 6 }, () => chat('claude'))]);
+  it('says no more seats fit when the agents and terminals already open leave no room, and disables Add seat and Start', () => {
+    const lead = chat('claude'); put([lead, ...Array.from({ length: MAX_CHANNELS - 2 }, () => chat('claude'))]);
     const html = draw({ type: 'chat', leadId: lead.id });
     expect(html).toContain('2 seats. This table has all the 2 seats that fit'); expect(html).toMatch(/<button type="button" class="button secondary small" disabled=""><svg[^>]*><path[^>]*><\/path><path[^>]*><\/path><\/svg>Add seat/);
     // A hierarchy of three seats does not fit in that room: the panel says so and does not offer Start.

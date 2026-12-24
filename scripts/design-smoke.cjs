@@ -199,11 +199,11 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     }
     await todayChip.click(); await page.getByRole('heading', { name: 'Usage', exact: true }).waitFor();
     await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor();
-    // Eight channels, the most there are, in the narrowest windows: nothing in the status bar may reach past its end,
+    // Twelve channels, the most there are, in the narrowest windows: nothing in the status bar may reach past its end,
     // where Needs you and the alert stand, and each tile keeps its name, its state and its controls button in view.
-    for (let i = 0; i < 4; i++) await addChannel(page, 'Claude Code');
-    await page.waitForFunction(() => document.querySelectorAll('.session-tile').length === 8);
-    for (const [width, height, scale] of [[900, 700, 100], [1100, 800, 125]]) {
+    for (let i = 0; i < 8; i++) await addChannel(page, 'Claude Code');
+    await page.waitForFunction(() => document.querySelectorAll('.session-tile').length === 12);
+    for (const [width, height, scale] of [[900, 700, 100], [1100, 800, 125], [900, 700, 150]]) {
       await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
       await page.evaluate((value) => { document.documentElement.style.zoom = String(value / 100); document.documentElement.style.setProperty('--display-scale', String(value / 100)); }, scale);
       await arrange(page, 'Grid');
@@ -222,18 +222,20 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
         saved.className = 'tr-sb-cell storage-status tr-sb-drop error'; saved.innerHTML = '<span class="tr-sb-inner"><svg width="12" height="12"></svg><span class="tr-sb-error-words">Storage needs attention</span></span>';
         footer.insertAdjacentHTML('beforeend', '<div class="needs-you" data-smoke><button class="tr-sb-cell needs-you-cell">Needs you<span class="needs-you-sep"> · </span><span class="ui-count waiting">2</span></button></div>');
         const end = footer.getBoundingClientRect(); const box = (selector) => { const { left, right, width, height } = footer.querySelector(selector).getBoundingClientRect(); return { left, right, width, height }; };
-        const parts = { failure: box('.storage-status.error svg'), needs: box('.needs-you-cell'), lastChannel: box('.tr-sb-channel:nth-child(8)') };
+        const parts = { failure: box('.storage-status.error svg'), needs: box('.needs-you-cell'), lastChannel: box('.tr-sb-channel:nth-child(12)') };
         footer.querySelectorAll('[data-smoke]').forEach((node) => node.remove()); saved.className = before.name; saved.innerHTML = before.html;
         return { left: end.left, right: end.right, parts };
       });
-      for (const [name, part] of Object.entries(asking.parts)) assert.ok(part.width > 1 && part.height > 1 && part.left >= asking.left - 1 && part.right <= asking.right + 1, `${name} is not in view in the status bar with eight channels at ${width}px / ${scale}%: ${JSON.stringify(asking)}`);
-      assert.ok(asking.parts.lastChannel.right <= asking.parts.failure.left + 1 && asking.parts.failure.right <= asking.parts.needs.left + 1, `status bar items overlap with eight channels at ${width}px / ${scale}%: ${JSON.stringify(asking)}`);
+      for (const [name, part] of Object.entries(asking.parts)) assert.ok(part.width > 1 && part.height > 1 && part.left >= asking.left - 1 && part.right <= asking.right + 1, `${name} is not in view in the status bar with twelve channels at ${width}px / ${scale}%: ${JSON.stringify(asking)}`);
+      assert.ok(asking.parts.lastChannel.right <= asking.parts.failure.left + 1 && asking.parts.failure.right <= asking.parts.needs.left + 1, `status bar items overlap with twelve channels at ${width}px / ${scale}%: ${JSON.stringify(asking)}`);
       // Where the Today chip has left the bar it is out of the tab order too, and where it shows it is whole and in it.
       const today = await page.evaluate(() => { const chip = document.querySelector('.tr-sb-today-button'); const box = chip.closest('.tr-sb-today'); const a = chip.getBoundingClientRect(); const b = box.getBoundingClientRect(); return { gone: box.classList.contains('gone'), tab: chip.tabIndex, hidden: chip.getAttribute('aria-hidden'), drawn: a.top - b.top < b.height / 2 && a.width > 1 && a.right <= b.right + 1 }; });
-      assert.ok(today.gone ? today.tab === -1 && today.hidden === 'true' && !today.drawn : today.tab === 0 && today.hidden === null && today.drawn, `the Today chip with eight channels at ${width}px / ${scale}%: ${JSON.stringify(today)}`);
-      assert.equal(bar.channels, 8);
-      assert.deepEqual(bar.past, [], `status bar items past its end with eight channels at ${width}px / ${scale}%`);
-      assert.deepEqual(bar.hidden, [], `tiles whose name, state or controls button is out of view with eight channels at ${width}px / ${scale}%`);
+      assert.ok(today.gone ? today.tab === -1 && today.hidden === 'true' && !today.drawn : today.tab === 0 && today.hidden === null && today.drawn, `the Today chip with twelve channels at ${width}px / ${scale}%: ${JSON.stringify(today)}`);
+      assert.equal(bar.channels, 12); assert.equal(await page.locator('.tr-sb-places > [aria-hidden]').evaluate((node) => node.firstChild.textContent + node.childNodes[1].textContent + node.childNodes[2].textContent), '12/12');
+      assert.equal(await page.getByRole('button', { name: 'New channel', exact: true }).isDisabled(), true, 'no thirteenth channel');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `the page is wider than the window with twelve channels at ${width}px / ${scale}%`);
+      assert.deepEqual(bar.past, [], `status bar items past its end with twelve channels at ${width}px / ${scale}%`);
+      assert.deepEqual(bar.hidden, [], `tiles whose name, state or controls button is out of view with twelve channels at ${width}px / ${scale}%`);
     }
     // Bots (bot teams, stage 1): a team for each project folder, its roster, the chosen bot and the details. Four bots are
     // saved through the bridge: two in this project (the second with its folder in another case and with other slashes, one
@@ -527,7 +529,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForFunction(() => document.querySelector('.bot-rail-team[aria-current="true"] .bot-rail-name')?.textContent === 'Other-Project' && document.querySelector('.bot-member[aria-current="true"]')?.getAttribute('aria-label') === 'Solo, Ready');
     assert.equal(await page.locator('.bot-rail-team[data-team="own"]').getAttribute('aria-label'), 'Not in a project, 1 bot'); // Solo itself stays where it was
     await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor();
-    console.log('PASS: four-channel workbench, responsive canvas, 125% zoom, visible status bar, explorer toggle, G-letter view shortcuts, AI coaching and Verification in the Activity menu, eight channels in the narrowest windows, the teams of the Bots page at seven sizes with the Team room (every kind of message, Stop, the chips and its message box) and Add a bot and Add a team at each, and building a team: a bot by role, the lead, a team’s pause, removal with Undo, a new team, a copy.');
+    console.log('PASS: four-channel workbench, responsive canvas, 125% zoom, visible status bar, explorer toggle, G-letter view shortcuts, AI coaching and Verification in the Activity menu, twelve channels in the narrowest windows, the teams of the Bots page at seven sizes with the Team room (every kind of message, Stop, the chips and its message box) and Add a bot and Add a team at each, and building a team: a bot by role, the lead, a team’s pause, removal with Undo, a new team, a copy.');
   } finally {
     await app?.close().catch(() => {});
     await removeFolder(root);

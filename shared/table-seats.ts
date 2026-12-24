@@ -27,7 +27,7 @@ export const MAX_SEAT_NAME = 40;
 export const MAX_SEAT_INSTRUCTIONS = 4000;
 export const MAX_TABLE_PRESETS = 20;
 export const MAX_PRESET_NAME = 60;
-/** A table is at least two agents; each seat is a CLI process of its own, so at most as many as Trace runs (MAX_CHANNELS). */
+/** A table is at least two agents. At most eight, though Trace runs more (MAX_CHANNELS): every seat reads every other's reply in each round. */
 export const MIN_SEATS = 2;
 export const MAX_SEATS = 8;
 

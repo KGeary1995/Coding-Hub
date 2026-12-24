@@ -235,7 +235,7 @@ export function getTerminal(session: Session, container?: HTMLElement): Terminal
   attachDrop(session.id, element, session.config.engine === 'shell');
   attachCopy(terminal, element, () => { const config = useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)?.config; return Boolean(config && isAgentConfig(config)); });
   // Dragging the window or a tile resizes the grid many times a second; the CLI is told the size once it settles
-  // (each resize makes it redraw its whole screen, up to eight CLIs at once: audit P2).
+  // (each resize makes it redraw its whole screen, up to twelve CLIs at once: audit P2).
   terminal.onResize(() => { clearTimeout(entry.sizeTimer); entry.sizeTimer = setTimeout(() => sendSize(session.id, entry, entry.terminal.cols, entry.terminal.rows), SIZE_SETTLE_MS); });
   terminal.writeln(`\x1b[38;2;${{ claude: '241;211;93', codex: '92;208;234', gemini: '140;156;255', custom: '196;181;253', shell: '195;210;204' }[session.config.engine]}m${session.title}\x1b[0m  ·  local interactive terminal`);
   terminal.writeln('');

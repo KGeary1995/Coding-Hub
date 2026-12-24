@@ -20,7 +20,6 @@ import { MOD_KEY } from './platform';
 import type { SearchHit, SearchResults } from '../../shared/productivity';
 import type { VerificationData } from '../../shared/workbench';
 import type { PluginData } from '../../shared/plugins';
-import { MAX_CHANNELS } from '../../shared/schemas';
 
 type Group = 'actions' | 'channels' | 'files' | 'memory';
 /** `tone` colours a channel's glyph: its state, or its engine while it works (the tr-state classes in shell.css). */
@@ -159,7 +158,7 @@ export function CommandMenu() {
     sessions.forEach((session, index) => {
       const state = channelState(session, usageFor(session, usage)); const meta = CHANNEL_STATES[state];
       all.push({ id: `channel-${session.id}`, group: 'channels', label: `CH${index + 1} · ${channelNameNow(session)}`, glyph: meta.glyph, tone: state === 'working' ? session.config.engine : state,
-        meta: state === 'waiting' ? `${meta.word} · ${session.attention?.message ?? 'approval'}` : meta.word, metaClass: state, shortcut: index < MAX_CHANNELS ? channelKeyHint(index + 1) : undefined, run: () => jumpToChannel(session.id) });
+        meta: state === 'waiting' ? `${meta.word} · ${session.attention?.message ?? 'approval'}` : meta.word, metaClass: state, shortcut: channelKeyHint(index + 1), run: () => jumpToChannel(session.id) });
     });
     for (const hit of hits) {
       const memory = hit.kind !== 'file';

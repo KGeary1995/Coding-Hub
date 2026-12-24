@@ -12,7 +12,7 @@ const identifier = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/);
 export const MODEL_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._:/[\]-]*$/;
 export const MAX_MODEL_LENGTH = 160;
 /** Channels (CLI sessions) a workspace can hold; each one runs its own CLI process. */
-export const MAX_CHANNELS = 8;
+export const MAX_CHANNELS = 12;
 export const MAX_TOKEN_SETTING = 1_000_000;
 /** Returns the model text to store, or null when it would make the saved workspace invalid. */
 export function modelValue(value: string): string | null {

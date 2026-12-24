@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { arrangeTiles, channelNumber, channelsFullNote, channelsOf, createSession, fitTiles, hiddenSeats, leadOf, savedWorkspace, seatsOf, tableDirectory, useWorkspaceStore } from './workspace-store';
+import { arrangeTiles, channelNumber, channelsFullNote, channelsOf, createSession, fitTiles, hiddenSeats, leadOf, placesUsed, savedWorkspace, seatsOf, tableDirectory, useWorkspaceStore } from './workspace-store';
 import { MAX_CHANNELS, savedWorkspaceSchema } from '../../shared/schemas';
 import type { CLIEngineConfig, CodexCLIEngineConfig } from '../../shared/types';
 import { workspace120 } from '../../shared/workspace-120.fixture';
@@ -75,6 +75,18 @@ describe('multi-session workspace transitions', () => {
     expect(sessions).toHaveLength(MAX_CHANNELS);
     expect(tiles.map((tile) => tile.sessionId)).toEqual(sessions.map((session) => session.id));
     expect(new Set(sessions.map((session) => session.id)).size).toBe(MAX_CHANNELS);
+    // Every number of channels in every arrangement is a workspace the host saves (two rows of a grid made tiles too narrow from nine on).
+    for (let count = 1; count <= MAX_CHANNELS; count++) for (const mode of ['grid', 'columns', 'rows'] as const) {
+      const some = sessions.slice(0, count); const workspace = { version: 1, rootDirectory: null, sessions: some.map(({ id, title, config, binding, createdAt }) => ({ id, title, config, binding, createdAt })), layoutMode: mode, focusedSessionId: null, tiles: arrangeTiles(some, mode) };
+      expect(savedWorkspaceSchema.safeParse(workspace).success, `${count} in ${mode}`).toBe(true);
+    }
+  });
+  it('counts the places taken, and those a Round Table’s hidden agents take', () => {
+    const [lead, partner, other] = [createSession('claude'), createSession('codex'), createSession('shell')];
+    expect(placesUsed([lead, other])).toMatchObject({ used: 2, seated: 0, full: false }); expect(placesUsed([lead, other]).note).toBe(`2 of ${MAX_CHANNELS} agents and terminals are open. A stopped channel counts until you close it.`);
+    const table = { ...lead, roundTable: { partner: partner.id, driver: 'claude' as const, rounds: 2 } }; const used = placesUsed([table, partner, other]);
+    expect(used).toMatchObject({ used: 3, seated: 1, full: false }); expect(used.note).toContain('1 of them inside a Round Table without a tile of its own');
+    expect(placesUsed(Array.from({ length: MAX_CHANNELS }, () => createSession('shell'))).full).toBe(true);
   });
 
   it('lays out up to eight channels in two grid rows, and wraps columns after four', () => {

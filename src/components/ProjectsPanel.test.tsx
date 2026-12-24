@@ -31,7 +31,7 @@ describe('the Projects page', () => {
   });
   it('says why New channel here and Clean up are off in a line the button names, not only a tooltip', () => {
     const html = renderToStaticMarkup(<ProjectCardView card={card({ worktrees: [{ tree, tasks: [task('Add search', 'active')], channels: 0 }] })} git={undefined} missing={false} full now={now} />);
-    expect(html).toMatch(/aria-describedby="([^"]+)"[^>]*aria-haspopup="menu"[^>]*disabled=""[\s\S]*id="\1">Trace runs at most 8 channels\. Close one to start another here\./);
+    expect(html).toMatch(/aria-describedby="([^"]+)"[^>]*aria-haspopup="menu"[^>]*disabled=""[\s\S]*id="\1">Trace runs at most 12 channels\. Close one to start another here\./);
     expect(html).toMatch(/disabled="" aria-describedby="([^"]+)">Clean up finished worktrees<\/button><small class="ui-hint" id="\1">Each worktree has a channel or a task not done yet\./);
     const room = renderToStaticMarkup(<ProjectCardView card={card({ worktrees: [{ tree, tasks: [], channels: 0 }] })} git={undefined} missing={false} full={false} now={now} />);
     expect(room).not.toContain('aria-describedby'); expect(room).not.toContain('Trace runs at most'); expect(room).not.toContain('Each worktree has');
