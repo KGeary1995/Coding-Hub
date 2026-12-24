@@ -39,18 +39,21 @@ const unavailable = (sessionId: string, reason = NOT_GIT): UndoStatus => ({ sess
 type Kind = 'before' | 'after' | 'other';
 const SUBJECTS: Record<Kind, string> = { before: 'Trace snapshot before a turn', after: 'Trace snapshot after a turn', other: 'Trace snapshot for Undo last turn' };
 interface Entry { n: number; ref: string; commit: string; tree: string; kind: Kind }
-/** One repository: its top folder, the options that keep its own config from running programs, and the empty tree (attributes source). */
-interface Repo { root: string; safe: string[]; attr?: string }
+/**
+ * One repository: its top folder, the options that keep its own config from running programs, and the empty tree (attributes source).
+ * `converts`: files are read and written as the person's own Git does it, line endings and attributes included (table-copies.ts).
+ */
+interface Repo { root: string; safe: string[]; attr?: string; converts?: boolean }
 
 /**
  * Git for snapshots: never the person's index (GIT_INDEX_FILE is a temporary one, or none), never a repository the
- * environment names, no prompts, and no line-ending or attribute conversions, so files come back byte for byte.
+ * environment names, no prompts, and no line-ending or attribute conversions, so files come back byte for byte (unless `converts`).
  */
 async function run(repo: Repo, args: string[], index?: string): Promise<string> {
   const env: Record<string, string> = { ...hostEnvironment(), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', GIT_AUTHOR_NAME: 'Trace', GIT_AUTHOR_EMAIL: 'trace@localhost', GIT_COMMITTER_NAME: 'Trace', GIT_COMMITTER_EMAIL: 'trace@localhost' };
   for (const key of Object.keys(env)) if (/^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR|ATTR_SOURCE)$/i.test(key)) delete env[key];
   if (index) env.GIT_INDEX_FILE = index; if (repo.attr) env.GIT_ATTR_SOURCE = repo.attr;
-  try { return (await execFileTree('git', ['--no-pager', ...repo.safe, '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', ...args], { cwd: repo.root, env, timeout: 120_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true })).stdout.toString('utf8'); }
+  try { return (await execFileTree('git', ['--no-pager', ...repo.safe, ...(repo.converts ? [] : ['-c', 'core.autocrlf=false']), '-c', 'core.safecrlf=false', ...args], { cwd: repo.root, env, timeout: 120_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true })).stdout.toString('utf8'); }
   catch (error) {
     if ((error as TreeError).code === 'ENOENT') throw new HubError('GIT_NOT_FOUND', 'Git was not found on PATH. Install Git and restart Trace.');
     throw new HubError('UNDO_GIT_FAILED', 'Trace could not copy or put back this project’s files. Close programs that may hold them open, then try again.');
@@ -75,8 +78,8 @@ async function withIndex<T>(repo: Repo, copy: boolean, work: (index: string) => 
   } finally { await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => {}); }
 }
 
-async function open(root: string): Promise<Repo> {
-  const repo: Repo = { root, safe: await readOnlyGitOptions(root) };
+async function open(root: string, converts = false): Promise<Repo> {
+  const repo: Repo = { root, safe: await readOnlyGitOptions(root), converts }; if (converts) return repo;
   // The empty tree as the attributes source: .gitattributes cannot pick filters or line-ending changes (Git 2.40+; older Git ignores it).
   repo.attr = (await withIndex(repo, false, (index) => run(repo, ['write-tree'], index))).trim();
   return repo;

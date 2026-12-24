@@ -939,7 +939,7 @@ describe('Chat channels', () => {
     try {
       const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd }).toString().trim();
       const put = (folder: string, name: string, text: string) => fs.writeFileSync(path.join(folder, name), text);
-      git(project, 'init'); put(project, 'a.txt', 'one\n'); git(project, 'add', '.'); git(project, 'commit', '-m', 'first');
+      git(project, 'init'); git(project, 'config', 'core.autocrlf', 'false'); put(project, 'a.txt', 'one\n'); git(project, 'add', '.'); git(project, 'commit', '-m', 'first');
       const copies = new TableCopies(new WorktreeService(path.join(root, 'storage'), () => false), () => false); const copy = await copies.create(project);
       const { manager, start, say, sentTo, table, until } = await routineTables(copies);
       const lead = await start('lead', project); const seat = await start('seat', copy.folder); const stray = await start('stray', project); const reference = { sessionId: lead.sessionId, runId: lead.runId };

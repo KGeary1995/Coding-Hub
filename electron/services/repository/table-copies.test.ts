@@ -16,7 +16,7 @@ function setup() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace-copies-'))); roots.push(root); const project = path.join(root, 'project'); fs.mkdirSync(path.join(project, 'src'), { recursive: true });
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd }).toString().trim();
   const put = (folder: string, name: string, text: string) => fs.writeFileSync(path.join(folder, name), text); const read = (folder: string, name: string) => { try { return fs.readFileSync(path.join(folder, name), 'utf8'); } catch { return null; } };
-  git(project, 'init'); put(project, '.gitignore', 'secret.env\nbuild/\n'); put(project, 'a.txt', 'one\n'); put(project, 'gone.txt', 'old\n'); put(project, 'src/code.ts', 'code\n'); git(project, 'add', '.'); git(project, 'commit', '-m', 'first');
+  git(project, 'init'); git(project, 'config', 'core.autocrlf', 'false'); put(project, '.gitignore', 'secret.env\nbuild/\n'); put(project, 'a.txt', 'one\n'); put(project, 'gone.txt', 'old\n'); put(project, 'src/code.ts', 'code\n'); git(project, 'add', '.'); git(project, 'commit', '-m', 'first');
   const used = new Set<string>(); const service = new WorktreeService(path.join(root, 'storage'), (directory) => used.has(directory));
   return { root, project, git, put, read, used, service, copies: new TableCopies(service, (directory) => used.has(directory), () => false, 1) };
 }
@@ -52,6 +52,41 @@ describe('a seat’s own copy of the project (table-copies.ts)', () => {
     expect(git(copy.folder, 'rev-parse', 'HEAD')).toBe(git(project, 'rev-parse', 'HEAD')); expect(git(copy.folder, 'status', '--porcelain')).toBe('');
     // Given over already (collect), it is not reported a second time.
     put(copy.folder, 'b.txt', 'b\n'); await copies.collect(copy.folder); expect(await copies.refresh(copy.folder)).toBeNull(); expect(read(copy.folder, 'b.txt')).toBeNull();
+  });
+
+  it.each([['CRLF, as Git for Windows checks files out', '\r\n', 'true'], ['LF where Git would write CRLF', '\n', 'true'], ['LF', '\n', 'false']])('holds only what the seat changed, and can be removed: files with %s', async (_name, eol, autocrlf) => {
+    const { project, put, read, service, copies } = setup(); const lines = (...items: string[]) => items.map((item) => item + eol).join('');
+    // The person's own Git settings, which `git` in setup() overrides.
+    const own = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+    own(project, 'config', 'core.autocrlf', autocrlf); put(project, '.gitattributes', '*.bat text eol=crlf\n'); for (const name of ['a.txt', 'b.txt', 'c.txt', 'd.txt']) put(project, name, lines('one', 'two', 'three')); put(project, 'run.bat', 'echo one\r\necho two\r\n');
+    own(project, 'add', '.'); own(project, 'commit', '-m', 'second');
+    put(project, 'c.txt', lines('one', 'two', 'three', 'not committed')); const before = own(project, 'status', '--porcelain'); expect(before).toBe(' M c.txt\n');
+    const copy = await copies.create(project); const sameStatus = () => expect(own(copy.folder, 'status', '--porcelain')).toBe(before); sameStatus();
+    const text = (folder: string, name: string) => read(folder, name)!.replaceAll('\r\n', '\n'); expect(text(copy.folder, 'c.txt')).toBe(text(project, 'c.txt')); expect(read(copy.folder, 'run.bat')).toBe(read(project, 'run.bat')); expect(await copies.collect(copy.folder)).toBeNull();
+    for (const round of ['first', 'second']) {
+      put(copy.folder, 'a.txt', read(copy.folder, 'a.txt')!.replace('two', round)); put(copy.folder, 'c.txt', read(copy.folder, 'c.txt')!.replace('two', round)); own(copy.folder, 'status');
+      // Written again with the other line endings, as an editor or agent may: no change where Git converts them, and none that keeps the copy.
+      if (autocrlf === 'true') put(copy.folder, 'd.txt', round === 'first' ? 'one\ntwo\nthree\n' : 'one\r\ntwo\r\nthree\r\n');
+      const part = (await copies.collect(copy.folder))!; expect(part.files).toEqual(['a.txt', 'c.txt']);
+      // One line of each, not every line of a file whose line endings differ.
+      expect(own(project, 'show', '--numstat', '--format=', part.commit).trim().split('\n')).toEqual(['1\t1\ta.txt', '1\t1\tc.txt']);
+      expect(await copies.refresh(copy.folder)).toBeNull(); sameStatus(); expect(await copies.collect(copy.folder)).toBeNull();
+    }
+    await copies.sweep(); expect(service.list()).toEqual([]); expect(fs.existsSync(copy.directory)).toBe(false); expect(own(project, 'status', '--porcelain')).toBe(before);
+  });
+
+  it('never deletes a file the seat told Git to ignore: the copy stays instead', async () => {
+    const { project, put, read, service, copies } = setup(); const copy = await copies.create(project); await copies.refresh(copy.folder);
+    put(copy.folder, '.gitignore', 'secret.env\nbuild/\nown.log\n'); put(copy.folder, 'own.log', 'kept nowhere else\n'); await copies.sweep();
+    expect(service.list().map((item) => item.id)).toEqual([copy.id]); expect(read(copy.folder, 'own.log')).toBe('kept nowhere else\n');
+  });
+
+  it('follows the project’s attributes but never runs a filter its own config names', async () => {
+    const { root, project, put, git, service, copies } = setup(); const ran = path.join(root, 'ran.txt'); const program = `echo ran >> '${ran.replace(/\\/g, '/')}'; cat`;
+    put(project, '.gitattributes', '*.txt filter=own\n'); git(project, 'add', '.'); git(project, 'commit', '-m', 'attributes'); for (const step of ['clean', 'smudge']) git(project, 'config', `filter.own.${step}`, program);
+    // Touched and new files, so that each is read again.
+    fs.writeFileSync(path.join(project, 'a.txt'), 'edited\n'); const copy = await copies.create(project); put(copy.folder, 'gone.txt', 'edited too\n'); put(copy.folder, 'more.txt', 'new\n');
+    expect((await copies.collect(copy.folder))!.files).toEqual(['gone.txt', 'more.txt']); await copies.refresh(copy.folder); await copies.sweep(); expect(service.list()).toEqual([]); expect(fs.existsSync(ran)).toBe(false);
   });
 
   it('keeps a seat’s own commits as part of what it changed', async () => {
