@@ -23,14 +23,14 @@ beforeEach(() => { address++; });
 after(async () => { await flare?.dispose(); rmSync(out, { recursive: true, force: true }); });
 
 /** A stand-in for Trace: connects, signs, and answers with `answer(message)`. */
-async function trace({ key = pair.privateKey, at = HOME, host = new URL(HOME).host, answer = () => undefined, protocol = 1 } = {}) {
+async function trace({ key = pair.privateKey, at = HOME, host = new URL(HOME).host, answer = () => undefined, protocol = 2 } = {}) {
   const response = await send(new URL('/trace', at), { headers: { upgrade: 'websocket' } }); assert.equal(response.status, 101);
   const socket = response.webSocket; const got = []; let closed; const wake = new Set(); const changed = () => { for (const item of [...wake]) item(); };
   const until = (find) => new Promise((resolve, reject) => { const timer = setTimeout(() => { wake.delete(look); reject(new Error('Nothing came.')); }, 5000); const look = () => { const found = find(); if (found) { clearTimeout(timer); wake.delete(look); resolve(found); } }; wake.add(look); look(); });
   socket.addEventListener('message', ({ data }) => { const message = data === 'pong' ? { type: 'pong' } : JSON.parse(data); got.push(message); const reply = message.id && answer(message); if (reply) socket.send(JSON.stringify({ type: 'result', id: message.id, ...reply })); changed(); });
   socket.addEventListener('close', ({ code }) => { closed = { code }; changed(); }); socket.accept();
   const say = (message) => socket.send(typeof message === 'string' ? message : JSON.stringify(message)); const next = (type) => until(() => got.find((item) => item.type === type));
-  const { nonce } = await next('challenge'); const signature = sign(null, Buffer.from(`trace-connector computer v1\n${host}\n${nonce}`), key).toString('base64');
+  const { nonce } = await next('challenge'); const signature = sign(null, Buffer.from(`trace-connector computer v2\n${host}\n${nonce}`), key).toString('base64');
   const link = { say, next, got, signature, ended: () => until(() => closed), close: () => socket.close(), answer: () => say({ type: 'answer', protocol, signature }) };
   link.answer(); return link;
 }
@@ -78,7 +78,7 @@ for (const [name, who] of [['Claude', CLAUDE], ['ChatGPT', CHATGPT]]) test(`${na
   assert.equal(link.client.domain, new URL(who.client).host);
   const client = new Client({ name: 'test', version: '1' }, { versionNegotiation: { mode: 'auto' } });
   await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', HOME), { fetch: (url, options) => send(url, { ...options, headers: Object.fromEntries(new Headers(options?.headers)) }), requestInit: { headers: { authorization: `Bearer ${access_token}` } } }));
-  assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name), ['list_channels']); const answer = await client.callTool({ name: 'list_channels', arguments: {} });
+  assert.deepEqual((await client.listTools()).tools.map((tool) => tool.name), ['list_channels', 'read_channel', 'wait_for_channel', 'list_tasks']); const answer = await client.callTool({ name: 'list_channels', arguments: {} });
   assert.deepEqual(JSON.parse(answer.content[0].text), [{ id: 'a', name: 'Fix it' }]); assert.equal(link.calls[0].grant, link.grants[0]); assert.ok(link.calls[0].deadline > Date.now()); await client.close(); link.close();
 });
 
@@ -133,7 +133,7 @@ test('only the right key is the computer, once, and the newer connection takes o
   assert.equal((await (await trace({ host: 'other.example.workers.dev' })).ended()).code, 4003);
   // Signed for this relay, and passed on to another address.
   assert.equal((await (await trace({ at: 'https://other.example.workers.dev' })).ended()).code, 4003);
-  assert.equal((await (await trace({ protocol: 2 })).ended()).code, 4001);
+  assert.equal((await (await trace({ protocol: 1 })).ended()).code, 4001);
   const first = await trace(); await first.next('ready'); const second = await trace(); await second.next('ready'); assert.equal((await first.ended()).code, 4000);
   // An answer again, or one for another connection's challenge.
   second.answer(); assert.equal((await second.ended()).code, 1003);
@@ -146,6 +146,13 @@ test('a call says plainly when Trace is away, refuses, or goes while it is asked
   const said = async () => { const { result } = await (await call(access_token)).json(); assert.equal(result.isError, true); return result.content[0].text; };
   assert.equal(await said(), 'This assistant is not connected.'); link.close(); await new Promise((done) => setTimeout(done, 100)); assert.match(await said(), /Trace cannot be reached/);
   link = await trace({ answer: () => { link.close(); return undefined; } }); await link.next('ready'); assert.match(await said(), /Trace cannot be reached/);
+});
+
+test('every tool only reads, and its arguments go to Trace as they are; a wait gets the time it needs', async () => {
+  const link = await openTrace(); const { access_token } = await signIn(); const ask = (method, params) => call(access_token, { jsonrpc: '2.0', id: 1, method, params }).then((response) => response.json());
+  const { tools } = (await ask('tools/list')).result; for (const tool of tools) { assert.equal(tool.annotations.readOnlyHint, true); assert.equal(tool.annotations.destructiveHint, false); assert.equal(tool.inputSchema.additionalProperties, false); }
+  await ask('tools/call', { name: 'read_channel', arguments: { channel: 'c', replies: 2 } }); await ask('tools/call', { name: 'wait_for_channel', arguments: { channel: 'c' } }); const [read, wait] = link.calls; assert.deepEqual([read.tool, read.args], ['read_channel', { channel: 'c', replies: 2 }]);
+  const left = (message) => message.deadline - Date.now(); assert.ok(left(read) > 10_000 && left(read) <= 15_000, String(left(read))); assert.ok(left(wait) > 55_000 && left(wait) <= 60_000, String(left(wait))); link.close();
 });
 
 test('odd requests are refused, and one address cannot ask without end', async () => {

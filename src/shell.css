@@ -265,7 +265,9 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 2; }
 .tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 3; }
 .tr-statusbar:has(.tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan ~ .tr-sb-plan) { --sb-plans: 4; }
+.tr-statusbar:has(.tr-sb-assistants) { --sb-needs: 36px; }
 .tr-statusbar:has(.needs-you) { --sb-needs: 124px; }
+.tr-statusbar:has(.tr-sb-assistants):has(.needs-you) { --sb-needs: 160px; }
 .tr-statusbar:has(.tr-sb-seated) { --sb-seat: 174px; }
 /* Claude's accounts taking turns: room for the account's name (" · Personal"). */
 .tr-statusbar:has(.tr-sb-plan-account) { --sb-turn: 88px; }

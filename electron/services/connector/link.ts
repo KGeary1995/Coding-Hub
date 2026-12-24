@@ -1,6 +1,6 @@
 import { sign, type KeyObject } from 'node:crypto';
 import { z } from 'zod';
-import { CONNECTOR_CALL_MS, CONNECTOR_MAX_MESSAGE, CONNECTOR_PING, CONNECTOR_PONG, CONNECTOR_PROTOCOL, CONNECTOR_SOCKET_PATH, challengeText, type RelayMessage, type TraceMessage } from '../../../shared/connector';
+import { CONNECTOR_CALL_MS, CONNECTOR_MAX_MESSAGE, CONNECTOR_PING, CONNECTOR_PONG, CONNECTOR_PROTOCOL, CONNECTOR_SOCKET_PATH, challengeText, connectorCallMs, type RelayMessage, type TraceMessage } from '../../../shared/connector';
 
 const id = z.string().min(1).max(100);
 /** All the relay may say. It is not trusted to be right (docs/plans/trace-connector.md, section 3). */
@@ -53,7 +53,7 @@ export class ConnectorLink {
   private async answer(message: Asked) {
     const reply = (answer: Reply) => { const text = JSON.stringify({ type: 'result', id: message.id, ...answer }); this.say(text.length > CONNECTOR_MAX_MESSAGE ? { type: 'result', id: message.id, ok: false, code: 'TOO_LARGE', message: 'The answer is too large.' } : { type: 'result', id: message.id, ...answer }); };
     // Once, and in time: a question held back or sent again is not answered, whatever it asks.
-    const left = message.deadline - (Date.now() + this.clock); if (this.seen.has(message.id) || left <= 0 || left > CONNECTOR_CALL_MS * 2) return reply({ ok: false, code: 'LATE', message: 'That request came too late.' });
+    const left = message.deadline - (Date.now() + this.clock); if (this.seen.has(message.id) || left <= 0 || left > (message.type === 'call' ? connectorCallMs(message.tool) : CONNECTOR_CALL_MS) + CONNECTOR_CALL_MS) return reply({ ok: false, code: 'LATE', message: 'That request came too late.' });
     if (this.seen.size >= MAX_SEEN) this.seen.delete(this.seen.values().next().value!); this.seen.add(message.id);
     let answer: Reply; try { answer = await this.on.asked(message); } catch { answer = { ok: false, code: 'FAILED', message: 'Trace could not answer.' }; }
     reply(answer);

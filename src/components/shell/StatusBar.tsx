@@ -12,7 +12,9 @@ import { focusTerminal } from '../../runtime/terminals';
 import { PLAN_NAME, distinctAccounts, readingTime, sameLogin, type LimitWindow, type PlanLimits } from '../../../shared/plan-limits';
 import { dayTotal, refreshDayUsage, useDayUsage } from '../../state/day-usage-store';
 import { NeedsYouCell } from './NeedsYou';
-import { Check, CircleAlert, Coins, Folder, LoaderCircle, TriangleAlert } from 'lucide-react';
+import { askConnector, connectorNote, useConnector } from '../../state/connector-store';
+import { openSettings } from '../../state/settings-section';
+import { Bot, Check, CircleAlert, Coins, Folder, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { useAccountStore } from '../../state/account-store';
 import { LevelMeter } from '../LevelMeter';
 import { ENGINE_ICONS } from '../tile/engine-icons';
@@ -234,6 +236,15 @@ const SAVED = { saved: 'Workspace saved locally', saving: 'Saving workspace…',
  * usage, plan limits and Needs you. What can be pressed is a chip (a channel, a plan, Needs you); what
  * only informs is a mark and its words.
  */
+/** An assistant in the cloud can read channels here (the Trace connector): said for as long as it can, wherever the person is. */
+export function AssistantsCell() {
+  const note = useConnector((state) => connectorNote(state.status)); const preview = useConnector((state) => state.status?.preview);
+  useEffect(() => { void askConnector().catch(() => {}); }, []);
+  // Asked again only where the feature is there at all; the relay connects and drops by itself.
+  useEffect(() => { if (!preview) return; const timer = setInterval(() => void askConnector().catch(() => {}), 5000); return () => clearInterval(timer); }, [preview]);
+  return note ? <button type="button" className="tr-sb-cell tr-sb-assistants" title={note} aria-label={note} onClick={() => openSettings('devices')}><Bot size={12} aria-hidden="true" /></button> : null;
+}
+
 export function StatusBar() {
   const { sessions, rootDirectory, persistenceStatus } = useWorkspaceStore(useShallow((s) => ({ sessions: s.sessions, rootDirectory: s.rootDirectory, persistenceStatus: s.persistenceStatus })));
   const usage = useHubStore((state) => state.usage);
@@ -300,6 +311,7 @@ export function StatusBar() {
       </button>
     </span>
     {!startShown && <PlanLimitCells />}
+    <AssistantsCell />
     <NeedsYouCell />
   </footer>;
 }

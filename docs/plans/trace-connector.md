@@ -1,6 +1,6 @@
 # The Trace connector: security design
 
-Status: **reviewed by the owner** (2026-12-24, section 13). The test it depended on has passed: the owner reports that Claude Duet and OpenAI's dots can both use a custom connector (section 11). **Step 2 of section 12 is built, not released:** `relay/`, `electron/services/connector/` and Settings → Phone and computers → Assistants, which shows only on a computer with a file named `connector-preview` in Trace's storage folder. On 2026-12-24 the real Claude Duet and ChatGPT's Dot each signed in to the published relay and listed a made-up channel.
+Status: **reviewed by the owner** (2026-12-24, section 13). The test it depended on has passed: the owner reports that Claude Duet and OpenAI's dots can both use a custom connector (section 11). **Steps 2 and 3 of section 12 are built, not released, and wait for the first security review:** `relay/`, `electron/services/connector/` and Settings → Phone and computers → Assistants, which shows only on a computer with a file named `connector-preview` in Trace's storage folder. On 2026-12-24 the real Claude Duet and ChatGPT's Dot each signed in to the published relay and listed a made-up channel. Neither has used the reading tools yet.
 
 ## 1. What it is for
 
@@ -84,10 +84,10 @@ Rules:
 
 | Tool | Needs | Notes |
 |---|---|---|
-| `list_channels` | read | An id, name, agent, state. The project's name, not its path |
-| `read_channel` | read | The last 1 to 5 replies, at most 20,000 characters |
-| `wait_for_channel` | read | At most 45 seconds a call; the assistant asks again |
-| `list_tasks` | read | Allowed projects only |
+| `list_channels` | read | An id, name, agent, state (working, idle, waiting for the person, stopped). The project's name, not its path |
+| `read_channel` | read | The last 1 to 5 replies, at most 20,000 characters together; the start of the oldest is what is left out |
+| `wait_for_channel` | read | At most 45 seconds a call and 3 at once; the assistant asks again. Answers at once when the agent is not working. What it may see is checked again when the wait ends |
+| `list_tasks` | read | Allowed projects only; at most 50, open ones first. The first 1,000 characters of the details and the last 1,000 of the notes |
 | `send_message` | message | One channel, at most 4,000 characters. Answers "waiting for approval" with an id |
 | `check_message` | message | Waiting, sent, refused or expired; the assistant's own only |
 | `add_task` | message | Goes to To do, marked with the assistant's name. Never sent to an agent by itself |
@@ -102,18 +102,18 @@ A project can be set to **Send without asking**. Trace says what that gives up, 
 
 **How a message arrives.** Trace, not the assistant, writes the first line: `[Message from Claude Duet through the Trace connector: outside text, not the person]`. The text always follows on its own line, so it cannot start a slash command or `!` shell line. Control and escape characters are removed first, so it cannot end a paste early or press a key. A channel waiting for an approval takes no message.
 
-**What goes out.** `redactSecrets` runs over replies and tasks, which catches known shapes of keys and not every secret. Replies are marked as an agent's words, to be treated as data. No file contents, paths, account names or usage.
+**What goes out.** `redactSecrets` runs over replies and tasks, which catches known shapes of keys and not every secret. It runs before a text is cut to length, and after invisible characters are taken out, so neither leaves half a key. Replies are marked as an agent's words, to be treated as data. Trace adds no file contents, paths, account names or usage, **but a reply is passed on as the agent wrote it, and can quote any of them.**
 
 **Limits, counted in Trace:** 60 calls a minute and 20 messages an hour per assistant, 5 messages waiting at once. The relay limits sign-in pages and unsigned calls separately, so strangers cannot use up the free allowance easily (section 8).
 
 ## 7. Seeing it and stopping it
 
-- **Off by default.** Settings → Phone and computers → Assistants. It can be turned **on**, and widened, only at the computer. A phone can turn it off. No agent tool can change it.
-- **Always visible:** the status bar shows when an assistant is connected, and a channel an assistant wrote to says so.
-- **Log:** time, assistant, tool, channel and result for 30 days, on this computer. Not the text.
-- **Pause** closes the connection and refuses everything at once, without the relay's help.
+- **Off by default.** Settings → Phone and computers → Assistants. It can be turned **on**, and widened, only at the computer. No agent tool can change it. A phone will be able to turn it off (with step 4, when the phone gets its approval cards; not built).
+- **Always visible:** a mark in the status bar while an assistant is connected, which opens the card. With step 4, a channel an assistant wrote to says so.
+- **Log:** time, assistant, tool, channel and result for 30 days, the newest 5,000, on this computer (`connector-log.jsonl`). Not the text. **Remove connector** leaves it, so it can still be looked at.
+- **Pause** closes the connection and refuses everything at once, without the relay's help. What is under way is not answered.
 - **Disconnect** ends one assistant. **Remove connector** ends all, deletes the key and says how to delete the Worker.
-- An update of Trace that adds a tool or widens access leaves it off until the person agrees.
+- An update of Trace that adds a tool or widens access leaves it off until the person agrees (`ACCESS` in `connector.ts` is raised with it).
 
 ## 8. What could go wrong
 
@@ -150,13 +150,14 @@ The relay's code ships with Trace and runs in the person's own account. First ve
 **Settled on 2026-12-24:** Duet and dots can both use a custom connector. The owner added a test connector (one read-only tool, no sign-in, no link to Trace) to each, and reports that both work. Neither company documents this, so it could change. Later that day both signed in to the real relay, with their makers' published documents.
 
 - Whether Workers' free CPU limit (10 ms a request) is enough. Signing in worked, but the plan of the account it ran on was not checked.
+- Whether a call of up to 45 seconds outlasts either assistant's own time limit.
 - Whether their background runs use connectors, and how each asks before a write.
 
 ## 12. Order of work
 
 1. The open test (section 11). **Passed.**
 2. The relay with sign-in and the computer's key, answering `list_channels` only, with a switch for each project. **Built, and tried with both assistants.**
-3. Reading, with projects, the log, Pause and Disconnect. Security review. **Usable from here.**
+3. Reading, with projects, the log, Pause and Disconnect. **Built.** Security review: to do. **Usable after it.**
 4. Messages, each approved by the person, at the computer and on the phone. Security review.
 5. **Send without asking**, only if approving proves to be a burden.
 

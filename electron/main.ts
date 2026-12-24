@@ -309,8 +309,8 @@ const repositoryGit = new RepositoryGit(repositoryFiles);
 function channelList() { const running = new Map(manager.running().map((run) => [run.sessionId, run])); return workspaceChannels().filter((session) => !session.seatedAt).map((session, index) => ({ channel: index + 1, sessionId: session.id, name: session.title, engine: session.engine, running: running.has(session.id), waiting: null, folder: running.get(session.id)?.cwd ?? null })); }
 /** The agent a channel runs, by name: a custom agent's own (docs/custom-agents.md), else the engine's. */
 function agentName(sessionId: string, engine: ChannelEngine): string { return (engine === 'custom' ? workspaceChannels().find((session) => session.id === sessionId)?.agent?.name : undefined) ?? DEFAULT_TITLES[engine] ?? engine; }
-/** A channel's last `count` replies, from its CLI's own conversation, as text. */
-function channelReplies(sessionId: string, count: number) { return (channelTranscript(sessionId)?.messages ?? []).flatMap((message) => message.role === 'assistant' ? [message.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n').trim()] : []).filter(Boolean).slice(-count).map((text) => text.slice(-8000)); }
+/** A channel's last `count` replies, from its CLI's own conversation, as text; the end of each, `longest` characters at most. */
+function channelReplies(sessionId: string, count: number, longest = 8000) { return (channelTranscript(sessionId)?.messages ?? []).flatMap((message) => message.role === 'assistant' ? [message.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n').trim()] : []).filter(Boolean).slice(-count).map((text) => text.slice(-longest)); }
 /** Types a message into a running channel: a chat gets it as a message (a Round Table's lead passes it to the table), a terminal as a line. */
 async function typeIntoChannel(sessionId: string, text: string, bracketed?: boolean) {
   const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
@@ -2465,7 +2465,17 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // The Trace connector (docs/plans/trace-connector.md): not shown or started without its preview file.
   try {
     connector = new Connector(storageRoot, systemCipher, {
-      channels: () => { const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); const folders = new Map(workspaceChannels().map((channel) => [channel.id, channel.directory ?? null])); return channelList().map((channel) => ({ sessionId: channel.sessionId, run: running.get(channel.sessionId) ?? null, name: channel.name, engine: channel.engine, agent: agentName(channel.sessionId, channel.engine as ChannelEngine), directory: folders.get(channel.sessionId) ?? null, waiting: Boolean(channelTools.waitingOf(channel.sessionId)) })); },
+      channels: () => {
+        const running = new Map(manager.running().map((run) => [run.sessionId, run.runId])); const all = workspaceChannels(); const folders = new Map(all.map((channel) => [channel.id, channel.directory ?? null]));
+        // A bot's chat may still hold a tile saved by an earlier Trace. Bots that cannot be read stop the answer, rather than let one through.
+        const botChat = new Set((bots?.store.bots() ?? []).map((bot) => bot.chatSessionId));
+        return channelList().filter((channel) => !botChat.has(channel.sessionId)).map((channel) => {
+          // A Round Table is one channel: it works, or waits, while any of its seats does.
+          const seats = [channel.sessionId, ...all.filter((item) => item.seatedAt === channel.sessionId).map((item) => item.id)];
+          return { sessionId: channel.sessionId, run: running.get(channel.sessionId) ?? null, name: channel.name, engine: channel.engine, agent: agentName(channel.sessionId, channel.engine as ChannelEngine), directory: folders.get(channel.sessionId) ?? null, waiting: seats.some((id) => Boolean(channelTools.waitingOf(id))), working: seats.some((id) => manager.midTurn(id)) };
+        });
+      },
+      replies: (sessionId, count) => channelReplies(sessionId, count, Infinity), wait: (sessionId, seconds) => channelTools.waitFor(sessionId, seconds), tasks: () => tasks.list(),
       projects: () => remoteProjects(), refusal: (directory) => folderGuard.folderRefusal(directory), redact: (text) => redactSecrets(text).text,
       joined: (name) => desktopAlert({ title: `${name} connected to Trace`, body: 'It sees nothing until you choose projects for it in Settings → Phone and computers → Assistants. Not you? Disconnect it there.', target: { view: 'settings', section: 'devices' } }, true),
     });

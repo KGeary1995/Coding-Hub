@@ -19,7 +19,7 @@ const FILE_MAX = 16 * 1024 * 1024;
  * made since, replacing newer rules). Without it the next sync starts a new baseline: shared templates come back and rule
  * differences wait. trace-start.json is one: turned off, letting other computers start Trace here must stay off.
  */
-const MACHINE_FILES = ['machine.json', 'remote.json', 'remote-devices.json', 'remote-push.json', 'remote-unlinked.json', 'linked-computers.json', 'linked-unlinking.json', 'linked-revocations.json', 'linked-computers-declined.json', 'connector.json', 'remote-removed-phones.json', 'screen-sharing.json', 'screen-share.json', 'screen-service-local.json', 'trace-start.json'];
+const MACHINE_FILES = ['machine.json', 'remote.json', 'remote-devices.json', 'remote-push.json', 'remote-unlinked.json', 'linked-computers.json', 'linked-unlinking.json', 'linked-revocations.json', 'linked-computers-declined.json', 'connector.json', 'connector-log.jsonl', 'remote-removed-phones.json', 'screen-sharing.json', 'screen-share.json', 'screen-service-local.json', 'trace-start.json'];
 const POINTER = 'storage-location.json';
 const zipped = (data: Buffer) => new Promise<Buffer>((resolve, reject) => gzip(data, (error, result) => error ? reject(error) : resolve(result)));
 const unzipped = (data: Buffer) => new Promise<Buffer>((resolve, reject) => gunzip(data, { maxOutputLength: 96 * 1024 * 1024 }, (error, result) => error ? reject(error) : resolve(result)));

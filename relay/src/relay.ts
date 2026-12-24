@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { CONNECTOR_CALL_MS, CONNECTOR_CHALLENGE_MS, CONNECTOR_MAX_MESSAGE, CONNECTOR_PING, CONNECTOR_PONG, CONNECTOR_PROTOCOL, CONNECTOR_WINDOW_MS, challengeText, type ConnectorClient, type RelayMessage, type TraceMessage } from '../../shared/connector';
+import { CONNECTOR_CALL_MS, CONNECTOR_CHALLENGE_MS, CONNECTOR_MAX_MESSAGE, CONNECTOR_PING, CONNECTOR_PONG, CONNECTOR_PROTOCOL, CONNECTOR_WINDOW_MS, challengeText, connectorCallMs, type ConnectorClient, type RelayMessage, type TraceMessage } from '../../shared/connector';
 
 export interface Env { RELAY: DurableObjectNamespace<Relay>; TRACE_PUBLIC_KEY: string; SIGN_IN_LIMIT: RateLimit; CALL_LIMIT: RateLimit; OAUTH_KV: KVNamespace }
 /** What a call came to: Trace's answer, its refusal, or why there was none. */
@@ -96,18 +96,18 @@ export class Relay extends DurableObject<Env> {
 
   /** Whether the person has "Connect an assistant" open in Trace right now. */
   async windowOpen() { return this.links('ready').some(([, link]) => link.windowUntil > Date.now()); }
-  call(grant: string, tool: string, args: unknown) { return this.ask((id, deadline) => ({ type: 'call', id, deadline, grant, tool, args })); }
+  call(grant: string, tool: string, args: unknown) { return this.ask((id, deadline) => ({ type: 'call', id, deadline, grant, tool, args }), connectorCallMs(tool)); }
   /** Trace checks the code, counts the tries and names the new grant; the relay only carries it. */
   async code(code: string, client: ConnectorClient): Promise<Answer> { return await this.windowOpen() ? this.ask((id, deadline) => ({ type: 'code', id, deadline, code, client })) : { ok: false, code: 'CLOSED', message: 'Sign-in is closed.' }; }
 
-  private ask(build: (id: string, deadline: number) => RelayMessage): Promise<Answer> {
+  private ask(build: (id: string, deadline: number) => RelayMessage, time = CONNECTOR_CALL_MS): Promise<Answer> {
     const socket = this.links('ready').at(-1)?.[0]; if (!socket) return Promise.resolve(OFFLINE);
     const id = crypto.randomUUID();
     return new Promise((resolve) => {
       const done = (answer: Answer) => { clearTimeout(timer); this.waiting.delete(id); resolve(answer); };
-      const timer = setTimeout(() => done({ ok: false, code: 'TIMEOUT', message: 'Trace did not answer in time.' }), CONNECTOR_CALL_MS);
+      const timer = setTimeout(() => done({ ok: false, code: 'TIMEOUT', message: 'Trace did not answer in time.' }), time);
       this.waiting.set(id, done);
-      try { this.send(socket, build(id, Date.now() + CONNECTOR_CALL_MS)); } catch { done(OFFLINE); }
+      try { this.send(socket, build(id, Date.now() + time)); } catch { done(OFFLINE); }
     });
   }
 
