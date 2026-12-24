@@ -3,7 +3,7 @@
 A small Cloudflare Worker that lets Claude or ChatGPT reach Trace on one computer. Trace dials out to it, so nothing on
 the computer is opened to the internet. The design and its limits: [docs/plans/trace-connector.md](../docs/plans/trace-connector.md).
 
-**Not released.** It is the owner's alone until its security reviews are done. Through it an assistant can read channels, replies and tasks, and
+**A hidden preview** (from Trace 1.97.0), the owner's alone while it is tried. Through it an assistant can read channels, replies and tasks, and
 ask to message, start, stop or open an agent or add a task. Trace decides each time, and asks the person.
 
 | File | What it does |

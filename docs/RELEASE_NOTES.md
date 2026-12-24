@@ -1,5 +1,12 @@
 ## What's new
 
+1.97.0 carries a hidden preview of the Trace connector, which lets Claude or ChatGPT work with your agents from their own apps. Nothing changes for you unless you set it up.
+
+- **Trace connector (preview, hidden).** Claude and ChatGPT can read what your agents reply, and message, start, stop and open agents, in the projects you choose. Each action waits for your yes, on the computer or on a paired phone. It is off, does not show in Settings and connects to nothing until it is set up by hand, with a relay in your own Cloudflare account. It is being tried by one person first. How it works and what its limits are: `docs/plans/trace-connector.md` in the source.
+- **Keys that were cut off.** Where Trace takes keys and passwords out of text, such as what a bot learns, it now also takes out a private key whose last line is missing.
+
+**Not tested yet.** The real Claude and ChatGPT apps have signed in to the connector, and have not yet controlled an agent through it.
+
 1.96.0 stops agents from running commands in your plain terminals, and leaves the shared rules in place in projects that share their `CLAUDE.md`.
 
 - **Agents can no longer message a plain terminal.** With **Let agents see and message other channels** on, an agent could send a message to a plain terminal, whose shell could run it as commands. Trace now refuses it and tells the agent why. This covers Claude Code, Codex and Gemini CLI. They can still message each other's channels. A Trace plugin you allowed to send messages can still type in a terminal.
