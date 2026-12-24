@@ -7,7 +7,7 @@
 - **Unfinished work is kept.** If you press **Stop** before the work is combined, each agent's changes are kept as a commit in your repository, on no branch, and the thread names it.
 - **Switching an open table.** The other agents start again and get the latest messages, not the whole conversation. The leading agent keeps its conversation.
 
-**Not tested yet.** This was tested with stand-in agents on a Mac, not with real Claude Code, Codex and Gemini agents.
+**What was tested.** Real Claude Code, Codex and Gemini agents shared one small job on a Mac, and the result ran. Larger jobs and Windows have not been tried.
 
 1.94.0 lays out another computer's tab again, corrects Claude cost estimates that read too high, and fixes a bot routine that could run with more access than you gave it.
 
