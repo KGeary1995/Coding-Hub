@@ -1,5 +1,25 @@
 ## What's new
 
+1.100.0 makes the sidebar easier to get around in and shortens Phone and computers.
+
+**The sidebar**
+
+- **Right-click a channel, a project or another computer's channel** for what you can do with it, such as rename or close. The ⋯ button on the line opens the same menu, and so does Shift+F10.
+- **Remove a project from the sidebar**, with the project's own menu. Its files are not touched. Stop its channels first; a project with bots stays.
+- **The pages are back in sight.** Tasks, Changes, Files, Bots, Usage and History are at the top of the sidebar instead of under More. **Projects** opens the Projects page, and the button beside it opens a folder.
+
+**Settings → Phone and computers**
+
+- **Much shorter.** Each card explains itself until it is set up. After that it shows your phones, computers or assistants, with the rest under **How this works**.
+- **The Google Drive folder and Sync between computers are one card**, after Other computers.
+- **Corrected words.** A paired phone can only watch until you turn on **Can start and stop agents** for it. The page and Help said any paired phone could type. Help also said computers could link without a code; every link needs one.
+
+**Trace connector (preview, hidden)**
+
+- **Assistants take one line each.** Open one to see its projects, each with a menu for what it may do and one for whether it asks you first. Before an assistant stops asking, Trace says what that gives up and waits for your yes. What assistants are allowed to do has not changed.
+
+**Not tested yet.** The sidebar with two real computers.
+
 1.99.0 gives Trace a sidebar with your projects, lets you start a channel by typing what you want done, and keeps chats going through an update.
 
 **The sidebar**
