@@ -91,6 +91,8 @@ export interface BotHost {
   memoryServer?(bot: Bot, key: string | null, folder: string, ownOnly: boolean): string | null;
   /** A Claude account profile's folder (claude-profiles.ts); throws when the profile is gone. */
   claudeHome?(profileId: string, provider?: import('../../../shared/accounts').ProfileProvider): string;
+  /** A sign-in error with the account it is about; any other as it is. */
+  nameAccount?(error: string, run: { engine: string; accountProfileId?: string }): string;
   /** Finds the bot's CLI and seals a fresh run's spawn (program, arguments, environment, folder), signed in as its profile (`profileOf`). */
   objectives?: ObjectiveHost;
   prepare(bot: Bot, args: (info: EngineInfo) => string[], stdin: string, profileOverride?: string | null): Promise<SealedSpawn>;
@@ -2281,6 +2283,7 @@ export class BotService {
    */
   private fresh(bot: Bot, routine: Routine, item: Pick<Queued, 'id' | 'botId' | 'routineId' | 'fired' | 'at'> & Partial<Queued>, result: FreshResult, timedOut: boolean, closedAt?: string) {
     const queued = { details: null, manual: false, ...item } as Queued; const untrusted = Boolean(queued.untrusted);
+    if (result.error && !result.limited) result = { ...result, error: this.host.nameAccount?.(result.error, { engine: bot.engine.engine, accountProfileId: this.profileOf(bot) ?? undefined }) ?? result.error };
     if (result.limited) { this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, pausedUntil: new Date(this.now().getTime() + RATE_LIMIT_PAUSE_MS).toISOString() })); }
     const failed = timedOut || Boolean(result.error) || !result.text;
     const note = timedOut ? `Stopped after ${bot.budgets.minutesPerRun} minutes.` : result.limited ? `Rate limited: ${result.error}. The routine waits an hour.` : result.error ? `Failed: ${result.error}` : result.text ? 'Done.' : 'It ended without an answer.';

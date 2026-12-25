@@ -338,6 +338,8 @@ export class PtyManager {
       /** Throws (a HubError the person can act on) when a message may not be sent to this chat now: a paused bot's (docs/bots.md, section 21). Approvals and Stop are not asked. */
       refuseSend?: (sessionId: string) => void;
       launchStamp?: (sessionId: string, config: ChannelConfig) => string | undefined;
+      /** A sign-in error with the account it is about (shared/accounts.ts nameAccount); any other as it is. */
+      nameAccount?: (error: string, run: { engine: string; accountProfileId?: string }) => string;
       /** Runs just seated at a Round Table without a tile of their own (partner, reviewer, planner). */
       /** The seats' own copies of the project, where everyone at a Round Table does their part (repository/table-copies.ts). */ tableCopies?: NonNullable<TableHost['copies']>;
       onSeated?: (runIds: string[]) => void; /** The person declined an approval in a chat (a bot routine's run is then not clean: docs/bots.md, section 12). */ onDenied?: (sessionId: string) => void; onStall?: () => void; stallMilliseconds?: number; spawnChat?: Spawn; onChat?: (owner: number, envelope: ChatEnvelope) => void;
@@ -851,6 +853,7 @@ export class PtyManager {
         return;
       }
       if (run.finished && event.type !== 'permission-done') return;
+      if (event.type === 'done' && event.isError && event.error) event = { ...event, error: this.namedAccount(run, event.error) };
       // A suggested reply is shown in a chat of its own (not at a Round Table, not a side chat), with the setting on, and only until a new turn starts.
       if (event.type === 'suggestion' && (run.side || run.turnOpen || this.leadsTableOrSeat(runId) || !this.suggestionsOn(run))) return;
       // The reply's text, for the suggestion Trace asks for once it ends (the last message with text is the reply's end).
@@ -1452,11 +1455,13 @@ export class PtyManager {
     // On POSIX a signalled exit reports code 0 plus the signal (OOM kill, crash); that is still a failure.
     const failed = (exitCode !== 0 || Boolean(signal)) && !run.stopping;
     if (failed && exitCode === 0 && signal) exitCode = 128 + signal;
-    const diagnostic = failed ? `CLI exited with code ${exitCode}.${tail ? '\n' + tail : ' No terminal error was reported. Try the CLI directly in PowerShell from this project folder.'}` : undefined;
+    const diagnostic = failed ? `CLI exited with code ${exitCode}.${tail ? '\n' + this.namedAccount(run, tail) : ' No terminal error was reported. Try the CLI directly in PowerShell from this project folder.'}` : undefined;
     this.send(run.owner, { type: 'exit', ...(diagnostic ? { diagnostic } : {}), sessionId: run.session.sessionId, runId: run.session.runId, exitCode, signal });
     run.resolveExit();
   }
 
+  /** An error with the account to sign in to, when it is about a sign-in. A Docker channel has a sign-in of its own. */
+  private namedAccount(run: ManagedRun, error: string) { return run.session.docker ? error : this.dependencies.nameAccount?.(error, run.session) ?? error; }
   /** Whether `ended` came within `ms` (false when the program exited or the time passed first). */
   private async within(run: ManagedRun, ended: Promise<boolean>, ms: number) {
     let timer: ReturnType<typeof setTimeout> | undefined;
