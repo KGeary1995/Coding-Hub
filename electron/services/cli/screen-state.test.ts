@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CLAUDE_STARTUP_QUESTION, STARTUP_QUESTIONS } from '../../../shared/start-order';
 import { screenState, ScreenWatch } from './screen-state';
 
 describe('reading an agent\'s state from its screen (herdr\'s rules, a subset)', () => {
@@ -73,6 +74,37 @@ describe('reading an agent\'s state from its screen (herdr\'s rules, a subset)',
     expect(screenState('codex', ['Allow command?', '  1. Yes', '  2. No', rule(80), '› ', rule(80), '  ? for shortcuts'], 'codex').state).toBe('unknown');
     // The prompt history line Codex keeps above its form is no input box.
     expect(screenState('codex', ['› run the tests', 'Allow command npm test', '  1. Yes', '  2. No'], 'codex').state).toBe('unknown');
+  });
+  it('reads the questions Claude Code 2.1.354 asks as it starts as asking, so no request is typed into them', () => {
+    const rule = '─'.repeat(100);
+    const browser = [rule, '  Claude in Chrome extension detected', '', '  Claude will use your Chrome browser by default — navigating sites, filling forms, and capturing', '  screenshots in your existing session.', '', '  ❯ No, keep browser tools off', '    Yes, use my browser', '', '  enter to confirm · esc to keep browser tools off'];
+    const compact = [' ▐▛███▛█   Claude Code v2.1.354', rule, '  Autocompact now defaults to 400k tokens', '', '  ❯ Apply (all models)', '    Apply (Haiku 5.5 only)', '    Keep 1M', '', '  enter to confirm · esc to close', ''];
+    for (const screen of [browser, compact]) expect(screenState('claude', screen, '✳ Claude Code')).toEqual({ state: 'blocked', message: CLAUDE_STARTUP_QUESTION });
+    expect(STARTUP_QUESTIONS).toContain(CLAUDE_STARTUP_QUESTION);
+    // The same words in a reply above the input box, or with no choice under the last rule, ask nothing.
+    expect(screenState('claude', ['  ❯ Apply', '  enter to confirm · esc to close', rule, '❯ ', rule, '  ? for shortcuts'], 'Claude Code').state).not.toBe('blocked');
+    expect(screenState('claude', ['  ❯ Apply', rule, '  enter to confirm · esc to close'], 'Claude Code').state).not.toBe('blocked');
+  });
+  it('reads the approval form Claude Code 2.1.354 draws, and that it is over once declined', () => {
+    const rule = '─'.repeat(100); const dashes = '╌'.repeat(100);
+    const form = ['❯ Run touch made-1.txt', '  ⎿  $ touch made-1.txt', rule, ' Bash command', ' Create empty file made-1.txt', dashes, ' touch made-1.txt', dashes, ' Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and always allow access to project from this', '      project', '   3. Yes, and switch to auto mode · auto mode handles these prompts for you', '   4. No', '', ' tab to amend · ctrl+x r to report unwanted prompt · esc to cancel'];
+    expect(screenState('claude', form, '✳ Touch made-1.txt')).toEqual({ state: 'blocked', message: 'Do you want to proceed?' });
+    const declined = ['  ⎿  Interrupted · What should Claude do instead?', rule, '❯ ', rule, '  ⏸ manual mode on · ? for shortcuts'];
+    const watch = new ScreenWatch(); for (const screen of [form, form, declined]) watch.push(screenState('claude', screen, '✳ Touch')); expect(watch.push(screenState('claude', declined, '✳ Touch'))).toBe('closed');
+    // The words in a reply, above the input box, ask nothing.
+    expect(screenState('claude', [...form.slice(8), rule, '❯ ', rule, '  ? for shortcuts'], 'Claude Code').state).not.toBe('blocked');
+  });
+  it('reads the input box codex-cli 0.172.0 draws without rules once a declined command is gone', () => {
+    const after = ['  GPT-6.1-Sol low · ~/project', '  · Touch made-1.txt', '  ← for agents · ? for shortcuts        ⚠ 3 warnings · f2 to view'];
+    const declined = ['✗ You canceled the request to run touch made-1.txt', '• Exited (status 1) touch made-1.txt', '  └ (no output)', '■ Conversation interrupted - use /feedback if something went wrong', '⚠ weekly limit: 13% left · /status', '', '› Ask Codex to do anything', '', ...after];
+    expect(screenState('codex', declined, 'project').state).toBe('idle');
+    const form = ['› Run touch made-1.txt', '  Would you like to run the following command?', '  $ touch made-1.txt', '› 1. Yes, proceed (y)', '  2. No, and tell Codex what to do differently (esc)', '  Press enter to confirm or esc to cancel'];
+    expect(screenState('codex', form, 'project').state).toBe('blocked');
+    const watch = new ScreenWatch(); for (const screen of [form, form, declined]) watch.push(screenState('codex', screen, 'project')); expect(watch.push(screenState('codex', declined, 'project'))).toBe('closed');
+    // Something typed there, a form drawn above it, or at work: not idle.
+    expect(screenState('codex', ['› Ask Codex to do anything else', ...after], 'project').state).toBe('unknown');
+    expect(screenState('codex', ['  Press enter to confirm or esc to cancel', '› Ask Codex to do anything', ...after], 'project').state).not.toBe('idle');
+    expect(screenState('codex', ['› Ask Codex to do anything', ...after], '⠙ project').state).toBe('working');
   });
   it('says when the agent starts working, and when a working screen settles, each once it is read twice (1.43.0)', () => {
     const watch = new ScreenWatch();

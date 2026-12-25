@@ -22,7 +22,9 @@ export interface StartStep {
  * answer the question ("t" trusts every hook).
  */
 export const CODEX_TRUST_QUESTION = 'Codex asks whether to trust this folder'; export const CODEX_HOOK_QUESTION = 'Codex asks you to review a hook before it runs';
-export const STARTUP_QUESTIONS: readonly string[] = [CODEX_TRUST_QUESTION, CODEX_HOOK_QUESTION];
+/** Claude Code's as it starts (2.1.354: use my browser, autocompact at 400k); a menu of its own the person opens can end the same way. */
+export const CLAUDE_STARTUP_QUESTION = 'Claude Code asks a question in its terminal';
+export const STARTUP_QUESTIONS: readonly string[] = [CODEX_TRUST_QUESTION, CODEX_HOOK_QUESTION, CLAUDE_STARTUP_QUESTION];
 export const MAX_STEP = 8; export const MAX_COMMAND = 1000; export const MAX_WAIT_TEXT = 200; export const DEFAULT_WAIT_SECONDS = 120; export const MAX_WAIT_SECONDS = 1800;
 
 /** The channels with a step, in the order they start: by step, then as their tiles are laid out. */

@@ -1,3 +1,5 @@
+import { MAC } from '../platform';
+
 /**
  * F6 and Shift+F6 move between the window's parts (WCAG 2.1.1, 2.4.3): the top bar, each channel in the order its tiles
  * are drawn, the getting started guide when it sits beside them, the page when no channels show, and the status bar.
@@ -11,6 +13,12 @@ export type PaneKind = 'top' | 'tile' | 'guide' | 'main' | 'status';
  * terminal (audit-all A6). Claude Code, Codex and Gemini do not use F6, so in theirs, and in a chat, F6 leaves as before.
  */
 export const f6IsProgram = (engine: string | undefined, inTerminal: boolean) => inTerminal && engine !== 'claude' && engine !== 'codex' && engine !== 'gemini';
+/**
+ * The keys that move from any terminal, a program's own F6 included: Ctrl+F6, and on a Mac Cmd+F6 too, since macOS keeps
+ * Ctrl+F6 for itself (Move focus to the floating window, https://support.apple.com/en-us/102650) and may not pass it on.
+ */
+export const LEAVE_KEY = MAC ? 'Cmd+F6' : 'Ctrl+F6';
+export const leavesAny = (event: { ctrlKey: boolean; metaKey: boolean }, mac = MAC) => event.ctrlKey || (mac && event.metaKey);
 export interface PaneInfo { kind: PaneKind; top: number; left: number; /** The focus is in it. */ holds: boolean; /** The focus is in a channel's terminal or chat, not on its tile or header. */ inBody?: boolean }
 
 const RANK: Record<PaneKind, number> = { top: 0, tile: 1, guide: 2, main: 3, status: 4 };
