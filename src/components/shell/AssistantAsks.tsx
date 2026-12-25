@@ -34,5 +34,5 @@ export function AskCard({ ask, more = 0, decide }: { ask: ConnectorAsk; more?: n
   </article>;
 }
 function AskFacts({ ask }: { ask: ConnectorAsk }) {
-  return <p className="assistant-ask-facts">{[ask.agent, ask.project, ask.state].filter(Boolean).join(' · ')}{ask.level && <>{' · '}<span className={ask.full ? 'assistant-ask-full' : undefined}>{ask.full ? 'Full access: it acts without asking you' : ask.level}</span></>}</p>;
+  return <p className="assistant-ask-facts">{[ask.agent, ask.account && `${ask.account} account`, ask.project, ask.state].filter(Boolean).join(' · ')}{ask.level && <>{' · '}<span className={ask.full ? 'assistant-ask-full' : undefined}>{ask.full ? 'Full access: it acts without asking you' : ask.level}</span></>}</p>;
 }

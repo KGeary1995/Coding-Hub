@@ -80,19 +80,21 @@ Rules:
 
 **A channel is left out** when it is a plain terminal, a custom agent, a Round Table with either at it, a bot's chat, or in no allowed project. The assistant is not told that it exists.
 
+**Accounts.** The person can keep an assistant to some accounts, such as Work and not Personal (**Only agents on the accounts I choose**; off at first). It is then not told of a channel on any other account, of a Round Table with one seat there, of a channel whose account Trace cannot tell, or of the tasks of such channels, in any project; and it opens channels only on those. An account added later stays off until it is chosen. An account is Claude Code's, Codex's or Gemini CLI's own sign-in (**Default**, or the Claude account with the same sign-in) or one added under Accounts. The assistant is given its name and a random id, never the email.
+
 **A reply is given only if it was written in a shared project.** A conversation keeps its replies when its channel moves to another folder, so Trace looks at the folder each reply was written in: a shared project, or a folder in it with no other known project or repository between. What is left out is counted, not shown.
 
 **Tools**
 
 | Tool | Needs | Notes |
 |---|---|---|
-| `list_channels` | Read | An id, CH number, name, agent, access, state (working, idle, waiting for the person, stopped); and the projects, with ids. A project's name, not its path |
+| `list_channels` | Read | An id, CH number, name (as on the channel's tile), agent, account, access, state (working, idle, waiting for the person, stopped); the projects, with ids; and, where it may control a project, the accounts it may open a channel on, with ids. A project's name, not its path |
 | `read_channel` | Read | The last 1 to 5 replies, at most 20,000 characters together; the start of the oldest is what is left out |
 | `wait_for_channel` | Read | At most 45 seconds a call and 3 at once; the assistant asks again. Answers at once when the agent is not working. What it may see is checked again when the wait ends |
 | `list_tasks` | Read | At most 50, open ones first. The first 1,000 characters of the details and the last 1,000 of the notes |
 | `send_message` | Control | One running **chat**, at most 4,000 characters. An agent in a terminal, or a Round Table, can be read, started and stopped, not written to; `list_channels` says which take messages |
 | `start_channel`, `stop_channel` | Control | A started channel goes on with its conversation |
-| `open_channel` | Control | A new Claude Code, Codex or Gemini CLI chat in a project, at the level a new channel has (Allow edits), and started. One that turns out to have Full access is not started |
+| `open_channel` | Control | A new Claude Code, Codex or Gemini CLI chat in a project, at the level a new channel has (Allow edits), and started. On the account it names, else the one a new channel of that agent has; the card says which. One that turns out to have Full access, or to be on another account, is not started |
 | `add_task` | Control | Goes to To do, marked with the assistant's name. Never sent to an agent by itself |
 | `check_request` | Read | What became of a request: waiting, under way, done, failed, declined, expired or withdrawn; the assistant's own only |
 
@@ -100,17 +102,17 @@ There is no tool to answer an agent's prompt or change its level. Each tool says
 
 Channel ids are random and belong to one run, so an approved message cannot reach another run or agent. The CH number is for the person's words only ("stop channel 3"); no tool takes it.
 
-**Approving.** By default every action waits for the person: a card over whatever page is open in Trace, an alert, and the same on paired phones with **Can start and stop agents**. It shows the assistant's name, the channel, its agent and permission level, what it is doing, and **the whole text**, with two buttons that name the act (**Send**, **Don't send**). It is in memory only, single use, bound to what was shown, and expires after 10 minutes. Trace looks again when the person says yes: another run, a prompt that opened, a changed level or a project turned down stops it, and says why. An assistant or an agent can never answer it. One card shows at a time, and its buttons wait a second once it is drawn or has moved, so a click meant for something else does not answer it.
+**Approving.** By default every action waits for the person: a card over whatever page is open in Trace, an alert, and the same on paired phones with **Can start and stop agents**. It shows the assistant's name, the channel, its agent, account and permission level, what it is doing, and **the whole text**, with two buttons that name the act (**Send**, **Don't send**). It is in memory only, single use, bound to what was shown, and expires after 10 minutes. Trace looks again when the person says yes: another run, a prompt that opened, a changed level or a project turned down stops it, and says why. An assistant or an agent can never answer it. One card shows at a time, and its buttons wait a second once it is drawn or has moved, so a click meant for something else does not answer it.
 
 **Don't ask me.** A project under Read and control can be set to go without asking, from Settings, at the computer. Trace says what that gives up, and it ends by itself after 7 days, or when the project is turned down.
 
-**Full access channels** can be read if their project allows it. An assistant may message or start one only when the person turned on **May act on agents with Full access** for that assistant (off at first for every one). An agent there acts without asking, so the person's yes is the only check left: **Don't ask me** never covers it, and its card says so. The level is the highest of any seat's, as saved and as it runs.
+**Full access channels** can be read if their project allows it. An assistant may message or start one only when the person turned on **May act on agents with Full access** for that assistant (off at first for every one). An agent there acts without asking, so the person's yes is the only check left, and its card says so. **Don't ask me** does not cover it by itself. The person can turn on a second switch under it, **Don't ask me for agents with Full access either**, one project at a time: the owner asked for fewer approvals (2026-12-24). It ends with the same 7 days, and at once when **May act on agents with Full access** or the project is turned down. With it on, nothing stands between what the assistant writes and the computer, and the switch says so. The level is the highest of any seat's, as saved and as it runs.
 
 **How a message arrives.** Trace, not the assistant, writes the first line: `[Message from Claude through the Trace connector: written by the assistant, approved by the person]`, or, without asking, `[… an assistant the person lets write here, not the person’s own words]`. The text always follows on its own line, so it cannot start a slash command or `!` shell line. Control, escape and invisible characters are removed before the person sees it, so what is shown is what is sent, and it cannot end a paste early or press a key. A text with an `@` that could start a file's name is refused, in tasks too: Claude Code puts such a file into the conversation without asking, past the agent's level (seen with 2.1.354; not tried with Codex and Gemini CLI, which get the same rule). Long gaps are closed up and the length is shown, so an end far below is not missed. A channel waiting for the person takes no message. Everything is looked at once more at the moment the message goes in, so **Pause** a moment before still stops it.
 
 **Not through another agent.** With **Let agents see and message other channels** on, an agent could read or write to channels of any project, and so be an assistant's way there. While a connected assistant may control an agent's project, that agent reaches only channels the assistant may use too, and writes only to chats it controls, never at Full access. A run that took the assistant's message keeps that limit until it ends, also when the project is turned down. Files, commands and the network stay under the agent's own permission level.
 
-**What goes out.** `redactOutgoing` runs over replies and tasks, which catches known shapes of keys and not every secret. It runs before a text is cut to length, and after invisible characters are taken out, so neither leaves half a key. When something fails, the assistant is told only that, as an error can quote an agent's output; the person sees the rest. Replies are marked as an agent's words, to be treated as data. Trace adds no file contents, paths, account names or usage, **but a reply is passed on as the agent wrote it, and can quote any of them.**
+**What goes out.** `redactOutgoing` runs over replies and tasks, which catches known shapes of keys and not every secret. It runs before a text is cut to length, and after invisible characters are taken out, so neither leaves half a key. When something fails, the assistant is told only that, as an error can quote an agent's output; the person sees the rest. Replies are marked as an agent's words, to be treated as data. Trace adds no file contents, paths, account emails or usage, **but a reply is passed on as the agent wrote it, and can quote any of them.**
 
 **Limits, counted in Trace:** per assistant 60 calls a minute, 30 actions an hour and 5 requests waiting at once. The relay limits sign-in pages and calls from one address separately, so strangers cannot use up the free allowance easily (section 8).
 
@@ -129,7 +131,7 @@ Channel ids are random and belong to one run, so an approved message cannot reac
 |---|---|---|
 | A stranger finds the address | Sign-in; no window, no page | They can spend the free daily allowance, and the connector stops until the next day. Agents are not affected |
 | A stranger opens the sign-in page during the 5 minutes | The code is on Trace's screen only | None known |
-| A mail or web page tells the assistant to send agents harmful work | Approval of the whole text; allowed projects; the agent's own prompts, except at Full access | A person who approves without reading. **At Full access nothing else stands in the way.** With **Don't ask me**, only the agent's own prompts, for up to 30 messages an hour |
+| A mail or web page tells the assistant to send agents harmful work | Approval of the whole text; allowed projects; the agent's own prompts, except at Full access | A person who approves without reading. **At Full access nothing else stands in the way.** With **Don't ask me**, only the agent's own prompts, for up to 30 messages an hour. **With that on for Full access too, nothing** |
 | An assistant asks again and again until a tired person says yes | 5 waiting at once, 30 an hour, the same request is one card; **Pause** on the phone | Some of it remains |
 | A reply carries instructions for the assistant | Marked as data; length limits | The assistant may still follow them, with its own access to mail and files. **Trace cannot prevent this** |
 | A token is stolen | Bound to the relay, 1 hour, rotation, limits, approval | Reading allowed projects until it ends or is disconnected |
@@ -189,6 +191,8 @@ Known limits:
 3. **Full access channels** may be messaged by Claude Duet, under section 6's rules. The draft had recommended never in the first version. The switch is per assistant and off until the owner turns it on.
 4. **The owner alone** gets it at first, until both security reviews are done.
 5. **The first version controls Trace, not only reads.** In the owner's words: "The first version should be ready to go so I can open Duet or Dot on my phone and fully control trace". Built as: message, start, stop, open and add tasks, each with a tap, or without one for 7 days where the owner says so. Raising a permission level and answering an agent's own prompts stay out, as an assistant that is misled by a web page could otherwise remove the last check there is. After the second review, messages go to chats only, not to agents in a terminal or to Round Tables.
+6. **Fewer approvals.** "There are too many approvals needed when sending a message." **Don't ask me** may cover agents with Full access too, by its own switch, off until the owner turns it on (section 6). This replaces "always asks" there.
+7. **Work and personal apart.** Assistants see which account an agent is on, can open one on a chosen account, and can be kept to some (section 6).
 
 ## Found while writing this
 

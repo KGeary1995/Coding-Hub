@@ -54,17 +54,21 @@ export type ConnectorAccess = 'off' | 'read' | 'control';
 /**
  * One assistant the person connected. `projects`: the folders whose channels it may see; none until the person adds one.
  * `control`: those of them where it may also act. `unasked`: where it does so without the person's yes, until when.
- * `full`: it may act on agents with Full access (each time with the person's yes). `ended`: its 90 days are over.
+ * With its own `full`, that covers agents with Full access too; otherwise each of those is asked about.
+ * `full`: it may act on agents with Full access. `accounts`: the only accounts whose agents it is given (ConnectorAccount's
+ * ids), null for any. `ended`: its 90 days are over.
  */
-export interface ConnectedAssistant { id: string; name: string; domain: string; added: string; lastUsed: string | null; projects: string[]; control: string[]; unasked: { directory: string; until: string }[]; full: boolean; ended?: boolean }
+export interface ConnectedAssistant { id: string; name: string; domain: string; added: string; lastUsed: string | null; projects: string[]; control: string[]; unasked: { directory: string; until: string; full: boolean }[]; full: boolean; accounts: string[] | null; ended?: boolean }
+/** An account agents run on, by the name the person gave it (Settings → Accounts), or Default: the sign-in a CLI has by itself. Never an email address. */
+export interface ConnectorAccount { id: string; name: string; engine: 'claude' | 'codex' | 'gemini'; agent: string }
 /** One thing an assistant asked for. `channel`: its number and name (CH3 Fix the login), where the tool is about one. `result`: `ok`, or what came of it. */
 export interface ConnectorLogEntry { at: string; assistant: string; tool: string; channel: string | null; result: string }
 /**
  * Something an assistant wants to do, waiting for the person: shown whole, in the window and on phones that may start and
  * stop agents. `level`: the agent's permission level in words, `full` when that is Full access. `state`: the channel's now.
- * `text`: the message, or the task's title and details, whole.
+ * `text`: the message, or the task's title and details, whole. `account`: whose account the agent runs on, by name.
  */
-export interface ConnectorAsk { id: string; assistant: string; kind: 'message' | 'start' | 'stop' | 'open' | 'task'; project: string; channel: string | null; agent: string | null; level: string | null; full: boolean; state: string | null; text: string | null; at: string; expiresAt: string }
+export interface ConnectorAsk { id: string; assistant: string; kind: 'message' | 'start' | 'stop' | 'open' | 'task'; project: string; channel: string | null; agent: string | null; account: string | null; level: string | null; full: boolean; state: string | null; text: string | null; at: string; expiresAt: string }
 /** What a phone that may start and stop agents is told: whether assistants can reach Trace, which, and what waits. Null where there is no connector. */
 export interface RemoteAssistants { on: boolean; names: string[]; asks: ConnectorAsk[] }
 /** A request in one line, and its button's word. */
@@ -94,6 +98,7 @@ export interface ConnectorStatus {
   signIn: { code: string; expiresAt: string } | null;
   /** The newest calls, newest first. `asks`: what waits for the person, oldest first. */
   log: ConnectorLogEntry[]; asks: ConnectorAsk[];
+  accounts: ConnectorAccount[];
   assistants: ConnectedAssistant[]; projects: { directory: string; name: string; refusal: string | null }[];
 }
 export type ConnectorRequest =
@@ -103,7 +108,8 @@ export type ConnectorRequest =
   | { action: 'connector-enable'; enabled: boolean }
   | { action: 'connector-sign-in'; open: boolean }
   | { action: 'connector-project'; id: string; directory: string; access: ConnectorAccess }
-  | { action: 'connector-unasked'; id: string; directory: string; on: boolean }
+  | { action: 'connector-unasked'; id: string; directory: string; on: boolean; /** For agents with Full access too. */ full?: boolean }
+  | { action: 'connector-accounts'; id: string; accounts: string[] | null }
   | { action: 'connector-full'; id: string; on: boolean }
   | { action: 'connector-decide'; id: string; allow: boolean }
   | { action: 'connector-disconnect'; id: string }

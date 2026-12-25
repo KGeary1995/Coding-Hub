@@ -2,7 +2,7 @@ import { createPrivateKey, generateKeyPairSync, randomInt, randomUUID, timingSaf
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { CONNECTOR_GRANT_MS, CONNECTOR_MAX_TEXT, CONNECTOR_UNASKED_MS, CONNECTOR_WAIT_SECONDS, CONNECTOR_WINDOW_MS, askWords, type ConnectedAssistant, type ConnectorAccess, type ConnectorAsk, type ConnectorRequest, type ConnectorStatus, type RemoteAssistants } from '../../../shared/connector';
+import { CONNECTOR_GRANT_MS, CONNECTOR_MAX_TEXT, CONNECTOR_UNASKED_MS, CONNECTOR_WAIT_SECONDS, CONNECTOR_WINDOW_MS, askWords, type ConnectedAssistant, type ConnectorAccess, type ConnectorAccount, type ConnectorAsk, type ConnectorRequest, type ConnectorStatus, type RemoteAssistants } from '../../../shared/connector';
 import type { RemoteProject } from '../../../shared/remote';
 import type { PermissionLevel } from '../../../shared/types';
 import type { Task } from '../../../shared/workbench';
@@ -39,7 +39,7 @@ const ACCESS = 3;
 /** The makers whose assistants may sign in; the relay checks too, and is not relied on. */
 const DOMAINS = ['claude.ai', 'chatgpt.com'];
 const assistantSchema = z.object({ id: z.uuid(), name: z.string().min(1).max(60), domain: z.string().max(253), added: z.iso.datetime(), lastUsed: z.iso.datetime().nullable(), projects: z.array(z.string().max(4096)).max(200),
-  control: z.array(z.string().max(4096)).max(200).default([]), unasked: z.array(z.object({ directory: z.string().max(4096), until: z.iso.datetime() }).strict()).max(200).default([]), full: z.boolean().default(false) }).strict();
+  control: z.array(z.string().max(4096)).max(200).default([]), unasked: z.array(z.object({ directory: z.string().max(4096), until: z.iso.datetime(), full: z.boolean().default(false) }).strict()).max(200).default([]), full: z.boolean().default(false), accounts: z.array(z.string().max(100)).max(60).nullable().default(null) }).strict();
 /** `key`: the private key, only as the system encrypts it (safeStorage). */
 const fileSchema = z.object({ enabled: z.boolean(), host: z.string().max(253).nullable(), publicKey: z.string().max(100).nullable(), key: z.string().max(4096).nullable(), assistants: z.array(assistantSchema).max(20), agreed: z.number().int().default(1) }).strict();
 type Saved = z.infer<typeof fileSchema>;
@@ -54,7 +54,7 @@ const TOOLS = {
   send_message: z.object({ channel: z.uuid(), text: text(CONNECTOR_MAX_TEXT) }).strict(),
   start_channel: z.object({ channel: z.uuid() }).strict(),
   stop_channel: z.object({ channel: z.uuid() }).strict(),
-  open_channel: z.object({ project: z.uuid(), agent: z.enum(['claude', 'codex', 'gemini']) }).strict(),
+  open_channel: z.object({ project: z.uuid(), agent: z.enum(['claude', 'codex', 'gemini']), account: z.uuid().optional() }).strict(),
   add_task: z.object({ project: z.uuid(), title: text(150), details: text(2000).optional() }).strict(),
   check_request: z.object({ request: z.uuid(), seconds: z.number().int().min(0).max(CONNECTOR_WAIT_SECONDS).default(0) }).strict(),
 };
@@ -69,7 +69,7 @@ export const connectorSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('connector-status') }).strict(), z.object({ action: z.literal('connector-key') }).strict(),
   z.object({ action: z.literal('connector-address'), address: z.string().max(400) }).strict(), z.object({ action: z.literal('connector-enable'), enabled: z.boolean() }).strict(),
   z.object({ action: z.literal('connector-sign-in'), open: z.boolean() }).strict(), z.object({ action: z.literal('connector-project'), id: z.uuid(), directory: z.string().min(1).max(4096), access: z.enum(['off', 'read', 'control']) }).strict(),
-  z.object({ action: z.literal('connector-unasked'), id: z.uuid(), directory: z.string().min(1).max(4096), on: z.boolean() }).strict(), z.object({ action: z.literal('connector-full'), id: z.uuid(), on: z.boolean() }).strict(),
+  z.object({ action: z.literal('connector-unasked'), id: z.uuid(), directory: z.string().min(1).max(4096), on: z.boolean(), full: z.boolean().optional() }).strict(), z.object({ action: z.literal('connector-accounts'), id: z.uuid(), accounts: z.array(z.string().min(1).max(100)).max(60).nullable() }).strict(), z.object({ action: z.literal('connector-full'), id: z.uuid(), on: z.boolean() }).strict(),
   z.object({ action: z.literal('connector-disconnect'), id: z.uuid() }).strict(), z.object({ action: z.literal('connector-remove') }).strict(),
 ]) satisfies z.ZodType<Exclude<ConnectorRequest, { action: 'connector-decide' }>>;
 export const decideSchema = z.object({ action: z.literal('connector-decide'), id: z.uuid(), allow: z.boolean() }).strict();
@@ -77,11 +77,13 @@ export const decideSchema = z.object({ action: z.literal('connector-decide'), id
 /**
  * A channel as the connector may list it. `number`: the one the window shows (CH3), as the person calls it. `run`: which run of it this is, or null when it is stopped. `working`: its agent
  * is seen mid-turn. `chat`: it takes messages: a chat, at
- * no Round Table. `level`: the most it may do without asking, of what is saved and what runs, whichever is more.
+ * no Round Table. `account`: the one it runs on, null when Trace cannot tell; `accounts`: every seat's, by id. `level`: the most it may do without asking, of what is saved and what runs, whichever is more.
  */
-export interface ConnectorChannel { sessionId: string; run: string | null; number: number; name: string; engine: string; agent: string; directory: string | null; chat: boolean; waiting: boolean; working: boolean; level: PermissionLevel }
+export interface ConnectorChannel { sessionId: string; run: string | null; number: number; name: string; engine: string; agent: string; directory: string | null; chat: boolean; waiting: boolean; working: boolean; account: { id: string; name: string } | null; accounts: (string | null)[]; level: PermissionLevel }
 export interface ConnectorHost {
-  channels(): ConnectorChannel[]; projects(): RemoteProject[];
+  channels(): ConnectorChannel[]; projects(): RemoteProject[]; accounts(): ConnectorAccount[];
+  /** The account a new channel of this agent has by itself (ConnectorAccount's id). */
+  usual(engine: 'claude' | 'codex' | 'gemini'): string;
   /** Every folder Trace knows as a project, those that are gone included: one inside a shared folder is not part of it. */
   folders(): string[];
   /** The repository's own folder for one in a worktree Trace made, else null. */
@@ -97,8 +99,8 @@ export interface ConnectorHost {
   /** Gives a running chat a message. `still` is called at the very moment it goes in, and throws when it may not any more. */
   send(sessionId: string, text: string, still: () => void): Promise<void>;
   control(sessionId: string, control: 'start' | 'stop'): Promise<void>;
-  /** Adds a stopped chat channel in a project, and gives its session. */
-  open(engine: 'claude' | 'codex' | 'gemini', directory: string): Promise<string>;
+  /** Adds a stopped chat channel in a project, on an account (ConnectorAccount's id), and gives its session. */
+  open(engine: 'claude' | 'codex' | 'gemini', directory: string, account: string): Promise<string>;
   addTask(directory: string, title: string, details: string | undefined, notes: string): Promise<void>;
   /** An assistant has just signed in: the person is told, whatever window is in front. */
   joined(name: string): void;
@@ -108,8 +110,8 @@ export interface ConnectorHost {
   changed(): void;
 }
 /** What an assistant wants to do, as it is looked at again when it is done. `level`: what the person was shown. */
-type Plan = { kind: 'message' | 'start' | 'stop'; sessionId: string; run: string | null; level?: PermissionLevel; text?: string } | { kind: 'open'; directory: string; engine: 'claude' | 'codex' | 'gemini' } | { kind: 'task'; directory: string; title: string; details?: string };
-interface Place { directory: string; key: string; name: string; control: boolean; unasked: boolean }
+type Plan = { kind: 'message' | 'start' | 'stop'; sessionId: string; run: string | null; level?: PermissionLevel; text?: string } | { kind: 'open'; directory: string; engine: 'claude' | 'codex' | 'gemini'; account: string } | { kind: 'task'; directory: string; title: string; details?: string };
+interface Place { directory: string; key: string; name: string; control: boolean; unasked: boolean; /** Without asking for Full access too. */ unaskedFull: boolean }
 
 /**
  * The Trace connector on this computer: an assistant in the cloud reaches it through the person's own relay (relay/).
@@ -151,7 +153,7 @@ export class Connector {
     return { preview, canEncrypt: this.cipher.available(), enabled: this.on, widened: this.saved.enabled && !this.on, host, publicKey, state: this.link?.state ?? 'off', problem: this.link?.problem ?? null,
       signIn: this.signIn ? { code: this.signIn.code, expiresAt: new Date(this.signIn.until).toISOString() } : null, assistants: assistants.map((item) => ({ ...item, unasked: item.unasked.filter((one) => Date.parse(one.until) > Date.now()), ...(this.known(item.id) ? {} : { ended: true }) })),
       log: preview ? this.log.recent(MAX_LOG) : [], asks: this.on && preview ? this.asks.open() : [],
-      projects: !preview ? [] : this.host.projects().map(({ directory, name }) => ({ directory, name, refusal: this.host.refusal(directory) })) };
+      accounts: preview ? this.host.accounts() : [], projects: !preview ? [] : this.host.projects().map(({ directory, name }) => ({ directory, name, refusal: this.host.refusal(directory) })) };
   }
 
   request(payload: unknown): ConnectorStatus {
@@ -168,8 +170,9 @@ export class Connector {
       }
       case 'connector-sign-in': if (request.open) this.openSignIn(); else this.endSignIn(); break;
       case 'connector-project': this.share(request.id, request.directory, request.access); break;
-      case 'connector-unasked': this.unask(request.id, request.directory, request.on); break;
-      case 'connector-full': this.change(request.id, () => ({ full: request.on })); break;
+      case 'connector-unasked': this.unask(request.id, request.directory, request.on, request.full === true); break;
+      case 'connector-accounts': { const { accounts } = request; const real = new Set(this.host.accounts().map((item) => item.id)); this.change(request.id, () => ({ accounts: accounts && [...new Set(accounts)].filter((id) => real.has(id)) })); break; }
+      case 'connector-full': this.change(request.id, (item) => ({ full: request.on, ...(request.on ? {} : { unasked: item.unasked.map((one) => ({ ...one, full: false })) }) })); break;
       // Trace forgets it first, so it ends here at once; the relay then ends its sign-in, now or when it is next reached.
       case 'connector-disconnect': this.asks.withdraw(request.id); this.save({ assistants: this.saved.assistants.filter((item) => item.id !== request.id) }); this.sayGrants(); break;
       case 'connector-remove': this.sayNone(); this.stop(); this.saved = EMPTY; fs.rmSync(path.join(this.root, FILE), { force: true }); this.host.changed(); break;
@@ -219,7 +222,7 @@ export class Connector {
     }
     // The code is used up. One sign-in for each maker: connecting again replaces the earlier one, and starts with no project.
     this.endSignIn(); const { domain } = message.client; for (const old of this.saved.assistants) if (old.domain === domain) this.asks.withdraw(old.id); const name = this.plain(message.client.name).slice(0, 60) || domain;
-    const added: ConnectedAssistant = { id: randomUUID(), name, domain, added: new Date().toISOString(), lastUsed: null, projects: [], control: [], unasked: [], full: false };
+    const added: ConnectedAssistant = { id: randomUUID(), name, domain, added: new Date().toISOString(), lastUsed: null, projects: [], control: [], unasked: [], full: false, accounts: null };
     this.save({ assistants: [...this.saved.assistants.filter((item) => item.domain !== domain), added] }); this.sayGrants(); this.host.joined(name);
     return { ok: true, value: { grant: added.id } };
   }
@@ -238,9 +241,11 @@ export class Connector {
     if (access !== 'off') { if (!listed) throw new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects.'); const refusal = this.host.refusal(listed); if (refusal) throw new HubError('PROJECT_REFUSED', refusal); }
     this.change(id, (item) => ({ projects: [...others(item.projects), ...(listed ? [listed] : [])], control: [...others(item.control), ...(listed && access === 'control' ? [listed] : [])], ...(access === 'control' ? {} : { unasked: item.unasked.filter((one) => folderKey(one.directory) !== key) }) }));
   }
-  private unask(id: string, directory: string, on: boolean) {
+  /** `full`: for agents with Full access too, where it may act on those. That never makes the 7 days longer. */
+  private unask(id: string, directory: string, on: boolean, full: boolean) {
     const key = folderKey(directory);
-    this.change(id, (item) => { const listed = item.control.find((folder) => folderKey(folder) === key); if (on && !listed) throw new HubError('PROJECT_READ', 'Let it control that project first.'); return { unasked: [...item.unasked.filter((one) => folderKey(one.directory) !== key), ...(on ? [{ directory: listed!, until: new Date(Date.now() + CONNECTOR_UNASKED_MS).toISOString() }] : [])] }; });
+    this.change(id, (item) => { const listed = item.control.find((folder) => folderKey(folder) === key); if (on && !listed) throw new HubError('PROJECT_READ', 'Let it control that project first.'); if (on && full && !item.full) throw new HubError('CONNECTOR_FULL', 'Let it act on agents with Full access first.');
+      const now = item.unasked.find((one) => folderKey(one.directory) === key && Date.parse(one.until) > Date.now()); return { unasked: [...item.unasked.filter((one) => folderKey(one.directory) !== key), ...(on ? [{ directory: listed!, until: now?.until ?? new Date(Date.now() + CONNECTOR_UNASKED_MS).toISOString(), full }] : [])] }; });
   }
   private known(grant: string) { const assistant = this.saved.assistants.find((item) => item.id === grant); return assistant && Date.now() - Date.parse(assistant.added) <= CONNECTOR_GRANT_MS ? assistant : null; }
   private async answer(message: Asked): Promise<Reply> {
@@ -267,12 +272,18 @@ export class Connector {
     if (!Object.hasOwn(TOOLS, name)) return refuse('TOOL', 'This version of Trace does not have that tool.');
     const wrong = (error: z.ZodError) => refuse('ARGUMENTS', `Not understood: ${error.issues.slice(0, 3).map((issue) => `${issue.path.length ? `${issue.path.join('.')}: ` : ''}${issue.message}`).join('; ')}`);
     const parsed = TOOLS[name as Tool].safeParse(args); if (!parsed.success) return wrong(parsed.error);
-    if (name === 'list_channels') return { ok: true, value: { channels: this.visible(assistant).slice(0, MAX_CHANNELS).map((item) => item.shown), projects: this.own(assistant).map((place) => ({ id: this.placeId(place), name: place.name, access: this.access(place) })) } };
+    if (name === 'list_channels') return { ok: true, value: { channels: this.visible(assistant).slice(0, MAX_CHANNELS).map((item) => item.shown), projects: this.own(assistant).map((place) => ({ id: this.placeId(place), name: place.name, access: this.access(place) })), // Only for opening a channel, so none where it may open none.
+      accounts: !this.own(assistant).some((place) => place.control) ? [] : this.accountsOf(assistant).map((item) => ({ id: this.accountId(item), name: this.plain(item.name), agent: item.agent })) } };
     if (name === 'list_tasks') return { ok: true, value: this.tasks(assistant, (parsed.data as Args<'list_tasks'>).status) };
     if (name === 'check_request') return this.checkRequest(assistant, parsed.data as Args<'check_request'>, about);
     if (name === 'open_channel' || name === 'add_task') {
       const asked = parsed.data as Args<'open_channel'> | Args<'add_task'>; const place = this.own(assistant).find((item) => this.placeId(item) === asked.project); if (!place) return refuse('PROJECT', 'There is no such project now: list_channels has the ones you may use.');
-      return this.act(assistant, 'agent' in asked ? { kind: 'open', directory: place.directory, engine: asked.agent } : { kind: 'task', directory: place.directory, title: this.said(asked.title).replace(/\s+/g, ' '), ...(asked.details ? { details: this.close(asked.details) } : {}) }, about);
+      let account = ''; if ('agent' in asked) {
+        // Not said which: the agent's own default, else the only one it may use.
+        const mine = this.accountsOf(assistant).filter((item) => item.engine === asked.agent); const usual = this.host.usual(asked.agent); const chosen = asked.account ? mine.find((item) => this.accountId(item) === asked.account) : mine.find((item) => item.id === usual) ?? (mine.length === 1 ? mine[0] : undefined);
+        if (!chosen) return refuse('ACCOUNT', asked.account || !mine.length ? 'There is no such account for that agent, or it is not shared with you: list_channels has the ones you may use.' : 'Say which account: list_channels has the ones you may use.'); account = chosen.id;
+      }
+      return this.act(assistant, 'agent' in asked ? { kind: 'open', directory: place.directory, engine: asked.agent, account } : { kind: 'task', directory: place.directory, title: this.said(asked.title).replace(/\s+/g, ' '), ...(asked.details ? { details: this.close(asked.details) } : {}) }, about);
     }
     // The same answer for a channel that is not there and one it may not see.
     const missing = () => refuse('CHANNEL', 'There is no such channel now. A channel’s id changes when it is started again: list_channels has the current ones.');
@@ -294,9 +305,14 @@ export class Connector {
   }
   /** The projects an assistant may use now. */
   private own(assistant: ConnectedAssistant): Place[] {
-    const control = new Set(assistant.control.map(folderKey)); const unasked = new Set(assistant.unasked.filter((item) => Date.parse(item.until) > Date.now()).map((item) => folderKey(item.directory)));
-    return assistant.projects.filter((directory) => !this.host.refusal(directory)).map((directory) => { const key = folderKey(directory); return { directory, key, name: this.plain(path.basename(directory)) || 'project', control: control.has(key), unasked: control.has(key) && unasked.has(key) }; });
+    const control = new Set(assistant.control.map(folderKey)); const live = assistant.unasked.filter((item) => Date.parse(item.until) > Date.now()); const unasked = new Set(live.map((item) => folderKey(item.directory))); const full = new Set(live.filter((item) => item.full && assistant.full).map((item) => folderKey(item.directory)));
+    return assistant.projects.filter((directory) => !this.host.refusal(directory)).map((directory) => { const key = folderKey(directory); return { directory, key, name: this.plain(path.basename(directory)) || 'project', control: control.has(key), unasked: control.has(key) && unasked.has(key), unaskedFull: control.has(key) && full.has(key) }; });
   }
+  /** The accounts whose agents it is given. */
+  private accountsOf(assistant: ConnectedAssistant) { return this.host.accounts().filter((item) => !assistant.accounts || assistant.accounts.includes(item.id)); }
+  private accountId(account: ConnectorAccount) { const key = `account:${account.id}`; const id = this.places.get(key) ?? randomUUID(); this.places.set(key, id); return id; }
+  /** Whether it is given a channel, by the accounts its every seat runs on. One Trace cannot tell is not given to an assistant kept to some. */
+  private onAccount(assistant: ConnectedAssistant, channel: ConnectorChannel) { return !assistant.accounts || channel.accounts.every((id) => id !== null && assistant.accounts!.includes(id)); }
   /** A project as the person's card names it: with the folder it is in, where two have the same name. */
   private placeName(assistant: ConnectedAssistant, place: Place) { return this.own(assistant).some((item) => item.name === place.name && item.key !== place.key) ? `${place.name} (in ${this.plain(path.basename(path.dirname(place.directory)))})` : place.name; }
   private access(place: Place) { return place.control ? 'read and control' : 'read'; }
@@ -315,9 +331,9 @@ export class Connector {
     const shared = this.shared(assistant); const channels = this.host.channels(); const current = new Set(channels.map((channel) => `${channel.sessionId}:${channel.run}`));
     for (const key of this.ids.keys()) if (!current.has(key)) this.ids.delete(key);
     return channels.flatMap((channel) => {
-      const project = channel.engine === 'shell' || channel.engine === 'custom' ? null : shared(channel.directory); if (!project) return [];
+      const project = channel.engine === 'shell' || channel.engine === 'custom' ? null : shared(channel.directory); if (!project || !this.onAccount(assistant, channel)) return [];
       const run = `${channel.sessionId}:${channel.run}`; const id = this.ids.get(run) ?? randomUUID(); this.ids.set(run, id);
-      return [{ sessionId: channel.sessionId, run: channel.run, chat: channel.chat, level: channel.level, project, label: `CH${channel.number} ${this.plain(channel.name)}`, shown: { id, number: channel.number, name: this.plain(channel.name), agent: channel.agent, project: project.name, access: this.access(project), takesMessages: channel.chat, state: !channel.run ? 'stopped' : channel.waiting ? 'waiting for the person' : channel.working ? 'working' : 'idle' } }];
+      return [{ sessionId: channel.sessionId, run: channel.run, chat: channel.chat, level: channel.level, account: channel.account, project, label: `CH${channel.number} ${this.plain(channel.name)}`, shown: { id, number: channel.number, name: this.plain(channel.name), agent: channel.agent, account: channel.account ? this.plain(channel.account.name) : null, project: project.name, access: this.access(project), takesMessages: channel.chat, state: !channel.run ? 'stopped' : channel.waiting ? 'waiting for the person' : channel.working ? 'working' : 'idle' } }];
     });
   }
 
@@ -331,6 +347,7 @@ export class Connector {
     const no: (code: string, message: string) => never = (code, message) => { throw new Refusal(code, message); }; const readOnly: () => never = () => no('READ_ONLY', 'You may only read in that project. The person can let you control it in Trace: Settings → Phone and computers → Assistants.');
     if (plan.kind === 'open' || plan.kind === 'task') {
       const project = this.own(assistant).find((place) => place.key === folderKey(plan.directory)); if (!project) return no('PROJECT', 'That project is not shared with you any more.'); if (!project.control) readOnly();
+      if (plan.kind === 'open' && !this.accountsOf(assistant).some((item) => item.id === plan.account && item.engine === plan.engine)) no('ACCOUNT', 'That account is not shared with you any more, or is gone.');
       // A new channel starts at Allow edits, as one added in the window does; `perform` looks at the level it really has.
       return { project, found: null, level: plan.kind === 'open' ? 'edits' as PermissionLevel : null };
     }
@@ -354,9 +371,9 @@ export class Connector {
     const same = JSON.stringify(plan); const open = this.asks.openOf(assistant.id); const before = open.find((ask) => ask.same === same); if (before) { about.result = 'asked'; return this.tell(before); }
     if (open.length >= MAX_ASKS) return refuse('BUSY', `${MAX_ASKS} requests wait for the person already. They have to answer those first.`);
     const recent = (this.acts.get(assistant.id) ?? []).filter((at) => at > Date.now() - HOUR); if (recent.length >= MAX_ACTS) return refuse('BUSY', `That is ${MAX_ACTS} requests in an hour, the most Trace takes. Try again later.`); this.acts.set(assistant.id, [...recent, Date.now()]);
-    const yes = project.unasked && level !== 'full';
+    const yes = level === 'full' ? project.unaskedFull : project.unasked;
     const ask = this.asks.add({ assistant: assistant.id, same, sessionId: found?.sessionId ?? null, act: (one) => this.perform(assistant.id, plan, yes, one),
-      shown: { assistant: assistant.name, kind: plan.kind, project: this.placeName(assistant, project), channel: found?.label ?? null, agent: found?.shown.agent ?? (plan.kind === 'open' ? AGENTS[plan.engine] : null), level: level ? LEVELS[level] : null, full: level === 'full', state: found?.shown.state ?? null, text: plan.kind === 'message' ? plan.text! : plan.kind === 'task' ? [plan.title, plan.details].filter(Boolean).join('\n\n') : null } }, yes);
+      shown: { assistant: assistant.name, kind: plan.kind, project: this.placeName(assistant, project), channel: found?.label ?? null, agent: found?.shown.agent ?? (plan.kind === 'open' ? AGENTS[plan.engine] : null), account: plan.kind === 'open' ? this.plain(this.host.accounts().find((item) => item.id === plan.account)?.name ?? '') || null : found?.shown.account ?? null, level: level ? LEVELS[level] : null, full: level === 'full', state: found?.shown.state ?? null, text: plan.kind === 'message' ? plan.text! : plan.kind === 'task' ? [plan.title, plan.details].filter(Boolean).join('\n\n') : null } }, yes);
     // Its end is logged too (`asks`); this line says that the person was asked.
     about.result = yes ? null : 'asked'; if (yes) await this.asks.wait(ask, CONNECTOR_WAIT_SECONDS, (state) => state !== 'under way'); else this.host.asked(askWords(ask.shown).title, ask.shown.text ?? 'Open Trace to say yes or no.');
     return this.tell(ask);
@@ -364,7 +381,7 @@ export class Connector {
   /** Whether a plan may be done at this moment: the assistant still connected, nothing paused, and all that `look` asks. */
   private allowed(id: string, plan: Plan, standing: boolean) {
     const assistant = this.known(id); if (!assistant || !this.on || !this.preview) throw new Refusal('GRANT', 'The connection was paused or ended first. Nothing was done.');
-    const { project } = this.look(assistant, plan); if (standing && !project.unasked) throw new Refusal('ASK', 'The person wants to be asked again. Ask once more.'); return { assistant, project };
+    const { project, level } = this.look(assistant, plan); if (standing && !(level === 'full' ? project.unaskedFull : project.unasked)) throw new Refusal('ASK', 'The person wants to be asked again. Ask once more.'); return { assistant, project };
   }
   /** Carries it out: with the person's yes to exactly this, or their standing one for the project. */
   private async perform(id: string, plan: Plan, standing: boolean, ask: Ask): Promise<string> {
@@ -377,9 +394,10 @@ export class Connector {
       }
       case 'start': case 'stop': await this.host.control(plan.sessionId, plan.kind); return plan.kind === 'start' ? 'The channel is running.' : 'The channel is stopped. Its conversation is kept, and starting it goes on from there.';
       case 'open': {
-        const sessionId = await this.host.open(plan.engine, project.directory); ask.sessionId = sessionId;
+        const sessionId = await this.host.open(plan.engine, project.directory, plan.account); ask.sessionId = sessionId;
         // It took a moment: paused, disconnected or turned down meanwhile, it is not started. Then what it really has decides, not what a new channel usually has.
         this.allowed(id, plan, standing); const made = this.visible(assistant).find((item) => item.sessionId === sessionId); if (!made) throw new Refusal('OPEN', 'The channel was added, and Trace could not tell that it is in that project, so it was not started. The person can start it in Trace.');
+        if (made.account?.id !== plan.account) throw new Refusal('OPEN', 'The channel was added, and is not on the account you asked for, so it was not started. The person can start it in Trace.');
         if (made.level === 'full') throw new Refusal('OPEN', 'The channel was added at Full access, so it was not started. The person can start it in Trace.');
         await this.host.control(sessionId, 'start'); return 'The channel is open and running. Use send_message to give it work.';
       }
@@ -402,7 +420,9 @@ export class Connector {
   }
   /** Its projects' tasks, open ones first, then the newest. */
   private tasks(assistant: ConnectedAssistant, status?: Task['status']) {
-    const shared = this.shared(assistant); const found = this.host.tasks().flatMap((task) => { const project = !status || task.status === status ? shared(task.directory) : null; return project ? [{ task, project }] : []; })
+    // Kept to some accounts, it is not given the task of a channel on another, or of one that is gone: its notes may tell of that work.
+    const channels = new Map(this.host.channels().map((channel) => [channel.sessionId, channel])); const given = (id: string | null) => { if (!assistant.accounts || !id) return true; const channel = channels.get(id); return Boolean(channel && this.onAccount(assistant, channel)); };
+    const shared = this.shared(assistant); const found = this.host.tasks().flatMap((task) => { const project = (!status || task.status === status) && given(task.sessionId) ? shared(task.directory) : null; return project ? [{ task, project }] : []; })
       .sort((a, b) => Number(a.task.status === 'done') - Number(b.task.status === 'done') || b.task.createdAt.localeCompare(a.task.createdAt));
     return { note: AGENT_WORDS.replace('Written by an AI agent', 'Written by the person or an AI agent'), tasks: found.slice(0, MAX_TASKS).map(({ task, project }) => ({ title: this.plain(task.title, 150), project: project.name, status: task.status, ...(task.outcome ? { outcome: task.outcome } : {}), ...(task.details ? { details: this.clean(task.details).slice(0, 1000) } : {}), ...(task.notes ? { notes: this.clean(task.notes).slice(-1000) } : {}), created: task.createdAt })), ...(found.length > MAX_TASKS ? { leftOut: found.length - MAX_TASKS } : {}) };
   }

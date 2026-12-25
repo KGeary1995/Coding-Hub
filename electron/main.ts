@@ -110,7 +110,7 @@ import { remoteGuard } from './services/remote/remote-guard';
 import { RemoteWork, parseWork } from './services/remote/remote-work';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
-import { connectorChannels } from './services/connector/channels';
+import { connectorAccount, connectorAccounts, connectorChannels } from './services/connector/channels';
 import { Connector, decideSchema } from './services/connector/connector';
 import { redactOutgoing } from './services/bots/threats';
 import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from './services/remote/screen-sharing';
@@ -254,11 +254,11 @@ const claudeProfiles = new ClaudeProfiles(storageRoot);
 const macUpdates = () => { try { return (JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) as { traceMacUpdates?: unknown }).traceMacUpdates === true; } catch { return false; } };
 /** Whose account each Claude channel runs on, for phones and linked computers. Read again at most every 30 s. */
 let labelCache: { at: number; value: AccountLabels } | null = null;
-const channelAccount = (config: { engine: string; accountProfileId?: string }): AccountLabel | undefined => {
-  if (config.engine !== 'claude' && !config.accountProfileId) return undefined;
+const accountLabels = () => {
   if (!labelCache || Date.now() - labelCache.at > 30000) { let value: AccountLabels = { default: null, profiles: {} }; try { value = claudeProfiles.labels(); } catch { /* No profile registry: no names. */ } labelCache = { at: Date.now(), value }; }
-  return (config.accountProfileId ? labelCache.value.profiles[config.accountProfileId] : labelCache.value.default) ?? undefined;
+  return labelCache.value;
 };
+const channelAccount = (config: { engine: string; accountProfileId?: string }): AccountLabel | undefined => config.engine !== 'claude' && !config.accountProfileId ? undefined : (config.accountProfileId ? accountLabels().profiles[config.accountProfileId] : accountLabels().default) ?? undefined;
 /** The CLI data folders used for history and daily totals, without inspecting sign-ins. */
 function namedHomes(provider: 'gemini' | 'hermes') {
   const registry = claudeProfiles.forProvider(provider);
@@ -838,13 +838,13 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
   });
 }
 
-/** This computer's channels in tile order, named as their tiles name them (for phones, linked computers and alerts). */
+/** This computer's channels in tile order, named as their tiles name them (`useChannelName`: the folder, unless the person named it; for phones, linked computers, assistants and alerts). */
 function workspaceChannels() {
   const saved = storage?.load(); const running = new Map(manager.running().map((run) => [run.sessionId, run.cwd]));
   // A Round Table's hidden seats (every seat but the lead's, as the window hides them) are marked, not listed as channels.
   const seats = new Map<string, string>(); for (const session of saved?.sessions ?? []) for (const seat of session.roundTable ? hiddenSeatIds(session.roundTable, session.id) : []) if (saved!.sessions.some((item) => item.id === seat)) seats.set(seat, session.id);
   return (saved?.sessions ?? []).map((session) => ({ id: session.id, engine: session.config.engine, ...(isChatRun(session.config) ? { chat: true as const } : {}), ...(seats.has(session.id) ? { seatedAt: seats.get(session.id)! } : {}),
-    ...(channelAccount(session.config) ? { account: channelAccount(session.config)! } : {}), ...(session.config.engine === 'custom' && customAgents?.look(session.config.agentId) ? { agent: customAgents.look(session.config.agentId)! } : {}), ...(running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory) ? { directory: (running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory))! } : {}), ...(isAgentConfig(session.config) && session.config.model ? { model: session.config.model } : {}), title: channelName({ engine: session.config.engine, title: session.title, cwd: running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null) }, saved?.rootDirectory ?? null) }));
+    ...(channelAccount(session.config) ? { account: channelAccount(session.config)! } : {}), ...(session.config.engine === 'custom' && customAgents?.look(session.config.agentId) ? { agent: customAgents.look(session.config.agentId)! } : {}), ...(running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory) ? { directory: (running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory))! } : {}), ...(isAgentConfig(session.config) && session.config.model ? { model: session.config.model } : {}), title: channelName({ engine: session.config.engine, title: session.title, cwd: running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null) }) }));
 }
 /** A channel's folder: where it runs, else where it would start (Undo last turn works on a stopped channel too). */
 function channelFolder(sessionId: string) { const saved = storage?.load(); const session = saved?.sessions.find((item) => item.id === sessionId); return manager.running().find((run) => run.sessionId === sessionId)?.cwd ?? (!session ? null : session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null); }
@@ -1251,10 +1251,10 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : config.engine === 'claude' ? { effort: config.effort ?? null } : {}), ...(defaults ? { defaults } : {}), models, ...(agent ? { agent } : {}) };
 }
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */
-function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string): Promise<void> {
+function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string, account?: string | null): Promise<void> {
   // A phone, a linked computer or a plugin can't add a channel of an engine switched off here (Settings → Agents).
   const off = engineOffRefusal(engineUse(), engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
-  return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}) }); }
+  return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}), ...(account !== undefined ? { account } : {}) }); }
 /**
  * A phone resumes a conversation from Session history here: the window adds the channel, as Resume there does. The key
  * must be one the history lists, and the conversation's own folder is used (a phone cannot choose another).
@@ -1267,7 +1267,7 @@ async function resumeConversation(key: string): Promise<void> {
   const label = workflows?.labels().find((item) => item.key === conversation.key)?.name;
   return askWindow({ engine: conversation.engine, id: conversation.id, ...(conversation.profileId ? { profileId: conversation.profileId } : {}), directory, title: label || `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[conversation.engine]} · resumed` }, IPC_CHANNELS.remoteResume);
 }
-function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string } | { settings: RemoteChannelChange } | { preferences: true } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
+function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string; account?: string | null } | { settings: RemoteChannelChange } | { preferences: true } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
   return askWindowFor(request, channel).then(() => undefined);
 }
 /** As askWindow; the window may answer `held` (a bot routine's message waits: docs/bots.md, section 4.3). */
@@ -2476,6 +2476,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
         return connectorChannels({ list: channelList(), all: workspaceChannels(), botChats: new Set((bots?.store.bots() ?? []).map((bot) => bot.chatSessionId)), run: (id) => running.get(id) ?? null, agent: (id, engine) => agentName(id, engine as ChannelEngine),
           chat: (id) => { const config = saved.get(id); return running.has(id) ? manager.chatState(id) !== null : Boolean(config && isChatRun(config)); }, table: (id) => manager.seatedAtTable(id),
           waiting: (id) => Boolean(channelTools.waitingOf(id)) || manager.chatState(id)?.awaiting === true, working: (id) => manager.midTurn(id),
+          account: (id) => connectorAccount(saved.get(id), accountLabels()),
           // A change saved now holds for a terminal from its next start, so both count.
           levels: (id) => { const config = saved.get(id); return [config && isAgentConfig(config) ? permissionLevel(config) : null, manager.levelOf(id)]; } });
       },
@@ -2487,8 +2488,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
         const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
         await turnGate.deliver(sessionId, true, () => { still(); manager.chatRemote({ action: 'send', sessionId, runId: run.runId, text, images: [] }); });
       }, control: (sessionId, control) => controlChannel(sessionId, control),
-      open: async (engine, directory) => {
-        const before = new Set(workspaceChannels().map((channel) => channel.id)); await addChannel(engine, true, undefined, undefined, directory);
+      accounts: () => { let profiles: ReturnType<typeof claudeProfiles.all> = []; try { profiles = claudeProfiles.all(); } catch { /* No profile registry: the CLIs' own sign-ins. */ } return connectorAccounts(profiles, accountLabels(), (engine) => !engineOffRefusal(engineUse(), engine)); },
+      usual: (engine) => connectorAccount({ engine }, accountLabels())?.id ?? `default-${engine}`,
+      open: async (engine, directory, account) => {
+        const before = new Set(workspaceChannels().map((channel) => channel.id)); await addChannel(engine, true, undefined, undefined, directory, account.startsWith('default-') ? null : account);
         // The window saves its channels a moment after it adds one, and that is where the host reads them.
         for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) { const made = workspaceChannels().filter((channel) => !before.has(channel.id) && channel.engine === engine && channel.directory && folderKey(channel.directory) === folderKey(directory)).at(-1); if (made) return made.id; }
         throw new HubError('CONNECTOR_OPEN', 'The channel was added, and Trace did not hear back from its window in time, so it was not started. The person can start it in Trace.');
