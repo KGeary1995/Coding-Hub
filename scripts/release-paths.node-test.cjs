@@ -84,14 +84,63 @@ test('the host build leaves out tests and the fixtures only tests use', () => {
   // electron-builder packs all of dist-electron, so what is compiled here ships in every installer.
   assert.deepEqual(files.filter((file) => /\.test\.|\.fixture\.|\/fixtures\//.test(file)), []);
 });
-test('publish refuses a commit the Windows release candidate has not passed on', () => {
-  const { load } = require('js-yaml');
-  const publish = load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/release.yml'), 'utf8')).jobs.publish;
+test('a Windows release candidate counts for a commit only when it passed on exactly the same files', () => {
+  const { candidatePassed } = require('./candidate-passed.cjs'); const { execFileSync, spawnSync } = require('node:child_process');
+  const tree = 'a'.repeat(40); const other = 'b'.repeat(40);
+  const run = (id, conclusion, event = 'workflow_dispatch', tree_id = tree) => ({ id, conclusion, event, head_commit: { tree_id } });
+  assert.equal(candidatePassed({ tree, runs: [run(3, 'success'), run(2, 'success')] }), 3); assert.equal(candidatePassed({ tree, runs: [run(1, 'success', 'schedule')] }), 1);
+  // Other files (something else was merged in between), a run that did not pass or has not ended, a pull request's run
+  // (made on its merge with main), and one GitHub gives no commit for.
+  const none = [run(1, 'success', 'workflow_dispatch', other), run(2, 'failure'), run(3, 'cancelled'), run(4, null), run(5, 'skipped'), run(6, 'success', 'pull_request'), { ...run(7, 'success'), head_commit: null }];
+  assert.equal(candidatePassed({ tree, runs: none }), null); assert.equal(candidatePassed({ tree, runs: [] }), null);
+  assert.throws(() => candidatePassed({ tree: '', runs: [run(1, 'success')] })); assert.throws(() => candidatePassed({ tree, runs: undefined }));
+  const file = path.join(__dirname, 'candidate-passed.cjs'); const cli = (runs) => execFileSync(process.execPath, [file, tree], { input: JSON.stringify({ workflow_runs: runs }), encoding: 'utf8' });
+  assert.equal(cli([...none, run(9, 'success')]), '9\n'); assert.equal(cli(none), '');
+  // GitHub's error in place of a list says nothing passed.
+  const failed = spawnSync(process.execPath, [file, tree], { input: '{"message":"Not Found"}', encoding: 'utf8' }); assert.notEqual(failed.status, 0); assert.equal(failed.stdout, '');
+});
+const flow = (name) => require('js-yaml').load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows', name), 'utf8'));
+const asksCandidate = /gh api "repos\/\$GITHUB_REPOSITORY\/actions\/workflows\/windows-release\.yml\/runs\?per_page=100" \| node scripts\/candidate-passed\.cjs/;
+test('publish refuses files the Windows release candidate has not passed on', () => {
+  const publish = flow('release.yml').jobs.publish;
   assert.equal(publish.permissions?.actions, 'read'); assert.equal(publish.permissions?.contents, 'read');
-  const gate = publish.steps.findIndex((step) => /gh run list --workflow windows-release\.yml --limit 300 --json headSha,conclusion --jq "\[\.\[\] \| select\(\.headSha == \\"\$GITHUB_SHA\\" and \.conclusion == \\"success\\"\)\]/.test(step.run ?? ''));
+  const checkout = publish.steps.findIndex((step) => /actions\/checkout@/.test(step.uses ?? '')); const gate = publish.steps.findIndex((step) => asksCandidate.test(step.run ?? ''));
   const release = publish.steps.findIndex((step) => /gh release create/.test(step.run ?? ''));
-  assert.ok(gate >= 0 && gate < release, 'the candidate check runs before anything is published');
-  assert.match(publish.steps[gate].run, /exit 1/); assert.equal(publish.steps[gate].env.GH_TOKEN, '${{ github.token }}');
+  assert.ok(checkout >= 0 && checkout < gate && gate < release, 'the candidate check runs on the checked-out commit, before anything is published');
+  assert.equal(publish.steps[gate].env.GH_TOKEN, '${{ github.token }}');
+  // The step itself, run as the workflow runs it, with a stand-in gh that answers as GitHub does.
+  const { execFileSync, spawnSync } = require('node:child_process'); const root = path.resolve(__dirname, '..'); const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-gh-')); roots.push(bin);
+  const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: root, encoding: 'utf8' }).trim();
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nprintf %s "$ANSWER"\nexit "$CODE"\n', { mode: 0o755 });
+  const step = (answer, code = '0') => spawnSync('bash', ['-e', '-c', publish.steps[gate].run], { cwd: root, encoding: 'utf8', env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH, GITHUB_REPOSITORY: 'o/r', GITHUB_SHA: 'c'.repeat(40), ANSWER: answer, CODE: code } });
+  const runs = (tree_id, conclusion = 'success') => JSON.stringify({ workflow_runs: [{ id: 7, event: 'workflow_dispatch', conclusion, head_commit: { tree_id } }] });
+  if (process.platform !== 'win32') { // A script named gh is not found on Windows; the step runs on Linux.
+    assert.equal(step(runs(tree)).status, 0); assert.equal(step(runs('b'.repeat(40))).status, 1); assert.equal(step(runs(tree, 'failure')).status, 1); assert.equal(step('{"message":"Server Error"}', '1').status, 1); assert.equal(step('').status, 1);
+  }
+});
+test('auto-release and the nightly run repeat no Windows check that already passed on the same files', () => {
+  const script = flow('auto-release.yml').jobs.release.steps.map((step) => step.run ?? '').join('\n');
+  const asked = script.indexOf('already=$(passed)'); const start = script.indexOf('gh workflow run windows-release.yml --ref main'); const checked = script.lastIndexOf('if [ -z "$(passed)" ]; then echo "::error::');
+  assert.match(script, asksCandidate); assert.ok(script.includes('tree=$(git rev-parse "$SHA^{tree}")'));
+  assert.ok(asked >= 0 && asked < start && start < checked && checked < script.indexOf('gh workflow run release.yml'), 'asked before the candidate is started, and again before Release is');
+  const { changed } = flow('windows-release.yml').jobs; assert.ok(changed.steps.some((step) => asksCandidate.test(step.run ?? ''))); assert.equal(changed.permissions.contents, 'read');
+});
+test('the Windows release candidate runs every check, each on one of its machines', () => {
+  const { windows } = flow('windows-release.yml').jobs; const parts = windows.strategy.matrix.part; assert.equal(windows.strategy['fail-fast'], false);
+  const ran = new Map();
+  for (const step of windows.steps) {
+    // A part misspelled in a condition would leave its check out without a word.
+    const named = [...(step.if ?? '').matchAll(/matrix\.part == '([^']*)'/g)].map((match) => match[1]); for (const part of named) assert.ok(parts.includes(part), `no machine is called ${part}`);
+    if (step.run) { assert.ok(!step.if || step.if === `matrix.part == '${named[0]}'`, `${step.run}: ${step.if}`); ran.set(step.run, [...(ran.get(step.run) ?? []), named[0] ?? 'all']); }
+  }
+  const smokes = ['desktop', 'design', 'profiles', 'workbench', 'enterprise', 'productivity', 'models-stability', 'table-seats', 'paste', 'remote', 'linked-bots', 'connector', 'screen', 'screen-service', 'phone-screen', 'runner', 'runner-desktop', 'close-window'];
+  const once = [...smokes.map((name) => `node scripts/${name}-smoke.cjs`), 'npm run test:release', 'npm run dist:win', 'npx vitest run electron/services/remote/trace-input.test.ts', 'node scripts/build-windows.cjs --output release/baseline --version 1.2.0', 'npm run test:install'];
+  // The unit tests in as many parts as are run: every part of them has a machine.
+  const shards = [...ran.keys()].filter((run) => run.includes('--shard=')).sort(); assert.deepEqual(shards, shards.map((_, index) => `npx vitest run --shard=${index + 1}/${shards.length}`)); assert.ok(shards.length);
+  for (const run of [...once, ...shards]) assert.equal(ran.get(run)?.length === 1 && ran.get(run)[0] !== 'all', true, `${run} runs on ${ran.get(run) ?? 'no machine'}`);
+  assert.deepEqual([...ran.keys()].filter((run) => !once.includes(run) && !shards.includes(run)), ['npm ci', 'npm run build']);
+  // The installer's checks are in their order on one machine: the install test needs both packages.
+  const order = [...ran.keys()]; const at = once.slice(-4).map((run) => order.indexOf(run)); assert.deepEqual(at, [...at].sort((a, b) => a - b)); assert.deepEqual(new Set(once.slice(-4).map((run) => ran.get(run)[0])).size, 1);
 });
 test('auto-release skips publishing only for a published version, and waits for a Release run still going on the commit', () => {
   const { releaseStep } = require('./release-guard.cjs'); const { execFileSync } = require('node:child_process');
@@ -116,7 +165,7 @@ test('auto-release skips publishing only for a published version, and waits for 
   assert.ok(guard >= 0 && guard < start, 'the guard runs before Release is started'); assert.match(script, /--json databaseId,headSha,event,status,conclusion/);
   assert.doesNotMatch(script, /runs release\.yml '' ' \| length'/);
   // The wait is bounded and says to finish by hand, and the job's limit leaves room for it: the candidate twice (its
-  // jobs' limits, 5 + 60 each), then 120 minutes for a Release run (its jobs' limits: 90 + 15), under GitHub's 360.
+  // jobs' limits, 5 + 30 each) with an hour's wait for Windows machines, then 120 minutes for a Release run (its jobs' limits: 90 + 15), under GitHub's 360.
   assert.match(script, /deadline=\$\(\( \$\(date \+%s\) \+ 120 \* 60 \)\)/); assert.match(script, /timeout "\$left" gh run watch "\$run"/);
   assert.match(script, /::error::Release run \$run on \$SHA did not finish within 120 minutes[^\n]*finish by hand \(AGENTS\.md, Releasing; docs\/windows-releases\.md\)[^\n]*exit 1/);
   // main can move on while that wait lasts: it is asked again after the wait, and Release gets the commit, which its
@@ -133,7 +182,7 @@ test('auto-release skips publishing only for a published version, and waits for 
   const bash = (COMMIT, GITHUB_SHA) => { try { execFileSync('bash', ['-c', check.run], { env: { ...process.env, COMMIT, GITHUB_SHA }, stdio: 'pipe' }); return 0; } catch (error) { return error.status; } };
   assert.equal(bash(other, sha), 1); assert.equal(bash(sha, sha), 0); assert.equal(bash('', sha), 0);
   const limit = load(fs.readFileSync(path.resolve(__dirname, '../.github/workflows/auto-release.yml'), 'utf8')).jobs.release['timeout-minutes'];
-  assert.ok(limit >= 2 * (5 + 60) + 120 + 10 && limit <= 360, `auto-release's timeout-minutes is ${limit}`);
+  assert.ok(limit >= 2 * (5 + 30) + 60 + 120 + 10 && limit <= 360, `auto-release's timeout-minutes is ${limit}`);
 });
 test('every workflow job has a time limit and every action is pinned to a commit', () => {
   const { load } = require('js-yaml'); const folder = path.resolve(__dirname, '../.github/workflows');

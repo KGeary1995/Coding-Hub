@@ -1,7 +1,7 @@
 name: Windows release candidate
 # About 16 billed minutes a run (Windows minutes count double on a private repository), and in October 2026 it ran on
 # every pull request push and every merge, about 200 times. So it runs:
-# - nightly, on main, only when main has a commit this workflow hasn't passed on yet (the `changed` job);
+# - nightly, on main, only when this workflow hasn't passed on what main holds yet (the `changed` job);
 # - on pull requests labeled `windows`, for a change worth checking on Windows before it merges;
 # - by hand (Run workflow), which is the step before tagging a release (docs/windows-releases.md).
 # ci.yml still runs the tests on Linux for every pull request push.
@@ -20,25 +20,26 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  # Scheduled runs only: has this workflow already passed on main's head (nightly or by hand)?
+  # Scheduled runs only: has this workflow already passed on what main holds (nightly or by hand, on main or a branch)?
   changed:
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: read
+      contents: read
     outputs:
       run: ${{ steps.check.outputs.run }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          # Filtered here, not with gh's --branch: GitHub answers that from an index that can lag by most of an hour.
-          passed=$(gh run list --workflow windows-release.yml --limit 300 --json headBranch,headSha,conclusion --jq '[.[] | select(.headBranch == "main" and .conclusion == "success")][0].headSha // ""')
-          echo "main is at $GITHUB_SHA; last passed at ${passed:-nothing}"
-          if [ "$passed" = "$GITHUB_SHA" ]; then echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
+          # Not filtered by GitHub (branch, status): it answers that from an index that can lag by most of an hour.
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows-release.yml/runs?per_page=100" | node scripts/candidate-passed.cjs "$(git rev-parse 'HEAD^{tree}')")
+          echo "main is at $GITHUB_SHA; its contents passed in run ${passed:-none}"
+          if [ -n "$passed" ]; then echo "run=false" >> "$GITHUB_OUTPUT"; else echo "run=true" >> "$GITHUB_OUTPUT"; fi
   windows:
     needs: changed
     # always(): `changed` is skipped on everything but the nightly run, and a skipped need would skip this job too.
@@ -49,9 +50,17 @@ jobs:
         (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
           contains(github.event.pull_request.labels.*.name, 'windows'))
       )
+    name: windows (${{ matrix.part }})
+    # Four machines at once, each with about a quarter of the work: one after another, the checks took 30 to 40 minutes
+    # (1.99.0). Every check runs on one of them (scripts/release-paths.node-test.cjs lists them), and one that fails does
+    # not stop the others, so a rerun of the failed jobs repeats only its own part.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [units-1, units-2, desktop, installer]
     runs-on: windows-latest
     # A hung smoke test would otherwise run for GitHub's default 6 hours, billed double on Windows.
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -59,49 +68,78 @@ jobs:
           node-version: '22.21.0'
           cache: npm
       - run: npm ci
-      - run: npm test
+      # The unit tests (npm test), half on each of two machines.
+      - run: npx vitest run --shard=1/2
+        if: matrix.part == 'units-1'
+      - run: npx vitest run --shard=2/2
+        if: matrix.part == 'units-2'
       - run: npm run test:release
-      - run: npm run test:desktop
-      - run: npm run test:design
-      - run: npm run test:profiles
-      - run: npm run test:workbench
-      - run: npm run test:enterprise
-      - run: npm run test:productivity
-      - run: npm run test:models-stability
-      # Round Table seats with stand-in CLIs (the build above is current).
+        if: matrix.part == 'units-1'
+      # Once for all of a machine's smokes below.
+      - run: npm run build
+      - run: node scripts/desktop-smoke.cjs
+        if: matrix.part == 'desktop'
+      - run: node scripts/design-smoke.cjs
+        if: matrix.part == 'desktop'
+      - run: node scripts/profiles-smoke.cjs
+        if: matrix.part == 'desktop'
+      - run: node scripts/workbench-smoke.cjs
+        if: matrix.part == 'desktop'
+      - run: node scripts/enterprise-smoke.cjs
+        if: matrix.part == 'desktop'
+      - run: node scripts/models-stability-smoke.cjs
+        if: matrix.part == 'desktop'
+      - run: node scripts/productivity-smoke.cjs
+        if: matrix.part == 'installer'
+      # Round Table seats with stand-in CLIs.
       - run: node scripts/table-seats-smoke.cjs
-      # Windows-only: Ctrl+V and Alt+V image/text paste against the real system clipboard (the build above is current).
+        if: matrix.part == 'units-2'
+      # Windows-only: Ctrl+V and Alt+V image/text paste against the real system clipboard.
       - run: node scripts/paste-smoke.cjs
+        if: matrix.part == 'units-2'
       # The phone app and the screen on Windows (1.31.7; before, the last two ran nowhere in CI and the first two only on
       # Linux): the phone driving channels, Screen between computers, Trace's screen service, and a phone's Screen.
       # Under a minute normally; an error box once held it for the job's 60 minutes (its own watchdog stops at 8).
       - run: node scripts/remote-smoke.cjs
+        if: matrix.part == 'units-2'
         timeout-minutes: 10
       - run: node scripts/linked-bots-smoke.cjs
+        if: matrix.part == 'units-1'
       - run: node scripts/connector-smoke.cjs
+        if: matrix.part == 'units-1'
       - run: node scripts/screen-smoke.cjs
+        if: matrix.part == 'units-2'
       - run: node scripts/screen-service-smoke.cjs
+        if: matrix.part == 'units-2'
       - run: node scripts/phone-screen-smoke.cjs
+        if: matrix.part == 'units-2'
       - run: node scripts/runner-smoke.cjs
+        if: matrix.part == 'units-1'
         timeout-minutes: 10
       - run: node scripts/runner-desktop-smoke.cjs
+        if: matrix.part == 'units-1'
       - run: node scripts/close-window-smoke.cjs
+        if: matrix.part == 'units-1'
       - run: npm run dist:win
+        if: matrix.part == 'installer'
         env:
           CSC_LINK: ${{ secrets.WINDOWS_CERTIFICATE }}
           CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
       # The administrator helper (native/trace-input.c) is built now: its grammar must be exactly what Trace writes to it.
       - run: npx vitest run electron/services/remote/trace-input.test.ts
+        if: matrix.part == 'installer'
       # The baseline installs under the app's old name (AI Coding Hub), so the test covers upgrading to Trace.
       - name: Build upgrade baseline (same source, previous package version and name)
+        if: matrix.part == 'installer'
         run: node scripts/build-windows.cjs --output release/baseline --version 1.2.0
         env:
           TRACE_LEGACY_PRODUCT_NAME: '1'
           CSC_LINK: ${{ secrets.WINDOWS_CERTIFICATE }}
           CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
       - run: npm run test:install
+        if: matrix.part == 'installer'
       # Installers are about 230 MB; keep them for main and manual runs, not every pull request push.
-      - if: github.event_name != 'pull_request'
+      - if: matrix.part == 'installer' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: AI-Coding-Hub-Windows-${{ github.run_number }}
@@ -113,7 +151,7 @@ jobs:
             release/latest.yml
             release/windows-install-report.json
       - name: Upload installation report on failure
-        if: failure()
+        if: failure() && matrix.part == 'installer'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Windows-install-diagnostics-${{ github.run_number }}

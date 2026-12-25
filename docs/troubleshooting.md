@@ -178,9 +178,9 @@ Heavy tests are close to their limits on slow machines and Windows runners. Exam
 
 **Check:** rerun the single file (`npx vitest run <file>`). If it passes alone, or a CI rerun of the failed job passes, it's timing. If it keeps failing, investigate.
 
-### Release's publish job fails: "No successful Windows release candidate run on <sha>"
+### Release's publish job fails: "No successful Windows release candidate run on what <sha> holds"
 
-Publish checks that **Windows release candidate** passed on the exact commit being released (`release.yml`, step "Check the Windows release candidate passed on this commit"), because Release itself never starts the Windows installer. A candidate run on a pull request's branch commit does not count for the merge commit. Start it on main (`gh workflow run windows-release.yml --ref main`), wait for it to pass on that commit, then rerun only the failed job: `gh run rerun <release run id> --failed`. If main has moved on since the tag, the candidate must be run on the tagged commit itself, for example from a branch that points at it.
+Publish checks that **Windows release candidate** passed on exactly the files being released (`release.yml`, step "Check the Windows release candidate passed on these contents"; `scripts/candidate-passed.cjs`), because Release itself never starts the Windows installer. A run by hand on the release's branch counts while the merge commit holds the same files; one a pull request started does not, nor does one from before anything else was merged. Start it on main (`gh workflow run windows-release.yml --ref main`), wait for it to pass on that commit, then rerun only the failed job: `gh run rerun <release run id> --failed`. If main has moved on since the tag, the candidate must be run on the tagged commit itself, for example from a branch that points at it.
 
 ### GitHub Actions jobs fail in about 2 seconds with no logs
 
