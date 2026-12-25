@@ -19,6 +19,7 @@ import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../sha
 import { phoneTaskFields, remoteBots, remoteObjectives, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
 import { remoteBotRuns, remoteBotSettings, runBotManage, skillManageSchema } from './services/remote/bot-manage';
 import { MAX_ROOM_TEXT } from '../shared/bot-room';
+import { botAsks } from '../shared/bot-teams';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
 import { spawnChatProcess } from './services/chat/chat-process';
@@ -231,7 +232,7 @@ let busyJobs = () => manager.hasSessions;
  * Whether the channels the background runner keeps go on running through an update here (runnerOutlivesUpdate): Windows,
  * and a Mac unless Trace or the runner runs from App Translocation.
  */
-const keptThroughUpdate = () => Boolean(background) && runnerOutlivesUpdate(process.platform, [process.execPath, background instanceof BackgroundRunner ? background.program : null]);
+const keptThroughUpdate = () => Boolean(background) && runnerOutlivesUpdate(process.platform, [process.execPath, ...(background instanceof BackgroundRunner ? background.programs : [])]);
 /** What holds back a restart or update a linked computer asks for (remote-update.ts); everything, until the jobs exist. */
 let remoteGate = (): RemoteGate => ({ keptStop: false, closing: true, blocked: true, kept: 0 });
 /** A linked computer restarted Trace: it starts again once quit (in the tray when its window was not showing). Kept Trace open: cleared. */
@@ -951,6 +952,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-work'), id: z.uuid(), family: z.enum(['repository', 'checks', 'backups']), request: z.record(z.string(), z.unknown()) }).strict(),
   z.object({ action: z.literal('linked-history-resume'), id: z.uuid(), key: z.string().min(1).max(200) }).strict(),
   z.object({ action: z.literal('linked-bot-chats'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-bot-asks'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-bot-teams'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-usage'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-tasks'), id: z.uuid() }).strict(),
@@ -1171,6 +1173,7 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-history') return linked.history(request.id);
   if (request.action === 'linked-work') return linked.work(request.id, request.family, parseWork(request.family, request.request));
   if (request.action === 'linked-bot-chats') return linked.botChats(request.id);
+  if (request.action === 'linked-bot-asks') return linked.botAsks(request.id);
   if (request.action === 'linked-bot-teams') return linked.botTeams(request.id);
   if (request.action === 'linked-bot-room') return linked.botRoom(request.id, request.request);
   if (request.action === 'linked-usage') return linked.usage(request.id);
@@ -1354,6 +1357,8 @@ let tray: Tray | null = null; let toldAboutTray = false;
  * and quitting end the page without its beforeunload (the window is destroyed), so they ask here first.
  */
 let unsavedWork: string | null = null;
+/** Channels marked finished in the window's sidebar, as it last said: their places are free for a new one. */
+let finishedChannels: string[] = [];
 /** A restart another computer asked for (remoteRestart): unattended, so unsaved work does not hold it (its answer says so, unsavedNote). */
 let remoteRestarting = false;
 /** What an update or restart says when unsaved work goes with it: the Restart and install question, and another computer's notice. */
@@ -1972,8 +1977,8 @@ else app.whenReady().then(() => {
     // Task routines (scheduled jobs until they became routines): the clock is here, so runs happen while the window is
     // hidden; the window opens each run's channel.
     tasks: {
-      // As the window counts them (channelsFullNote): every saved channel, a Round Table's hidden seats too.
-      channelsFull: (replace) => (storage?.load()?.sessions ?? []).filter((session) => session.id !== replace).length >= MAX_CHANNELS,
+      // As the window counts them (placesLeft): every saved channel, a Round Table's hidden seats too, but not one marked finished, which closes for a new one.
+      channelsFull: (replace) => (storage?.load()?.sessions ?? []).filter((session) => session.id !== replace && !(finishedChannels.includes(session.id) && !session.roundTable)).length >= MAX_CHANNELS,
       channelRunning: (sessionId) => manager.running().some((run) => run.sessionId === sessionId),
       task: (id) => tasks.list().find((task) => task.id === id),
       add: async (fields) => await tasks.execute({ action: 'task-save', ...fields, scope: ['**'], status: 'queued', verificationId: null }) as Task,
@@ -2214,6 +2219,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     botChatList: () => { if (!bots || !botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); const hosted = botChats.list(); const saved = { has: (sessionId: string) => botChats!.tiled(sessionId) };
       return bots.store.bots().filter((bot) => bot.engine.engine !== 'gemini').map((bot) => { const chat = hosted.find((item) => item.botId === bot.id); const state = manager.chatState(bot.chatSessionId); const attention = remote?.attentionOf(bot.chatSessionId) ?? null;
         return { botId: bot.id, sessionId: bot.chatSessionId, running: Boolean(state), runId: state?.runId ?? null, busy: Boolean(state?.turnOpen), waiting: chat?.waiting?.message ?? attention, workspace: saved.has(bot.chatSessionId), queued: chat?.queued ?? 0, name: bot.name, ...(bots!.discordTeam(bot) ? { team: bots!.discordTeam(bot)!.name } : {}), engine: bot.engine.engine as 'claude' | 'codex' | 'custom', ...(bot.engine.engine === 'custom' ? { agentName: customAgents?.look(bot.engine.agent)?.name ?? bot.engine.agent } : {}) }; }); },
+    botAsks: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots.data().bots.flatMap((bot) => { const asks = botAsks(bot); const team = asks ? bots!.discordTeam(bot)?.name : undefined; return asks ? [{ botId: bot.id, name: bot.name, ...(team ? { team } : {}), asks }] : []; }); },
     botChatSay: async (botId, text, images) => { if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images); },
     botChatName: (sessionId) => botChats?.nameOf(sessionId) ?? null,
     taskStatus: async (id, status) => { await setTaskStatus({ action: 'task-status', id, status }); },
@@ -2262,7 +2268,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const ownTailnet = () => phone.tailscale.host ? tailnetOf('https://' + phone.tailscale.host) : null;
     devices.advertise = () => phone.enabled && phone.tailscale.serving ? phone.status().url : null;
     // Another computer's channel that needs the person is told here while this window is not in front; clicking opens its tab.
-    const linkedAlerts = new LinkedAlerts((alert) => desktopAlert({ title: alert.title, body: alert.body, target: { computerId: alert.id } }));
+    const linkedAlerts = new LinkedAlerts((alert) => desktopAlert({ title: alert.title, body: alert.body, target: { computerId: alert.id, channel: alert.channel } }));
     linked = new LinkedComputers(storageRoot, () => devices.machine, () => devices.advertised(), (event) => { if (event.type === 'computers') linkedAlerts.update(event.computers); sendToRenderer(IPC_CHANNELS.linkedEvent, event); },
       { output: (sessionId, runId, data) => phone.relayOutput(sessionId, runId, data), resize: (sessionId, runId, cols, rows) => phone.relayResize(sessionId, runId, cols, rows), changed: () => phone.relayChanged(), chat: (envelope) => phone.relayChat(envelope) }, fetch, () => powerMonitor.getSystemIdleTime());
     linked.chatEvents = (event) => sendToRenderer(IPC_CHANNELS.linkedChatEvent, event);
@@ -2603,7 +2609,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     record: (event, reason) => hostHealth?.record(event, reason.slice(0, 120)),
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
-      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}${updateSummary()}${unsavedNote()}` });
+      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ` A channel shown as Keeps running works on through the restart. Any other chat stops and starts again on its conversation after it; one stopped in the middle of a reply is asked to go on.${process.platform === 'darwin' ? ' Installing can take up to a minute. Trace opens again by itself: opening it before then stops the install.' : ''}` : ' All channels must be stopped.'}${updateSummary()}${unsavedNote()}` });
       if (answer.response !== 0) return false;
       updateRestart = true;
       try {
@@ -2651,7 +2657,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // the background runner kept running are taken up again whatever that setting says: they never stopped.
     const kept = workspaceLoaded || !workspace ? [] : await runner()?.kept().catch(() => []) ?? [];
     const saved = workspaceLoaded || !workspace ? { sessions: [], interrupted: [] } : takeResume(storageRoot);
-    const resume = saved.sessions.filter((id) => !kept.includes(id)); const interrupted = saved.interrupted.filter((id) => resume.includes(id));
+    const resume = saved.sessions.filter((id) => !kept.includes(id)); // One the runner kept is asked to go on only if it could not be taken up (resumeChannels): otherwise its reply never stopped.
+    const interrupted = saved.interrupted.filter((id) => resume.includes(id) || kept.includes(id));
     workspaceLoaded = true;
     // Only 1.20's hidden Gemini seats were saved (migrateWorkspace dropped them): no workspace is left, but its project folder is kept.
     return { workspace, info: database.info, ...(removedChannels ? { removedChannels } : {}), ...(!workspace && rootDirectory ? { rootDirectory } : {}), ...(resume.length ? { resume } : {}), ...(interrupted.length ? { interrupted } : {}), ...(kept.length ? { kept } : {}) };
@@ -2763,8 +2770,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   });
   handle(IPC_CHANNELS.ackSession, (owner, payload) => { manager.ack(owner, payload); return null; });
   handle(IPC_CHANNELS.focusChannel, (_owner, payload) => { remote?.desktopFocus(z.object({ sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId); return null; });
-  // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too).
-  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { const ids = z.array(z.string().min(1).max(100)).max(MAX_CHANNELS); const told = z.object({ sessionIds: ids, ready: ids.optional(), review: ids.optional() }).strict().parse(payload); remote?.setDone(told.sessionIds); remote?.setTurns(told.ready ?? [], told.review ?? []); return null; });
+  // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too), and those marked finished.
+  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { const ids = z.array(z.string().min(1).max(100)).max(MAX_CHANNELS); const told = z.object({ sessionIds: ids, ready: ids.optional(), review: ids.optional(), finished: ids.optional() }).strict().parse(payload); finishedChannels = told.finished ?? []; remote?.setDone(told.sessionIds); remote?.setTurns(told.ready ?? [], told.review ?? []); remote?.setFinished(finishedChannels); return null; });
   // A message that starts a turn goes once Undo's snapshot is taken (turnGate).
   handle(IPC_CHANNELS.chat, async (owner, payload) => { const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId; if (typeof sessionId === 'string') await turnGate.deliver(sessionId, startsTurn(payload), () => manager.chat(owner, payload)); else manager.chat(owner, payload); return null; });
   handle(IPC_CHANNELS.resizeSession, (owner, payload) => {

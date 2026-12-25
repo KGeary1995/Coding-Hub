@@ -3,7 +3,7 @@ const fs=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
 const {_electron}=require('playwright-core');
-const { openSettings, addChannel, tileControl, setCodexModel } = require('./lib/navigate.cjs');
+const { openSettings, addChannel, tileControl, setCodexModel, openView, openProject } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async()=>{
@@ -21,10 +21,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
  let app;const errors=[];let claude;
  const native=async(page,method,request)=>{const result=await page.evaluate(({method,request})=>window.codingHub[method](request),{method,request});assert.equal(result.ok,true,result.error?.message);return result.value;};
  const wb=(page,request)=>native(page,'workbench',request);
- async function launch(){app=await _electron.launch({executablePath:require('electron'),args,env});const page=await app.firstWindow();page.setDefaultTimeout(20000);page.on('pageerror',error=>errors.push(error.message));await page.waitForSelector('.tr-empty, .session-tile');await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0,checkboxChecked:false});});return page;}
+ async function launch(){app=await _electron.launch({executablePath:require('electron'),args,env});const page=await app.firstWindow();page.setDefaultTimeout(20000);page.on('pageerror',error=>errors.push(error.message));await page.waitForSelector('.tr-empty, .session-tile, .tr-new');await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:0,checkboxChecked:false});});return page;}
  try{
   let page=await launch();await page.evaluate(()=>{window.events=[];window.codingHub.onSessionEvent(event=>window.events.push(event));});
-  await app.evaluate(({dialog},project)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[project]});},project);await page.getByRole('button',{name:'Open project',exact:true}).click();
+  await app.evaluate(({dialog},project)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[project]});},project);await openProject(page);
   await (await tileControl(page,'Engine settings for channel 1')).click();
   const pick=page.getByLabel('claude model',{exact:true});
   assert.equal(await pick.locator('option[value="claude-opus-fixture"]').textContent(),'Fixture Opus');
@@ -46,13 +46,14 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   await tile.getByLabel('Cloud environment ID').fill('env_fixture');
   await app.evaluate(({dialog})=>{dialog.showMessageBox=async(_parent,options)=>({response:options?.title==='Cloud terminal'&&options.detail.includes('env_fixture')?1:0,checkboxChecked:false});});
   await tile.getByRole('button',{name:'Review cloud launch'}).click();
-  await page.waitForFunction(()=>window.events.some(event=>event.data?.includes('CLOUD_ARGS:["--cloud","--env","env_fixture"]')));
+  // Joined, without control sequences: a terminal may give one line in two pieces, and this wait ran out once on Windows (2026-12-24).
+  await page.waitForFunction(()=>window.events.filter(event=>event.type==='data').map(event=>event.data).join('').replace(/\x1b\[[0-9;?]*[A-Za-z]|[\r\n]/g,'').includes('CLOUD_ARGS:["--cloud","--env","env_fixture"]'),null,{timeout:40000});
   await tile.locator('.tr-tile-model').filter({hasText:'Cloud terminal'}).waitFor({state:'attached'});
   await (await tileControl(tile,'Stop')).click();
   await tile.getByRole('button',{name:'Start locally',exact:true}).click();
   await page.waitForFunction(()=>window.events.some(event=>event.data?.includes('MODEL_OVERRIDE:fixture-hidden-model')));await (await tileControl(tile, 'Stop')).click();
   await openSettings(page, 'Updates and support');await page.locator('summary').filter({hasText:'Application stability & crash diagnostics'}).click();await page.getByLabel('Application lifecycle report',{exact:true}).waitFor();await openSettings(page,'Appearance and keyboard',false);assert.equal(await page.getByRole('switch',{name:'Enable terminal WebGL acceleration',exact:true}).getAttribute('aria-checked'),'false');
-  await page.getByRole('button',{name:'Workspace',exact:true}).click();const first=page.locator('.session-tile').first();await first.getByRole('button',{name:'Start channel',exact:true}).click();await page.waitForFunction(()=>window.events.some(event=>event.type==='started'&&event.engine==='claude'));
+  await openView(page, 'Workspace');const first=page.locator('.session-tile').first();await first.getByRole('button',{name:'Start channel',exact:true}).click();await page.waitForFunction(()=>window.events.some(event=>event.type==='started'&&event.engine==='claude'));
   claude=await page.evaluate(()=>window.events.find(event=>event.type==='started'&&event.engine==='claude'));
   // Exercise physical Enter through Xterm, the serialized renderer input queue,
   // IPC and the native PTY; bypassing input with writeSession would miss this path.

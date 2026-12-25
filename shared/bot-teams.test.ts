@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BotView } from './bots';
-import { botDoing, botDoingKind, botProblem, botTeams, botWaiting, countWords, DOING_WORD, memberLabel, OWN_TEAM, OWN_TEAM_NAME, teamKey, teamNeeds, teamOf, teamWords, type TeamBot } from './bot-teams';
+import { botDoing, botDoingKind, botProblem, botTeams, botWaiting, countWords, DOING_WORD, memberLabel, OWN_TEAM, OWN_TEAM_NAME, teamDoing, teamKey, teamNeeds, teamOf, teamWords, type TeamBot } from './bot-teams';
 import { folderKey, sameFolder } from './channel-name';
 
 const bot = (id: string, folder: BotView['folder'], state: BotView['state'] = 'idle', pending = 0): TeamBot => ({ id, folder, state, learning: { pending } });
@@ -106,5 +106,13 @@ describe('a team’s name outside this computer (docs/bots.md, section 24)', () 
     // A drive's letter and a share's name say where a project is, not what it is called.
     for (const root of ['D:\\', 'D:', 'd:/', 'D', '/', '', '\\\\server\\share', '\\\\server\\share\\', '//nas/media']) expect([root, teamLabel(root)]).toEqual([root, '']);
     for (const directory of ['C:\\a:b', '/x/y:z/']) expect(teamLabel(directory)).not.toMatch(/[\\/:]/);
+  });
+});
+
+describe('a team’s line in the sidebar', () => {
+  const at = (...states: BotView['state'][]) => ({ paused: false, bots: states.map((state, index) => ({ id: `b${index}`, name: ['Scout', 'Vera', 'Tess'][index], state })) });
+  it('says who is working, a routine or a reply, else that it is paused, else how many there are', () => {
+    expect(teamDoing(at('running', 'idle'))).toBe('Scout working'); expect(teamDoing(at('running', 'idle'), false, ['b1'])).toBe('Scout and Vera working'); expect(teamDoing(at('running', 'running', 'running'))).toBe('3 working');
+    expect(teamDoing(at('idle', 'idle'))).toBe('2 bots'); expect(teamDoing(at('idle'))).toBe('1 bot'); expect(teamDoing({ ...at('paused'), paused: true })).toBe('Paused'); expect(teamDoing(at('paused'), true)).toBe('Paused');
   });
 });

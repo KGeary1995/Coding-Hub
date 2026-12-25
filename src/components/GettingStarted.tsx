@@ -4,7 +4,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { updatePreferences, useHubStore } from '../state/hub-store';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { useAutoCheckStore } from '../state/auto-check-store';
-import { openProjectFolder } from './shell/Topbar';
+import { openProjectFolder } from './shell/views';
+import { showNew } from '../state/sidebar';
 import { isAgentConfig } from '../../shared/types';
 import { unfoldGuide, useGuideStore } from '../state/guide-store';
 import { openSettings } from '../state/settings-section';
@@ -14,7 +15,7 @@ import { useStartScreen } from '../state/start-screen';
 export function guideSteps({ root, running, turned, checked, phoneSeen }: { root: string | null; running: boolean; turned: boolean; checked: boolean; phoneSeen: boolean }) {
   return [
     { done: Boolean(root), title: 'Open a project', text: 'The folder with your code. Agents work inside it.', action: root ? null : { label: 'Open project', run: () => void openProjectFolder() } },
-    { done: running, title: 'Start an agent', text: '+ Channel, top right: Claude Code, Codex or Gemini. Each channel is one agent.', action: running ? null : { label: 'Add Claude Code', run: () => useWorkspaceStore.getState().addSession('claude') } },
+    { done: running, title: 'Start an agent', text: 'New channel, top left: say what you want done and press Enter. Each channel is one agent.', action: running ? null : { label: 'New channel', run: () => showNew() } },
     { done: turned, title: 'Ask it for something', text: 'Type in the channel what you want done and press Enter, for example “add a dark mode”.', action: null },
     { done: checked, title: 'Watch Trace check the work', text: 'After each turn that changes files, Trace runs your project’s tests and shows the result on the channel. Undo last turn puts the files back if you do not like a change.', action: null },
     { done: phoneSeen, title: 'Use it from your phone', text: 'Follow and answer your agents anywhere.', action: { label: 'Set up the phone', run: () => { useGuideStore.setState({ phoneSeen: true }); openSettings('devices'); } } },

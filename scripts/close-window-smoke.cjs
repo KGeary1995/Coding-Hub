@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
 const { removeFolder } = require('./lib/cleanup.cjs');
+const { openProject } = require('./lib/navigate.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 const { quitTrace } = require('./lib/quit.cjs');
 // Closing the window with "Keep running when the window is closed" off (closingQuits, electron/quit-plan.ts). On Windows and
@@ -30,7 +31,7 @@ const until = async (what, check, timeout = 20_000) => { for (let waited = 0; wa
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'; env[pathKey] = bin + path.delimiter + env[pathKey];
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'];
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
-  const open = async () => { const app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(30_000); await page.waitForSelector('.tr-empty, .session-tile'); return { app, page, pid: await app.evaluate(() => process.pid) }; };
+  const open = async () => { const app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(30_000); await page.waitForSelector('.tr-empty, .session-tile, .tr-new'); return { app, page, pid: await app.evaluate(() => process.pid) }; };
   const channel = (page) => page.locator('.session-tile').filter({ has: page.getByRole('status', { name: /^Channel 2 / }) }); const start = (page) => channel(page).getByRole('button', { name: 'Start channel', exact: true });
   /** Whether the stand-in CLI runs (its path holds this test's folder); Windows has no pgrep, and there Trace itself ends. */
   const cliRuns = () => spawnSync('pgrep', ['-f', path.join(bin, '')], { encoding: 'utf8' }).stdout.trim() !== '';
@@ -45,7 +46,7 @@ const until = async (what, check, timeout = 20_000) => { for (let waited = 0; wa
   try {
     let page; let pid; ({ app, page, pid } = await open());
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
-    await page.getByRole('button', { name: 'Open project', exact: true }).click(); await start(page).click(); await channel(page).locator('.xterm-rows').filter({ hasText: 'READY' }).waitFor(); await talk(page);
+    await openProject(page); await start(page).click(); await channel(page).locator('.xterm-rows').filter({ hasText: 'READY' }).waitFor(); await talk(page);
     assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { closeToTray: false } }))).ok, true);
     if (process.platform !== 'win32') assert.equal(cliRuns(), true, 'the channel runs before the window closes');
     // As the window's own close button does; Playwright's close would end the app from outside.

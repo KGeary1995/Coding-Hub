@@ -1,0 +1,136 @@
+import { create } from 'zustand';
+import type { ChatImage } from '../../shared/chat';
+import { setupNote, type ManagedWorktree } from '../../shared/project-tools';
+import { MAX_CHANNELS } from '../../shared/schemas';
+import { sameFolder } from '../../shared/channel-name';
+import { isAgentConfig, type PermissionLevel, type SeatEngine, type Session } from '../../shared/types';
+import { showLinkedChannel, useLinkedStore } from '../state/linked-store';
+import { refreshWorktrees } from '../state/projects';
+import { addIn, isRoot, openChannel, showNew, stageNow, titleOf, useSidebar } from '../state/sidebar';
+import { arrangeTiles, createSession, useWorkspaceStore } from '../state/workspace-store';
+import { makeRoom } from './finish-channel';
+import { levelsFor } from './permissions';
+import { channelWhere } from './remote-table';
+import { sendToChannel } from './send-to-channel';
+import { installWorktree, setUpWorktree, stopWorktreeSetup } from './task-worktree';
+import { removeChannel, startSession } from './use-native-host';
+import { workbench } from './workbench';
+
+/** Who a new channel is for and what it may do: kept from the last one, on this computer. */
+export interface NewChannelChoice { engine: SeatEngine; /** The custom agent's id. */ agentId?: string; /** The account's profile; none is the agent's own sign-in. */ profileId?: string; level: PermissionLevel; /** In a copy of the project of its own (a worktree), not the project's folder. */ copy: boolean }
+const KEY = 'trace-new-channel'; const ENGINES: SeatEngine[] = ['claude', 'codex', 'gemini', 'custom']; const LEVELS: PermissionLevel[] = ['ask', 'edits', 'auto', 'full'];
+export const DEFAULT_CHOICE: NewChannelChoice = { engine: 'claude', level: 'edits', copy: false };
+/** The last choice as saved. Full access is not taken from it: that is chosen, and confirmed, each time. */
+export function readChoice(saved: string | null): NewChannelChoice {
+  try {
+    const value = JSON.parse(saved ?? 'null') as Partial<NewChannelChoice> | null; if (!value || !ENGINES.includes(value.engine!)) return DEFAULT_CHOICE;
+    const level = LEVELS.includes(value.level!) && value.level !== 'full' && levelsFor(value.engine!).includes(value.level!) ? value.level! : 'edits';
+    return { engine: value.engine!, ...(typeof value.agentId === 'string' ? { agentId: value.agentId } : {}), ...(typeof value.profileId === 'string' ? { profileId: value.profileId } : {}), level, copy: value.copy === true };
+  } catch { return DEFAULT_CHOICE; }
+}
+const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+
+/** The message being written on the start screen, what it is for, and where a start stands: kept while the person looks elsewhere. */
+export const useNewChannel = create<{ text: string; images: ChatImage[]; choice: NewChannelChoice; /** What is being done, while it starts. */ step: string; error: string; /** Its copy's setup, which can be skipped. */ settingUp: string | null; /** A copy made for a start that then failed: the next one uses it. */ tree: ManagedWorktree | null }>(() => ({ text: '', images: [], choice: readChoice(stored()), step: '', error: '', settingUp: null, tree: null }));
+export function choose(patch: Partial<NewChannelChoice>) {
+  const choice = { ...useNewChannel.getState().choice, ...patch }; if (!levelsFor(choice.engine).includes(choice.level)) choice.level = 'edits';
+  useNewChannel.setState({ choice }); try { localStorage.setItem(KEY, JSON.stringify(choice)); } catch { /* It lasts for this window. */ }
+}
+export const skipSetup = () => { const id = useNewChannel.getState().settingUp; if (id) stopWorktreeSetup(id); };
+
+/** The channel a message starts: a chat named after its first line, on the account and at the level chosen. */
+export function newChannelSession(choice: NewChannelChoice, text: string, directory: string, rootDirectory: string | null, agentName?: string): Session {
+  const session = createSession(choice.engine, isRoot(directory, rootDirectory) ? { mode: 'workspace' } : { mode: 'independent', cwd: directory }, choice.engine === 'custom' && choice.agentId ? { id: choice.agentId, name: agentName ?? 'Agent' } : undefined);
+  if (isAgentConfig(session.config)) session.config = { ...session.config, chat: true, permissions: choice.level, ...(choice.profileId ? { accountProfileId: choice.profileId } : {}) };
+  const title = titleOf(text); if (title) session.title = title;
+  return session;
+}
+const statusOf = (id: string) => useWorkspaceStore.getState().sessions.find((session) => session.id === id);
+
+/** A copy of the project (a worktree) for one channel, its rules applied and its dependencies installed; what the agent is told of a setup that failed. */
+async function ownCopy(directory: string): Promise<{ tree: ManagedWorktree; note: string }> {
+  const say = (step: string) => useNewChannel.setState({ step }); const kept = useNewChannel.getState().tree;
+  let tree = kept && isRoot(kept.repository, directory) ? kept : null;
+  if (!tree) {
+    say('Making a copy of the project…'); const made = await window.codingHub!.projectTools({ action: 'worktree-create', directory });
+    if (!made.ok) throw new Error(`The copy could not be made: ${made.error.message}`);
+    tree = made.value as ManagedWorktree; useNewChannel.setState({ tree });
+  }
+  await setUpWorktree(tree.directory);
+  say('Installing what the copy needs…'); useNewChannel.setState({ settingUp: tree.id });
+  try { const setup = await installWorktree(tree.id); return { tree, note: setupNote(setup) }; } finally { useNewChannel.setState({ settingUp: null }); }
+}
+
+const failed = (error: string) => { useNewChannel.setState({ step: '', error }); return false; };
+/** The message left the box. Written on meanwhile, the box keeps what was added: only the message as it was sent leaves it. Full access was for this one: the next is asked again. */
+function sent(text: string, images: ChatImage[]) {
+  const after = useNewChannel.getState(); useNewChannel.setState({ step: '', error: '', tree: null, ...(after.text === text ? { text: '' } : {}), ...(after.images === images ? { images: [] } : {}) });
+  if (useNewChannel.getState().choice.level === 'full') choose({ level: 'edits' });
+}
+/** Whether the person still waits on the start screen: only then is the new channel shown to them. */
+const waiting = () => useWorkspaceStore.getState().activeView === 'workspace' && stageNow().kind === 'new';
+
+/**
+ * Starts a channel from the start screen's message: in `directory` or its own copy, on the account and level chosen, and
+ * the message is its first. The message stays in the box until the agent runs, so one that cannot start loses nothing;
+ * why is under the box. Whether it started.
+ */
+export async function startNewChannel(directory: string, agentName?: string): Promise<boolean> {
+  const { text, images, choice, step } = useNewChannel.getState(); if (step || (!text.trim() && !images.length)) return false;
+  const fail = failed;
+  if (!window.codingHub) return fail('Starting an agent needs the desktop app.');
+  useNewChannel.setState({ step: 'Starting…', error: '' });
+  try {
+    if (!makeRoom()) return fail(`All ${MAX_CHANNELS} places are taken. Close or finish a channel first.`);
+    const copy = choice.copy ? await ownCopy(directory) : null; const folder = copy?.tree.directory ?? directory;
+    useNewChannel.setState({ step: 'Starting…' });
+    // The copy is known first, so the channel is listed under the project it came from, not as one of its own.
+    if (copy) await refreshWorktrees();
+    if (!makeRoom()) return fail(`All ${MAX_CHANNELS} places are taken. Close or finish a channel first.`);
+    const state = useWorkspaceStore.getState();
+    const session = newChannelSession(choice, text, folder, state.rootDirectory, agentName); const sessions = [...state.sessions, session];
+    useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, state.layoutMode) });
+    await startSession(session.id); const started = statusOf(session.id);
+    if (started?.status !== 'running') { removeChannel(session.id); return fail(started?.error ?? 'The agent could not be started.'); }
+    sent(text, images);
+    if (waiting()) { useSidebar.setState({ project: null }); openChannel(session.id); }
+    await sendToChannel(started, copy?.note ? `${text.trim()}\n\n${copy.note}` : text.trim(), images);
+    return true;
+  } catch (error) { return fail(error instanceof Error ? error.message : 'The agent could not be started.'); }
+}
+/**
+ * The same on another of the person's computers: a chat added there in one of its projects, named and at the level chosen
+ * before it starts, then sent the message. It runs on the account a new channel there would take, in the project's own
+ * folder: that computer offers neither to others. One that could not start is closed again there.
+ */
+export async function startChannelOn(computer: { id: string; name: string }, engine: 'claude' | 'codex' | 'gemini', directory?: string): Promise<boolean> {
+  const { text, images, choice, step } = useNewChannel.getState(); if (step || (!text.trim() && !images.length)) return false;
+  const { id, name } = computer; const list = () => useLinkedStore.getState().computers.find((item) => item.id === id)?.channels ?? [];
+  const level = levelsFor(engine).includes(choice.level) ? choice.level : 'edits'; const title = titleOf(text); let added = '';
+  useNewChannel.setState({ step: `Starting on ${name}…`, error: '' });
+  try {
+    const before = new Set(list().map((channel) => channel.sessionId));
+    await workbench({ action: 'linked-add', id, engine, chat: true, ...(directory ? { directory } : {}) });
+    const made = await channelWhere(() => list().find((channel) => !before.has(channel.sessionId) && channel.engine === engine && channel.chat && !channel.running && (!directory || !channel.directory || sameFolder(channel.directory, directory))), 15_000);
+    if (!made) return failed(`${name} did not show the new channel in time, so it was not started. Look for it on its page.`);
+    const sessionId = added = made.sessionId;
+    await workbench({ action: 'linked-change', id, change: { sessionId, permissions: level, ...(level === 'full' ? { confirmFull: true as const } : {}), ...(title ? { title } : {}) } });
+    await workbench({ action: 'linked-control', id, sessionId, control: 'start' }); added = '';
+    const run = await channelWhere(() => list().find((channel) => channel.sessionId === sessionId && channel.running && channel.runId), 60_000);
+    if (!run?.runId) return failed(`${name} did not say in time that the channel runs. Look at it on its page: your message was not sent.`);
+    try { await workbench({ action: 'linked-chat', id, request: { action: 'send', sessionId, runId: run.runId, text: text.trim(), images } }); }
+    catch (error) { return failed(`The channel is open on ${name}, but your message did not reach it. Send it from its page. ${(error as Error).message}`); }
+    const shown = waiting(); sent(text, images); useSidebar.setState({ elsewhere: null });
+    if (shown) showLinkedChannel(id, sessionId);
+    return true;
+  } catch (error) {
+    // Best effort: a channel left there stopped does no harm, and why it could not start is what matters here.
+    if (added) void workbench({ action: 'linked-control', id, sessionId: added, control: 'close' }).catch(() => {});
+    return failed(error instanceof Error ? error.message : `The agent could not be started on ${name}.`);
+  }
+}
+/** A plain terminal in the project, started at once: there is nothing to set up first. */
+export async function openTerminal(directory: string | null) {
+  if (!makeRoom()) { useNewChannel.setState({ error: `All ${MAX_CHANNELS} places are taken. Close or finish a channel first.` }); return; }
+  const id = addIn(directory, () => useWorkspaceStore.getState().addSession('shell')); if (id) void startSession(id); else showNew();
+}

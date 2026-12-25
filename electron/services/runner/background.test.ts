@@ -93,3 +93,29 @@ describe('the runs the runner kept', () => {
     runner.close();
   });
 });
+
+describe('a runner an earlier Trace left running', () => {
+  it('is asked for the channels it kept, while a new channel starts in this Trace\'s own, and both kits stay', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gen-')); cleanup.push(root);
+    const before = runnerPlace(root, process.platform, 1); const now = runnerPlace(root); const secret = runnerSecret(now); expect(before.address).not.toBe(now.address);
+    const kit = (name: string) => { const folder = path.join(now.kits, name); fs.mkdirSync(folder, { recursive: true }); return folder; };
+    const spawned: string[] = []; const pty = (where: string): RunnerPty => { spawned.push(where); return stillPty(); };
+    const old = new Runner(secret, { spawn: () => pty('old'), exit: () => {}, home: kit('kit-old'), program: '/old' }); await listen(net.createServer((socket) => old.connect(socket)), before.address);
+    // Kept by the earlier Trace, which quit.
+    const earlier = new RunnerClient(before.address, secret); await earlier.connect(); await earlier.setRoutines([{ id: 'r', botId: 'b', cron: '* * * * *', timezone: 'UTC', checkedAt: new Date().toISOString(), runsLeft: 1, minutesPerRun: 1, spawn: { id: 'r', file: 'x', args: [], cwd: root, env: {}, cols: 80, rows: 24 } }]);
+    await earlier.spawn({ id: 'run-1', file: 'claude', args: [], cwd: root, env: {}, cols: 80, rows: 24, meta: { session: { sessionId: 'tile-1', runId: 'run-1', engine: 'claude' } } }); earlier.close();
+    // Only the earlier runner is there: what it kept is found, and none of the new kind is started just to ask.
+    const trace = new BackgroundRunner(root, root, root);
+    expect(await trace.kept()).toEqual(['tile-1']); expect(await trace.keptRuns()).toEqual(['run-1']); expect(await trace.keptEngines()).toEqual(['claude']);
+    const fresh = new Runner(secret, { spawn: () => pty('new'), exit: () => {}, home: kit('kit-new'), program: '/new' }); await listen(net.createServer((socket) => fresh.connect(socket)), now.address); const unused = kit('kit-unused');
+    const meta = (id: string) => ({ session: { sessionId: id, runId: `run-${id}`, engine: 'claude', pid: 0, cwd: root } }) as never;
+    await trace.spawn('claude', [], { cwd: root }, meta('tile-2')); expect(spawned).toEqual(['old', 'new']); expect(fresh.list()).toHaveLength(1);
+    expect(fs.existsSync(path.join(now.kits, 'kit-old'))).toBe(true); expect(fs.existsSync(path.join(now.kits, 'kit-new'))).toBe(true); expect(fs.existsSync(unused)).toBe(false);
+    expect(trace.programs).toEqual(['/new', '/old']);
+    // Its channel is taken up from it, can be given back, and another's is not there.
+    expect((await trace.take('tile-1'))?.meta.session.runId).toBe('run-1'); trace.giveBack('tile-1'); expect((await trace.take('tile-1'))?.meta.session.runId).toBe('run-1'); expect(await trace.take('tile-3')).toBeNull();
+    // Routines are the new runner's alone, or each would run twice.
+    expect(await trace.setRoutines([], false)).toBe(true); await trace.firedRoutines(); expect(old.routines.armed()).toBe(false);
+    trace.close();
+  });
+});

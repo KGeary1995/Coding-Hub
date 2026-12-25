@@ -37,6 +37,8 @@ async function botRoomSmoke({ restart = false, approvals = restart, resize = fal
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..', '..'), '--production'];
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
   let app; let page; const errors = [];
+  /** What the sidebar lists under Needs you, on every page. */
+  const needing = () => page.getByRole('region', { name: 'Needs you', exact: true });
   const launch = async () => { app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', (error) => errors.push(error.stack ?? String(error))); await page.waitForFunction(() => window.codingHub && (document.querySelector('.tr-empty') || document.querySelector('.session-tile'))); };
   // Trace's own Quit, waited for until its process is gone (lib/quit.cjs): one that does not go is stopped, tree and all, and the test fails.
   const quit = async () => { const running = app; app = null; await quitTrace(running); };
@@ -243,11 +245,9 @@ async function botRoomSmoke({ restart = false, approvals = restart, resize = fal
         if (round === 3) {
           await page.getByRole('button', { name: 'Allow once for 2 reviewers' }).click();
         } else {
-          await page.locator('.needs-you-cell').click();
-          const dialog = page.getByRole('dialog', { name: 'Needs you' });
-          const requests = dialog.getByRole('listitem');
+          const requests = needing().getByRole('button');
           assert.equal(await requests.count(), 2);
-          await requests.filter({ hasText: 'Vera needs you' }).getByRole('button', { name: 'Answer' }).click();
+          await requests.filter({ hasText: 'Vera needs you' }).click();
           await allow(page.locator('.bot-talk')).click();
           await openRoom();
           await allow(block(tess)).click();
@@ -256,7 +256,7 @@ async function botRoomSmoke({ restart = false, approvals = restart, resize = fal
           const rows = await works();
           return rows.length === round * 3 && rows.at(-1).text === 'SUMMARY: both reports received';
         }, 'two independent approvals and the lead summary');
-        await page.locator('.needs-you-cell').waitFor({ state: 'detached' });
+        await needing().waitFor({ state: 'detached' });
         if (round === 1) await until(async () => (await ok({ action: 'bot-chat-list' })).every((chat) => chat.status === 'stopped'), 'idle stop', 60000);
       }
       assert.deepEqual((await botChatLog(log)).filter((entry) => entry.type === 'codex-answer').map((entry) => entry.decision), Array(6).fill('accept'));

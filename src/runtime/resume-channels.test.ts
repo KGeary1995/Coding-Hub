@@ -28,6 +28,14 @@ describe('channels started again when Trace opens', () => {
     expect(chat.mock.calls.map(([request]) => request)).toEqual([{ action: 'send', sessionId: cut.id, runId: `run-${cut.id}`, text: CONTINUE_REQUEST, images: [] }]);
     expect(useWorkspaceStore.getState().loadNotice).toContain('A chat stopped in the middle of a reply was asked to go on.');
   });
+  it('asks a kept chat to go on only when it could not be taken up and was started again', async () => {
+    const lost = channel('claude'); const codex = channel('codex'); const kept = channel('claude'); const resting = channel('claude'); const again = [lost.id, codex.id, resting.id];
+    (window as unknown as { codingHub: { startSession: unknown } }).codingHub.startSession = vi.fn(async (request: { sessionId: string; cwd: string }) => ({ ok: true, value: { sessionId: request.sessionId, runId: `run-${request.sessionId}`, engine: 'claude', pid: 1, cwd: request.cwd, ...(again.includes(request.sessionId) ? { restarted: true } : {}) } }));
+    useWorkspaceStore.setState({ sessions: [lost, codex, kept, resting], persistenceReady: true, rootDirectory: '/project', loadNotice: null } as never);
+    await resumeChannels([], [lost.id, codex.id, kept.id, resting.id], [lost.id, codex.id, kept.id]);
+    expect(chat.mock.calls.map(([request]) => [request.sessionId, request.text])).toEqual([[lost.id, CONTINUE_REQUEST], [codex.id, CONTINUE_REQUEST]]);
+    const notice = useWorkspaceStore.getState().loadNotice!; expect(notice).toContain('A channel kept running while Trace was closed.'); expect(notice).toContain('3 channels running when Trace closed were started again'); expect(notice).toContain('2 chats stopped in the middle of a reply were asked to go on.');
+  });
   it('sends nothing to a chat that did not start again', async () => {
     const cut = channel('claude');
     (window as unknown as { codingHub: { startSession: unknown } }).codingHub.startSession = vi.fn(async () => ({ ok: false, error: { code: 'X', message: 'No such program.' } }));

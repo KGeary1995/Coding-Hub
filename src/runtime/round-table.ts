@@ -5,6 +5,7 @@ import { BUILT_IN_PRESETS, checkSeats, leadingMentions, MAX_SEATS, mentionedEngi
 import { createSession, fitTiles, hiddenSeats, seatsOf, useWorkspaceStore } from '../state/workspace-store';
 import { tableOpenFailed } from '../state/hierarchy-state';
 import { agentModels, lookOf, mentionedAgent, useAgentModels, useAgentStore } from '../state/agent-store';
+import { addIn } from '../state/sidebar';
 /** Kept in agent-store so the terminal's @name note (state/terminal-mentions.ts) reads it without loading this module. */
 export { mentionedAgent } from '../state/agent-store';
 import { matchModel, modelMatchProblem, modelSeatName } from '../../shared/hermes';
@@ -16,6 +17,7 @@ export { leadAnswers } from '../state/table-address';
 import { hubCall } from '../state/hub-store';
 import { itemTitle } from '../../shared/memory-items';
 import type { Finding } from '../../shared/findings';
+import { makeRoom, placesNow } from './finish-channel';
 import { settled, startSession, stopSession } from './use-native-host';
 import type { TableCopy } from '../../shared/project-tools';
 import { isAgentConfig, isChatRun, seatEngineOf } from '../../shared/types';
@@ -98,8 +100,8 @@ const engineOf = (session: Session | undefined): SeatEngine => session ? seatEng
 
 /** How many seats a table led by this channel (or, with no channel, a new table) can have now, from the CLIs Trace runs at most and the channels that exist. */
 export function seatRoom(leadId?: string): number {
-  const sessions = useWorkspaceStore.getState().sessions; const free = Math.max(0, MAX_CHANNELS - sessions.length);
-  return Math.min(MAX_SEATS, (leadId ? 1 + hiddenSeats(sessions, leadId).length : 0) + free);
+  const sessions = useWorkspaceStore.getState().sessions;
+  return Math.min(MAX_SEATS, (leadId ? 1 + hiddenSeats(sessions, leadId).length : 0) + placesNow());
 }
 
 /**
@@ -116,11 +118,11 @@ export async function openTable(leadId: string, preset: TablePreset): Promise<st
   // A table saved earlier whose seats did not come back: replaced by a new one.
   if (lead.roundTable) { const why = await retire(leadId); if (why) return why; }
   const hierarchy = preset.kind === 'hierarchy'; const at = Math.max(0, leadIndex(preset)); const others = preset.seats.filter((_, index) => index !== at);
-  if (useWorkspaceStore.getState().sessions.length + others.length > MAX_CHANNELS) return tableFull(preset.seats.length);
+  if (placesNow() < others.length) return tableFull(preset.seats.length);
   // The same folder the leading chat runs in, whatever the workspace root is now; or a copy of it each (work).
   const work = hierarchy ? undefined : preset.work; const folder = lead.runningCwd; let folders = others.map(() => folder);
   if (work) { opening.add(leadId); try { folders = await seatCopies(others.length, folder); } catch (error) { return reasonOf(error); } finally { opening.delete(leadId); } }
-  if (work && useWorkspaceStore.getState().sessions.length + others.length > MAX_CHANNELS) return tableFull(preset.seats.length);
+  if (!makeRoom(others.length)) return tableFull(preset.seats.length);
   const added = others.map((seat, index) => seatSession(lead, seat, folders[index]));
   // Each seat of the preset by its session, in the preset's order; the saved seats and the request list the lead first.
   let next = 0; const ids = preset.seats.map((_, index) => index === at ? leadId : added[next++].id);
@@ -372,16 +374,16 @@ export function restoreTables() {
 }
 
 /**
- * + Channel → Round Table: a chat channel of the lead seat's agent and model in the project, started, with the preset's
+ * New channel's menu → Round Table: a chat channel of the lead seat's agent and model in the project, started, with the preset's
  * other seats seated at it in the background (openTable), all in one tile. The error message, or null.
  */
-export async function startTable(preset: TablePreset): Promise<string | null> {
-  const before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id));
+export async function startTable(preset: TablePreset, directory?: string | null): Promise<string | null> {
   const refused = checkPreset(preset); if (refused) return refused;
-  if (before.size + preset.seats.length > MAX_CHANNELS) return tableFull(preset.seats.length);
+  if (!makeRoom(preset.seats.length)) return tableFull(preset.seats.length);
+  const before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id));
   // A Gemini lead is a Gemini chat channel (from 1.39), as Claude Code's and Codex's are theirs.
   const seat = preset.seats[Math.max(0, leadIndex(preset))];
-  useWorkspaceStore.getState().addChatSession(seat.engine, agentOf(seat));
+  addIn(directory, () => useWorkspaceStore.getState().addChatSession(seat.engine, agentOf(seat)));
   const lead = useWorkspaceStore.getState().sessions.find((session) => !before.has(session.id));
   if (!lead || lead.config.engine !== seat.engine) return 'The Round Table could not be added.';
   if (seat.model || seat.effort) useWorkspaceStore.getState().updateConfig(lead.id, withEffort({ ...lead.config, ...(seat.model ? { model: seat.model } : {}) }, seat.effort));
@@ -446,14 +448,14 @@ export async function changeSeats(leadId: string, asked: SeatPlan): Promise<stri
   if (!hierarchy && plan.driver !== undefined && !plan.seats[plan.driver]) return 'The seat that edits is not at the table.';
   if (plan.rounds !== undefined && (!Number.isInteger(plan.rounds) || plan.rounds < (hierarchy ? 1 : 0) || plan.rounds > 5)) return hierarchy ? 'A hierarchy Round Table reviews between 1 and 5 rounds.' : 'A Round Table discusses between 0 and 5 rounds.';
   const fresh = seats.filter((seat) => !seat.session); const removed = current.filter(({ seat }) => seat.session !== leadId && !named.includes(seat.session)).map(({ seat }) => seat.session);
-  if (sessions.length + fresh.length > MAX_CHANNELS) return tableFull(seats.length);
+  if (placesNow() < fresh.length) return tableFull(seats.length);
   const cwd = table.folder ?? channelDirectory(lead, useWorkspaceStore.getState().rootDirectory);
   if (fresh.length && !cwd) return 'Choose a workspace root or an independent repository folder first.';
   const open = tableOf(leadId); const leadRun = lead.status === 'running' ? lead.runId : null; const previousDriver = tableSeats(leadId).find((seat) => seat.driver)?.session;
   if (open && !leadRun) return 'This chat is not running.';
   let folders = fresh.map(() => cwd!);
   if (work && fresh.length) { opening.add(leadId); try { folders = await seatCopies(fresh.length, cwd!); } catch (error) { return reasonOf(error); } finally { opening.delete(leadId); } }
-  if (work && useWorkspaceStore.getState().sessions.length + fresh.length > MAX_CHANNELS) return tableFull(seats.length);
+  if (!makeRoom(fresh.length)) return tableFull(seats.length);
 
   // New seats: created hidden (the lead's record lists them at once) and started.
   const added = fresh.map((seat, index) => seatSession(lead, seat, folders[index])); const addedFor = new Map(fresh.map((seat, index) => [seat, added[index].id]));

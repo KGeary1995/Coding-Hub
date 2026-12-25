@@ -30,7 +30,9 @@ async function botChatSmoke() {
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..', '..'), '--production'];
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
   let app; let page; const errors = [];
-  const launch = async () => { app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000); /* A window this wide shows the details panel beside the conversation, as design-smoke sets it: a runner's own window is narrower and hides the panel behind Details, which failed the 1.78.0 release candidate. */ await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960)); page.on('pageerror', (error) => errors.push(error.stack ?? String(error))); await page.waitForFunction(() => window.codingHub && (document.querySelector('.tr-empty') || document.querySelector('.session-tile'))); };
+  /** What the sidebar lists under Needs you, on every page. */
+  const needing = () => page.getByRole('region', { name: 'Needs you', exact: true });
+  const launch = async () => { app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000); /* A window this wide shows the details panel beside the conversation, as design-smoke sets it: a runner's own window is narrower and hides the panel behind Details, which failed the 1.78.0 release candidate. */ await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960)); page.on('pageerror', (error) => errors.push(error.stack ?? String(error))); await page.waitForFunction(() => window.codingHub && document.querySelector('.tr-empty, .session-tile, .tr-new')); };
   // Trace's own Quit, waited for until its process is gone (lib/quit.cjs): one that does not go is stopped, tree and all, and the test fails.
   const quit = async () => { const running = app; app = null; await quitTrace(running); };
   const until = async (check, what, timeout = 30000) => { const end = Date.now() + timeout; let last; while (Date.now() < end) { last = await check(); if (last) return last; await sleep(150); } throw new Error(`Timed out: ${what}`); };
@@ -82,18 +84,18 @@ async function botChatSmoke() {
     // An approval: in Needs you by the bot's name, then answered in the conversation.
     await say('approve this write');
     const allow = page.locator('.bot-talk').getByRole('button', { name: 'Allow', exact: true }); await allow.waitFor();
-    await page.locator('.needs-you-cell').click(); await page.getByRole('dialog', { name: 'Needs you' }).getByText('Scout needs you', { exact: true }).waitFor(); await page.keyboard.press('Escape');
+    await needing().getByText('Scout needs you', { exact: true }).waitFor();
     assert.equal((await chatState(bot.id)).waiting.message, 'Approve Write: notes.txt');
     await shoot('approval');
     // The window loads again: the chat ran on (the host's, not the window's), and its conversation and the approval still open come back.
-    const before = (await chatState(bot.id)).runId; await page.reload(); await page.waitForFunction(() => window.codingHub && (document.querySelector('.tr-empty') || document.querySelector('.session-tile')));
+    const before = (await chatState(bot.id)).runId; await page.reload(); await page.waitForFunction(() => window.codingHub && document.querySelector('.tr-empty, .session-tile, .tr-new'));
     await openBot(bot); assert.equal((await chatState(bot.id)).runId, before);
     await until(async () => (await thread()).includes('Reply 1 to: hello there'), 'the conversation in the window that loaded again');
     await allow.waitFor(); assert.equal(await allow.count(), 1);
     await allow.click();
     await until(async () => (await thread()).includes('Wrote notes.txt.'), 'the approved write');
     assert.ok((await botChatLog(log)).some((entry) => entry.type === 'answer' && entry.allowed === true));
-    await until(async () => (await page.locator('.needs-you-cell').count()) === 0, 'Needs you cleared');
+    await until(async () => (await needing().count()) === 0, 'Needs you cleared');
 
     // A routine that runs in its chat, while another page is shown: the host delivers it with no tile and no window's help, the
     // reply ends the run, and it is counted unread on its roster row until the bot is opened.
@@ -126,10 +128,9 @@ async function botChatSmoke() {
     assert.ok((await botChatLog(log)).some((entry) => entry.home === path.join(root, 'storage', 'codex-profiles', profile.value.id)));
     await say('choose the theme', 'Vera');
     const popup = page.locator('.bot-talk .chat-question-popup');
-    const bell = page.locator('.tr-tabs .tr-bot-attention');
-    await bell.waitFor(); assert.equal(await bell.textContent(), '1');
+    const asks = needing().getByText('Vera needs you', { exact: true }); await asks.waitFor();
     await page.locator('.bot-roster .bot-needs-bell').waitFor();
-    await openView(page, 'Workspace'); await bell.waitFor();
+    await openView(page, 'Workspace'); await asks.waitFor();
     await openBot(vera);
     await popup.getByText('Dark', { exact: true }).click();
     assert.equal(await popup.getByRole('button', { name: 'Send answers' }).isDisabled(), true);
@@ -141,7 +142,7 @@ async function botChatSmoke() {
     await inline.getByRole('button', { name: 'Send answers' }).click();
     const reply = await until(async () => (await botChatLog(log)).find((entry) => entry.type === 'question-answer'), 'Codex received the answers');
     assert.deepEqual(reply.answers, { theme: { answers: ['Dark'] }, name: { answers: ['Night'] } });
-    await bell.waitFor({ state: 'detached' });
+    await asks.waitFor({ state: 'detached' });
     await say('ask and keep working', 'Vera');
     await popup.getByText('Large', { exact: true }).click();
     await popup.getByRole('button', { name: 'Send answer', exact: true }).click();
@@ -158,15 +159,14 @@ async function botChatSmoke() {
     // The same window keeps the old decision while a new process reuses request 0.
     await openBot(vera);
     await say('approve commit again', 'Vera');
-    await page.locator('.needs-you-cell').click();
-    await page.getByRole('dialog', { name: 'Needs you' }).getByRole('button', { name: 'Answer', exact: true }).click();
+    await needing().getByRole('button').click();
     await allow.waitFor();
     assert.equal(await allow.count(), 1);
     await page.locator('.bot-talk').getByRole('button', { name: 'Deny', exact: true }).click();
     await until(async () => (await thread()).includes('Decision: decline'), 'new Codex approval after idle restart');
     assert.ok((await thread()).includes('Decision: accept'));
     assert.deepEqual((await botChatLog(log)).filter((entry) => entry.type === 'codex-answer').map((entry) => entry.decision), ['accept', 'decline']);
-    await until(async () => (await page.locator('.needs-you-cell').count()) === 0, 'Codex approval cleared');
+    await until(async () => (await needing().count()) === 0, 'Codex approval cleared');
 
     // Trace restarts: the saved conversation shows while the chat is stopped, and a message resumes that conversation.
     await quit(); await launch(); await openBot(bot);

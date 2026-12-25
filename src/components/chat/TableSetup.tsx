@@ -93,7 +93,7 @@ function useCodexModels(wanted: boolean, directory: string | null, profileId?: s
  * (a hierarchy) or whether it edits files (a discussion). `onFailure`: a new table closes the panel at Start and a failure goes
  * there (the caller shows it on the new channel's tile); without it the panel stays open and shows the message.
  */
-export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onClose: () => void; onFailure?: (error: string) => void }) {
+export function TableSetup({ mode, directory: project, onClose, onFailure }: { mode: SetupMode; /** The project a new table works in (the open one when none is named). */ directory?: string | null; onClose: () => void; onFailure?: (error: string) => void }) {
   const id = useId(); const presets = useTablePresets();
   const sessions = useWorkspaceStore((state) => state.sessions); const rootDirectory = useWorkspaceStore((state) => state.rootDirectory);
   const lead = mode.type === 'new' ? null : sessions.find((session) => session.id === mode.leadId) ?? null;
@@ -109,7 +109,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   const [error, setError] = useState(''); const [note, setNote] = useState(''); const [busy, setBusy] = useState(false); const [deleting, setDeleting] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null); const pressedOutside = useRef(false);
   // The lead's own folder when it has one (an independent repository), running or not (before, an idle lead's was ignored).
-  const directory = lead ? channelDirectory(lead, rootDirectory) : rootDirectory;
+  const directory = lead ? channelDirectory(lead, rootDirectory) : project ?? rootDirectory;
   const { models: claudeSeatModels, defaults: claudeDefaults } = useClaudeModels(draft.seats.some(seat => seat.engine === 'claude'), seatProfile(lead, 'claude'));
   const { models: codexModels, defaults: codexDefaults } = useCodexModels(draft.seats.some((seat) => seat.engine === 'codex'), directory, seatProfile(lead, 'codex'));
   const geminiModels = useGeminiModels(draft.seats.some((seat) => seat.engine === 'gemini'), seatProfile(lead, 'gemini'));
@@ -144,7 +144,7 @@ export function TableSetup({ mode, onClose, onFailure }: { mode: SetupMode; onCl
   const submit = async () => {
     setError(''); setNote('');
     if (problem) { setError(problem); return; }
-    if (mode.type === 'new' && onFailure) { void runSetup(mode, draft, DEPS).then((failure) => { if (failure) onFailure(failure); }); onClose(); return; }
+    if (mode.type === 'new' && onFailure) { void runSetup(mode, draft, { ...DEPS, startTable: (preset) => startTable(preset, directory) }).then((failure) => { if (failure) onFailure(failure); }); onClose(); return; }
     setBusy(true); const failure = await runSetup(mode, draft, DEPS); setBusy(false);
     if (failure) setError(failure); else onClose();
   };

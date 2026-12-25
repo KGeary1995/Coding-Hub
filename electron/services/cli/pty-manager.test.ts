@@ -11,7 +11,7 @@ import { HERMES_STEER } from '../../../shared/hermes';
 import { exitTail, HIGH_WATER, HOST_OWNER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, sideDeclined, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
 import type { IPtyForkOptions } from 'node-pty';
 import type { ChatProcess } from '../chat/chat-process';
-import { decodeJournal, Journal } from '../runner/journal';
+import { decodeJournal, Journal, JOURNAL_BYTES } from '../runner/journal';
 import { SEED } from '../chat/chat-tape';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1566,6 +1566,7 @@ describe('chats kept in the background runner', () => {
       await until(() => second.replays.some(({ event }) => event.type === 'ready' && event.effort === 'Medium (default)'));
       expect(second.said('ready')[0]).not.toHaveProperty('effort', 'Medium (default)');
       expect(taken).toMatchObject({ sessionId: 'kept', runId: session.runId, pid: holder.child.pid }); expect(second.adopted).toEqual([session.runId]);
+      expect(taken).not.toHaveProperty('restarted'); expect(second.manager.chatState('kept')).not.toHaveProperty('restarted');
       expect(second.events.map((event) => event.type)).toEqual(['started', 'attention']);
       // The conversation from the CLI's transcript, still working; its model; and the approval, answerable.
       // The command list too, kept from the journal (Replayed.commands).
@@ -1635,6 +1636,15 @@ describe('chats kept in the background runner', () => {
     } finally { holder.child?.kill(); }
   });
 
+  it('does not say an update keeps a chat running once the runner has dropped its record', async () => {
+    const holder = new Holder();
+    try {
+      const { manager } = trace(holder); await manager.start(1, chatRequest('long')); expect(manager.updateImpact(true, true)).toMatchObject([{ sessionId: 'long', update: 'Keeps running' }]);
+      const run = (manager as unknown as { runs: Map<string, { tape: { grown: number } }> }).runs.get('long')!; run.tape.grown = JOURNAL_BYTES + 1;
+      expect(manager.updateImpact(true, true)).toMatchObject([{ update: 'Stops and resumes conversation' }]); expect(manager.blocksUpdate(true, true)).toBe(false); expect(manager.blocksUpdate(true, false)).toBe(true);
+    } finally { holder.child?.kill(); }
+  });
+
   it('stops a kept chat it cannot take up, starts its conversation again, and says why in the thread', async () => {
     const holder = new Holder();
     try {
@@ -1644,6 +1654,8 @@ describe('chats kept in the background runner', () => {
       const second = trace(holder, { kept: () => holder.take(true), chatsHeld: false });
       const started = await second.manager.start(1, chatRequest('lost'));
       await until(() => holder.exited); expect(started.runId).not.toBe(session.runId);
+      // Said with the start, so a reply Trace quit in the middle of is asked to go on (resumeChannels, BotChats.takeUp).
+      expect(started.restarted).toBe(true); expect(second.manager.chatState('lost')).toMatchObject({ restarted: true });
       expect(second.said('notice')).toEqual([{ type: 'notice', text: expect.stringContaining('passed the 32 MB') }]);
     } finally { holder.child?.kill(); }
   });

@@ -5,7 +5,7 @@
 :root {
   /* surfaces: the background, a card on it, a well inside the card */
   --tr-bg: #060a14;            /* window background */
-  --tr-panel: #0a1120;         /* top bar, status bar, side navigation, side panels */
+  --tr-panel: #0a1120;         /* sidebar, status bar, side navigation, side panels */
   --tr-surface: #0d1628;       /* cards, menus, tile headers */
   --tr-surface-2: #0b1322;     /* a conversation and a channel before it starts, inside a tile's well */
   --tr-well: #080e1b;          /* rows, fields and code blocks inside a card */
@@ -161,7 +161,7 @@
   --tr-ease-exit: cubic-bezier(.4,0,1,1);
 
   /* layout */
-  --tr-topbar-h: 44px;
+  --tr-sidebar-w: 288px;
   --tr-statusbar-h: 28px;
   --tr-tile-head-h: 36px;
   --tr-tile-detail-h: 30px;

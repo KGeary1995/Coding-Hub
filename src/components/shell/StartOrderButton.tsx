@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { channelsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { cancelStartOrder, startInOrder, useStartOrder } from '../../runtime/start-order';
 
-/** Start in order on the top bar: shown when a channel has a step; while it runs, where it is, and Stop. */
+/** Start in order, over the grid: shown when a channel has a step; while it runs, where it is, and Stop. */
 export function StartOrderButton() {
   const steps = useWorkspaceStore(useShallow((state) => channelsOf(state.sessions).filter((session) => session.startup).map((session) => session.id)));
   const { progress, notice } = useStartOrder();

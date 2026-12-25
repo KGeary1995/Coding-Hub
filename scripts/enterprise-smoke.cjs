@@ -32,7 +32,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   const wb = (page, request) => native(page, 'workbench', request);
   async function launch() {
     app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', (e) => errors.push(e.message));
-    await page.waitForSelector('.tr-empty, .session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false }); });
     await page.evaluate(() => { window.events = []; window.usages = []; window.codingHub.onSessionEvent((e) => window.events.push(e)); window.codingHub.onUsage((e) => window.usages.push(e)); });
     return page;
@@ -94,7 +94,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await openView(page, 'Session history');
     await page.getByRole('button', { name: 'Saved conversations', exact: true }).click();
     await page.getByLabel('Search saved conversations', { exact: true }).fill(conversation.id);
-    await page.getByRole('button', { name: 'Resume in new channel', exact: true }).click(); await page.locator('.session-tile').nth(2).waitFor();
+    await page.getByRole('button', { name: 'Resume in new channel', exact: true }).click(); await page.locator('.session-tile[data-status]').waitFor(); await openView(page, 'Workspace'); await page.locator('.session-tile').nth(2).waitFor();
     assert.equal(await page.locator('.session-tile[data-status="running"]').count(), 0, 'Resume preparation must remain idle');
     for (const name of ['Tasks', 'Verification profiles', 'AI coaching', 'Settings']) {
       await openView(page, name); await page.waitForTimeout(150);

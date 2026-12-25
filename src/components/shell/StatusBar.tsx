@@ -1,12 +1,9 @@
-import { useShallow } from 'zustand/react/shallow';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { channelNameNow } from '../../state/channel-names';
+import { useEffect, useState } from 'react';
 import { limitLevel, refreshPlanLimits, resetText, setPlanLimits, usePlanLimits } from '../../state/plan-limits-store';
-import { channelsOf, leadOf, placesUsed, useWorkspaceStore } from '../../state/workspace-store';
-import { MAX_CHANNELS } from '../../../shared/schemas';
-import { useHubStore, formatNumber, dollars } from '../../state/hub-store';
-import { CHANNEL_STATES, channelState, channelTokensToday, chatTurnOf, todayTotals, usageFor } from '../../state/channel-state';
-import { useChatStore } from '../../state/chat-store';
+import { leadOf, useWorkspaceStore } from '../../state/workspace-store';
+import { openChannel, stageNow, toggleSidebar, useSidebar } from '../../state/sidebar';
+import { useHubStore, formatNumber } from '../../state/hub-store';
+import { todayTotals } from '../../state/channel-state';
 import { useStartScreen } from '../../state/start-screen';
 import { focusTerminal } from '../../runtime/terminals';
 import { PLAN_NAME, distinctAccounts, readingTime, sameLogin, type LimitWindow, type PlanLimits } from '../../../shared/plan-limits';
@@ -14,11 +11,10 @@ import { dayTotal, refreshDayUsage, useDayUsage } from '../../state/day-usage-st
 import { NeedsYouCell } from './NeedsYou';
 import { askConnector, connectorNote, useConnector } from '../../state/connector-store';
 import { openSettings } from '../../state/settings-section';
-import { Bot, Check, CircleAlert, Coins, Folder, LoaderCircle, TriangleAlert } from 'lucide-react';
+import { Bot, CircleAlert, PanelLeft, TriangleAlert } from 'lucide-react';
 import { useAccountStore } from '../../state/account-store';
 import { LevelMeter } from '../LevelMeter';
 import { ENGINE_ICONS } from '../tile/engine-icons';
-import { channelProject, folderName, inActiveProject, useAllProjects, useWorktrees } from '../../state/projects';
 import { BUILT_IN_ENGINES, type EngineUse } from '../../../shared/engine-use';
 import { useEngineUse } from '../../state/engine-use';
 
@@ -26,8 +22,8 @@ import { compact } from './compact';
 export { compact };
 
 /**
- * A channel's tile in the workspace's grid, or null where it is not drawn: another project's, behind a maximised one, or
- * its drawing failed. Found by its channel, not its place: the grid draws only the open project's channels (1.46.0).
+ * A channel's tile in the workspace, or null where it is not drawn: another one is large, it is marked finished, or its
+ * drawing failed. Found by its channel, not its place: the grid draws only the open channels.
  */
 export function channelTile(id: string): Element | null {
   return document.querySelector('.session-grid-container')?.querySelector(`.session-tile[data-session="${CSS.escape(id)}"]`) ?? null;
@@ -43,31 +39,20 @@ export function scrollToTile(tile: { top: number; bottom: number }, view: { top:
 }
 
 /**
- * Shows a channel in the workspace and focuses its terminal, isolating it if another channel is isolated (as Alt+1–9
- * does), and scrolls its grid to the tile: a terminal takes the focus without scrolling to it.
+ * Shows a channel and focuses its terminal or message box (as Alt+1–9 does): in the grid, while that is what the workspace
+ * shows and the channel is in it, scrolled to its tile, since a terminal takes the focus without scrolling to it; else large.
  */
 export function jumpToChannel(id: string) {
   const state = useWorkspaceStore.getState();
   // A Round Table's hidden seat is answered in its lead's tile.
   id = leadOf(state.sessions, id)?.id ?? id;
-  // A channel of another project: that project opens first, so its tile is in the grid (several projects, step 6). With
-  // All projects on, its tile already is: the open project (where new channels go) stays.
-  const target = state.sessions.find((session) => session.id === id); const worktrees = useWorktrees.getState().list;
-  if (target && !useAllProjects.getState().on && !inActiveProject(target, state.rootDirectory, worktrees)) { const project = channelProject(target, state.rootDirectory, worktrees); if (project) state.setRootDirectory(project); }
-  // Only the isolated tile's terminal is mounted; isolate the requested one instead.
-  if (state.focusedSessionId && state.focusedSessionId !== id) state.toggleFocus(id);
-  state.setView('workspace'); requestAnimationFrame(() => {
+  if (stageNow().kind === 'grid' && !useSidebar.getState().finished.includes(id)) { useSidebar.setState({ drawer: false }); state.setView('workspace'); } else openChannel(id);
+  requestAnimationFrame(() => {
     focusTerminal(id);
     const tile = channelTile(id); const grid = tile?.closest('.session-grid-container');
     if (tile && grid) grid.scrollTop += scrollToTile(tile.getBoundingClientRect(), grid.getBoundingClientRect());
   });
 }
-
-/**
- * The status bar's project. Under All projects the project button names none, so this says it is where new channels
- * start (the owner's choice of 2026-12-07: a folder name alone read as the project every channel was in).
- */
-export const statusProject = (rootDirectory: string | null, all: boolean) => !rootDirectory ? 'No project' : all ? `New channels: ${folderName(rootDirectory)}` : folderName(rootDirectory);
 
 /** Nous Portal's usage windows (docs/hermes.md) include a day's: shown in the bar as Claude's 5-hour one is. */
 const SHORT: Record<string, string> = { Session: '5h', Day: 'day', Week: 'wk' };
@@ -143,7 +128,7 @@ export function turningName(turning: PlanLimits[]) {
  * Each agent's subscription limits, always in view: the 5-hour session and the week, each a small level meter and its used
  * percentage, which turn orange from 75% and red from 90%. The words say each limit, so the meters are not read out. Hover for every limit, account and reset; click for Usage.
  */
-function PlanLimitCells() {
+export function PlanLimitCells() {
   const limits = usePlanLimits((state) => state.limits); const stale = usePlanLimits((state) => state.stale); const use = useEngineUse();
   // The accounts this computer's channels run on, by the name their readings carry.
   const profiles = useAccountStore((state) => state.profiles); const sessions = useWorkspaceStore((state) => state.sessions);
@@ -182,7 +167,7 @@ function usePageHidden() {
 function useBarHeld(cell: HTMLElement | null) {
   const [held, setHeld] = useState(false);
   useEffect(() => {
-    const bar = cell?.closest('.app-statusbar'); if (!bar) { setHeld(false); return; }
+    const bar = cell?.closest('.app-statusbar, .tr-side-status'); if (!bar) { setHeld(false); return; }
     const update = () => setHeld(bar.matches(':hover') || bar.contains(document.activeElement));
     const events = ['pointerenter', 'pointerleave', 'focusin', 'focusout'] as const;
     // After the event, so the focus has moved and :hover is current.
@@ -221,7 +206,7 @@ export function PlanCell({ engine, all, stale, inUse }: { engine: PlanLimits['en
     <EngineIcon className={`tr-sb-engine tr-state ${engine}`} size={12} aria-hidden="true" /><span className="tr-sb-plan-name">{PLAN_NAME[engine]}</span>
     {turning.length > 0 && <span className="tr-sr-only">{turningName(turning)}</span>}
     <span key={current?.account ?? 'one'} className={`tr-sb-plan-reading ${turning.length ? 'turning' : ''}`} aria-hidden={turning.length > 0 || undefined}>
-      {current && <span className="tr-sb-plan-account">{' · '}{accountName(current)}</span>}
+      {current && <span className="tr-sb-plan-account">{accountName(current)}</span>}
       {shown.length ? shown.map((window, index) => <span key={window.label} className={`tr-sb-window ${limitLevel(window.usedPercent)} ${index === kept ? 'worst' : ''}`}><small><Words short={SHORT[window.label] ?? window.label} long={LONG[window.label] ?? window.label} /></small><LevelMeter className="tr-sb-meter" percent={window.usedPercent} segments={5} decorative /> {Math.round(window.usedPercent)}%</span>) : <span className="tr-sb-window worst"><span className="tr-sb-long">limits </span>unknown</span>}
     </span>
     {warnings.map(({ account, window }) => <span key={account} className={`tr-sb-account ${limitLevel(window.usedPercent)}`}>{account} {Math.round(window.usedPercent)}%</span>)}
@@ -229,13 +214,9 @@ export function PlanCell({ engine, all, stale, inUse }: { engine: PlanLimits['en
   </button>;
 }
 
-/** The saved state's sentence: the tooltip of the word the bar shows, and the words themselves for a failure. */
+/** The saved state in words. */
 const SAVED = { saved: 'Workspace saved locally', saving: 'Saving workspace…', error: 'Storage needs attention', loading: 'Loading workspace…' } as const;
-/**
- * The one global status layer: every channel's state and the project at the left; at the right the saved state, today's
- * usage, plan limits and Needs you. What can be pressed is a chip (a channel, a plan, Needs you); what
- * only informs is a mark and its words.
- */
+const savedWords = (status: string) => status in SAVED ? SAVED[status as keyof typeof SAVED] : 'Browser preview';
 /** An assistant in the cloud can read or act on channels here (the Trace connector): said for as long as it can, wherever the person is. */
 export function AssistantsCell() {
   const note = useConnector((state) => connectorNote(state.status)); const preview = useConnector((state) => state.status?.preview);
@@ -245,25 +226,13 @@ export function AssistantsCell() {
   return note ? <button type="button" className="tr-sb-cell tr-sb-assistants" title={note} aria-label={note} onClick={() => openSettings('devices')}><Bot size={12} aria-hidden="true" /></button> : null;
 }
 
-export function StatusBar() {
-  const { sessions, rootDirectory, persistenceStatus } = useWorkspaceStore(useShallow((s) => ({ sessions: s.sessions, rootDirectory: s.rootDirectory, persistenceStatus: s.persistenceStatus })));
+/** Today's new tokens against the daily budgets in Settings (amber from the warning share, red once one is used up), read again while it is drawn. */
+export function useToday() {
   const usage = useHubStore((state) => state.usage);
   const logs = useDayUsage((state) => state.usage);
   const today = dayTotal(logs, todayTotals(usage));
-  // Against the daily budgets in Settings: amber from the warning share, red once one is used up.
   const preferences = useHubStore((state) => state.preferences); const share = Math.max(preferences.dailyTokens ? today.tokens / preferences.dailyTokens : 0, preferences.dailyCost && today.cost !== null ? today.cost / preferences.dailyCost : 0);
-  const budgetLevel = share >= 1 ? 'critical' : share >= (preferences.limitWarning ?? 80) / 100 ? 'warning' : '';
-  const budgetNote = share > 0 ? `${Math.round(share * 100)}% of today's budget. ` : '';
-  // When the bar is short the Today chip leaves it whole: it wraps to a second line, which its box clips (shell.css). It is
-  // then still a button in the page, so it is taken out of the tab order and of what is read out: the focus never lands
-  // on something that is not drawn. Measured, since the stylesheet decides when it leaves.
-  const todayBox = useRef<HTMLSpanElement>(null); const [todayGone, setTodayGone] = useState(false);
-  useEffect(() => {
-    const box = todayBox.current; const chip = box?.querySelector('button'); const bar = box?.parentElement; if (!box || !chip || !bar) return;
-    const measure = () => setTodayGone(chip.getBoundingClientRect().top - box.getBoundingClientRect().top > box.getBoundingClientRect().height / 2);
-    const observer = new ResizeObserver(measure); observer.observe(bar); observer.observe(box); measure();
-    return () => observer.disconnect();
-  }, []);
+  const level = share >= 1 ? 'critical' : share >= (preferences.limitWarning ?? 80) / 100 ? 'warning' : '';
   // The CLIs' logs are read every 15 s while the window shows (each read blocks the host briefly), at once when it shows
   // again, and soon after Trace's own channels report usage.
   useEffect(() => {
@@ -272,44 +241,28 @@ export function StatusBar() {
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', shown); };
   }, []);
   useEffect(() => { const timer = setTimeout(() => void refreshDayUsage(), 2000); return () => clearTimeout(timer); }, [usage]);
-  const allProjects = useAllProjects((state) => state.on); const project = statusProject(rootDirectory, allProjects);
-  // The start screen draws no tiles yet: the bar names no channels and no plan limits until it does.
+  const title = `${share > 0 ? `${Math.round(share * 100)}% of today's budget. ` : ''}New tokens today ${today.others.length ? 'on all your computers' : 'on this computer'} (input outside the cache, plus output)${today.others.length ? `: this computer ${today.here.toLocaleString()}, ${today.others.map((item) => `${item.machine} ${item.tokens.toLocaleString()}`).join(', ')}. This computer's` : ''}${today.logs ? `${today.others.length ? '' : ','} from the agents' own records, in Trace or not: Claude ${today.logs.claude.toLocaleString()}, Codex ${today.logs.codex.toLocaleString()}${today.logs.gemini ? `, Gemini ${today.logs.gemini.toLocaleString()}` : ''}${today.logs.hermes ? `, Hermes ${today.logs.hermes.toLocaleString()}` : ''}` : `${today.others.length ? '' : ','} in Trace channels`}. Click for Usage.`;
+  return { today, level, title };
+}
+
+/** Saving goes on unseen (read out only); a failure is shown, in the place its bar gives it (`shown`). */
+export function SaveState({ shown }: { shown: string }) {
+  const status = useWorkspaceStore((state) => state.persistenceStatus); const failed = status === 'error';
+  return <span className={`storage-status ${status} ${failed ? shown : 'tr-sr-only'}`} data-testid="persistence-status" title={failed ? savedWords(status) : undefined}>{failed && <CircleAlert size={12} aria-hidden="true" />}<span className="tr-sb-error-words">{status === 'saved' ? 'Saved' : savedWords(status)}</span></span>;
+}
+
+/**
+ * The status bar, drawn only while the sidebar is hidden, with only what must stay in sight then (the owner, 2026-12-24:
+ * "the footer feels very cluttered"): the way back to the sidebar, plan limits, an assistant that can read or act, Needs
+ * you, and a save that failed. Channels, the project and today's usage are the sidebar's.
+ */
+export function StatusBar() {
+  // The start screen names no plan limits until its channels are drawn.
   const startShown = useStartScreen((state) => state.shown);
-  const channels = startShown ? [] : channelsOf(sessions); const places = placesUsed(sessions);
-  // Each chat channel's turn, as one string so a reply streaming in does not draw the bar again.
-  const turns = useChatStore((state) => channels.map((session) => chatTurnOf(session, sessions, state.threads) ?? '').join(' ')).split(' ');
-  const jump = jumpToChannel;
-  // shell.css counts the room the bar needs from the number of channels. An item with tr-sb-drop leaves whole when the bar
-  // is short, instead of being cut off; those sit beside the spacer, in the order they leave, so no gap shows where one was.
-  // Its mark and words are one tr-sb-inner, so they leave together.
-  const savedWords = persistenceStatus in SAVED ? SAVED[persistenceStatus as keyof typeof SAVED] : 'Browser preview';
-  return <footer className="app-statusbar tr-statusbar" style={{ '--sb-channels': channels.length } as CSSProperties}>
-    {channels.map((session, index) => {
-      const record = usageFor(session, usage); const state = channelState(session, record, (turns[index] || null) as Parameters<typeof channelState>[2]); const meta = CHANNEL_STATES[state];
-      const tokens = channelTokensToday(sessions, session.id, usage);
-      return <button key={session.id} className="tr-sb-cell tr-sb-channel" title={`${channelNameNow(session)}: ${meta.word.toLowerCase()}${session.attention ? ` · ${session.attention.message}` : ''}`} onClick={() => jump(session.id)}>
-        <i className={`tr-sb-dot ${session.config.engine}`} aria-hidden="true" /><span className="tr-sb-number"><span className="tr-sb-ch">CH</span>{index + 1}</span>
-        {/* The word, or only its glyph where the bar has no room for words; working takes the engine's colour. */}
-        <span className={`tr-sb-state tr-state ${state === 'working' ? session.config.engine : state}`}><span className="tr-sb-glyph" aria-hidden="true">{meta.glyph}</span><span className="tr-sb-word">{meta.word}</span></span>
-        {tokens > 0 && <span className="tr-sb-tokens" title="New tokens in this channel today (input outside the cache, plus output), across restarts, with every agent of a Round Table; cache reads not counted">{compact(tokens)} tok<span className="tr-sb-long">ens</span></span>}
-      </button>;
-    })}
-    {/* How many of Trace's places are taken: a Round Table's agents take some without a tile, so the tiles alone do not say. */}
-    {!startShown && <span className={`tr-sb-cell tr-sb-places ${places.full ? 'full' : ''}`} title={places.note}><span aria-hidden="true">{places.used}/{MAX_CHANNELS}<span className="tr-sb-word"> in use</span>{places.seated > 0 && <span className="tr-sb-seated"> · {places.seated} inside a Round Table</span>}</span><span className="tr-sr-only">{places.note}</span></span>}
-    <span className="tr-sb-cell tr-sb-project tr-sb-drop" title={rootDirectory ?? undefined}><span className="tr-sb-inner"><Folder size={12} aria-hidden="true" /><span className="tr-sb-text">{project}</span></span></span>
+  return <footer className="app-statusbar tr-statusbar">
+    <button type="button" className="icon-button small tr-sb-show" aria-label="Show the sidebar" title="Show the sidebar" onClick={toggleSidebar}><PanelLeft size={14} aria-hidden="true" /></button>
     <span className="tr-spacer" />
-    {/* The saved state in a word, with its sentence as the tooltip. Only a failure is spelled out. */}
-    <span className={`tr-sb-cell storage-status tr-sb-drop ${persistenceStatus}`} data-testid="persistence-status" title={savedWords}>
-      <span className="tr-sb-inner">{persistenceStatus === 'saved' ? <><Check size={12} aria-hidden="true" />Saved</> : persistenceStatus === 'saving' || persistenceStatus === 'loading' ? <><LoaderCircle size={12} className="spin" aria-hidden="true" />{persistenceStatus === 'saving' ? 'Saving…' : 'Loading…'}</> : persistenceStatus === 'error' ? <><CircleAlert size={12} aria-hidden="true" /><span className="tr-sb-error-words">{savedWords}</span></> : savedWords}</span>
-    </span>
-    {/* A chip that opens Usage, as the plan limits beside it do. The item that leaves a short bar whole is still the box
-        around it (tr-sb-drop), so the chip is drawn inside it and leaves with it. */}
-    <span ref={todayBox} className={`tr-sb-cell tr-sb-today tr-sb-drop ${budgetLevel} ${todayGone ? 'gone' : ''}`}>
-      <button type="button" className="tr-sb-cell tr-sb-today-button" tabIndex={todayGone ? -1 : undefined} aria-hidden={todayGone || undefined} onClick={() => useWorkspaceStore.getState().setView('usage')}
-        title={`${budgetNote}New tokens today ${today.others.length ? 'on all your computers' : 'on this computer'} (input outside the cache, plus output)${today.others.length ? `: this computer ${today.here.toLocaleString()}, ${today.others.map((item) => `${item.machine} ${item.tokens.toLocaleString()}`).join(', ')}. This computer's` : ''}${today.logs ? `${today.others.length ? '' : ','} from the agents' own records, in Trace or not: Claude ${today.logs.claude.toLocaleString()}, Codex ${today.logs.codex.toLocaleString()}${today.logs.gemini ? `, Gemini ${today.logs.gemini.toLocaleString()}` : ''}${today.logs.hermes ? `, Hermes ${today.logs.hermes.toLocaleString()}` : ''}` : `${today.others.length ? '' : ','} in Trace channels`}. Click for Usage.`}>
-        <span className="tr-sb-inner"><Coins size={12} aria-hidden="true" />Today <b>{compact(today.tokens)} tok<span className="tr-sb-long">ens</span></b></span>{today.cost === null ? null : <span className="tr-sb-cost">{dollars(today.cost)}</span>}
-      </button>
-    </span>
+    <SaveState shown="tr-sb-cell" />
     {!startShown && <PlanLimitCells />}
     <AssistantsCell />
     <NeedsYouCell />

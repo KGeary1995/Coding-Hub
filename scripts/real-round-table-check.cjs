@@ -8,7 +8,7 @@ const repo = path.resolve(__dirname, '..');
 const { _electron } = require(path.join(repo, 'node_modules/playwright-core'));
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
-const { startTable } = require('./lib/navigate.cjs');
+const { startTable, openView, openProject } = require('./lib/navigate.cjs');
 const out = path.resolve(process.argv[2] ?? 'real-table'); fs.mkdirSync(out, { recursive: true });
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace-real-'))); const project = path.join(root, 'project'); fs.mkdirSync(project);
 const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: project });
@@ -28,7 +28,7 @@ const taskColumn = async (page) => page.evaluate(() => { for (const section of d
 (async () => {
   let { app, page } = await launch();
   try {
-    await page.waitForSelector('.tr-empty, .session-tile'); await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new'); await openProject(page); await page.waitForSelector('.session-tile');
     await startTable(page, 'Round Table');
     const box = page.getByRole('textbox', { name: 'Message to the Round Table' }); await box.waitFor({ timeout: 180000 });
     await page.waitForFunction(() => document.querySelector('.table-bar')?.textContent?.includes('edits files'), null, { timeout: 180000 });
@@ -42,16 +42,16 @@ const taskColumn = async (page) => page.evaluate(() => { for (const section of d
     const options = await page.getByLabel('Task agent channel').locator('option').allTextContents(); note('channels', { options });
     const lead = options.findIndex((text) => /^CH\d/.test(text) && !/not running/.test(text)); await page.getByLabel('Task agent channel').selectOption({ index: lead });
     await page.getByRole('button', { name: 'Save and send', exact: true }).click(); note('task-sent', { channel: options[lead] });
-    await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+    await openView(page, 'Workspace');
     const until = Date.now() + 9 * 60000; let allowed = 0; let state = null;
     while (Date.now() < until) {
       allowed += await allowAll(page); await page.waitForTimeout(4000);
       const bar = await page.locator('.table-bar').innerText().catch(() => '');
-      if (/They agree|Your turn|idle/i.test(bar) && !/working/i.test(bar)) { await page.getByRole('button', { name: 'Tasks', exact: true }).first().click(); state = await taskColumn(page); await page.getByRole('button', { name: 'Workspace', exact: true }).click(); if (state && state.column !== 'Working') break; if (state && /blocked|not confirmed|TASK BLOCKED|without saying/i.test(state.text)) break; }
+      if (/They agree|Your turn|idle/i.test(bar) && !/working/i.test(bar)) { await page.getByRole('button', { name: 'Tasks', exact: true }).first().click(); state = await taskColumn(page); await openView(page, 'Workspace'); if (state && state.column !== 'Working') break; if (state && /blocked|not confirmed|TASK BLOCKED|without saying/i.test(state.text)) break; }
     }
     note('task-result', { allowed, state, file: fs.existsSync(path.join(project, 'hello.txt')) ? fs.readFileSync(path.join(project, 'hello.txt'), 'utf8').slice(0, 100) : null });
     const findings = await page.locator('.table-findings summary').innerText().catch(() => 'none'); note('findings', { findings }); await shot(page, '02-after-task');
-    await page.getByRole('button', { name: 'Tasks', exact: true }).first().click(); await shot(page, '03-tasks'); await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+    await page.getByRole('button', { name: 'Tasks', exact: true }).first().click(); await shot(page, '03-tasks'); await openView(page, 'Workspace');
     // Queue a message while the agents work, then quit before they finish.
     await box.fill('Read hello.txt and README.md, then describe both in three sentences.'); await box.press('Enter'); await page.waitForTimeout(300);
     await box.fill('Then add a second line world to hello.txt.'); await box.press('Enter');

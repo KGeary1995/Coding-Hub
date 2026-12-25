@@ -11,11 +11,13 @@ import { linkedTerminal } from '../../runtime/linked-terminals';
 import { workbench } from '../../runtime/workbench';
 import { useLinkedStore } from '../../state/linked-store';
 import { useWorkspaceStore } from '../../state/workspace-store';
+import { useSidebar } from '../../state/sidebar';
 import { CHANNEL_STATES } from '../../state/channel-state';
 import { remoteChannelState } from '../../../shared/channel-state';
+import { LinkedChannelMenu } from '../shell/ChannelMenu';
 import { LinkedScreen } from './LinkedScreen';
 import { LinkedHistory } from './LinkedHistory';
-import { LinkedBotTeamsView, watchLinkedBots } from './LinkedBots';
+import { LinkedBotTeamsView } from './LinkedBots';
 import { LinkedProject } from './LinkedProject';
 import { LinkedSettings } from './LinkedSettings';
 import { LinkedUsage } from './LinkedUsage';
@@ -170,9 +172,8 @@ export function LinkedBotChatsLine({ name, bots }: { name: string; bots: LinkedB
     Bots’ chats are not channels, so this tab has no tile for them: open one from Bots.</span></p>;
 }
 function LinkedBotChats({ computer }: { computer: LinkedComputer }) {
-  const [bots, setBots] = useState<LinkedBots | null>(null);
-  useEffect(() => { setBots(null); if (!computer.connected) return; return watchLinkedBots(() => workbench<LinkedBots>({ action: 'linked-bot-chats', id: computer.id }), setBots); }, [computer.id, computer.connected]);
-  return <LinkedBotChatsLine name={computer.name} bots={bots} />;
+  const bots = useLinkedStore((state) => state.bots[computer.id]);
+  return <LinkedBotChatsLine name={computer.name} bots={computer.connected && bots || null} />;
 }
 type Panel = 'screen' | 'history' | 'bots' | 'project' | 'usage' | 'tasks' | 'memory' | 'settings';
 /** The header's tabs after Channels: each opens one view of that computer. Bots come first, then its work, its figures and its settings. */
@@ -192,6 +193,13 @@ export function LinkedComputerView() {
   // their team rooms, its usage, tasks, memory or everyday settings. Each is kept for the computer it was opened on.
   const [panel, setPanel] = useState<{ id: string; view: Panel } | null>(null); const view = computer && panel?.id === computer.id ? panel.view : null;
   const show = (next: Panel | null) => setPanel(computer && next ? { id: computer.id, view: next } : null);
+  // Asked for one of its channels or bots (Needs you, a notification): that view, whichever was open. The grid, or the list of bots, shows which.
+  const wanted = useLinkedStore((state) => state.wanted); const asked = Boolean(wanted && wanted.id === computer?.id);
+  useEffect(() => { if (!asked || !wanted) return; setPanel(wanted.botId ? { id: wanted.id, view: 'bots' } : null); if (!wanted.sessionId && !wanted.botId) useLinkedStore.setState({ wanted: null }); }, [asked, wanted]);
+  // Its screen takes the window's whole width: beside the sidebar it was a fifth smaller.
+  const screen = view === 'screen'; useEffect(() => { if (!screen) return; useSidebar.setState({ whole: true, drawer: false }); return () => useSidebar.setState({ whole: false, drawer: false }); }, [screen]);
+  // Channels marked finished in that computer's sidebar are put away here too.
+  const [listed, setListed] = useState(false); const open = computer?.channels.filter((channel) => !channel.finished) ?? []; const finished = computer?.channels.filter((channel) => channel.finished) ?? [];
   // Every channel's current screen, whenever the tab opens, reconnects, or a channel starts a new run.
   const runs = computer?.channels.map((channel) => `${channel.sessionId}:${channel.runId}`).join() ?? '';
   useEffect(() => { if (computer?.connected) void workbench({ action: 'linked-watch', id: computer.id }).catch(() => {}); }, [computer?.id, computer?.connected, runs]);
@@ -202,9 +210,10 @@ export function LinkedComputerView() {
   if (!computer) return <section className="linked-computer"><div className="ui-empty linked-empty"><MonitorOff aria-hidden="true" /><h2>That computer is no longer linked</h2><p>Open Settings → Other computers.</p></div></section>;
   return <section className="linked-computer" aria-labelledby="linked-computer-title">
     <header className="linked-computer-head"><h1 id="linked-computer-title"><Monitor size={16} aria-hidden="true" />{computer.name}</h1>
-      <span className={`linked-computer-status ${!computer.connected && computer.error ? 'off' : ''}`}>{computer.connected ? `${computer.channels.length} ${computer.channels.length === 1 ? 'channel' : 'channels'}` : computer.error ?? 'Connecting…'}</span>
+      <span className={`linked-computer-status ${!computer.connected && computer.error ? 'off' : ''}`}>{computer.connected ? `${open.length} ${open.length === 1 ? 'channel' : 'channels'}` : computer.error ?? 'Connecting…'}</span>
       <span className="tr-spacer" />
-      {trace.buttons}</header>
+      {trace.buttons}
+      <LinkedChannelMenu computer={computer} /></header>
     <nav className="linked-views" aria-label={`${computer.name}'s views`}>
       <button aria-current={view === null ? 'page' : undefined} title={`${computer.name}'s channels, live`} onClick={() => show(null)}><LayoutGrid aria-hidden="true" />Channels</button>
       {/* Not connected, only its screen can open: its own screen-sharing server answers even while Trace there is closed. */}
@@ -214,19 +223,20 @@ export function LinkedComputerView() {
     {view === 'screen' ? <LinkedScreen key={computer.id} computer={computer} onClose={() => setPanel(null)} /> : view === 'history' ? <LinkedHistory key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'project' ? <LinkedProject key={computer.id} computer={computer} /> : view === 'bots' ? <LinkedBotTeamsView key={computer.id} computer={computer} />
       : view === 'usage' ? <LinkedUsage key={computer.id} computer={computer} /> : view === 'tasks' ? <LinkedTasks key={computer.id} computer={computer} /> : view === 'memory' ? <LinkedMemory key={computer.id} computer={computer} /> : view === 'settings' ? <LinkedComputerSettings key={computer.id} computer={computer} /> : <>
       <LinkedBotChats key={computer.id} computer={computer} />
-      {computer.connected && !computer.channels.length && <div className="ui-empty linked-empty"><Monitor aria-hidden="true" /><h2>No channels on {computer.name}</h2><p>Add one with + Channel.</p></div>}
+      {computer.connected && !open.length && !(listed && finished.length) && <div className="ui-empty linked-empty"><Monitor aria-hidden="true" /><h2>No {finished.length ? 'open ' : ''}channels on {computer.name}</h2><p>Add one with Channel, at the top right.</p></div>}
       {/* Not connected and no reason yet: still connecting, which is not a failure. */}
       {!computer.connected && !computer.error && computer.linked && <div className="ui-empty linked-empty" role="status"><LoaderCircle className="spin" aria-hidden="true" /><h2>Connecting to {computer.name}…</h2></div>}
       {/* Its screen-sharing server answers even while Trace there is closed, so the screen is the one action offered. */}
       {!computer.connected && (computer.error || !computer.linked) && <div className="ui-empty linked-empty danger"><MonitorOff aria-hidden="true" />{/* h2: the page's heading is the h1 above (audit F15). An old Trace there answered, so it is not "not reachable" (audit F11). */}{computer.old ? <><h2>{computer.name} needs a newer Trace</h2><p>Trace there answered but is too old to show its channels here. Install the latest Trace on {computer.name}; its screen still answers, so Screen below can do it from here.</p></> : <><h2>{computer.name} is not reachable; Trace keeps trying</h2><p>Check that it is on, with Trace open and Tailscale connected.</p></>}
         {computer.linked && <OpenTraceThere computer={computer} />}
         {/* The header's Screen does the same; this one is named apart so each name stays unique. */}<button className="button secondary" aria-label={`Screen of ${computer.name}`} title={`If Trace has closed on ${computer.name}, its screen still answers`} onClick={() => setPanel({ id: computer.id, view: 'screen' })}><MonitorPlay aria-hidden="true" />Screen</button></div>}
-      {computer.channels.length > 0 && <LinkedGrid computer={computer} />}</>}
+      {(open.length > 0 || listed && finished.length > 0) && <LinkedGrid computer={computer} channels={listed ? [...open, ...finished] : open} />}
+      {finished.length > 0 && <button type="button" className="quiet-button linked-finished" aria-expanded={listed} onClick={() => setListed(!listed)}>{listed ? 'Hide finished' : `${finished.length} finished`}</button>}</>}
   </section>;
 }
 
 /** The other computer's channels as tiles that move and resize like this computer's own, by their header grip and corner. */
-function LinkedGrid({ computer }: { computer: LinkedComputer }) {
+function LinkedGrid({ computer, channels }: { computer: LinkedComputer; channels: RemoteChannel[] }) {
   const container = useRef<HTMLDivElement>(null); const [width, setWidth] = useState(0);
   const [saved, setSaved] = useState(() => loadPlaces(computer.id));
   useEffect(() => setSaved(loadPlaces(computer.id)), [computer.id]);
@@ -235,7 +245,12 @@ function LinkedGrid({ computer }: { computer: LinkedComputer }) {
     const measure = () => setWidth(element.clientWidth); measure();
     const observer = new ResizeObserver(measure); observer.observe(element); return () => observer.disconnect();
   }, []);
-  const ids = computer.channels.map((channel) => channel.sessionId);
+  const ids = channels.map((channel) => channel.sessionId); const wanted = useLinkedStore((state) => state.wanted);
+  // Its tile once it is laid out: in view, with the focus, so the next key goes to it.
+  useEffect(() => {
+    if (!width || wanted?.id !== computer.id || wanted.botId) return; useLinkedStore.setState({ wanted: null });
+    const tile = [...container.current?.querySelectorAll<HTMLElement>('[data-linked]') ?? []].find((item) => item.dataset.linked === wanted.sessionId); tile?.scrollIntoView({ block: 'nearest' }); tile?.focus({ preventScroll: true });
+  }, [wanted, width, computer.id]);
   const layout = arrangeLinked(ids, saved);
   const change = (next: Layout[]) => {
     const places = Object.fromEntries(next.filter((tile) => ids.includes(tile.i)).map(({ i, x, y, w, h }) => [i, { x, y, w, h }]));
@@ -245,7 +260,7 @@ function LinkedGrid({ computer }: { computer: LinkedComputer }) {
   return <div ref={container} className="linked-grid">
     {width > 0 && <GridLayout className="session-grid" width={width} cols={12} rowHeight={ROW_HEIGHT} margin={[8, 8]} containerPadding={[0, 0]} layout={layout}
       draggableHandle=".tile-drag-handle" draggableCancel="button,input,select,.terminal-viewport" compactType="vertical" resizeHandles={['se']} onLayoutChange={change}>
-      {computer.channels.map((channel) => <div key={channel.sessionId}><LinkedTile computer={computer} channel={channel} /></div>)}
+      {channels.map((channel) => <div key={channel.sessionId} data-linked={channel.sessionId} tabIndex={-1}><LinkedTile computer={computer} channel={channel} /></div>)}
     </GridLayout>}
   </div>;
 }

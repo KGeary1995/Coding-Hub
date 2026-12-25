@@ -5,7 +5,7 @@ import type { IPty, IPtyForkOptions } from 'node-pty';
 import type { HeldMeta, HeldRun, HeldTerminals, NotedChat } from '../cli/pty-manager';
 import { RunnerClient } from './client';
 import { ensureKit, ensureServers, removeOldKits, RUNNER_EXECUTABLE, runnerPlace, runnerSecret, startRunner, type KitServers, type RunnerPlace } from './kit';
-import type { RunnerTerminal, SpawnRequest } from './protocol';
+import { RUNNER_GENERATION, type RunnerTerminal, type SpawnRequest } from './protocol';
 import type { FiredRun, RoutineStop, RunnerRoutine } from './routines';
 
 /**
@@ -22,6 +22,11 @@ export class BackgroundRunner implements HeldTerminals {
   /** Extra details kept with each terminal (hook tokens), and given back when it is taken up. */
   meta?: (meta: HeldMeta) => Record<string, unknown>;
   onProblem?: (message: string) => void;
+  /**
+   * The runner of the generation before, when an earlier Trace left one running (RUNNER_GENERATION): asked for the
+   * channels it kept, never started and never given a new one, so it leaves once those have ended.
+   */
+  private earlier: BackgroundRunner | null;
   /** Kits this Trace made (for its runner, or for its MCP servers), and the answering runner's: never removed while in use. */
   private made = new Set<string>(); private home: string | null = null;
   /**
@@ -30,7 +35,18 @@ export class BackgroundRunner implements HeldTerminals {
    */
   program: string | null = null;
 
-  constructor(storageRoot: string, private appPath: string, private execPath: string) { this.place = runnerPlace(storageRoot); }
+  /** Whether this is the runner new channels start in, not one an earlier Trace left. */
+  private newest: boolean;
+
+  constructor(storageRoot: string, private appPath: string, private execPath: string, generation = RUNNER_GENERATION) {
+    this.newest = generation === RUNNER_GENERATION;
+    this.place = runnerPlace(storageRoot, process.platform, generation); this.earlier = generation > 1 ? new BackgroundRunner(storageRoot, appPath, execPath, generation - 1) : null;
+    if (this.earlier) this.earlier.onProblem = (message) => this.onProblem?.(message);
+  }
+  /** The kits of the runners answering. */
+  private get homes(): string[] { return [...(this.home ? [this.home] : []), ...(this.earlier?.homes ?? [])]; }
+  /** The programs of the runners answering: an update must leave each one running (kit.ts runnerOutlivesUpdate). */
+  get programs(): (string | null)[] { return [this.program, ...(this.earlier?.programs ?? [])]; }
 
   async spawn(file: string, args: string[], options: IPtyForkOptions, meta: HeldMeta): Promise<IPty> {
     const client = await this.connect();
@@ -50,7 +66,7 @@ export class BackgroundRunner implements HeldTerminals {
 
   async take(sessionId: string): Promise<HeldRun | null> {
     await this.leftOver();
-    const terminal = this.left.get(sessionId); if (!terminal || !this.client) return null;
+    const terminal = this.left.get(sessionId); if (!terminal || !this.client) return await this.earlier?.take(sessionId) ?? null;
     this.left.delete(sessionId); this.taken.set(sessionId, terminal);
     // A chat comes with its journal, replayed by PtyManager, instead of a tail to draw.
     if (terminal.pipe) { const { pty, journal } = await this.client.adoptChat(terminal); return { pty: pty as unknown as IPty, meta: terminal.meta as HeldMeta, tail: '', journal }; }
@@ -59,19 +75,19 @@ export class BackgroundRunner implements HeldTerminals {
   }
 
   giveBack(sessionId: string) {
-    const terminal = this.taken.get(sessionId); if (!terminal) return; this.taken.delete(sessionId);
+    const terminal = this.taken.get(sessionId); if (!terminal) { this.earlier?.giveBack(sessionId); return; } this.taken.delete(sessionId);
     if (this.client?.release(terminal.term)) this.left.set(sessionId, terminal);
   }
 
   /** The channels whose terminals kept running while Trace was closed. Only asks a runner that is already running. */
-  async kept(): Promise<string[]> { await this.leftOver(); return [...this.left.keys()]; }
+  async kept(): Promise<string[]> { await this.leftOver(); return [...this.left.keys(), ...await this.earlier?.kept() ?? []]; }
   /**
    * Their runs. Called before any is taken up (auto-memory's start), so none has left `left` yet. Rejects when a runner
    * may be there but could not be listed (auto-memory then removes none of the runs' files); none running kept none.
    */
-  async keptRuns(): Promise<string[]> { await this.leftOver(); return [...this.left.values()].flatMap((terminal) => { const runId = (terminal.meta as HeldMeta | undefined)?.session?.runId; return typeof runId === 'string' ? [runId] : []; }); }
+  async keptRuns(): Promise<string[]> { await this.leftOver(); return [...this.left.values()].flatMap((terminal) => { const runId = (terminal.meta as HeldMeta | undefined)?.session?.runId; return typeof runId === 'string' ? [runId] : []; }).concat(await this.earlier?.keptRuns() ?? []); }
   /** Their engines: an agent update waits while one of them runs (cli/agent-updates.ts). */
-  async keptEngines(): Promise<string[]> { await this.leftOver(); return [...this.left.values()].flatMap((terminal) => { const engine = (terminal.meta as HeldMeta | undefined)?.session?.engine; return typeof engine === 'string' ? [engine] : []; }); }
+  async keptEngines(): Promise<string[]> { await this.leftOver(); const here = [...this.left.values()].flatMap((terminal) => { const engine = (terminal.meta as HeldMeta | undefined)?.session?.engine; return typeof engine === 'string' ? [engine as string] : []; }); return [...here, ...await this.earlier?.keptEngines() ?? []]; }
 
   /**
    * What Trace's MCP servers (shared memory, channel tools) run with on Windows: the kit's copy of Electron, never
@@ -105,21 +121,27 @@ export class BackgroundRunner implements HeldTerminals {
    * `start` (a table with something to run). False when the runner does not run routines (an earlier one) or is not there.
    */
   async setRoutines(table: RunnerRoutine[], start: boolean, stop = false): Promise<boolean> {
+    // An earlier runner's table goes: two would each run every routine.
+    await this.earlier?.setRoutines([], false, stop);
     let client: RunnerClient; try { client = await this.connect(start); } catch { return false; }
     return client.setRoutines(table, stop);
   }
   /** The routine runs the runner made while Trace was away, from a runner already running; [] when none. */
   async firedRoutines(): Promise<{ runs: FiredRun[]; forget: (ids: string[]) => void }> {
-    let client: RunnerClient; try { client = await this.connect(false); } catch { return { runs: [], forget: () => {} }; }
-    return { runs: await client.fired() ?? [], forget: (ids) => client.forgetFired(ids) };
+    const before = await this.earlier?.firedRoutines() ?? { runs: [], forget: () => {} };
+    let client: RunnerClient; try { client = await this.connect(false); } catch { return before; }
+    return { runs: [...before.runs, ...await client.fired() ?? []], forget: (ids) => { before.forget(ids); client.forgetFired(ids); } };
   }
   /** Stops these bots' routine runs in a runner already running (a pause): their records once ended; false from an earlier runner that cannot; null when it cannot say. */
   async cancelRoutines(stops: RoutineStop[]): Promise<FiredRun[] | null | false> {
-    let client: RunnerClient; try { client = await this.connect(false); } catch { return null; }
-    return client.cancelRoutines(stops);
+    const before = this.earlier?.client?.connected ? await this.earlier.cancelRoutines(stops) : undefined;
+    let client: RunnerClient; try { client = await this.connect(false); } catch { return before ?? null; }
+    const now = await client.cancelRoutines(stops);
+    // Either one that could not say, or cannot, is the answer for both.
+    return before === undefined ? now : Array.isArray(before) && Array.isArray(now) ? [...before, ...now] : Array.isArray(before) ? now : before;
   }
   /** Lets go of the runner, which keeps every terminal running. */
-  close() { this.client?.close(); this.client = null; }
+  close() { this.client?.close(); this.client = null; this.earlier?.close(); }
 
   private leftOver(): Promise<void> {
     if (this.listed) return this.listed;
@@ -149,6 +171,8 @@ export class BackgroundRunner implements HeldTerminals {
   }
 
   private async open(start: boolean): Promise<RunnerClient> {
+    // The earlier runner first, so its kit is known and stays. One that is there but did not answer: no kit goes this time.
+    let unknown = false; if (this.earlier) try { await this.earlier.connect(false); } catch (error) { unknown = !noRunner(error); }
     const secret = runnerSecret(this.place);
     const attempt = async () => { const client = new RunnerClient(this.place.address, secret); const welcome = await client.connect(); return { client, welcome }; };
     // Each protocol has its own address (kit.ts), so what answers here speaks this one.
@@ -165,7 +189,7 @@ export class BackgroundRunner implements HeldTerminals {
     client.onLost = () => { if (this.client === client) { this.client = null; this.left.clear(); this.taken.clear(); this.onProblem?.('The background runner stopped, and the channels it held ended with it.'); } };
     this.client = client; if (welcome.home) this.home = welcome.home;
     this.program = welcome.program ?? null; if (!welcome.program && process.platform === 'darwin') void commandLine(welcome.pid).then((line) => { if (this.client === client && line) this.program = line; });
-    try { removeOldKits(this.place, [...this.made, ...(welcome.home ? [welcome.home] : [])]); } catch { /* Tried again next time. */ }
+    if (this.newest && !unknown) try { removeOldKits(this.place, [...this.made, ...this.homes]); } catch { /* Tried again next time. */ }
     // The servers' copies are made now, in the answering runner's kit, not at the first channel's start: they are read
     // from the app's folder, which an update under way may already be removing by then.
     this.serverScripts();

@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
 const { removeFolder } = require('./lib/cleanup.cjs');
-const { tileControl } = require('./lib/navigate.cjs');
+const { tileControl, openProject, showGrid } = require('./lib/navigate.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -31,9 +31,9 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
   let app;
   try {
     ({ app } = await open()); let page = await app.firstWindow();
-    await page.waitForSelector('.tr-empty, .session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
-    await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
+    await openProject(page); await page.waitForSelector('.session-tile');
     await channel(page).getByRole('button', { name: 'Start channel', exact: true }).click();
     await channel(page).locator('.xterm-rows').filter({ hasText: 'READY' }).waitFor();
     await type(page, 'before-crash'); await channel(page).locator('.xterm-rows').filter({ hasText: 'ECHO:before-crash' }).waitFor();
@@ -59,6 +59,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
     if (process.env.RUNNER_SMOKE_DEBUG) console.log(require('node:child_process').execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | ? { $_.CommandLine -like '*${path.basename(root)}*' -or $_.Name -like 'Trace Runner*' } | % { "$($_.ProcessId) $($_.Name) $($_.CommandLine.Substring(0, [Math]::Min(160, $_.CommandLine.Length)))" }`]).toString());
 
     ({ app, page } = await open());
+    await showGrid(page);
     // The channel is taken up, not started again: what it wrote before is on screen, and it answers.
     await channel(page).locator('.xterm-rows').filter({ hasText: 'ECHO:before-crash' }).waitFor();
     await type(page, 'after-reopen'); await channel(page).locator('.xterm-rows').filter({ hasText: 'ECHO:after-reopen' }).waitFor();

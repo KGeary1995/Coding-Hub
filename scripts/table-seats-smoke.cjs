@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
-const { addChannel, startTable, tileControl } = require('./lib/navigate.cjs');
+const { addChannel, startTable, tileControl, openProject, channelMenu } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 
@@ -38,7 +38,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
   const launch = async () => {
     app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000);
     page.on('pageerror', (error) => errors.push(error.stack ?? String(error)));
-    await page.waitForSelector('.tr-empty, .session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
   };
   /** Closes Trace. One that does not end is stopped and fails the test, which would otherwise wait for ever (a question open at the quit). */
   const closeApp = async () => {
@@ -66,7 +66,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
   try {
     await launch();
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
-    await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
+    await openProject(page); await page.waitForSelector('.session-tile');
     const firstTiles = await page.locator('.session-tile').count();
 
     // 1. A discussion with three seats: Claude Code, Codex and a second Codex named Tests, with instructions of its own.
@@ -148,7 +148,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await roles(tile).filter({ hasText: 'Tests' }).waitFor({ state: 'attached' }); assert.match((await roles(tile).textContent()).trim(), /^Claude Code edits files · Codex Reviewer and Tests review$/);
 
     // 4. Save as preset: a three-seat table kept as "Smoke trio", offered under "Yours", then deleted.
-    await page.getByRole('button', { name: 'New channel', exact: true }).click(); await page.getByRole('menuitem', { name: 'Round Table: discuss', exact: true }).click();
+    await channelMenu(page); await page.getByRole('menuitem', { name: 'Round Table: discuss', exact: true }).click();
     panel = page.locator('dialog.table-setup'); await panel.waitFor();
     assert.equal(await panel.locator('optgroup[label="Yours"]').count(), 0, 'no saved table yet');
     await panel.getByRole('button', { name: 'Add seat', exact: true }).click();
@@ -163,7 +163,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await panel.getByLabel('Name for a saved table', { exact: true }).fill('Smoke trio');
     await panel.getByRole('button', { name: 'Save as preset', exact: true }).click(); await panel.getByRole('status').filter({ hasText: 'Saved as one of your tables.' }).waitFor();
     await panel.getByRole('button', { name: 'Close', exact: true }).click(); await panel.waitFor({ state: 'detached' });
-    await page.getByRole('button', { name: 'New channel', exact: true }).click(); await page.getByRole('menuitem', { name: 'Round Table: discuss', exact: true }).click();
+    await channelMenu(page); await page.getByRole('menuitem', { name: 'Round Table: discuss', exact: true }).click();
     panel = page.locator('dialog.table-setup'); await panel.waitFor();
     assert.deepEqual(await panel.locator('optgroup[label="Yours"] option').allTextContents(), ['Smoke trio · discussion'], 'the saved table is offered under Yours');
     await panel.getByLabel('Table', { exact: true }).selectOption({ label: 'Smoke trio · discussion' });

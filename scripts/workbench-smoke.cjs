@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, addChannel, tileControl } = require('./lib/navigate.cjs');
+const { openView, addChannel, tileControl, showGrid } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async () => {
@@ -24,8 +24,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   let app;
   const native = async (page, method, request) => { const result = await page.evaluate(({ method, request }) => window.codingHub[method](request), { method, request }); assert.equal(result.ok, true, result.error?.message); return result.value; };
   try {
-    app = await _electron.launch({ executablePath: require('electron'), args, env }); let page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile');
-    await page.getByRole('button', { name: 'Use channels without a project', exact: true }).click(); assert.equal(await page.locator('.tr-empty').count(), 0);
+    app = await _electron.launch({ executablePath: require('electron'), args, env }); let page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
+    await page.getByRole('button', { name: 'Use channels without a project', exact: true }).click(); assert.equal(await page.locator('.tr-empty').count(), 0); await showGrid(page);
     await (await tileControl(page, 'Engine settings for channel 1')).click();
     await page.locator('.session-tile').first().getByLabel('Working folder', { exact: true }).selectOption('independent');
     await page.locator('.session-tile').first().getByLabel('Repository path', { exact: true }).fill(project);
@@ -33,7 +33,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await page.locator('.tr-empty').count(), 0);
     await page.evaluate(() => localStorage.removeItem('coding-hub-setup-complete'));
     await openView(page, 'Projects');
-    await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+    await openView(page, 'Workspace');
     await page.waitForFunction(() => localStorage.getItem('coding-hub-setup-complete') === 'true');
     assert.equal(await page.locator('.tr-empty').count(), 0, 'An independent repository also completes project setup');
     await openView(page, 'AI coaching');
@@ -96,15 +96,19 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await tile.getByRole('status', { name: 'Channel 3 needs you', exact: true }).textContent(), 'Needs you');
     assert.equal(await tile.getAttribute('data-state'), 'waiting');
     const toast = page.locator('.tr-toast.waiting');
-    // Its tile is on screen and says so itself (the strip, the badge), so no notice is drawn; the status bar always says it,
-    // in Needs you, its only alert (the chip's tooltip names what waits).
+    // The sidebar lists it under Needs you, on every page, so nothing lies over the page to say it again.
+    await openView(page, 'Changes'); assert.match(await page.locator('.tr-side-needing .tr-side-row').getAttribute('title'), /CH3 .*\nApproval requested: npm test/s); assert.equal(await toast.count(), 0, 'With the sidebar drawn a request raises no notice');
+    await openView(page, 'Workspace');
+    // With the sidebar hidden its tile says so itself (the strip, the badge), so no notice is drawn; the status bar always
+    // says it, in Needs you, its only alert (the chip's tooltip names what waits).
+    await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();
     assert.match(await page.locator('.needs-you-cell').getAttribute('title'), /CH3 needs approval/);
     assert.equal(await page.locator('.tr-sb-alert').count(), 0, 'The status bar has one alert, Needs you');
     assert.equal(await toast.count(), 0, 'A channel whose tile is on screen raises no notice');
     // On another page its tile is not on screen: the notice is drawn there, and leaves again back on the workspace.
-    await page.getByRole('button', { name: 'Changes', exact: true }).click();
+    await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('c');
     assert.match(await toast.textContent(), /CH3 needs approval.*Approval requested: npm test/);
-    await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+    await page.keyboard.press('g'); await page.keyboard.press('w');
     await tile.locator('.session-attention').waitFor(); await toast.waitFor({ state: 'detached' });
     // With another channel isolated, Needs you's Answer reveals the waiting channel and focuses its terminal.
     await (await tileControl(page, 'Isolate channel 1')).click();
@@ -116,7 +120,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForFunction(() => document.activeElement?.classList.contains('xterm-helper-textarea') && document.activeElement.closest('.session-tile')?.textContent.includes('Approval requested'));
     // Its tile is on screen again, so the notice has left.
     await toast.waitFor({ state: 'detached' });
-    await (await tileControl(page, 'Restore grid')).click();
+    await page.getByRole('button', { name: 'Show the sidebar', exact: true }).click(); await showGrid(page);
     await page.waitForFunction(() => document.querySelectorAll('.session-tile').length === 3);
     await tile.getByRole('button', { name: 'Answer in terminal', exact: true }).click(); await page.keyboard.type('y'); await page.keyboard.press('Enter');
     await tile.locator('.session-attention').waitFor({ state: 'detached' });
@@ -143,7 +147,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await tile.getByRole('button', { name: 'Use Codex CLI defaults', exact: true }).click();
     assert.ok((await tile.textContent()).includes('Model and reasoning overrides cleared'));
     await app.close(); app = null;
-    app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile');
+    app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     assert.equal(await page.locator('.tr-empty').count(), 0); assert.equal((await native(page, 'coaching', { action: 'list' })).length, 1);
     console.log('PASS: coding tiles, curated coaching selection/review/consent, separate idle report channel, explicit request delivery, approval requests answered in the terminal, visible alternate-screen Codex failures, default-settings recovery, and persistent setup dismissal. Fixture CLIs; provider outcomes are not measured.');
   } catch (error) {

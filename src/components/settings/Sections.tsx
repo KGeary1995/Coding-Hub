@@ -139,7 +139,7 @@ function AlertsSection() {
   const advanced = useAdvanced();
   return <>
     <SettingsCard title="Alerts" icon={Bell}><PrefSwitch field="alerts" label="Desktop notifications" hint="When a channel needs you or fails while Trace is not in front, or a limit gets close." /><QuietHoursRows /></SettingsCard>
-    <SettingsCard title="Daily budget" icon={Coins} caption="Plan limits are Claude's and Codex's own session and weekly limits, as shown in the status bar.">
+    <SettingsCard title="Daily budget" icon={Coins} caption="Plan limits are Claude's and Codex's own session and weekly limits, as shown at the foot of the sidebar.">
       <PrefNumber field="dailyTokens" label="Daily token budget" min={1} max={1e12} whole empty="none" step={1000} unit="tokens" placeholder="For example 2000000" hint="New tokens today on all your computers. Leave empty for none." />
       <PrefNumber field="dailyCost" label="Daily cost budget in USD" min={0.01} max={1e6} empty="none" step={0.5} unit="USD" placeholder="For example 20" hint="Uses your model rates. Leave empty for none." />
       <PrefNumber field="limitWarning" label="Warn at this share of a budget or plan limit (%)" min={50} max={99} whole empty="unset" unit="%" placeholder="80" hint="Trace warns once at that share and again when it is reached. Leave empty for 80." />

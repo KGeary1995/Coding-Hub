@@ -5,7 +5,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
-const { openView, openSettings, addChannel, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, tileControl, openProject, channelMenu } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async () => {
@@ -40,7 +40,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   const wb = (page, request) => native(page, 'workbench', request);
   async function launch() {
     app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', (e) => errors.push(e.message));
-    await page.waitForSelector('.tr-empty, .session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false }); });
     await page.evaluate(() => { window.events = []; window.usages = []; window.codingHub.onSessionEvent((e) => window.events.push(e)); window.codingHub.onUsage((e) => window.usages.push(e)); });
     return page;
@@ -52,7 +52,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     if (process.platform !== 'win32') await fs.writeFile(path.join(bin,'gh'), '#!/usr/bin/env node\nconst fs=require("node:fs");const args=process.argv.slice(2);if(args[0]!=="pr"||args[1]!=="create")process.exit(1);fs.writeFileSync('+JSON.stringify(path.join(root,'pr-body.txt'))+',fs.readFileSync(args[args.indexOf("--body-file")+1],"utf8"));console.log("https://github.com/fixture/project/pull/42");', {mode:0o755});
     let page=await launch();
     await app.evaluate(({dialog},folder)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[folder]});},project);
-    await page.getByRole('button',{name:'Open project',exact:true}).click();
+    await openProject(page);
     const tile=page.locator('.session-tile').nth(1);
     await (await tileControl(page, 'Engine settings for channel 2')).click();
     await tile.getByText('Channel name & budget alerts',{exact:true}).click();
@@ -87,7 +87,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForTimeout(500);assert.equal(await page.getByRole('option').filter({hasText:'Sample plugin:'}).count(),0,'a plugin turned off has no actions');await page.keyboard.press('Escape');
     await page.getByLabel('Sample plugin on',{exact:true}).check();await openView(page,'Workspace');
     // A plugin tile (+ Channel): a channel running the plugin's tile program, found by Trace in the installed manifest.
-    await page.getByRole('button',{name:'New channel',exact:true}).click();await page.getByRole('menuitem',{name:'Sample board (Sample plugin)',exact:true}).click();
+    await channelMenu(page);await page.getByRole('menuitem',{name:'Sample board (Sample plugin)',exact:true}).click();
     const board=page.locator('.session-tile').filter({hasText:'Sample board'});await board.getByRole('button',{name:'Start channel',exact:true}).click();
     await board.locator('.xterm-rows').filter({hasText:'TILE READY fixture.sample'}).waitFor();await board.locator('.xterm-helper-textarea').focus();await page.keyboard.type('hi board');await page.keyboard.press('Enter');await board.locator('.xterm-rows').filter({hasText:'TILE GOT hi board'}).waitFor();
     await (await tileControl(board,'Stop')).click();await page.waitForFunction(()=>![...document.querySelectorAll('.session-tile')].some((tile)=>tile.textContent.includes('Sample board')&&tile.getAttribute('data-status')==='running'));
@@ -190,7 +190,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await wb(page,{action:'verification-save',name:'Template check',directory:project,steps:[{label:'Check',tool:'npm',args:['run','check']}],timeoutSeconds:15});
     await openView(page, 'Projects');await page.getByRole('heading',{name:'Project templates',exact:true}).waitFor();await page.getByText('Save the current workspace as a template',{exact:true}).click();await page.getByLabel('Template name',{exact:true}).fill('Paired implementation');await page.getByRole('button',{name:'Save project template',exact:true}).click();await page.getByRole('heading',{name:'Paired implementation',exact:true}).waitFor();
     const templates=await wb(page,{action:'flow-templates'});assert.equal(templates[0].checks.length,1);assert.ok(templates[0].workspace.sessions.every((session)=>!session.config.resumeId&&!session.preparedRequest));
-    const target=path.join(root,'new-project');await fs.mkdir(target);await page.getByRole('button',{name:'Use template',exact:true}).click();await page.getByLabel('Template target folder',{exact:true}).fill(target);await page.getByRole('button',{name:'Review and apply template',exact:true}).click();await page.waitForSelector('.tr-empty, .session-tile');restored=await native(page,'loadWorkspace');assert.equal(restored.workspace.rootDirectory,target);assert.equal(restored.workspace.sessions[1].budget.tokens,100);assert.ok((await wb(page,{action:'verification-list'})).profiles.some((item)=>item.directory===target));assert.ok((await fs.readFile(path.join(target,'CLAUDE.md'),'utf8')).includes('needle rules'));
+    const target=path.join(root,'new-project');await fs.mkdir(target);await page.getByRole('button',{name:'Use template',exact:true}).click();await page.getByLabel('Template target folder',{exact:true}).fill(target);await page.getByRole('button',{name:'Review and apply template',exact:true}).click();await page.waitForSelector('.tr-empty, .session-tile, .tr-new');restored=await native(page,'loadWorkspace');assert.equal(restored.workspace.rootDirectory,target);assert.equal(restored.workspace.sessions[1].budget.tokens,100);assert.ok((await wb(page,{action:'verification-list'})).profiles.some((item)=>item.directory===target));assert.ok((await fs.readFile(path.join(target,'CLAUDE.md'),'utf8')).includes('needle rules'));
     // A verification profile is edited in place (1.31.5; before, only copied to a new one).
     await openView(page,'Verification profiles');const profileCount=(await wb(page,{action:'verification-list'})).profiles.length;const card=page.locator('.verification-profile').filter({hasText:'Template check'}).first();await card.getByRole('button',{name:'Edit',exact:true}).click();
     await page.getByRole('heading',{name:'Editing Template check',exact:true}).waitFor();await page.getByLabel('Verification profile name',{exact:true}).fill('Template check, edited');await page.getByRole('button',{name:'Save verification profile',exact:true}).click();

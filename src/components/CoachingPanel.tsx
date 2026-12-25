@@ -5,10 +5,11 @@ import { useEffect, useState } from 'react';
 import { ChartColumn, FileCheck, GraduationCap, Lightbulb, LoaderCircle, MessageSquareText, Plus, Trash2, CircleAlert } from 'lucide-react';
 import { coachingFindings, coachingPacket, type CoachingPrepared, type CoachingRequest, type CoachingResponse, type PromptExample } from '../../shared/coaching';
 import { createSession, arrangeTiles, useWorkspaceStore } from '../state/workspace-store';
+import { showAdded } from '../state/sidebar';
 import { useHubStore, formatNumber, dollars } from '../state/hub-store';
-import { MAX_CHANNELS } from '../../shared/schemas';
 import { ConfirmStep } from './ConfirmStep';
 import { COACHING_REQUEST } from '../runtime/coaching';
+import { makeRoom, placesNow } from '../runtime/finish-channel';
 
 /** A UTC day (2026-11-18) as a short date in the person's language; the days are grouped in UTC, so it is shown in UTC. */
 const dayLabel = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString([], { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -29,12 +30,12 @@ export function CoachingPanel() {
   async function prepare(engine: 'claude' | 'codex') {
     if (!approved || busy) return; setBusy(true); setError('');
     try {
-      if (useWorkspaceStore.getState().sessions.length >= MAX_CHANNELS) throw new Error('Close an idle channel to make room for a coaching channel.');
+      if (!placesNow()) throw new Error('Close an idle channel to make room for a coaching channel.');
       const prepared = await call({ action: 'prepare', report: approvedPacket ?? packet }) as CoachingPrepared;
-      const state = useWorkspaceStore.getState(); if (state.sessions.length >= MAX_CHANNELS) throw new Error('The workspace is now full. Your local report was kept. Close an idle channel and prepare again.');
+      if (!makeRoom()) throw new Error('The workspace is now full. Your local report was kept. Close an idle channel and prepare again.'); const state = useWorkspaceStore.getState();
       const session = createSession(engine, { mode: 'independent', cwd: prepared.directory }); session.title = engine === 'claude' ? 'Claude · AI coach' : 'Codex · AI coach';
       session.preparedRequest = { prompt: prepared.prompt, label: COACHING_REQUEST };
-      const sessions = [...state.sessions, session]; useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid', focusedSessionId: null, activeView: 'workspace' });
+      const sessions = [...state.sessions, session]; showAdded(() => useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid' }));
       // The new tile is scrolled into view and focused, so its next step is where the person looks (audit F13). Not Answer's
       // jump: that opens a channel's own project, and the report's folder would have replaced the person's project.
       setTimeout(() => { const tile = document.querySelector<HTMLElement>(`[data-session="${session.id}"]`); tile?.scrollIntoView({ block: 'nearest' }); tile?.focus({ preventScroll: true }); }, 100);

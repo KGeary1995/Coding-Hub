@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../../shared/workbench';
 import { MAX_CHANNELS } from '../../shared/schemas';
+import { useSidebar } from '../state/sidebar';
 import { arrangeTiles, createSession, useWorkspaceStore } from '../state/workspace-store';
 import { loadTasks, sendTask, useTaskStore } from '../state/task-store';
 import { scheduledRun, sendPreparedTask } from './scheduled-run';
@@ -143,6 +144,10 @@ describe('a scheduled run in the window', () => {
   it('with every channel taken, says so and adds nothing', async () => {
     host(); const sessions = Array.from({ length: MAX_CHANNELS }, () => createSession('shell')); useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid') });
     expect(await scheduledRun(request('claude'))).toBe(`This computer already has ${MAX_CHANNELS} channels. Close one there first.`); expect(find(CHANNEL)).toBeUndefined();
+  });
+  it('with every channel taken, takes the place of the one finished longest ago', async () => {
+    host(); const sessions = Array.from({ length: MAX_CHANNELS }, () => createSession('shell')); useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid') }); useSidebar.setState({ finished: [sessions[5].id, sessions[2].id] });
+    expect(await scheduledRun(request('claude'))).toBeUndefined(); expect(find(sessions[5].id)).toBeUndefined(); expect(find(sessions[2].id)).toBeDefined(); expect(find(CHANNEL)?.status).toBe('running'); useSidebar.setState({ finished: [] });
   });
   it('closes the job’s previous channel first, which frees its place', async () => {
     const { codingHub } = host(); const sessions = Array.from({ length: MAX_CHANNELS }, () => createSession('shell')); useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid') });

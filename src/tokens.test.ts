@@ -76,7 +76,7 @@ describe('the 1.72 audit of the workspace shell', () => {
   });
   it('draws what is current, chosen or pressed in system colours when Windows forces its colours (A9)', () => {
     const forced = ui.slice(ui.indexOf('@media (forced-colors: active)'));
-    expect(forced).toMatch(/\.active, \[aria-current="page"\]\) \{ box-shadow: none; border-bottom: 3px solid Highlight; \}/);
+    expect(forced).toMatch(/\[aria-current\]:not\(\[aria-current="false"\]\)/);
     expect(forced).toMatch(/\[aria-pressed="true"\]/); expect(forced).toMatch(/\.selected/); expect(forced).toMatch(/outline: 2px solid Highlight/);
   });
   it('makes the status bar’s chips 24 px tall, the least for a target (A7)', () => { expect(shell).toMatch(/\.tr-sb-cell \{ flex: none; height: 24px;/); });

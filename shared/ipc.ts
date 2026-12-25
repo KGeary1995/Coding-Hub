@@ -72,7 +72,9 @@ export interface RunningSession extends RunReference { docker?: true; cloud?: tr
   /** The account and conversation the host started it with instead of the window's (a bot chat's: docs/bots.md, 15.5); absent fields: none. */
   imposed?: { accountProfileId?: string; resumeId?: string };
   /** The start request's `firstRequest` went to the program as arguments, so it is not typed after. */
-  prompted?: true }
+  prompted?: true;
+  /** A chat the background runner kept that could not be taken up: it was stopped and started again as this run, so a reply it was writing was cut off. */
+  restarted?: true }
 /**
  * The shared rules Trace applied by itself to a channel's folder as it started (rules.ts launchRules), or took out of it
  * once they were cleared (`removed`). Only in the start's reply (startSession), never in its events.
@@ -167,7 +169,7 @@ export interface CodingHubHost {
    * The channels this window shows as Replied (all of them, each time they change), for phones and linked computers; with
    * them those its tiles show Ready (`ready`) and with a hierarchy plan at review (`review`), so those show the same (1.72).
    */
-  channelsDone(request: { sessionIds: string[]; ready?: string[]; review?: string[] }): Promise<HostResult<null>>;
+  channelsDone(request: { sessionIds: string[]; ready?: string[]; review?: string[]; finished?: string[] }): Promise<HostResult<null>>;
   /** A phone or a linked computer looked at a channel: its Done clears here too. */
   onChannelSeen(listener: (sessionId: string) => void): () => void;
   stopSession(request: RunReference): Promise<HostResult<null>>;
@@ -239,7 +241,7 @@ export function clipboardPreviewType(type: string, bytes: number): 'image/png' |
 }
 /** What a desktop notification opens: a channel here, another computer's tab, or Usage. */
 /** `section`: where in Settings an alert about a setting opens (Phone and computers for screen sharing and sync); `bot`: the bot the Bots page opens at (its chat needs you). */
-export type AlertTarget = { sessionId: string } | { computerId: string } | { view: 'usage' | 'settings' | 'skills' | 'tasks' | 'bots'; section?: SettingsSectionId; bot?: string };
+export type AlertTarget = { sessionId: string } | { computerId: string; /** Its channel there. */ channel?: string } | { view: 'usage' | 'settings' | 'skills' | 'tasks' | 'bots'; section?: SettingsSectionId; bot?: string };
 /** What the window reports about itself (windowHealthSchema): `ms` is how long a task or stall took, `detail` a short label. */
 export interface WindowHealthReport { kind: 'long-task' | 'stall' | 'context-lost' | 'context-restored'; ms?: number; detail?: string }
 export const IPC_CHANNELS = {

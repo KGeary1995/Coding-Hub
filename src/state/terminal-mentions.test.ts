@@ -10,7 +10,7 @@ afterEach(() => { useAgentStore.setState({ agents: [], loaded: false, error: '' 
 
 describe('the @name note in a terminal channel', () => {
   it('names the agents a sent line’s leading @names would seat in a chat', () => {
-    expect(terminalMentionNote('@Hermes fix the login form', [hermes])).toBe('@names add agents only in chat channels. Open a chat channel (+ Channel → Chat) to bring Hermes in.');
+    expect(terminalMentionNote('@Hermes fix the login form', [hermes])).toBe('@names add agents only in chat channels. Start a chat with New channel to bring Hermes in.');
     expect(terminalMentionNote('@HermesAgent-opus-5.5 look', [hermes])).toContain('to bring HermesAgent in.');
     expect(terminalMentionNote('@codex and @Claude, @gemini: compare', [hermes])).toContain('to bring Codex, Claude Code and Gemini in.');
   });

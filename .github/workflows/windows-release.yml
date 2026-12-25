@@ -83,6 +83,7 @@ jobs:
       - run: node scripts/screen-service-smoke.cjs
       - run: node scripts/phone-screen-smoke.cjs
       - run: node scripts/runner-smoke.cjs
+        timeout-minutes: 10
       - run: node scripts/runner-desktop-smoke.cjs
       - run: node scripts/close-window-smoke.cjs
       - run: npm run dist:win

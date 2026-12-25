@@ -38,13 +38,18 @@ function Highlight({ label, text }: { label: string; text: string }) {
 
 /**
  * Whether the command menu is open, and the scope it opens on: Ctrl+Shift+F (AccessibilityControls) opens it on Files,
- * since local search lives in the command field (the owner's top bar of 2026-12-09; until then Search was a menu item).
+ * since local search lives in the command field (until 2026-12-09 Search was a menu item).
  */
 /** `asked` counts each open, so asking again while it is open (Ctrl+Shift+F) switches it to that scope. */
 export const useCommandMenu = create<{ open: boolean; scope: CommandScope; asked: number }>(() => ({ open: false, scope: 'all', asked: 0 }));
 export const openCommandMenu = (scope: CommandScope = 'all') => useCommandMenu.setState((state) => ({ open: true, scope, asked: state.asked + 1 }));
-/** The channel that held the keyboard: the id of the tile around `focused`, or none (the top bar's button, a page). */
+/** The channel that held the keyboard: the id of the tile around `focused`, or none (the sidebar's button, a page). */
 export const openerChannel = (focused: { closest?: (selector: string) => { getAttribute: (name: string) => string | null } | null } | null): string | null => focused?.closest?.('.session-tile')?.getAttribute('data-session') ?? null;
+
+/** The command menu's button, in the sidebar; the menu itself is drawn over the whole window (App). */
+export function CommandTrigger() {
+  return <button className="command-trigger" title={`Search or run a command (${MOD_KEY} ⇧ P; ${MOD_KEY} ⇧ F searches files)`} onClick={() => openCommandMenu()}><Search className="command-trigger-icon" size={16} aria-hidden="true" /><span>Search or run a command</span><kbd aria-hidden="true">{MOD_KEY} ⇧ P</kbd></button>;
+}
 
 /** Ctrl ⇧ P: actions, live channels, project files and memory in one list (docs/design/trace, sheet 06). */
 export function CommandMenu() {
@@ -57,7 +62,7 @@ export function CommandMenu() {
   useEffect(() => { if (open) void workbench<PluginData>({ action: 'plugin-list' }).then((data) => setPlugins(data.plugins.filter((plugin) => plugin.enabled && !plugin.problem))).catch(() => setPlugins([])); }, [open]);
   /**
    * The channel whose terminal had the keyboard when the menu opened: a plugin's channel actions are about it. Read on
-   * every open, however it opened, so the top bar's button does not act on the channel of an earlier Ctrl+Shift+P.
+   * every open, however it opened, so the sidebar's button does not act on the channel of an earlier Ctrl+Shift+P.
    */
   const [opener, setOpener] = useState<string | null>(null);
   const [input, setInput] = useState('');
@@ -147,7 +152,7 @@ export function CommandMenu() {
       ...plugins.flatMap((plugin) => plugin.actions.filter((action) => action.context === 'workspace' || (action.context === 'channel' && opener) || (action.context === 'repository' && useWorkspaceStore.getState().activeView === 'diff' && rootDirectory))
         .map((action) => ({ id: `plugin-${plugin.id}-${action.id}`, label: `${plugin.name}: ${action.title}`, run: () => void workbench({ action: 'plugin-run', id: plugin.id, actionId: action.id, ...(action.context === 'channel' && opener ? { sessionId: opener } : {}), ...(action.context === 'repository' && rootDirectory ? { repository: rootDirectory } : {}) }).catch(() => {}) }))),
       { id: 'detect', label: 'Refresh local CLI detection', run: () => void refreshEngines() },
-      // Each linked computer's tab (1.31.5), as its tab in the top bar opens it.
+      // Each linked computer's tab (1.31.5), as its line in the sidebar opens it.
       ...computers.filter((computer) => computer.linked).map((computer) => ({ id: `computer-${computer.id}`, label: `Open ${computer.name}${computer.connected ? '' : ' (not connected)'}`, run: () => useWorkspaceStore.setState({ computerId: computer.id, activeView: 'computer' }) })),
       ...sessions.flatMap((session, index) => session.status === 'running'
         ? [{ id: `stop-${session.id}`, label: `Stop CH${index + 1} · ${channelNameNow(session)}`, run: () => void stopSession(session.id) }]
@@ -180,7 +185,7 @@ export function CommandMenu() {
     else if (event.key === 'Enter') { event.preventDefault(); run(items[selected]); }
   };
   const groups = GROUP_ORDER.map((group) => ({ group, entries: items.map((item, index) => ({ item, index })).filter(({ item }) => item.group === group) })).filter(({ entries }) => entries.length);
-  return <><button className="command-trigger" title={`Search or run a command (${MOD_KEY} ⇧ P; ${MOD_KEY} ⇧ F searches files)`} onClick={() => openCommandMenu()}><Search className="command-trigger-icon" size={16} aria-hidden="true" /><span>Search or run a command</span><kbd aria-hidden="true">{MOD_KEY} ⇧ P</kbd></button>
+  return <>
     {open && <div className="command-backdrop tr-scrim" onClick={() => setOpen(false)}>
       <section ref={dialog} className="command-menu tr-command" role="dialog" aria-modal="true" aria-label="Workspace commands" onClick={(event) => event.stopPropagation()}>
         <div className="tr-command-input"><Search size={16} aria-hidden="true" />

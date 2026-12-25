@@ -2,8 +2,9 @@ import type { BotRunRequest, BotView } from '../../shared/bots';
 import { jumpToChannel } from '../components/shell/StatusBar';
 import type { Session } from '../../shared/types';
 import { botChatConfig } from '../../shared/bot-chat';
-import { arrangeTiles, channelsFullNote, createSession, useWorkspaceStore } from '../state/workspace-store';
+import { arrangeTiles, createSession, useWorkspaceStore } from '../state/workspace-store';
 import { chatBusy, chatDrafts, useChatStore } from '../state/chat-store';
+import { roomNote } from './finish-channel';
 import { startSession } from './use-native-host';
 import { sendWhenReady } from './start-order';
 import { sendToChannel } from './send-to-channel';
@@ -32,10 +33,10 @@ export async function openBotChat(bot: BotView): Promise<string | null> {
 
 /** Makes the bot's chat channel when it is not there, or sets a stopped one to the bot's settings, and starts it; why not, or null. */
 async function prepareChat(request: Pick<BotRunRequest, 'sessionId' | 'title' | 'engine' | 'directory' | 'permissions' | 'memoryKey' | 'profile'>): Promise<string | null> {
-  const state = useWorkspaceStore.getState(); if (!state.persistenceReady) return 'Trace was still opening its workspace.';
+  if (!useWorkspaceStore.getState().persistenceReady) return 'Trace was still opening its workspace.';
   const session = sessionOf(request.sessionId);
   if (!session) {
-    const full = channelsFullNote(state.sessions); if (full) return full;
+    const full = roomNote(); if (full) return full; const state = useWorkspaceStore.getState();
     const made = createSession(request.engine.engine, { mode: 'independent', cwd: request.directory }, request.engine.engine === 'custom' ? { id: request.engine.agent, name: request.title } : undefined);
     made.id = request.sessionId; made.title = request.title; made.config = botChatConfig(request, made.config);
     const sessions = [...state.sessions, made]; useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, state.layoutMode) });

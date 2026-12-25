@@ -35,13 +35,22 @@ function computer() {
     if (request.action === 'pause' || request.action === 'resume') { target.paused = request.action === 'pause'; target.state = target.paused ? 'paused' : 'idle'; target.doing = target.paused ? 'Paused' : 'Ready'; }
     if (request.action === 'team-pause' || request.action === 'team-resume') { team.paused = request.action === 'team-pause'; for (const item of state.bots.filter((bot) => bot.teamKey === team.key)) { item.state = team.paused || item.paused ? 'paused' : 'idle'; item.doing = item.paused ? 'Paused' : team.paused ? 'Paused with the team' : 'Ready'; if (team.paused) item.teamPaused = true; else delete item.teamPaused; } }
     if (request.action === 'lesson-approve') { delete target.waiting; delete target.needs; target.doing = 'Ready'; } return {}; };
+  const asks = () => state.bots.filter((item) => item.waiting).map((item) => ({ botId: item.id, name: item.name, team: 'Payments', asks: 'Wants to keep a lesson' }));
+  let listed = []; const told = () => `event: channels\ndata: ${JSON.stringify(listed)}\n\n`;
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://x'); const answer = (status, value) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)); };
     if (request.headers.authorization !== `Bearer ${TOKEN}`) return answer(401, { error: 'Not paired.' });
     let body = ''; for await (const part of request) body += part; const sent = body ? JSON.parse(body) : null; if (request.method === 'POST') asked.push({ path: url.pathname, sent });
-    if (url.pathname === '/api/stream') { response.writeHead(200, { 'Content-Type': 'text/event-stream' }); response.write('event: channels\ndata: []\n\n'); return; }
+    if (url.pathname === '/api/stream') { response.writeHead(200, { 'Content-Type': 'text/event-stream' }); response.write(told()); made.say = (channels) => { listed = channels; response.write(told()); }; return; }
     if (url.pathname === '/api/bots') { made.lists += 1; return answer(200, state); }
     if (url.pathname === '/api/bot-chats') return answer(200, chats());
+    if (url.pathname === '/api/bot-asks') return answer(200, asks());
+    // Its projects, and a channel added in one of them, set, started and written to from here.
+    if (url.pathname === '/api/projects') return answer(200, { projects: [{ directory: '/work/payments', name: 'payments', open: true }, { directory: '/work/site', name: 'site', open: false }] });
+    if (url.pathname === '/api/channel-add') { made.say([...listed, { sessionId: 'there-new', channel: 9, title: 'Codex', engine: sent.engine, runId: null, running: false, attention: null, cols: null, rows: null, chat: true, directory: sent.directory }]); return answer(200, { ok: true }); }
+    if (url.pathname === '/api/channel-settings') { made.say(listed.map((item) => item.sessionId === sent.sessionId ? { ...item, title: sent.title } : item)); return answer(200, { sessionId: sent.sessionId, title: sent.title, engine: 'codex', chat: true, running: false, permissions: sent.permissions, models: [] }); }
+    if (url.pathname === '/api/control') { made.say(listed.map((item) => item.sessionId === sent.sessionId ? { ...item, running: true, runId: uuid('run-new') } : item)); return answer(200, { ok: true }); }
+    if (url.pathname === '/api/chat') return answer(200, { ok: true });
     if (url.pathname === '/api/bot-room') return answer(200, room(url.searchParams.get('team')));
     if (url.pathname === '/api/bot-room-send') { messages.push({ kind: 'person', id: uuid(`p${messages.length}`), at: ago(0), text: sent.text, ask: sent.text }); return answer(200, room(sent.team)); }
     if (url.pathname === '/api/bot-room-stop') { messages.find((item) => item.id === sent.work).state = 'stopped'; return answer(200, { ...room(sent.team), stopped: { running: true, waiting: 0 } }); }
@@ -56,17 +65,23 @@ function computer() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'hub-linked-bots-'))); const storage = path.join(root, 'storage'); await fs.mkdir(storage, { recursive: true }); if (SHOTS) await fs.mkdir(SHOTS, { recursive: true });
   const other = await computer();
   await fs.writeFile(path.join(storage, 'linked-computers.json'), JSON.stringify([{ id: MAC, name: 'Test-Mac', url: other.url, token: TOKEN, linkedAt: new Date().toISOString() }]));
-  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_STORAGE_DIR: storage, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex') }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_STORAGE_DIR: storage, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), CODING_HUB_TEST_SCREEN_PORT: '9' }; delete env.ELECTRON_RUN_AS_NODE;
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'];
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
   let app;
   try {
-    app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(15000); await page.waitForSelector('.tr-empty, .session-tile');
+    app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(15000); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     const size = async (width, height) => { await app.evaluate(({ BrowserWindow }, box) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(320, 320); window.setContentSize(box.width, box.height); }, { width, height }); await page.waitForFunction((wide) => Math.abs(innerWidth - wide) < 3, width); };
     const shot = async (name) => { if (!SHOTS) return; await page.waitForTimeout(300); const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')); await fs.writeFile(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64')); };
     /** Nothing is wider than the tab: a part cut off at its edge fails here, whatever the size. */
     const fits = async (what) => { const wide = await page.evaluate(() => [...document.querySelectorAll('.linked-computer, .linked-bots, .linked-bots-body, .linked-bot-roster, .linked-bots-main, .linked-bot-panel')].filter((node) => node.offsetParent && node.scrollWidth > node.clientWidth + 1).map((node) => node.className)); assert.deepEqual(wide, [], `${what}: nothing runs off its side`); };
-    await size(1440, 900); await page.locator('.tr-computer-tab', { hasText: 'Test-Mac' }).click();
+    await size(1440, 900);
+    // Its bots that wait are under Needs you here, each once; a row opens that computer's page at the bot.
+    const needing = page.locator('.tr-side-needing'); await needing.getByText('Tess on Test-Mac needs you', { exact: true }).waitFor(); await needing.getByText('Wants to keep a lesson.', { exact: true }).waitFor(); assert.equal(await needing.locator('.tr-side-row').count(), 2); await shot('1440-needs-bots');
+    await needing.getByText('Vera on Test-Mac', { exact: true }).click(); await page.getByRole('region', { name: 'Vera on Test-Mac', exact: true }).waitFor(); await page.locator('.tr-computer').getByText('2 waiting', { exact: true }).waitFor();
+    await needing.getByText('Tess on Test-Mac needs you', { exact: true }).click(); await page.getByRole('region', { name: 'Tess on Test-Mac', exact: true }).waitFor();
+    await page.getByRole('navigation', { name: "Test-Mac's views", exact: true }).getByRole('button', { name: 'Channels', exact: true }).click(); await page.locator('.linked-bot-chats').getByText('Tess', { exact: false }).first().waitFor(); await page.getByRole('navigation', { name: "Test-Mac's views", exact: true }).getByRole('button', { name: 'Bots', exact: true }).click(); await page.getByRole('region', { name: 'Payments team room on Test-Mac', exact: true }).waitFor();
+    await page.getByRole('link', { name: 'Trace home', exact: true }).click(); await page.locator('.tr-side-row.tr-computer', { hasText: 'Test-Mac' }).click();
     const views = page.getByRole('navigation', { name: "Test-Mac's views", exact: true }); await shot('1440-channels');
     await views.getByRole('button', { name: 'Bots', exact: true }).click();
     const list = page.getByRole('navigation', { name: 'Teams and bots on Test-Mac', exact: true }); const row = (name) => list.locator('.bot-member').filter({ has: page.locator('b', { hasText: new RegExp(`^${name}$`) }) });
@@ -87,10 +102,34 @@ function computer() {
     await list.getByRole('button', { name: 'Pause the team Website', exact: true }).click(); await list.getByRole('button', { name: 'Resume the team Website', exact: true }).waitFor(); await row('Max').getByText('Paused with the team', { exact: true }).waitFor();
     assert.deepEqual(other.asked.filter((item) => item.path === '/api/bot-action').map((item) => item.sent.action), ['lesson-approve', 'pause', 'team-pause'], 'Each change is asked of that computer once');
     // Other sizes: beside each other down to a small window; narrower, the list, then what is chosen with a way back.
-    for (const [width, height] of [[2560, 1440], [1024, 700]]) { await size(width, height); await fits(`${width}`); await shot(`${width}-skills`); await list.getByRole('button', { name: 'Open Payments’s team room', exact: true }).click(); await room.getByRole('textbox').waitFor(); await fits(`${width} room`); await shot(`${width}-room`); }
+    for (const [width, height] of [[2560, 1440], [1180, 760]]) { await size(width, height); await fits(`${width}`); await shot(`${width}-skills`); await list.getByRole('button', { name: 'Open Payments’s team room', exact: true }).click(); await room.getByRole('textbox').waitFor(); await fits(`${width} room`); await shot(`${width}-room`); }
     await size(640, 800); await room.getByRole('button', { name: 'Bots', exact: true }).click(); await list.waitFor(); assert.equal(await room.isVisible(), false, 'The list alone'); await fits('Narrow list'); assert.equal(await views.evaluate((node) => node.scrollWidth <= node.clientWidth), true, 'Every view is in sight in a small window'); await shot('640-list');
     await row('Tess').click(); const tess = page.getByRole('region', { name: 'Tess on Test-Mac', exact: true }); await tess.waitFor(); assert.equal(await list.isVisible(), false, 'The bot alone'); await fits('Narrow bot'); await shot('640-bot');
     await views.getByRole('button', { name: 'Channels', exact: true }).click(); await page.getByText('No channels on Test-Mac', { exact: true }).waitFor();
-    console.log('PASS: another computer’s Bots on its tab (teams, rooms, what each bot is doing, a lesson, skills, pauses, four window sizes, the way back).');
+    // Its channels: one marked finished there is put away here too, and is not counted.
+    await size(1440, 900); const channel = (number, more) => ({ sessionId: `there-${number}`, channel: number, title: `Work ${number}`, engine: 'claude', runId: null, running: false, attention: null, cols: null, rows: null, chat: true, ...more });
+    const list3 = [channel(1, {}), channel(2, { finished: true, failed: 'exit 1' }), channel(3, { running: true, runId: 'r3' })]; other.say(list3);
+    const grid = page.locator('.linked-grid .linked-tile'); await grid.nth(1).waitFor(); assert.equal(await grid.count(), 2, 'The finished one has no tile'); await page.locator('.tr-computer').getByText('Connected · 2 channels', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '1 finished', exact: true }).click(); await grid.nth(2).getByText('Finished', { exact: true }).waitFor(); await shot('1440-finished'); await page.getByRole('button', { name: 'Hide finished', exact: true }).click();
+    // Its channels are listed under its row once asked for, the finished ones put away there too; one opens its page at it.
+    const mac = page.locator('[data-computer="Test-Mac"]'); assert.equal(await mac.locator('[data-there]').count(), 0); await mac.getByRole('button', { name: 'Channels on Test-Mac', exact: true }).click(); assert.deepEqual(await mac.locator('[data-there] .tr-side-title').allTextContents(), ['Work 1', 'Work 3']);
+    await mac.getByRole('button', { name: '1 finished', exact: true }).click(); assert.equal(await mac.locator('[data-there]').count(), 3); await shot('1440-listed'); await mac.getByRole('button', { name: 'Hide finished', exact: true }).click();
+    await views.getByRole('button', { name: 'Bots', exact: true }).click(); await mac.locator('[data-there="there-3"]').click(); await page.waitForFunction(() => document.activeElement?.getAttribute('data-linked') === 'there-3');
+    // Its screen has the window's whole width; the sidebar lies over it when asked for, and Needs you there still says what waits.
+    const wide = () => page.evaluate(() => document.querySelector('.linked-computer').getBoundingClientRect().left); assert.ok(await wide() > 200);
+    await views.getByRole('button', { name: 'Screen', exact: true }).click(); await page.locator('.tr-sidebar').waitFor({ state: 'detached' }); assert.ok(await wide() < 20, 'The screen starts at the window’s edge'); await shot('1440-screen');
+    await page.getByRole('button', { name: 'Show the sidebar', exact: true }).click(); await page.locator('.app-shell.drawer > .tr-sidebar').waitFor(); assert.ok(await wide() < 20, 'The sidebar over it moves nothing'); await shot('1440-screen-sidebar');
+    // A channel there that needs the person: its row leaves the screen for the channel itself, with the focus.
+    other.say([...list3.slice(0, 2), { ...list3[2], attention: 'Approve Bash: npm test' }]); await page.locator('.tr-side-needing').getByText('Test-Mac CH3 needs approval', { exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-linked') === 'there-3'); await page.locator('.app-shell:not(.drawer) > .tr-sidebar').waitFor(); assert.ok(await wide() > 200, 'The sidebar is beside the page again');
+    assert.equal(await views.getByRole('button', { name: 'Channels', exact: true }).getAttribute('aria-current'), 'page'); await shot('1440-need');
+    // A new channel started there from here: in one of its projects, named and at its level before it starts, then told the job. A project's own + is this computer's again.
+    await page.getByRole('button', { name: /^New channel/ }).first().click(); await page.getByText('Use channels without a project', { exact: true }).click(); await page.getByLabel('Computer', { exact: true }).selectOption({ label: 'Test-Mac' }); await page.getByLabel('Project', { exact: true }).selectOption({ label: 'site' }); assert.equal(await page.getByLabel('Where it works', { exact: true }).count(), 0, 'Its own copy is not offered there');
+    assert.deepEqual(await page.getByLabel('Agent and account', { exact: true }).locator('option').allTextContents(), ['Claude Code', 'Codex', 'Gemini']); await page.getByLabel('Agent and account', { exact: true }).selectOption({ label: 'Codex' }); await page.getByLabel('What it may do', { exact: true }).selectOption('ask');
+    await page.locator('.tr-new textarea').fill('Fix the footer links'); await shot('1440-start-there'); await size(700, 800); assert.equal(await page.evaluate(() => document.querySelector('.tr-new').scrollWidth <= document.querySelector('.tr-new').clientWidth), true); await shot('700-start-there'); await size(1440, 900);
+    const from = other.asked.length; await page.locator('.tr-new textarea').press('Enter'); await page.waitForFunction(() => document.activeElement?.getAttribute('data-linked') === 'there-new'); await mac.locator('[data-there="there-new"]').getByText('Fix the footer links', { exact: true }).waitFor(); await shot('1440-started-there');
+    assert.deepEqual(other.asked.slice(from).filter((item) => ['/api/channel-add', '/api/channel-settings', '/api/control', '/api/chat'].includes(item.path)).map((item) => item.sent), [{ engine: 'codex', chat: true, directory: '/work/site' }, { sessionId: 'there-new', title: 'Fix the footer links', permissions: 'ask' }, { sessionId: 'there-new', control: 'start' }, { action: 'send', sessionId: 'there-new', runId: uuid('run-new'), text: 'Fix the footer links', images: [] }]);
+    await page.getByRole('button', { name: /^New channel/ }).first().click(); assert.equal(await page.getByLabel('Computer', { exact: true }).inputValue(), '', 'The next one starts here again'); assert.equal(await page.locator('.tr-new textarea').inputValue(), '');
+    console.log('PASS: another computer’s Bots on its tab (teams, rooms, what each bot is doing, a lesson, skills, pauses, four window sizes, the way back), a finished channel put away, its screen’s width, a channel there that needs the person, its bots under Needs you, its channels in the sidebar, and a channel started there from here.');
   } finally { await app?.close().catch(() => {}); other.server.closeAllConnections(); other.server.close(); await removeFolder(root); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

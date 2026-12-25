@@ -51,6 +51,16 @@ async function runningPhone(server: RemoteServer) { const token = await phoneTok
 const PC = '11111111-1111-4111-8111-111111111111'; const MAC = '22222222-2222-4222-8222-222222222222';
 
 describe('linked computers', () => {
+  it('reads which of another computer’s bots wait for the person with one small read of its own, and has none from a Trace that cannot say', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host;
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    host.botAsks = () => [{ botId: 'b1', name: 'Vera', team: 'Coding-Hub', asks: 'Wants to keep a lesson'.padEnd(500, '.') }, { botId: 'b2', name: 'Gem', asks: 'A routine needs a new secret' }];
+    const asks = await mac.botAsks(PC); expect(asks.map((item) => [item.name, item.team, item.asks.length])).toEqual([['Vera', 'Coding-Hub', 300], ['Gem', undefined, 28]]);
+    host.botAsks = () => [{ nope: true }] as never; await expect(mac.botAsks(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    delete host.botAsks; await expect(mac.botAsks(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 }); expect(await mac.botAsks(PC)).toEqual([]);
+  });
   it('reads another computer’s running bot chats for its tab with one small read: names and a team’s name only, a chat that is a channel left out (docs/bots.md, section 24)', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host;
     const chat = (botId: string, name: string | undefined, more: Partial<RemoteBotChat>): RemoteBotChat => ({ botId, sessionId: `chat-${botId}`, running: true, runId: 'r', busy: false, waiting: null, workspace: false, queued: 0, engine: 'claude', ...(name ? { name } : {}), ...more });

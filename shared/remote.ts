@@ -34,6 +34,8 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   ready?: true;
   /** A hierarchy Round Table's plan waits for the person's approval: Needs you, as on the tile, with no approval to answer (from 1.72). */
   review?: true;
+  /** Marked finished in that computer's sidebar: put away, and its place is free for a new channel. Absent from computers before the sidebar. */
+  finished?: true;
   /** Live coaching on the prompt last sent there: local tips, and the AI review once asked for (from 1.15). */
   coaching?: { id: string; tips: string[]; review: { advice: string; rewrite: string } | null };
   /** A chat channel: its events arrive on the stream as `chat` (with a `chat-replay` first) and it is answered through /api/chat. */
@@ -342,6 +344,10 @@ export type LinkedUpdateAnswer =
  */
 export interface LinkedBotChat { botId: string; name: string; team?: string; busy: boolean; waiting: string | null }
 export interface LinkedBots { bots: number; running: LinkedBotChat[] }
+/** A bot that waits for the person outside its chat (GET /api/bot-asks, from 1.99.0), every agent's bots included: `asks` in that computer's own words (shared/bot-teams.ts `botAsks`). */
+export interface RemoteBotAsk { botId: string; name: string; team?: string; asks: string }
+/** What a computer's bots are doing and wait for, as this window last read it (src/runtime/linked-bots.ts). */
+export interface LinkedBotNews extends LinkedBots { asks: RemoteBotAsk[] }
 export type LinkedComputerRequest =
   | { action: 'linked-status' }
   | { action: 'linked-link'; id: string; code: string }
@@ -380,6 +386,8 @@ export type LinkedComputerRequest =
   | { action: 'linked-history-resume'; id: string; key: string }
   /** Its bots' chats that run now (LinkedBots), to say on its tab: they are no channels there (docs/bots.md, section 24). */
   | { action: 'linked-bot-chats'; id: string }
+  /** Its bots with lessons or skills to look at, or something only the person can put right (RemoteBotAsk[]); none from a Trace that cannot say. */
+  | { action: 'linked-bot-asks'; id: string }
   /** Its bots by team (LinkedBotTeams), read when the tab's Bots view opens. */
   | { action: 'linked-bot-teams'; id: string }
   /** A team's room there, by the key linked-bot-teams gave: read it, write to it, stop a bot's work in it (RemoteRoom). */

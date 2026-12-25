@@ -2,7 +2,7 @@
    The page fills the window's room under the top bar, as Settings does: its columns scroll, the page does not. It is a
    container, so every step below follows the page's own box (and with it the Interface scale), not the screen: the page
    stands inside Trace's top bar and status bar. From the approved mock-up, whose steps were the window's: the details
-   are beside the page above 1180 px and laid over it below; the roster keeps only pictures and names from 760 px; from
+   are beside the page above 1120 px and laid over it below; the roster keeps only pictures and names from 760 px; from
    600 px the teams and the roster are bars across the top. From 2200 px the page is drawn larger, as Settings is. */
 .bot-slot, .bot-host { height: 100%; min-height: 0; }
 .app-shell .main-shell:has(> :is(.bot-slot, .bot-host, .bots-panel)) { padding: 0; overflow: hidden; }
@@ -202,7 +202,7 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
 .bot-scrim, .bot-teams .bot-narrow { display: none; }
 @container bots (min-width: 1600px) { .bot-teams { grid-template-columns: 104px clamp(256px, 17cqi, 320px) minmax(0, 1fr) clamp(340px, 30cqi, 760px); } }
 /* No room beside the page: a bot's details open over it from Details (BotTeams.tsx reads --bot-desk), and a team's lists are in the page. */
-@container bots (max-width: 1180px) {
+@container bots (max-width: 1120px) {
   .bot-teams { --bot-desk: over; grid-template-columns: 96px 248px minmax(0, 1fr); }
   .bot-teams button.bot-narrow { display: inline-flex; } .bot-teams div.bot-narrow { display: block; }
   .bot-desk { display: none; }

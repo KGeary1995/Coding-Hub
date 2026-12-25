@@ -166,6 +166,7 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 /* ---------- Channels ---------- */
 main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .channels { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 12px; }
+.finished > summary { min-height: 44px; margin-bottom: 4px; color: var(--tr-fg-muted); }
 /* A channel: a card with its engine's avatar, CH number in the engine's colour, name, what it is, and its state. */
 /* Its state is the colour of its left edge, as a tile's on the computer (--tr-edge), and one word at its right. */
 .channel { --edge: var(--tr-edge-idle); width: 100%; min-height: 72px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: inset var(--tr-edge) 0 0 var(--edge); color: var(--tr-fg); font: var(--tr-t-body); text-align: left; white-space: normal; }

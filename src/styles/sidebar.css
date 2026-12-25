@@ -1,0 +1,160 @@
+/* The sidebar and what stands beside it (docs/plans/project-sidebar.md): the projects and their channels, the start of a
+   channel, the grid's bar, and the changes beside a large channel. Built from the shared parts in ui.css. */
+
+/* ---------- The sidebar ---------- */
+/* The panel's fill sets it off from the page; no line between them (Higher contrast draws one). Menus opened from it lie
+   over the page, so only its list clips. */
+.tr-sidebar { position: relative; z-index: 20; flex: none; width: var(--tr-sidebar-w); display: flex; flex-direction: column; min-height: 0; background: var(--tr-panel); }
+.tr-side-top { display: flex; align-items: center; gap: 4px; padding: 12px 12px 8px; }
+.tr-side-top .tr-wordmark { margin-right: auto; padding: 4px 8px; }
+.tr-sidebar .icon-button { flex: none; }
+.tr-side-top .icon-button, .tr-side-foot > .icon-button { width: 32px; height: 32px; }
+.tr-sidebar .icon-button:is(.active, [aria-pressed="true"]) { background: var(--tr-raised); color: var(--tr-fg-strong); }
+/* New channel, with the other ways to start one behind the chevron at its end. */
+.tr-side-new { position: relative; display: flex; gap: 4px; margin: 0 12px 8px; }
+.tr-side-start { flex: 1; min-width: 0; height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: none; color: var(--tr-fg-strong); font: 600 13px/16px var(--tr-font-ui); text-align: left; }
+.tr-side-start > span { flex: 1; }
+.tr-side-start:hover:not(:disabled) { border-color: var(--tr-line-strong); background: var(--tr-hover); }
+.tr-side-start[aria-current="page"] { background: var(--tr-raised); }
+.tr-side-new .tr-menu { position: static; }
+.tr-side-new .icon-button { width: 32px; height: 36px; }
+.tr-side-new .tr-menu-list { width: max-content; min-width: 100%; }
+.tr-sidebar .command-trigger { flex: none; margin: 0 12px 8px; }
+
+/* What needs the person stays in view while the projects scroll under it; many of them scroll by themselves. */
+.tr-side-needing { flex: none; max-height: 40%; padding: 8px 12px 0; overflow-y: auto; overscroll-behavior: contain; }
+.tr-side-list { flex: 1; min-height: 0; padding: 8px 12px 16px; overflow-y: auto; overscroll-behavior: contain; }
+.tr-side-group + .tr-side-group { margin-top: 16px; }
+.tr-side-head { display: flex; align-items: center; gap: 4px; height: 28px; }
+.tr-side-head h2 { flex: 1; min-width: 0; font: inherit; }
+.tr-side-name { width: 100%; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 4px; border: 0; border-radius: var(--tr-r-small); background: none; color: var(--tr-fg-muted); font: 600 13px/16px var(--tr-font-ui); text-align: left; }
+.tr-side-name:hover { color: var(--tr-fg-strong); }
+.tr-side-name > svg { flex: none; color: var(--tr-fg-faint); transition: transform var(--tr-d-fast) var(--tr-ease); }
+.tr-side-name[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.tr-side-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-side-count { padding: 0 4px; color: var(--tr-fg-faint); font: var(--tr-t-small); font-variant-numeric: tabular-nums; }
+.tr-side-label, .tr-side-needs { padding: 0 8px; font: 600 13px/28px var(--tr-font-ui); color: var(--tr-fg-muted); }
+.tr-side-needs { color: var(--tr-st-waiting); }
+
+/* A channel: its agent's mark, what it is about, and under that its state, whose it is and when. */
+.tr-side-row { width: 100%; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 8px; border: 0; border-radius: var(--tr-r-control); background: none; color: var(--tr-fg); text-align: left; }
+.tr-side-row > svg { margin-top: 1px; }
+.tr-side-row:hover { background: var(--tr-hover); }
+.tr-side-row[aria-current="page"] { background: var(--tr-raised); }
+.tr-side-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 13px/18px var(--tr-font-ui); }
+.tr-side-row:is(.unread, [aria-current="page"]) .tr-side-title { color: var(--tr-fg-strong); font-weight: 600; }
+.tr-side-meta { grid-column: 2; min-width: 0; display: flex; gap: 6px; color: var(--tr-fg-dim); font: 400 12px/18px var(--tr-font-ui); white-space: nowrap; }
+.tr-side-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tr-side-when { flex: none; color: var(--tr-fg-faint); font-variant-numeric: tabular-nums; }
+.tr-side-word { flex: none; font-weight: 500; }
+.tr-side-word.waiting { color: var(--tr-st-waiting); font-weight: 600; }
+.tr-side-word.failed { color: var(--tr-st-failed); font-weight: 600; }
+.tr-side-word.done { color: var(--tr-st-done); font-weight: 600; }
+.tr-side-word.limit { color: var(--tr-st-limit); }
+.tr-side-word.finished { color: var(--tr-fg-faint); }
+.tr-side-word.working { color: var(--tr-ch-codex); }
+.tr-side-word.working.claude { color: var(--tr-ch-claude); }
+.tr-side-word.working.gemini { color: var(--tr-ch-gemini); }
+.tr-side-word.working.custom { color: var(--tr-ch-custom); }
+.tr-side-word.working.shell { color: var(--tr-ch-shell); }
+.tr-computer > svg, .tr-side-row[data-bots] > svg { color: var(--tr-fg-dim); }
+/* Another computer: its row opens its page, the chevron beside it lists its channels here. */
+.tr-side-pair { display: flex; align-items: center; gap: 4px; }
+.tr-side-pair > .tr-side-row { flex: 1; min-width: 0; width: auto; }
+.tr-side-open > svg { transition: transform var(--tr-d-fast) var(--tr-ease); }
+.tr-side-open[aria-expanded="true"] > svg { transform: rotate(90deg); }
+/* Under the titles, not the marks: 8 px in, the 16 px mark and its 10 px gap. */
+.tr-side-none, .tr-side-tucked { margin: 0; padding: 6px 8px 6px 34px; color: var(--tr-fg-faint); font: var(--tr-t-small); }
+.tr-side-tucked { width: 100%; border: 0; border-radius: var(--tr-r-control); background: none; text-align: left; }
+.tr-side-tucked:hover { background: var(--tr-hover); color: var(--tr-fg); }
+
+/* Usage and limits, always in view. The status bar's own parts, one plan a line: there --sb-* say what a short bar leaves
+   out, and here there is one width, so they are set once. */
+.tr-side-status { --sb-detail: 1px; --sb-meters: 0px; --sb-roomy: 0px; --sb-plan-names: 1px; --sb-tight: 0px; flex: none; padding: 8px 12px 4px; border-top: 1px solid var(--tr-line); color: var(--tr-fg-dim); font: var(--tr-t-small); font-variant-numeric: tabular-nums; }
+.tr-side-status button.tr-sb-cell.tr-sb-plan { width: 100%; margin: 0; }
+.tr-side-status .tr-sb-plan-reading, .tr-side-status .tr-sb-plan-reading.turning { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 0; }
+.tr-side-status .tr-sb-plan-account { margin-right: auto; max-width: 104px; }
+.tr-side-status .tr-sb-window, .tr-side-status .tr-sb-window:not(.worst) { flex: none; gap: 4px; margin-left: 12px; }
+.tr-side-status .tr-sb-meter { display: none; }
+.tr-side-status .tr-sb-account { overflow: hidden; text-overflow: ellipsis; }
+.tr-side-today { display: flex; align-items: center; gap: 4px; }
+.tr-side-status .tr-side-today > * { margin: 0; }
+.tr-side-today > .tr-sb-today { flex: 1; }
+.tr-side-today > .tr-sb-today > b { margin-left: auto; }
+.tr-side-today > .tr-sb-today > svg { color: var(--tr-fg-faint); }
+.tr-side-places { display: block; padding: 4px 8px; color: var(--tr-fg-muted); }
+.tr-side-places.full { color: var(--tr-fg-strong); font-weight: 600; }
+.tr-side-status .tr-side-error { display: flex; align-items: center; gap: 6px; padding: 4px 8px; color: var(--tr-danger); font-weight: 600; }
+
+.tr-side-foot { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 12px 12px; }
+.tr-side-more { flex: 1; }
+.tr-side-more > .quiet-button { flex: 1; height: 32px; justify-content: flex-start; gap: 8px; color: var(--tr-fg-muted); }
+.tr-side-more > .quiet-button:is(.active, [aria-expanded="true"]) { background: var(--tr-raised); color: var(--tr-fg-strong); }
+.tr-side-more .tr-menu-list { top: auto; bottom: calc(100% + 8px); width: 264px; }
+
+/* In a narrow window it lies over the page while it is open; the status bar holds the button that opens it. */
+.app-shell.drawer > .tr-sidebar { position: absolute; inset: 0 auto 0 0; z-index: 90; box-shadow: var(--tr-shadow-overlay); }
+.tr-side-scrim { position: absolute; inset: 0; z-index: 85; background: var(--tr-scrim); }
+.app-shell { position: relative; }
+.tr-statusbar .tr-sb-show { flex: none; margin-left: -4px; }
+[data-contrast="high"] .tr-sidebar { box-shadow: inset -1px 0 0 var(--tr-line-strong); }
+[data-contrast="high"] :is(.tr-side-when, .tr-side-count, .tr-side-none, .tr-side-tucked, .tr-side-word.finished) { color: var(--tr-fg); }
+
+/* ---------- The start of a channel ---------- */
+.tr-new { flex: 1; min-width: 0; min-height: 0; display: grid; align-content: safe center; padding: 24px; overflow-y: auto; }
+.tr-new-in { width: 100%; max-width: 760px; margin-inline: auto; }
+.tr-new h1 { margin-bottom: 16px; }
+.tr-new-box { border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-overlay); background: var(--tr-surface); transition: border-color var(--tr-d-fast) var(--tr-ease); }
+.tr-new-box:focus-within { border-color: var(--tr-accent); }
+.tr-new-box .chat-attachments { padding: 12px 16px 0; }
+/* The box around it is the frame, and shows the focus. */
+.tr-new-box textarea, .tr-new-box textarea:is(:hover, :focus) { display: block; width: 100%; min-height: 96px; max-height: 280px; padding: 14px 16px 6px; border: 0; outline: 0; box-shadow: none; background: none; color: var(--tr-fg-strong); caret-color: var(--tr-accent); font: 400 15px/22px var(--tr-font-ui); resize: none; field-sizing: content; }
+.tr-new-box textarea::placeholder { color: var(--tr-fg-faint); opacity: 1; }
+/* The choices wrap among themselves, so Start keeps its corner. */
+.tr-new-foot { display: flex; align-items: flex-end; gap: 4px; padding: 6px 8px 8px; }
+.tr-new-picks { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.tr-new-foot > .icon-button { width: 32px; height: 32px; }
+/* A choice made before: an icon, the words and a chevron, over a select that draws none of its own. */
+.tr-pick { position: relative; max-width: 100%; height: 32px; display: inline-flex; align-items: center; gap: 6px; padding-left: 10px; border-radius: var(--tr-r-control); color: var(--tr-fg-muted); }
+.tr-pick:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.tr-pick:focus-within { outline: var(--tr-focus); outline-offset: -2px; }
+.tr-pick > svg { flex: none; }
+.tr-pick select, .tr-pick select:is(:hover, :focus) { appearance: none; min-width: 0; max-width: 220px; height: 32px; min-height: 0; padding: 0; border: 0; outline: 0; box-shadow: none; background: none; color: inherit; font: var(--tr-t-control); text-overflow: ellipsis; cursor: pointer; field-sizing: content; }
+.tr-pick :is(option, optgroup) { background: var(--tr-surface); color: var(--tr-fg); }
+.tr-pick.full { color: var(--tr-warning); }
+.tr-new :is(.chat-confirm, .chat-notice) { margin: 12px 0 0; }
+.tr-new-step { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); }
+.tr-new-hint { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 8px; color: var(--tr-fg-faint); font: var(--tr-t-small); }
+.tr-new-hint > .quiet-button { margin-right: -8px; color: var(--tr-accent); }
+.tr-new-again { margin-top: 32px; }
+.tr-new-again h2 { margin-bottom: 4px; font: 600 13px/20px var(--tr-font-ui); color: var(--tr-fg-muted); }
+.tr-new-again .tr-side-row { width: calc(100% + 16px); margin-inline: -8px; }
+
+/* ---------- One channel, large ---------- */
+/* Alone, it needs no frame to be told from others: only one that waits or failed keeps its own. */
+.focused-session .session-tile.tr-tile { --tile-edge: 0 0 transparent; }
+.focused-session .session-tile.tr-tile:is(:focus-within, .selected):not(.state-waiting, .state-failed) { border-color: transparent; box-shadow: none; }
+.focused-session .tr-tile .tile-drag-handle { display: none; }
+
+/* ---------- Every open channel at once ---------- */
+.tr-grid-stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.tr-grid-stage > .session-grid-container { flex: 1; height: auto; }
+.tr-grid-bar { flex: none; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 8px; }
+.tr-grid-bar h1 { font: var(--tr-t-heading); letter-spacing: 0; }
+.tr-grid-count { color: var(--tr-fg-dim); font: var(--tr-t-small); font-variant-numeric: tabular-nums; }
+.tr-grid-bar .icon-button { width: 32px; height: 32px; }
+.tr-grid-bar .tr-menu-list { left: auto; right: 0; }
+
+/* ---------- Changes beside a large channel ---------- */
+.tr-changes-side { flex: none; width: clamp(240px, 36cqw, 320px); min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 16px; border-radius: var(--tr-r-tile); background: var(--tr-panel); }
+.tr-changes-side header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tr-changes-side header .icon-button { margin-right: -8px; }
+.tr-changes-side ul { flex: 0 1 auto; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.tr-changes-side li { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; }
+.tr-changes-side li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--tr-fg-muted); font: var(--tr-t-meta); }
+.tr-changes-side li > small { flex: none; color: var(--tr-fg-dim); }
+.tr-changes-note { margin: 0; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); }
+/* With no room for both, the changes take the channel's place until they are closed or a channel is opened (openChannel).
+   Only a window that has the sidebar as a drawer (NARROW) is that small: beside it the page is always wider. */
+@container shell (max-width: 560px) { .workspace-canvas:has(> .tr-changes-side) > .session-grid-container { display: none; } .tr-changes-side { flex: 1; width: auto; } }
+@container shell (max-width: 760px) { .tr-new { padding: 16px; } }

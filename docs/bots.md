@@ -146,7 +146,7 @@ the bot's agent, that does not fit):
   the bot's model, and sent once the agent is ready (the window's `scheduled-run`, `src/runtime/scheduled-run.ts`: a
   Claude Code or Codex chat, a Gemini or custom agent terminal whose task is read from its screen). It has no bot prompt:
   the channel is an ordinary one. A run is `skipped` while the routine's last run is still going (its channel runs and
-  its task is not finished: `active` on the routine), and when all 8 channels are taken (a task says so); the last run's
+  its task is not finished: `active` on the routine), and when all 12 channels are taken by ones not marked finished (a task says so); the last run's
   channel is closed for the new one once its task is in review or done. The run record ends `done` once the channel is
   open and keeps its task and channel ids; the work itself is followed on the Tasks board, as a job's was.
 
@@ -1767,7 +1767,7 @@ turn's approvals. The owner's first live run is the first real check.
 On desktop **Pop out Bots** moves the current page to a separate window and returns the main window to the workspace.
 **Dock in Trace** and closing the separate window both bring that page back. A single portal host moves between
 documents so the selected team, unsent draft and in-flight reply stay together. **Bots** brings the existing window
-forward. The bell counts each bot needing attention once, including pending questions, approvals and problems.
+forward. The sidebar's Needs you lists each bot needing attention once, including pending questions, approvals and problems.
 
 Stage 3 (section 22) put each bot's conversation in the middle of this page: where this section says **Open chat**, "no
 message box" or that the chat is a channel, section 22 is how it is now. Stage 4 (section 23) made the first row of a
@@ -1841,8 +1841,8 @@ The page stands inside Trace's top bar and status bar, so its steps follow its o
 
 | The page's width | What changes |
 |---|---|
-| above 1180 px | rail, roster, middle and the details side by side (the details 30% of the page, 340 to 760 px) |
-| 1180 px or less | the details leave the row. For a bot, **Details** in its header opens them over the page (420 px, a scrim behind; Escape, the scrim and Close shut them and focus goes back to Details). For a team, its three lists are in the page |
+| above 1120 px | rail, roster, middle and the details side by side (the details 30% of the page, 340 to 760 px) |
+| 1120 px or less | the details leave the row. For a bot, **Details** in its header opens them over the page (420 px, a scrim behind; Escape, the scrim and Close shut them and focus goes back to Details). For a team, its three lists are in the page |
 | 760 px or less | the roster keeps only pictures, short names and one word of what each bot is doing (Ready, Working, Waiting, Needs you, Paused); each button keeps its whole name |
 | 600 px or less | the teams and the roster are bars across the top, each scrolling sideways; the heading's sentence leaves; details opened over the page take its whole width (and so show their two columns) |
 | 2200, 3000, 3700 px or more | the page is drawn larger (zoom 1.125, 1.35, 1.6), as Settings is |
@@ -2324,7 +2324,9 @@ workspace; the window is not asked. It answers `sent`, `held` or `full`:
 - **The background runner:** with **Keep chats running after Trace quits too** on, a Claude Code or Codex bot chat
   starts in the runner like any chat (background-runner.md, section 10) and is kept through a quit. The next Trace
   **takes it up as it starts** (`takeUp` asks the runner what it kept and starts each kept bot chat, which adopts it),
-  so it never runs unseen until a message happens to be for it. A kept chat is not sent the "go on" message. One that
+  so it never runs unseen until a message happens to be for it. A kept chat is not sent the "go on" message, unless its
+  record could not be followed and it was started again (`restarted`, from 1.99.0): it then goes on as a chat that was not
+  kept does, and a `run`'s reply is not taken for ended. One that
   cannot be taken up then (an update's restart, a backup, a busy account) is tried again at each tick. A kept chat a quit
   cut off in a `run`'s or Discord's turn is **settled as it is taken up** (`settleKept`): a reply still under way is
   stopped and the thread says why (no cap outlives a restart, and Trace no longer follows that turn), so the run goes
@@ -2991,7 +2993,7 @@ approval asked during its turn shows there, as any approval in that bot's chat.
 - **The roster's first row** of a project's team is **Team room** ("Everyone, in one conversation"; **Room** where the
   roster is narrow), in place of Team overview. It is what a team shows first. The overview's content stays where the
   mock-up has it: **Needs you, Coming up and Latest work** in the details beside the room, and in the room's own scroll,
-  above the conversation, where the details are not beside the page (1180 px or less). The bots that are in no project are
+  above the conversation, where the details are not beside the page (1120 px or less). The bots that are in no project are
   no team: their first row is still **Team overview** (`TeamMain`).
 - **The heading** says who answers: "Ask for anything. Scout decides who does it, or you can name a bot.", "This team
   has no lead. Name the bot you want, or choose a team lead.", "Vera is the only bot here, so it answers everything.",
@@ -3568,9 +3570,16 @@ computer already answers a linked computer's key (it may always start agents).
 **The line.** Above that computer's tiles, one line (`LinkedBotChatsLine`, `LinkedComputerView.tsx`): "2 bots' chats are
 running on MacBook: **Vera (Coding-Hub)** needs you ("Approve Write: notes.txt"); **Scout** is replying. Bots' chats are
 not channels, so this tab has no tile for them: open one from Bots." It is read with one small route,
-`/api/bot-chats` (`linked-bot-chats`, `LinkedComputers.botChats`), as the tab opens or connects and every 30 seconds
-while the tab is shown, never while Trace's window is hidden (`watchLinkedBots`, `LinkedBots.tsx`). A chat that is still a channel there is
+`/api/bot-chats` (`linked-bot-chats`, `LinkedComputers.botChats`), as the computer connects and every 30 seconds
+(from 1.99.0 whichever page is open, since Needs you lists them too), never while Trace's window is hidden (`useLinkedBotNews`,
+`src/runtime/linked-bots.ts`). A chat that is still a channel there is
 left out: it is among its channels.
+
+**Needs you** (from 1.99.0). In the sidebar and the status bar, that computer's bots that wait are listed as this one's
+are, each once (`botsWaiting`, `src/state/needs-you.ts`): a chat that asks something, else lessons, skills or a problem. The
+second kind is a small read of its own, **`GET /api/bot-asks`** (every paired device): `{ botId, name, team?, asks }` for each bot
+that has one, in the words of `botAsks`, Gemini CLI's bots included (they have no chat, so `/api/bot-chats` leaves them out).
+A Trace without the route has none to say. A row opens the tab's Bots view at that bot. There is no desktop alert for them.
 
 **The Bots view** (`LinkedBots.tsx`, the tab's **Bots** view; laid out again after 1.93.0, before which it was one long
 list of cards that a chat, a room or the skills replaced). It is two panes, as that computer's own Bots page is:

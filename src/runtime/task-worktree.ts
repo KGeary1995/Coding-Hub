@@ -5,6 +5,7 @@ import { movedTask } from '../state/task-move';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { refreshWorktrees } from '../state/projects';
 import { saveTask, sendTask, useTaskStore } from '../state/task-store';
+import { makeRoom, placesNow } from './finish-channel';
 import { startSession } from './use-native-host';
 import { hubCall } from '../state/hub-store';
 import type { SharedRules } from '../../shared/hub';
@@ -79,7 +80,7 @@ export function tellWhenStarted(sessionId: string, result: WorktreeSetupResult |
 export async function startTaskInWorktree(id: string, engine: 'claude' | 'codex' | 'gemini', settingUp?: (tree: ManagedWorktree | null) => void) {
   const task = useTaskStore.getState().tasks.find((item) => item.id === id); if (!task) throw new Error('This task is no longer here.');
   if (!window.codingHub) throw new Error('Worktrees need the desktop app.');
-  if (useWorkspaceStore.getState().sessions.length >= MAX_CHANNELS) throw new Error(`Trace runs at most ${MAX_CHANNELS} channels. Close one first.`);
+  if (!placesNow()) throw new Error(`Trace runs at most ${MAX_CHANNELS} channels. Close one first.`);
   const created = await window.codingHub.projectTools({ action: 'worktree-create', directory: task.directory });
   if (!created.ok) throw new Error(`The worktree could not be created: ${created.error.message}`);
   const tree = created.value as ManagedWorktree;
@@ -87,7 +88,7 @@ export async function startTaskInWorktree(id: string, engine: 'claude' | 'codex'
   settingUp?.(tree); let setup: WorktreeSetupResult;
   try { setup = await installWorktree(tree.id); } finally { settingUp?.(null); }
   // A chat channel takes the task at once; a terminal would first show the CLI's folder-trust question.
-  const before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id));
+  makeRoom(); const before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id));
   useWorkspaceStore.getState().addChatSession(engine);
   const channel = useWorkspaceStore.getState().sessions.find((session) => !before.has(session.id));
   if (!channel) throw new Error(`The worktree ${tree.branch} is ready, but no channel could be added. Add one there by hand.`);

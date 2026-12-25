@@ -603,6 +603,12 @@ describe('Ready and a plan at review, as the window shows them', () => {
     server.onSessionEvent({ type: 'answered', sessionId: 's1', runId: 'r1', at: new Date().toISOString() } as never);
     server.setTurns([], ['s1']); expect(server.channels()[0]).toMatchObject({ review: true }); expect(server.channels()[0].ready).toBeUndefined();
   });
+  it('marks a stopped channel finished as the window says, and tells streams; never one that runs', async () => {
+    const { server } = await remote(); await server.setEnabled(true); const phone = await paired(server);
+    const got = await events(server, phone, null, 2, () => { server.setFinished(['s1', 's2']); });
+    expect(got.filter((event) => event.type === 'channels').map((event) => (event.data as { finished?: true }[]).map((channel) => channel.finished))).toEqual([[undefined, undefined], [undefined, true]]);
+    server.setFinished([]); expect(server.channels()[1].finished).toBeUndefined();
+  });
   it('tells streams when the window says a turn started or ended', async () => {
     const { server } = await remote(); await server.setEnabled(true); server.setTurns(['s1'], []); const phone = await paired(server);
     const got = await events(server, phone, null, 2, () => { server.setTurns([], []); });

@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { builtinModules } from 'node:module';
 import path from 'node:path';
-import { RUNNER_PROTOCOL } from './protocol';
+import { RUNNER_GENERATION, RUNNER_PROTOCOL } from './protocol';
 
 /**
  * The background runner's own copy of what it needs (docs/background-runner.md, section 3). Trace's Windows installer
@@ -21,10 +21,10 @@ export const RUNNER_EXECUTABLE = 'Trace Runner.exe';
 export interface RunnerPlace { address: string; secretFile: string; kits: string }
 
 /** Where this Trace's runner listens, and its secret. The address depends on the storage folder, so a test's or a
- * second install's runner never answers another's Trace. */
-export function runnerPlace(storageRoot: string, platform: NodeJS.Platform = process.platform): RunnerPlace {
-  const folder = path.join(storageRoot, 'runner');
-  const address = platform === 'win32' ? `\\\\.\\pipe\\trace-runner-v${RUNNER_PROTOCOL}-${createHash('sha256').update(path.resolve(storageRoot).toLowerCase()).digest('hex').slice(0, 16)}` : path.join(folder, `v${RUNNER_PROTOCOL}.sock`);
+ * second install's runner never answers another's Trace; and on its generation (the first has none in its name). */
+export function runnerPlace(storageRoot: string, platform: NodeJS.Platform = process.platform, generation = RUNNER_GENERATION): RunnerPlace {
+  const folder = path.join(storageRoot, 'runner'); const version = `v${RUNNER_PROTOCOL}${generation > 1 ? `.${generation}` : ''}`;
+  const address = platform === 'win32' ? `\\\\.\\pipe\\trace-runner-${version}-${createHash('sha256').update(path.resolve(storageRoot).toLowerCase()).digest('hex').slice(0, 16)}` : path.join(folder, `${version}.sock`);
   return { address, secretFile: path.join(folder, 'secret'), kits: path.join(folder, 'kits') };
 }
 

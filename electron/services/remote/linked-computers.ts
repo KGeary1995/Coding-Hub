@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBotChatOpen, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedPreview, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteBotAction, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteTask, RemoteTaskStatus, RemoteUsage, RunContext } from '../../../shared/remote';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBotChatOpen, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedPreview, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteBotAction, RemoteBotAsk, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteTask, RemoteTaskStatus, RemoteUsage, RunContext } from '../../../shared/remote';
 import type { ChatImage } from '../../../shared/chat';
 import type { PhoneSettings, PhoneSettingsChange } from '../../../shared/phone-settings';
 import { isThumbnail, MAX_THUMBNAILS, type ChatEnvelope, type ChatEvent, type ChatRequest } from '../../../shared/chat';
@@ -54,9 +54,11 @@ export function connectionError(error: unknown, name: string): string {
   return error instanceof HubError ? error.message : `${name} could not be reached.`;
 }
 const limitReached = () => new HubError('LINK_LIMIT', `Trace links at most ${LINK_LIMIT} computers. Unlink one in Settings → Other computers, then link again.`);
-const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.number().int(), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), runId: z.string().max(100).nullable(), running: z.boolean(), attention: z.string().max(2000).nullable(), cols: dimensions.cols.nullable().catch(null), rows: dimensions.rows.nullable().catch(null), topic: z.string().max(200).optional(), failed: z.string().max(300).optional(), done: z.literal(true).optional(), ready: z.literal(true).optional(), review: z.literal(true).optional(), coaching: z.object({ id: z.uuid(), tips: z.array(z.string().max(500)).max(4), review: z.object({ advice: z.string().max(2000), rewrite: z.string().max(8000) }).nullable() }).optional(), chat: z.literal(true).optional(), table: z.enum(['claude', 'codex', 'gemini']).optional(), account: z.object({ name: z.string().min(1).max(120), tone: z.number().int().min(0).max(20) }).optional(),
+const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.number().int(), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), runId: z.string().max(100).nullable(), running: z.boolean(), attention: z.string().max(2000).nullable(), cols: dimensions.cols.nullable().catch(null), rows: dimensions.rows.nullable().catch(null), topic: z.string().max(200).optional(), failed: z.string().max(300).optional(), done: z.literal(true).optional(), ready: z.literal(true).optional(), review: z.literal(true).optional(), finished: z.literal(true).optional(), coaching: z.object({ id: z.uuid(), tips: z.array(z.string().max(500)).max(4), review: z.object({ advice: z.string().max(2000), rewrite: z.string().max(8000) }).nullable() }).optional(), chat: z.literal(true).optional(), table: z.enum(['claude', 'codex', 'gemini']).optional(), account: z.object({ name: z.string().min(1).max(120), tone: z.number().int().min(0).max(20) }).optional(),
   // A custom agent's channel (1.40.0) and how it looks: without it, its channels were dropped here. `preview` (the app it serves) is kept for its own tab only: channels() leaves it out for this computer's phones, whose GET /api/preview is for this computer's own channels.
   preview: z.string().max(300).optional().catch(undefined),
+  // The folder it works in, for the sidebar's row and to know a channel started there from here: this window's only, like `preview`.
+  directory: z.string().max(1000).optional().catch(undefined),
   agent: z.object({ id: z.string().regex(AGENT_ID), name: z.string().min(1).max(120), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), initials: z.string().min(1).max(4), chat: z.literal(true).optional(), chatOnly: z.literal(true).optional() }).optional() });
 /** Another computer's conversation list (its RemoteHistoryItem[], at most HISTORY_LIMIT there): the key as /api/history-resume takes it, long titles cut. */
 const HISTORY_SCHEMA = z.array(z.object({ key: z.string().min(1).max(200), engine: z.enum(['claude', 'codex', 'gemini']), title: z.string().max(10000).transform((title) => title.slice(0, 300)),
@@ -64,6 +66,8 @@ const HISTORY_SCHEMA = z.array(z.object({ key: z.string().min(1).max(200), engin
 /** Another computer's bots' chats (its RemoteBotChat[]): only what its tab says of them, long texts cut, anything else dropped. */
 const cut = (max: number) => z.string().max(10000).transform((text) => text.slice(0, max));
 const BOT_CHATS_SCHEMA = z.array(z.object({ botId: z.string().min(1).max(100), name: cut(120).optional().catch(undefined), team: cut(120).optional().catch(undefined), running: z.boolean(), busy: z.boolean().catch(false), waiting: cut(300).nullable().catch(null), workspace: z.boolean().catch(false) })).max(200);
+/** Another computer's bots that wait for the person (its RemoteBotAsk[]), cut the same way. */
+const BOT_ASKS_SCHEMA = z.array(z.object({ botId: z.string().min(1).max(100), name: cut(120), team: cut(120).optional().catch(undefined), asks: cut(300) })).max(200);
 /**
  * Another computer's bots by team (its GET /api/bots) and a team's room (its GET /api/bot-room), checked here: names and
  * words cut, the team a bot is in by its key, and what a newer Trace adds dropped. A message of a kind this Trace does
@@ -543,6 +547,15 @@ export class LinkedComputers implements RemoteRelay {
     const named = listed.data.filter((chat) => chat.name);
     return { bots: named.length, running: named.flatMap((chat): LinkedBotChat[] => !chat.running || chat.workspace ? [] : [{ botId: chat.botId, name: chat.name!, ...(chat.team ? { team: chat.team } : {}), busy: chat.busy, waiting: chat.waiting }]) };
   }
+  /** The bots there with lessons or skills to look at, or something only the person can put right (its GET /api/bot-asks), for Needs you here. A Trace there that cannot say has none. To read only. */
+  async botAsks(id: string): Promise<RemoteBotAsk[]> {
+    const link = this.linked(id); let asks: unknown;
+    try { asks = await (await this.request(link, 'api/bot-asks', { signal: AbortSignal.timeout(20000) })).json(); }
+    catch (error) { if (isOldTrace(error)) return []; throw error; }
+    const listed = BOT_ASKS_SCHEMA.safeParse(asks);
+    if (!listed.success) throw new HubError('LINK_FAILED', `${link.name} sent a list of bots Trace could not read.`);
+    return listed.data;
+  }
   /**
    * Its bots by team (its GET /api/bots, which a linked computer reads as a phone does), checked and cut to what the tab
    * shows. Read when the person asks, never in the background: that route carries every bot's picture. A Trace there from
@@ -773,7 +786,7 @@ export class LinkedComputers implements RemoteRelay {
   }
 
   // RemoteRelay: this computer's phones see linked computers' channels.
-  channels(): RemoteChannel[] { return [...this.connections.values()].filter((connection) => connection.connected).flatMap((connection) => this.tagged(connection).map(({ preview: _preview, ...channel }) => channel)); }
+  channels(): RemoteChannel[] { return [...this.connections.values()].filter((connection) => connection.connected).flatMap((connection) => this.tagged(connection).map(({ preview: _preview, directory: _directory, ...channel }) => channel)); }
   snapshot(sessionId: string, callback: (screen: { runId: string; cols: number; rows: number; data: string }) => void) {
     for (const connection of this.connections.values()) {
       const mirror = connection.mirrors.get(sessionId); if (mirror) { mirror.snapshot((screen) => callback({ runId: mirror.runId, ...screen })); return true; }

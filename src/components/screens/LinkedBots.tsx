@@ -8,7 +8,9 @@ import { botAct, botPausedNote, botStateWords } from '../../../phone/screens';
 import { skillManage } from '../../../phone/bot-manage';
 import { linkedChatKey, receiveReplay, RemoteChat, showSaved } from '../chat/RemoteChat';
 import { ROOM_STATE_WORD, stopWords, tooLong, workTitle } from '../../../shared/bot-room';
+import { watchLinkedBots } from '../../runtime/linked-bots';
 import { workbench } from '../../runtime/workbench';
+import { useLinkedStore } from '../../state/linked-store';
 import { timeOf } from '../bots/TeamRoom';
 import { ago } from '../workspace/EmptyWorkspace';
 
@@ -176,16 +178,6 @@ export function LinkedBotChat({ computer, bot }: { computer: LinkedComputer; bot
     {chat && !chat.workspace && <div className="linked-bot-chat"><RemoteChat sessionId={chat.sessionId} runId={chat.runId} engine={chat.engine} running={chat.running} {...(chat.agentName ? { agentName: chat.agentName } : {})} keyOf={keyOf} className="linked-chat" send={send} wake={wake} /></div>}
   </section>;
 }
-/**
- * Reads that computer's bots' chats as the tab opens or connects and every 30 seconds after (they start and stop by
- * themselves there, with no event for this tab), but never while Trace's window is hidden: then once, as it is shown
- * again. A read that fails keeps what was last said, so one timeout does not take the line away. Returns how to stop.
- */
-export function watchLinkedBots(read: () => Promise<LinkedBots>, say: (bots: LinkedBots) => void, page: Pick<Document, 'hidden' | 'addEventListener' | 'removeEventListener'> = document, every = 30_000) {
-  let active = true; const once = () => { if (page.hidden) return; void read().then((value) => { if (active) say(value); }, () => {}); };
-  once(); const timer = setInterval(once, every); page.addEventListener('visibilitychange', once);
-  return () => { active = false; clearInterval(timer); page.removeEventListener('visibilitychange', once); };
-}
 type BotTab = 'chat' | 'overview' | 'skills';
 const TAB_WORDS: Record<BotTab, string> = { chat: 'Chat', overview: 'Overview', skills: 'Skills' };
 /** The parts a bot opens with: its chat, or its Overview when something there waits for the person or it has no chat to open. */
@@ -242,6 +234,9 @@ export function LinkedBotTeamsView({ computer }: { computer: LinkedComputer }) {
   const read = useRef(0);
   const refresh = () => { read.current = Date.now(); return workbench<LinkedBotTeams>({ action: 'linked-bot-teams', id: computer.id }).then((answer) => { setData(answer); setError(''); }).catch((reason: Error) => setError(reason.message)); };
   useEffect(() => { setChosen(null); setError(''); setData(null); void refresh(); }, [computer.id]);
+  // Asked for one of them (Needs you): after the line above, so a page that just opened shows it. Read again, as what waits may be newer than the list.
+  const wanted = useLinkedStore((state) => state.wanted); const first = useRef(true);
+  useEffect(() => { const opened = first.current; first.current = false; if (wanted?.id !== computer.id || !wanted.botId) return; useLinkedStore.setState({ wanted: null }); setChosen({ kind: 'bot', id: wanted.botId }); if (!opened) void refresh(); }, [wanted, computer.id]);
   useEffect(() => { if (!computer.connected) { setChats([]); return; } let busy: string[] = []; let ended = false;
     return watchLinkedBots(() => workbench<LinkedBots>({ action: 'linked-bot-chats', id: computer.id }), ({ running }) => { setChats(running); const now = running.filter((chat) => chat.busy).map((chat) => chat.botId); ended ||= busy.some((id) => !now.includes(id)); busy = now; if (ended && Date.now() - read.current >= LIST_REST_MS) { ended = false; void refresh(); } }, document, 10_000); }, [computer.id, computer.connected]);
   const act: Act = (action, done, undo) => { setNote(null); void botAct(() => workbench({ action: 'linked-bot-action', id: computer.id, request: action }), done, undo, setNote, () => void refresh()); };

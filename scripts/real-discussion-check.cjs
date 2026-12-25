@@ -9,7 +9,7 @@ const repo = path.resolve(__dirname, '..');
 const { _electron } = require(path.join(repo, 'node_modules/playwright-core'));
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
-const { startTable } = require('./lib/navigate.cjs');
+const { startTable, openProject } = require('./lib/navigate.cjs');
 const out = path.resolve(process.argv[2] ?? 'real-discussion'); fs.mkdirSync(out, { recursive: true });
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace-discussion-'))); const project = path.join(root, 'project'); fs.mkdirSync(project);
 const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: project, stdio: 'pipe' });
@@ -28,7 +28,7 @@ const thread = (page) => page.locator('.chat-view.at-table .chat-thread').last()
   page.setDefaultTimeout(60000); const errors = []; page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
   let failed = null;
   try {
-    await page.waitForSelector('.tr-empty, .session-tile'); await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new'); await openProject(page); await page.waitForSelector('.session-tile');
     await startTable(page, 'Round Table', async (panel) => {
       await panel.getByLabel('Seat 1 model', { exact: true }).selectOption('claude-haiku-5-5');
       await panel.getByRole('button', { name: 'Add seat', exact: true }).click();

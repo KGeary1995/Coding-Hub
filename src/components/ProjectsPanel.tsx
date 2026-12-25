@@ -10,6 +10,7 @@ import type { GitHubRepository, ProjectGitSummary, ProjectRequest, ProjectRespon
 import type { ChannelEngine } from '../../shared/types';
 import { MAX_CHANNELS } from '../../shared/schemas';
 import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
+import { addIn, showNew } from '../state/sidebar';
 import { clean, folderName, openProject, refreshWorktrees, useWorktrees } from '../state/projects';
 import { buildProjects, finishedWorktrees, matchesProject, type ProjectCard } from '../state/project-list';
 import { dollars, useHubStore } from '../state/hub-store';
@@ -17,6 +18,7 @@ import { loadTasks, useTaskStore } from '../state/task-store';
 import { openSettings } from '../state/settings-section';
 import { cloneSyncedProject, useSyncedProjects } from '../runtime/recent-projects';
 import { addProject, cleanUpWorktrees, findMissing, hideProject, loadProjectGit, revealProject, showProject, useProjectGit, type CleanupResult } from '../runtime/project-actions';
+import { useRoom } from '../runtime/finish-channel';
 import { ConfirmStep } from './ConfirmStep';
 import { compact } from './shell/StatusBar';
 import { MenuButton } from './shell/MenuButton';
@@ -50,7 +52,7 @@ export function ProjectsPage({ cards, hidden = NONE, kind: firstKind = 'folder' 
   const toggle = useRef<HTMLButtonElement>(null); const closeAdd = () => { setAdding(false); focusSoon(() => toggle.current); };
   async function call(request: ProjectRequest): Promise<ProjectResponse> { if (!window.codingHub) throw new Error('Project setup requires the desktop app.'); const result = await window.codingHub.projects(request); if (!result.ok) throw new Error(result.error.message); return result.value; }
   async function run(operation: () => Promise<void>) { if (busy) return; setBusy(true); setError(''); try { await operation(); } catch (e) { setError(e instanceof Error ? e.message : 'Project setup failed.'); } finally { setBusy(false); } }
-  function open(directory: string) { openProject(directory); useWorkspaceStore.getState().setView('workspace'); }
+  function open(directory: string) { openProject(directory); showNew(directory); }
   /**
    * Adding a project lists it and leaves the open one open, so new channels still start there (the owner's choice of
    * 2026-12-07; until 1.62.0 it opened). With none open it opens, as channels need a folder; so in the browser preview,
@@ -99,7 +101,7 @@ export function useProjectCards(): ProjectCard[] {
 function YourProjects({ cards, hidden }: { cards: ProjectCard[]; hidden: readonly string[] }) {
   const [query, setQuery] = useState(''); const [limit, setLimit] = useState(PAGE_SIZE);
   const { byFolder, missing } = useProjectGit(useShallow((state) => ({ byFolder: state.byFolder, missing: state.missing })));
-  const full = useWorkspaceStore((state) => state.sessions.length >= MAX_CHANNELS);
+  const full = !useRoom();
   const matched = query.trim() ? cards.filter((card) => matchesProject(card, query)) : cards; const shown = matched.slice(0, limit);
   const local = cards.flatMap((card) => card.directory ? [card.directory] : []); const localKey = local.join('\n');
   const visible = shown.flatMap((card) => card.directory && !missing.includes(card.directory) ? [card.directory] : []); const visibleKey = visible.join('\n');
@@ -154,8 +156,8 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
   const [confirming, setConfirming] = useState(false); const [cleanup, setCleanup] = useState<CleanupResult | null>(null); const [removing, setRemoving] = useState(false);
   const act =(operation: () => Promise<unknown>) => void (async () => { setBusy(true); setError(''); try { await operation(); } catch (e) { setError(e instanceof Error ? e.message : 'That did not work.'); } finally { setBusy(false); } })();
   const directory = card.directory; const usable = Boolean(directory) && !missing; const desktop = Boolean(window.codingHub);
-  const open = () => { openProject(directory!); useWorkspaceStore.getState().setView('workspace'); };
-  const newChannel = (engine: ChannelEngine) => { openProject(directory!); const state = useWorkspaceStore.getState(); state.addSession(engine); state.setView('workspace'); };
+  const open = () => { openProject(directory!); showNew(directory); };
+  const newChannel = (engine: ChannelEngine) => { addIn(directory, () => useWorkspaceStore.getState().addSession(engine)); };
   const finished = finishedWorktrees(card); const ids = useId(); const use = useEngineUse();
   // buildProjects keeps the open project and one with channels, so removing them would do nothing.
   const kept = card.open ? 'The open project stays in the list.' : card.channels.length ? 'A project with channels stays in the list.' : null;
@@ -166,7 +168,7 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
     <div className="ui-card-head"><Folder aria-hidden="true" /><h3 title={directory ?? card.synced?.repository}>{card.name}</h3>
       {card.open && <span className="ui-badge accent dot">Open</span>}{missing && <span className="ui-badge danger">Folder not found</span>}{card.synced && <span className="ui-badge neutral">On {card.synced.machine}</span>}
       <div className="ui-card-actions">{card.synced
-        ? <button className="button primary small" disabled={busy || !desktop} onClick={() => act(async () => { /* A failed clone is said here too (the project menu says it as well). */ if (!await cloneSyncedProject(card.synced!)) { const said = useSyncedProjects.getState().error; if (said) throw new Error(said); } })}><Github size={16} aria-hidden="true" />Clone here</button>
+        ? <button className="button primary small" disabled={busy || !desktop} onClick={() => act(async () => { /* A failed clone is said here. */ if (!await cloneSyncedProject(card.synced!)) { const said = useSyncedProjects.getState().error; if (said) throw new Error(said); } })}><Github size={16} aria-hidden="true" />Clone here</button>
         : <><button className="button primary small" disabled={!usable} onClick={open}>{card.open ? 'Go to channels' : 'Open'}</button>
           <MenuButton buttonClassName="button secondary small" ariaLabel={`New channel here, in ${card.name}`} disabled={!usable || full} describedBy={usable && full ? `${ids}-full` : undefined} label={<><Plus size={16} aria-hidden="true" />New channel here</>} items={NEW_CHANNELS.filter(({ engine }) => engineOffered(use, engine)).map(({ engine, label }) => { const Icon = ENGINE_ICONS[engine]; return { label, icon: <span className={`ui-avatar small ${engine}`} aria-hidden="true"><Icon /></span>, onSelect: () => newChannel(engine) }; })} /></>}</div></div>
     <p className="tr-project-path"><code>{directory ?? card.synced?.repository}</code></p>

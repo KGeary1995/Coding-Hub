@@ -1,11 +1,22 @@
 import { useShallow } from 'zustand/react/shallow';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import GridLayout from 'react-grid-layout';
+import { Columns2, Grid2X2, Rows2 } from 'lucide-react';
+import type { Session } from '../../shared/types';
 import { gridRows } from '../../shared/workspace-migration';
 import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
-import { mergeTiles, refreshWorktrees, shownChannels, shownTiles, useAllProjects, useShownChannels, useWorktrees } from '../state/projects';
+import { mergeTiles, shownTiles } from '../state/projects';
+import { openChannels, stageOf, useSidebar } from '../state/sidebar';
 import { SessionTile } from './SessionTile';
 import { ErrorBoundary } from './ErrorBoundary';
+import { ChangesPanel } from './workspace/ChangesPanel';
+import { MenuButton, type MenuItem } from './shell/MenuButton';
+import { StartOrderButton } from './shell/StartOrderButton';
+/** The start of a channel, a step from the start-up bundle: it takes the chat's parts with it. */
+const NewChannel = lazy(() => import('./workspace/NewChannel').then((module) => ({ default: module.NewChannel })));
+
+/** The three ways to arrange the grid. */
+const ARRANGEMENTS = [{ mode: 'columns' as const, icon: Columns2, label: 'Columns' }, { mode: 'rows' as const, icon: Rows2, label: 'Rows' }, { mode: 'grid' as const, icon: Grid2X2, label: 'Grid' }];
 
 /**
  * The height of one of the grid's rows (a tile spans twelve, 8 px apart) so that `bands` rows of tiles fill a canvas
@@ -20,16 +31,23 @@ export function gridRowHeight(height: number, bands: number) {
   return bands > 2 ? Math.max(14, fit) : Math.max(1, fit);
 }
 
+/** What the workspace shows (docs/plans/project-sidebar.md): one channel large, the start of a new one, or every open channel at once. */
 export function SessionGrid() {
-  const { sessions: all, tiles, setTiles, focusedSessionId, layoutMode, rootDirectory } = useWorkspaceStore(useShallow((s) => ({ sessions: s.sessions, tiles: s.tiles, setTiles: s.setTiles, focusedSessionId: s.focusedSessionId, layoutMode: s.layoutMode, rootDirectory: s.rootDirectory })));
+  const { sessions: all, focused } = useWorkspaceStore(useShallow((state) => ({ sessions: state.sessions, focused: state.focusedSessionId }))); const grid = useSidebar((state) => state.grid); const changes = useSidebar((state) => state.changes);
   // A Round Table's partner runs in the background: its lead's tile shows the table.
-  const channels = useMemo(() => channelsOf(all), [all]);
-  // Only the active project's channels (several projects, step 6); the others keep running and their numbers.
-  const worktrees = useWorktrees((state) => state.list);
-  useEffect(() => { void refreshWorktrees(); }, [channels.length]);
-  const allShown = useAllProjects((state) => state.on);
-  const settled = useShownChannels((state) => state.settled);
-  const sessions = useMemo(() => allShown ? channels : shownChannels(channels, rootDirectory, worktrees), [allShown, channels, rootDirectory, worktrees, settled]);
+  const channels = useMemo(() => channelsOf(all), [all]); const stage = stageOf(focused, channels, grid);
+  if (stage.kind === 'grid') return <OpenChannels channels={channels} />;
+  if (stage.kind === 'new') return <Suspense fallback={null}><NewChannel /></Suspense>;
+  const index = channels.findIndex((session) => session.id === stage.id); const session = channels[index];
+  return <><div className="session-grid-container"><h1 className="tr-sr-only">Channel {index + 1}</h1>
+    <div className="focused-session"><ErrorBoundary key={session.id} label={`Channel ${index + 1}`}><SessionTile session={session} index={index} /></ErrorBoundary></div></div>
+    {changes && session.config.engine !== 'shell' && <ChangesPanel session={session} />}</>;
+}
+
+/** Every open channel at once, each in its tile: dragged and sized as the person likes. Those marked finished are left out. */
+function OpenChannels({ channels }: { channels: Session[] }) {
+  const { tiles, setTiles, layoutMode, arrange } = useWorkspaceStore(useShallow((s) => ({ tiles: s.tiles, setTiles: s.setTiles, layoutMode: s.layoutMode, arrange: s.arrange })));
+  const finished = useSidebar((state) => state.finished); const sessions = useMemo(() => openChannels(channels, finished), [channels, finished]);
   const filtered = sessions.length !== channels.length;
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -49,13 +67,13 @@ export function SessionGrid() {
   // A standard tile spans twelve grid rows. Fit the selected arrangement to the
   // canvas; user-resized tiles can extend it and remain reachable by scrolling.
   const bands = layoutMode === 'rows' ? sessions.length : layoutMode === 'grid' ? gridRows(sessions.length) : Math.ceil(sessions.length / 4);
-  const rowHeight = gridRowHeight(height, bands);
-  const focused = sessions.find((session) => session.id === focusedSessionId); const focusedIndex = focused ? channels.indexOf(focused) : -1;
-  return (
+  const rowHeight = gridRowHeight(height, bands); const Arrangement = ARRANGEMENTS.find((item) => item.mode === layoutMode)?.icon ?? Grid2X2;
+  return <div className="tr-grid-stage">
+    <header className="tr-grid-bar"><h1>All channels</h1><span className="tr-grid-count">{sessions.length} open</span><span className="tr-spacer" /><StartOrderButton />
+      <MenuButton className="tr-layout" buttonClassName="icon-button" bare ariaLabel="Layout" title="How the channels are arranged" label={<Arrangement size={16} aria-hidden="true" />} items={ARRANGEMENTS.map(({ mode, icon: Icon, label }): MenuItem => ({ label, icon: <Icon size={16} aria-hidden="true" />, role: 'menuitemradio', checked: layoutMode === mode, onSelect: () => arrange(mode) }))} /></header>
     <div ref={container} className="session-grid-container">
-    {/* Every view has a first heading; this one is only read out (the tiles name themselves). */}<h1 className="tr-sr-only">Channels</h1>
-    {sessions.length === 0 && channels.length > 0 ? <div className="project-empty ui-card" role="status"><strong>No channels in this project yet</strong><p className="ui-hint">Add one with <b>+ Channel</b>. The other projects' {channels.length === 1 ? 'channel keeps' : `${channels.length} channels keep`} running: the project menu at the top left opens their project.</p></div>
-    : focusedIndex >= 0 ? <div className="focused-session"><ErrorBoundary label={`Channel ${focusedIndex + 1}`}><SessionTile session={focused!} index={focusedIndex} /></ErrorBoundary></div> : width > 0 && <GridLayout
+    {sessions.length === 0 ? <div className="project-empty ui-card" role="status"><strong>No open channels</strong><p className="ui-hint">Start one with <b>New channel</b>. Finished ones are under their project in the sidebar.</p></div>
+    : width > 0 && <GridLayout
       className="session-grid"
       width={width}
       cols={12}
@@ -67,11 +85,10 @@ export function SessionGrid() {
       draggableCancel="button,input,select,.terminal-viewport"
       compactType="vertical"
       resizeHandles={['se']}
-      // Not saved while the worktrees are unknown: a worktree's channel would count as another project's and go below.
-      onLayoutChange={(next) => { if (filtered && !useWorktrees.getState().loaded) return; const moved = next.map(({ i, x, y, w, h, minW, minH }) => ({ sessionId: i, x, y, w, h, minW: minW ?? 3, minH: minH ?? 10 })); setTiles(filtered ? mergeTiles(tiles, moved) : moved); }}
+      onLayoutChange={(next) => { const moved = next.map(({ i, x, y, w, h, minW, minH }) => ({ sessionId: i, x, y, w, h, minW: minW ?? 3, minH: minH ?? 10 })); setTiles(filtered ? mergeTiles(tiles, moved) : moved); }}
     >
       {sessions.map((session) => { const index = channels.indexOf(session); return <div key={session.id}><ErrorBoundary label={`Channel ${index + 1}`}><SessionTile session={session} index={index} /></ErrorBoundary></div>; })}
     </GridLayout>}
     </div>
-  );
+  </div>;
 }

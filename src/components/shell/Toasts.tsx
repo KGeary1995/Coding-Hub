@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { X } from 'lucide-react';
 import { channelsOf, leadOf, useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
 import { useLinkedStore } from '../../state/linked-store';
+import { sidebarDrawn, useSidebar } from '../../state/sidebar';
 import { useHubStore } from '../../state/hub-store';
 import { dismissRulesNotice, dismissRulesPending, rulesAppliedText, useRulesNotice, useRulesPending } from '../../state/rules-notice';
 import type { RulesApplied } from '../../../shared/ipc';
@@ -32,7 +33,7 @@ export interface Place { raised: boolean; under: number | null; room: number | n
  * next composer down that side, or above the next chat that starts under it (its header, bars and message row), and
  * scrolls in itself. Where that leaves less than a notice's title and first line (a long message in a short chat),
  * `room` is 0 and they step aside: the status bar still says who needs the person.
- * All in the window's pixels: `height` is the whole stack's, `gap` its 12 px, `barTop` the status bar's top, `top`
+ * All in the window's pixels: `height` is the whole stack's, `gap` its 12 px, `barTop` the status bar's top (the window's foot without one), `top`
  * where the stack stands now and `standsRaised` whether that is the raised place (room is measured from there).
  */
 export function noticePlace({ tiles, height, gap, barTop, top, standsRaised }: { tiles: TileUnder[]; height: number; gap: number; barTop: number; top: number; standsRaised: boolean }): Place {
@@ -116,7 +117,7 @@ function useClearPlace() {
       // Also with the focus in a notice: its Answer brings the tile on screen, and the notice then leaves.
       const shown = tilesSeen(); setSeen((current) => JSON.stringify(current) === JSON.stringify(shown) ? current : shown);
       if (box.contains(focused)) return;
-      const own = box.getBoundingClientRect(); const bar = document.querySelector('.app-statusbar')?.getBoundingClientRect();
+      const own = box.getBoundingClientRect(); const bar = document.querySelector('.tr-statusbar')?.getBoundingClientRect();
       // The rectangles are in the window's pixels and the sheet's sizes in the page's, which differ at a display scale.
       const scale = box.offsetWidth ? own.width / box.offsetWidth : 1;
       // The whole stack's height, also while `room` cuts it short.
@@ -137,7 +138,7 @@ function useClearPlace() {
         const rowsEnd = Math.max(rect.top, tile.querySelector('.tr-tile-head')?.getBoundingClientRect().bottom ?? 0, tile.querySelector('.tr-tile-detail')?.getBoundingClientRect().bottom ?? 0, tile.querySelector('.chat-thread')?.getBoundingClientRect().top ?? 0);
         return [{ top: rect.top, bottom: rect.bottom, rowsEnd, composer: composer?.height ? composer : undefined, focused: tile.contains(focused) }];
       });
-      const next = bar ? noticePlace({ tiles, height, gap: 12 * scale, barTop: bar.top, top: own.top, standsRaised: box.classList.contains('raised') }) : { raised: false, under: null, room: null };
+      const next = noticePlace({ tiles, height, gap: 12 * scale, barTop: bar?.top ?? window.innerHeight, top: own.top, standsRaised: box.classList.contains('raised') });
       const under = share(next.under); const room = share(next.room);
       setPlace((current) => current.raised === next.raised && current.under === under && current.room === room ? current : { raised: next.raised, under, room });
     };
@@ -163,13 +164,15 @@ function useClearPlace() {
  * Bottom-right notices for channels that need the person (waiting) or have failed, drawn only while the channel's tile
  * is not on screen (tileShows): on it, the tile says the same. They stay until the tile comes on screen, the channel
  * moves on (answered, retried, closed) or the person dismisses them; a channel that needs them again gets a new notice.
- * Only this computer's channels raise one: another computer's are in the status bar's alert and on its tab.
+ * While the sidebar is drawn, its Needs you says all of this in one place, always in view: a notice over the page would
+ * only repeat it, so it is then said to a screen reader and not drawn.
+ * Only this computer's channels raise one: another computer's are under Needs you.
  */
 export function Toasts() {
   const { sessions, setView, view, focused } = useWorkspaceStore(useShallow((s) => ({ sessions: s.sessions, setView: s.setView, view: s.activeView, focused: s.focusedSessionId })));
   const usage = useHubStore((state) => state.usage);
   const [dismissed, setDismissed] = useState<string[]>([]);
-  const { column, place, seen } = useClearPlace();
+  const { column, place, seen } = useClearPlace(); const listed = useSidebar(sidebarDrawn);
   // Only a channel with a tile is isolated: any other ID leaves the grid as it is (SessionGrid).
   const isolated = channelsOf(sessions).some((channel) => channel.id === focused) ? focused : null;
   const alerts = channelAlerts(sessions, usage).filter((alert) => alert.state !== 'limit');
@@ -195,6 +198,7 @@ export function Toasts() {
       const meta = CHANNEL_STATES[alert.state]; const channel = `CH${alert.channel}`;
       // One line with an ellipsis, so the whole text is also its tooltip.
       const message = alert.state === 'waiting' ? session.attention?.message : session.error?.split('\n')[0] ?? `${session.title} stopped with an error.`;
+      if (listed) return isSilent(key, shows) ? null : <p key={key} className="tr-sr-only">{channelNameNow(leadOf(sessions, session.id) ?? session)} · {alert.text}. {message}</p>;
       return <article key={key} className={`tr-toast ${alert.state}`} aria-live={isSilent(key, shows) ? 'off' : undefined}>
         {/* The channel's name before its number ("Codex · CH2 needs approval"), as its tile names it: a number alone said little. */}
         <header><span aria-hidden="true">{meta.glyph}</span><strong>{channelNameNow(leadOf(sessions, session.id) ?? session)} · {alert.text}</strong>
