@@ -76,12 +76,12 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
   try {
     app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(20000);
     // The smoke checks Ctrl as ⌘, which only a computer other than a Mac offers: on a Mac, the window runs as a PC's would.
-    await page.waitForSelector('.tr-empty, .session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     if (process.platform === 'darwin') {
       await app.evaluate(({ BrowserWindow }) => { for (const window of BrowserWindow.getAllWindows()) { window.webContents.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36'); window.webContents.reload(); } });
-      await page.waitForFunction(() => !navigator.userAgent.includes('Mac')); await page.waitForSelector('.tr-empty, .session-tile');
+      await page.waitForFunction(() => !navigator.userAgent.includes('Mac')); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     }
-    await page.locator('.tr-computer-tab', { hasText: 'Test-Mac' }).click();
+    await page.locator('.tr-side-row.tr-computer', { hasText: 'Test-Mac' }).click();
     await page.getByRole('button', { name: 'Screen', exact: true }).click();
     const panel = page.locator('.linked-screen');
 

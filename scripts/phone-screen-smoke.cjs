@@ -29,7 +29,7 @@ const healthy = () => fetch(`http://127.0.0.1:${SERVICE_PORT}/health`).then((res
     const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'];
     app = await _electron.launch({ executablePath: require('electron'), args, env: { ...base, CODING_HUB_STORAGE_DIR: storage, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), CODING_HUB_TEST_REMOTE_PORT: String(PORT) } });
     const page = await app.firstWindow(); page.setDefaultTimeout(30000);
-    await page.waitForSelector('.tr-empty, .session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     await openSettings(page, 'Phone and computers');
     const card = page.locator('.phone-access'); await card.scrollIntoViewIfNeeded();
     await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).check();

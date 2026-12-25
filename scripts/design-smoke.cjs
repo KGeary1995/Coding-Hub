@@ -4,9 +4,15 @@ const { realpath, mkdtemp } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, openSettings, addChannel, showAdvanced, arrange, toggleExplorer } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, showAdvanced, arrange, toggleExplorer, openProject } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+/** Shows or hides the sidebar; hidden, the status bar stands in for its foot. In a narrow window it is hidden already. */
+async function sidebar(page, shown) {
+  const button = page.getByRole('button', { name: shown ? 'Show the sidebar' : 'Hide the sidebar', exact: true });
+  // By the keyboard, so what is focused next still draws its ring.
+  if (await button.isVisible()) { await button.focus(); await page.keyboard.press('Enter'); await page.locator('.app-statusbar').waitFor({ state: shown ? 'detached' : 'visible' }); }
+}
 (async () => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'hub-design-')));
   const env = { ...process.env, ...NO_DRIVE, CODING_HUB_STORAGE_DIR: path.join(root, 'storage') };
@@ -17,14 +23,14 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   try {
     app = await _electron.launch({ executablePath: require('electron'), args, env });
     const page = await app.firstWindow();
-    await page.waitForSelector('.tr-empty, .session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     // The two typefaces load from the app's own files (src/fonts), not a fallback: Instrument Sans, whose one variable
     // file covers 400–700, and IBM Plex Mono at the weights the terminals and code use.
     const fonts = await page.evaluate(async () => { await Promise.all(['400 13px "Instrument Sans"', '600 13px "Instrument Sans"', '400 13px "IBM Plex Mono"', '600 13px "IBM Plex Mono"'].map((font) => document.fonts.load(font))); return { loaded: [...document.fonts].filter((face) => face.status === 'loaded').map((face) => `${face.family.replace(/"/g, '')} ${face.weight}`), body: getComputedStyle(document.body).fontFamily }; });
     for (const face of ['Instrument Sans 400 700', 'IBM Plex Mono 400', 'IBM Plex Mono 600']) assert.ok(fonts.loaded.includes(face), `the font ${face} did not load from the app: ${JSON.stringify(fonts)}`);
     assert.match(fonts.body, /^"Instrument Sans"/);
     await app.evaluate(({ dialog }) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [process.cwd()] }); });
-    await page.getByRole('button', { name: 'Open project', exact: true }).click();
+    await openProject(page);
     for (let i = 0; i < 2; i++) {
       await addChannel(page, 'Claude Code');
       // Three channels in the grid: two above, and the third across the whole second row (no empty quarter).
@@ -52,23 +58,24 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       await page.waitForTimeout(350); // ResizeObserver and grid transitions settle.
       const bounds = await page.evaluate(() => {
         const canvas = document.querySelector('.workspace-canvas').getBoundingClientRect();
-        const footer = document.querySelector('.app-statusbar').getBoundingClientRect();
+        const footer = document.querySelector('.tr-side-foot').getBoundingClientRect();
         return { overflow: document.body.scrollWidth > innerWidth + 1, footer: footer.bottom, height: innerHeight, canvas: canvas.height, tiles: [...document.querySelectorAll('.session-tile')].map((tile) => ({ width: tile.clientWidth, height: tile.clientHeight, share: tile.getBoundingClientRect().height / canvas.height })), gridBottom: Math.max(...[...document.querySelectorAll('.session-tile')].map((tile) => tile.getBoundingClientRect().bottom)), canvasBottom: canvas.bottom };
       });
       assert.equal(bounds.overflow, false, `horizontal overflow at ${width}px / ${scale}%`);
-      assert.ok(bounds.footer <= bounds.height + 1, `status bar below viewport at ${scale}%`);
+      assert.ok(bounds.footer <= bounds.height + 1, `the sidebar's foot below the viewport at ${scale}%`);
       assert.ok(bounds.canvas > 200);
       assert.equal(bounds.tiles.length, 4);
       // The 2 × 2 grid fills the canvas without scrolling: each row takes about half of it. At 1100 × 800 / 125% a
       // tile is about 266 px under xvfb and 254 px on Windows, whose window frame takes part of the 800 px.
       assert.ok(bounds.gridBottom <= bounds.canvasBottom + 1, `grid overflows the canvas at ${width}px / ${scale}%: ${JSON.stringify(bounds)}`);
-      // All four engines' plan limits in the bar (Hermes' an earlier reading kept, dimmed: keptHermes), as StatusBar draws them (no CLI answers here, so they are put in, and
+      await sidebar(page, false); await page.waitForTimeout(150);
+      // All four engines' plan limits in the status bar, which stands in for the hidden sidebar's foot (Hermes' an earlier reading kept, dimmed: keptHermes), as StatusBar draws them (no CLI answers here, so they are put in, and
       // any real ones set aside meanwhile): each chip is drawn and none reaches past the bar's end, at every size.
       const plans = await page.evaluate(() => {
         const footer = document.querySelector('.app-statusbar'); const real = [...footer.querySelectorAll('.tr-sb-plan')]; for (const chip of real) chip.style.display = 'none';
         const meter = (level, lit) => `<span class="ui-level ${level} tr-sb-meter" aria-hidden="true">${'<i class="on"></i>'.repeat(lit)}${'<i></i>'.repeat(5 - lit)}</span>`;
         const chip = (engine, name) => `<button class="tr-sb-cell tr-sb-plan" data-smoke><svg class="tr-sb-engine tr-state ${engine}" width="12" height="12"></svg><span class="tr-sb-plan-name">${name}</span><span class="tr-sb-window ok"><small>5h</small>${meter('ok', 3)} 42%</span><span class="tr-sb-window critical worst"><small>wk</small>${meter('critical', 5)} 100%</span></button>`;
-        footer.querySelector('.tr-sb-today').insertAdjacentHTML('afterend', chip('claude', 'Claude') + chip('codex', 'Codex') + chip('gemini', 'Gemini') + chip('hermes', 'Hermes').replace('tr-sb-plan"', 'tr-sb-plan stale"'));
+        footer.querySelector('.storage-status').insertAdjacentHTML('afterend', chip('claude', 'Claude') + chip('codex', 'Codex') + chip('gemini', 'Gemini') + chip('hermes', 'Hermes').replace('tr-sb-plan"', 'tr-sb-plan stale"'));
         // The widest a chip gets: a named account in use near its cap after the default login's limits, and the mark of a
         // failed check (StatusBar draws both inside the chip, after its limits).
         const widest = footer.querySelector('.tr-sb-plan[data-smoke]'); widest.classList.add('stale'); widest.insertAdjacentHTML('beforeend', '<span class="tr-sb-account critical">Work 92%</span><svg class="tr-sb-stale" width="12" height="12"></svg>');
@@ -82,32 +89,25 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       // However far a chip collapses, the limit it keeps is named ("wk"), not a bare percentage.
       assert.ok(plans.chips.every((chip) => chip.label > 1), `a plan chip's fullest limit has lost its name at ${width}px / ${scale}%: ${JSON.stringify(plans.chips)}`);
       assert.ok(bounds.tiles.every((tile) => tile.width > 200 && tile.height >= 220 && tile.share >= 0.45), `tiles at ${width}px / ${scale}%: ${JSON.stringify(bounds.tiles)}`);
-      // The top bar never scrolls, wraps or overlaps: in a narrow window Files, Tasks and Bots move into More instead.
-      const topbar = await page.evaluate(() => {
-        const bar = document.querySelector('.tr-topbar'); const end = bar.getBoundingClientRect().right; const tabs = bar.querySelector('.tr-tabs');
-        const items = [...bar.children].filter((item) => item.checkVisibility() && !item.classList.contains('tr-spacer')).map((item) => { const box = item.getBoundingClientRect(); return [item.className, Math.round(box.left), Math.round(box.right)]; });
-        return { items, end, scrolls: tabs.scrollWidth > tabs.clientWidth + 1, overlap: items.some((item, index) => index > 0 && item[1] < items[index - 1][2] - 0.5), past: items.some((item) => item[2] > end + 0.5), more: Boolean(bar.querySelector('.tr-more')?.checkVisibility()) };
+      await sidebar(page, true);
+      // Nothing in the sidebar reaches past its edge, and its foot (the limits, More and Settings) is whole in the window.
+      const side = await page.evaluate(() => {
+        const box = document.querySelector('.tr-sidebar').getBoundingClientRect(); const drawn = [...document.querySelectorAll('.tr-sidebar button, .tr-sidebar h2')].filter((item) => item.checkVisibility() && !item.closest('.tr-side-list'));
+        return { past: drawn.filter((item) => { const own = item.getBoundingClientRect(); return own.right > box.right + 0.5 || own.left < box.left - 0.5 || own.bottom > innerHeight + 0.5; }).map((item) => item.className), list: document.querySelector('.tr-side-list').clientHeight, wide: document.querySelector('.tr-side-list').scrollWidth > document.querySelector('.tr-side-list').clientWidth + 1 };
       });
-      assert.ok(!topbar.scrolls && !topbar.overlap && !topbar.past, `the top bar at ${width}px / ${scale}%: ${JSON.stringify(topbar)}`);
+      assert.ok(!side.past.length && !side.wide && side.list > 60, `the sidebar at ${width}px / ${scale}%: ${JSON.stringify(side)}`);
       if (process.env.CODING_HUB_DESIGN_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CODING_HUB_DESIGN_SCREENSHOTS, `hub-${width}-${scale}.png`) });
     }
-    // The view in the top bar is marked by a 2 px accent line along the bar's foot, whole, and the tabs do not scroll
-    // up and down: a 1 px border under the bar once left their box a pixel short and clipped the line to 1 px. In Higher
-    // contrast that line is the only mark of the view, so it is checked there too.
-    const tabLine = await page.evaluate(() => {
-      const root = document.documentElement; const before = root.dataset.contrast; const read = () => {
-        const bar = document.querySelector('.tr-topbar').getBoundingClientRect(); const tabs = document.querySelector('.tr-tabs'); const tab = tabs.querySelector('button.active');
-        const box = tab.getBoundingClientRect(); const shown = tabs.getBoundingClientRect();
-        return { line: getComputedStyle(tab).boxShadow, tabBottom: box.bottom, shownBottom: shown.bottom, barBottom: bar.bottom, scrolls: tabs.scrollHeight > tabs.clientHeight };
-      };
-      root.dataset.contrast = 'normal'; const normal = read(); root.dataset.contrast = 'high'; const high = read(); root.dataset.contrast = before ?? 'normal';
-      return { normal, high };
+    // Where the person is stands out in the sidebar by its fill, in Higher contrast too.
+    const marks = await page.evaluate(() => {
+      const root = document.documentElement; const before = root.dataset.contrast; const fill = (label) => getComputedStyle(document.querySelector(`.tr-side-top [aria-label="${label}"]`)).backgroundColor;
+      const read = (contrast) => { root.dataset.contrast = contrast; return [fill('See all channels at once'), fill('Hide the sidebar')]; };
+      const both = [read('normal'), read('high')]; root.dataset.contrast = before ?? 'normal'; return both;
     });
-    for (const [mode, tab] of Object.entries(tabLine)) assert.ok(/0px -2px 0px 0px inset/.test(tab.line) && !tab.scrolls && Math.abs(tab.tabBottom - tab.barBottom) < 0.5 && Math.abs(tab.shownBottom - tab.barBottom) < 0.5, `the chosen tab's 2 px line along the bar's foot (${mode} contrast): ${JSON.stringify(tab)}`);
-    // Show explorer and the arrangements are one Layout menu (the top bar of 2026-12-09).
+    for (const [on, off] of marks) assert.notEqual(on, off, `the pressed grid button looks like the others: ${JSON.stringify(marks)}`);
     await toggleExplorer(page);
     await page.waitForSelector('.workspace-explorer');
-    await page.getByRole('button', { name: 'Layout', exact: true }).click(); assert.equal(await page.getByRole('menuitemcheckbox', { name: 'Show explorer', exact: true }).getAttribute('aria-checked'), 'true'); await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'More', exact: true }).click(); assert.equal(await page.getByRole('menuitemcheckbox', { name: 'Show explorer', exact: true }).getAttribute('aria-checked'), 'true'); await page.keyboard.press('Escape');
     await toggleExplorer(page);
     assert.equal(await page.locator('.workspace-explorer').count(), 0);
     // G then a letter opens a view; keys typed into fields are left alone.
@@ -116,15 +116,12 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.getByRole('heading', { name: 'Usage', exact: true }).waitFor();
     await page.keyboard.press('g'); await page.keyboard.press('w');
     await page.locator('.session-tile').first().waitFor();
-    // Simple mode (1.38.0): the Activity menu holds Usage and Session history; AI coaching and Verification join them (in
-    // the menu itself, 1.31.5) once Settings → Show advanced tools is on. The menu names the view it is on. Files is a tab,
-    // Projects and Search are in no menu (the top bar of 2026-12-09).
-    assert.deepEqual(await page.locator('.tr-tabs > button').allTextContents(), ['Workspace', 'Changes', 'Files', 'Tasks', 'Bots']);
-    await page.getByRole('button', { name: 'Activity views', exact: true }).click();
-    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history']);
+    // Simple mode (1.38.0): AI coaching and Verification join the pages in More (in the menu itself, 1.31.5) once Settings →
+    // Show advanced tools is on. The button names the page it is on. Search is in no menu.
+    const pages = async () => { await page.getByRole('button', { name: 'More', exact: true }).click(); return page.getByRole('menuitem').allTextContents(); };
+    assert.deepEqual(await pages(), ['Changes', 'Files', 'Tasks', 'Bots', 'Usage', 'Session history', 'Projects', 'Help and shortcuts']);
     await page.keyboard.press('Escape'); await showAdvanced(page);
-    await page.getByRole('button', { name: 'Activity views', exact: true }).click();
-    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['Usage', 'Session history', 'AI coaching', 'Verification profiles']);
+    assert.deepEqual(await pages(), ['Changes', 'Files', 'Tasks', 'Bots', 'Usage', 'Session history', 'AI coaching', 'Verification profiles', 'Projects', 'Help and shortcuts']);
     await page.getByRole('menuitem', { name: 'Verification profiles', exact: true }).click();
     await page.getByRole('heading', { name: 'Verification profiles', exact: true }).waitFor();
     // A reading or form page stops at --tr-page-max and stands in the middle of its room, so a wide screen does not show
@@ -132,7 +129,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     const pageBox = await page.locator('.verification-panel').evaluate((panel) => { const style = getComputedStyle(panel); return { max: style.maxWidth, left: style.marginLeft, right: style.marginRight }; });
     assert.ok(pageBox.max === '1600px' && pageBox.left === pageBox.right, `a form page's width and centring: ${JSON.stringify(pageBox)}`);
     // Its name starts with the words it shows (WCAG 2.5.3).
-    assert.equal(await page.getByRole('button', { name: 'Verification profiles, Activity views', exact: true }).textContent(), 'Verification profiles▾');
+    assert.equal(await page.getByRole('button', { name: 'Verification profiles, More', exact: true }).textContent(), 'Verification profiles');
     // A "?" opens its words as a note, from the keyboard too, and Escape closes it (1.31.5; it was a tooltip only).
     const help = page.getByRole('button', { name: 'Help: verification profiles', exact: true }); await help.focus(); await page.keyboard.press('Enter');
     await page.getByRole('note').filter({ hasText: 'a confirmation shows its exact commands' }).waitFor(); assert.equal(await help.getAttribute('aria-expanded'), 'true');
@@ -185,23 +182,19 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await field.waitFor();
     await page.keyboard.press('g'); await page.keyboard.press('w');
     await page.locator('.session-tile').first().waitFor();
-    // Today's total is a chip that opens Usage, by the keyboard as by the pointer, with its focus ring inside its own edge
-    // (the box it leaves a short bar in clips, and outside it the ring was cut off).
+    // Today's total, at the sidebar's foot, opens Usage by the keyboard as by the pointer.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960));
     await page.evaluate(() => { document.documentElement.style.zoom = '1'; document.documentElement.style.setProperty('--display-scale', '1'); });
     await page.waitForTimeout(350);
-    const todayChip = page.locator('.tr-sb-today-button');
-    assert.equal(await todayChip.evaluate((chip) => chip.tagName + ' ' + chip.tabIndex + ' ' + chip.closest('.tr-sb-today').classList.contains('gone')), 'BUTTON 0 false');
-    await todayChip.focus(); assert.equal(await todayChip.evaluate((chip) => getComputedStyle(chip).outlineOffset), '-2px');
-    for (const key of ['Enter', 'Space']) {
-      await todayChip.focus(); await page.keyboard.press(key); await page.getByRole('heading', { name: 'Usage', exact: true }).waitFor();
-      await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor();
-    }
-    await todayChip.click(); await page.getByRole('heading', { name: 'Usage', exact: true }).waitFor();
-    await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor();
+    const todayChip = page.locator('.tr-side-status .tr-sb-today');
+    const backToChannels = async () => { await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor(); };
+    for (const press of [() => page.keyboard.press('Enter'), () => page.keyboard.press('Space'), () => todayChip.click()]) { await todayChip.focus(); await press(); await page.getByRole('heading', { name: 'Usage', exact: true }).waitFor(); await backToChannels(); }
+    // How many places are taken is said only once few are left.
+    assert.equal(await page.locator('.tr-side-places').count(), 0, 'no count of places with four channels');
     // Twelve channels, the most there are, in the narrowest windows: nothing in the status bar may reach past its end,
     // where Needs you and the alert stand, and each tile keeps its name, its state and its controls button in view.
-    for (let i = 0; i < 8; i++) await addChannel(page, 'Claude Code');
+    await sidebar(page, true); for (let i = 0; i < 8; i++) await addChannel(page, 'Claude Code');
+    assert.equal(await page.getByRole('button', { name: 'New channel', exact: true }).isDisabled(), true, 'no thirteenth channel'); assert.equal(await page.locator('.tr-side-places > [aria-hidden]').textContent(), '12 of 12 places taken'); await sidebar(page, false);
     await page.waitForFunction(() => document.querySelectorAll('.session-tile').length === 12);
     for (const [width, height, scale] of [[900, 700, 100], [1100, 800, 125], [900, 700, 150]]) {
       await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
@@ -211,32 +204,29 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       const bar = await page.evaluate(() => {
         const footer = document.querySelector('.app-statusbar'); const end = footer.getBoundingClientRect().right;
         const drawn = (node) => { const box = node.getBoundingClientRect(); return box.width > 1 && box.height > 1; };
-        return { channels: footer.querySelectorAll('.tr-sb-channel').length, past: [...footer.children].filter((item) => drawn(item) && item.getBoundingClientRect().right > end + 1).map((item) => item.className),
+        return { past: [...footer.children].filter((item) => drawn(item) && item.getBoundingClientRect().right > end + 1).map((item) => item.className),
           hidden: [...document.querySelectorAll('.session-tile')].filter((tile) => { const edge = tile.getBoundingClientRect(); return [...tile.querySelectorAll('.tr-tile-name, .tr-state-chip, .tr-tile-more')].some((part) => { const box = part.getBoundingClientRect(); return !drawn(part) || box.right > edge.right + 1 || box.left < edge.left - 1; }); }).map((tile) => `${Math.round(tile.getBoundingClientRect().width)} px: ` + [...tile.querySelectorAll('.tr-tile-name, .tr-state-chip, .tr-tile-more')].map((part) => `${part.className.split(' ')[0]} ${Math.round(part.getBoundingClientRect().width)}`).join(', ')) };
       });
       // The same with everything that asks for the person in the bar at once. No channel runs here, so their parts are
-      // put in as StatusBar draws them (the layout is the stylesheet's): Needs you and a storage failure
+      // put in as StatusBar draws them (the layout is the stylesheet's): four plan limits, Needs you and a storage failure
       // in place of the saved state. Each must be drawn, inside the bar, and clear of the one before it.
       const asking = await page.evaluate(() => {
-        const footer = document.querySelector('.app-statusbar'); const saved = footer.querySelector('.storage-status'); const before = { name: saved.className, html: saved.innerHTML };
-        saved.className = 'tr-sb-cell storage-status tr-sb-drop error'; saved.innerHTML = '<span class="tr-sb-inner"><svg width="12" height="12"></svg><span class="tr-sb-error-words">Storage needs attention</span></span>';
+        const footer = document.querySelector('.app-statusbar'); const saved = footer.querySelector('.storage-status'); const before = { name: saved.className, html: saved.innerHTML }; const real = [...footer.querySelectorAll('.tr-sb-plan')]; for (const chip of real) chip.style.display = 'none';
+        saved.className = 'storage-status error tr-sb-cell'; saved.innerHTML = '<svg width="12" height="12"></svg><span class="tr-sb-error-words">Storage needs attention</span>';
+        saved.insertAdjacentHTML('afterend', ['Claude', 'Codex', 'Gemini', 'Hermes'].map((name) => `<button class="tr-sb-cell tr-sb-plan" data-smoke><svg class="tr-sb-engine" width="12" height="12"></svg><span class="tr-sb-plan-name">${name}</span><span class="tr-sb-window ok"><small>5h</small> 42%</span><span class="tr-sb-window critical worst"><small>wk</small> 100%</span></button>`).join(''));
         footer.insertAdjacentHTML('beforeend', '<div class="needs-you" data-smoke><button class="tr-sb-cell needs-you-cell">Needs you<span class="needs-you-sep"> · </span><span class="ui-count waiting">2</span></button></div>');
-        const end = footer.getBoundingClientRect(); const box = (selector) => { const { left, right, width, height } = footer.querySelector(selector).getBoundingClientRect(); return { left, right, width, height }; };
-        const parts = { failure: box('.storage-status.error svg'), needs: box('.needs-you-cell'), lastChannel: box('.tr-sb-channel:nth-child(12)') };
-        footer.querySelectorAll('[data-smoke]').forEach((node) => node.remove()); saved.className = before.name; saved.innerHTML = before.html;
+        const end = footer.getBoundingClientRect(); const box = (node) => { const { left, right, width, height } = node.getBoundingClientRect(); return { left, right, width, height }; };
+        const parts = { button: box(footer.querySelector('.tr-sb-show')), failure: box(saved.querySelector('svg')), ...Object.fromEntries([...footer.querySelectorAll('.tr-sb-plan[data-smoke]')].map((node, index) => [`plan ${index + 1}`, box(node)])), needs: box(footer.querySelector('.needs-you-cell')) };
+        footer.querySelectorAll('[data-smoke]').forEach((node) => node.remove()); saved.className = before.name; saved.innerHTML = before.html; for (const chip of real) chip.style.display = '';
         return { left: end.left, right: end.right, parts };
       });
-      for (const [name, part] of Object.entries(asking.parts)) assert.ok(part.width > 1 && part.height > 1 && part.left >= asking.left - 1 && part.right <= asking.right + 1, `${name} is not in view in the status bar with twelve channels at ${width}px / ${scale}%: ${JSON.stringify(asking)}`);
-      assert.ok(asking.parts.lastChannel.right <= asking.parts.failure.left + 1 && asking.parts.failure.right <= asking.parts.needs.left + 1, `status bar items overlap with twelve channels at ${width}px / ${scale}%: ${JSON.stringify(asking)}`);
-      // Where the Today chip has left the bar it is out of the tab order too, and where it shows it is whole and in it.
-      const today = await page.evaluate(() => { const chip = document.querySelector('.tr-sb-today-button'); const box = chip.closest('.tr-sb-today'); const a = chip.getBoundingClientRect(); const b = box.getBoundingClientRect(); return { gone: box.classList.contains('gone'), tab: chip.tabIndex, hidden: chip.getAttribute('aria-hidden'), drawn: a.top - b.top < b.height / 2 && a.width > 1 && a.right <= b.right + 1 }; });
-      assert.ok(today.gone ? today.tab === -1 && today.hidden === 'true' && !today.drawn : today.tab === 0 && today.hidden === null && today.drawn, `the Today chip with twelve channels at ${width}px / ${scale}%: ${JSON.stringify(today)}`);
-      assert.equal(bar.channels, 12); assert.equal(await page.locator('.tr-sb-places > [aria-hidden]').evaluate((node) => node.firstChild.textContent + node.childNodes[1].textContent + node.childNodes[2].textContent), '12/12');
-      assert.equal(await page.getByRole('button', { name: 'New channel', exact: true }).isDisabled(), true, 'no thirteenth channel');
+      const parts = Object.entries(asking.parts); assert.equal(parts.length, 7);
+      for (const [index, [name, part]] of parts.entries()) assert.ok(part.width > 1 && part.height > 1 && part.left >= asking.left - 1 && part.right <= asking.right + 1 && (!index || parts[index - 1][1].right <= part.left + 1), `${name} is not in view and clear of the one before it in the status bar at ${width}px / ${scale}%: ${JSON.stringify(asking)}`);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `the page is wider than the window with twelve channels at ${width}px / ${scale}%`);
       assert.deepEqual(bar.past, [], `status bar items past its end with twelve channels at ${width}px / ${scale}%`);
       assert.deepEqual(bar.hidden, [], `tiles whose name, state or controls button is out of view with twelve channels at ${width}px / ${scale}%`);
     }
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 960)); await page.evaluate(() => { document.documentElement.style.zoom = '1'; document.documentElement.style.setProperty('--display-scale', '1'); }); await page.waitForTimeout(350); await sidebar(page, true);
     // Bots (bot teams, stage 1): a team for each project folder, its roster, the chosen bot and the details. Four bots are
     // saved through the bridge: two in this project (the second with its folder in another case and with other slashes, one
     // team all the same), one in another folder and one in a folder of its own. No agent runs. At every size the page
@@ -278,7 +268,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
       await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
       await page.evaluate((value) => { document.documentElement.style.zoom = String(value / 100); document.documentElement.style.setProperty('--display-scale', String(value / 100)); }, scale);
       const [inner] = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getContentSize());
-      await page.waitForFunction(([wide, zoom]) => Math.abs(innerWidth - wide) <= 1 && Math.abs(document.querySelector('.bots-panel').clientWidth - wide / zoom) <= 2, [inner, scale / 100]);
+      await page.waitForFunction(([wide, zoom]) => Math.abs(innerWidth - wide) <= 1 && Math.abs(document.querySelector('.app-shell').clientWidth - wide / zoom) <= 2, [inner, scale / 100]);
     };
     await railTeam.click(); await page.waitForFunction((key) => document.querySelector('.bot-rail-team[aria-current="true"]')?.dataset.team === key, thisKey);
     assert.deepEqual(await page.locator('.bot-member').evaluateAll((list) => list.map((item) => item.getAttribute('aria-label'))), ['Team room, 2 bots', 'Scout, Team lead, Ready', 'Vera, Reviewer with a long title that must shorten in the roster, Ready']);
@@ -324,7 +314,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
           const sideways = ['.bot-main-scroll', '.bot-panels', '.bot-page-top', '.bot-talk .chat-thread', '.bot-talk .chat-composer', '.bot-room .chat-thread', '.bot-room .chat-composer', '.bot-room .bot-room-work', '.bot-room .bot-room-result'].filter((selector) => { const node = document.querySelector(selector); return node && node.checkVisibility() && node.scrollWidth > node.clientWidth + 1; });
           return { css: document.querySelector('.bots-panel').clientWidth, bodyOverflow: document.body.scrollWidth > document.body.clientWidth + 1 /* both in the page's own pixels: innerWidth is not, under a zoom below 100% */, widths: { scroll: document.body.scrollWidth, client: document.body.clientWidth }, edge, parts, past, sideways, talk: document.querySelector(':is(.bot-talk, .bot-room) textarea') ? box(document.querySelector(':is(.bot-talk, .bot-room) textarea')) : null,
             room: document.querySelector('.bot-room') ? { kinds: [...document.querySelectorAll('.bot-room [data-room-item], .bot-room [data-room-work]')].length, days: document.querySelectorAll('.bot-room .bot-room-day').length, stops: [...document.querySelectorAll('.bot-room [data-room-stop]')].filter(visible).map((node) => node.getAttribute('aria-label')), handed: document.querySelector('.bot-room .bot-room-line > span:not(.bot-face)')?.textContent, chips: [...document.querySelectorAll('.bot-room [data-room-name]')].filter(visible).map((node) => node.getAttribute('aria-label')),
-              narrow: [...document.querySelectorAll('.bot-room .bot-room-msg, .bot-room .chat-message.user, .bot-room .bot-room-work')].filter((node) => { const b = box(node); const column = box(document.querySelector('.bot-main')); return b.right > column.right + 1 || b.left < column.left - 1; }).length } : null, statusTop: document.querySelector('.app-statusbar').getBoundingClientRect().top,
+              narrow: [...document.querySelectorAll('.bot-room .bot-room-msg, .bot-room .chat-message.user, .bot-room .bot-room-work')].filter((node) => { const b = box(node); const column = box(document.querySelector('.bot-main')); return b.right > column.right + 1 || b.left < column.left - 1; }).length } : null, statusTop: document.querySelector('.app-statusbar')?.getBoundingClientRect().top ?? document.querySelector('.app-shell').getBoundingClientRect().bottom,
             desk: { display: style('.bot-desk').display, position: style('.bot-desk').position }, details: Boolean(document.querySelector('[data-bot-details]')?.checkVisibility()), who: style('.bot-member-who').display, short: style('.bot-member-short').display,
             tabs: document.querySelector('.bot-tabs') ? style('.bot-tabs').display : null, tabRows: new Set([...document.querySelectorAll('.bot-tabs [role="tab"]')].filter(visible).map((tab) => Math.round(tab.getBoundingClientRect().top))).size,
             current: [...document.querySelectorAll('.bot-member[aria-current="true"]')].map((item) => item.querySelector('.bot-member-short').textContent), stateWords: [...document.querySelectorAll('.bot-member-state')].filter(visible).map((item) => item.textContent), inline: Boolean(document.querySelector('.bot-team-inline')?.checkVisibility()), zoom: style('.bot-teams').zoom, stacked: style('.bot-teams').gridTemplateColumns.split(' ').length === 1 };
@@ -339,7 +329,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
         if (member === 'Team room') assert.deepEqual(drawn.room, { kinds: 10, days: 1, stops: ['Stop Scout', 'Stop Vera'], handed: 'Scout handed this to Vera', chips: ['Name Scout', 'Name Vera'], narrow: 0 }, `the Team room: ${at}`); else assert.equal(drawn.room, null, `a bot’s page shows its own conversation, not the room: ${at}`);
         assert.ok(drawn.edge.bottom <= drawn.statusTop + 1 && drawn.edge.height > 200, `the teams keep above the status bar: ${at}: ${JSON.stringify(drawn.edge)}`);
         for (const [name, part] of Object.entries(drawn.parts)) if (part.width > 1) assert.ok(part.left >= drawn.edge.left - 1 && part.right <= drawn.edge.right + 1 && part.bottom <= drawn.edge.bottom + 1, `${name} is outside the teams' box: ${at}: ${JSON.stringify(part)}`);
-        const wide = drawn.css > 1180;
+        const wide = drawn.css > 1120;
         assert.equal(drawn.desk.display !== 'none', wide, `the details are beside the page only where there is room (${drawn.css} px): ${at}`);
         assert.equal(drawn.details, !wide && member !== 'Team room', `Details shows only for a bot on a narrow page (${drawn.css} px): ${at}`);
         if (member === 'Team room') assert.equal(drawn.inline, !wide, `a team's lists are in the page where the details are not beside it: ${at}`);

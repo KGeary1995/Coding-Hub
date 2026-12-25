@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import type { Session } from '../../../shared/types';
-import { useAllProjects, useWorktrees } from '../../state/projects';
+import { useSidebar } from '../../state/sidebar';
 import { useWorkspaceStore } from '../../state/workspace-store';
-import { accountName, accountWarnings, jumpToChannel, pinnedReading, planEngines, planReading, rotatingReadings, scrollToTile, shownReading, statusProject, turningName } from './StatusBar';
+import { accountName, accountWarnings, jumpToChannel, pinnedReading, planEngines, planReading, rotatingReadings, scrollToTile, shownReading, turningName } from './StatusBar';
 
 const reading = (extra: Partial<PlanLimits> = {}): PlanLimits => ({ engine: 'claude', account: 'Default', windows: [], plan: null, checkedAt: '2026-11-18T10:00:00.000Z', error: null, ...extra });
 const window = (label: string, usedPercent: number) => ({ label, usedPercent, resets: null });
@@ -73,24 +73,16 @@ describe('how far a grid scrolls to show the channel a person jumps to', () => {
   });
 });
 
-describe('the project in the status bar', () => {
-  it('is the open project’s folder, and under All projects says it is where new channels start', () => {
-    expect(statusProject(null, false)).toBe('No project'); expect(statusProject(null, true)).toBe('No project');
-    expect(statusProject('C:\\Code\\SteelSeries-Claude-App', false)).toBe('SteelSeries-Claude-App');
-    expect(statusProject('/code/alpha/', true)).toBe('New channels: alpha');
-  });
-});
-
-describe('jumping to a channel of another project', () => {
+describe('jumping to a channel', () => {
   const channel = (id: string, cwd: string) => ({ id, title: id, config: { engine: 'shell' }, binding: { mode: 'independent', cwd }, status: 'idle', pid: null, runId: null, error: null, createdAt: '', endedAt: null, exitCode: null, logFile: null } as Session);
-  const jump = (all: boolean) => {
-    vi.stubGlobal('requestAnimationFrame', () => 0); useWorktrees.setState({ list: [], loaded: true });
-    useWorkspaceStore.setState({ rootDirectory: '/code/alpha', sessions: [channel('a', '/code/alpha'), channel('b', '/code/beta')], focusedSessionId: null });
-    useAllProjects.setState({ on: all }); jumpToChannel('b'); vi.unstubAllGlobals();
-    return useWorkspaceStore.getState().rootDirectory;
+  const jump = (grid: boolean, finished: string[] = []) => {
+    vi.stubGlobal('requestAnimationFrame', () => 0); useSidebar.setState({ grid, finished });
+    useWorkspaceStore.setState({ rootDirectory: '/code/alpha', sessions: [channel('a', '/code/alpha'), channel('b', '/code/beta')], focusedSessionId: null, activeView: 'usage' });
+    jumpToChannel('b'); vi.unstubAllGlobals(); useSidebar.setState({ grid: false, finished: [] });
+    return useWorkspaceStore.getState();
   };
-  it('opens that project, so its tile is in the grid', () => { expect(jump(false)).toBe('/code/beta'); });
-  it('keeps the open project while All projects shows its tile already', () => { expect(jump(true)).toBe('/code/alpha'); expect(useAllProjects.getState().on).toBe(true); });
+  it('shows it large, whatever project it is in, and leaves the open project as it is', () => { expect(jump(false)).toMatchObject({ focusedSessionId: 'b', activeView: 'workspace', rootDirectory: '/code/alpha' }); });
+  it('stays in the grid when the person looks at every channel, unless it is finished and so not in it', () => { expect(jump(true).focusedSessionId).toBeNull(); expect(jump(true, ['b']).focusedSessionId).toBe('b'); });
 });
 
 describe('which engines have a plan cell', () => {

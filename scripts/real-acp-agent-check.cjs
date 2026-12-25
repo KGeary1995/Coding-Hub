@@ -10,7 +10,7 @@ const repo = path.resolve(__dirname, '..');
 const { _electron } = require(path.join(repo, 'node_modules/playwright-core'));
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
-const { openView, addChannel, tileControl } = require('./lib/navigate.cjs');
+const { openView, addChannel, tileControl, openProject } = require('./lib/navigate.cjs');
 const out = path.resolve(process.argv[2] ?? 'real-acp-agent'); fs.mkdirSync(out, { recursive: true });
 const shared = process.argv[3] ?? 'KGeary1995/trace-agent-test';
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace-acp-agent-'))); const project = path.join(root, 'project'); fs.mkdirSync(project);
@@ -30,7 +30,7 @@ const checks = []; const check = (name, ok, detail) => { checks.push({ name, ok:
     // The save dialog is answered "Save agent" (button 0); the folder picker gets the scratch project.
     await app.evaluate(({ dialog }, folder) => { dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false }); dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
     page.setDefaultTimeout(60000); page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
-    await page.waitForSelector('.tr-empty, .session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
   };
   let session = null; const tileOf = async () => { session ??= await page.locator('.session-tile').filter({ hasText: 'Claude ACP chat' }).first().getAttribute('data-session'); return page.locator(`.session-tile[data-session="${session}"]`); };
   // The getting-started card can cover a tile's header controls; the tile's own Start in its middle is used instead.
@@ -56,7 +56,7 @@ const checks = []; const check = (name, ok, detail) => { checks.push({ name, ok:
   };
   try {
     await launch();
-    await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
+    await openProject(page); await page.waitForSelector('.session-tile');
     // 1. From a list: paste the repository, Get it, check the form, Save (the system dialog answered above).
     await openView(page, 'Agents');
     await page.getByLabel('GitHub repository with an agent', { exact: true }).fill(shared);

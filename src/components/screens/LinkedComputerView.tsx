@@ -13,6 +13,7 @@ import { useLinkedStore } from '../../state/linked-store';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { CHANNEL_STATES } from '../../state/channel-state';
 import { remoteChannelState } from '../../../shared/channel-state';
+import { LinkedChannelMenu } from '../shell/ChannelMenu';
 import { LinkedScreen } from './LinkedScreen';
 import { LinkedHistory } from './LinkedHistory';
 import { LinkedBotTeamsView, watchLinkedBots } from './LinkedBots';
@@ -204,7 +205,8 @@ export function LinkedComputerView() {
     <header className="linked-computer-head"><h1 id="linked-computer-title"><Monitor size={16} aria-hidden="true" />{computer.name}</h1>
       <span className={`linked-computer-status ${!computer.connected && computer.error ? 'off' : ''}`}>{computer.connected ? `${computer.channels.length} ${computer.channels.length === 1 ? 'channel' : 'channels'}` : computer.error ?? 'Connecting…'}</span>
       <span className="tr-spacer" />
-      {trace.buttons}</header>
+      {trace.buttons}
+      <LinkedChannelMenu computer={computer} /></header>
     <nav className="linked-views" aria-label={`${computer.name}'s views`}>
       <button aria-current={view === null ? 'page' : undefined} title={`${computer.name}'s channels, live`} onClick={() => show(null)}><LayoutGrid aria-hidden="true" />Channels</button>
       {/* Not connected, only its screen can open: its own screen-sharing server answers even while Trace there is closed. */}
@@ -214,7 +216,7 @@ export function LinkedComputerView() {
     {view === 'screen' ? <LinkedScreen key={computer.id} computer={computer} onClose={() => setPanel(null)} /> : view === 'history' ? <LinkedHistory key={computer.id} computer={computer} onChannels={() => setPanel(null)} /> : view === 'project' ? <LinkedProject key={computer.id} computer={computer} /> : view === 'bots' ? <LinkedBotTeamsView key={computer.id} computer={computer} />
       : view === 'usage' ? <LinkedUsage key={computer.id} computer={computer} /> : view === 'tasks' ? <LinkedTasks key={computer.id} computer={computer} /> : view === 'memory' ? <LinkedMemory key={computer.id} computer={computer} /> : view === 'settings' ? <LinkedComputerSettings key={computer.id} computer={computer} /> : <>
       <LinkedBotChats key={computer.id} computer={computer} />
-      {computer.connected && !computer.channels.length && <div className="ui-empty linked-empty"><Monitor aria-hidden="true" /><h2>No channels on {computer.name}</h2><p>Add one with + Channel.</p></div>}
+      {computer.connected && !computer.channels.length && <div className="ui-empty linked-empty"><Monitor aria-hidden="true" /><h2>No channels on {computer.name}</h2><p>Add one with Channel, at the top right.</p></div>}
       {/* Not connected and no reason yet: still connecting, which is not a failure. */}
       {!computer.connected && !computer.error && computer.linked && <div className="ui-empty linked-empty" role="status"><LoaderCircle className="spin" aria-hidden="true" /><h2>Connecting to {computer.name}…</h2></div>}
       {/* Its screen-sharing server answers even while Trace there is closed, so the screen is the one action offered. */}

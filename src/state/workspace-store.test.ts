@@ -83,7 +83,7 @@ describe('multi-session workspace transitions', () => {
   });
   it('counts the places taken, and those a Round Table’s hidden agents take', () => {
     const [lead, partner, other] = [createSession('claude'), createSession('codex'), createSession('shell')];
-    expect(placesUsed([lead, other])).toMatchObject({ used: 2, seated: 0, full: false }); expect(placesUsed([lead, other]).note).toBe(`2 of ${MAX_CHANNELS} agents and terminals are open. A stopped channel counts until you close it.`);
+    expect(placesUsed([lead, other])).toMatchObject({ used: 2, seated: 0, full: false }); expect(placesUsed([lead, other]).note).toBe(`2 of ${MAX_CHANNELS} agents and terminals are open. A stopped channel counts until you close it or mark it finished.`);
     const table = { ...lead, roundTable: { partner: partner.id, driver: 'claude' as const, rounds: 2 } }; const used = placesUsed([table, partner, other]);
     expect(used).toMatchObject({ used: 3, seated: 1, full: false }); expect(used.note).toContain('1 of them inside a Round Table without a tile of its own');
     expect(placesUsed(Array.from({ length: MAX_CHANNELS }, () => createSession('shell'))).full).toBe(true);

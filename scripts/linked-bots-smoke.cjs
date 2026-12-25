@@ -61,12 +61,12 @@ function computer() {
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
   let app;
   try {
-    app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(15000); await page.waitForSelector('.tr-empty, .session-tile');
+    app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(15000); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     const size = async (width, height) => { await app.evaluate(({ BrowserWindow }, box) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(320, 320); window.setContentSize(box.width, box.height); }, { width, height }); await page.waitForFunction((wide) => Math.abs(innerWidth - wide) < 3, width); };
     const shot = async (name) => { if (!SHOTS) return; await page.waitForTimeout(300); const data = await app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64')); await fs.writeFile(path.join(SHOTS, `${name}.png`), Buffer.from(data, 'base64')); };
     /** Nothing is wider than the tab: a part cut off at its edge fails here, whatever the size. */
     const fits = async (what) => { const wide = await page.evaluate(() => [...document.querySelectorAll('.linked-computer, .linked-bots, .linked-bots-body, .linked-bot-roster, .linked-bots-main, .linked-bot-panel')].filter((node) => node.offsetParent && node.scrollWidth > node.clientWidth + 1).map((node) => node.className)); assert.deepEqual(wide, [], `${what}: nothing runs off its side`); };
-    await size(1440, 900); await page.locator('.tr-computer-tab', { hasText: 'Test-Mac' }).click();
+    await size(1440, 900); await page.locator('.tr-side-row.tr-computer', { hasText: 'Test-Mac' }).click();
     const views = page.getByRole('navigation', { name: "Test-Mac's views", exact: true }); await shot('1440-channels');
     await views.getByRole('button', { name: 'Bots', exact: true }).click();
     const list = page.getByRole('navigation', { name: 'Teams and bots on Test-Mac', exact: true }); const row = (name) => list.locator('.bot-member').filter({ has: page.locator('b', { hasText: new RegExp(`^${name}$`) }) });
@@ -87,7 +87,7 @@ function computer() {
     await list.getByRole('button', { name: 'Pause the team Website', exact: true }).click(); await list.getByRole('button', { name: 'Resume the team Website', exact: true }).waitFor(); await row('Max').getByText('Paused with the team', { exact: true }).waitFor();
     assert.deepEqual(other.asked.filter((item) => item.path === '/api/bot-action').map((item) => item.sent.action), ['lesson-approve', 'pause', 'team-pause'], 'Each change is asked of that computer once');
     // Other sizes: beside each other down to a small window; narrower, the list, then what is chosen with a way back.
-    for (const [width, height] of [[2560, 1440], [1024, 700]]) { await size(width, height); await fits(`${width}`); await shot(`${width}-skills`); await list.getByRole('button', { name: 'Open Payments’s team room', exact: true }).click(); await room.getByRole('textbox').waitFor(); await fits(`${width} room`); await shot(`${width}-room`); }
+    for (const [width, height] of [[2560, 1440], [1180, 760]]) { await size(width, height); await fits(`${width}`); await shot(`${width}-skills`); await list.getByRole('button', { name: 'Open Payments’s team room', exact: true }).click(); await room.getByRole('textbox').waitFor(); await fits(`${width} room`); await shot(`${width}-room`); }
     await size(640, 800); await room.getByRole('button', { name: 'Bots', exact: true }).click(); await list.waitFor(); assert.equal(await room.isVisible(), false, 'The list alone'); await fits('Narrow list'); assert.equal(await views.evaluate((node) => node.scrollWidth <= node.clientWidth), true, 'Every view is in sight in a small window'); await shot('640-list');
     await row('Tess').click(); const tess = page.getByRole('region', { name: 'Tess on Test-Mac', exact: true }); await tess.waitFor(); assert.equal(await list.isVisible(), false, 'The bot alone'); await fits('Narrow bot'); await shot('640-bot');
     await views.getByRole('button', { name: 'Channels', exact: true }).click(); await page.getByText('No channels on Test-Mac', { exact: true }).waitFor();

@@ -8,7 +8,7 @@ import { budgetAlerts } from '../../shared/productivity';
 import { SETUP_NOTE_LABEL } from '../../shared/project-tools';
 import { isCoachingChannel, peekCoachingPrompt, takeCoachingPrompt } from '../runtime/coaching';
 import { memo, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, lazy, Suspense } from 'react';
-import { Folder, FolderOpen, GripVertical, OctagonPause, CircleAlert, TriangleAlert, LoaderCircle, Play, Square, Ellipsis, RotateCcw, Settings2, Copy, Maximize2, Minimize2, MessagesSquare, X, ClipboardList, ChevronDown, Undo2, AppWindow, Info, ArrowLeft, ArrowRight } from 'lucide-react';
+import { FileDiff, CircleCheck, Folder, FolderOpen, GripVertical, OctagonPause, CircleAlert, TriangleAlert, LoaderCircle, Play, Square, Ellipsis, RotateCcw, Settings2, Copy, Maximize2, Minimize2, MessagesSquare, X, ClipboardList, ChevronDown, Undo2, AppWindow, Info, ArrowLeft, ArrowRight } from 'lucide-react';
 import { accountLabel, useAccountStore, refreshClaudeProfiles } from '../state/account-store';
 import type { CLIEngine, Session } from '../../shared/types';
 import { engineOffered, engineOffNote } from '../../shared/engine-use';
@@ -16,6 +16,8 @@ import { hermesTerminalNote, isHermesConfig } from '../../shared/hermes';
 import { useEngineUse } from '../state/engine-use';
 import { freshInput, type UsageRecord } from '../../shared/hub';
 import { channelsOf, hiddenSeats, tilePlace, useWorkspaceStore } from '../state/workspace-store';
+import { openChannel, showAdded, showGrid, useSidebar } from '../state/sidebar';
+import { finishChannel } from '../runtime/finish-channel';
 import { WorktreeControls } from './WorktreeControls';
 import { CloudTerminalControl } from './CloudTerminalControl';
 import { EngineControls } from './EngineControls';
@@ -61,6 +63,7 @@ const ChatView = lazy(() => import('./chat/ChatView').then((module) => ({ defaul
 
 /** The hidden sentence (App.tsx) a tile is described by: Enter goes in, Tab goes on, F6 moves between parts. */
 export const CHANNEL_KEYS_ID = 'channel-keys';
+const FINISH_TITLE = 'Stop it and move it out of the way. A new message brings it back.';
 
 export const SessionTile = memo(function SessionTile({ session, index }: { session: Session; index: number }) {
   const profiles = useAccountStore((s) => s.profiles);
@@ -79,6 +82,8 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   const [stopping, setStopping] = useState(false);
   /** Close on a running channel asks first: it stops the agent mid-task, and the tile cannot be brought back. */
   const [confirmClose, setConfirmClose] = useState(false);
+  /** Mark finished asks first only where it would cut something short: a turn under way, or a program in a terminal. */
+  const [confirmFinish, setConfirmFinish] = useState(false);
   const usage = useHubStore((s) => usageFor(session, s.usage));
   // A Round Table is one channel running several agents: its tokens are every agent's, as in the status bar.
   const atTable = useWorkspaceStore((s) => hiddenSeats(s.sessions, session.id).length > 0);
@@ -91,7 +96,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   const alerts = budgetAlerts(session.budget, usage);
   /** The app this channel's run printed the address of (1.39.0): Preview opens it beside the channels. */
   const offer = usePreviewStore((s) => s.offers[session.id]); const preview = session.status === 'running' ? offer : undefined;
-  const { engines, rootDirectory, focusedSessionId, toggleFocus, addSession, updateConfig, updateBinding, setView } = useWorkspaceStore(useShallow((s) => ({ engines: s.engines, rootDirectory: s.rootDirectory, focusedSessionId: s.focusedSessionId, toggleFocus: s.toggleFocus, addSession: s.addSession, updateConfig: s.updateConfig, updateBinding: s.updateBinding, setView: s.setView })));
+  const { engines, rootDirectory, focusedSessionId, addSession, updateConfig, updateBinding, setView } = useWorkspaceStore(useShallow((s) => ({ engines: s.engines, rootDirectory: s.rootDirectory, focusedSessionId: s.focusedSessionId, addSession: s.addSession, updateConfig: s.updateConfig, updateBinding: s.updateBinding, setView: s.setView })));
   const cwd = channelDirectory(session, rootDirectory);
   const engine = session.config.engine;
   // Its engine switched off in Settings → Agents: the channel keeps working until it is closed, and says so; no copy is offered.
@@ -173,6 +178,10 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
     try { await closeChannel(session.id); } finally { setStopping(false); }
   }
   const start = () => void startSession(session.id);
+  // One channel fills the window: what it changed, and putting it away, are in its header rather than behind the controls.
+  const large = focusedSessionId === session.id; const marked = useSidebar((s) => s.finished.includes(session.id)); const changesOpen = useSidebar((s) => s.changes);
+  const finish = () => { setConfirmFinish(false); setStopping(true); void finishChannel(session.id, topic ?? name).finally(() => setStopping(false)); };
+  const askFinish = () => { if (session.status === 'running' && (shell || custom && !chat || state === 'working' || state === 'waiting')) setConfirmFinish(true); else finish(); };
   // Over a terminal channel's terminal rather than above it: in the flow it would shrink the terminal, and the CLI would
   // be resized and redraw as each approval prompt appears and again when it is answered.
   const attention = session.status === 'running' && session.attention ? <div className={`session-attention ${chat ? '' : 'over-terminal'}`} role="alert"><span aria-hidden="true">◆</span><span>{session.attention.message}</span></div> : null;
@@ -184,8 +193,9 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
     if (state === 'idle') start(); else focusTerminal(session.id);
   };
   // The panel in the middle of a channel that has not started holds its Start; the header has one only while that panel
-  // is not drawn (its settings or its saved conversation are open), so an idle tile always has one, never two (1.72).
-  const welcome = showsWelcome(session, controlsOpen, conversation);
+  // is not drawn (its settings or its saved conversation are open, or it is a chat, whose message box starts it), so an
+  // idle tile always has one, never two (1.72).
+  const welcome = showsWelcome(session, controlsOpen, conversation, chat && !session.roundTable);
   const action = state === 'idle' ? welcome ? null : <button className="tr-action start" aria-label="Start channel" title="Start channel (Enter on the tile)" onClick={start}><Play size={12} aria-hidden="true" />Start<kbd aria-hidden="true">⏎</kbd></button>
     : state === 'waiting' ? <button className="tr-action waiting" aria-label={chat ? 'Answer in the chat' : 'Answer in terminal'} title={chat ? 'Go to the request waiting in this chat' : "Go to this channel's terminal to answer the CLI"} onClick={() => focusTerminal(session.id)}>Answer</button>
     : (session.cloud || session.docker) && (state === 'finished' || state === 'failed') ? <button className="tr-action start" title="Start locally. For Docker or cloud, use Engine settings." onClick={start}>Start locally</button>
@@ -207,9 +217,9 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   // header's controls (Maximize, the controls button) are not looking at it, so they leave the mark (1.72).
   const seenIn = (target: EventTarget) => { if (session.unseen && target instanceof Element && target.closest('.terminal-frame')) useWorkspaceStore.getState().markSeen(session.id); };
   // The row stands open while what it opened is in use: the settings, a conversation, the question Close asks.
-  const detailOpen = detailPinned || controlsOpen || conversation || confirmClose;
+  const detailOpen = detailPinned || controlsOpen || conversation || confirmClose || confirmFinish;
   return (
-    <article ref={tile} style={custom ? { '--ch': look.color } as CSSProperties : undefined} className={`session-tile tr-tile ${engine} state-${state} ${controlsOpen ? 'config-open' : ''} ${detailOpen ? 'detail-open' : ''} ${focusedSessionId === session.id ? 'selected' : ''} ${confirmClose ? 'closing' : ''}`}
+    <article ref={tile} style={custom ? { '--ch': look.color } as CSSProperties : undefined} className={`session-tile tr-tile ${engine} state-${state} ${controlsOpen ? 'config-open' : ''} ${detailOpen ? 'detail-open' : ''} ${focusedSessionId === session.id ? 'selected' : ''} ${confirmClose || confirmFinish ? 'closing' : ''} ${large ? 'large' : ''}`}
       data-session={session.id} onFocusCapture={(event) => { useChannel(session.id); seenIn(event.target); /* The desktop leads this channel's size again (1.35.2). */ if (session.status === 'running') void window.codingHub?.focusChannel?.({ sessionId: session.id }).catch(() => {}); }} onPointerDownCapture={(event) => seenIn(event.target)} data-status={session.status} data-state={state} data-account={tone} aria-label={`${name} channel ${channel}${account ? `, ${account.name} account` : ''}`} tabIndex={0} aria-describedby={CHANNEL_KEYS_ID} onKeyDownCapture={(event) => { /* Typing in it (focus already there, so no focus event) is looking at it too. */ seenIn(event.target); }} onKeyDown={onTileKey}>
       <div className="tr-tile-top">
         <header className="tile-header tr-tile-head">
@@ -226,7 +236,9 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           {account && <span className="tr-profile-chip account-profile-chip ui-badge" data-account={tone} title={`Claude account: ${account.name}`}>{account.name}</span>}
           {preview && <button className="tr-action ghost" title={`Open the app at ${previewLabel(preview.url)}`} aria-label={`Preview: open the app at ${previewLabel(preview.url)} from channel ${channel}`} onClick={() => void openPreview(session.id)}><AppWindow size={12} aria-hidden="true" />Preview</button>}
           {action}
-          <button className={`tr-detail-button icon tr-tile-more ${detailOpen ? 'selected' : ''}`} title={detailOpen ? 'Hide this channel’s controls' : 'Show this channel’s controls: Stop, Settings, Maximize and more'} aria-label={`Controls of channel ${channel}`} aria-expanded={detailOpen} onClick={() => { /* Closing it closes what holds it open too (the settings, the conversation, the close question), or the press would do nothing. */ if (detailOpen) { setControlsOpen(false); setConversation(false); setConfirmClose(false); } setDetailPinned(!detailOpen); }}><Ellipsis size={14} aria-hidden="true" /></button>
+          {large && !shell && cwd && <button className={`tr-detail-button ${changesOpen ? 'selected' : ''}`} title="What changed in this channel’s folder" aria-pressed={changesOpen} onClick={() => useSidebar.setState({ changes: !changesOpen })}><FileDiff size={13} className="tr-detail-icon" /><span className="tr-detail-label">Changes</span></button>}
+          {large && !marked && <button className="tr-detail-button" title={FINISH_TITLE} disabled={session.status === 'starting' || stopping} onClick={askFinish}><CircleCheck size={13} className="tr-detail-icon" /><span className="tr-detail-label">Mark finished</span></button>}
+          <button className={`tr-detail-button icon tr-tile-more ${detailOpen ? 'selected' : ''}`} title={detailOpen ? 'Hide this channel’s controls' : 'Show this channel’s controls: Stop, Settings, Maximize and more'} aria-label={`Controls of channel ${channel}`} aria-expanded={detailOpen} onClick={() => { /* Closing it closes what holds it open too (the settings, the conversation, the close question), or the press would do nothing. */ if (detailOpen) { setControlsOpen(false); setConversation(false); setConfirmClose(false); setConfirmFinish(false); } setDetailPinned(!detailOpen); }}><Ellipsis size={14} aria-hidden="true" /></button>
           <span className="tr-state-chip ui-badge" role="status" data-glyph={meta.glyph} aria-label={`Channel ${channel} ${meta.word.toLowerCase()}`}><i className="dot" aria-hidden="true" /><span className="tr-state-word">{meta.word}</span></span>
         </header>
         <div className="tr-tile-detail">
@@ -240,10 +252,11 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           <button className={`tr-detail-button ${controlsOpen ? 'selected' : ''}`} title="Engine settings" aria-label={`Engine settings for channel ${channel}`} aria-expanded={controlsOpen} onClick={() => setControlsOpen(!controlsOpen)}><Settings2 size={13} className="tr-detail-icon" /><span className="tr-detail-label">Settings</span></button>
           {tasked && <button className="tr-detail-button" title="Give this channel a task" aria-label={`Give channel ${channel} a task`} onClick={() => newTaskFor(session.id)}><ClipboardList size={13} className="tr-detail-icon" /><span className="tr-detail-label">Task</span></button>}
           {!shell && undoUnavailable && <button className="tr-detail-button" aria-disabled="true" title={undoUnavailable} aria-label={`Undo last turn is unavailable: ${undoUnavailable}`}><Undo2 size={13} className="tr-detail-icon" /><span className="tr-detail-label">Undo last turn</span></button>}
-          {!switchedOff && <button className="tr-detail-button" title="Duplicate" aria-label={`Duplicate channel ${channel}`} disabled={sessionCount >= MAX_CHANNELS} onClick={() => addSession(engine, session.id)}><Copy size={13} className="tr-detail-icon" /><span className="tr-detail-label">Duplicate</span></button>}
+          {!switchedOff && <button className="tr-detail-button" title="Duplicate" aria-label={`Duplicate channel ${channel}`} disabled={sessionCount >= MAX_CHANNELS} onClick={() => showAdded(() => addSession(engine, session.id))}><Copy size={13} className="tr-detail-icon" /><span className="tr-detail-label">Duplicate</span></button>}
           {!focusedSessionId && placeCount > 1 && <><button className="tr-detail-button icon" title="Move earlier (Alt+Shift+Left)" aria-label={`Move channel ${channel} earlier`} disabled={placeAt <= 0} onClick={() => useWorkspaceStore.getState().moveTile(session.id, -1)}><ArrowLeft size={13} /></button><button className="tr-detail-button icon" title="Move later (Alt+Shift+Right)" aria-label={`Move channel ${channel} later`} disabled={placeAt < 0 || placeAt >= placeCount - 1} onClick={() => useWorkspaceStore.getState().moveTile(session.id, 1)}><ArrowRight size={13} /></button></>}
-          <button className="tr-detail-button" title={focusedSessionId ? 'Restore grid' : 'Maximize'} aria-label={focusedSessionId ? 'Restore grid' : `Isolate channel ${channel}`} onClick={() => toggleFocus(session.id)}>{focusedSessionId ? <Minimize2 size={13} className="tr-detail-icon" /> : <Maximize2 size={13} className="tr-detail-icon" />}<span className="tr-detail-label">{focusedSessionId ? 'Restore' : 'Maximize'}</span></button>
-          {confirmClose
+          <button className="tr-detail-button" title={focusedSessionId ? 'See all channels at once' : 'Show this channel alone'} aria-label={focusedSessionId ? 'Restore grid' : `Isolate channel ${channel}`} onClick={() => { if (focusedSessionId) showGrid(); else openChannel(session.id); }}>{focusedSessionId ? <Minimize2 size={13} className="tr-detail-icon" /> : <Maximize2 size={13} className="tr-detail-icon" />}<span className="tr-detail-label">{focusedSessionId ? 'Restore' : 'Maximize'}</span></button>
+          {!large && !marked && <button className="tr-detail-button" title={FINISH_TITLE} aria-label={`Mark channel ${channel} finished`} disabled={session.status === 'starting' || stopping} onClick={askFinish}><CircleCheck size={13} className="tr-detail-icon" /><span className="tr-detail-label">Mark finished</span></button>}
+          {confirmFinish ? <ConfirmStep question={`Stop ${engineName} and mark channel ${channel} finished?`} action="Stop and finish" busy={stopping} onConfirm={finish} onCancel={() => setConfirmFinish(false)} /> : confirmClose
             ? <ConfirmStep question={`Stop ${engineName} and close channel ${channel}?`} action="Stop and close" busy={stopping} onConfirm={() => { setConfirmClose(false); void close(); }} onCancel={() => setConfirmClose(false)} />
             : <button className="tr-detail-button" title="Stop and close (keep at least one channel)" aria-label={`Close channel ${channel}`} disabled={channelCount <= 1 || session.status === 'starting' || stopping} onClick={() => { if (closeAsks(session.status)) setConfirmClose(true); else void close(); }}><X size={13} className="tr-detail-icon" /><span className="tr-detail-label">Close</span></button>}
         </div>

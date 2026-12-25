@@ -8,8 +8,8 @@ describe('the getting started guide', () => {
   it('ticks the steps that have happened and offers to do the next ones', () => {
     const steps = guideSteps({ root: 'C:/code/app', running: false, turned: false, checked: false, phoneSeen: false });
     expect(steps.map((step) => step.done)).toEqual([true, false, false, false, false]);
-    expect(steps[0].action).toBeNull(); expect(steps[1].action?.label).toBe('Add Claude Code');
-    expect(steps[1].text).toContain('Claude Code, Codex or Gemini');
+    expect(steps[0].action).toBeNull(); expect(steps[1].action?.label).toBe('New channel');
+    expect(steps[1].text).toContain('say what you want done and press Enter');
     expect(guideSteps({ root: 'x', running: true, turned: true, checked: true, phoneSeen: true }).every((step) => step.done)).toBe(true);
   });
   it('stands in the start screen’s layout while it shows, and floats only once a project is open', () => {

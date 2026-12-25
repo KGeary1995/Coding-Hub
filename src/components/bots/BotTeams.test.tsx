@@ -300,7 +300,7 @@ describe('the Bots page', () => {
     const css = readFileSync(resolve(__dirname, '../../styles/bots.css'), 'utf8'); const page = css.slice(0, css.indexOf('.bot-avatar {'));
     expect(page).not.toMatch(/@media \((min|max)-(width|height)/); expect(page).not.toMatch(/\d(vw|vh)\b/);
     expect(page).toContain('.bots-panel { height: 100%; min-height: 0; display: flex; flex-direction: column; container: bots / inline-size; }');
-    for (const step of ['@container bots (max-width: 1180px)', '@container bots (max-width: 760px)', '@container bots (max-width: 600px)', '@container bots (min-width: 1600px)', '@container bots (min-width: 2200px)', '@container bot-desk (min-width: 560px)']) expect(page, step).toContain(step);
+    for (const step of ['@container bots (max-width: 1120px)', '@container bots (max-width: 760px)', '@container bots (max-width: 600px)', '@container bots (min-width: 1600px)', '@container bots (min-width: 2200px)', '@container bot-desk (min-width: 560px)']) expect(page, step).toContain(step);
     // The details lie over a narrow page (BotTeams.tsx reads --bot-desk), and no colour is written outside the tokens.
     expect(page).toContain('.bot-teams { --bot-desk: over;'); expect(page).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
     expect(page).toContain('@media (prefers-reduced-motion: reduce) { .bot-dot.working { animation: none; } }');

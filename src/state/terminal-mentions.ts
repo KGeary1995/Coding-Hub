@@ -49,7 +49,7 @@ export function terminalMentionNote(line: string, agents: readonly AgentEntry[],
   }
   if (!names.length) return null;
   const who = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-  return `@names add agents only in chat channels. Open a chat channel (+ Channel → Chat) to bring ${who} in.`;
+  return `@names add agents only in chat channels. Start a chat with New channel to bring ${who} in.`;
 }
 
 /** Each terminal channel's note, by channel id; a channel without one is not listed. */

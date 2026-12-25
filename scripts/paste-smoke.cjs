@@ -53,7 +53,7 @@ const hex = (text) => Buffer.from(text).toString('hex');
   let app;
   try {
     app = await _electron.launch({ executablePath: require('electron'), args: ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'], env });
-    const page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile');
+    const page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     await page.getByRole('button', { name: 'Use channels without a project', exact: true }).click();
 
     const tile = page.locator('.session-tile').first(); await useFolder(tile);

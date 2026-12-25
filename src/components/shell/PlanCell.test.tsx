@@ -9,13 +9,13 @@ const cell = (all: PlanLimits[], inUse: string[]) => renderToStaticMarkup(<PlanC
 describe('Claude’s plan cell as drawn (the owner’s request of 2026-12-13)', () => {
   it('names the account it shows, and has one name for a screen reader that does not change with the turns', () => {
     const html = cell([reading('Default', 23), reading('Personal', 12)], ['Personal']);
-    expect(html).toContain('<span class="tr-sb-plan-account"> · Default</span>');
+    expect(html).toContain('<span class="tr-sb-plan-account">Default</span>');
     expect(html).toContain('<span class="tr-sr-only">limits: Default, Week 23%; Personal, Week 12%</span>');
     expect(html).toMatch(/class="tr-sb-plan-reading turning" aria-hidden="true"/);
   });
   it('shows an account near its cap first, and lists every account in its tooltip', () => {
     const html = cell([reading('Default', 23), reading('Work', 91)], ['Work']);
-    expect(html).toContain('<span class="tr-sb-plan-account"> · Work</span>'); expect(html).toContain('Claude · Work · checked');
+    expect(html).toContain('<span class="tr-sb-plan-account">Work</span>'); expect(html).toContain('Claude · Work · checked');
   });
   it('pinned on another account, still names the default login near its cap (audit-all A1)', () => {
     const html = cell([reading('Default', 80), reading('Personal', 95)], ['Personal']);

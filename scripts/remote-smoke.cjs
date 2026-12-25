@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, openSettings, startTable, tileControl } = require('./lib/navigate.cjs');
+const { openView, openSettings, startTable, tileControl, openProject } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 const { chatBot } = require('./lib/bot-chat-fixture.cjs');
@@ -46,9 +46,9 @@ ${terminalFixture}
   const watchdog = setTimeout(() => { console.error(`remote-smoke: no result after ${WATCHDOG_MS / 60000} minutes; stopping.`); process.exitCode = 1; void Promise.resolve(app?.close()).catch(() => {}).finally(() => process.exit(1)); }, WATCHDOG_MS);
   try {
     app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(20000);
-    await page.waitForSelector('.tr-empty, .session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     await app.evaluate(({ dialog }, project) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] }); }, project);
-    await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
+    await openProject(page); await page.waitForSelector('.session-tile');
 
     // Off by default: nothing listens until it is turned on.
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
@@ -105,7 +105,7 @@ ${terminalFixture}
 
     // Start the Codex channel on the computer, follow it on the phone, and answer its approval prompt from the phone.
     const tile = page.locator('.session-tile').filter({ has: page.getByRole('status', { name: /^Channel 2 / }) }); // CH2, wherever it is drawn (alone while isolated below)
-    await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+    await openView(page, 'Workspace');
     await tile.getByRole('button', { name: 'Start channel', exact: true }).click();
     // Running: Ready between turns (the stand-in Codex waits for its first message), Working during one (2026-12 critique).
     await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).filter({ hasText: /Working|Ready/ }).waitFor();
@@ -140,18 +140,17 @@ ${terminalFixture}
     await tile.locator('.session-attention').getByText('Approval requested: npm test', { exact: true }).waitFor();
     assert.equal(await page.locator('.tr-toast.waiting').count(), 0, 'A channel whose tile is on screen raises no desktop notice');
     // Needs you lists the approval with its exact request, on the computer and on the phone's channel list.
-    await page.getByRole('button', { name: 'Needs you · 1', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Needs you' }).getByText('Approval requested: npm test').waitFor(); await page.keyboard.press('Escape');
+    const needing = page.getByRole('region', { name: 'Needs you', exact: true }).getByRole('button'); assert.match(await needing.getAttribute('title'), /^CH2 [^]*Approval requested: npm test$/);
     await app.evaluate(({ BrowserWindow }, url) => { const list = new BrowserWindow({ width: 390, height: 844, show: true, title: 'phone-list' }); void list.loadURL(url); }, `http://127.0.0.1:${PORT}/#needs-you-check`);
     let listPage; for (let i = 0; i < 50 && !listPage; i++) { listPage = app.windows().find((item) => item.url().endsWith('#needs-you-check')); if (!listPage) await new Promise((resolve) => setTimeout(resolve, 100)); }
     listPage.setDefaultTimeout(20000); await listPage.locator('#needs-you').filter({ hasText: 'CH2 needs approval' }).filter({ hasText: 'Approval requested: npm test' }).waitFor(); await listPage.close();
-    // On another page of the computer the channel's tile is not on screen, so its notice is drawn there.
-    await page.locator('.tr-tabs').getByRole('button', { name: 'Tasks', exact: true }).click(); await page.locator('.tr-toast.waiting').filter({ hasText: 'CH2 needs approval' }).waitFor();
+    // On another page of the computer the channel's tile is not on screen; the sidebar still names it.
+    await openView(page, 'Tasks'); await needing.waitFor(); assert.equal(await page.locator('.tr-toast.waiting').count(), 0, 'and no notice says it twice');
     await phone.getByRole('button', { name: 'y', exact: true }).click(); await phone.getByRole('button', { name: 'Enter', exact: true }).click();
     await phone.locator('#output').filter({ hasText: 'ECHO:y' }).waitFor();
     await phone.locator('#waiting').waitFor({ state: 'hidden' });
-    // Answering on the phone clears the desktop notice, and the request on the tile.
-    await page.locator('.tr-toast.waiting').waitFor({ state: 'detached' }); await page.locator('.tr-tabs').getByRole('button', { name: 'Workspace', exact: true }).click();
+    // Answering on the phone clears it from the sidebar, and the request on the tile.
+    await needing.waitFor({ state: 'detached' }); await openView(page, 'Workspace'); await (await tileControl(page, 'Isolate channel 2')).click();
     await tile.waitFor(); assert.equal(await tile.locator('.session-attention').count(), 0, 'Answering on the phone clears the request on the tile');
     // Restarting the channel on the computer starts the phone's view afresh, and typing reaches the new run.
     await (await tileControl(tile, 'Stop')).click();
@@ -589,12 +588,12 @@ else if (args.startsWith('serve --bg --https=443')) {
     await botBox.fill('please write a file'); await botBox.press('Enter');
     const botAllow = phone.locator('.chat-host').getByRole('button', { name: 'Allow', exact: true }); await botAllow.waitFor({ timeout: 30000 });
     assert.equal((await asPhone('/api/bot-chats')).body.find((item) => item.botId === botId).waiting, 'Approve Write: notes.txt');
-    await page.locator('.tr-tabs .tr-bot-attention').waitFor({ state: 'attached' });
+    await page.locator('.tr-sidebar .tr-bot-attention').waitFor({ state: 'attached' });
     await botAllow.click();
     await phone.locator('.chat-host .chat-message.assistant').filter({ hasText: 'Wrote notes.txt.' }).waitFor({ timeout: 30000 });
     for (let i = 0; i < 100 && (await hostChats()).find((item) => item.botId === botId).waiting; i++) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal((await hostChats()).find((item) => item.botId === botId).waiting, null, 'the phone’s answer clears what waited on the computer');
-    await page.locator('.tr-tabs .tr-bot-attention').waitFor({ state: 'detached' });
+    await page.locator('.tr-sidebar .tr-bot-attention').waitFor({ state: 'detached' });
     // The computer's Bots page shows the same conversation, the phone's messages as the person's.
     // Scout has a folder of its own: its roster is the last team's, Not in a project (the page opens on the project's team, where Vera is).
     await openView(page, 'Bots'); await page.locator('.bot-rail-team[data-team="own"]').click(); await page.locator(`.bot-roster [data-member="${botId}"]`).click();

@@ -12,6 +12,7 @@ import '@xterm/xterm/css/xterm.css';
 // One stylesheet per owner: shared pieces first, then each area's (src/styles/), in this order.
 import './ui.css';
 import './shell.css';
+import './styles/sidebar.css';
 import './tile.css';
 import './styles/chat.css';
 import './styles/linked.css';

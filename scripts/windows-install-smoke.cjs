@@ -57,6 +57,7 @@ async function nativeResult(page, method, request) {
     const status = await nativeResult(page, 'updates', { action: 'status' }); assert.equal(status.version, baselineVersion); assert.notEqual(status.phase, 'disabled');
     await nativeResult(page, 'updates', { action: 'automatic', enabled: false });
     await app.evaluate(({ dialog }, project) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] }); }, project);
+    // The baseline is an older Trace, with the top bar of its day.
     await page.getByRole('button', { name: 'Open project', exact: true }).click();
     await waitForPage(page, async (directory) => { const loaded = await window.codingHub.loadWorkspace(); return loaded.ok && loaded.value.workspace?.rootDirectory === directory; }, project, 'The opened project was not saved as the workspace.');
     const initial = await nativeResult(page, 'loadWorkspace'); assert.ok(initial.workspace);
@@ -93,7 +94,7 @@ async function nativeResult(page, method, request) {
     assert.equal(await exists(baselineExecutable), false, `Installing ${product().name} left the old ${LEGACY.name} executable in place.`);
     report.checks.push('renamed-upgrade-replaces-old-name');
     app = await _electron.launch({ executablePath: installedExecutable, args, env }); page = await app.firstWindow();
-    await page.waitForFunction(() => window.codingHub && document.querySelectorAll('.session-tile').length === 2);
+    await page.waitForFunction(() => window.codingHub && document.querySelectorAll('.tr-side-row[data-channel]').length === 2);
     assert.equal((await nativeResult(page, 'updates', { action: 'status' })).version, version);
     assert.equal((await nativeResult(page, 'updates', { action: 'status' })).automaticChecks, false);
     assert.deepEqual((await nativeResult(page, 'loadWorkspace')).workspace, before.workspace);

@@ -1,10 +1,14 @@
-/* The window frame ("Midnight", docs/design/midnight/README.md, section 4): App, the top bar, its menus, the command menu,
-   the status bar, Needs you, notices and a view that failed to draw. It composes the shared parts in ui.css (button,
+/* The window frame ("Midnight", docs/design/midnight/README.md, section 4): App, the menus, the command menu,
+   the status bar (the sidebar is styles/sidebar.css), Needs you, notices and a view that failed to draw. It composes the shared parts in ui.css (button,
    icon button, segments, key hint, count, avatar); only what belongs to the frame alone is drawn here. */
 
 /* ---------- Window ---------- */
 /* `shell` sizes the narrow-window rules by the space the app really has, so they also apply at 110–125% display scale. */
+/* The sidebar takes its part first, so the page's rules go by .app-main, which is what is left. The bots' own window
+   has no sidebar: there the shell is the page. */
 .app-shell { container: shell / inline-size; display: flex; flex-direction: column; height: calc(100dvh / var(--display-scale, 1)); min-height: 0; overflow: hidden; background: var(--tr-window); }
+.app-shell:has(> .app-main) { flex-direction: row; }
+.app-main { container: shell / inline-size; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .skip-link { position: fixed; top: -80px; left: 20px; z-index: 1000; padding: 12px; border-radius: var(--tr-r-control); background: var(--tr-raised); color: var(--tr-fg-strong); }
 .skip-link:focus { top: 12px; }
 .workspace-page { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -16,72 +20,26 @@
 .view-failed { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; height: 100%; padding: 16px; overflow: auto; border: 1px solid color-mix(in srgb, var(--tr-danger) 40%, transparent); border-radius: var(--tr-r-tile); background: var(--tr-surface); color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); }
 .view-failed strong { font: var(--tr-t-heading); color: var(--tr-danger); }
 
-/* ---------- Top bar ---------- */
-/* No line under it: the bar's fill sets it off. Higher contrast draws the line as an inset shadow (below), not a border:
-   a 1 px border left the tabs' box 43 px tall for 44 px tabs, so it clipped the chosen tab's 2 px line to 1 px. */
-.tr-topbar { height: var(--tr-topbar-h); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--tr-panel); }
-/* Controls keep their size. When the bar runs out of room (linked computers, Start in order), the command field gives way
-   first, then the project name; the narrowest window moves three tabs into More (below). Only past all that would the
-   tabs scroll sideways instead of being cut off. */
-.tr-topbar > * { flex: none; }
-.tr-topbar > .tr-spacer { flex: 1 1 0; min-width: 0; }
-.tr-topbar > .tr-project { flex: 0 1000 auto; min-width: 64px; max-width: 244px; }
-/* The tabs take the bar's whole height, so the chosen one's line lies along its foot. The side padding leaves room for a
-   tab's focus ring inside the box that scrolls; the ring is drawn inside a tab's edge (below), where this box clips. */
-.tr-topbar > .tr-tabs { flex: 0 1 auto; align-self: stretch; min-width: 0; margin: 0 -4px; padding: 0 4px; overflow-x: auto; scrollbar-width: none; }
-.tr-wordmark { display: flex; align-items: center; gap: 8px; margin-right: 4px; border-radius: var(--tr-r-small); color: var(--tr-fg-strong); font: 700 15px/20px var(--tr-font-display); }
+/* ---------- Trace's mark ---------- */
+.tr-wordmark { display: flex; align-items: center; gap: 8px; border-radius: var(--tr-r-small); color: var(--tr-fg-strong); font: 700 15px/20px var(--tr-font-display); }
 .tr-wordmark:hover { text-decoration: none; }
 /* The keycap: Claude amber on a darker lip, as in the app icon. */
 .tr-keycap { flex: none; }
 .tr-keycap-face { fill: var(--tr-ch-claude); }
 .tr-keycap-lip { fill: color-mix(in srgb, var(--tr-ch-claude) 70%, var(--tr-on-light)); }
-/* Views: the tabs and the view menus (Activity, More) take the shared tab's form, underlined: as tall as the
-   bar, the one in view with strong words and a 2 px accent line along the bar's foot. Its weight stays, so the bar does
-   not shift when the view changes. */
-.tr-tabs { display: flex; gap: 4px; }
 .tr-bot-attention { display: inline-flex; align-items: center; gap: 3px; color: var(--tr-st-waiting); font-weight: 700; font-variant-numeric: tabular-nums; }
-.tr-tabs > button:has(.tr-bot-attention) { gap: 5px; padding-inline: 6px; }
-.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button) { height: var(--tr-topbar-h); display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-radius: 0; background: none; box-shadow: inset 0 -2px 0 transparent; color: var(--tr-fg-muted); font: var(--tr-t-control); white-space: nowrap; }
-:is(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button)):focus-visible { outline-offset: -2px; }
-:is(.tr-tabs > button, .tr-menu-button) > svg { flex: none; }
-.tr-tabs > button:hover, .tr-menu-button:not(.button, .quiet-button):is(:hover, [aria-expanded="true"]) { color: var(--tr-fg-strong); }
-.tr-tabs > button.active, .tr-menu-button:not(.button, .quiet-button).active { box-shadow: inset 0 -2px 0 var(--tr-accent); color: var(--tr-fg-strong); }
-/* More holds Files, Tasks and Bots with Activity's views in a narrow window only (below). */
-.tr-topbar > .tr-more { display: none; }
-/* Linked computers stand at the right, apart from the views: a compact quiet button each, a screen mark with a dot for
-   connected (--tr-success) or away (--tr-fg-off), the name, and a count of channels there that need the person. Its
-   words name the state too, so the dot is not the only sign. An away computer's name stays readable: it still opens. */
-.tr-computers { display: flex; gap: 4px; min-width: 0; }
-.tr-computer-tab { height: 32px; display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 200px; padding: 0 8px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: none; color: var(--tr-fg-muted); font: var(--tr-t-control); white-space: nowrap; }
-.tr-computer-tab:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
-.tr-computer-tab.active { border-color: var(--tr-accent); color: var(--tr-fg-strong); }
-.tr-computer-tab.offline { color: var(--tr-fg-faint); }
-.tr-computer-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.tr-computer-mark { position: relative; flex: none; display: inline-flex; color: var(--tr-fg-dim); }
-.tr-computer-mark::after { content: ""; position: absolute; right: -3px; bottom: -2px; width: 8px; height: 8px; border: 2px solid var(--tr-panel); border-radius: 50%; background: var(--tr-success); }
-.tr-computer-mark.off { color: var(--tr-fg-mark); } .tr-computer-mark.off::after { background: var(--tr-fg-mark); }
-.tr-menu-list .tr-computer-mark::after { border-color: var(--tr-card); }
-/* Two computers are buttons while there is room, one menu in a narrow window (below); more than two are always the menu. */
-.tr-computers.several + .tr-computers-menu { display: none; }
-/* The project switcher and + Channel are shared buttons (secondary, primary) that open a menu. */
+/* A button that opens a menu is a shared one (quiet, primary, icon). */
+.tr-menu-button > svg { flex: none; }
 .tr-menu { position: relative; display: flex; min-width: 0; }
 .tr-menu > :is(.button, .quiet-button) { min-width: 0; max-width: 100%; }
-/* A quiet button with a folder mark: the project's name, strong, with no frame. */
-/* No project open: Open project with the project menu beside it (Manage projects stays reachable). */
-.tr-topbar > .tr-project-split { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.tr-topbar > .tr-project-split > .quiet-button { min-width: 0; }
-.tr-project-more { flex: none; }
-.tr-topbar > .tr-project > .quiet-button, .tr-topbar > .tr-project.quiet-button { min-height: 32px; color: var(--tr-fg-strong); font-weight: 600; }
+/* A linked computer's folder for new channels: a folder mark and its name. */
 .tr-project-icon { color: var(--tr-fg-dim); }
-.tr-project-name, .tr-menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.tr-menu-label { max-width: 160px; }
+.tr-project-name { min-width: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
 /* The caret is typed as a character, which a smoke test reads; it is drawn as the shared chevron and turns when open. */
 .tr-caret { flex: none; width: 16px; height: 16px; margin: 0 -4px; overflow: hidden; text-indent: 16px; background: currentColor; clip-path: var(--ui-chevron); opacity: .7; transform: rotate(90deg); transition: transform var(--tr-d-fast) var(--tr-ease); }
 [aria-expanded="true"] > .tr-caret { transform: rotate(-90deg); }
-/* The command field looks like a text field; it opens the command menu. It takes up to 320 px and is the first thing in
-   the bar to give way, down to 128 px, where "Search or…" still reads (an empty field was what showed below 200 px); in
-   a window of 1280 px or less it is its icon alone. Its key hint shows only while it has room (`command`). */
-.command-trigger { container: command / inline-size; flex: 0 1000000 320px; min-width: 128px; position: relative; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-faint); font: 400 13px/16px var(--tr-font-ui); text-align: left; }
+/* The command field looks like a text field; it opens the command menu. */
+.command-trigger { position: relative; height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-faint); font: 400 13px/16px var(--tr-font-ui); text-align: left; }
 .command-trigger:hover { border-color: var(--tr-line-strong); color: var(--tr-fg-muted); }
 .command-trigger-icon { flex: none; }
 .command-trigger > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -90,10 +48,9 @@
 /* ---------- Menus ---------- */
 /* An overlay card; rows 36 px tall, 4 px inside it. The view being shown is the raised row with the accent edge. */
 .tr-menu-list { position: absolute; top: calc(100% + 8px); left: 0; z-index: 60; min-width: 220px; padding: 4px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-card); box-shadow: var(--tr-shadow-overlay); }
-.tr-topbar > :is(.tr-menu:nth-last-child(-n + 2), .tr-layout, .tr-computers-menu) .tr-menu-list { left: auto; right: 0; }
 .tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]) { width: 100%; height: 36px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border: 0; border-radius: var(--tr-r-control); background: none; color: var(--tr-fg); font: var(--tr-t-control); text-align: left; white-space: nowrap; }
 .tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]) > svg { flex: none; color: var(--tr-fg-dim); }
-.tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]) > span:not(.ui-avatar, .tr-computer-mark) { flex: 1; }
+.tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]) > span:not(.ui-avatar) { flex: 1; }
 .tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):is(:hover, :focus-visible) { background: var(--tr-hover); color: var(--tr-fg-strong); outline-offset: -2px; }
 .tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]).current { background: var(--tr-raised); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg-strong); }
 .tr-menu-list :is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]).current > svg { color: var(--tr-accent); }
@@ -136,9 +93,9 @@
 .tr-command-footer span { display: inline-flex; align-items: center; gap: 8px; }
 
 /* ---------- Status bar ---------- */
-/* One line of items 16 px apart. What can be pressed is a chip (a channel, a plan's limits, Needs you): 20 px
-   tall on the card's surface with a faint frame, 6 px from the next chip. What only informs (the project, the saved
-   state, today's total) is a 12 px mark and its words, with no frame. */
+/* Drawn only while the sidebar is hidden, with only what must stay in sight then: a button that shows the sidebar, plan
+   limits, an assistant's mark, Needs you, and a save that failed. Its chips are the sidebar's foot's too
+   (styles/sidebar.css). */
 .app-statusbar.tr-statusbar { height: var(--tr-statusbar-h); flex: none; display: flex; align-items: center; gap: 16px; padding: 0 12px; border-top: 1px solid transparent; background: var(--tr-panel); color: var(--tr-fg-dim); font: var(--tr-t-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 24 px tall, the WCAG 2.5.8 least for a target (20 until the 1.72 audit, when eight chips at 150% stood too close). */
 .tr-sb-cell { flex: none; height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; border-radius: var(--tr-r-small); background: none; color: inherit; font: inherit; white-space: nowrap; }
@@ -146,47 +103,23 @@
 button.tr-sb-cell { --tone: var(--tr-line); padding: 0 8px; border: 1px solid transparent; background: none; transition: background var(--tr-d-fast) var(--tr-ease), border-color var(--tr-d-fast) var(--tr-ease); }
 /* Needs you is a chip in a box of its own (its list opens from it), so it is named beside the buttons: it too stands
    6 px from the chip before it. */
-button.tr-sb-cell + button.tr-sb-cell, button.tr-sb-cell + .needs-you, .needs-you + button.tr-sb-cell, .tr-sb-today:not(.gone) + button.tr-sb-cell, .tr-sb-today:not(.gone) + .needs-you { margin-left: -10px; }
+button.tr-sb-cell + button.tr-sb-cell, button.tr-sb-cell + .needs-you { margin-left: -10px; }
 button.tr-sb-cell:hover { background: var(--tr-hover); }
 /* Needs you keeps its state's colour under the pointer: brightened like the rest, they read as plain chips. */
-button.tr-sb-cell:not(.needs-you-cell, :is(.warning, .critical) > .tr-sb-today-button):hover { color: var(--tr-fg); }
-/* A chip that asks for the person is tinted with what it asks: a channel that waits, failed or is near its limit. */
-.tr-sb-channel:has(.tr-state.waiting), .needs-you-cell { --tone: var(--tr-st-waiting); }
-.tr-sb-channel:has(.tr-state.failed) { --tone: var(--tr-st-failed); }
-.tr-sb-channel:has(.tr-state.done) { --tone: var(--tr-st-done); }
-.tr-sb-channel:has(.tr-state.limit) { --tone: var(--tr-st-limit); }
-button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limit, .done))), button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limit, .done))):hover { border-color: color-mix(in srgb, var(--tone) 40%, transparent); background: color-mix(in srgb, var(--tone) 14%, var(--tr-panel)); }
-button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limit, .done))):hover { border-color: var(--tone); }
-/* A mark and its words leave the bar together (tr-sb-drop wraps each of an item's children by itself). */
-.tr-sb-inner { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.tr-sb-inner > svg { flex: none; color: var(--tr-fg-faint); }
+button.tr-sb-cell:not(.needs-you-cell, .tr-sb-today:is(.warning, .critical)):hover { color: var(--tr-fg); }
+/* A chip that asks for the person is tinted with what it asks: Needs you, and today's usage near or over the daily budget. */
+.needs-you-cell { --tone: var(--tr-st-waiting); }
+button.tr-sb-today.warning { --tone: var(--tr-st-limit); }
+button.tr-sb-today.critical { --tone: var(--tr-danger); }
+button.tr-sb-cell:is(.needs-you-cell, .warning, .critical), button.tr-sb-cell:is(.needs-you-cell, .warning, .critical):hover { border-color: color-mix(in srgb, var(--tone) 40%, transparent); background: color-mix(in srgb, var(--tone) 14%, var(--tr-panel)); }
+button.tr-sb-cell:is(.needs-you-cell, .warning, .critical):hover { border-color: var(--tone); }
 .tr-sb-today b { font-weight: 600; color: var(--tr-fg); }
-/* Today's total is a chip that opens Usage, inside the box that leaves a short bar whole (tr-sb-drop, below): the chip
-   leaves with it, all at once. (Letting the cost leave first was tried: in a box that wraps, the chip wraps out before
-   it shrinks, so it never got the chance.) Its focus ring is drawn inside its edge: its box clips, and outside it the
-   ring was cut off. Near or over the daily budget the chip takes that colour's tint, as every chip that asks for
-   attention does. */
-.tr-sb-today-button { flex: none; }
-.tr-sb-today-button:focus-visible { outline-offset: -2px; }
-.tr-sb-today.warning > .tr-sb-today-button { --tone: var(--tr-st-limit); }
-.tr-sb-today.critical > .tr-sb-today-button { --tone: var(--tr-danger); }
-.tr-sb-today:is(.warning, .critical) > .tr-sb-today-button, .tr-sb-today:is(.warning, .critical) > .tr-sb-today-button:hover { border-color: color-mix(in srgb, var(--tone) 40%, transparent); background: color-mix(in srgb, var(--tone) 14%, var(--tr-panel)); }
-.tr-sb-today:is(.warning, .critical) > .tr-sb-today-button:hover { border-color: var(--tone); }
-.tr-statusbar .storage-status.saved svg { color: var(--tr-success); }
-.tr-statusbar .storage-status.error svg { color: inherit; }
 /* A plan chip starts with its engine's mark (the icon its tiles carry), in the engine's colour. */
 .tr-sb-engine { flex: none; }
 /* A plan limit's meter: the level meter, 24 x 6 px in 5 segments 1 px apart, each 4 px wide: an unlit one's 1 px outline
    then leaves it a dark inside (at 6 segments, 3.2 px, it was nearly all outline). It clips its segments, so it can close
    to nothing when the bar is short (below). */
 .tr-sb-meter.ui-level { width: 24px; height: 6px; gap: 1px; overflow: hidden; }
-.tr-sb-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tr-fg-off); }
-.tr-sb-dot.claude { background: var(--tr-ch-claude); }
-.tr-sb-dot.codex { background: var(--tr-ch-codex); }
-.tr-sb-dot.gemini { background: var(--tr-ch-gemini); }
-.tr-sb-dot.custom { background: var(--tr-ch-custom); }
-.tr-sb-dot.shell { background: var(--tr-ch-shell); }
-.tr-sb-dot.online { background: var(--tr-success); }
 /* A channel's state colour by class: the state, or the engine while it works. The command menu's glyphs use it too. */
 .tr-state.idle { color: var(--tr-st-idle); }
 .tr-state.starting { color: var(--tr-st-starting); }
@@ -202,13 +135,8 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-state.hermes { color: var(--tr-ch-hermes); }
 .tr-state.custom { color: var(--tr-ch-custom); }
 .tr-state.shell { color: var(--tr-ch-shell); }
-.tr-sb-channel, .tr-sb-plan, .tr-sb-project { color: var(--tr-fg-muted); }
-.tr-sb-channel { font-weight: 500; }
-.tr-sb-state { display: inline-flex; }
-.tr-sb-tokens { font-weight: 400; color: var(--tr-fg-faint); }
-/* Only a very long project name is shortened, with an ellipsis. */
-.tr-statusbar .tr-sb-text { min-width: 0; max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
-.tr-sb-window small, .tr-statusbar .storage-status { color: var(--tr-fg-faint); }
+.tr-sb-plan { color: var(--tr-fg-muted); }
+.tr-sb-window small { color: var(--tr-fg-faint); }
 .tr-sb-window { color: var(--tr-fg); font-weight: 500; }
 .tr-sb-window small { font-weight: 400; }
 /* A plan limit or today's budget turns amber as it fills, then red. */
@@ -223,42 +151,23 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .needs-you-cell { color: var(--tr-st-waiting); font-weight: 600; }
 /* Read out, not drawn: the count pill stands where " · " is typed. */
 .needs-you-sep { width: 0; margin-right: -6px; overflow: hidden; }
-.tr-statusbar .storage-status { font: inherit; }
-.tr-statusbar .storage-status.error { color: var(--tr-danger); }
+.tr-statusbar .storage-status.error { color: var(--tr-danger); font: inherit; font-weight: 600; }
 
-/* What gives way when the bar is short, in this order: the plan limits' meters, the saved state, each channel's tokens
-   today, the lesser plan limit, the project, the state words (their glyphs stay) with the plans' names, and last
-   today's total.
-   Nothing is cut mid-word. Two means:
-   1. An item that leaves whole (tr-sb-drop) shrinks before the rest, each by a flex-shrink a million times that of
-      the next in the order. As soon as its box is narrower than its words they wrap to a second line, which the box
-      clips. The 16 px before the item are inside it, so nothing is left of it; and these items stand beside the spacer
-      in the order they leave, so no gap shows where one was.
-   2. A part inside an item cannot shrink before other items, so it is given the width the bar must have for it, added
-      up from what the bar holds: 52 px for the places taken ("8/12"), 116 px a channel with its state word (--sb-channels, set by StatusBar), 56 for its
-      tokens, 132 a plan with its engine's mark and its fullest limit's short name, 84 for its second limit and 56 for its two meters, 186 for today's total as a chip, 136 for the
-      project, and what :has() finds of Needs you. clamp() turns "the bar is at least that wide" into 1px or 0px, which the part multiplies
-      into its width or none. The sums are of typical words: where they fall short, an item of means 1 leaves instead. */
-.tr-sb-drop { flex: 0 1 auto; min-width: 0; margin-left: -16px; flex-wrap: wrap; align-content: flex-start; overflow: clip; }
-/* The space before the words is an item of its own, so the words are never first on their line, which could not wrap. */
-.tr-sb-drop::before { content: ""; flex: none; width: 16px; height: 100%; margin-right: -6px; }
-.tr-statusbar .storage-status { flex-shrink: 1e18; }
-.tr-sb-project { flex-shrink: 1e12; }
-.tr-sb-today { flex-shrink: 1e6; }
+/* What gives way when the bar is short, in this order: the plan limits' meters, the lesser plan limit, the plans' names,
+   and last a save failure's words (its mark and tooltip stay). Nothing is cut mid-word: a part is given the width the
+   bar must have for it, added up from what the bar holds: 60 px for its padding and its button, 132 a plan with its
+   engine's mark, its name and its fullest limit, 84 for its second limit and 56 for its two meters, and what :has() finds
+   of the rest. clamp() turns "the bar is at least that wide" into 1px or 0px, which the part multiplies into its width or
+   none. The sums are of typical words. */
 .tr-statusbar { --sb-plans: 0; --sb-needs: 0px;
-  --sb-need: calc(24px + 52px + 186px + var(--sb-channels) * 116px + var(--sb-plans) * 132px + var(--sb-needs) + var(--sb-turn, 0px));
-  --sb-words: clamp(0px, (100cqw - var(--sb-need)) * 99, 1px);
-  --sb-detail: clamp(0px, (100cqw - var(--sb-need) - 136px - var(--sb-plans) * 84px) * 99, 1px);
-  /* How many places a Round Table's hidden agents take, before the channels' tokens; its room (--sb-seat) is counted only while there are any. */
-  --sb-seated: clamp(0px, (100cqw - var(--sb-need) - 136px - var(--sb-plans) * 84px - var(--sb-seat, 0px)) * 99, 1px);
-  --sb-tokens: clamp(0px, (100cqw - var(--sb-need) - var(--sb-seat, 0px) - 136px - var(--sb-plans) * 84px - var(--sb-channels) * 56px) * 99, 1px);
-  --sb-meters: clamp(0px, (100cqw - var(--sb-need) - var(--sb-seat, 0px) - 136px - var(--sb-plans) * 140px - var(--sb-channels) * 56px) * 99, 1px);
-  /* Room to spare past every meter: the short forms give way to words ("tok" to "tokens", "wk" to "week", "limits
-     unknown"; audit 1.72, F8). Each channel's "ens" and each plan's longer limit names are counted. */
-  --sb-roomy: clamp(0px, (100cqw - var(--sb-need) - var(--sb-seat, 0px) - 136px - var(--sb-plans) * 196px - var(--sb-channels) * 80px - 40px) * 99, 1px);
-  /* A plan's name stays after the channels' state words leave, while the bar still holds every channel as a glyph and
-     every plan with its name (audit 1.72, F10: the icon alone did not say whose limits). */
-  --sb-plan-names: clamp(0px, (100cqw - 24px - 52px - var(--sb-channels) * 76px - var(--sb-needs) - var(--sb-plans) * 128px - var(--sb-turn, 0px) - var(--sb-warn, 0px) - 48px) * 99, 1px); }
+  --sb-need: calc(60px + var(--sb-plans) * 132px + var(--sb-needs) + var(--sb-turn, 0px) + var(--sb-warn, 0px) + var(--sb-error, 0px));
+  --sb-plan-names: clamp(0px, (100cqw - var(--sb-need)) * 99, 1px);
+  --sb-detail: clamp(0px, (100cqw - var(--sb-need) - var(--sb-plans) * 84px) * 99, 1px);
+  --sb-meters: clamp(0px, (100cqw - var(--sb-need) - var(--sb-plans) * 140px) * 99, 1px);
+  /* Room to spare past every meter: the short forms give way to words ("wk" to "Week", "limits unknown"; audit 1.72, F8). */
+  --sb-roomy: clamp(0px, (100cqw - var(--sb-need) - var(--sb-plans) * 196px - 40px) * 99, 1px);
+  /* Not even the plans' marks and numbers fit beside a failure's words. */
+  --sb-tight: clamp(0px, (var(--sb-need) - var(--sb-plans) * 48px - 100cqw) * 99, 1px); }
 .tr-sb-long { display: inline-block; overflow: hidden; vertical-align: bottom; max-width: calc(var(--sb-roomy) * 999); }
 .tr-sb-short { display: inline-block; overflow: hidden; vertical-align: bottom; max-width: calc((1px - var(--sb-roomy)) * 999); }
 .tr-statusbar:has(.tr-sb-plan) { --sb-plans: 1; }
@@ -268,33 +177,29 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-statusbar:has(.tr-sb-assistants) { --sb-needs: 36px; }
 .tr-statusbar:has(.needs-you) { --sb-needs: 124px; }
 .tr-statusbar:has(.tr-sb-assistants):has(.needs-you) { --sb-needs: 160px; }
-.tr-statusbar:has(.tr-sb-seated) { --sb-seat: 174px; }
-/* Claude's accounts taking turns: room for the account's name (" · Personal"). */
+.tr-statusbar:has(.storage-status.error) { --sb-error: 190px; }
+/* Claude's accounts taking turns: room for the account's name. */
 .tr-statusbar:has(.tr-sb-plan-account) { --sb-turn: 88px; }
 /* A named account near its cap ("Work 92%") and a failed check's mark widen a plan's chip: the names leave sooner. */
 .tr-statusbar:has(.tr-sb-account) { --sb-warn: 72px; }
 .tr-statusbar:has(.tr-sb-stale) { --sb-warn: 20px; }
 .tr-statusbar:has(.tr-sb-account):has(.tr-sb-stale) { --sb-warn: 92px; }
 /* The state glyphs come from one font, so they are one size. */
-.tr-sb-glyph, .tr-toast header > [aria-hidden] { font-family: var(--tr-font-mono); }
-:is(.tr-sb-word, .tr-sb-glyph, .tr-sb-tokens, .tr-sb-plan-name, .tr-sb-window, .tr-sb-window small) { overflow: hidden; }
+.tr-toast header > [aria-hidden] { font-family: var(--tr-font-mono); }
+:is(.tr-sb-plan-name, .tr-sb-window, .tr-sb-window small) { overflow: hidden; }
 .tr-sb-window { align-items: center; }
 /* A plan's reading: part of the chip's own row, except while Claude's accounts take turns, when each one fades in
    (an opacity fade, so it stays with reduced motion, where the turns are pressed instead) and keeps the chip's fit. */
 .tr-sb-plan-reading { display: contents; }
-.tr-sb-plan-reading.turning { display: inline-flex; align-items: center; min-width: 0; overflow: hidden; animation: tr-fade-in .4s var(--tr-ease); }
-/* Which account it is leaves with the second limit, before the name and the fullest limit. */
-/* A long profile name ends in an ellipsis within the room the bar keeps for it (--sb-turn), so it never pushes the limits out. */
-.tr-sb-plan-account { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--tr-fg); max-width: min(calc(var(--sb-detail) * 999), 88px); margin-right: calc(var(--sb-detail) * 2); }
+/* Its parts stand as far apart as the chip's own; with the account and the lesser limit gone, the gap they leave closes. */
+.tr-sb-plan-reading.turning { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: calc((var(--sb-detail) - 1px) * 6); overflow: hidden; animation: tr-fade-in .4s var(--tr-ease); }
+/* Which account it is leaves with the second limit, before the name and the fullest limit. A long profile name ends in an ellipsis within the room the bar keeps for it (--sb-turn), so it never pushes the limits out. */
+.tr-sb-plan-account { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--tr-fg); max-width: min(calc(var(--sb-detail) * 999), 88px); }
 /* A limit's meter is the first thing to leave, and the 4 px beside it closes with it (while the limits' own gaps stand:
    collapsed, they are closed already). */
 .tr-sb-meter { max-width: calc(var(--sb-meters) * 999); margin-right: calc((var(--sb-meters) - var(--sb-detail)) * 4); }
-.tr-sb-word { max-width: calc(var(--sb-words) * 999); }
-.tr-sb-plan-name { max-width: calc(max(var(--sb-words), var(--sb-plan-names)) * 999); }
-.tr-sb-glyph { max-width: calc((1px - var(--sb-words)) * 99); }
-/* The gap beside a part closes with it. */
-.tr-sb-plan-name { margin-right: calc((max(var(--sb-words), var(--sb-plan-names)) - 1px) * 6); }
-.tr-sb-tokens { max-width: calc(var(--sb-tokens) * 999); margin-left: calc((var(--sb-tokens) - 1px) * 6); }
+/* The gap beside a name closes with it. */
+.tr-sb-plan-name { max-width: calc(var(--sb-plan-names) * 999); margin-right: calc((var(--sb-plan-names) - 1px) * 6); }
 /* With both limits shown, each stands 12 px from its neighbour; alone, the fullest keeps its short name and its number. */
 .tr-sb-window { display: inline-flex; gap: calc(var(--sb-detail) * 4); margin-left: calc(var(--sb-detail) * 6); }
 .tr-sb-window:not(.worst), .tr-sb-window:not(.worst) small { max-width: calc(var(--sb-detail) * 999); }
@@ -303,39 +208,7 @@ button.tr-sb-cell:is(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limi
 .tr-sb-window.worst { gap: 4px; }
 .tr-sb-window.worst .tr-sb-meter { margin-right: calc((var(--sb-meters) - 1px) * 4); }
 .tr-sb-window:not(.worst) { margin-left: calc(var(--sb-detail) * 12 - 6px); }
-/* What left earlier does not come back when a later step frees room: the saved state stays away while the plan
-   limits are collapsed, the project while the state words are. */
-.tr-statusbar .storage-status { max-width: calc(var(--sb-detail) * 9999); }
-/* A storage failure is not a detail: it never leaves the bar, whatever else gives way. */
-.tr-statusbar .storage-status.error { flex-shrink: 0; max-width: none; }
-/* The last step, when even the glyph forms do not fit beside what asks for the person (twelve channels in the narrowest
-   window with Needs you and a storage failure): --sb-tight is 1px, and each channel's chip keeps its dot, its number
-   and its state glyph ("CH" and half its padding leave), and a storage failure keeps its mark (its words are its
-   tooltip). So Needs you and the failure are always in view. */
-.tr-statusbar { --sb-error: 0px; --sb-tight: clamp(0px, (24px + 52px + var(--sb-channels) * 76px + var(--sb-needs) + var(--sb-error) + 48px - 100cqw) * 99, 1px); }
-.tr-statusbar:has(.storage-status.error) { --sb-error: 190px; }
-/* Past even that (more than eight channels in the smallest window at 150%): --sb-least is 1px, and each chip's engine dot
-   and half its padding leave, as does the count of places, so every channel keeps its number and state (+ Channel's tooltip still says the count). */
-.tr-statusbar { --sb-least: clamp(0px, (24px + 52px + var(--sb-channels) * 48px + var(--sb-needs) + var(--sb-error) * .2 - 100cqw) * 99, 1px); }
-.tr-sb-channel .tr-sb-dot { max-width: calc((1px - var(--sb-least)) * 99); margin-right: calc(var(--sb-least) * -6); }
-.tr-sb-places { overflow: hidden; max-width: calc((1px - var(--sb-least)) * 9999); margin-right: calc(var(--sb-least) * -16); }
-/* "CH" and the number are one item, so the chip's 6 px gap does not part them. */
-.tr-sb-number { display: inline-flex; }
-.tr-sb-ch, .tr-sb-error-words { overflow: hidden; max-width: calc((1px - var(--sb-tight)) * 999); }
-button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4 - var(--sb-least) * 2); }
-.tr-statusbar .storage-status.error .tr-sb-inner { gap: calc(6px - var(--sb-tight) * 6); }
-/* How many places are taken: the numbers always show, "in use" with the details, and those in a Round Table next. */
-.tr-sb-places { color: var(--tr-fg-muted); font-variant-numeric: tabular-nums; }
-.tr-sb-places.full { color: var(--tr-fg-strong); font-weight: 600; }
-.tr-sb-places .tr-sb-word { display: inline-block; vertical-align: bottom; white-space: pre; max-width: calc(var(--sb-detail) * 999); }
-.tr-sb-seated { display: inline-block; overflow: hidden; vertical-align: bottom; white-space: pre; max-width: calc(var(--sb-seated) * 999); }
-.tr-sb-project { max-width: calc(var(--sb-words) * 9999); }
-/* A chip that asks for the person (Needs you, Failed) keeps its word when the others keep only their glyphs, until the
-   last step: "◆" alone did not say what the channel wanted. */
-.tr-sb-channel:has(.tr-state:is(.waiting, .failed)) .tr-sb-word { max-width: calc((1px - var(--sb-tight)) * 999); }
-.tr-sb-channel:has(.tr-state:is(.waiting, .failed)) .tr-sb-glyph { max-width: calc(var(--sb-tight) * 99); }
-/* Seven channels or more in a narrow window: the plan limits go too (Usage shows them). */
-@container shell (max-width: 980px) { .tr-statusbar:has(> .tr-sb-channel:nth-child(7)) .tr-sb-plan { display: none; } }
+.tr-sb-error-words { overflow: hidden; max-width: calc((1px - var(--sb-tight)) * 999); }
 
 /* ---------- Needs you ---------- */
 /* An overlay card over the status bar: everything waiting for the person, each with its next step. */
@@ -355,7 +228,9 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4 - var(--sb-leas
 /* Channels that need the person or failed, drawn only while their tile is not on screen (tileShows in Toasts.tsx), and
    what a restart or loading changed. They stay until handled or dismissed.
    A card with the overlay shadow and a 3 px left edge in the state's colour. */
-.tr-toasts { --toasts-w: min(400px, calc(100% - 24px)); position: fixed; right: 12px; bottom: calc(var(--tr-statusbar-h) + 12px); z-index: 70; display: flex; flex-direction: column; gap: 8px; width: var(--toasts-w); }
+.tr-toasts { --toasts-w: min(400px, calc(100% - 24px)); position: fixed; right: 12px; bottom: 12px; z-index: 70; display: flex; flex-direction: column; gap: 8px; width: var(--toasts-w); }
+/* Above the status bar, while the sidebar is hidden and it is drawn. */
+.tr-statusbar ~ .tr-toasts { bottom: calc(var(--tr-statusbar-h) + 12px); }
 /* They step aside while the Needs you list is open: it holds the same things, over the same corner. */
 .tr-statusbar:has(.needs-you-list) ~ .tr-toasts { visibility: hidden; }
 /* Where that corner holds a chat's message row, or the tile the person types in, they stand at the top instead
@@ -363,7 +238,7 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4 - var(--sb-leas
    the first row of tiles' header and detail row (8 px is the workspace's padding), so those rows' buttons stay in
    reach: Restore, Stop, Answer. Where a conversation is in that row, they start 12 px under its bars instead:
    --tr-toasts-under is the lowest of those edges, a share of the window's height that Toasts measures. */
-.tr-toasts.raised { top: max(calc(var(--tr-topbar-h) + 8px + var(--tr-tile-head-h) + var(--tr-tile-detail-h) + 4px + 12px), calc(var(--tr-toasts-under, 0%) + 12px)); bottom: auto; }
+.tr-toasts.raised { top: max(calc(8px + var(--tr-tile-head-h) + var(--tr-tile-detail-h) + 4px + 12px), calc(var(--tr-toasts-under, 0%) + 12px)); bottom: auto; }
 /* A stack that would reach the next message row down that side, or the next chat that starts under it, ends 12 px
    above it and scrolls in itself: --tr-toasts-room is that edge, measured from the stack's top. The padding holds the
    notices' shadow inside the box that scrolls. Its scrollbar stands in the 12 px beside the notices: 8 px wide after
@@ -393,42 +268,10 @@ button.tr-sb-channel { padding: 0 calc(8px - var(--sb-tight) * 4 - var(--sb-leas
 @keyframes tr-toast-in { from { opacity: 0; transform: translateY(12px); } }
 
 /* ---------- Narrow windows and higher contrast ---------- */
-/* A narrow window (or a higher display scale): the command field, the menus' labels and the wordmark give way in steps. */
-@container command (max-width: 264px) { .command-trigger kbd { display: none; } }
-/* Its words leave the eye, not the button's name (it has no aria-label, so the name is the words it shows: WCAG 2.5.3). */
-@container command (max-width: 96px) { .command-trigger > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
-/* From 1280 px (a 1280 × 720 screen) the command field is its icon alone: squeezed beside the tabs it read "Search or…". */
-@container shell (max-width: 1280px) { .command-trigger { flex: none; width: 32px; min-width: 0; padding: 0; justify-content: center; color: var(--tr-fg-dim); } .command-trigger kbd { display: none; } .command-trigger > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
-@container shell (max-width: 1180px) {
-  /* With a linked computer the project's name needs the wordmark's room (1366 px at 125% cut it to "customer-porta…"). */
-  .tr-topbar:has(:is(.tr-computers, .tr-computers-menu)) .tr-wordmark-text { display: none; }
-  /* + Channel keeps its word: it is the bar's one primary action, and "+" alone did not say what it adds. */
-  .tr-wide-label:not(.tr-new-channel *), .tr-topbar:has(:is(.tr-computers, .tr-computers-menu)) .tr-wide-label { display: none; }
-  .tr-tabs > button, .tr-menu-button:not(.button, .quiet-button) { padding: 0 8px; }
-  .tr-menu-label { max-width: 112px; }
-}
-@container shell (max-width: 1024px) { .tr-wordmark-text { display: none; } .tr-topbar { gap: 4px; } }
-/* The narrowest window (or 1100 px at 125%): the project's name needs the room of its folder mark. */
-@container shell (max-width: 890px) { .tr-project-icon { display: none; } }
-/* Linked computers need the room of those labels sooner (at 1536 px, 1920 at 125%, the command field was cut short
-   beside them), and from 1440 px two of them become the one Computers menu. */
-@container shell (max-width: 1680px) { .tr-topbar:has(:is(.tr-computers, .tr-computers-menu)) .tr-wide-label:not(.tr-new-channel *) { display: none; } }
-@container shell (max-width: 1440px) { .tr-computers.several { display: none; } .tr-computers.several + .tr-computers-menu { display: flex; } }
-/* A narrow window (a 1366 px screen at 150%, Trace's least): Files, Tasks and Bots move into More with Activity's views,
-   and a computer keeps its mark and dot (its name is its tooltip and its accessible name). At 901 px with them all in
-   the row, a linked computer left the project's name one letter. */
-@container shell (max-width: 960px) {
-  .tr-tabs > .tr-narrow-out, .tr-topbar > .tr-activity { display: none; }
-  .tr-topbar > .tr-more { display: flex; }
-  .tr-computer-name { display: none; }
-}
 /* Higher contrast (Settings > Display): the bars' edges and their quietest words come up. */
 [data-contrast="high"] :is(.tr-statusbar, .tr-toast) { border-color: var(--tr-line-strong); }
-/* The chosen tab's line is drawn over this one, so it keeps its 2 px along the bar's foot. */
-[data-contrast="high"] .tr-topbar { box-shadow: inset 0 -1px 0 var(--tr-line-strong); }
 [data-contrast="high"] :is(.tr-statusbar, .tr-sb-tokens, .tr-sb-window small, .tr-statusbar .storage-status, .tr-sb-inner > svg, .command-trigger) { color: var(--tr-fg); }
 [data-contrast="high"] button.tr-sb-cell:not(.needs-you-cell, :has(.tr-state:is(.waiting, .failed, .limit, .done)), :is(.warning, .critical) > .tr-sb-today-button) { border-color: var(--tr-line-strong); }
-[data-contrast="high"] :is(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button)) { color: var(--tr-fg-strong); }
 
 /* Getting started (1.39.0): a small panel over the bottom right of the workspace, above the status bar; folds to its title. */
 .getting-started { overflow: auto; padding: 12px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); color: var(--tr-fg); font: 400 13px/18px var(--tr-font-ui); }

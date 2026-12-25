@@ -9,7 +9,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { addChannel, openSettings } = require('./lib/navigate.cjs');
+const { addChannel, openSettings, openView, openProject } = require('./lib/navigate.cjs');
 const { botChatClis } = require('./lib/bot-chat-fixture.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
@@ -44,12 +44,12 @@ async function standIn() {
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production']; if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
   const relay = await standIn(); const errors = []; let app; let page; const shot = async (name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }); };
   try {
-    app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', (error) => errors.push(error.stack ?? String(error))); await page.waitForSelector('.tr-empty, .session-tile');
+    app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', (error) => errors.push(error.stack ?? String(error))); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     // The key is kept with a stand-in for the system's encryption, so no keychain is asked for on any computer.
     await app.evaluate(({ dialog, safeStorage }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); safeStorage.isEncryptionAvailable = () => true; safeStorage.encryptString = (text) => Buffer.from(text).reverse(); safeStorage.decryptString = (data) => Buffer.from(data).reverse().toString(); }, project);
     // As small as a Windows runner's screen on every computer: the cards are cut short there, and scroll.
     await app.evaluate(({ BrowserWindow }) => { const [window] = BrowserWindow.getAllWindows(); window.unmaximize(); window.setBounds({ x: 0, y: 0, width: 1024, height: 728 }); });
-    await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile'); await addChannel(page, 'Claude Code chat');
+    await openProject(page); await page.waitForSelector('.session-tile'); await addChannel(page, 'Claude Code chat');
     const tile = page.locator('.session-tile').last(); const named = (await tile.locator('.tr-tile-name').textContent()).trim(); await tile.getByRole('button', { name: 'Start channel', exact: true }).click(); const box = tile.getByRole('textbox', { name: /^Message/ }); const send = async (text) => { await until(async () => await box.count() && await box.isEnabled(), 'the message box is ready'); await box.fill(text); await box.press('Enter'); };
     await send('Say hello'); await page.getByText('Reply 1 to: Say hello', { exact: false }).first().waitFor({ timeout: 60000 });
     const saved = await page.evaluate((directory) => window.codingHub.workbench({ action: 'task-save', title: 'Fix the login', directory, sessionId: null, scope: ['**'], status: 'queued', notes: '', verificationId: null }), project); assert.ok(saved.ok, JSON.stringify(saved));
@@ -68,13 +68,13 @@ async function standIn() {
     assert.equal(channels[2].name, named); assert.ok(channels.every((channel) => channel.account === 'Default'), JSON.stringify(channels));
     assert.deepEqual((await use('read_channel', { channel: id })).replies, ['Reply 1 to: Say hello']); assert.deepEqual((await use('list_tasks')).tasks.map((task) => [task.title, task.status]), [['Fix the login', 'queued']]); assert.ok(!JSON.stringify(channels).includes(root), 'No path');
     // A turn under way is seen, waited for, and its reply read.
-    await page.locator('.tr-tabs').getByRole('button', { name: 'Workspace', exact: true }).click(); await send('slow and careful'); await told(async () => (await use('list_channels')).channels[2].state === 'working', 'the turn is seen'); assert.equal((await use('wait_for_channel', { channel: id, seconds: 1 })).outcome, 'still working');
+    await openView(page, 'Workspace'); await send('slow and careful'); await told(async () => (await use('list_channels')).channels[2].state === 'working', 'the turn is seen'); assert.equal((await use('wait_for_channel', { channel: id, seconds: 1 })).outcome, 'still working');
     const ended = await use('wait_for_channel', { channel: id }, 60000); assert.deepEqual([ended.outcome, ended.state], ['finished its turn', 'idle']); assert.match((await use('read_channel', { channel: id })).replies[0], /slow and careful/);
     const mark = page.locator('.tr-sb-assistants'); await mark.waitFor(); assert.match(await mark.getAttribute('aria-label'), /Claude can read the agents in 1 project/); await shot('1-workspace');
     assert.equal(await use('send_message', { channel: id, text: 'no' }), 'READ_ONLY');
 
     // Control: nothing reaches the agent before the person's yes in the window, and then exactly what was shown.
-    await mark.click(); await allow('control'); await page.locator('.tr-tabs').getByRole('button', { name: 'Workspace', exact: true }).click(); const asks = page.locator('.assistant-ask');
+    await mark.click(); await allow('control'); await openView(page, 'Workspace'); const asks = page.locator('.assistant-ask');
     // A card takes no press for a second after it moved, and pressing scrolls it where it is cut short: scrolled first, and seen to have moved (it looks every 100 ms).
     const answer = async (name) => { const button = asks.getByRole('button', { name, exact: true }); await button.scrollIntoViewIfNeeded(); await sleep(300); await button.click(); await asks.waitFor({ state: 'detached' }); };
     const state = async (request, seconds = 0) => (await use('check_request', { request, ...(seconds ? { seconds } : {}) }, 60000)).status;
@@ -101,7 +101,7 @@ async function standIn() {
     // On an account it names, and kept to some: it is told of no other.
     const { accounts } = await use('list_channels'); const codex = accounts.find((account) => account.agent === 'Codex'); assert.equal(await use('open_channel', { project: projects[0].id, agent: 'claude', account: codex.id }), 'ACCOUNT');
     await card.getByRole('switch', { name: 'Only agents on the accounts I choose', exact: true }).click(); const group = card.getByRole('switch', { name: /^Default \(/ }); await group.click(); await until(async () => !(await use('list_channels')).channels.length, 'no channel on another account is told of'); if (SHOTS) await group.scrollIntoViewIfNeeded(); await shot('1-accounts'); await group.click(); await until(async () => (await use('list_channels')).channels.length === 4, 'the account is given again');
-    await page.locator('.tr-tabs').getByRole('button', { name: 'Workspace', exact: true }).click();
+    await openView(page, 'Workspace');
 
     await mark.click(); await card.getByText('What they asked for', { exact: true }).click(); await card.getByText('Claude: read “', { exact: false }).first().waitFor(); assert.ok(!/careful|Tidy|First work/.test(await card.locator('.connector-log').textContent()), 'The log keeps no text'); await card.getByText('Claude: add a task (you said no)', { exact: false }).waitFor(); await card.getByText('Claude: open a channel (done without asking you)', { exact: false }).waitFor(); await card.scrollIntoViewIfNeeded(); await shot('2-card'); await card.locator('.connector-log').scrollIntoViewIfNeeded(); await shot('3-log');
     await press('Pause'); await card.locator('.storage-status').filter({ hasText: 'Paused' }).waitFor(); await until(() => !relay.connected(), 'the connection closes'); await mark.waitFor({ state: 'detached' }); await shot('4-paused');

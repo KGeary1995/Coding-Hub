@@ -90,7 +90,7 @@ export function channelsFullNote(sessions: Session[]) {
 /** How many of the places Trace has are taken, for the status bar: `seated` of them by a Round Table's agents that have no tile of their own. */
 export function placesUsed(sessions: Session[]) {
   const seated = sessions.length - channelsOf(sessions).length;
-  return { used: sessions.length, seated, full: sessions.length >= MAX_CHANNELS, note: `${sessions.length} of ${MAX_CHANNELS} agents and terminals are open${seated ? `, ${seated} of them inside a Round Table without a tile of ${seated === 1 ? 'its' : 'their'} own` : ''}. A stopped channel counts until you close it.` };
+  return { used: sessions.length, seated, full: sessions.length >= MAX_CHANNELS, note: `${sessions.length} of ${MAX_CHANNELS} agents and terminals are open${seated ? `, ${seated} of them inside a Round Table without a tile of ${seated === 1 ? 'its' : 'their'} own` : ''}. A stopped channel counts until you close it or mark it finished.` };
 }
 
 /** The channels the person sees, laid out as the host lays out a migrated workspace (one copy of the rule). */
@@ -183,6 +183,7 @@ interface WorkspaceState {
   setRootDirectory: (directory: string) => void;
   setView: (view: NavigationView) => void;
   restoreRun: (run: SessionHistoryRun) => boolean;
+  /** Adds a channel and leaves what the person looks at as it is (a phone may have added it): showAdded (sidebar.ts) shows the new one. */
   addSession: (engine: ChannelEngine, sourceSessionId?: string, agent?: { id: string; name: string }) => void;
   /** A plugin tile: a Terminal channel that runs a plugin's tile program (docs/plugins.md). */
   addPluginTile: (plugin: { id: string; tile: string }, title: string) => void;
@@ -270,13 +271,11 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   }),
   // The same state when nothing changed (an `answered` after each Claude tool call, say), so nothing redraws for it.
   applyEvent: (event) => set((state) => { if (event.type === 'data') return state; let changed = false; const sessions = state.sessions.map((session) => { const next = applied(session, event); if (next !== session) changed = true; return next; }); return changed ? { sessions } : state; }),
-  // Another project: the channels of the one open stay with it (pinned to its folder), so the grid, which shows the active
-  // project's channels, keeps them under their project (several projects, step 6). With none open before, they follow.
-  // The tiles are laid out again, so the grid fits however many channels the project shows (saved places left gaps), and a
-  // channel maximised in the last project is not kept so (it is not drawn here, but notices and jumps went by it).
+  // Another project: the channels of the one open stay with it (pinned to its folder), so the sidebar keeps them under
+  // their project. With none open before, they follow. What the person looks at (the tiles, a large channel) stays.
   setRootDirectory: (rootDirectory) => set((state) => { const before = state.rootDirectory; const pin = before && before !== rootDirectory;
     const sessions = state.sessions.map((session) => session.binding.mode !== 'workspace' ? session : pin ? { ...session, binding: { mode: 'independent' as const, cwd: before } } : session.status !== 'running' && session.status !== 'starting' ? { ...session, error: null, runningCwd: null, status: session.status === 'error' ? 'idle' as const : session.status } : session);
-    return { rootDirectory, sessions, ...(before !== rootDirectory ? { tiles: arrangeTiles(sessions, state.layoutMode), focusedSessionId: null } : {}) }; }),
+    return { rootDirectory, sessions }; }),
   setView: (activeView) => { if (activeView === 'bots' && focusBots()) return; if (viewGuard?.(activeView)) return; set({ activeView }); },
   restoreRun: (run) => {
     const state = get();
@@ -285,7 +284,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     if (state.sessions.length >= MAX_CHANNELS && !slot) return false;
     const session = createSession(run.engine, { mode: 'independent', cwd: run.cwd }); session.config = structuredClone(run.config);
     const sessions = slot ? state.sessions.map((item) => item.id === slot.id ? session : item) : [...state.sessions, session];
-    set({ sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid', focusedSessionId: null, activeView: 'workspace' });
+    set({ sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid', activeView: 'workspace' });
     return true;
   },
   // Only the session just added becomes a chat: with all places taken, none is added, and the last one is left as it was.
@@ -298,13 +297,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     const session = createSession(engine, source ? { ...source.binding } : undefined, agent);
     if (source?.config.engine === engine) { session.config = structuredClone(source.config); if (isAgentConfig(session.config)) delete session.config.resumeId; }
     const sessions = [...state.sessions, session];
-    return { sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid', focusedSessionId: null };
+    return { sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid' };
   }),
   addPluginTile: (plugin, title) => set((state) => {
     if (state.sessions.length >= MAX_CHANNELS) return state;
     const session = createSession('shell'); session.config = { engine: 'shell', plugin }; session.title = title.slice(0, 80);
     const sessions = [...state.sessions, session];
-    return { sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid', focusedSessionId: null };
+    return { sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid' };
   }),
   removeSession: (id) => set((state) => {
     const live = (session: Session) => session.status === 'running' || session.status === 'starting';

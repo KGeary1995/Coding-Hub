@@ -7,6 +7,7 @@ import { ENGINE_ICONS } from './tile/engine-icons';
 import type { NativeConversation, NativeResume, NativeSearch, NativeSnippet } from '../../shared/workbench';
 import { workbench } from '../runtime/workbench';
 import { createSession, arrangeTiles, resumeConfig, RESUMED_TITLE, useWorkspaceStore } from '../state/workspace-store';
+import { showAdded } from '../state/sidebar';
 import { MAX_CHANNELS } from '../../shared/schemas';
 import { HERMES_ID } from '../../shared/hermes';
 import { lookOf, useAgentStore } from '../state/agent-store';
@@ -46,7 +47,7 @@ export function NativeHistory({ onBack }: { onBack: () => void }) {
       const session = item.engine === 'hermes' ? createSession('custom', { mode: 'independent', cwd: prepared.directory }, { id: HERMES_ID, name: lookOf(useAgentStore.getState().agents, HERMES_ID).name }) : createSession(item.engine, { mode: 'independent', cwd: prepared.directory });
       session.config = item.engine === 'hermes' ? { engine: 'custom', agentId: HERMES_ID, chat: true, model: '', resumeId: item.id, ...(item.profileId ? { accountProfileId: item.profileId } : {}) } : resumeConfig(item.engine, item.id, item.profileId);
       session.title = labelOf.get(item.key)?.name || (item.engine === 'hermes' ? 'Hermes · resumed' : RESUMED_TITLE[item.engine]);
-      const state = useWorkspaceStore.getState(); if (state.sessions.length >= MAX_CHANNELS) throw new Error('The workspace is now full. Close an idle channel.'); const sessions = [...state.sessions, session]; useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid'), activeView: 'workspace', layoutMode: 'grid', focusedSessionId: null });
+      const state = useWorkspaceStore.getState(); if (state.sessions.length >= MAX_CHANNELS) throw new Error('The workspace is now full. Close an idle channel.'); const sessions = [...state.sessions, session]; showAdded(() => useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid' }));
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   // The agent's name is searched too ("codex" finds Codex's conversations).

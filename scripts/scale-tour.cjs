@@ -13,7 +13,7 @@ const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, openSettings, addChannel, startTable, tileControl, arrange } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, startTable, tileControl, arrange, openProject } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { TEST_HIDDEN } = require('./lib/no-drive.cjs');
 const { makeProject, installFixtures } = require('./lib/tour-project.cjs');
@@ -102,7 +102,7 @@ function measure() {
 
       await step('start', () => each((screen) => shot(screen, 'start')));
       await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
-      await page.getByRole('button', { name: 'Open project', exact: true }).click(); await tile(2).waitFor(); if (process.env.SCALE_DEBUG) await page.evaluate(() => { window.SCALE_DEBUG = true; });
+      await openProject(page); await tile(2).waitFor(); if (process.env.SCALE_DEBUG) await page.evaluate(() => { window.SCALE_DEBUG = true; });
       // The grid's height eases over 200 ms (react-grid-layout's own style), and a hidden window's transitions do not run: the
       // grid kept the height of the size before, and scrolled. Off here, so each shot shows the grid as it settles.
       await page.addStyleTag({ content: '.react-grid-layout { transition: none !important; }' });

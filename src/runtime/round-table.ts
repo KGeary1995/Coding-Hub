@@ -5,6 +5,7 @@ import { BUILT_IN_PRESETS, checkSeats, leadingMentions, MAX_SEATS, mentionedEngi
 import { createSession, fitTiles, hiddenSeats, seatsOf, useWorkspaceStore } from '../state/workspace-store';
 import { tableOpenFailed } from '../state/hierarchy-state';
 import { agentModels, lookOf, mentionedAgent, useAgentModels, useAgentStore } from '../state/agent-store';
+import { addIn } from '../state/sidebar';
 /** Kept in agent-store so the terminal's @name note (state/terminal-mentions.ts) reads it without loading this module. */
 export { mentionedAgent } from '../state/agent-store';
 import { matchModel, modelMatchProblem, modelSeatName } from '../../shared/hermes';
@@ -372,16 +373,16 @@ export function restoreTables() {
 }
 
 /**
- * + Channel → Round Table: a chat channel of the lead seat's agent and model in the project, started, with the preset's
+ * New channel's menu → Round Table: a chat channel of the lead seat's agent and model in the project, started, with the preset's
  * other seats seated at it in the background (openTable), all in one tile. The error message, or null.
  */
-export async function startTable(preset: TablePreset): Promise<string | null> {
+export async function startTable(preset: TablePreset, directory?: string | null): Promise<string | null> {
   const before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id));
   const refused = checkPreset(preset); if (refused) return refused;
   if (before.size + preset.seats.length > MAX_CHANNELS) return tableFull(preset.seats.length);
   // A Gemini lead is a Gemini chat channel (from 1.39), as Claude Code's and Codex's are theirs.
   const seat = preset.seats[Math.max(0, leadIndex(preset))];
-  useWorkspaceStore.getState().addChatSession(seat.engine, agentOf(seat));
+  addIn(directory, () => useWorkspaceStore.getState().addChatSession(seat.engine, agentOf(seat)));
   const lead = useWorkspaceStore.getState().sessions.find((session) => !before.has(session.id));
   if (!lead || lead.config.engine !== seat.engine) return 'The Round Table could not be added.';
   if (seat.model || seat.effort) useWorkspaceStore.getState().updateConfig(lead.id, withEffort({ ...lead.config, ...(seat.model ? { model: seat.model } : {}) }, seat.effort));

@@ -1841,8 +1841,8 @@ The page stands inside Trace's top bar and status bar, so its steps follow its o
 
 | The page's width | What changes |
 |---|---|
-| above 1180 px | rail, roster, middle and the details side by side (the details 30% of the page, 340 to 760 px) |
-| 1180 px or less | the details leave the row. For a bot, **Details** in its header opens them over the page (420 px, a scrim behind; Escape, the scrim and Close shut them and focus goes back to Details). For a team, its three lists are in the page |
+| above 1120 px | rail, roster, middle and the details side by side (the details 30% of the page, 340 to 760 px) |
+| 1120 px or less | the details leave the row. For a bot, **Details** in its header opens them over the page (420 px, a scrim behind; Escape, the scrim and Close shut them and focus goes back to Details). For a team, its three lists are in the page |
 | 760 px or less | the roster keeps only pictures, short names and one word of what each bot is doing (Ready, Working, Waiting, Needs you, Paused); each button keeps its whole name |
 | 600 px or less | the teams and the roster are bars across the top, each scrolling sideways; the heading's sentence leaves; details opened over the page take its whole width (and so show their two columns) |
 | 2200, 3000, 3700 px or more | the page is drawn larger (zoom 1.125, 1.35, 1.6), as Settings is |
@@ -2991,7 +2991,7 @@ approval asked during its turn shows there, as any approval in that bot's chat.
 - **The roster's first row** of a project's team is **Team room** ("Everyone, in one conversation"; **Room** where the
   roster is narrow), in place of Team overview. It is what a team shows first. The overview's content stays where the
   mock-up has it: **Needs you, Coming up and Latest work** in the details beside the room, and in the room's own scroll,
-  above the conversation, where the details are not beside the page (1180 px or less). The bots that are in no project are
+  above the conversation, where the details are not beside the page (1120 px or less). The bots that are in no project are
   no team: their first row is still **Team overview** (`TeamMain`).
 - **The heading** says who answers: "Ask for anything. Scout decides who does it, or you can name a bot.", "This team
   has no lead. Name the bot you want, or choose a team lead.", "Vera is the only bot here, so it answers everything.",

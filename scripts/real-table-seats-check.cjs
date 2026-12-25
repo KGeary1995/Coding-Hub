@@ -10,7 +10,7 @@ const repo = path.resolve(__dirname, '..');
 const { _electron } = require(path.join(repo, 'node_modules/playwright-core'));
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
-const { startTable } = require('./lib/navigate.cjs');
+const { startTable, openProject } = require('./lib/navigate.cjs');
 const out = path.resolve(process.argv[2] ?? 'real-seats'); fs.mkdirSync(out, { recursive: true });
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace-seats-'))); const project = path.join(root, 'project'); fs.mkdirSync(project);
 const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: project, stdio: 'pipe' });
@@ -37,7 +37,7 @@ async function until(page, bar, test, minutes, label) {
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
   page.setDefaultTimeout(60000); const errors = []; page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
   try {
-    await page.waitForSelector('.tr-empty, .session-tile'); await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new'); await openProject(page); await page.waitForSelector('.session-tile');
     note('channels-at-start', { tiles: await page.locator('.session-tile').count() });
 
     // 1. A discussion of three, the Claude seats on Haiku; the third seat has a name and instructions of its own.

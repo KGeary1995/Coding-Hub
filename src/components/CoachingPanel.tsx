@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { ChartColumn, FileCheck, GraduationCap, Lightbulb, LoaderCircle, MessageSquareText, Plus, Trash2, CircleAlert } from 'lucide-react';
 import { coachingFindings, coachingPacket, type CoachingPrepared, type CoachingRequest, type CoachingResponse, type PromptExample } from '../../shared/coaching';
 import { createSession, arrangeTiles, useWorkspaceStore } from '../state/workspace-store';
+import { showAdded } from '../state/sidebar';
 import { useHubStore, formatNumber, dollars } from '../state/hub-store';
 import { MAX_CHANNELS } from '../../shared/schemas';
 import { ConfirmStep } from './ConfirmStep';
@@ -34,7 +35,7 @@ export function CoachingPanel() {
       const state = useWorkspaceStore.getState(); if (state.sessions.length >= MAX_CHANNELS) throw new Error('The workspace is now full. Your local report was kept. Close an idle channel and prepare again.');
       const session = createSession(engine, { mode: 'independent', cwd: prepared.directory }); session.title = engine === 'claude' ? 'Claude · AI coach' : 'Codex · AI coach';
       session.preparedRequest = { prompt: prepared.prompt, label: COACHING_REQUEST };
-      const sessions = [...state.sessions, session]; useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid', focusedSessionId: null, activeView: 'workspace' });
+      const sessions = [...state.sessions, session]; showAdded(() => useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid' }));
       // The new tile is scrolled into view and focused, so its next step is where the person looks (audit F13). Not Answer's
       // jump: that opens a channel's own project, and the report's folder would have replaced the person's project.
       setTimeout(() => { const tile = document.querySelector<HTMLElement>(`[data-session="${session.id}"]`); tile?.scrollIntoView({ block: 'nearest' }); tile?.focus({ preventScroll: true }); }, 100);

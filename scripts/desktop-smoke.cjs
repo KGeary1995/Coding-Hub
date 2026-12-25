@@ -6,7 +6,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
 const { waitForPage } = require('./lib/wait.cjs');
-const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced, arrange, toggleExplorer } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced, arrange, toggleExplorer, openProject, showGrid, channelMenu } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 const { botChatSmoke } = require('./lib/bot-chat-smoke.cjs');
@@ -104,7 +104,7 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     await openView(page, 'Workspace');
     // Mock only the OS dialog selection. Everything after it uses actual native IPC and PTYs.
     await app.evaluate(({ dialog }, project) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] }); }, projects[0]);
-    await page.getByRole('button', { name: 'Open project', exact: true }).click();
+    await openProject(page);
     const second = page.locator('.session-tile').nth(1);
     await (await tileControl(page, 'Engine settings for channel 2')).click();
     await second.getByLabel('Working folder', { exact: true }).selectOption('independent');
@@ -118,14 +118,14 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     await second.getByRole('button', { name: 'Start channel', exact: true }).click();
     await page.waitForFunction(() => window.testEvents.filter((event) => event.type === 'started').length === 2);
     pids.push(...await page.evaluate(() => window.testEvents.filter((event) => event.type === 'started').map((event) => event.pid)));
-    // The Claude plan cell holds still while the pointer is on the status bar, also when its limits arrive after it was
+    // The Claude plan cell holds still while the pointer is on the sidebar's foot, also when its limits arrive after it was
     // drawn empty (audit-all A3: the bar was watched only if the cell existed on mount). Empty first, then limits, then hover.
     const pushLimits = (limits) => app.evaluate(({ BrowserWindow }, value) => { for (const win of BrowserWindow.getAllWindows()) win.webContents.send('coding-hub:plan-limits-changed', value); }, limits);
     await pushLimits([]); await page.waitForFunction(() => !document.querySelector('.tr-sb-plan'));
     const smokeLimits = [{ engine: 'claude', account: 'Default', windows: [{ label: 'Session', usedPercent: 12, resets: null }, { label: 'Week', usedPercent: 30, resets: null }], plan: null, checkedAt: new Date().toISOString(), error: null }];
     // The app's own check may answer meanwhile and replace them: sent again until the cell shows them.
     for (let tries = 0; tries < 20 && !(await page.evaluate(() => /30%/.test(document.querySelector('.tr-sb-plan')?.textContent ?? ''))); tries++) { await pushLimits(smokeLimits); await page.waitForTimeout(250); }
-    await page.locator('.app-statusbar').hover({ position: { x: 4, y: 4 } });
+    await page.locator('.tr-side-status').hover({ position: { x: 4, y: 4 } });
     await page.waitForFunction(() => document.querySelector('.tr-sb-plan')?.dataset.held === 'true', null, { timeout: 5000 });
     await page.mouse.move(400, 300);
     await page.waitForFunction(() => document.querySelector('.tr-sb-plan') && !document.querySelector('.tr-sb-plan').dataset.held, null, { timeout: 5000 });
@@ -198,7 +198,7 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     await second.locator('.xterm-helper-textarea').focus();
     await page.waitForFunction(() => document.querySelector('.session-tile')?.getAttribute('data-state') === 'done');
     assert.equal(await first.getAttribute('data-state'), 'done'); assert.equal(await first.getByRole('status', { name: 'Channel 1 replied', exact: true }).textContent(), 'Replied');
-    await page.locator('.needs-you-cell').click(); await page.locator('.needs-you-list li', { hasText: 'CH1 replied' }).waitFor(); await page.keyboard.press('Escape');
+    await page.locator('.tr-side-row[data-state="done"]').filter({ hasText: 'Replied' }).waitFor();
     // Looking at it (a click, or moving into its terminal) clears it.
     await first.locator('.xterm-helper-textarea').focus(); await page.waitForFunction(() => document.querySelector('.session-tile')?.getAttribute('data-state') !== 'done');
     // A turn that ends while the person is in that channel, with Trace in front, does not.
@@ -276,7 +276,7 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     const metadata = await page.evaluate((repositoryId) => window.codingHub.readFile({ repositoryId, path: '.git/config' }), context.value.id);
     assert.equal(metadata.ok, false);
     await page.evaluate((repositoryId) => window.codingHub.closeRepository({ repositoryId }), context.value.id);
-    await page.getByRole('button', { name: 'Changes', exact: true }).click();
+    await openView(page, 'Changes');
     await page.getByRole('button', { name: /^src\/main\.ts, .+, Not included$/ }).click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Git diff"] .addition')?.textContent.includes('working desktop edit'));
     // A comment on a diff line goes to the agent working in this repository, in one message, typed in (1.32.2).
@@ -321,7 +321,7 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     await page.getByRole('option').filter({ hasText: 'main.ts' }).first().click();
     await page.getByRole('treeitem', { name: 'File src/main.ts', exact: true }).waitFor({ timeout: 15000 });
     assert.equal(await page.getByRole('treeitem', { name: 'Folder src', exact: true }).getAttribute('aria-expanded'), 'true');
-    await page.getByRole('button', { name: 'Changes', exact: true }).click();
+    await openView(page, 'Changes');
     const codexSession = starts.find((run) => run.engine === 'codex').sessionId;
     await page.getByLabel('Repository context', { exact: true }).selectOption(codexSession);
     await page.getByRole('heading', { name: 'Nothing has changed', exact: true }).waitFor();
@@ -482,7 +482,7 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     if (process.env.CODING_HUB_TEST_HELP_SCREENSHOT) await page.screenshot({ path: process.env.CODING_HUB_TEST_HELP_SCREENSHOT, fullPage: true });
     await page.getByRole('button', { name: 'Open Shared rules', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('#shared-rules-editor')?.value === 'Run relevant tests. Preserve public APIs. Save a handoff.');
-    await page.getByRole('button', { name: 'Workspace', exact: true }).click();
+    await openView(page, 'Workspace');
     await toggleExplorer(page);
     await page.getByRole('treeitem', { name: 'Folder src', exact: true }).click();
     await page.getByRole('treeitem', { name: 'File src/main.ts', exact: true }).click();
@@ -538,10 +538,10 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     const invalidLog = await page.evaluate(() => window.codingHub.readRunLog({ runId: '../../other' }));
     assert.equal(invalidLog.ok, false);
     await openView(page, 'Workspace');
-    // + Channel (1.43.0): Terminal, one row each for Claude Code, Codex and Gemini with Terminal and Chat (CLI and Chat until
+    // The menu beside New channel (1.43.0): Terminal, one row each for Claude Code, Codex and Gemini with Terminal and Chat (CLI and Chat until
     // 1.72), then Round Table with Discuss and Plan and build (two channels are open, so a table fits). Each choice keeps its full name.
-    await page.getByRole('button', { name: 'New channel', exact: true }).click();
-    assert.deepEqual(await page.locator('.tr-new-channel [role="group"]').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))), ['Claude Code', 'Codex', 'Gemini', 'Round Table']);
+    await channelMenu(page);
+    assert.deepEqual(await page.locator('.tr-channel-menu [role="group"]').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))), ['Claude Code', 'Codex', 'Gemini', 'Round Table']);
     assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['TerminalYour own shell, no agent', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Discuss', 'Plan and build']);
     assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.querySelector(':scope > span:not([aria-hidden])')?.textContent ?? item.textContent)), ['Terminal', 'Claude Code terminal', 'Claude Code chat', 'Codex terminal', 'Codex chat', 'Gemini terminal', 'Gemini chat', 'Round Table: discuss', 'Round Table: plan and build']);
     await page.keyboard.press('Escape');
@@ -557,16 +557,9 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     app = await _electron.launch({ executablePath: require('electron'), args, env });
     const restored = await app.firstWindow();
     restored.on('pageerror', (error) => errors.push(error.stack));
-    // Channel 2 works in the second project, so it shows under that project (1.46.0): All projects shows both channels.
-    await restored.waitForFunction(() => document.querySelectorAll('.session-tile').length === 1);
-    await restored.getByRole('button', { name: /^Project /, exact: false }).first().click(); await restored.getByRole('menuitem', { name: /^All projects/ }).click();
-    await restored.waitForFunction(() => document.querySelectorAll('.session-tile').length === 2);
-    // The project button says so, not the open project's name (it did up to 1.48.0).
-    assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), 'Project All projects');
-    // Its menu lists the open project too, to go back to (it was missing up to 1.51.0).
-    await restored.getByRole('button', { name: /^Project /, exact: false }).first().click();
-    assert.equal(await restored.getByRole('menuitem').filter({ hasText: projects[0] }).count(), 1);
-    await restored.keyboard.press('Escape'); await restored.getByRole('menu').waitFor({ state: 'hidden' });
+    // Channel 2 works in the second project: the grid shows both channels, and the sidebar each under its own project.
+    await showGrid(restored); await restored.waitForFunction(() => document.querySelectorAll('.session-tile').length === 2);
+    assert.deepEqual(await restored.locator('.tr-side-group[data-project]').evaluateAll((groups) => groups.map((group) => [group.dataset.project, group.querySelectorAll('.tr-side-row').length])), projects.slice(0, 2).map((folder) => [path.basename(folder), 1]));
     assert.equal(await restored.getByRole('button', { name: 'Start channel', exact: true }).count(), 2);
     const saved = await restored.evaluate(() => window.codingHub.loadWorkspace());
     assert.equal(saved.ok, true);
@@ -657,25 +650,21 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     await openView(restored, 'Files');
     await restored.keyboard.press('Control+Shift+P');
     await restored.getByLabel('Search commands', { exact: true }).fill('#Revised handoff from desktop');
-    await restored.getByRole('option').first().waitFor();
+    await restored.locator('.tr-command-row').first().waitFor();
     await restored.keyboard.press('Enter');
     await restored.waitForFunction(() => document.querySelector('.memory-history .hub-preview pre')?.textContent === 'Revised handoff from desktop smoke.');
     assert.ok(restoredUsage.value.every((usage) => usage.source && usage.confidence === 'reported'));
-    // Projects is the project menu's Manage projects (the top bar of 2026-12-09 has no Projects tab).
     await openView(restored, 'Projects');
     // The page lists the projects first (here, from the channels' folders); the forms are behind Add project.
     await restored.getByRole('article', { name: `Project ${path.basename(projects[0])}`, exact: true }).waitFor();
     await restored.getByRole('button', { name: 'Add project', exact: true }).click();
     await restored.getByLabel('Existing folder path', { exact: true }).fill(projects[0]);
     await restored.getByRole('button', { name: 'Add this path', exact: true }).click();
-    // Adding a project (here the open one) lists it and opens nothing (2026-12-07), so All projects stays on; its own menu item turns it off,
-    // and the channel in the second repository is hidden again.
+    // Adding a project (here the open one) lists it and opens nothing (2026-12-07), and the channels stay as they are.
     await restored.getByRole('status').filter({ hasText: `${path.basename(projects[0])} is the open project, and on your list.` }).waitFor();
-    assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), 'Project All projects');
-    await restored.getByRole('button', { name: /^Project /, exact: false }).first().click(); await restored.getByRole('menuitem', { name: /^All projects/ }).click();
-    await restored.getByRole('button', { name: 'Workspace', exact: true }).click();
-    await restored.waitForFunction(() => document.querySelectorAll('.session-tile').length === 2);
-    assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), `Project ${path.basename(projects[0])}`);
+    await openView(restored, 'Workspace');
+    // Every project's channels are in the grid.
+    await restored.waitForFunction(() => document.querySelectorAll('.session-tile').length === 3);
     await openView(restored, 'Projects');
     await restored.getByRole('button', { name: 'Add project', exact: true }).click();
     // One way to add at a time (2026-12 audit): New project's form shows once it is chosen.
@@ -688,9 +677,8 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     // their own project instead of moving to it).
     const created = restored.getByRole('article', { name: 'Project new-desktop-project', exact: true });
     await created.waitFor();
-    assert.equal(await restored.getByRole('button', { name: /^Project / }).first().getAttribute('aria-label'), `Project ${path.basename(projects[0])}`);
+    assert.equal(path.basename(await restored.evaluate(async () => (await window.codingHub.loadWorkspace()).value.workspace.rootDirectory)), path.basename(projects[0]));
     await created.getByRole('button', { name: 'Open', exact: true }).click();
-    await restored.getByRole('button', { name: 'Project new-desktop-project', exact: true }).waitFor();
     // The workspace is saved once changes settle.
     await waitForPage(restored, async (expected) => (await window.codingHub.loadWorkspace()).value.workspace.rootDirectory === expected, path.join(root, 'new-desktop-project'), 'The new project was not saved as the workspace root.');
     if (process.env.CODING_HUB_TEST_SCREENSHOT) await restored.screenshot({ path: process.env.CODING_HUB_TEST_SCREENSHOT, fullPage: true });
@@ -701,13 +689,14 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     app = await _electron.launch({ executablePath: require('electron'), args, env: { ...env, CODING_HUB_STORAGE_DIR: blockedStorage } });
     const degraded = await app.firstWindow();
     degraded.on('pageerror', (error) => errors.push(error.stack));
-    await degraded.waitForFunction(() => document.querySelectorAll('.session-tile').length === 2);
+    await showGrid(degraded); await degraded.waitForFunction(() => document.querySelectorAll('.session-tile').length === 2);
     assert.equal(await degraded.getByRole('alert').count(), 1);
     const unavailable = await degraded.evaluate(() => window.codingHub.loadWorkspace());
     assert.equal(unavailable.ok, false);
     assert.equal(unavailable.error.code, 'STORAGE_UNAVAILABLE');
     await app.evaluate(({ dialog }, project) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [project] }); }, projects[0]);
-    await degraded.getByRole('button', { name: 'Open project', exact: true }).click();
+    await degraded.getByRole('button', { name: 'New channel', exact: true }).click(); await degraded.getByLabel('Project', { exact: true }).selectOption({ label: 'Other folder…' });
+    await degraded.locator('.tr-side-head').filter({ hasText: path.basename(projects[0]) }).waitFor(); await showGrid(degraded);
     await degraded.locator('.session-tile').first().getByRole('button', { name: 'Start channel', exact: true }).click();
     await degraded.waitForFunction(() => document.querySelector('.session-tile[data-status="running"]'));
     await app.close();

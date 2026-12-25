@@ -8,7 +8,7 @@ Run **Claude Code, OpenAI Codex, and Google Antigravity (Gemini)** side by side 
 
 1. **Install Trace.** On Windows x64, download the Setup executable or choose Portable. On a Mac, choose the arm64 disk image for Apple silicon or x64 for Intel, then drag Trace to Applications. **About This Mac** identifies your chip.
 2. **Install the providers you use.** Run each CLI once in your usual terminal and complete its sign-in. Trace uses the installed programs. A plain shell channel needs no AI account.
-3. **Open a project** and choose a repository. Use **+ Channel** to add an agent or shell. In channel settings, choose the account, model, working folder and permissions, then press **Start**.
+3. **Open a project** and choose a repository. Press **New channel**, say what it should work on, choose the agent and account and what it may do, and press Enter. **Open a plain terminal instead** starts a shell.
 4. **Review the work.** Open **Changes** to inspect diffs. If two agents need to edit the same files independently, give each its own Git worktree.
 
 | Provider | Check your installation |

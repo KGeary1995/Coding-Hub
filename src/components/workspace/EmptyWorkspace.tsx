@@ -7,7 +7,8 @@ import type { AccountConnection } from '../../../shared/accounts';
 import type { SessionHistoryRun } from '../../../shared/types';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { openProject } from '../../state/projects';
-import { openProjectFolder } from '../shell/Topbar';
+import { openProjectFolder } from '../shell/views';
+import { showNew } from '../../state/sidebar';
 import { MOD_KEY } from '../platform';
 import { TraceMark } from '../shell/TraceMark';
 import { ENGINE_ICONS } from '../tile/engine-icons';
@@ -43,7 +44,7 @@ export function recentProjects(runs: SessionHistoryRun[], limit = 5) {
 }
 
 const ENGINE_NAMES: Record<AccountConnection['provider'], string> = { claude: 'Claude Code', codex: 'Codex CLI', gemini: 'Gemini', github: 'GitHub CLI', hermes: 'Hermes Agent' };
-/** The same marks and tones as the new-channel menu (Topbar.tsx); GitHub is not an engine, so it stays neutral. */
+/** The same marks and tones as the new-channel menu (ChannelMenu.tsx); GitHub is not an engine, so it stays neutral. */
 const ENGINE_MARKS: Record<AccountConnection['provider'], { icon: LucideIcon; tone: string }> = { claude: { icon: ENGINE_ICONS.claude, tone: 'claude' }, codex: { icon: ENGINE_ICONS.codex, tone: 'codex' }, gemini: { icon: ENGINE_ICONS.gemini, tone: 'gemini' }, github: { icon: Github, tone: 'neutral' }, hermes: { icon: Bot, tone: 'neutral' } };
 
 /** Workspace with no project: a centred welcome with the ways in, then recent folders and what is installed. */
@@ -81,7 +82,7 @@ export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
       <span className="tr-start-mark" aria-hidden="true"><TraceMark size={48} /></span>
       <h1 id="tr-empty-title">Open a project</h1>
       <p className="tr-start-lead">Every channel runs inside a local folder.</p>
-      {/* One name for one action: "Open project", as the top bar says. Cloning and creating are both on Projects, behind one button. */}
+      {/* Cloning and creating are both on Projects, behind one button. */}
       <div className="ui-actions tr-start-actions">
         <button className="button primary large" onClick={open}><FolderOpen size={16} aria-hidden="true" />Open project</button>
         <button className="button large" onClick={() => setView('projects')} title={github && !githubReady ? 'Cloning from GitHub needs a GitHub CLI sign-in first (Accounts).' : 'Clone a repository from GitHub, or create a new project folder'}><FolderPlus size={16} aria-hidden="true" />Clone or create</button>
@@ -94,7 +95,7 @@ export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
         <div className="ui-card-head"><History aria-hidden="true" /><h2 id="tr-recent-title">Recent projects</h2>{!!recent?.length && <span className="ui-count neutral">{recent.length}</span>}</div>
         {recentError ? <div className="ui-empty danger" role="alert"><CircleAlert aria-hidden="true" /><h3>Recent projects unavailable</h3><p>{recentError}</p></div>
           : !recent ? <div className="ui-empty" role="status"><History aria-hidden="true" /><h3>Loading recent projects</h3><p>Looking for folders you ran channels in.</p></div>
-          : recent.length ? <ul className="ui-list">{recent.map(({ directory, at }) => <li key={directory}><button className="ui-row" onClick={() => openProject(directory)} title={`Open ${directory}`}><span className="ui-avatar neutral" aria-hidden="true"><Folder /></span><span className="ui-row-main"><strong>{folderName(directory)}</strong><small className="tr-row-path">{directory}</small></span><small className="tr-row-meta">{ago(at)}</small></button></li>)}</ul>
+          : recent.length ? <ul className="ui-list">{recent.map(({ directory, at }) => <li key={directory}><button className="ui-row" onClick={() => { openProject(directory); showNew(directory); }} title={`Open ${directory}`}><span className="ui-avatar neutral" aria-hidden="true"><Folder /></span><span className="ui-row-main"><strong>{folderName(directory)}</strong><small className="tr-row-path">{directory}</small></span><small className="tr-row-meta">{ago(at)}</small></button></li>)}</ul>
           : <div className="ui-empty"><History aria-hidden="true" /><h3>No recent projects</h3><p>Folders you run channels in appear here.</p></div>}
       </section>
       <section className="ui-card span-6" aria-labelledby="tr-engines-title">

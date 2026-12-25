@@ -1,0 +1,154 @@
+import { create } from 'zustand';
+import type { ManagedWorktree } from '../../shared/project-tools';
+import type { Session } from '../../shared/types';
+import { isDefaultTitle } from '../../shared/channel-name';
+import { STATE_WORDS, type ChannelState } from '../../shared/channel-state';
+import { channelDirectory } from './channel-names';
+import type { NeedsYouItem } from './needs-you';
+import type { ProjectCard } from './project-list';
+import { clean, within } from './projects';
+import { channelsOf, leadOf, useWorkspaceStore } from './workspace-store';
+
+/**
+ * The sidebar (docs/plans/project-sidebar.md): what it remembers of itself, on this computer only. None of it is in the
+ * saved workspace: an older Trace refuses a field it does not know, and a finished channel is an ordinary stopped one there.
+ */
+interface Remembered {
+  /** The sidebar is drawn; hidden, the status bar takes its foot's place. */ shown: boolean;
+  /** Projects folded to their name, and those whose finished channels are listed, by the project's key. */ folded: string[]; tucked: string[];
+  /** The projects in the order they first came, so a project never moves while the person looks for it. */ order: string[];
+  /** Channels the person marked finished, the oldest first (makeRoom closes them in this order). */ finished: string[];
+  /** Every open channel at once, rather than one. */ grid: boolean;
+  /** What each channel was last known to be about: its first message, or its terminal's topic. */ about: Record<string, string>;
+}
+interface SidebarState extends Remembered {
+  /** The project a new channel starts in, chosen on the start screen or by a project's +. Null: the one in use. */ project: string | null;
+  /** In a narrow window the sidebar lies over the page while it is open. */ drawer: boolean;
+  /** The window is too narrow for the sidebar to stand beside the page (App measures it). */ narrow: boolean;
+  /** The changes beside a large channel. */ changes: boolean;
+}
+/** In a window this wide or less, in the page's own pixels, the sidebar is a drawer. */
+export const NARROW = 860;
+const KEY = 'trace-sidebar';
+const FRESH: Remembered = { shown: true, folded: [], tucked: [], order: [], finished: [], grid: false, about: {} };
+const texts = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+/** What was remembered, each part checked by itself, so one that does not read loses only itself. */
+export function readSidebar(saved: string | null): Remembered {
+  let value: Record<string, unknown>; try { value = JSON.parse(saved ?? '{}') as Record<string, unknown>; } catch { return FRESH; }
+  if (!value || typeof value !== 'object') return FRESH;
+  const about = value.about && typeof value.about === 'object' ? Object.fromEntries(Object.entries(value.about).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {};
+  return { shown: value.shown !== false, folded: texts(value.folded), tucked: texts(value.tucked), order: texts(value.order), finished: texts(value.finished), grid: value.grid === true, about };
+}
+const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
+export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, drawer: false, narrow: false, changes: false }));
+useSidebar.subscribe((state) => {
+  const { shown, folded, tucked, order, finished, grid, about } = state; const next = JSON.stringify({ shown, folded, tucked, order, finished, grid, about });
+  try { if (localStorage.getItem(KEY) !== next) localStorage.setItem(KEY, next); } catch { /* It lasts for this window. */ }
+});
+
+/** What the workspace shows: one channel large, every open one, or the start of a new one. */
+export type Stage = { kind: 'channel'; id: string } | { kind: 'grid' } | { kind: 'new' };
+export function stageOf(focused: string | null, channels: readonly Session[], grid: boolean): Stage {
+  return focused && channels.some((session) => session.id === focused) ? { kind: 'channel', id: focused } : grid ? { kind: 'grid' } : { kind: 'new' };
+}
+export const stageNow = (): Stage => { const state = useWorkspaceStore.getState(); return stageOf(state.focusedSessionId, channelsOf(state.sessions), useSidebar.getState().grid); };
+/** The channels the grid shows: those not marked finished. */
+export const openChannels = (channels: Session[], finished: readonly string[]) => finished.length ? channels.filter((session) => !finished.includes(session.id)) : channels;
+
+const toWorkspace = () => { useSidebar.setState({ drawer: false }); useWorkspaceStore.getState().setView('workspace'); };
+/** One channel, large. A Round Table's hidden seat is its lead's. */
+export function openChannel(id: string) {
+  const sessions = useWorkspaceStore.getState().sessions; const own = leadOf(sessions, id)?.id ?? id;
+  if (!sessions.some((session) => session.id === own)) return;
+  // In a narrow window the changes stand in the channel's place: asking for a channel shows the channel.
+  if (useSidebar.getState().narrow) useSidebar.setState({ changes: false });
+  useWorkspaceStore.setState({ focusedSessionId: own }); toWorkspace();
+}
+/** Every open channel at once. */
+export function showGrid() { useSidebar.setState({ grid: true }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace(); }
+/** The start of a new channel, in `project` when one is named. */
+export function showNew(project?: string | null) { useSidebar.setState({ grid: false, ...(project ? { project } : {}) }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace(); }
+/** Runs what adds a channel and shows the new one: large, or in the grid when that is what the person looks at. Its id, or null when none was added. */
+export function showAdded(add: () => void): string | null {
+  const before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id)); const grid = stageNow().kind === 'grid';
+  add(); const added = channelsOf(useWorkspaceStore.getState().sessions).find((session) => !before.has(session.id)); if (!added) return null;
+  if (grid) toWorkspace(); else openChannel(added.id);
+  return added.id;
+}
+/** Whether a folder is the open project's own, so a channel there can follow it. */
+export const isRoot = (directory: string, rootDirectory: string | null) => Boolean(rootDirectory) && clean(directory) === clean(rootDirectory!);
+/** Adds a channel that works in `directory` and shows it. The open project's own channels follow it, as they always did; another project's keep their folder. Its id, or null when no place is free. */
+export function addIn(directory: string | null | undefined, add: () => void): string | null {
+  return showAdded(() => {
+    const before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id)); add();
+    const added = useWorkspaceStore.getState().sessions.find((session) => !before.has(session.id));
+    if (added && directory && !isRoot(directory, useWorkspaceStore.getState().rootDirectory)) useWorkspaceStore.getState().updateBinding(added.id, { mode: 'independent', cwd: directory });
+  });
+}
+const toggled = (list: string[], key: string) => list.includes(key) ? list.filter((item) => item !== key) : [...list, key];
+export const toggleFolded = (key: string) => useSidebar.setState((state) => ({ folded: toggled(state.folded, key) }));
+export const toggleTucked = (key: string) => useSidebar.setState((state) => ({ tucked: toggled(state.tucked, key) }));
+/** Whether the sidebar is drawn now. */
+export const sidebarDrawn = (state: Pick<SidebarState, 'narrow' | 'drawer' | 'shown'>) => state.narrow ? state.drawer : state.shown;
+export const toggleSidebar = () => useSidebar.setState((state) => state.narrow ? { drawer: !state.drawer } : { shown: !state.shown });
+
+/** A finished channel that starts again is open again, and one that is closed is forgotten. Never before the saved workspace is in: its channels are not known yet. */
+useWorkspaceStore.subscribe((state, previous) => {
+  if (state.sessions === previous.sessions || !state.persistenceReady) return;
+  const sidebar = useSidebar.getState(); const byId = new Map(state.sessions.map((session) => [session.id, session]));
+  const finished = sidebar.finished.filter((id) => { const session = byId.get(id); return session && session.status !== 'running' && session.status !== 'starting'; });
+  const gone = Object.keys(sidebar.about).filter((id) => !byId.has(id));
+  if (finished.length === sidebar.finished.length && !gone.length) return;
+  useSidebar.setState({ finished, ...(gone.length ? { about: Object.fromEntries(Object.entries(sidebar.about).filter(([id]) => byId.has(id))) } : {}) });
+});
+
+/** A message's first line as a title: 52 characters at most. */
+export function titleOf(text: string) { const line = text.trim().split('\n')[0].trim(); return line.length > 52 ? `${line.slice(0, 50).trimEnd()}…` : line; }
+/** Remembers what a channel is about; the store is left alone when it already says so. */
+export function rememberAbout(id: string, text: string) { const line = titleOf(text); if (line && useSidebar.getState().about[id] !== line) useSidebar.setState((state) => ({ about: { ...state.about, [id]: line } })); }
+/** A channel's line in the sidebar: the name the person or its first message gave it, else what it is about, else its agent. */
+export const rowTitle = (session: Pick<Session, 'title' | 'config'>, about: string | undefined, agent: string) => !isDefaultTitle(session.config.engine, session.title) && session.title !== agent ? session.title : about || agent;
+/** A channel's state in the sidebar. "Finished" is the person's own mark there, so one that only stopped says so. */
+export const rowWord = (state: ChannelState, marked: boolean, ran: boolean) => marked ? STATE_WORDS.finished : state === 'finished' || (state === 'idle' && ran) ? 'Stopped' : state === 'idle' ? 'Not started' : STATE_WORDS[state];
+
+/** One line under Needs you: a channel of this computer's, or what else waits (a task, a bot, another computer's channel). */
+export type NeedRow = { kind: 'channel'; id: string; item: NeedsYouItem } | { kind: 'other'; item: NeedsYouItem };
+/**
+ * What waits for the person, a channel once: a reply not seen yet and a channel near its limit stay in their project, and
+ * one marked finished has been dealt with.
+ */
+export function needRows(items: readonly NeedsYouItem[], sessions: Session[], finished: readonly string[]): NeedRow[] {
+  const seen = new Set<string>(); const rows: NeedRow[] = [];
+  for (const item of items) {
+    if (item.kind === 'done' || item.kind === 'limit') continue;
+    const own = !item.computerId && !item.botId && item.sessionId ? leadOf(sessions, item.sessionId)?.id ?? item.sessionId : null;
+    // A task whose channel is gone, or that only the Tasks board can move on, is its own line.
+    if (!own || item.kind.startsWith('task-') || !sessions.some((session) => session.id === own)) { rows.push({ kind: 'other', item }); continue; }
+    if (finished.includes(own) || seen.has(own)) continue;
+    seen.add(own); rows.push({ kind: 'channel', id: own, item });
+  }
+  return rows;
+}
+
+export interface SidebarGroup { key: string; name: string; directory: string | null; live: Session[]; finished: Session[]; /** Its channels under Needs you. */ waiting: number }
+/** The key of the channels that have no folder yet. */
+export const NO_PROJECT = '';
+/**
+ * The projects the sidebar lists: the open one, and each with a channel, in the order they first came. A channel that needs
+ * the person is under Needs you instead of its project, which says so.
+ */
+export function sidebarGroups(cards: readonly ProjectCard[], channels: readonly Session[], finished: readonly string[], needing: ReadonlySet<string>, order: readonly string[]): SidebarGroup[] {
+  const group = (key: string, name: string, directory: string | null, own: readonly Session[]): SidebarGroup => ({ key, name, directory, live: own.filter((session) => !finished.includes(session.id) && !needing.has(session.id)), finished: own.filter((session) => finished.includes(session.id)), waiting: own.filter((session) => needing.has(session.id)).length });
+  const placed = new Set(cards.flatMap((card) => card.channels.map((session) => session.id))); const loose = channels.filter((session) => !placed.has(session.id));
+  const place = (key: string) => { const at = order.indexOf(key); return at < 0 ? order.length : at; };
+  return [...cards.filter((card) => card.directory && (card.open || card.channels.length)).map((card) => group(card.key, card.name, card.directory, card.channels)).sort((a, b) => place(a.key) - place(b.key)), ...(loose.length ? [group(NO_PROJECT, 'No project', null, loose)] : [])];
+}
+/** The order with the projects that are new to it at its end; the same array when there are none. */
+export const withOrder = (order: string[], keys: readonly string[]) => { const added = keys.filter((key) => key && !order.includes(key)); return added.length ? [...order, ...added] : order; };
+
+/** The project a new channel is offered for: the one chosen, else the open channel's, else the open project. */
+export function startProject(chosen: string | null, session: Session | null, rootDirectory: string | null, worktrees: readonly ManagedWorktree[]): string | null {
+  if (chosen) return chosen;
+  const folder = session ? channelDirectory(session, rootDirectory) : null;
+  return folder ? worktrees.find((tree) => within(folder, tree.directory))?.repository ?? folder : rootDirectory;
+}

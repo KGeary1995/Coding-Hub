@@ -446,8 +446,7 @@ progress::-webkit-progress-value { border-radius: var(--tr-r-chip); background: 
   /* What is chosen, current or pressed was a fill, an accent underline or an inset shadow, all of which forced colours
      drop, so the current tab or view could not be told from the rest (audit 1.72 A9). Each is drawn again in system
      colours, app-wide: an underline for the bar's tabs and menus, a frame for the rest. */
-  :is(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button)):is(.active, [aria-current="page"]) { box-shadow: none; border-bottom: 3px solid Highlight; }
-  :is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-selected="true"], [aria-checked="true"]:not([role="switch"]), .selected, .current, .active):not(.tr-tabs > button, .tr-menu-button:not(.button, .quiet-button), .session-tile) { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-selected="true"], [aria-checked="true"]:not([role="switch"]), .selected, .current, .active):not(.session-tile) { outline: 2px solid Highlight; outline-offset: -2px; }
   .session-tile.tr-tile.selected { border-color: Highlight; border-width: 2px; }
   .ui-switch[aria-checked="true"] { border-color: Highlight; }
   .ui-switch[aria-checked="true"]::after { forced-color-adjust: none; background: Highlight; }

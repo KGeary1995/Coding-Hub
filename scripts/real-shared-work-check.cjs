@@ -9,7 +9,7 @@ const repo = path.resolve(__dirname, '..');
 const { _electron } = require(path.join(repo, 'node_modules/playwright-core'));
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
-const { startTable } = require('./lib/navigate.cjs');
+const { startTable, openProject } = require('./lib/navigate.cjs');
 const out = path.resolve(process.argv[2] ?? 'real-shared-work'); fs.mkdirSync(out, { recursive: true });
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace-shared-work-'))); const project = path.join(root, 'project'); fs.mkdirSync(project);
 const git = (...args) => execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: project, stdio: 'pipe' }).toString().trim();
@@ -31,7 +31,7 @@ const allowAll = async (page) => { for (const button of await page.locator('butt
   await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
   page.setDefaultTimeout(60000); const errors = []; page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
   try {
-    await page.waitForSelector('.tr-empty, .session-tile'); await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new'); await openProject(page); await page.waitForSelector('.session-tile');
     await startTable(page, 'Round Table', async (panel) => {
       await panel.getByLabel('Seat 1 model', { exact: true }).selectOption('claude-haiku-5-5'); await panel.getByLabel('Seat 2 agent', { exact: true }).selectOption('codex');
       await panel.getByRole('button', { name: 'Add seat', exact: true }).click(); await panel.getByLabel('Seat 3 agent', { exact: true }).selectOption('gemini');

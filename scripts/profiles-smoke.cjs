@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, addChannel, tileControl } = require('./lib/navigate.cjs');
+const { openView, addChannel, tileControl, openProject } = require('./lib/navigate.cjs');
 const { waitForPage } = require('./lib/wait.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
@@ -31,7 +31,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   };
   try {
     app = await _electron.launch({ executablePath: require('electron'), args, env });
-    let page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile');
+    let page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     await openView(page, 'Accounts & connections');
     for (const [provider, label, name] of [['claude', 'Claude', 'Personal'], ['claude', 'Claude', 'Work'], ['codex', 'Codex', 'Personal'], ['codex', 'Codex', 'Work'], ['codex', 'Codex', 'Third']]) {
       await page.getByRole('combobox', { name: 'Account provider', exact: true }).selectOption(provider);
@@ -57,7 +57,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     }
     await openView(page, 'Workspace');
     await app.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] }); }, project);
-    await page.getByRole('button', { name: 'Open project', exact: true }).click();
+    await openProject(page);
     await addChannel(page, 'Claude Code');
     await page.evaluate(() => { window.events = []; window.codingHub.onSessionEvent((event) => window.events.push(event)); });
     for (const [tileIndex, profileIndex] of [[0, 0], [2, 1]]) {
@@ -98,7 +98,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForFunction(() => document.querySelectorAll('.session-tile[data-status="running"]').length === 0);
     await app.close(); app = null;
     app = await _electron.launch({ executablePath: require('electron'), args, env });
-    page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile');
+    page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     const saved = await native(page, 'loadWorkspace');
     assert.deepEqual(saved.workspace.sessions.filter((item) => item.config.engine === 'claude').map((item) => item.config.accountProfileId).sort(), profiles.map((profile) => profile.id).sort());
     assert.equal(await page.locator('.account-profile-chip').count(), 2);

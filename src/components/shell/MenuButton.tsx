@@ -13,7 +13,7 @@ export interface MenuItem { label: string; detail?: string; icon?: ReactNode; on
  * A button that opens a keyboard-navigable menu (arrows, Home/End, Escape). Selecting an item closes it. Without a
  * `buttonClassName` the button is a top-bar item, drawn like a tab; with one it is that shared button (`button primary`).
  */
-export function MenuButton({ label, ariaLabel, items, className = '', buttonClassName = '', active = false, current = false, disabled = false, title, describedBy }: { label: ReactNode; ariaLabel: string; items: MenuItem[]; className?: string; buttonClassName?: string; active?: boolean; /** The view shown now is one of its items: said to a screen reader as the current page, as a tab is. */ current?: boolean; disabled?: boolean; title?: string; /** The id of a line saying why the button is off. */ describedBy?: string }) {
+export function MenuButton({ label, ariaLabel, items, className = '', buttonClassName = '', active = false, current = false, disabled = false, title, describedBy, bare = false }: { label: ReactNode; ariaLabel: string; items: MenuItem[]; className?: string; buttonClassName?: string; active?: boolean; /** The view shown now is one of its items: said to a screen reader as the current page, as a tab is. */ current?: boolean; disabled?: boolean; title?: string; /** The id of a line saying why the button is off. */ describedBy?: string; /** No caret of its own: the label is an icon that says it. */ bare?: boolean }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -34,7 +34,7 @@ export function MenuButton({ label, ariaLabel, items, className = '', buttonClas
     else if (event.key === 'Escape' || event.key === 'Tab') { if (event.key === 'Escape') { event.preventDefault(); button.current?.focus(); } setOpen(false); }
   }
   return <div className={`tr-menu ${className}`} ref={root} onKeyDown={onKeyDown}>
-    <button ref={button} className={`tr-menu-button ${buttonClassName} ${active ? 'active' : ''}`} aria-label={ariaLabel} aria-current={current ? 'page' : undefined} title={title} aria-describedby={describedBy} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled} onClick={() => setOpen(!open)}>{label}<span aria-hidden="true" className="tr-caret">▾</span></button>
+    <button ref={button} className={`tr-menu-button ${buttonClassName} ${active ? 'active' : ''}`} aria-label={ariaLabel} aria-current={current ? 'page' : undefined} title={title} aria-describedby={describedBy} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} disabled={disabled} onClick={() => setOpen(!open)}>{label}{!bare && <span aria-hidden="true" className="tr-caret">▾</span>}</button>
     {open && <div className="tr-menu-list" role="menu" id={id} aria-label={ariaLabel}>
       {/* Keyed by place too: two projects whose folders have the same name are two rows with one label. */}
       {items.map((item, index) => item.choices ? <div key={`${index}:${item.label}`} className="tr-menu-row" role="group" aria-label={item.label}>

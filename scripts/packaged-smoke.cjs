@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
 const { removeFolder } = require('./lib/cleanup.cjs');
+const { openProject } = require('./lib/navigate.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async () => {
   const executable = process.argv[2]; if (!executable) throw new Error('Usage: node scripts/packaged-smoke.cjs <packaged app executable>');
@@ -20,7 +21,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   let app;
   try {
     app = await _electron.launch({ executablePath: executable, args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(30000);
-    await page.waitForSelector('.tr-empty, .session-tile');
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     assert.equal(await page.evaluate(async () => (await window.codingHub.workbench({ action: 'runtime' })).value.edition), 'installed');
     // Check the installed host's width provider, including whether it silently fell back to Unicode 11.
     const unicode = await app.evaluate(({ app }) => {
@@ -35,7 +36,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(unicode, '15-graphemes');
     console.log(`PASS: packaged terminal uses ${unicode}.`);
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
-    await page.getByRole('button', { name: 'Open project', exact: true }).click(); await page.waitForSelector('.session-tile');
+    await openProject(page); await page.waitForSelector('.session-tile');
     await page.evaluate(() => { window.events = []; window.codingHub.onSessionEvent((event) => window.events.push(event)); });
     await page.locator('.session-tile').first().getByRole('button', { name: 'Start channel', exact: true }).click();
     await page.waitForFunction(() => window.events.some((event) => event.type === 'data' && event.data.includes('READY')));

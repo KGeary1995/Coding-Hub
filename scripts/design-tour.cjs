@@ -33,7 +33,7 @@ const { realpath, mkdtemp, mkdir, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { openView, openSettings, addChannel, startTable, tileControl, arrange } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, startTable, tileControl, arrange, openProject } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { TEST_HIDDEN } = require('./lib/no-drive.cjs');
 const { makeProject, installFixtures } = require('./lib/tour-project.cjs');
@@ -154,7 +154,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
     });
     // The tour's own project: the folder picker answers with it, as the smoke tests do.
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
-    await scene('01-workspace-idle', async () => { await page.getByRole('button', { name: 'Open project', exact: true }).click(); await tile(2).waitFor(); await shot('01-workspace-idle'); });
+    await scene('01-workspace-idle', async () => { await openProject(page); await tile(2).waitFor(); await shot('01-workspace-idle'); });
 
     await scene('channels', async () => {
       for (const channel of [1, 2]) await tile(channel).getByRole('button', { name: 'Start channel', exact: true }).click();
@@ -253,7 +253,7 @@ const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history
     });
 
     await view('19-changes', async () => {
-      await page.getByRole('button', { name: 'Changes', exact: true }).click();
+      await openView(page, 'Changes');
       await page.getByRole('button', { name: /^src\/greet\.ts, .+, Not included$/ }).click();
       await page.getByLabel('Git diff', { exact: true }).getByText('trimmed', { exact: false }).first().waitFor();
       await longShot('19-changes');

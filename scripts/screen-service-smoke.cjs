@@ -36,8 +36,8 @@ const healthy = () => fetch(`http://127.0.0.1:${PORT}/health`).then((response) =
     const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'];
     app = await _electron.launch({ executablePath: require('electron'), args, env: { ...base, CODING_HUB_STORAGE_DIR: viewerRoot, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex') } });
     const page = await app.firstWindow(); page.setDefaultTimeout(30000);
-    await page.waitForSelector('.tr-empty, .session-tile');
-    await page.locator('.tr-computer-tab', { hasText: 'Test-PC' }).click();
+    await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
+    await page.locator('.tr-side-row.tr-computer', { hasText: 'Test-PC' }).click();
     await page.getByRole('button', { name: 'Screen', exact: true }).click();
     const panel = page.locator('.linked-screen');
     // No password: the link key signed it in.

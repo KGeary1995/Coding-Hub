@@ -1,6 +1,6 @@
 # Several projects open at once
 
-Status: **draft for the owner to review** (2026-11-25). Nothing here is built.
+Status: **draft of 2026-11-25, overtaken by [project-sidebar.md](project-sidebar.md)** (2026-12-24), which groups channels by project in one workspace. Nothing here is built as written.
 
 ## Problem
 
