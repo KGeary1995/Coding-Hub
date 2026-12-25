@@ -86,6 +86,12 @@ export function teamWords(team: Pick<BotTeam<TeamBot>, 'bots' | 'pending' | 'off
     team.problems ? `${team.problems} ${team.problems === 1 ? 'bot needs' : 'bots need'} you` : ''].filter(Boolean).join(', ');
 }
 
+/** A team in a few words, for its line in the sidebar: who is working, else paused, else how many bots. What waits for the person is under Needs you. `busy`: bots replying in their chats. */
+export function teamDoing(team: { bots: readonly { id: string; name: string; state: BotView['state'] }[]; paused: boolean }, pausedAll = false, busy: readonly string[] = []): string {
+  const at = team.bots.filter((bot) => bot.state === 'running' || busy.includes(bot.id));
+  return at.length ? `${at.length > 2 ? at.length : at.map((bot) => bot.name).join(' and ')} working` : pausedAll || team.paused ? 'Paused' : countWords(team.bots.length, 'bot');
+}
+
 /** What a bot is doing, as the roster's mark draws it: never by colour alone, `botDoing` says it in words and each has its own shape. */
 export type BotDoing = 'paused' | 'working' | 'waiting' | 'needs' | 'idle';
 /** Working first (it passes); then something wrong, which only the person can put right; then paused, waiting, and what waits for approval. */

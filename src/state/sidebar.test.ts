@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Session } from '../../shared/types';
 import type { NeedsYouItem } from './needs-you';
 import type { ProjectCard } from './project-list';
-import { addIn, needRows, NO_PROJECT, openChannel, openChannels, readSidebar, rememberAbout, rowTitle, rowWord, showAdded, showGrid, showNew, sidebarDrawn, sidebarGroups, stageNow, stageOf, startProject, titleOf, toggleSidebar, useSidebar, withOrder } from './sidebar';
+import { addIn, computerKey, needRows, NO_PROJECT, openChannel, openChannels, readSidebar, rememberAbout, rowTitle, rowWord, showAdded, showGrid, showNew, sidebarDrawn, sidebarGroups, stageNow, stageOf, startProject, titleOf, toggleSidebar, useSidebar, withOrder } from './sidebar';
 import { useWorkspaceStore } from './workspace-store';
 
 const channel = (id: string, patch: Partial<Session> = {}): Session => ({ id, title: id, config: { engine: 'shell' }, binding: { mode: 'workspace' }, status: 'exited', pid: null, runId: null, error: null, attention: null, createdAt: '', endedAt: null, exitCode: null, logFile: null, ...patch } as Session);
@@ -11,7 +11,7 @@ const need = (patch: Partial<NeedsYouItem>) => ({ key: 'k', kind: 'waiting', tit
 
 beforeEach(() => {
   useWorkspaceStore.setState({ rootDirectory: '/alpha', sessions: [channel('a'), channel('b')], focusedSessionId: null, activeView: 'workspace', persistenceReady: true });
-  useSidebar.setState({ ...readSidebar(null), project: null, drawer: false, narrow: false, changes: false });
+  useSidebar.setState({ ...readSidebar(null), project: null, elsewhere: null, drawer: false, narrow: false, changes: false });
 });
 
 describe('what the sidebar remembers', () => {
@@ -104,4 +104,13 @@ describe('the sidebar while another computer’s screen has the window', () => {
     toggleSidebar(); expect(sidebarDrawn(useSidebar.getState())).toBe(true); expect(useSidebar.getState()).toMatchObject({ drawer: true, shown: true });
     useSidebar.setState({ whole: false, drawer: false }); expect(sidebarDrawn(useSidebar.getState())).toBe(true);
   });
+});
+
+describe('a project’s bots and another computer in the sidebar', () => {
+  it('lists a project that has only a bot team, in the order it came', () => {
+    const cards = [card('alpha', [], { open: true }), card('beta', []), card('gamma', [])];
+    expect(sidebarGroups(cards, [], [], new Set(), ['beta', 'alpha'], new Set(['beta'])).map((group) => group.key)).toEqual(['beta', 'alpha']);
+  });
+  it('starts a channel on this computer again when a project’s + is pressed', () => { useSidebar.setState({ elsewhere: 'mini' }); showNew(); expect(useSidebar.getState().elsewhere).toBe('mini'); showNew('/beta'); expect(useSidebar.getState()).toMatchObject({ elsewhere: null, project: '/beta' }); });
+  it('remembers a computer’s list apart from its finished channels', () => { expect(computerKey('a')).not.toBe(computerKey('a', true)); });
 });

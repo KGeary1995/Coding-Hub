@@ -16,7 +16,7 @@ const PC = '11111111-1111-4111-8111-111111111111'; const MAC = '22222222-2222-42
 const BOT = '33333333-3333-4333-8333-333333333333'; const ROUTINE = '44444444-4444-4444-8444-444444444444'; const TASK = '55555555-5555-4555-8555-555555555555';
 
 async function linked() {
-  const host: RemoteHost = { sessions: () => [{ id: 'pc-1', title: 'Claude Code', engine: 'claude' }], running: () => [{ sessionId: 'pc-1', runId: 'run-1', pid: 1, cwd: '/p', engine: 'claude', cols: 100, rows: 30 }], resize: () => {}, write: () => {} };
+  const host: RemoteHost = { sessions: () => [{ id: 'pc-1', title: 'Claude Code', engine: 'claude', directory: '/work/site' }], running: () => [{ sessionId: 'pc-1', runId: 'run-1', pid: 1, cwd: '/p', engine: 'claude', cols: 100, rows: 30 }], resize: () => {}, write: () => {} };
   const server = new RemoteServer(temporary(), host, 0, '', async () => 'sent'); cleanup.push(() => server.stop());
   server.identity = { id: PC, name: 'Obsidian-Halo' }; await server.setEnabled(true);
   const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: `http://127.0.0.1:${server.address}/` }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
@@ -122,6 +122,8 @@ describe('a linked computer’s tab reads and changes what its phones’ screens
     // The channel's address reaches its own tab, and not this computer's phones (whose preview route is for this computer's channels).
     for (let i = 0; i < 100 && !mac.status()[0]?.channels.length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
     expect(mac.status()[0].channels[0].preview).toBe('http://localhost:5173'); expect(mac.channels()[0]).not.toHaveProperty('preview');
+    // So does the folder a channel there works in, which a watch-only phone may not see.
+    expect(mac.status()[0].channels[0].directory).toBe('/work/site'); expect(mac.channels()[0]).not.toHaveProperty('directory');
     host.previewPicture = async () => { throw new Error('boom'); }; await expect(mac.preview(PC, 'pc-1')).rejects.toMatchObject({ message: 'The app could not be pictured.' });
     answer(200, { image: 'javascript:alert(1)', url: null }); await expect(mac.preview(PC, 'pc-1')).rejects.toMatchObject({ code: 'LINK_FAILED', message: 'Obsidian-Halo sent a picture Trace could not read.' });
     answer(404, OLD); await expect(mac.preview(PC, 'pc-1')).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to see its apps from here.' });

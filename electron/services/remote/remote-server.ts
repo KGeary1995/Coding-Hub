@@ -144,6 +144,8 @@ export interface RemoteHost {
    */
   botChats?(): string[];
   botChatList?(): import('../../../shared/bot-chat').RemoteBotChat[];
+  /** Each bot that waits for the person outside its chat, for a linked computer's Needs you (GET /api/bot-asks). */
+  botAsks?(): import('../../../shared/remote').RemoteBotAsk[];
   botChatSay?(botId: string, text: string, images: import('../../../shared/chat').ChatImage[]): Promise<{ queued?: true }>;
   botChatName?(sessionId: string): { botId: string; name: string } | null;
   taskStatus?(id: string, status: Task['status']): Promise<void>;
@@ -1554,6 +1556,11 @@ export class RemoteServer {
     if (request.method === 'GET' && url.pathname === '/api/bot-chats') {
       if (!this.host.botChatList) return this.send(response, 409, { error: 'This computer cannot show its bots’ chats right now.' });
       try { return this.send(response, 200, this.host.botChatList().map((chat) => { const count = this.replies.get(chat.sessionId) ?? 0; return count ? { ...chat, replies: { since: this.repliesSince, count } } : chat; })); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bots’ chats could not be read.' }); }
+    }
+    // Which bots have something for the person besides a chat that waits: a few words each, never their list with its pictures.
+    if (request.method === 'GET' && url.pathname === '/api/bot-asks') {
+      if (!this.host.botAsks) return this.send(response, 409, { error: 'This computer cannot show its bots right now.' });
+      try { return this.send(response, 200, this.host.botAsks()); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The bots could not be read.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/bot-chat') {
       if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: WATCH_ONLY }); }

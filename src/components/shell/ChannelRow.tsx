@@ -11,7 +11,7 @@ import { openChannel, rememberAbout, rowTitle, rowWord, useSidebar } from '../..
 import { channelNumber, hiddenSeats, useWorkspaceStore } from '../../state/workspace-store';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 
-const ENGINE_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', shell: 'Terminal', custom: 'Agent' } as const;
+export const ENGINE_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', shell: 'Terminal', custom: 'Agent' } as const;
 /** A channel's line: what it is about, then its state, its agent and account, and when. `project`: under Needs you, where the heading says the state, its project instead. */
 export function ChannelRow({ session, project, detail, since }: { session: Session; project?: string; detail?: string; since?: string | null }) {
   const usage = useHubStore((state) => usageFor(session, state.usage)); const turn = useChatStore((state) => chatTurnOf(session, useWorkspaceStore.getState().sessions, state.threads));

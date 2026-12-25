@@ -15,7 +15,7 @@ import { channelsOf, leadOf, useWorkspaceStore } from './workspace-store';
  */
 interface Remembered {
   /** The sidebar is drawn; hidden, the status bar takes its foot's place. */ shown: boolean;
-  /** Projects folded to their name, and those whose finished channels are listed, by the project's key. */ folded: string[]; tucked: string[];
+  /** Projects folded to their name, and those whose finished channels are listed, by the project's key; and other computers whose channels are listed (`computerKey`). */ folded: string[]; tucked: string[];
   /** The projects in the order they first came, so a project never moves while the person looks for it. */ order: string[];
   /** Channels the person marked finished, the oldest first (makeRoom closes them in this order). */ finished: string[];
   /** Every open channel at once, rather than one. */ grid: boolean;
@@ -23,6 +23,7 @@ interface Remembered {
 }
 interface SidebarState extends Remembered {
   /** The project a new channel starts in, chosen on the start screen or by a project's +. Null: the one in use. */ project: string | null;
+  /** The other computer a new channel starts on, chosen on the start screen. Null: this one. */ elsewhere: string | null;
   /** In a narrow window the sidebar lies over the page while it is open. */ drawer: boolean;
   /** The window is too narrow for the sidebar to stand beside the page (App measures it). */ narrow: boolean;
   /** What the page shows is worth the whole window (another computer's screen): the sidebar lies over it too, as in a narrow one. */ whole: boolean;
@@ -41,7 +42,7 @@ export function readSidebar(saved: string | null): Remembered {
   return { shown: value.shown !== false, folded: texts(value.folded), tucked: texts(value.tucked), order: texts(value.order), finished: texts(value.finished), grid: value.grid === true, about };
 }
 const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
-export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, drawer: false, narrow: false, whole: false, changes: false }));
+export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, elsewhere: null, drawer: false, narrow: false, whole: false, changes: false }));
 useSidebar.subscribe((state) => {
   const { shown, folded, tucked, order, finished, grid, about } = state; const next = JSON.stringify({ shown, folded, tucked, order, finished, grid, about });
   try { if (localStorage.getItem(KEY) !== next) localStorage.setItem(KEY, next); } catch { /* It lasts for this window. */ }
@@ -67,8 +68,8 @@ export function openChannel(id: string) {
 }
 /** Every open channel at once. */
 export function showGrid() { useSidebar.setState({ grid: true }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace(); }
-/** The start of a new channel, in `project` when one is named. */
-export function showNew(project?: string | null) { useSidebar.setState({ grid: false, ...(project ? { project } : {}) }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace(); }
+/** The start of a new channel, in `project` when one is named: a project is this computer's. */
+export function showNew(project?: string | null) { useSidebar.setState({ grid: false, ...(project ? { project, elsewhere: null } : {}) }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace(); }
 /** Runs what adds a channel and shows the new one: large, or in the grid when that is what the person looks at. Its id, or null when none was added. */
 export function showAdded(add: () => void): string | null {
   const before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id)); const grid = stageNow().kind === 'grid';
@@ -89,6 +90,8 @@ export function addIn(directory: string | null | undefined, add: () => void): st
 const toggled = (list: string[], key: string) => list.includes(key) ? list.filter((item) => item !== key) : [...list, key];
 export const toggleFolded = (key: string) => useSidebar.setState((state) => ({ folded: toggled(state.folded, key) }));
 export const toggleTucked = (key: string) => useSidebar.setState((state) => ({ tucked: toggled(state.tucked, key) }));
+/** An other computer's key in `tucked`: its channels are listed under its row, and with `finished` its finished ones too. */
+export const computerKey = (id: string, finished = false) => `computer:${id}${finished ? ':finished' : ''}`;
 /** Whether the sidebar, when asked for, lies over the page rather than beside it. */
 export const sidebarOver = (state: Pick<SidebarState, 'narrow' | 'whole'>) => state.narrow || state.whole;
 /** Whether the sidebar is drawn now. */
@@ -137,14 +140,14 @@ export interface SidebarGroup { key: string; name: string; directory: string | n
 /** The key of the channels that have no folder yet. */
 export const NO_PROJECT = '';
 /**
- * The projects the sidebar lists: the open one, and each with a channel, in the order they first came. A channel that needs
+ * The projects the sidebar lists: the open one, and each with a channel or a bot team (`botted`: their cards' keys), in the order they first came. A channel that needs
  * the person is under Needs you instead of its project, which says so.
  */
-export function sidebarGroups(cards: readonly ProjectCard[], channels: readonly Session[], finished: readonly string[], needing: ReadonlySet<string>, order: readonly string[]): SidebarGroup[] {
+export function sidebarGroups(cards: readonly ProjectCard[], channels: readonly Session[], finished: readonly string[], needing: ReadonlySet<string>, order: readonly string[], botted: ReadonlySet<string> = new Set()): SidebarGroup[] {
   const group = (key: string, name: string, directory: string | null, own: readonly Session[]): SidebarGroup => ({ key, name, directory, live: own.filter((session) => !finished.includes(session.id) && !needing.has(session.id)), finished: own.filter((session) => finished.includes(session.id)), waiting: own.filter((session) => needing.has(session.id)).length });
   const placed = new Set(cards.flatMap((card) => card.channels.map((session) => session.id))); const loose = channels.filter((session) => !placed.has(session.id));
   const place = (key: string) => { const at = order.indexOf(key); return at < 0 ? order.length : at; };
-  return [...cards.filter((card) => card.directory && (card.open || card.channels.length)).map((card) => group(card.key, card.name, card.directory, card.channels)).sort((a, b) => place(a.key) - place(b.key)), ...(loose.length ? [group(NO_PROJECT, 'No project', null, loose)] : [])];
+  return [...cards.filter((card) => card.directory && (card.open || card.channels.length || botted.has(card.key))).map((card) => group(card.key, card.name, card.directory, card.channels)).sort((a, b) => place(a.key) - place(b.key)), ...(loose.length ? [group(NO_PROJECT, 'No project', null, loose)] : [])];
 }
 /** The order with the projects that are new to it at its end; the same array when there are none. */
 export const withOrder = (order: string[], keys: readonly string[]) => { const added = keys.filter((key) => key && !order.includes(key)); return added.length ? [...order, ...added] : order; };

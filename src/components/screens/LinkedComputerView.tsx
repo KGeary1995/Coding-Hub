@@ -17,7 +17,7 @@ import { remoteChannelState } from '../../../shared/channel-state';
 import { LinkedChannelMenu } from '../shell/ChannelMenu';
 import { LinkedScreen } from './LinkedScreen';
 import { LinkedHistory } from './LinkedHistory';
-import { LinkedBotTeamsView, watchLinkedBots } from './LinkedBots';
+import { LinkedBotTeamsView } from './LinkedBots';
 import { LinkedProject } from './LinkedProject';
 import { LinkedSettings } from './LinkedSettings';
 import { LinkedUsage } from './LinkedUsage';
@@ -172,9 +172,8 @@ export function LinkedBotChatsLine({ name, bots }: { name: string; bots: LinkedB
     Bots’ chats are not channels, so this tab has no tile for them: open one from Bots.</span></p>;
 }
 function LinkedBotChats({ computer }: { computer: LinkedComputer }) {
-  const [bots, setBots] = useState<LinkedBots | null>(null);
-  useEffect(() => { setBots(null); if (!computer.connected) return; return watchLinkedBots(() => workbench<LinkedBots>({ action: 'linked-bot-chats', id: computer.id }), setBots); }, [computer.id, computer.connected]);
-  return <LinkedBotChatsLine name={computer.name} bots={bots} />;
+  const bots = useLinkedStore((state) => state.bots[computer.id]);
+  return <LinkedBotChatsLine name={computer.name} bots={computer.connected && bots || null} />;
 }
 type Panel = 'screen' | 'history' | 'bots' | 'project' | 'usage' | 'tasks' | 'memory' | 'settings';
 /** The header's tabs after Channels: each opens one view of that computer. Bots come first, then its work, its figures and its settings. */
@@ -194,9 +193,9 @@ export function LinkedComputerView() {
   // their team rooms, its usage, tasks, memory or everyday settings. Each is kept for the computer it was opened on.
   const [panel, setPanel] = useState<{ id: string; view: Panel } | null>(null); const view = computer && panel?.id === computer.id ? panel.view : null;
   const show = (next: Panel | null) => setPanel(computer && next ? { id: computer.id, view: next } : null);
-  // Asked for one of its channels (Needs you, a notification): back to its channels, whichever view was open. The grid shows which.
+  // Asked for one of its channels or bots (Needs you, a notification): that view, whichever was open. The grid, or the list of bots, shows which.
   const wanted = useLinkedStore((state) => state.wanted); const asked = Boolean(wanted && wanted.id === computer?.id);
-  useEffect(() => { if (!asked) return; setPanel(null); if (!useLinkedStore.getState().wanted?.sessionId) useLinkedStore.setState({ wanted: null }); }, [asked, wanted]);
+  useEffect(() => { if (!asked || !wanted) return; setPanel(wanted.botId ? { id: wanted.id, view: 'bots' } : null); if (!wanted.sessionId && !wanted.botId) useLinkedStore.setState({ wanted: null }); }, [asked, wanted]);
   // Its screen takes the window's whole width: beside the sidebar it was a fifth smaller.
   const screen = view === 'screen'; useEffect(() => { if (!screen) return; useSidebar.setState({ whole: true, drawer: false }); return () => useSidebar.setState({ whole: false, drawer: false }); }, [screen]);
   // Channels marked finished in that computer's sidebar are put away here too.
@@ -249,7 +248,7 @@ function LinkedGrid({ computer, channels }: { computer: LinkedComputer; channels
   const ids = channels.map((channel) => channel.sessionId); const wanted = useLinkedStore((state) => state.wanted);
   // Its tile once it is laid out: in view, with the focus, so the next key goes to it.
   useEffect(() => {
-    if (!width || wanted?.id !== computer.id) return; useLinkedStore.setState({ wanted: null });
+    if (!width || wanted?.id !== computer.id || wanted.botId) return; useLinkedStore.setState({ wanted: null });
     const tile = [...container.current?.querySelectorAll<HTMLElement>('[data-linked]') ?? []].find((item) => item.dataset.linked === wanted.sessionId); tile?.scrollIntoView({ block: 'nearest' }); tile?.focus({ preventScroll: true });
   }, [wanted, width, computer.id]);
   const layout = arrangeLinked(ids, saved);

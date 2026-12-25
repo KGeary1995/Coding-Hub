@@ -249,6 +249,10 @@ async function sidebar(page, shown) {
       return (await ask({ action: 'bot-list' })).bots.map((item) => ({ id: item.id, name: item.name }));
     }, [process.cwd(), otherFolder]);
     assert.deepEqual(bots.map((item) => item.name), ['Scout', 'Vera', 'Quill', 'Solo']);
+    // The sidebar has a line for each project's team, a project with bots and no channel among them, and it opens the page at that team.
+    const line = (project) => page.locator(`.tr-side-group[data-project=${JSON.stringify(project)}] .tr-side-row[data-bots]`);
+    await line(path.basename(process.cwd())).getByText('2 bots', { exact: true }).waitFor(); await line('Other-Project').getByText('1 bot', { exact: true }).waitFor(); assert.equal(await page.locator('.tr-side-row[data-bots]').count(), 2, 'A bot with a folder of its own has no project to stand under'); await shoot('sidebar');
+    await line('Other-Project').click(); await page.locator('.bot-rail-team[aria-current="true"]', { hasText: 'Other-Project' }).waitFor(); assert.equal(await line('Other-Project').getAttribute('aria-current'), 'page'); assert.equal(await line(path.basename(process.cwd())).getAttribute('aria-current'), null);
     await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('b');
     await page.getByRole('heading', { name: 'Bots', exact: true, level: 1 }).waitFor(); await page.locator('.bot-teams').waitFor();
     assert.equal(await page.locator('.bot-page-top p').textContent(), 'A team for each project. This page shows every team, whichever project your channels have open.');

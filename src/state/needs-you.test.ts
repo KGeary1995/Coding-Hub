@@ -5,7 +5,7 @@ import type { RemoteChannel } from '../../shared/remote';
 import type { Session } from '../../shared/types';
 import type { Task } from '../../shared/workbench';
 import { createSession } from './workspace-store';
-import { needsYou, waited } from './needs-you';
+import { botsWaiting, needsYou, waited } from './needs-you';
 
 const running = (extra: Partial<Session> = {}): Session => ({ ...createSession('claude'), status: 'running', runId: crypto.randomUUID(), ...extra });
 const task = (extra: Partial<Task>): Task => ({ id: crypto.randomUUID(), title: 'Fix it', directory: '/p', sessionId: null, scope: ['**'], status: 'active', notes: '', verificationId: null, createdAt: '2026-11-10T00:00:00.000Z', sentAt: '2026-11-10T00:00:00.000Z', ...extra });
@@ -58,4 +58,14 @@ describe('Needs you', () => {
     const now = Date.parse('2026-11-10T12:00:00.000Z');
     expect(waited('2026-11-10T11:56:00.000Z', now)).toBe('4 min'); expect(waited('2026-11-10T09:00:00.000Z', now)).toBe('3 h'); expect(waited('2026-11-07T12:00:00.000Z', now)).toBe('3 d'); expect(waited(null)).toBe('');
   });
+});
+
+describe('another computer’s bots', () => {
+  const pc = (connected = true) => [{ id: 'pc', name: 'Mini', url: null, linked: true, connected, error: null, channels: [] }]; const news = { bots: 3, running: [{ botId: 'tess', name: 'Tess', busy: false, waiting: 'Approve Bash: npm test' }, { botId: 'scout', name: 'Scout', busy: true, waiting: null }], asks: [{ botId: 'tess', name: 'Tess', asks: 'Wants to keep a lesson' }, { botId: 'vera', name: 'Vera', asks: 'Wants to keep 2 lessons' }] };
+  it('are listed once each, a chat that asks before what there is to look at, with the computer and the bot to open', () => {
+    expect(needsYou([], [], [], {}, pc(), undefined, [], [], { pc: news })).toMatchObject([
+      { kind: 'approval', title: 'Tess on Mini needs you', detail: 'Approve Bash: npm test', computerId: 'pc', botId: 'tess', sessionId: null, action: 'answer' }, { kind: 'bot', title: 'Vera on Mini', detail: 'Wants to keep 2 lessons.', computerId: 'pc', botId: 'vera', action: 'bot' }]);
+    expect(botsWaiting(news)).toHaveLength(2); expect(botsWaiting(undefined)).toEqual([]);
+  });
+  it('are left out while that computer is not connected', () => { expect(needsYou([], [], [], {}, pc(false), undefined, [], [], { pc: news })).toEqual([]); });
 });

@@ -19,6 +19,7 @@ import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../sha
 import { phoneTaskFields, remoteBots, remoteObjectives, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
 import { remoteBotRuns, remoteBotSettings, runBotManage, skillManageSchema } from './services/remote/bot-manage';
 import { MAX_ROOM_TEXT } from '../shared/bot-room';
+import { botAsks } from '../shared/bot-teams';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
 import { spawnChatProcess } from './services/chat/chat-process';
@@ -951,6 +952,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-work'), id: z.uuid(), family: z.enum(['repository', 'checks', 'backups']), request: z.record(z.string(), z.unknown()) }).strict(),
   z.object({ action: z.literal('linked-history-resume'), id: z.uuid(), key: z.string().min(1).max(200) }).strict(),
   z.object({ action: z.literal('linked-bot-chats'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-bot-asks'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-bot-teams'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-usage'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-tasks'), id: z.uuid() }).strict(),
@@ -1171,6 +1173,7 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-history') return linked.history(request.id);
   if (request.action === 'linked-work') return linked.work(request.id, request.family, parseWork(request.family, request.request));
   if (request.action === 'linked-bot-chats') return linked.botChats(request.id);
+  if (request.action === 'linked-bot-asks') return linked.botAsks(request.id);
   if (request.action === 'linked-bot-teams') return linked.botTeams(request.id);
   if (request.action === 'linked-bot-room') return linked.botRoom(request.id, request.request);
   if (request.action === 'linked-usage') return linked.usage(request.id);
@@ -2216,6 +2219,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     botChatList: () => { if (!bots || !botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); const hosted = botChats.list(); const saved = { has: (sessionId: string) => botChats!.tiled(sessionId) };
       return bots.store.bots().filter((bot) => bot.engine.engine !== 'gemini').map((bot) => { const chat = hosted.find((item) => item.botId === bot.id); const state = manager.chatState(bot.chatSessionId); const attention = remote?.attentionOf(bot.chatSessionId) ?? null;
         return { botId: bot.id, sessionId: bot.chatSessionId, running: Boolean(state), runId: state?.runId ?? null, busy: Boolean(state?.turnOpen), waiting: chat?.waiting?.message ?? attention, workspace: saved.has(bot.chatSessionId), queued: chat?.queued ?? 0, name: bot.name, ...(bots!.discordTeam(bot) ? { team: bots!.discordTeam(bot)!.name } : {}), engine: bot.engine.engine as 'claude' | 'codex' | 'custom', ...(bot.engine.engine === 'custom' ? { agentName: customAgents?.look(bot.engine.agent)?.name ?? bot.engine.agent } : {}) }; }); },
+    botAsks: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots.data().bots.flatMap((bot) => { const asks = botAsks(bot); const team = asks ? bots!.discordTeam(bot)?.name : undefined; return asks ? [{ botId: bot.id, name: bot.name, ...(team ? { team } : {}), asks }] : []; }); },
     botChatSay: async (botId, text, images) => { if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images); },
     botChatName: (sessionId) => botChats?.nameOf(sessionId) ?? null,
     taskStatus: async (id, status) => { await setTaskStatus({ action: 'task-status', id, status }); },

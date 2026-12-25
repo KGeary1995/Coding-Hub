@@ -6,8 +6,11 @@ import { useWorkspaceStore } from '../state/workspace-store';
 
 const host = vi.hoisted(() => ({ closeChannel: vi.fn(async () => false), settled: vi.fn(async () => {}), startSession: vi.fn(), stopSession: vi.fn(), removeChannel: vi.fn() })); const send = vi.hoisted(() => ({ sendToChannel: vi.fn(async () => true) }));
 const trees = vi.hoisted(() => ({ installWorktree: vi.fn(), setUpWorktree: vi.fn(async () => {}), stopWorktreeSetup: vi.fn() }));
+const remote = vi.hoisted(() => ({ workbench: vi.fn() })); vi.mock('./workbench', () => ({ ...remote, workbenchAsk: vi.fn() })); vi.mock('./linked-terminals', () => ({ refreshLinked: vi.fn() }));
 vi.mock('./use-native-host', () => host); vi.mock('./send-to-channel', () => send); vi.mock('./task-worktree', () => trees);
-import { choose, DEFAULT_CHOICE, newChannelSession, readChoice, startNewChannel, useNewChannel } from './new-channel';
+import type { LinkedComputer, RemoteChannel } from '../../shared/remote';
+import { useLinkedStore } from '../state/linked-store';
+import { choose, DEFAULT_CHOICE, newChannelSession, readChoice, startChannelOn, startNewChannel, useNewChannel } from './new-channel';
 
 const run = (id: string, change: Partial<Session>) => useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === id ? { ...session, ...change } : session) }));
 const projectTools = vi.fn();
@@ -62,4 +65,32 @@ describe('Enter on the start screen', () => {
     expect(await startNewChannel('/alpha')).toBe(false); expect(await startNewChannel('/alpha')).toBe(true);
     expect(projectTools.mock.calls.filter(([request]) => request.action === 'worktree-create')).toHaveLength(1); expect(useWorkspaceStore.getState().sessions[0].binding).toEqual({ mode: 'independent', cwd: '/trees/t' }); expect(useNewChannel.getState().tree).toBeNull();
   });
+});
+
+describe('Enter with another computer chosen', () => {
+  const MINI = { id: 'mini', name: 'Mini' }; const there = (sessionId: string, patch: Partial<RemoteChannel> = {}) => ({ sessionId, channel: 1, title: 'Claude Code', engine: 'claude', runId: null, running: false, attention: null, cols: null, rows: null, chat: true, directory: '/work/site', ...patch }) as RemoteChannel;
+  const say = (...channels: RemoteChannel[]) => useLinkedStore.setState({ computers: [{ ...MINI, url: null, linked: true, connected: true, error: null, channels }] as LinkedComputer[], wanted: null });
+  const asked = () => remote.workbench.mock.calls.map(([request]) => request);
+  /** The computer as it answers: it lists what is added and says when it runs. */
+  const answers = (refuse: Partial<Record<string, string>> = {}) => remote.workbench.mockImplementation(async (request: { action: string; engine?: 'claude' | 'codex' | 'gemini'; control?: string }) => {
+    const no = refuse[request.control === 'close' ? 'close' : request.action]; if (no) throw new Error(no);
+    if (request.action === 'linked-add') say(there('old'), there('new', { engine: request.engine })); if (request.control === 'start') say(there('old'), there('new', { engine: asked()[0].engine, running: true, runId: 'r1' })); return null; });
+  beforeEach(() => { useSidebar.setState({ elsewhere: 'mini' }); say(there('old')); answers(); });
+  it.each(['claude', 'codex', 'gemini'] as const)('adds a %s chat there, sets its name and level before it starts, sends the message and shows it', async (engine) => {
+    expect(await startChannelOn(MINI, engine, '/work/site')).toBe(true);
+    expect(asked()).toEqual([{ action: 'linked-add', id: 'mini', engine, chat: true, directory: '/work/site' }, { action: 'linked-change', id: 'mini', change: { sessionId: 'new', permissions: 'edits', title: 'Fix the login loop' } },
+      { action: 'linked-control', id: 'mini', sessionId: 'new', control: 'start' }, { action: 'linked-chat', id: 'mini', request: { action: 'send', sessionId: 'new', runId: 'r1', text: 'Fix the login loop\nIt started today', images: [] } }]);
+    expect(useNewChannel.getState()).toMatchObject({ text: '', step: '', error: '' }); expect(useSidebar.getState().elsewhere).toBeNull(); expect(useLinkedStore.getState().wanted).toEqual({ id: 'mini', sessionId: 'new' }); expect(useWorkspaceStore.getState()).toMatchObject({ activeView: 'computer', computerId: 'mini', sessions: [] });
+  });
+  it('never starts one whose level could not be set, closes it there and keeps the message', async () => {
+    answers({ 'linked-change': 'Update Trace on Mini.' }); expect(await startChannelOn(MINI, 'claude')).toBe(false);
+    expect(asked().map((request) => request.control ?? request.action)).toEqual(['linked-add', 'linked-change', 'close']); expect(useNewChannel.getState()).toMatchObject({ text: 'Fix the login loop\nIt started today', error: 'Update Trace on Mini.', step: '' });
+  });
+  it('says so when it runs there but the message was not sent, and closes nothing', async () => {
+    answers({ 'linked-chat': 'Timed out.' }); expect(await startChannelOn(MINI, 'codex')).toBe(false); expect(asked().some((request) => request.control === 'close')).toBe(false); expect(useNewChannel.getState().error).toContain('did not reach it'); expect(useNewChannel.getState().text).not.toBe('');
+  });
+  it('tells that computer Full access was confirmed here, and asks again the next time', async () => {
+    useNewChannel.setState({ choice: { ...DEFAULT_CHOICE, level: 'full' } }); await startChannelOn(MINI, 'claude'); expect(asked()[1].change).toMatchObject({ permissions: 'full', confirmFull: true }); expect(useNewChannel.getState().choice.level).toBe('edits');
+  });
+  it('gives an agent without Auto its Allow edits', async () => { useNewChannel.setState({ choice: { ...DEFAULT_CHOICE, level: 'auto' } }); await startChannelOn(MINI, 'gemini'); expect(asked()[1].change).toMatchObject({ permissions: 'edits' }); });
 });

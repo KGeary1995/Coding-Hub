@@ -57,7 +57,12 @@
 .tr-side-word.working.gemini { color: var(--tr-ch-gemini); }
 .tr-side-word.working.custom { color: var(--tr-ch-custom); }
 .tr-side-word.working.shell { color: var(--tr-ch-shell); }
-.tr-computer > svg { color: var(--tr-fg-dim); }
+.tr-computer > svg, .tr-side-row[data-bots] > svg { color: var(--tr-fg-dim); }
+/* Another computer: its row opens its page, the chevron beside it lists its channels here. */
+.tr-side-pair { display: flex; align-items: center; gap: 4px; }
+.tr-side-pair > .tr-side-row { flex: 1; min-width: 0; width: auto; }
+.tr-side-open > svg { transition: transform var(--tr-d-fast) var(--tr-ease); }
+.tr-side-open[aria-expanded="true"] > svg { transform: rotate(90deg); }
 /* Under the titles, not the marks: 8 px in, the 16 px mark and its 10 px gap. */
 .tr-side-none, .tr-side-tucked { margin: 0; padding: 6px 8px 6px 34px; color: var(--tr-fg-faint); font: var(--tr-t-small); }
 .tr-side-tucked { width: 100%; border: 0; border-radius: var(--tr-r-control); background: none; text-align: left; }
@@ -114,8 +119,7 @@
 .tr-pick:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
 .tr-pick:focus-within { outline: var(--tr-focus); outline-offset: -2px; }
 .tr-pick > svg { flex: none; }
-.tr-pick-down { position: absolute; right: 8px; color: var(--tr-fg-faint); pointer-events: none; }
-.tr-pick select, .tr-pick select:is(:hover, :focus) { appearance: none; min-width: 0; max-width: 220px; height: 32px; min-height: 0; padding: 0 26px 0 0; border: 0; outline: 0; box-shadow: none; background: none; color: inherit; font: var(--tr-t-control); text-overflow: ellipsis; cursor: pointer; field-sizing: content; }
+.tr-pick select, .tr-pick select:is(:hover, :focus) { appearance: none; min-width: 0; max-width: 220px; height: 32px; min-height: 0; padding: 0; border: 0; outline: 0; box-shadow: none; background: none; color: inherit; font: var(--tr-t-control); text-overflow: ellipsis; cursor: pointer; field-sizing: content; }
 .tr-pick :is(option, optgroup) { background: var(--tr-surface); color: var(--tr-fg); }
 .tr-pick.full { color: var(--tr-warning); }
 .tr-new :is(.chat-confirm, .chat-notice) { margin: 12px 0 0; }

@@ -1,30 +1,37 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { BellRing, ChevronRight, CircleHelp, Coins, Ellipsis, LayoutGrid, Monitor, PanelLeft, Plus, Settings2 } from 'lucide-react';
-import type { LinkedComputer } from '../../../shared/remote';
+import { BellRing, Bot, ChevronRight, CircleHelp, Coins, Ellipsis, LayoutGrid, Monitor, PanelLeft, Plus, Settings2 } from 'lucide-react';
+import { botTeams, teamDoing, teamKey, type BotTeam } from '../../../shared/bot-teams';
+import { isDefaultTitle } from '../../../shared/channel-name';
+import { remoteChannelState, STATE_WORDS } from '../../../shared/channel-state';
+import type { LinkedComputer, RemoteChannel } from '../../../shared/remote';
 import type { Session } from '../../../shared/types';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import { channelsOf, placesUsed, useWorkspaceStore } from '../../state/workspace-store';
 import { refreshClaudeProfiles } from '../../state/account-store';
+import { useBotChats } from '../../state/bot-chats';
+import { useBotRooms } from '../../state/bot-rooms';
+import { selectTeam, shownBots, useBotStore } from '../../state/bot-store';
 import { dollars, useHubStore } from '../../state/hub-store';
-import { useLinkedStore, waitingOn } from '../../state/linked-store';
-import { waited } from '../../state/needs-you';
+import { showLinkedChannel, useLinkedStore, waitingOn } from '../../state/linked-store';
+import { botsWaiting, waited } from '../../state/needs-you';
 import { buildProjects } from '../../state/project-list';
-import { refreshWorktrees, useWorktrees } from '../../state/projects';
+import { folderName, refreshWorktrees, useWorktrees } from '../../state/projects';
 import { isSettingsView } from '../../state/settings-section';
-import { needRows, showGrid, showNew, sidebarGroups, stageOf, startProject, toggleFolded, toggleSidebar, toggleTucked, useSidebar, withOrder, type NeedRow, type SidebarGroup } from '../../state/sidebar';
+import { computerKey, needRows, showGrid, showNew, sidebarGroups, stageOf, startProject, toggleFolded, toggleSidebar, toggleTucked, useSidebar, withOrder, type NeedRow, type SidebarGroup } from '../../state/sidebar';
 import { shownViews, useAdvanced } from '../../state/simple-mode';
 import { useStartScreen } from '../../state/start-screen';
 import { closable, useRoom } from '../../runtime/finish-channel';
 import { CommandTrigger } from '../CommandMenu';
 import { MAC, MOD_KEY } from '../platform';
 import { ChannelMenu } from './ChannelMenu';
-import { ChannelRow } from './ChannelRow';
+import { ChannelRow, ENGINE_NAME } from './ChannelRow';
 import { compact } from './compact';
 import { MenuButton, type MenuItem } from './MenuButton';
 import { goToNeed, useNeeds } from './NeedsYou';
 import { AssistantsCell, PlanLimitCells, SaveState, useToday } from './StatusBar';
 import { TraceMark } from './TraceMark';
+import { ENGINE_ICONS } from '../tile/engine-icons';
 import { MORE_VIEWS } from './views';
 
 /** Ctrl+N is a terminal's own (the next command, the next line), so there it stays the terminal's; Cmd+N on a Mac never is one. */
@@ -39,26 +46,57 @@ function NeedsGroup({ rows, sessions, names }: { rows: NeedRow[]; sessions: Sess
   </section>;
 }
 
-function ProjectGroup({ group }: { group: SidebarGroup }) {
+/** A project's bot team: one line, who is working or how many there are; it opens the Bots page at that team. */
+function BotsRow({ team, project }: { team: BotTeam; project: string }) {
+  const pausedAll = useBotStore((state) => state.data.pausedAll); const busy = useBotChats(useShallow((state) => Object.values(state.chats).filter((chat) => chat.busy).map((chat) => chat.botId)));
+  const replies = useBotChats((state) => team.bots.some((bot) => state.unread[bot.id])); const room = useBotRooms((state) => Boolean(state.unread[team.key])); const unread = replies || room;
+  const current = useWorkspaceStore((state) => state.activeView === 'bots'); const shown = useBotStore((state) => current && shownBots(botTeams(state.data.bots, state.data.teams), state).team?.key === team.key);
+  return <button type="button" className={`tr-side-row ${unread ? 'unread' : ''}`} data-bots={team.key} aria-current={shown ? 'page' : undefined} title={`${project}’s bots: ${team.bots.map((bot) => bot.name).join(', ')}`} onClick={() => { useSidebar.setState({ drawer: false }); selectTeam(team.key); useWorkspaceStore.getState().setView('bots'); }}>
+    <Bot size={16} aria-hidden="true" /><span className="tr-side-title">Bots</span><span className="tr-side-meta">{unread && <span className="tr-side-word done">{STATE_WORDS.done}</span>}<span className="tr-side-who">{teamDoing(team, pausedAll, busy)}</span></span></button>;
+}
+
+function ProjectGroup({ group, team }: { group: SidebarGroup; team?: BotTeam }) {
   const { key, name, directory, live, finished, waiting } = group; const open = useSidebar((state) => !state.folded.includes(key)); const listed = useSidebar((state) => state.tucked.includes(key));
   return <section className="tr-side-group" data-project={name}>
     <div className="tr-side-head"><h2><button type="button" className="tr-side-name" aria-expanded={open} title={directory ?? 'Channels with no folder chosen'} onClick={() => toggleFolded(key)}><ChevronRight size={14} aria-hidden="true" /><span>{name}</span></button></h2>
       {!open && live.length + waiting > 0 && <span className="tr-side-count" aria-label={`${live.length + waiting} open`}>{live.length + waiting}</span>}
       {directory && <button type="button" className="icon-button" aria-label={`New channel in ${name}`} title={`New channel in ${name}`} onClick={() => showNew(directory)}><Plus size={16} aria-hidden="true" /></button>}</div>
     {open && <>{live.map((session) => <ChannelRow key={session.id} session={session} />)}
-      {!live.length && <p className="tr-side-none">{waiting ? 'Waiting for you, above' : 'No open channels'}</p>}
+      {team && <BotsRow team={team} project={name} />}
+      {!live.length && (waiting > 0 || !team) && <p className="tr-side-none">{waiting ? 'Waiting for you, above' : 'No open channels'}</p>}
       {finished.length > 0 && <button type="button" className="tr-side-tucked" aria-expanded={listed} onClick={() => toggleTucked(key)}>{listed ? 'Hide finished' : `${finished.length} finished`}</button>}
       {listed && finished.map((session) => <ChannelRow key={session.id} session={session} />)}</>}
   </section>;
 }
 
-function ComputersGroup({ computers, current }: { computers: LinkedComputer[]; current: string | null }) {
+/** Another computer's channel, in the words its own page has for it; it opens that page at the channel. */
+function LinkedRow({ computer, channel }: { computer: LinkedComputer; channel: RemoteChannel }) {
+  const state = remoteChannelState(channel); const agent = channel.table ? 'Round Table' : channel.agent?.name ?? ENGINE_NAME[channel.engine]; const Icon = ENGINE_ICONS[channel.engine];
+  const title = isDefaultTitle(channel.engine, channel.title) ? channel.topic || agent : channel.title; const folder = channel.directory ? folderName(channel.directory) : channel.folder;
+  return <button type="button" className={`tr-side-row ${state === 'done' || state === 'failed' ? 'unread' : ''}`} data-there={channel.sessionId} title={`${computer.name} CH${channel.channel} · ${title}`} onClick={() => { useSidebar.setState({ drawer: false }); showLinkedChannel(computer.id, channel.sessionId); }}>
+    <Icon className={`tr-state ${channel.engine}`} style={channel.agent ? { color: channel.agent.color } : undefined} size={16} aria-hidden="true" /><span className="tr-side-title">{title}</span>
+    <span className="tr-side-meta"><span className={`tr-side-word ${state} ${state === 'working' ? channel.engine : ''}`}>{STATE_WORDS[state]}</span><span className="tr-side-who">{[agent === title ? '' : agent, folder].filter(Boolean).join(' · ')}</span></span></button>;
+}
+/** The channels of another computer under its row: those that need the person are above, as this computer's are. */
+function LinkedRows({ computer, needing }: { computer: LinkedComputer; needing: ReadonlySet<string> }) {
+  const key = computerKey(computer.id, true); const listed = useSidebar((state) => state.tucked.includes(key));
+  const finished = computer.channels.filter((channel) => channel.finished); const open = computer.channels.filter((channel) => !channel.finished); const live = open.filter((channel) => !needing.has(channel.sessionId));
+  return <>{live.map((channel) => <LinkedRow key={channel.sessionId} computer={computer} channel={channel} />)}
+    {!live.length && <p className="tr-side-none">{open.length ? 'Waiting for you, above' : 'No open channels'}</p>}
+    {finished.length > 0 && <button type="button" className="tr-side-tucked" aria-expanded={listed} onClick={() => toggleTucked(key)}>{listed ? 'Hide finished' : `${finished.length} finished`}</button>}
+    {listed && finished.map((channel) => <LinkedRow key={channel.sessionId} computer={computer} channel={channel} />)}</>;
+}
+
+function ComputersGroup({ computers, current, needing }: { computers: LinkedComputer[]; current: string | null; needing: ReadonlySet<string> }) {
+  const tucked = useSidebar((state) => state.tucked); const bots = useLinkedStore((state) => state.bots);
   if (!computers.length) return null;
   return <section className="tr-side-group" aria-labelledby="tr-side-computers"><h2 className="tr-side-label" id="tr-side-computers">Other computers</h2>
-    {computers.map((computer) => { const waiting = waitingOn(computer); const count = computer.channels.filter((channel) => !channel.finished).length;
-      return <button type="button" key={computer.id} className="tr-side-row tr-computer" aria-current={current === computer.id ? 'page' : undefined} onClick={() => { useSidebar.setState({ drawer: false }); useWorkspaceStore.setState({ computerId: computer.id, activeView: 'computer' }); }}>
+    {computers.map((computer) => { const waiting = waitingOn(computer) + (computer.connected ? botsWaiting(bots[computer.id]).length : 0); const key = computerKey(computer.id); const open = computer.connected && tucked.includes(key); const count = computer.channels.filter((channel) => !channel.finished).length;
+      return <div key={computer.id} data-computer={computer.name}><div className="tr-side-pair"><button type="button" className="tr-side-row tr-computer" aria-current={current === computer.id ? 'page' : undefined} onClick={() => { useSidebar.setState({ drawer: false }); useWorkspaceStore.setState({ computerId: computer.id, activeView: 'computer' }); }}>
         <Monitor size={16} aria-hidden="true" /><span className="tr-side-title">{computer.name}</span>
-        <span className="tr-side-meta"><span className="tr-side-who">{computer.connected ? `Connected · ${count} ${count === 1 ? 'channel' : 'channels'}` : 'Not connected'}</span>{waiting > 0 && <span className="tr-side-word waiting">{waiting} waiting</span>}</span></button>; })}
+        <span className="tr-side-meta"><span className="tr-side-who">{computer.connected ? `Connected · ${count} ${count === 1 ? 'channel' : 'channels'}` : 'Not connected'}</span>{waiting > 0 && <span className="tr-side-word waiting">{waiting} waiting</span>}</span></button>
+        {computer.connected && computer.channels.length > 0 && <button type="button" className="icon-button tr-side-open" aria-expanded={open} aria-label={`Channels on ${computer.name}`} title={open ? 'Hide its channels' : 'List its channels here'} onClick={() => toggleTucked(key)}><ChevronRight size={14} aria-hidden="true" /></button>}</div>
+        {open && computer.channels.length > 0 && <LinkedRows computer={computer} needing={needing} />}</div>; })}
   </section>;
 }
 
@@ -90,9 +128,13 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
   // The times ("6 min") stay current.
   const [, tick] = useState(0); useEffect(() => { const timer = setInterval(() => { if (!document.hidden) tick((count) => count + 1); }, 60000); return () => clearInterval(timer); }, []);
   const recent = useHubStore((state) => state.preferences.recentProjects); const openedAt = useHubStore((state) => state.preferences.projectOpenedAt);
-  const cards = useMemo(() => buildProjects({ rootDirectory, recent: recent ?? [], openedAt: openedAt ?? {}, hidden: [], synced: [], worktrees, channels, tasks: [], usage: [] }), [rootDirectory, recent, openedAt, worktrees, channels]);
+  // A project's bot team is found by its folder; one with no channel, and not among the recent projects, is listed for its bots.
+  const bots = useBotStore((state) => state.data); const teams = useMemo(() => new Map(botTeams(bots.bots, bots.teams).flatMap((team) => team.directory && team.bots.length ? [[team.key, team] as const] : [])), [bots]);
+  const cards = useMemo(() => buildProjects({ rootDirectory, recent: [...(recent ?? []), ...[...teams.values()].map((team) => team.directory!)], openedAt: openedAt ?? {}, hidden: [], synced: [], worktrees, channels, tasks: [], usage: [] }), [rootDirectory, recent, teams, openedAt, worktrees, channels]);
+  const teamAt = (directory: string | null) => directory ? teams.get(teamKey({ kind: 'project', directory })) : undefined;
   const needs = needRows(useNeeds(), sessions, finished); const needing = new Set(needs.flatMap((row) => row.kind === 'channel' ? [row.id] : []));
-  const groups = sidebarGroups(cards, channels, finished, needing, order); const names = new Map(cards.flatMap((card) => card.channels.map((session) => [session.id, card.name] as const)));
+  const there = new Set(needs.flatMap((row) => row.item.computerId && row.item.sessionId ? [row.item.sessionId] : []));
+  const groups = sidebarGroups(cards, channels, finished, needing, order, new Set(cards.flatMap((card) => teamAt(card.directory) ? [card.key] : []))); const names = new Map(cards.flatMap((card) => card.channels.map((session) => [session.id, card.name] as const)));
   const keys = groups.map((group) => group.key).join('\n');
   useEffect(() => { const next = withOrder(useSidebar.getState().order, keys.split('\n')); if (next !== useSidebar.getState().order) useSidebar.setState({ order: next }); }, [keys]);
   const computers = useLinkedStore((state) => state.computers).filter((computer) => computer.linked);
@@ -105,7 +147,7 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
   const more: MenuItem[] = [...views.map(({ view, label, icon: Icon }): MenuItem => ({ label, icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => go(view) })),
     ...(here && stage !== 'new' ? [{ label: 'Show explorer', icon: <PanelLeft size={16} aria-hidden="true" />, role: 'menuitemcheckbox' as const, checked: explorer, onSelect: onToggleExplorer }] : []),
     { label: 'Help and shortcuts', icon: <CircleHelp size={16} aria-hidden="true" />, current: activeView === 'help', onSelect: () => go('help') }];
-  const settings = isSettingsView(activeView); const room = useRoom(); const full = `All ${MAX_CHANNELS} places are taken. Close a channel, or mark one finished.`;
+  const settings = isSettingsView(activeView); const room = useRoom(); const other = computers.some((computer) => computer.connected); const full = `All ${MAX_CHANNELS} places are taken. Close a channel, or mark one finished.`;
   return <aside className="tr-sidebar" aria-label="Projects and channels">
     <div className="tr-side-top">
       <a className="tr-wordmark" href="#workspace" aria-label="Trace home" onClick={(event) => { event.preventDefault(); go('workspace'); }}><TraceMark size={20} /><span>Trace</span></a>
@@ -113,14 +155,14 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
       <button type="button" className="icon-button" aria-label="Hide the sidebar" title="Hide the sidebar" onClick={toggleSidebar}><PanelLeft size={16} aria-hidden="true" /></button>
     </div>
     <div className="tr-side-new">
-      <button type="button" className="tr-side-start" aria-current={here && stage === 'new' ? 'page' : undefined} disabled={!room} title={room ? undefined : full} onClick={() => showNew()}><Plus size={16} aria-hidden="true" /><span>New channel</span><kbd aria-hidden="true">{MOD_KEY} N</kbd></button>
+      <button type="button" className="tr-side-start" aria-current={here && stage === 'new' ? 'page' : undefined} disabled={!room && !other} title={room ? undefined : full} onClick={() => showNew()}><Plus size={16} aria-hidden="true" /><span>New channel</span><kbd aria-hidden="true">{MOD_KEY} N</kbd></button>
       <ChannelMenu directory={startProject(project, here ? channels.find((session) => session.id === focused) ?? null : null, rootDirectory, worktrees)} />
     </div>
     <CommandTrigger />
     <NeedsGroup rows={needs} sessions={sessions} names={names} />
     <nav className="tr-side-list" aria-label="Channels">
-      {groups.map((group) => <ProjectGroup key={group.key} group={group} />)}
-      <ComputersGroup computers={computers} current={activeView === 'computer' ? computerId : null} />
+      {groups.map((group) => <ProjectGroup key={group.key} group={group} team={teamAt(group.directory)} />)}
+      <ComputersGroup computers={computers} current={activeView === 'computer' ? computerId : null} needing={there} />
     </nav>
     <SidebarStatus />
     <div className="tr-side-foot">
