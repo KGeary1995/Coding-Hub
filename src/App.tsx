@@ -24,6 +24,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { GettingStarted } from './components/GettingStarted';
 import { TERMINAL_KEYS_ID } from './runtime/terminals';
 import { CHANNEL_KEYS_ID } from './components/SessionTile';
+import { LEAVE_KEY } from './components/shell/pane-keys';
 
 /** Channels, or the empty screen until a project is chosen. Mounted per visit, so setup state is re-read each time. */
 function WorkspaceView({ explorer, onCloseExplorer }: { explorer: boolean; onCloseExplorer: () => void }) {
@@ -63,7 +64,7 @@ export function App() {
     <div className="app-shell" data-view={activeView}>
       <a className="skip-link" href="#main-content">Skip to workspace content</a>
       {/* Read out with a terminal (its input's description) and a channel's tile: how the keys work there (shell/pane-keys.ts). Hidden: a description is read from hidden text too. */}
-      <div hidden><p id={TERMINAL_KEYS_ID}>Keys go to the program, Tab too. F6 leaves the terminal for its channel; F6 again goes to the next channel. In a shell or program channel F6 is the program's: Ctrl+F6 leaves any terminal.</p>
+      <div hidden><p id={TERMINAL_KEYS_ID}>Keys go to the program, Tab too. F6 leaves the terminal for its channel; F6 again goes to the next channel. In a shell or program channel F6 is the program's: {LEAVE_KEY} leaves any terminal.</p>
         <p id={CHANNEL_KEYS_ID}>Enter types in this channel. Tab goes through its buttons, then to the next channel. F6 goes to the next part of the window.</p></div>
       <Topbar explorer={explorer} onToggleExplorer={() => setExplorer(!explorer)} />
       <main id="main-content" tabIndex={-1} className="main-shell">

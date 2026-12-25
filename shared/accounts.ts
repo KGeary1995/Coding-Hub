@@ -20,7 +20,7 @@ export interface AccountLabel { name: string; tone: number }
  * `sameAccount`: named profiles signed in to one Claude account (its email and organization, and the profiles' names), so they share its
  * limits; usually a profile meant for another account that the browser signed in to the one it already had.
  */
-export interface AccountLabels { default: AccountLabel | null; profiles: Record<string, AccountLabel>; sameAccount?: { email: string; organization: string | null; names: string[] }[] }
+export interface AccountLabels { default: AccountLabel | null; /** The named profile on the default Claude sign-in's account, when there is one. */ defaultProfile?: string; profiles: Record<string, AccountLabel>; sameAccount?: { email: string; organization: string | null; names: string[] }[] }
 export interface AccountConnection {
   profileId?: string;
   provider: AccountProvider;
@@ -38,3 +38,17 @@ export type AccountRequest = { action: 'status'; profileId?: string } | { action
 export interface AccountLogin { profileId?: string; runId: string; provider: AccountProvider }
 export type AccountEvent = (AccountLogin & { type: 'started' }) | (AccountLogin & { type: 'data'; data: string }) | (AccountLogin & { type: 'exit'; exitCode: number });
 export type AccountResponse = AccountConnection[] | ClaudeAccountProfile[] | ClaudeAccountProfile | AccountLabels | AccountLogin | null;
+/** What Claude Code, Codex and Gemini CLI say when their sign-in is missing or has run out. Narrower than SIGN_IN (productivity.ts), which any mention of a login matches. */
+const SIGNED_OUT = /failed to authenticate|\bnot (?:logged|signed) in\b|\brun \/login\b|\b(?:log|sign) ?in again\b|\btoken (?:has |is )?expired\b|\b401 unauthorized\b|\bapi error: 401\b/i;
+/**
+ * A sign-in error with the account it is about, since the CLI does not say which: signing in to another one changes
+ * nothing. `name`: the profile's, or for the default sign-in what its channels show (labels()), which is the name of a
+ * profile on the same account; an email stays out, as errors also go to Discord. On the error's last line, which a
+ * bot's page and the tile's closed strip show.
+ */
+export function nameAccount(error: string, engine: string, profileId?: string | null, name?: string): string {
+  if ((engine !== 'claude' && engine !== 'codex' && engine !== 'gemini') || !SIGNED_OUT.test(error) || (profileId && !name)) return error;
+  const cli = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' }[engine];
+  const account = profileId ? `the ${cli} account “${name}”` : `${cli}’s default account${name && !name.includes('@') ? ` (shown as ${name})` : ''}`;
+  return `${error.trimEnd().replace(/([^.!?])$/, '$1.')} This agent uses ${account}. Connect it in Settings → Accounts.`;
+}

@@ -62,6 +62,8 @@ ${terminalFixture}
     assert.match(code, /^[A-HJ-NP-Z2-9]{10}$/); assert.equal(await card.getByRole('img', { name: /QR code/ }).count(), 1);
     assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/channels`)).status, 401, 'The API needs a paired device key');
 
+    // Trace keeps this computer awake while plugged in, only once something is paired with it.
+    const held = () => app.evaluate(({ powerSaveBlocker }) => Array.from({ length: 20 }, (_, id) => powerSaveBlocker.isStarted(id)).includes(true)); assert.equal(await held(), false, 'Nothing is paired, so the computer may sleep');
     // The "phone": a separate window on the remote page, opened by the pairing link.
     await app.evaluate(({ BrowserWindow }, url) => { const phone = new BrowserWindow({ width: 390, height: 844, show: true }); void phone.loadURL(url); }, `http://127.0.0.1:${PORT}/#pair=${code}`);
     let phone; for (let i = 0; i < 50 && !phone; i++) { phone = app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`)); if (!phone) await new Promise((resolve) => setTimeout(resolve, 100)); }
@@ -388,6 +390,9 @@ else if (args.startsWith('serve --bg --https=443')) {
     await box.fill('hello from the phone'); await phone.getByRole('button', { name: 'Send', exact: true }).click();
     await phone.locator('.phone-chat').filter({ hasText: 'You said: hello from the phone' }).waitFor();
     await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'hello from the phone' }).waitFor();
+    // However long the conversation (made long here), only it scrolls: the message box stays at the foot of the screen.
+    const scrolled = await phone.locator('.phone-chat .chat-thread').evaluate((thread) => { const at = thread.scrollTop; thread.style.gap = '1500px'; try { const long = thread.scrollHeight > thread.clientHeight + 500; const moved = []; for (let box = thread.parentElement; box; box = box.parentElement) { const top = box.scrollTop; box.scrollTop = top + 400; if (box.scrollTop !== top) moved.push(box.className || box.tagName); box.scrollTop = top; } return { long, moved }; } finally { thread.style.gap = ''; thread.scrollTop = at; } });
+    assert.deepEqual(scrolled, { long: true, moved: [] }, 'only the conversation scrolls on the phone');
     await openView(page, 'Workspace');
     await page.locator('[data-chat-session]').filter({ hasText: 'hello from the phone' }).filter({ hasText: 'You said: hello from the phone' }).waitFor();
     await page.locator('.session-tile').filter({ has: page.locator('[data-chat-session]') }).locator('.tr-tile-head .tr-tile-model').filter({ hasText: 'fixture-model | High' }).waitFor({ state: 'attached' });
@@ -619,6 +624,14 @@ else if (args.startsWith('serve --bg --https=443')) {
     // The removal below is found from inside a channel, as before.
     await phone.locator('#channel-list button').filter({ hasText: 'CH1' }).first().click(); await phone.getByRole('button', { name: 'Back to channels' }).waitFor();
 
+    // The computer stops answering: the notice over the channel says why, and goes once it answers.
+    await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.route('**/api/stream*', (route) => route.abort());
+    await phone.locator('#channel-list button').filter({ hasText: 'CH1' }).first().click(); await phone.locator('.offline-note').filter({ hasText: 'It may be asleep or off.' }).waitFor(); await phone.unroute('**/api/stream*'); await phone.locator('.offline-note').waitFor({ state: 'hidden' });
+    // Kept awake while the phone is paired, unless on battery or turned off, which counts at once.
+    const heldIs = async (wanted, why) => { for (let i = 0; i < 150; i++) { if (await held() === wanted) return; await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error('Timed out: ' + why); };
+    const plugged = await app.evaluate(({ powerMonitor }) => !powerMonitor.isOnBatteryPower()); await heldIs(plugged, 'the computer is kept awake for the phone');
+    await openSettings(page, 'Starting and quitting'); const keepAwake = page.getByRole('switch', { name: 'Keep this computer awake while it is plugged in', exact: true }); await keepAwake.click(); await heldIs(false, 'turned off, it may sleep'); await keepAwake.click(); await heldIs(plugged, 'turned on again');
+
     // Removing the phone on the computer locks it out at once.
     await openSettings(page, 'Phone and computers');
     await card.getByRole('button', { name: 'Remove Phone', exact: true }).click();
@@ -628,7 +641,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.getByRole('heading', { name: 'Pair this phone', exact: true }).waitFor();
     await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).uncheck();
     await card.locator('.storage-status').filter({ hasText: 'Off' }).waitFor();
-    assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed');
+    assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed'); await heldIs(false, 'nothing is paired any more, so it may sleep');
     console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop; a draft kept through a held-back send and the chat drawn again), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, a bot’s chat read by a watch-only phone and refused its message (403), then started, written to and its approval answered from the phone, the phone’s Bots screen by team (no folder path sent), a team’s pause refused to a watch-only phone (403) and done from one that may start agents, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
   } finally {
     clearTimeout(watchdog);

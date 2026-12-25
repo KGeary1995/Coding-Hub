@@ -122,7 +122,7 @@ export class ClaudeProfiles {
     const own = this.identity(this.defaultDirectory); if (!own) return result;
     const same = keys.indexOf(accountKey(own));
     const label: AccountLabel = same >= 0 ? { name: profiles[same].name, tone: same } : { name: own.email, tone: profiles.length };
-    return { ...result, default: label };
+    return { ...result, default: label, ...(same >= 0 ? { defaultProfile: profiles[same].id } : {}) };
   }
   environment(base: Record<string, string>, id?: string): Record<string, string> {
     if (!id) return Object.fromEntries(Object.entries(base).filter(([key]) => !credentials.has(key.toUpperCase())));

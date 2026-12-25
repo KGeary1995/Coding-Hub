@@ -17,7 +17,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'discord', group: 'Trace', title: 'Discord', about: 'Bots post their news to your own Discord server, one channel per bot.', fields: [] },
   { id: 'extend', group: 'Trace', title: 'Extend Trace', about: 'Add to Trace itself: Trace plugins, event hooks and the VS Code connection.', fields: [] },
   { id: 'appearance', group: 'Trace', title: 'Appearance and keyboard', about: 'How big Trace draws, its terminals, its keys, and how much it shows.', fields: ['terminalFontSize', 'terminalFontFit', 'terminalWebGL', 'advancedTools'] },
-  { id: 'starting', group: 'Trace', title: 'Starting and quitting', about: 'What Trace does when it opens, when its window closes, and when it quits.', fields: ['closeToTray', 'openAtLogin', 'quitWarning', 'backgroundRunner', 'chatsInRunner', 'resumeOnStart'] },
+  { id: 'starting', group: 'Trace', title: 'Starting and quitting', about: 'What Trace does when it opens, when its window closes, and when it quits.', fields: ['closeToTray', 'openAtLogin', 'keepAwake', 'quitWarning', 'backgroundRunner', 'chatsInRunner', 'resumeOnStart'] },
   { id: 'about', group: 'This computer', title: 'Updates and support', about: 'This copy of Trace: its version, its updates, and reports for when something goes wrong.', fields: [] },
   { id: 'data', group: 'This computer', title: 'Backup and data', about: 'Copies of what Trace keeps on this computer, and where it keeps it.', fields: [] },
 ] as const satisfies readonly { id: string; group: (typeof SETTINGS_GROUPS)[number]; title: string; about: string; fields: readonly (keyof HubPreferences)[] }[];
@@ -80,6 +80,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { section: 'appearance', name: 'Enable terminal WebGL acceleration', words: 'gpu graphics rendering', advanced: true },
   { section: 'starting', name: 'Keep running when the window is closed', words: 'tray menu bar background close hide' },
   { section: 'starting', name: 'Open Trace when you sign in', words: 'startup start login boot autostart' },
+  { section: 'starting', name: 'Keep this computer awake while it is plugged in', words: 'sleep asleep power energy battery caffeine phone reach reconnecting tailscale' },
   { section: 'starting', name: 'Ask before quitting while other devices use this computer', words: 'quit exit warning confirm' },
   { section: 'starting', name: 'Keep channels running after Trace quits', words: 'background quit exit crash' },
   { section: 'starting', name: 'Keep chats running after Trace quits too', words: 'background quit exit crash chat' },

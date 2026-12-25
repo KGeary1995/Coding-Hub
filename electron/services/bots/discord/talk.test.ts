@@ -32,13 +32,15 @@ let approvalWait = 60_000;
 /** How long a turn waits once its chat failed before taking the message. */
 let failedWait = 60_000;
 function talkHost(): TalkHost {
+  // This test's own list: a notice that comes once its test is over (it follows Discord's answer) is not the next test's.
+  const told = notes;
   return {
     turn: async (botId, text, images, level, marker) => { if (hold) await hold; if (answer === 'sent') { turns.push({ botId, text, images, level, marker }); during?.(text); } return answer; },
     run: async (botId, routine) => { if (routine === 'Broken') throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going.'); if (routine === 'Leaky') throw new Error('ENOENT C:\Users\kim\secret.txt'); did.push(`run ${routine}`); },
     pause: (botId, paused) => { did.push(`${paused ? 'pause' : 'resume'} ${botId}`); return pausedView; }, resumeAll: () => { did.push('resume all'); }, stop: (by) => { did.push(`stop by ${by}`); }, interrupt: (sessionId) => { did.push(`interrupt ${sessionId}`); }, paused: () => pausedState,
     status: () => '**Ops** is idle.', routineIn: () => routineIn,
     answer: (reference, requestId, allow, allowEdits, given) => { if (requestId === 'gone') throw new HubError('ANSWERED', 'That request was already answered.'); answers.push({ requestId, allow, ...(allowEdits ? { allowEdits } : {}), ...(given ? { answers: given } : {}) }); },
-    notify: (title, body) => notes.push({ title, body }),
+    notify: (title, body) => told.push({ title, body }),
     download: async (url) => { downloads.push(url); if (url.includes('big')) return new Uint8Array(6 * 1024 * 1024); if (url.includes('text')) return Uint8Array.from([104, 105]); return PNG; },
     timing: { retryMs: 50, failedMs: failedWait, approvalMs: () => approvalWait },
   };

@@ -1,5 +1,25 @@
 ## What's new
 
+1.98.0 keeps long chats running through updates, keeps your computer reachable from your phone, and gives the Trace connector accounts and fewer approvals.
+
+**Do this once after updating:** choose **Stop all channels and quit**, then open Trace again. Until then, channels that kept running through the update still have the old limit on long chats.
+
+- **Long chats keep running.** A long Claude Code or Codex chat often came back with "Trace could not take it up" and 32 MB in the message, and its reply was cut off. Trace now clears a chat's record at quiet moments, so its length no longer matters. Only a single stretch of more than about 28 MB of work without a pause can still pass the limit. Gemini chats do not keep running while Trace is closed, so they never had it.
+- **Your computer stays awake for your phone.** A Mac could fall asleep a minute after its last agent stopped, and the phone then only said "Reconnecting". While it is plugged in and a phone is paired with phone access on, or an assistant is connected, Trace now keeps the computer from sleeping by itself. The screen still turns off. On battery or with the lid closed it sleeps as usual. Turn it off with **Keep this computer awake while it is plugged in** under **Settings → Starting and quitting**.
+- **The phone's message box stays on screen.** A long conversation could be scrolled past it, over blank space.
+- **Sign-in errors name the account.** When a Claude Code, Codex or Gemini sign-in runs out, the message now says which account it was and where to connect it.
+- **New Claude Code and Codex screens are read again.** A task sent to a new Claude Code terminal could be typed into one of its startup questions and lost. After a request was declined, a channel could stay on **Needs you** and hold messages back.
+- **Leave a terminal with Cmd+F6 on a Mac.** macOS uses Ctrl+F6 for itself.
+- **Channels have one name everywhere.** A channel in the open project was called "Claude Code" on your phone, in alerts and by other agents, while its tile showed the project. All now use the tile's name.
+
+**Trace connector (preview, hidden)**
+
+- **Accounts.** Claude and ChatGPT see which account each agent is on by its name, such as Work or Personal, never its email. They can open a channel on the account you ask for, and you can keep each of them to some accounts.
+- **Fewer approvals.** **Don't ask me** can now cover agents with Full access too, with a switch of its own for each project. It is off until you turn it on. With it on, nothing stands between what the assistant writes and your computer: a web page or mail that misleads it could have any command run.
+- **For the account option,** publish the relay again and start a new conversation in Claude or ChatGPT. Without that, the rest works as before.
+
+**Not tested yet.** A real long chat through a real update, a real phone with a computer left idle for hours, and the connector's new parts with the real Claude and ChatGPT apps.
+
 1.97.0 carries a hidden preview of the Trace connector, which lets Claude or ChatGPT work with your agents from their own apps. Nothing changes for you unless you set it up.
 
 - **Trace connector (preview, hidden).** Claude and ChatGPT can read what your agents reply, and message, start, stop and open agents, in the projects you choose. Each action waits for your yes, on the computer or on a paired phone. It is off, does not show in Settings and connects to nothing until it is set up by hand, with a relay in your own Cloudflare account. It is being tried by one person first. How it works and what its limits are: `docs/plans/trace-connector.md` in the source.

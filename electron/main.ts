@@ -39,7 +39,7 @@ import { z } from 'zod';
 import { CoachingService } from './services/coaching/service';
 import { LiveCoach } from './services/coaching/live';
 import { HandoffImport } from './services/design/handoff';
-import type { AccountLabel, AccountLabels } from '../shared/accounts';
+import { nameAccount, type AccountLabel, type AccountLabels } from '../shared/accounts';
 import type { ChannelConfig, ChannelEngine, CustomChannelConfig } from '../shared/types';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
 import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteProject, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
@@ -48,7 +48,7 @@ import { CLAUDE_MODELS, modelChoices } from '../shared/model-name';
 import type { NativeResume, Task, TaskDetail, TaskSent } from '../shared/workbench';
 import { ProjectSetup } from './services/repository/project-setup';
 import { AccountLoginManager } from './services/cli/account-login-manager';
-import { autoUpdater as squirrel, app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, safeStorage, Notification, screen, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { autoUpdater as squirrel, app, shell, nativeImage, clipboard, ClipboardItem, BrowserWindow, dialog, ipcMain, Menu, Tray, webContents, crashReporter, powerMonitor, powerSaveBlocker, safeStorage, Notification, screen, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import path from 'node:path';
 import { ProjectChecks } from './services/repository/project-checks';
 import { WorktreeService } from './services/repository/worktrees';
@@ -110,8 +110,9 @@ import { remoteGuard } from './services/remote/remote-guard';
 import { RemoteWork, parseWork } from './services/remote/remote-work';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
 import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
-import { connectorChannels } from './services/connector/channels';
+import { connectorAccount, connectorAccounts, connectorChannels } from './services/connector/channels';
 import { Connector, decideSchema } from './services/connector/connector';
+import { KeepAwake } from './services/awake';
 import { redactOutgoing } from './services/bots/threats';
 import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from './services/remote/screen-sharing';
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
@@ -254,11 +255,12 @@ const claudeProfiles = new ClaudeProfiles(storageRoot);
 const macUpdates = () => { try { return (JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'package.json'), 'utf8')) as { traceMacUpdates?: unknown }).traceMacUpdates === true; } catch { return false; } };
 /** Whose account each Claude channel runs on, for phones and linked computers. Read again at most every 30 s. */
 let labelCache: { at: number; value: AccountLabels } | null = null;
-const channelAccount = (config: { engine: string; accountProfileId?: string }): AccountLabel | undefined => {
-  if (config.engine !== 'claude' && !config.accountProfileId) return undefined;
+const accountLabels = () => {
   if (!labelCache || Date.now() - labelCache.at > 30000) { let value: AccountLabels = { default: null, profiles: {} }; try { value = claudeProfiles.labels(); } catch { /* No profile registry: no names. */ } labelCache = { at: Date.now(), value }; }
-  return (config.accountProfileId ? labelCache.value.profiles[config.accountProfileId] : labelCache.value.default) ?? undefined;
+  return labelCache.value;
 };
+const channelAccount = (config: { engine: string; accountProfileId?: string }): AccountLabel | undefined => config.engine !== 'claude' && !config.accountProfileId ? undefined : (config.accountProfileId ? accountLabels().profiles[config.accountProfileId] : accountLabels().default) ?? undefined;
+const accountError = (error: string, run: { engine: string; accountProfileId?: string }) => nameAccount(error, run.engine, run.accountProfileId, channelAccount(run)?.name);
 /** The CLI data folders used for history and daily totals, without inspecting sign-ins. */
 function namedHomes(provider: 'gemini' | 'hermes') {
   const registry = claudeProfiles.forProvider(provider);
@@ -634,6 +636,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   launchConfig: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchConfig(bot, config) : config; },
   // A paused bot's chat takes no message, nor one just removed (docs/bots.md, section 21); approvals and Stop still reach it.
   refuseSend: (sessionId) => { let why: string | null = null; try { why = bots?.chatRefusal(sessionId) ?? null; } catch { /* Unreadable bots: sent as to any chat. */ } if (why) throw new HubError('BOT_PAUSED', why); },
+  nameAccount: accountError,
   launchStamp: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchStamp(bot) : undefined; },
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
   launchRules.check(run);
@@ -838,13 +841,13 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
   });
 }
 
-/** This computer's channels in tile order, named as their tiles name them (for phones, linked computers and alerts). */
+/** This computer's channels in tile order, named as their tiles name them (`useChannelName`: the folder, unless the person named it; for phones, linked computers, assistants and alerts). */
 function workspaceChannels() {
   const saved = storage?.load(); const running = new Map(manager.running().map((run) => [run.sessionId, run.cwd]));
   // A Round Table's hidden seats (every seat but the lead's, as the window hides them) are marked, not listed as channels.
   const seats = new Map<string, string>(); for (const session of saved?.sessions ?? []) for (const seat of session.roundTable ? hiddenSeatIds(session.roundTable, session.id) : []) if (saved!.sessions.some((item) => item.id === seat)) seats.set(seat, session.id);
   return (saved?.sessions ?? []).map((session) => ({ id: session.id, engine: session.config.engine, ...(isChatRun(session.config) ? { chat: true as const } : {}), ...(seats.has(session.id) ? { seatedAt: seats.get(session.id)! } : {}),
-    ...(channelAccount(session.config) ? { account: channelAccount(session.config)! } : {}), ...(session.config.engine === 'custom' && customAgents?.look(session.config.agentId) ? { agent: customAgents.look(session.config.agentId)! } : {}), ...(running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory) ? { directory: (running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory))! } : {}), ...(isAgentConfig(session.config) && session.config.model ? { model: session.config.model } : {}), title: channelName({ engine: session.config.engine, title: session.title, cwd: running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null) }, saved?.rootDirectory ?? null) }));
+    ...(channelAccount(session.config) ? { account: channelAccount(session.config)! } : {}), ...(session.config.engine === 'custom' && customAgents?.look(session.config.agentId) ? { agent: customAgents.look(session.config.agentId)! } : {}), ...(running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory) ? { directory: (running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory))! } : {}), ...(isAgentConfig(session.config) && session.config.model ? { model: session.config.model } : {}), title: channelName({ engine: session.config.engine, title: session.title, cwd: running.get(session.id) ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null) }) }));
 }
 /** A channel's folder: where it runs, else where it would start (Undo last turn works on a stopped channel too). */
 function channelFolder(sessionId: string) { const saved = storage?.load(); const session = saved?.sessions.find((item) => item.id === sessionId); return manager.running().find((run) => run.sessionId === sessionId)?.cwd ?? (!session ? null : session.binding.mode === 'independent' ? session.binding.cwd : saved?.rootDirectory ?? null); }
@@ -1251,10 +1254,10 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : config.engine === 'claude' ? { effort: config.effort ?? null } : {}), ...(defaults ? { defaults } : {}), models, ...(agent ? { agent } : {}) };
 }
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */
-function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string): Promise<void> {
+function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string, account?: string | null): Promise<void> {
   // A phone, a linked computer or a plugin can't add a channel of an engine switched off here (Settings → Agents).
   const off = engineOffRefusal(engineUse(), engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
-  return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}) }); }
+  return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}), ...(account !== undefined ? { account } : {}) }); }
 /**
  * A phone resumes a conversation from Session history here: the window adds the channel, as Resume there does. The key
  * must be one the history lists, and the conversation's own folder is used (a phone cannot choose another).
@@ -1267,7 +1270,7 @@ async function resumeConversation(key: string): Promise<void> {
   const label = workflows?.labels().find((item) => item.key === conversation.key)?.name;
   return askWindow({ engine: conversation.engine, id: conversation.id, ...(conversation.profileId ? { profileId: conversation.profileId } : {}), directory, title: label || `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[conversation.engine]} · resumed` }, IPC_CHANNELS.remoteResume);
 }
-function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string } | { settings: RemoteChannelChange } | { preferences: true } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
+function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string; account?: string | null } | { settings: RemoteChannelChange } | { preferences: true } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
   return askWindowFor(request, channel).then(() => undefined);
 }
 /** As askWindow; the window may answer `held` (a bot routine's message waits: docs/bots.md, section 4.3). */
@@ -1383,6 +1386,8 @@ function applyLoginItem(changed = false) {
     app.setLoginItemSettings(windows ? { openAtLogin: wanted, path: process.execPath, args: LOGIN_ARGS, name: 'Trace' } : { openAtLogin: wanted });
   } catch { hostHealth?.record('login-item-failed'); }
 }
+/** Settings → Keep this computer awake: looked at every 10 seconds with Tailscale (below), and at once when the setting or the power changes. */
+const awake = new KeepAwake(powerSaveBlocker, () => ({ wanted: hub?.preferences().keepAwake !== false, onBattery: powerMonitor.isOnBatteryPower(), reached: Boolean(connector?.forPhones()?.on) || Boolean(remote?.enabled && remote.status().devices.length) }));
 /**
  * Trace's own Quit (the tray's, and Cmd+Q on a Mac; never a shutdown or sign-out, which quit without asking): while phones
  * or other computers hold a key to this one, quitting cuts them off, so it asks first and offers the tray instead.
@@ -1684,6 +1689,7 @@ else app.whenReady().then(() => {
   // About once a second: a main process blocked 250 ms or more is recorded with the job that ran (see timed()).
   mainStalls.start((ms, job) => hostHealth?.stall('main', 'main-stall', ms, job));
   powerMonitor.on('suspend', () => mainStalls.skip()); powerMonitor.on('resume', () => { mainStalls.skip(); linked?.resumed(); connector?.wake(); });
+  powerMonitor.on('on-ac', () => awake.apply()); powerMonitor.on('on-battery', () => awake.apply());
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu()));
   // The kept process lister starts a few seconds in, so the first Stop does not wait for PowerShell to start (windows-tree.ts).
   setTimeout(() => warmProcessList(), 5000).unref?.();
@@ -1905,6 +1911,7 @@ else app.whenReady().then(() => {
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId, true); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
+    nameAccount: accountError,
     claudeHome: (profileId, provider = 'claude') => claudeProfiles.forProvider(provider).directory(profileId),
     // Outgoing webhooks' signing secrets are kept only as the system encrypts them (docs/bots.md, section 17).
     cipher: systemCipher,
@@ -2309,7 +2316,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   })().finally(() => { checkingTailscale = null; });
   void phone.start().then(refreshTailscale).catch(() => hostHealth?.record('remote-start-failed'));
   // Every minute, and every ten seconds while the tailnet name is not known yet.
-  setInterval(() => { if (Date.now() - checkedTailscale >= 60000 || (phone.enabled && !phone.tailscale.host)) void timed('tailscale-check', refreshTailscale).catch(() => {}); }, 10000).unref();
+  setInterval(() => { awake.apply(); if (Date.now() - checkedTailscale >= 60000 || (phone.enabled && !phone.tailscale.host)) void timed('tailscale-check', refreshTailscale).catch(() => {}); }, 10000).unref();
   const remoteControl = async (payload: unknown) => {
     const request = z.discriminatedUnion('action', [
       z.object({ action: z.literal('remote-status') }).strict(), z.object({ action: z.literal('remote-enable'), enabled: z.boolean() }).strict(),
@@ -2476,6 +2483,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
         return connectorChannels({ list: channelList(), all: workspaceChannels(), botChats: new Set((bots?.store.bots() ?? []).map((bot) => bot.chatSessionId)), run: (id) => running.get(id) ?? null, agent: (id, engine) => agentName(id, engine as ChannelEngine),
           chat: (id) => { const config = saved.get(id); return running.has(id) ? manager.chatState(id) !== null : Boolean(config && isChatRun(config)); }, table: (id) => manager.seatedAtTable(id),
           waiting: (id) => Boolean(channelTools.waitingOf(id)) || manager.chatState(id)?.awaiting === true, working: (id) => manager.midTurn(id),
+          account: (id) => connectorAccount(saved.get(id), accountLabels()),
           // A change saved now holds for a terminal from its next start, so both count.
           levels: (id) => { const config = saved.get(id); return [config && isAgentConfig(config) ? permissionLevel(config) : null, manager.levelOf(id)]; } });
       },
@@ -2487,8 +2495,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
         const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) throw new HubError('CHANNEL_TOOLS_STOPPED', 'That channel is not running.');
         await turnGate.deliver(sessionId, true, () => { still(); manager.chatRemote({ action: 'send', sessionId, runId: run.runId, text, images: [] }); });
       }, control: (sessionId, control) => controlChannel(sessionId, control),
-      open: async (engine, directory) => {
-        const before = new Set(workspaceChannels().map((channel) => channel.id)); await addChannel(engine, true, undefined, undefined, directory);
+      accounts: () => { let profiles: ReturnType<typeof claudeProfiles.all> = []; try { profiles = claudeProfiles.all(); } catch { /* No profile registry: the CLIs' own sign-ins. */ } return connectorAccounts(profiles, accountLabels(), (engine) => !engineOffRefusal(engineUse(), engine)); },
+      usual: (engine) => connectorAccount({ engine }, accountLabels())?.id ?? `default-${engine}`,
+      open: async (engine, directory, account) => {
+        const before = new Set(workspaceChannels().map((channel) => channel.id)); await addChannel(engine, true, undefined, undefined, directory, account.startsWith('default-') ? null : account);
         // The window saves its channels a moment after it adds one, and that is where the host reads them.
         for (const end = Date.now() + 15_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) { const made = workspaceChannels().filter((channel) => !before.has(channel.id) && channel.engine === engine && channel.directory && folderKey(channel.directory) === folderKey(directory)).at(-1); if (made) return made.id; }
         throw new HubError('CONNECTOR_OPEN', 'The channel was added, and Trace did not hear back from its window in time, so it was not started. The person can start it in Trace.');
@@ -2622,7 +2632,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const signIn = openAtLogin(); const result = await hub.executeAsync(payload);
     // A saved setting takes effect now: the sign-in entry, and the tray (Keep running when the window is closed). The
     // entry only when Open Trace when you sign in changed, so one turned off in Windows' Startup apps stays off.
-    const action = (payload as { action?: unknown } | null)?.action; if (action === 'save-preferences' || action === 'update-preferences') { if (openAtLogin() !== signIn) applyLoginItem(true); try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } }
+    const action = (payload as { action?: unknown } | null)?.action; if (action === 'save-preferences' || action === 'update-preferences') { if (openAtLogin() !== signIn) applyLoginItem(true); awake.apply(); try { updateTray(); } catch { hostHealth?.record('tray-unavailable'); } }
     return result;
   });
   handle(IPC_CHANNELS.openRepository, (owner, payload) => repositoryFiles.open(owner, payload));

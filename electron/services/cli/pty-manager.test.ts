@@ -158,6 +158,14 @@ describe('PTY lifecycle and IPC ownership', () => {
     processes[0].data('\x1b[?1049hError: invalid model\x1b[?1049l'); processes[0].exit({ exitCode: 1 });
     expect(events.find((event) => event.type === 'exit')).toMatchObject({ runId: run.runId, exitCode: 1, diagnostic: 'CLI exited with code 1.\nError: invalid model' });
   });
+  it('names the account of a sign-in error, on the last line of what a CLI printed before it quit', async () => {
+    const processes: FakePty[] = []; const events: SessionEvent[] = []; const asked: unknown[] = [];
+    const manager = new PtyManager((_owner, event) => events.push(event), { stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawn: () => { const pty = new FakePty(); processes.push(pty); return pty as unknown as IPty; }, discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }),
+      nameAccount: (error, run) => { asked.push(run.engine); return `${error} [Work]`; } });
+    managers.push(manager);
+    await manager.start(7, request()); processes[0].data('Error\nNot logged in'); processes[0].exit({ exitCode: 1 });
+    expect(events.find((event) => event.type === 'exit')).toMatchObject({ diagnostic: 'CLI exited with code 1.\nError\nNot logged in [Work]' }); expect(asked).toEqual(['codex']);
+  });
   it('keeps Ctrl+Z from an agent on a Mac or Linux, which would stop it with no shell to bring it back', async () => {
     for (const engine of ['claude', 'codex', 'gemini', 'custom'] as const) for (const platform of ['darwin', 'linux'] as const) { expect(suspendsAgent(engine, '', platform)).toBe(true); expect(suspendsAgent(engine, '', platform)).toBe(true); }
     // A Terminal channel has its shell; Windows has no such stop; a paste or other typing that holds the byte goes as it is.
@@ -479,6 +487,7 @@ describe('Chat channels', () => {
   it('runs Claude in structured mode: messages with images, streamed replies, approvals in the window, and the waiting state', async () => {
     const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; let launched: string[] = []; let paused: string | null = null; const askedOf: string[] = [];
     const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
+      nameAccount: (error, run) => `${error} [${run.engine}]`,
       refuseSend: (sessionId) => { askedOf.push(sessionId); if (paused) throw Object.assign(new Error(paused), { code: 'BOT_PAUSED' }); },
       prepareLaunch: (_session, _config, _info, launch) => { launch.args.push('--session-id', 'fixture'); },
       spawnChat: (file, args, options) => { launched = args; return spawnChatProcess(file, args, options); } });
@@ -521,7 +530,7 @@ describe('Chat channels', () => {
     chats.length = 0;
     manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'fail please', images: [] });
     await until(() => kinds().includes('done'));
-    expect(chats.at(-1)?.event).toEqual({ type: 'done', isError: true, error: 'Fixture failure.' });
+    expect(chats.at(-1)?.event).toEqual({ type: 'done', isError: true, error: 'Fixture failure. [claude]' });
     // A phone cannot type raw keys into a chat; another window cannot use it; an empty message is refused.
     expect(() => manager.writeRemote({ sessionId: session.sessionId, runId: session.runId }, 'y')).toThrow(/chat channel/);
     expect(() => manager.chat(2, { action: 'interrupt', sessionId: session.sessionId, runId: session.runId })).toThrow();
