@@ -18,12 +18,16 @@ The owner found Trace clunky beside Herdr, T3 Code and Sandcastle. The window ha
 
 1. The grid button (every open channel at once) and the button that hides the sidebar.
 2. **New channel** (Ctrl+N, on a Mac Cmd+N; in a terminal on Windows and Linux Ctrl+N stays the program's), and beside it the other ways to start one (`ChannelMenu.tsx`).
-3. The command field.
+3. The command field, and under it **the pages**, two to a line: Tasks, Changes, Files, Bots, Usage and History (`PAGES` in `views.ts`).
 4. **Needs you**: a channel that waits moves here and back when it is answered; its project says "Waiting for you, above". Another computer's channels and the bots, this computer's and the others', are here too, each once: a bot whose chat waits, that has lessons or skills to look at, or with something only the person can put right.
-5. **Projects**, in the order they first came, so none moves while it is looked for. Each folds, has a **+**, and keeps its finished channels under "2 finished". A row says what the channel is about (its name, its first message or its terminal's topic), its state, its agent, and its account where that agent has more than one. A project with a **bot team** has one line for it, **Bots**: who is working, else Paused, else how many there are, and Replied for an answer not read yet. A project with bots and no channel is listed for them.
+5. **Projects**: the heading opens the Projects page, with a button beside it that opens a folder. Under it the projects, in the order they first came, so none moves while it is looked for. Each folds, has a **+**, and keeps its finished channels under "2 finished". A row says what the channel is about (its name, its first message or its terminal's topic), its state, its agent, and its account where that agent has more than one. A project with a **bot team** has one line for it, **Bots**: who is working, else Paused, else how many there are, and Replied for an answer not read yet. A project with bots and no channel is listed for them.
 6. **Other computers**, if any are linked: a row each, which opens that computer's page. The chevron beside it lists its channels there, put away until asked for.
 7. The foot: each plan's limits, today's usage, an assistant's mark while one can read or act here, and a save that failed. How many of the twelve places are taken is said from ten on; finished channels are not counted, since they give theirs up.
-8. **More** (the pages) and Settings.
+8. **More** (the advanced pages, the explorer and Help) and Settings.
+
+**The pages were all in More in 1.99.0.** The owner found it "very challenging to navigate to anything now, especially project management" (2026-12-25), so each everyday page is one click away again and named, in the height of three lines.
+
+**What a line can do** (`RowMenu.tsx`, `row-items.tsx`): a right click, Shift+F10 or its ⋯ opens the actions of a channel, a project or another computer's channel, by the code its tile or page uses. The menu is drawn on the page's body, since the list clips what is in it, and an action that cannot be taken back asks in the menu's place. The ⋯ of a channel is no Tab stop: twelve channels would be twelve more. **Remove from sidebar** (`src/runtime/remove-project.ts`) closes the open project: it was always listed, so one with no channels could not be put away.
 
 At 860 px or less (the page's own pixels) it lies over the page while it is open. So it does, at any width, while another computer's **Screen** shows (`whole` in `sidebar.ts`): beside the sidebar that screen was a fifth smaller.
 
@@ -48,8 +52,8 @@ At 860 px or less (the page's own pixels) it lies over the page while it is open
 
 | Part | In the sidebar |
 |---|---|
-| Bots | A line for each project's team, their questions under Needs you, their page under More. Their chats are no channels, so a bot has no row of its own; one with a folder of its own is in no project |
-| Bots in a window of their own | More → Bots, or a bot's row under Needs you, brings that window forward |
+| Bots | A line for each project's team, their questions under Needs you, their page among the pages. Their chats are no channels, so a bot has no row of its own; one with a folder of its own is in no project |
+| Bots in a window of their own | Bots among the pages, or a bot's row under Needs you, brings that window forward |
 | Other computers | A row each, with its channels under it when asked for, and its channels and bots that wait under Needs you. Its page keeps its own views and its own **Channel** button. New channel starts one there when that computer is chosen |
 | Round Tables | One row, the lead's |
 | A project's copies (worktrees) | Under the project they came from |

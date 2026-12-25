@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ChannelState } from '../../shared/channel-state';
+import type { Session } from '../../shared/types';
 import { focusBack, focusLost, placesOf } from './focus-return';
 
 /**
@@ -27,3 +29,5 @@ export function ConfirmStep({ question, action, onConfirm, onCancel, className =
 
 /** A channel whose CLI runs is stopped by Close, so Close asks first; one that is not running closes at once. */
 export const closeAsks = (status: string) => status === 'running';
+/** Mark finished asks first only where it would cut something short: a turn under way, or a program in a terminal. */
+export const finishAsks = (session: Pick<Session, 'status' | 'config'>, state: ChannelState) => session.status === 'running' && (session.config.engine === 'shell' || (session.config.engine === 'custom' && !session.config.chat) || state === 'working' || state === 'waiting');

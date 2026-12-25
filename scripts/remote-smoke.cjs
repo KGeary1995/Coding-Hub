@@ -140,7 +140,7 @@ ${terminalFixture}
     await tile.locator('.session-attention').getByText('Approval requested: npm test', { exact: true }).waitFor();
     assert.equal(await page.locator('.tr-toast.waiting').count(), 0, 'A channel whose tile is on screen raises no desktop notice');
     // Needs you lists the approval with its exact request, on the computer and on the phone's channel list.
-    const needing = page.getByRole('region', { name: 'Needs you', exact: true }).getByRole('button'); assert.match(await needing.getAttribute('title'), /^CH2 [^]*Approval requested: npm test$/);
+    const needing = page.getByRole('region', { name: 'Needs you', exact: true }).locator('.tr-side-row'); assert.match(await needing.getAttribute('title'), /^CH2 [^]*Approval requested: npm test$/);
     await app.evaluate(({ BrowserWindow }, url) => { const list = new BrowserWindow({ width: 390, height: 844, show: true, title: 'phone-list' }); void list.loadURL(url); }, `http://127.0.0.1:${PORT}/#needs-you-check`);
     let listPage; for (let i = 0; i < 50 && !listPage; i++) { listPage = app.windows().find((item) => item.url().endsWith('#needs-you-check')); if (!listPage) await new Promise((resolve) => setTimeout(resolve, 100)); }
     listPage.setDefaultTimeout(20000); await listPage.locator('#needs-you').filter({ hasText: 'CH2 needs approval' }).filter({ hasText: 'Approval requested: npm test' }).waitFor(); await listPage.close();

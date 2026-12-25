@@ -45,7 +45,7 @@ import { useTerminalRow } from './tile/terminal-row';
 import { newTaskFor } from '../state/task-store';
 import { compact } from './shell/StatusBar';
 import { isAgentConfig, isChatEngineConfig, isChatRun } from '../../shared/types';
-import { closeAsks, ConfirmStep } from './ConfirmStep';
+import { closeAsks, ConfirmStep, finishAsks } from './ConfirmStep';
 import { openPreview, usePreviewStore } from '../state/preview-store';
 import { previewLabel } from '../../shared/app-preview';
 import { useChannel } from '../state/last-channel';
@@ -82,7 +82,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   const [stopping, setStopping] = useState(false);
   /** Close on a running channel asks first: it stops the agent mid-task, and the tile cannot be brought back. */
   const [confirmClose, setConfirmClose] = useState(false);
-  /** Mark finished asks first only where it would cut something short: a turn under way, or a program in a terminal. */
+  /** Mark finished asks first (finishAsks). */
   const [confirmFinish, setConfirmFinish] = useState(false);
   const usage = useHubStore((s) => usageFor(session, s.usage));
   // A Round Table is one channel running several agents: its tokens are every agent's, as in the status bar.
@@ -181,7 +181,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   // One channel fills the window: what it changed, and putting it away, are in its header rather than behind the controls.
   const large = focusedSessionId === session.id; const marked = useSidebar((s) => s.finished.includes(session.id)); const changesOpen = useSidebar((s) => s.changes);
   const finish = () => { setConfirmFinish(false); setStopping(true); void finishChannel(session.id, topic ?? name).finally(() => setStopping(false)); };
-  const askFinish = () => { if (session.status === 'running' && (shell || custom && !chat || state === 'working' || state === 'waiting')) setConfirmFinish(true); else finish(); };
+  const askFinish = () => { if (finishAsks(session, state)) setConfirmFinish(true); else finish(); };
   // Over a terminal channel's terminal rather than above it: in the flow it would shrink the terminal, and the CLI would
   // be resized and redraw as each approval prompt appears and again when it is answered.
   const attention = session.status === 'running' && session.attention ? <div className={`session-attention ${chat ? '' : 'over-terminal'}`} role="alert"><span aria-hidden="true">◆</span><span>{session.attention.message}</span></div> : null;

@@ -180,7 +180,8 @@ interface WorkspaceState {
   applyEvent: (event: SessionEvent) => void;
   /** The person answered: input sent at `sentAt` reached the CLI. A request that arrived after it stays. */
   clearAttention: (id: string, sentAt?: string) => void;
-  setRootDirectory: (directory: string) => void;
+  /** Null: no project is open. */
+  setRootDirectory: (directory: string | null) => void;
   setView: (view: NavigationView) => void;
   restoreRun: (run: SessionHistoryRun) => boolean;
   /** Adds a channel and leaves what the person looks at as it is (a phone may have added it): showAdded (sidebar.ts) shows the new one. */

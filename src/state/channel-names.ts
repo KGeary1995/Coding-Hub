@@ -17,6 +17,9 @@ export function clearTerminalTitle(sessionId: string) {
   useTitleStore.setState((state) => { const titles = { ...state.titles }; delete titles[sessionId]; return { titles }; });
 }
 
+/** Gives a channel the name the person typed; the workspace is left alone when it has it already. */
+export function renameChannel(id: string, title: string) { if (useWorkspaceStore.getState().sessions.some((session) => session.id === id && session.title !== title)) useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === id ? { ...session, title } : session) })); }
+
 /** The folder a channel works in: where it runs, else where it will start. */
 export const channelDirectory = (session: Session, rootDirectory: string | null) => session.runningCwd ?? (session.binding.mode === 'independent' ? session.binding.cwd : rootDirectory);
 

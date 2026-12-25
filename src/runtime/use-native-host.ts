@@ -106,7 +106,7 @@ import { sendToChannel } from './send-to-channel';
 import { loadPreviews, receivePreview } from '../state/preview-store';
 import { lookOf, useAgentStore } from '../state/agent-store';
 import { validResumeId } from '../../shared/agent-definition';
-import { channelDirectory } from '../state/channel-names';
+import { channelDirectory, renameChannel } from '../state/channel-names';
 import { rememberProjects } from './recent-projects';
 import { announceSyncedRules, rulesApplied, rulesOfFailure } from '../state/rules-notice';
 
@@ -480,7 +480,7 @@ export async function remoteSettings(change: RemoteChannelChange): Promise<strin
   if (session.config.engine === 'claude' && change.effort != null && !isClaudeEffort(change.effort)) return 'Choose a Claude Code effort level.';
   const moves = change.directory !== undefined && channelDirectory(session, useWorkspaceStore.getState().rootDirectory) !== change.directory;
   if (moves && (session.status === 'running' || session.status === 'starting')) return 'The folder changes only while the channel is stopped. Stop it, then choose again.';
-  if (change.title !== undefined && change.title !== session.title) useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((item) => item.id === session.id ? { ...item, title: change.title! } : item) }));
+  if (change.title !== undefined) renameChannel(session.id, change.title);
   if (moves) useWorkspaceStore.getState().updateBinding(session.id, { mode: 'independent', cwd: change.directory! });
   const agentChange = change.permissions !== undefined || change.model !== undefined || change.effort !== undefined;
   if (!isAgentConfig(session.config)) return agentChange ? 'A terminal channel has no agent settings.' : undefined;
