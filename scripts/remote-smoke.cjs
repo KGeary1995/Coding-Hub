@@ -264,7 +264,9 @@ else if (args.startsWith('serve --bg --https=443')) {
       // The person turns certificates on and returns: HTTPS is set up without another click.
       await fs.writeFile(state + '.certificates', '');
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await card.getByText('https://desk.example.ts.net/', { exact: true }).waitFor();
+      // Set up with a phone paired, the steps go; the address stays under How this works.
+      await card.locator('.storage-status').filter({ hasText: 'Ready' }).waitFor(); assert.equal(await card.locator('.phone-steps').count(), 0); assert.equal(await card.getByRole('button', { name: 'Pair a phone', exact: true }).count(), 1);
+      await card.getByText('How this works', { exact: true }).click(); await card.getByText('https://desk.example.ts.net/', { exact: true }).waitFor();
       assert.equal(await guide.count(), 0); assert.equal(await app.evaluate(() => globalThis.smokeDialogs), 1);
       await fs.rm(path.join(bin, 'tailscale'));
     }

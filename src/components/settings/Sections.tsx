@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useId, useState, type FocusEvent, type ReactNode } from 'react';
-import { ArrowLeft, Bell, BookOpen, ChevronRight, Cloud, Coins, Eye, GitPullRequest, Power, ScrollText, TerminalSquare } from 'lucide-react';
+import { ArrowLeft, Bell, BookOpen, ChevronRight, Coins, Eye, GitPullRequest, Power, ScrollText, TerminalSquare } from 'lucide-react';
 import type { PriceRate } from '../../../shared/hub';
 import type { SettingsSectionId } from '../../../shared/settings-index';
 import type { BotData } from '../../../shared/bots';
@@ -68,19 +68,18 @@ function TasksSection() {
   </>;
 }
 
+/** What reaches this computer from outside it: each card explains itself until it is set up, and then keeps to what it holds. */
 function DevicesSection() {
   const advanced = useAdvanced(); const syncKey = useSyncKey((state) => state.key); const folderId = useHubStore((state) => state.preferences.folderId);
   // The folder first, then the sync that uses it (until 1.65 the form saved both at once): the switch waits for a folder.
   const driveDirectory = useHubStore((state) => state.preferences.driveDirectory.trim()); const syncing = useHubStore((state) => Boolean(state.preferences.syncDevices));
   return <>
     <PhoneAccessCard /><OtherComputersCard /><AssistantsCard />
-    <SettingsCard title="Google Drive folder" icon={Cloud} caption="Settings, rules, templates, custom agents and usage follow you through this folder. Running channels and recorded output stay on each computer.">
+    <DeviceSyncCard asked={syncKey}>
       <PrefFolder field="driveDirectory" label="Local Drive folder" hint="Trace mirrors handoff notes into a subfolder; Drive for desktop uploads them." placeholder={MAC ? '/Users/you/Library/CloudStorage/GoogleDrive-you/My Drive/Coding Hub' : 'G:\\My Drive\\Coding Hub'} />
       <PrefSwitch field="syncDevices" on={(value) => Boolean(value)} disabled={!driveDirectory && !syncing} label="Sync settings, rules, templates and usage between computers" hint={driveDirectory ? 'Uses this Drive folder. Turn it on with the same folder on each computer.' : 'Choose a Local Drive folder first.'} />
       {advanced && <FieldRow advanced label="Drive folder ID" hint="For reference only." wide mono value={folderId} commit={(text) => /^[A-Za-z0-9_-]{1,200}$/.test(text.trim()) ? { value: text.trim() } : { error: 'Use the ID in the folder’s Drive address: letters, digits, - and _.' }} onSave={(next) => savePreferences({ folderId: next as string }, 'Drive folder ID', String(next) || 'None')} />}
-    </SettingsCard>
-    {/* Its state, the other computers and any conflict, once sync is on: the switch is in the Google Drive folder card. */}
-    <DeviceSyncCard key={syncKey} />
+    </DeviceSyncCard>
   </>;
 }
 
