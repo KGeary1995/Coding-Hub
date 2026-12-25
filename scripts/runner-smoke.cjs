@@ -98,9 +98,23 @@ async function keptChat() {
   await until(() => second.chats.some((event) => event.type === 'done'), 'the reply after the answer');
   if (!second.chats.some((event) => event.type === 'tool-result' && event.text === 'File written.')) throw new Error(`The answer did not reach the program: ${JSON.stringify(second.chats)}`);
   console.log('a new Trace took the chat up from its journal: the approval came back and its answer reached the same program');
-  await second.manager.stop(1, { sessionId: request.sessionId, runId: session.runId });
+
+  // A chat used all day: far more than the 32 MB its record may hold. Its quiet moments are checkpoints the record starts
+  // again from, so the next Trace still takes it up, mid-reply, instead of stopping it.
+  const ended = () => second.chats.filter((event) => event.type === 'done').length; const text = 'x'.repeat(190000);
+  for (let i = 0; i < 70; i++) { const before = ended(); second.manager.chat(1, { action: 'send', sessionId: request.sessionId, runId: session.runId, text, images: [] }); await until(() => ended() > before, 'a long reply'); }
+  second.manager.chat(1, { action: 'send', sessionId: request.sessionId, runId: session.runId, text: 'please write a file', images: [] });
+  await until(() => second.chats.filter((event) => event.type === 'permission').length === 1 + 1, 'the approval of the long chat');
+  await second.manager.dispose(false); second.held.close(); await new Promise((wake) => setTimeout(wake, 500));
+  const third = trace(); const long = await third.manager.start(1, request);
+  if (long.runId !== session.runId || long.pid !== session.pid || third.chats.some((event) => event.type === 'notice')) throw new Error(`The long chat was not taken up: ${JSON.stringify(third.chats.filter((event) => event.type === 'notice'))}`);
+  const again = third.chats.find((event) => event.type === 'permission'); if (!again) throw new Error('The long chat came back without its approval.');
+  third.manager.chat(1, { action: 'answer', sessionId: request.sessionId, runId: session.runId, requestId: again.requestId, allow: true });
+  await until(() => third.chats.some((event) => event.type === 'done'), 'the long chat to go on');
+  console.log('a chat far past the 32 MB its record may hold was still taken up, its approval open');
+  await third.manager.stop(1, { sessionId: request.sessionId, runId: session.runId });
   await until(() => !alive(session.pid), 'the chat to stop');
-  second.held.close();
+  third.held.close();
   console.log('Stop ended the kept chat');
 }
 

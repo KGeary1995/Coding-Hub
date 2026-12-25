@@ -172,6 +172,16 @@ describe('RunnerClient', () => {
     ptys[0].emit('{"live":1}\n'); await until(() => seen.length === 2); expect(seen[1]).toBe('{"live":1}\n');
   });
 
+  it('starts a chat\'s journal again from Trace\'s checkpoint, and says so when the runner is from an earlier Trace', async () => {
+    const { ptys, client } = await start(); const trace = await client(); expect(trace.checkpoints).toBe(true);
+    const chat = await trace.spawn({ ...request('chat-1'), pipe: true }); const at = Buffer.alloc(6); at.writeUIntBE(10, 0, 6);
+    chat.write('{"in":1}\n'); await until(() => ptys[0].written.length === 1); ptys[0].emit('{"out":1}\n{"out":2}\n');
+    expect(chat.checkpoint(Buffer.concat([at, Buffer.from('state')]))).toBe(true);
+    const journal = await trace.journal(chat.term);
+    expect(journal?.entries.map((entry) => [entry.dir, entry.data.toString()])).toEqual([['note', at.toString() + 'state'], ['out', '{"out":2}\n']]);
+    trace.checkpoints = false; expect(chat.checkpoint(at)).toBe(false);
+  });
+
   it('gives up on requests a runner that hangs does not answer, and stops a channel it starts too late', async () => {
     const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-runner-client-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-runner-client-${randomBytes(6).toString('hex')}.sock`);
     const seen: Frame[] = []; let socket!: net.Socket;

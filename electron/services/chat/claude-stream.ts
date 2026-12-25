@@ -68,7 +68,12 @@ export interface ChatStream {
    * section 19). Claude refusing that change stops the turn, with STRICT_REFUSED as a notice. Only Claude chats have it.
    */
   strictAsk?(on: boolean): void;
+  /** Its state as plain values, for a checkpoint (chat-tape.ts); null while anything is under way that only a replay can rebuild. A chat kept in the runner only (Claude Code, Codex). */
+  save?(): StreamState | null;
+  /** Puts back what `save` gave, into a stream just built as the first one was. */
+  restore?(state: StreamState): void;
 }
+export type StreamState = Record<string, unknown>;
 /** The notice a chat gives when Claude refused a lowering sent during a turn from Discord (Ask's default mode, or accept edits): that turn is stopped. */
 export const STRICT_REFUSED = 'Claude did not lower its permissions for this turn from Discord, so Trace stopped the turn.';
 
@@ -264,6 +269,17 @@ export class ClaudeStream implements ChatStream {
   }
   /** Requests still waiting when the run ends are closed in the window. */
   close() { this.release(false); this.watch(null); this.ending = null; this.owed = 0; this.waiting.clear(); for (const requestId of this.pending.keys()) this.emit({ type: 'permission-done', requestId }); this.pending.clear(); }
+
+  /**
+   * Every field that outlives a turn is here or must be empty (chat-tape.test.ts compares them all): a new one is
+   * added to one of the two, and a changed meaning raises CHECKPOINT_VERSION (chat-tape.ts).
+   */
+  save(): StreamState | null {
+    if (!this.initSeen || this.owed || this.waiting.size || this.pending.size || this.modeRequests.size || this.settings || this.agents || this.held || this.timer || this.lost || this.ending) return null;
+    const { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming } = this;
+    return { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, limitsSaid: [...this.limitsSaid], subagentSteps: [...this.subagentSteps] };
+  }
+  restore({ limitsSaid, subagentSteps, ...plain }: StreamState) { Object.assign(this, plain); this.limitsSaid = new Set(limitsSaid as string[]); this.subagentSteps = new Map(subagentSteps as [string, number][]); }
 
   /** Output from Claude: complete lines are parsed, a partial line waits for the rest. */
   push(data: string) { readLines(this.lines, data, 'Claude Code', this.emit, (message) => this.read(message)); }

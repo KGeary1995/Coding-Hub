@@ -1,7 +1,7 @@
 import type { ChatImage, StopBy } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import type { JournalEntry } from '../runner/journal';
-import type { ChatStream } from './claude-stream';
+import type { ChatStream, StreamState } from './claude-stream';
 
 /**
  * A chat kept in the background runner, taken up again by a Trace that opens later (docs/background-runner.md,
@@ -17,13 +17,25 @@ import type { ChatStream } from './claude-stream';
  *
  * What the replay writes must be exactly what the journal says Trace wrote; otherwise the chat is not taken up (Trace
  * stops it and starts its conversation again), so a change to a stream that a replay cannot follow is caught, not guessed.
+ *
+ * A chat used all day would outgrow the journal (JOURNAL_BYTES), so once CHECKPOINT_BYTES have gone by, the next moment
+ * with nothing under way is a checkpoint: the stream's state as plain values, which the runner puts in place of everything
+ * before it. A replay then starts from that state.
  */
 
 /** What Trace did to a chat's stream, as a note says it. `timer`: a timer the stream set went off (its number, from 1). `table`: the chat sat at a Round Table, whose state a replay cannot rebuild. */
 export type ChatAction =
   | { do: 'start' } | { do: 'send'; text: string; images: ChatImage[] } | { do: 'compact' } | { do: 'interrupt'; by?: StopBy }
   | { do: 'answer'; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string>; reason?: string }
+  | { do: 'checkpoint'; state: ChatCheckpoint }
   | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'timer'; n: number } | { do: 'table' };
+
+/** How much a chat's journal grows before its next quiet moment is a checkpoint: an eighth of JOURNAL_BYTES, so a short chat is replayed whole and a long reply still has room. */
+export const CHECKPOINT_BYTES = 4 * 1024 * 1024;
+/** Raised when a saved field of a stream changes its meaning: a checkpoint of another version is not taken up. */
+export const CHECKPOINT_VERSION = 1;
+/** A chat at a quiet moment. `ids`, `timers`, `watches`: how many its seed and its tape had made. `shown`: what the window needs again, PtyManager's own. */
+export interface ChatCheckpoint { v: number; stream: StreamState; ids: number; timers: number; watches: number; shown: Record<string, unknown> }
 
 /**
  * The timers a stream sets (Claude's wait for a held reply's end): a replay sets them where the first run did and fires
@@ -39,7 +51,8 @@ export const SEED = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
  * The ids a stream gives its requests and messages, made from a seed kept with the run, so a replay makes the same ones
  * in the same order. Each is a UUID: the seed's first 74 random bits (with its version and variant) and a count.
  */
-export function seededIds(seed: string): () => string { const head = seed.slice(0, 24); let count = 0; return () => `${head}${(++count).toString(16).padStart(12, '0')}`; }
+export interface SeededIds { (): string; count: number }
+export function seededIds(seed: string): SeededIds { const head = seed.slice(0, 24); const next: SeededIds = Object.assign(() => `${head}${(++next.count).toString(16).padStart(12, '0')}`, { count: 0 }); return next; }
 
 /** Why a kept chat could not be taken up, as its notice says. */
 export type ReplayFailure = 'table' | 'drift';
@@ -50,34 +63,49 @@ export class ChatTape {
   private seen = 0; private timerCount = 0; private watchCount = 0;
   /** While a journal is replayed: what the stream wrote, and the timers it set that have not gone off. */
   private replaying: { written: string[]; timers: Map<number, Timer> } | null = null;
-  constructor(private note: (bytes: Buffer) => void) {}
+  /** Timers set and not gone off, and what the journal has grown by since its start or last checkpoint. */
+  private armed = new Set<Timer>(); private grown = 0; private table = false;
+  /**
+   * `checkpoint`: sends one to the runner (false: that runner has none, and the journal is kept whole as before), with the
+   * chat's own `ids`, and what `shown` gives for the window, null while the chat is not at rest for Trace.
+   */
+  constructor(private note: (bytes: Buffer) => void, private saving?: { checkpoint: (bytes: Buffer) => boolean; ids: SeededIds; shown: () => Record<string, unknown> | null }) {}
+
+  /** The stream's state in place of the journal so far, if it is time and nothing is under way. Only right after a whole line. */
+  private save(stream: ChatStream) {
+    if (!this.saving || this.replaying || this.table || this.grown < CHECKPOINT_BYTES || this.armed.size) return;
+    const state = stream.save?.(); const shown = state ? this.saving.shown() : null; if (!state || !shown) return;
+    const action: ChatAction = { do: 'checkpoint', state: { v: CHECKPOINT_VERSION, stream: state, ids: this.saving.ids.count, timers: this.timerCount, watches: this.watchCount, shown } };
+    try { if (this.saving.checkpoint(this.bytes(action))) this.grown = 0; else this.saving = undefined; } catch { /* The runner went away: the run ends with it. */ }
+  }
+  private bytes(action: ChatAction) { const at = Buffer.alloc(6); at.writeUIntBE(Math.min(this.seen, 2 ** 48 - 1), 0, 6); return Buffer.concat([at, Buffer.from(JSON.stringify(action), 'utf8')]); }
 
   /** A note at this point of the chat. Not while replaying: the journal has it already. */
   record(action: ChatAction) {
     if (this.replaying) return;
-    const at = Buffer.alloc(6); at.writeUIntBE(Math.min(this.seen, 2 ** 48 - 1), 0, 6);
-    try { this.note(Buffer.concat([at, Buffer.from(JSON.stringify(action), 'utf8')])); } catch { /* The runner went away: the run ends with it. */ }
+    const bytes = this.bytes(action); this.grown += bytes.length; if (action.do === 'table') this.table = true;
+    try { this.note(bytes); } catch { /* The runner went away: the run ends with it. */ }
   }
   /** A line the stream writes: kept to compare while replaying (true), else to be written. */
-  captured(line: string) { if (!this.replaying) return false; this.replaying.written.push(line); return true; }
+  captured(line: string) { if (!this.replaying) { this.grown += Buffer.byteLength(line, 'utf8'); return false; } this.replaying.written.push(line); return true; }
 
   /** Timers whose going off is noted, so a replay fires each at the same point; numbered in the order they are set. */
   readonly timers: ChatTimers = {
     set: (run, ms, series) => {
-      const handle: Timer = { n: series ? -++this.watchCount : ++this.timerCount, run, ms };
+      const handle: Timer = { n: series ? -++this.watchCount : ++this.timerCount, run, ms }; this.armed.add(handle);
       if (this.replaying) this.replaying.timers.set(handle.n, handle); else this.arm(handle);
       return handle;
     },
-    clear: (handle) => { const timer = handle as Timer | null; if (!timer) return; if (timer.timer) clearTimeout(timer.timer); this.replaying?.timers.delete(timer.n); },
+    clear: (handle) => { const timer = handle as Timer | null; if (!timer) return; this.armed.delete(timer); if (timer.timer) clearTimeout(timer.timer); this.replaying?.timers.delete(timer.n); },
   };
-  private arm(handle: Timer) { handle.timer = setTimeout(() => { this.record({ do: 'timer', n: handle.n }); handle.run(); }, handle.ms); handle.timer.unref?.(); }
+  private arm(handle: Timer) { handle.timer = setTimeout(() => { this.armed.delete(handle); this.record({ do: 'timer', n: handle.n }); handle.run(); }, handle.ms); handle.timer.unref?.(); }
 
   /** The program's output for the stream, a line at a time, counted. */
-  push(stream: Pick<ChatStream, 'push'>, data: string) {
+  push(stream: ChatStream, data: string) {
     let start = 0;
     while (start < data.length) {
       const end = data.indexOf('\n', start); const piece = end < 0 ? data.slice(start) : data.slice(start, end + 1);
-      start += piece.length; this.seen += Buffer.byteLength(piece, 'utf8'); stream.push(piece);
+      const size = Buffer.byteLength(piece, 'utf8'); start += piece.length; this.seen += size; this.grown += size; stream.push(piece); if (end >= 0) this.save(stream);
     }
   }
 
@@ -94,6 +122,7 @@ export class ChatTape {
       pendingFile: (id) => stream.pendingFile?.(id),
       close: () => stream.close(),
       push: (data) => this.push(stream, data),
+      ...(stream.restore ? { restore: (state: StreamState) => stream.restore!(state) } : {}),
       ...(stream.awaiting ? { awaiting: () => stream.awaiting!() } : {}),
       ...(stream.compact ? { compact: () => { this.record({ do: 'compact' }); return stream.compact!(); } } : {}),
       ...(stream.strictAsk ? { strictAsk: (value: boolean) => { this.record({ do: 'strict', value }); stream.strictAsk!(value); } } : {}),
@@ -105,28 +134,33 @@ export class ChatTape {
    * Replays a kept chat's journal into its wrapped stream (built again as it first was: the same seed, level and
    * options). `act` does what a note says, as PtyManager did it (with its own state); Trace's writes are kept, not sent.
    * Then the stream is live, and the timers still waiting are set for real. Returns why it could not, or null.
+   * A journal that starts at a checkpoint is replayed from that state, its output counted from there.
    */
   replay(entries: JournalEntry[], stream: ChatStream, act: (action: ChatAction) => void): ReplayFailure | null {
     const output = Buffer.concat(entries.filter((entry) => entry.dir === 'out').map((entry) => entry.data));
     const sent = Buffer.concat(entries.filter((entry) => entry.dir === 'in').map((entry) => entry.data)).toString('utf8');
-    const decoder = new TextDecoder('utf-8'); let fed = 0;
+    const decoder = new TextDecoder('utf-8'); let from = 0; let fed = 0;
     const replaying = this.replaying = { written: [] as string[], timers: new Map<number, Timer>() };
-    const feed = (to: number) => { if (to < fed || to > output.length) throw new Error('A note is out of place.'); if (to > fed) { const text = decoder.decode(output.subarray(fed, to), { stream: true }); fed = to; stream.push(text); } };
+    const feed = (to: number) => { if (to < fed || to > from + output.length) throw new Error('A note is out of place.'); if (to > fed) { const text = decoder.decode(output.subarray(fed - from, to - from), { stream: true }); fed = to; stream.push(text); } };
     try {
       for (const entry of entries) {
         if (entry.dir !== 'note') continue;
         if (entry.data.length < 6) return 'drift';
         const action = JSON.parse(entry.data.subarray(6).toString('utf8')) as ChatAction;
         if (action.do === 'table') return 'table';
+        if (action.do === 'checkpoint') {
+          if (entry !== entries[0] || action.state.v !== CHECKPOINT_VERSION || !stream.restore || !this.saving) return 'drift';
+          from = fed = entry.data.readUIntBE(0, 6); stream.restore(action.state.stream); this.saving.ids.count = action.state.ids; this.timerCount = action.state.timers; this.watchCount = action.state.watches; act(action); continue;
+        }
         feed(entry.data.readUIntBE(0, 6));
-        if (action.do === 'timer') { const timer = replaying.timers.get(action.n); if (!timer) return 'drift'; replaying.timers.delete(action.n); timer.run(); }
+        if (action.do === 'timer') { const timer = replaying.timers.get(action.n); if (!timer) return 'drift'; replaying.timers.delete(action.n); this.armed.delete(timer); timer.run(); }
         else act(action);
       }
-      feed(output.length);
+      feed(from + output.length);
       if (replaying.written.join('') !== sent) return 'drift';
     } catch { return 'drift'; }
     finally { this.replaying = null; }
-    this.seen = fed;
+    this.seen = fed; this.grown = entries.reduce((sum, entry) => sum + entry.data.length, 0);
     for (const timer of replaying.timers.values()) this.arm(timer);
     return null;
   }

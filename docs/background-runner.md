@@ -217,7 +217,16 @@ The turn goes on in the program while Trace is closed, and the journal keeps wha
 
 The cap is 32 MB a chat (`JOURNAL_BYTES`; 384 MB for twelve chats), the owner's figure: 8 MB until 1.71.2, which a busy chat kept all day passed. It is counted as the `journal` frame carries it (each entry's 5-byte head too), so a full journal fits in one frame (`MAX_FRAME_BYTES`, 40 MB from 1.71.2; 16 MB before). Notes count too, and a message's images are in both its note and what Trace wrote, so images reach the cap sooner.
 
-A journal that passes the cap is dropped and marked overflowed, because a replay needs it from the start. Such a chat goes on running, but when Trace opens again it is not taken up. Instead Trace:
+**Checkpoints** (after 1.97.0). Up to 1.97.0 the journal held everything since the chat's start, so any chat used for long passed the cap and was stopped and started again at each update or quit. Now, once a journal has grown by 4 MB (`CHECKPOINT_BYTES`), Trace's next quiet moment is a checkpoint:
+- **When:** right after a whole line of output, with nothing under way: no turn, message waiting, approval, question, subagent, timer or unanswered request, no Round Table (nor one earlier in the chat), and no permissions a routine or Discord lowered (`ClaudeStream.save`, `CodexStream.save`, `shown` in `attachChat`).
+- **What:** the stream's state as plain values, how many ids and timers were made, and what the window needs again (`ready`, a refused change of permissions, the context window, the commands). `CHECKPOINT_VERSION` is raised when a saved field changes its meaning; a checkpoint of another version is not taken up.
+- **In the runner:** a frame of its own (`checkpoint`, 24), which starts with `at` as a note does. `Journal.checkpoint` drops everything before it and keeps the output after `at`, which Trace had not read yet. The runner reads nothing else of it. A journal that had passed the cap starts again there.
+- **No new protocol:** a runner that has it says `checkpoints: true` in its welcome. A runner from an earlier Trace keeps the journal whole, as before, and its chats still meet the cap, until its last channel ends (**Stop all channels and quit** does that at once).
+- **Per engine:** Claude Code and Codex. Gemini chats are not kept in the runner, so they have no journal.
+
+What can still pass the cap is a single stretch of more than about 28 MB with no quiet moment in it.
+
+A journal that passes the cap is dropped and marked overflowed, because a replay needs all of it. Such a chat goes on running, but when Trace opens again it is not taken up. Instead Trace:
 1. stops it (its process tree, as Stop does);
 2. starts the channel again as after a quit, on its saved conversation;
 3. says so in its thread.
@@ -275,7 +284,8 @@ real runner**.
   - the runner's order against Trace's (a message sent as a reply ended);
   - a timer that went off before the quit fires once, and one still waiting is set for real;
   - a replay that writes something else, and a `table` note, are refused;
-  - a Codex chat with a steered message and an approval.
+  - a Codex chat with a steered message and an approval;
+  - checkpoints, Claude's and Codex's: not made during a turn or with a subagent or approval open, every field of the stream the same after a replay from one, and a field added to a stream but not saved fails the test.
 - **`electron/services/runner/journal.test.ts`, `client.test.ts`:** notes in the journal; output held from the journal until the replayed chat listens, none given twice.
 - **`electron/services/cli/pty-manager.test.ts`** (`chats kept in the background runner`), with the fixture CLI behind a stand-in runner, through two restarts:
   - the approval comes back with Needs you, and its answer reaches the same program;
@@ -284,13 +294,13 @@ real runner**.
   - later actions are noted for the next restart;
   - an overflowed journal stops the chat, starts it again, and says why;
   - with the preference off, nothing starts there.
-- **`npm run test:runner`:** the real runner from its kit, Trace's own `PtyManager` and `BackgroundRunner`, and the fixture CLI. A chat with an approval open is kept through a quit, a new Trace takes it up, and the answer reaches the same program.
+- **`npm run test:runner`:** the real runner from its kit, Trace's own `PtyManager` and `BackgroundRunner`, and the fixture CLI. A chat with an approval open is kept through a quit, a new Trace takes it up, and the answer reaches the same program. The chat then goes far past 32 MB, and is still taken up with an approval open (without checkpoints, the same run gives the notice).
 
 ### Not tried yet
 
 - A real Claude Code or Codex chat kept through a real quit, crash or update of the installed app, on Windows and on a Mac.
 - A Mac update with kept chats (section 3: from 2026-12-08 the runner keeps them through it, as on Windows).
-- A long chat near the 32 MB cap, and how long the replay of a large journal takes. It runs on the main process once, when the channel is taken up.
+- How long the replay of a journal near the 32 MB cap takes in the installed app. It runs on the main process once, when the channel is taken up.
 
 ## 11. Bot routines in the runner (docs/bots.md, section 4.4)
 

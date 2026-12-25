@@ -136,7 +136,7 @@ export interface HeldMeta { session: RunningSession; nativeKey?: string; config:
  */
 export interface HeldChat { seed: string; level: PermissionLevel; codex?: Omit<CodexThreadOptions, 'ids'> }
 /** A chat process in the runner: Trace's notes go into its journal. */
-export type NotedChat = ChatProcess & { note(bytes: Buffer): void };
+export type NotedChat = ChatProcess & { note(bytes: Buffer): void; /** Its state now, for the journal to start again from; false when that runner cannot (chat-tape.ts). */ checkpoint?(bytes: Buffer): boolean };
 /** A run the runner kept while Trace was closed. A chat comes with its journal (null when it could not be read) instead of a tail. */
 export interface HeldRun { pty: IPty; meta: HeldMeta; tail: string; journal?: { overflowed: boolean; entries: JournalEntry[] } | null }
 /** A held terminal that can say its output was skipped (runner/client.ts's RunnerPty): `kept` is all it kept, to draw again. */
@@ -719,7 +719,7 @@ export class PtyManager {
       this.runs.set(request.sessionId, run); prepared = null; if (chat) run.config = request.config;
       if (isSideConfig(request.config)) run.side = true;
       if (oneShot) run.oneShot = oneShot;
-      if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, note: (bytes) => (held as unknown as NotedChat).note(bytes) } : undefined);
+      if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, pty: held as unknown as NotedChat } : undefined);
       else this.watchTerminal(run);
       // A side question is asked in Claude's plan mode (Codex's read-only sandbox), whatever the channel's permissions: it must not change the files the conversation it came from is working on.
       if (run.side) run.chat?.setReadOnly(true);
@@ -831,9 +831,13 @@ export class PtyManager {
    * journal (chat-tape.ts). `journal`: such a chat taken up again; it is replayed instead of started, and the result is
    * what the window needs (Replayed), or why it could not be (ReplayFailure). Otherwise null.
    */
-  private attachChat(run: ManagedRun, child: ChatProcess, protocol: { codex?: CodexThreadOptions; gemini?: { cwd: string; model: string; resumeId?: string }; acp?: { cwd: string; model: string; resumeId?: string; forkOf?: string; agent: AcpAgent } }, permissions: PermissionLevel, kept?: { seed: string; note: (bytes: Buffer) => void }, journal?: JournalEntry[]): Replayed | ReplayFailure | null {
+  private attachChat(run: ManagedRun, child: ChatProcess, protocol: { codex?: CodexThreadOptions; gemini?: { cwd: string; model: string; resumeId?: string }; acp?: { cwd: string; model: string; resumeId?: string; forkOf?: string; agent: AcpAgent } }, permissions: PermissionLevel, kept?: { seed: string; pty: NotedChat }, journal?: JournalEntry[]): Replayed | ReplayFailure | null {
     const { sessionId, runId } = run.session;
-    const tape = kept ? run.tape = new ChatTape(kept.note) : undefined;
+    const ids = kept ? seededIds(kept.seed) : undefined;
+    // What the window needs again once the chat is taken up, for a checkpoint: only with no turn, table or lowered permissions of Trace's own under way.
+    let shown: Omit<Replayed, 'open' | 'live'> = {};
+    const tape = kept ? run.tape = new ChatTape((bytes) => kept.pty.note(bytes), { ids: ids!, checkpoint: (bytes) => kept.pty.checkpoint?.(bytes) ?? false,
+      shown: () => run.turnOpen || run.stopped || run.strict || run.restoreLevel !== undefined || run.open?.size || this.caps.has(sessionId) || this.leadsTableOrSeat(runId) ? null : { ...shown } }) : undefined;
     const write = (line: string) => { if (tape?.captured(line)) return; try { child.write(line); } catch { /* Exited. */ } };
     // While a journal is replayed, its events change only the run's own state (as chatRequest's would), and what the
     // window needs once the chat is taken up is kept: nothing reaches the window, tables, alerts or usage twice.
@@ -844,9 +848,9 @@ export class PtyManager {
         if (!quiet) { run.suggesting?.cancel(); run.suggesting = undefined; run.lastAsk = event.text; run.lastReply = ''; this.capSend(run, event.text); }
         run.turnOpen = true; run.stopped = false;
       }
+      if (tape) { if (event.type === 'ready') shown.ready = event; else if (event.type === 'permissions') shown.permissions = event; else if (event.type === 'context-window') shown.contextWindow = event; else if (event.type === 'commands') shown.commands = event; }
       if (quiet) {
         if (event.type === 'done') { run.turnOpen = false; run.stopped = false; }
-        else if (event.type === 'ready') quiet.ready = event; else if (event.type === 'permissions') quiet.permissions = event; else if (event.type === 'context-window') quiet.contextWindow = event; else if (event.type === 'commands') quiet.commands = event;
         else if (event.type === 'permission') quiet.open.set(event.requestId, event); else if (event.type === 'permission-done') quiet.open.delete(event.requestId);
         return;
       }
@@ -883,7 +887,6 @@ export class PtyManager {
       if (event.type !== 'permission') { try { this.tables.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } try { this.chains.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } }
       if (event.type === 'done' && !event.isError) this.suggestFor(run);
     };
-    const ids = kept ? seededIds(kept.seed) : undefined;
     // Claude's settings response may contain private configuration. Keep it out of runner journals.
     const showEffort = !kept && !run.side && !run.oneShot;
     const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, safeCommands: this.dependencies.safeActions?.() !== false }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), ...(protocol.acp.forkOf ? { forkOf: protocol.acp.forkOf } : {}), ...(run.agentId === HERMES_ID ? { onTurn: (id: string, running: boolean) => this.hermesTurn(run, id, running) } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers, showEffort);
@@ -895,11 +898,11 @@ export class PtyManager {
       child.onStderr((data) => { run.outputTail = (run.outputTail + data).slice(-OUTPUT_TAIL); });
     };
     if (!journal || !tape) { listen(); stream.start(); return null; }
-    const failure = tape.replay(journal, stream, (action) => this.redo(run, action));
+    const failure = tape.replay(journal, stream, (action) => { if (action.do === 'checkpoint') shown = { ...action.state.shown }; else this.redo(run, action); });
     if (failure) return failure;
     // Live from here: what the program wrote after its journal was read waits in the runner's pty for this listener,
     // attached by adoptChat once the run is registered and the window has it (an approval or a done in it is not lost).
-    const replayed = quiet!; quiet = null; replayed.live = listen; return replayed;
+    const replayed: Replayed = { ...quiet!, ...shown }; quiet = null; replayed.live = listen; return replayed;
   }
 
   /**
@@ -1014,10 +1017,10 @@ export class PtyManager {
     let resolveExit!: () => void; const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
     const run: ManagedRun = { owner, session, pty, ...(meta.nativeKey ? { nativeKey: meta.nativeKey } : {}), outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, held: true, ...(typeof meta.launchStamp === 'string' ? { stamp: meta.launchStamp } : {}), config };
     const usable = journal && !journal.overflowed && kept && SEED.test(kept.seed) && isChatRun(config) && (config.engine === 'claude' || (config.engine === 'codex' && kept.codex));
-    const replayed = usable ? this.attachChat(run, pty as ChatProcess, config.engine === 'codex' ? { codex: kept.codex! } : {}, kept.level, { seed: kept.seed, note: (bytes) => (pty as unknown as NotedChat).note(bytes) }, journal.entries) : null;
+    const replayed = usable ? this.attachChat(run, pty as ChatProcess, config.engine === 'codex' ? { codex: kept.codex! } : {}, kept.level, { seed: kept.seed, pty: pty as unknown as NotedChat }, journal.entries) : null;
     if (!replayed || typeof replayed === 'string') {
       await this.discard(pty);
-      const why = !journal ? 'what it did meanwhile could not be read' : journal.overflowed ? `what it did meanwhile passed the ${JOURNAL_BYTES / 1024 / 1024} MB Trace keeps for a chat` : replayed === 'table' ? 'it was at a Round Table' : 'Trace could not follow what it did meanwhile';
+      const why = !journal ? 'what it did meanwhile could not be read' : journal.overflowed ? `its record passed the ${JOURNAL_BYTES / 1024 / 1024} MB Trace keeps for a chat` : replayed === 'table' ? 'it was at a Round Table' : 'Trace could not follow what it did meanwhile';
       return `This chat kept running while Trace was closed, but Trace could not take it up (${why}), so it stopped it and started the conversation again. A reply it was writing then was cut off.`;
     }
     this.runs.set(session.sessionId, run); if (replayed.ready) this.rememberReady(run, replayed.ready); if (replayed.open.size) run.open = new Map(replayed.open);
