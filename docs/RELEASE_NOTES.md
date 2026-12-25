@@ -1,5 +1,28 @@
 ## What's new
 
+1.99.0 gives Trace a sidebar with your projects, lets you start a channel by typing what you want done, and keeps chats going through an update.
+
+**The sidebar**
+
+- **Everything is grouped by project.** The sidebar replaces the tabs at the top and most of the bar at the bottom. Each project lists its channels, with what each is about, its state and its agent. Click a channel to see it large, or use the grid button to see all of them.
+- **Needs you is at the top.** Whatever waits for you moves there and goes back once you answer: channels and bots, on this computer and on your other connected ones.
+- **Plan limits and today's usage stay in view** at the foot of the sidebar.
+- **Start by typing.** **New channel** (Ctrl+N, or Cmd+N on a Mac) asks what you want done. Pick the project, agent, account and permissions under the message, then press Enter. Trace remembers your choices, except Full access. The menu beside it still has terminals, chats and Round Tables.
+- **Start on another computer.** With another computer connected, choose it in New channel. The channel uses that computer's own account and works in the project's folder.
+- **Mark finished.** This stops a channel and puts it away under its project, with Undo. Write to it to bring it back. When all twelve places are taken, a new channel closes the one you finished longest ago; its conversation stays in Session history.
+- **Bots** have one line in their project. **Changes**, **Files**, **Tasks**, **Bots**, **Usage** and the other pages are under **More**.
+- **More room.** The button at the top hides the sidebar.
+
+**Chats through an update**
+
+- **New versions of the background part are used at once.** The part of Trace that keeps channels running also kept running itself through updates, so 1.98.0's fix for long chats was not used until you restarted the computer. New chats now use the new version straight away. Channels that were already running stay on the old one until they end.
+- **A chat that is cut off goes on by itself.** If Trace cannot pick up a Claude Code or Codex chat after an update, it starts it again and asks it to continue. Before, the chat waited until you wrote to it. Gemini chats already did this.
+- **The update question is accurate.** It no longer says "Keeps running" for a chat that will be started again. On a Mac, do not open Trace while it installs: that stops the install. It opens by itself.
+
+**This update** can still start your longest chats again, one last time. They are then asked to go on.
+
+**Not tested yet.** The sidebar with two real computers, and a real update with chats at work.
+
 1.98.0 keeps long chats running through updates, keeps your computer reachable from your phone, and gives the Trace connector accounts and fewer approvals.
 
 **Do this once after updating:** choose **Stop all channels and quit**, then open Trace again. Until then, channels that kept running through the update still have the old limit on long chats.

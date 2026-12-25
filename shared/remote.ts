@@ -344,7 +344,7 @@ export type LinkedUpdateAnswer =
  */
 export interface LinkedBotChat { botId: string; name: string; team?: string; busy: boolean; waiting: string | null }
 export interface LinkedBots { bots: number; running: LinkedBotChat[] }
-/** A bot that waits for the person outside its chat (GET /api/bot-asks, after 1.98.0), every agent's bots included: `asks` in that computer's own words (shared/bot-teams.ts `botAsks`). */
+/** A bot that waits for the person outside its chat (GET /api/bot-asks, from 1.99.0), every agent's bots included: `asks` in that computer's own words (shared/bot-teams.ts `botAsks`). */
 export interface RemoteBotAsk { botId: string; name: string; team?: string; asks: string }
 /** What a computer's bots are doing and wait for, as this window last read it (src/runtime/linked-bots.ts). */
 export interface LinkedBotNews extends LinkedBots { asks: RemoteBotAsk[] }

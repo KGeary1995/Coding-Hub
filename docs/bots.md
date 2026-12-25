@@ -3571,11 +3571,11 @@ computer already answers a linked computer's key (it may always start agents).
 running on MacBook: **Vera (Coding-Hub)** needs you ("Approve Write: notes.txt"); **Scout** is replying. Bots' chats are
 not channels, so this tab has no tile for them: open one from Bots." It is read with one small route,
 `/api/bot-chats` (`linked-bot-chats`, `LinkedComputers.botChats`), as the computer connects and every 30 seconds
-(after 1.98.0 whichever page is open, since Needs you lists them too), never while Trace's window is hidden (`useLinkedBotNews`,
+(from 1.99.0 whichever page is open, since Needs you lists them too), never while Trace's window is hidden (`useLinkedBotNews`,
 `src/runtime/linked-bots.ts`). A chat that is still a channel there is
 left out: it is among its channels.
 
-**Needs you** (after 1.98.0). In the sidebar and the status bar, that computer's bots that wait are listed as this one's
+**Needs you** (from 1.99.0). In the sidebar and the status bar, that computer's bots that wait are listed as this one's
 are, each once (`botsWaiting`, `src/state/needs-you.ts`): a chat that asks something, else lessons, skills or a problem. The
 second kind is a small read of its own, **`GET /api/bot-asks`** (every paired device): `{ botId, name, team?, asks }` for each bot
 that has one, in the words of `botAsks`, Gemini CLI's bots included (they have no chat, so `/api/bot-chats` leaves them out).

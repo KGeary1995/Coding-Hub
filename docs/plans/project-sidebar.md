@@ -1,6 +1,6 @@
 # The project sidebar and starting by typing
 
-Status: **built** (2026-12-24, after 1.98.0), from the mock-up the owner chose in [design/proposals-sidebar-2026-12](../design/proposals-sidebar-2026-12/index.html). Not yet released.
+Status: **built** (2026-12-24, released in 1.99.0), from the mock-up the owner chose in [design/proposals-sidebar-2026-12](../design/proposals-sidebar-2026-12/index.html).
 
 ## Why
 
