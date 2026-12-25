@@ -46,7 +46,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   await tile.getByLabel('Cloud environment ID').fill('env_fixture');
   await app.evaluate(({dialog})=>{dialog.showMessageBox=async(_parent,options)=>({response:options?.title==='Cloud terminal'&&options.detail.includes('env_fixture')?1:0,checkboxChecked:false});});
   await tile.getByRole('button',{name:'Review cloud launch'}).click();
-  await page.waitForFunction(()=>window.events.some(event=>event.data?.includes('CLOUD_ARGS:["--cloud","--env","env_fixture"]')));
+  // Joined, without control sequences: a terminal may give one line in two pieces, and this wait ran out once on Windows (2026-12-24).
+  await page.waitForFunction(()=>window.events.filter(event=>event.type==='data').map(event=>event.data).join('').replace(/\x1b\[[0-9;?]*[A-Za-z]|[\r\n]/g,'').includes('CLOUD_ARGS:["--cloud","--env","env_fixture"]'),null,{timeout:40000});
   await tile.locator('.tr-tile-model').filter({hasText:'Cloud terminal'}).waitFor({state:'attached'});
   await (await tileControl(tile,'Stop')).click();
   await tile.getByRole('button',{name:'Start locally',exact:true}).click();

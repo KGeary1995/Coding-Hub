@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
-const { startTable, tileControl } = require('./lib/navigate.cjs');
+const { startTable, tileControl, showGrid } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 if (process.platform !== 'win32') { console.log('SKIP: paste smoke runs on Windows only (the system clipboard is set through Windows Forms).'); process.exit(0); }
@@ -54,7 +54,7 @@ const hex = (text) => Buffer.from(text).toString('hex');
   try {
     app = await _electron.launch({ executablePath: require('electron'), args: ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'], env });
     const page = await app.firstWindow(); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
-    await page.getByRole('button', { name: 'Use channels without a project', exact: true }).click();
+    await page.getByRole('button', { name: 'Use channels without a project', exact: true }).click(); await showGrid(page);
 
     const tile = page.locator('.session-tile').first(); await useFolder(tile);
     await tile.getByRole('button', { name: 'Start channel', exact: true }).click();
