@@ -14,7 +14,10 @@ import { sideEvent, watchSideChats } from './side-chat';
 import { applyBotChats, botChatEvent, botChatReplied, loadBotChats, watchBotDrafts, watchBotTiles } from '../state/bot-chats';
 import { openBotPage } from '../state/bot-store';
 import { applyChatEvent, chatEnded, chatStarted } from '../state/chat-store';
-import { arrangeTiles, channelsFullNote, channelsOf, createSession, hiddenSeats, resumeConfig, RESUMED_TITLE, leadOf, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
+import { useSidebar } from '../state/sidebar';
+import { roomNote } from './finish-channel';
+import { showLinkedChannel } from '../state/linked-store';
+import { arrangeTiles, channelsOf, createSession, hiddenSeats, resumeConfig, RESUMED_TITLE, leadOf, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
 import { focusTerminal, onWebGLContextLost, releaseRemovedTerminals, routeTerminalEvent, terminalDimensions } from './terminals';
 import { reportWindowHealth } from './window-health';
 import { hubCall, useHubStore } from '../state/hub-store';
@@ -217,11 +220,12 @@ export function useNativeHost() {
     // "Seen" is shared (herdr's idea): the host publishes which channels show Replied, and a phone or linked computer that
     // looks at one clears it here. The whole set goes each time it changes, so a reloaded window also clears what it no longer shows.
     // With it go the channels the tiles show Ready or with a plan at review (remoteTurns), so phones and linked computers
-    // show the tiles' own state (1.72); a chat's turn is in the chat store, so its changes publish too.
+    // show the tiles' own state (1.72); a chat's turn is in the chat store, so its changes publish too. The channels marked
+    // finished go as well (sidebar.ts): the host counts their places as free, and the other screens put them away too.
     let shownDone: string | null = null;
-    const publishDone = () => { const sessions = useWorkspaceStore.getState().sessions; const ids = doneChannels(sessions); const turns = remoteTurns(sessions); const key = JSON.stringify([ids, turns]); if (key === shownDone) return; shownDone = key; void host.channelsDone({ sessionIds: ids, ...turns }).catch(() => { shownDone = null; }); };
-    publishDone(); const unsubscribeWorkspaceDone = useWorkspaceStore.subscribe(publishDone); const unsubscribeChatDone = useChatStore.subscribe(publishDone);
-    const unsubscribeDone = () => { unsubscribeWorkspaceDone(); unsubscribeChatDone(); };
+    const publishDone = () => { const sessions = useWorkspaceStore.getState().sessions; const ids = doneChannels(sessions); const turns = remoteTurns(sessions); const finished = useSidebar.getState().finished.filter((id) => sessions.some((session) => session.id === id)); const key = JSON.stringify([ids, turns, finished]); if (key === shownDone) return; shownDone = key; void host.channelsDone({ sessionIds: ids, ...turns, finished }).catch(() => { shownDone = null; }); };
+    publishDone(); const unsubscribeWorkspaceDone = useWorkspaceStore.subscribe(publishDone); const unsubscribeChatDone = useChatStore.subscribe(publishDone); const unsubscribeFinished = useSidebar.subscribe(publishDone);
+    const unsubscribeDone = () => { unsubscribeWorkspaceDone(); unsubscribeChatDone(); unsubscribeFinished(); };
     const unsubscribeSeen = host.onChannelSeen((sessionId) => useWorkspaceStore.getState().markSeen(sessionId));
     const unsubscribeChecks = host.onAutoCheckEvent(receiveAutoCheck); const unsubscribeUndo = host.onUndoEvent(receiveUndo);
     // App preview (1.39.0): addresses channels printed, and the open preview's state; read once for a reloaded window.
@@ -234,7 +238,7 @@ export function useNativeHost() {
     const unsubscribeConnector = host.onConnectorChanged(() => { void askConnector().catch(() => {}); });
     // A clicked desktop notification opens what it is about.
     // A bot's chat that needs the person opens the Bots page at that bot (it has no channel to jump to).
-    const unsubscribeAlerts = host.onAlertClick((target) => { if ('sessionId' in target) jumpToChannel(target.sessionId); else if ('computerId' in target) useWorkspaceStore.setState({ computerId: target.computerId, activeView: 'computer' }); else if (target.section) openSettings(target.section); else if (target.view === 'bots' && target.bot) openBotPage(target.bot); else useWorkspaceStore.getState().setView(target.view); });
+    const unsubscribeAlerts = host.onAlertClick((target) => { if ('sessionId' in target) jumpToChannel(target.sessionId); else if ('computerId' in target) showLinkedChannel(target.computerId, target.channel ?? null); else if (target.section) openSettings(target.section); else if (target.view === 'bots' && target.bot) openBotPage(target.bot); else useWorkspaceStore.getState().setView(target.view); });
     // A phone resumed a conversation from its History: a channel for it here, as Session history's Resume makes.
     const unsubscribeResume = host.onRemoteResume((request) => { const error = remoteResume(request); host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) }); });
     // A bot task routine's run is due (docs/bots.md; scheduled jobs' from 1.39.0): its channel opens here, and its task is sent once the agent is ready.
@@ -449,10 +453,10 @@ const NOT_LOADED = 'Trace was still opening its workspace.';
  * computer already checked the conversation exists). The desktop's view is left as it is: the person is elsewhere.
  */
 export function remoteResume(request: RemoteResumeRequest): string | undefined {
-  const state = useWorkspaceStore.getState();
   // Before the saved workspace has loaded, hydrate would replace the channel just added: refused, as scheduledRun and botRun do.
-  if (!state.persistenceReady) return NOT_LOADED;
-  const full = channelsFullNote(state.sessions); if (full) return full;
+  if (!useWorkspaceStore.getState().persistenceReady) return NOT_LOADED;
+  const full = roomNote(); if (full) return full;
+  const state = useWorkspaceStore.getState();
   const session = createSession(request.engine, { mode: 'independent', cwd: request.directory });
   session.config = resumeConfig(request.engine, request.id, request.profileId);
   session.title = request.title || RESUMED_TITLE[request.engine];
@@ -499,8 +503,8 @@ function keepAcpSession(sessionId: string, runId: string, conversationId: string
 }
 export function remoteAdd(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string, account?: string | null): string | undefined {
   if (!useWorkspaceStore.getState().persistenceReady) return NOT_LOADED;
+  const full = roomNote(like); if (full) return full;
   const before = useWorkspaceStore.getState().sessions.length;
-  const full = channelsFullNote(useWorkspaceStore.getState().sessions); if (full) return full;
   // A chat channel (Claude, Codex or Gemini chat, or a custom agent's ACP chat) when the phone or other computer asked for one.
   const named = engine === 'custom' && agent ? { id: agent, name: lookOf(useAgentStore.getState().agents, agent).name } : undefined;
   if (chat && engine === 'custom' && !useAgentStore.getState().agents.some((item) => item.id === agent && item.look.chat)) return `${named?.name ?? 'This agent'} has no chat: its definition has no acp arguments.`;

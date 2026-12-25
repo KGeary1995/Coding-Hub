@@ -34,6 +34,8 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   ready?: true;
   /** A hierarchy Round Table's plan waits for the person's approval: Needs you, as on the tile, with no approval to answer (from 1.72). */
   review?: true;
+  /** Marked finished in that computer's sidebar: put away, and its place is free for a new channel. Absent from computers before the sidebar. */
+  finished?: true;
   /** Live coaching on the prompt last sent there: local tips, and the AI review once asked for (from 1.15). */
   coaching?: { id: string; tips: string[]; review: { advice: string; rewrite: string } | null };
   /** A chat channel: its events arrive on the stream as `chat` (with a `chat-replay` first) and it is answered through /api/chat. */

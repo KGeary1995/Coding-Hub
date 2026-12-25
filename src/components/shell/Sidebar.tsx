@@ -6,9 +6,6 @@ import type { Session } from '../../../shared/types';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import { channelsOf, placesUsed, useWorkspaceStore } from '../../state/workspace-store';
 import { refreshClaudeProfiles } from '../../state/account-store';
-import { botAttention, refreshBots, useBotStore } from '../../state/bot-store';
-import { useBotChats } from '../../state/bot-chats';
-import { useBotWindow } from '../../state/bot-window';
 import { dollars, useHubStore } from '../../state/hub-store';
 import { useLinkedStore, waitingOn } from '../../state/linked-store';
 import { waited } from '../../state/needs-you';
@@ -18,7 +15,7 @@ import { isSettingsView } from '../../state/settings-section';
 import { needRows, showGrid, showNew, sidebarGroups, stageOf, startProject, toggleFolded, toggleSidebar, toggleTucked, useSidebar, withOrder, type NeedRow, type SidebarGroup } from '../../state/sidebar';
 import { shownViews, useAdvanced } from '../../state/simple-mode';
 import { useStartScreen } from '../../state/start-screen';
-import { closable, hasRoom } from '../../runtime/finish-channel';
+import { closable, useRoom } from '../../runtime/finish-channel';
 import { CommandTrigger } from '../CommandMenu';
 import { MAC, MOD_KEY } from '../platform';
 import { ChannelMenu } from './ChannelMenu';
@@ -58,7 +55,7 @@ function ProjectGroup({ group }: { group: SidebarGroup }) {
 function ComputersGroup({ computers, current }: { computers: LinkedComputer[]; current: string | null }) {
   if (!computers.length) return null;
   return <section className="tr-side-group" aria-labelledby="tr-side-computers"><h2 className="tr-side-label" id="tr-side-computers">Other computers</h2>
-    {computers.map((computer) => { const waiting = waitingOn(computer); const count = computer.channels.length;
+    {computers.map((computer) => { const waiting = waitingOn(computer); const count = computer.channels.filter((channel) => !channel.finished).length;
       return <button type="button" key={computer.id} className="tr-side-row tr-computer" aria-current={current === computer.id ? 'page' : undefined} onClick={() => { useSidebar.setState({ drawer: false }); useWorkspaceStore.setState({ computerId: computer.id, activeView: 'computer' }); }}>
         <Monitor size={16} aria-hidden="true" /><span className="tr-side-title">{computer.name}</span>
         <span className="tr-side-meta"><span className="tr-side-who">{computer.connected ? `Connected · ${count} ${count === 1 ? 'channel' : 'channels'}` : 'Not connected'}</span>{waiting > 0 && <span className="tr-side-word waiting">{waiting} waiting</span>}</span></button>; })}
@@ -99,20 +96,16 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
   const keys = groups.map((group) => group.key).join('\n');
   useEffect(() => { const next = withOrder(useSidebar.getState().order, keys.split('\n')); if (next !== useSidebar.getState().order) useSidebar.setState({ order: next }); }, [keys]);
   const computers = useLinkedStore((state) => state.computers).filter((computer) => computer.linked);
-  // The Bots page watches its own list. Elsewhere listen for changes without reading the teams' conversations.
-  const chats = useBotChats((state) => state.chats); const bots = useBotStore((state) => state.data.bots); const poppedOut = useBotWindow((state) => Boolean(state.child)); const showingBots = activeView === 'bots' || poppedOut;
-  useEffect(() => { if (showingBots || !window.codingHub) return; void refreshBots(); return window.codingHub.onBotsChanged?.(() => void refreshBots()); }, [showingBots]);
-  const waiting = botAttention(bots, Object.values(chats), sessions); const botNotice = waiting.length === 1 ? `${waiting[0]} needs you` : waiting.length ? `${waiting.length} bots need you: ${waiting.join(', ')}` : undefined;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { const target = event.target instanceof Element ? event.target : null; if (event.defaultPrevented || !newChannelKey(event, Boolean(target?.closest('.xterm, .linked-screen'))) || document.querySelector('dialog[open], [aria-modal="true"]')) return; event.preventDefault(); showNew(); };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
   }, []);
   const go = (view: Parameters<typeof setView>[0]) => { useSidebar.setState({ drawer: false }); setView(view); };
   const views = shownViews(MORE_VIEWS, useAdvanced()); const page = views.find((item) => item.view === activeView);
-  const more: MenuItem[] = [...views.map(({ view, label, icon: Icon }): MenuItem => ({ label, ...(view === 'bots' && botNotice ? { detail: botNotice } : {}), icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => go(view) })),
+  const more: MenuItem[] = [...views.map(({ view, label, icon: Icon }): MenuItem => ({ label, icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => go(view) })),
     ...(here && stage !== 'new' ? [{ label: 'Show explorer', icon: <PanelLeft size={16} aria-hidden="true" />, role: 'menuitemcheckbox' as const, checked: explorer, onSelect: onToggleExplorer }] : []),
     { label: 'Help and shortcuts', icon: <CircleHelp size={16} aria-hidden="true" />, current: activeView === 'help', onSelect: () => go('help') }];
-  const settings = isSettingsView(activeView); const room = hasRoom(sessions, finished); const full = `All ${MAX_CHANNELS} places are taken. Close a channel, or mark one finished.`;
+  const settings = isSettingsView(activeView); const room = useRoom(); const full = `All ${MAX_CHANNELS} places are taken. Close a channel, or mark one finished.`;
   return <aside className="tr-sidebar" aria-label="Projects and channels">
     <div className="tr-side-top">
       <a className="tr-wordmark" href="#workspace" aria-label="Trace home" onClick={(event) => { event.preventDefault(); go('workspace'); }}><TraceMark size={20} /><span>Trace</span></a>
@@ -131,7 +124,7 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
     </nav>
     <SidebarStatus />
     <div className="tr-side-foot">
-      <MenuButton className="tr-side-more" buttonClassName="quiet-button" bare ariaLabel={page ? `${page.label}, More` : 'More'} title={botNotice} active={Boolean(page)} current={Boolean(page)} label={<><Ellipsis size={16} aria-hidden="true" /><span>{page?.label ?? 'More'}</span>{botNotice && <span className="tr-bot-attention" aria-hidden="true"><BellRing size={14} />{waiting.length}</span>}</>} items={more} />
+      <MenuButton className="tr-side-more" buttonClassName="quiet-button" bare ariaLabel={page ? `${page.label}, More` : 'More'} active={Boolean(page)} current={Boolean(page)} label={<><Ellipsis size={16} aria-hidden="true" /><span>{page?.label ?? 'More'}</span></>} items={more} />
       <button type="button" className={`icon-button ${settings ? 'active' : ''}`} aria-label="Settings" title="Settings" aria-current={settings ? 'page' : undefined} onClick={() => go('settings')}><Settings2 size={16} aria-hidden="true" /></button>
     </div>
   </aside>;

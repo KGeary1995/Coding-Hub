@@ -13,7 +13,7 @@ export type PhoneChannelState = RemoteChannelState;
 export const channelState = remoteChannelState;
 export const STATE_WORD: Record<PhoneChannelState, string> = STATE_WORDS;
 /** The word's colour class (phone.css tones): working in its engine's colour, as on the computer's tiles; Ready the same, quieter (the card's edge stays the engine's). */
-export function stateTone(channel: Pick<RemoteChannel, 'attention' | 'review' | 'running' | 'done' | 'ready' | 'failed' | 'engine'>) {
+export function stateTone(channel: Pick<RemoteChannel, 'attention' | 'review' | 'running' | 'done' | 'ready' | 'failed' | 'finished' | 'engine'>) {
   const now = channelState(channel);
   return now === 'waiting' ? 'waiting' : now === 'done' ? 'done' : now === 'working' ? channel.engine : now === 'ready' ? 'ready' : now === 'failed' ? 'danger' : 'neutral';
 }

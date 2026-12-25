@@ -128,10 +128,9 @@ async function botChatSmoke() {
     assert.ok((await botChatLog(log)).some((entry) => entry.home === path.join(root, 'storage', 'codex-profiles', profile.value.id)));
     await say('choose the theme', 'Vera');
     const popup = page.locator('.bot-talk .chat-question-popup');
-    const bell = page.locator('.tr-sidebar .tr-bot-attention');
-    await bell.waitFor(); assert.equal(await bell.textContent(), '1');
+    const asks = needing().getByText('Vera needs you', { exact: true }); await asks.waitFor();
     await page.locator('.bot-roster .bot-needs-bell').waitFor();
-    await openView(page, 'Workspace'); await bell.waitFor();
+    await openView(page, 'Workspace'); await asks.waitFor();
     await openBot(vera);
     await popup.getByText('Dark', { exact: true }).click();
     assert.equal(await popup.getByRole('button', { name: 'Send answers' }).isDisabled(), true);
@@ -143,7 +142,7 @@ async function botChatSmoke() {
     await inline.getByRole('button', { name: 'Send answers' }).click();
     const reply = await until(async () => (await botChatLog(log)).find((entry) => entry.type === 'question-answer'), 'Codex received the answers');
     assert.deepEqual(reply.answers, { theme: { answers: ['Dark'] }, name: { answers: ['Night'] } });
-    await bell.waitFor({ state: 'detached' });
+    await asks.waitFor({ state: 'detached' });
     await say('ask and keep working', 'Vera');
     await popup.getByText('Large', { exact: true }).click();
     await popup.getByRole('button', { name: 'Send answer', exact: true }).click();

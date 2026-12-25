@@ -93,14 +93,16 @@ export const botDoingKind = (bot: Pick<BotView, 'state'> & BotNeeds): BotDoing =
   bot.state === 'running' ? 'working' : botProblem(bot) ? 'needs' : bot.state === 'paused' ? 'paused' : bot.state === 'held' || bot.state === 'queued' ? 'waiting' : botWaiting(bot) ? 'needs' : 'idle';
 /** Each kind in one word, under a bot's short name where the roster has no room for the sentence. */
 export const DOING_WORD: Record<BotDoing, string> = { paused: 'Paused', working: 'Working', waiting: 'Waiting', needs: 'Needs you', idle: 'Ready' };
+const keepWords = (bot: BotNeeds) => { const pending = bot.learning?.pending ?? 0; const offers = offersOf(bot); return [pending ? `keep ${pending === 1 ? 'a lesson' : `${pending} lessons`}` : '', offers ? `save ${offers === 1 ? 'a skill' : `${offers} skills`}` : ''].filter(Boolean).join(' and '); };
+/** What a bot waits for the person with, in words: what is wrong with it, else the lessons it wants to keep and the skills it offers; none when nothing waits. */
+export function botAsks(bot: BotNeeds): string { const keep = keepWords(bot); return botProblem(bot) || (keep ? `Wants to ${keep}` : ''); }
 /**
  * What a bot is doing, in words: paused (by its own switch, with its team, or with every bot), the routine it is running, waiting for
  * its chat or to start, the lessons it wants to keep and the skills it offers, or Ready; and, after that, what is wrong
  * with it ("Paused. A routine needs a new secret").
  */
 export function botDoing(bot: Pick<BotView, 'state' | 'paused' | 'doing' | 'teamPaused' | 'stopping' | 'finishing'> & BotNeeds, pausedAll = false): string {
-  const pending = bot.learning?.pending ?? 0; const offers = offersOf(bot); const problem = botProblem(bot);
-  const keep = [pending ? `keep ${pending === 1 ? 'a lesson' : `${pending} lessons`}` : '', offers ? `save ${offers === 1 ? 'a skill' : `${offers} skills`}` : ''].filter(Boolean).join(' and ');
+  const problem = botProblem(bot); const keep = keepWords(bot);
   // Paused while the background runner has not yet said its run stopped: said as it is, never as stopped (docs/bots.md, section 21.5).
   const paused = `${pausedAll && !bot.paused ? 'Paused with every bot' : bot.teamPaused && !bot.paused ? 'Paused with the team' : 'Paused'}${bot.stopping ? ', stopping its background run' : bot.finishing ? ', its background run finishes first' : ''}`;
   const state = bot.state === 'paused' ? paused : bot.state === 'running' ? bot.doing ? bot.doing.routine === ROOM_ROUTINE ? 'Working on a team room request' : `Working on ${bot.doing.routine}` : 'Working'

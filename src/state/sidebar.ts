@@ -25,6 +25,7 @@ interface SidebarState extends Remembered {
   /** The project a new channel starts in, chosen on the start screen or by a project's +. Null: the one in use. */ project: string | null;
   /** In a narrow window the sidebar lies over the page while it is open. */ drawer: boolean;
   /** The window is too narrow for the sidebar to stand beside the page (App measures it). */ narrow: boolean;
+  /** What the page shows is worth the whole window (another computer's screen): the sidebar lies over it too, as in a narrow one. */ whole: boolean;
   /** The changes beside a large channel. */ changes: boolean;
 }
 /** In a window this wide or less, in the page's own pixels, the sidebar is a drawer. */
@@ -40,7 +41,7 @@ export function readSidebar(saved: string | null): Remembered {
   return { shown: value.shown !== false, folded: texts(value.folded), tucked: texts(value.tucked), order: texts(value.order), finished: texts(value.finished), grid: value.grid === true, about };
 }
 const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
-export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, drawer: false, narrow: false, changes: false }));
+export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, drawer: false, narrow: false, whole: false, changes: false }));
 useSidebar.subscribe((state) => {
   const { shown, folded, tucked, order, finished, grid, about } = state; const next = JSON.stringify({ shown, folded, tucked, order, finished, grid, about });
   try { if (localStorage.getItem(KEY) !== next) localStorage.setItem(KEY, next); } catch { /* It lasts for this window. */ }
@@ -88,9 +89,11 @@ export function addIn(directory: string | null | undefined, add: () => void): st
 const toggled = (list: string[], key: string) => list.includes(key) ? list.filter((item) => item !== key) : [...list, key];
 export const toggleFolded = (key: string) => useSidebar.setState((state) => ({ folded: toggled(state.folded, key) }));
 export const toggleTucked = (key: string) => useSidebar.setState((state) => ({ tucked: toggled(state.tucked, key) }));
+/** Whether the sidebar, when asked for, lies over the page rather than beside it. */
+export const sidebarOver = (state: Pick<SidebarState, 'narrow' | 'whole'>) => state.narrow || state.whole;
 /** Whether the sidebar is drawn now. */
-export const sidebarDrawn = (state: Pick<SidebarState, 'narrow' | 'drawer' | 'shown'>) => state.narrow ? state.drawer : state.shown;
-export const toggleSidebar = () => useSidebar.setState((state) => state.narrow ? { drawer: !state.drawer } : { shown: !state.shown });
+export const sidebarDrawn = (state: Pick<SidebarState, 'narrow' | 'whole' | 'drawer' | 'shown'>) => sidebarOver(state) ? state.drawer : state.shown;
+export const toggleSidebar = () => useSidebar.setState((state) => sidebarOver(state) ? { drawer: !state.drawer } : { shown: !state.shown });
 
 /** A finished channel that starts again is open again, and one that is closed is forgotten. Never before the saved workspace is in: its channels are not known yet. */
 useWorkspaceStore.subscribe((state, previous) => {

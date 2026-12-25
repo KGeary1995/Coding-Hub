@@ -18,6 +18,7 @@ import { loadTasks, useTaskStore } from '../state/task-store';
 import { openSettings } from '../state/settings-section';
 import { cloneSyncedProject, useSyncedProjects } from '../runtime/recent-projects';
 import { addProject, cleanUpWorktrees, findMissing, hideProject, loadProjectGit, revealProject, showProject, useProjectGit, type CleanupResult } from '../runtime/project-actions';
+import { useRoom } from '../runtime/finish-channel';
 import { ConfirmStep } from './ConfirmStep';
 import { compact } from './shell/StatusBar';
 import { MenuButton } from './shell/MenuButton';
@@ -100,7 +101,7 @@ export function useProjectCards(): ProjectCard[] {
 function YourProjects({ cards, hidden }: { cards: ProjectCard[]; hidden: readonly string[] }) {
   const [query, setQuery] = useState(''); const [limit, setLimit] = useState(PAGE_SIZE);
   const { byFolder, missing } = useProjectGit(useShallow((state) => ({ byFolder: state.byFolder, missing: state.missing })));
-  const full = useWorkspaceStore((state) => state.sessions.length >= MAX_CHANNELS);
+  const full = !useRoom();
   const matched = query.trim() ? cards.filter((card) => matchesProject(card, query)) : cards; const shown = matched.slice(0, limit);
   const local = cards.flatMap((card) => card.directory ? [card.directory] : []); const localKey = local.join('\n');
   const visible = shown.flatMap((card) => card.directory && !missing.includes(card.directory) ? [card.directory] : []); const visibleKey = visible.join('\n');

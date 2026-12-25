@@ -27,7 +27,6 @@
 .tr-keycap { flex: none; }
 .tr-keycap-face { fill: var(--tr-ch-claude); }
 .tr-keycap-lip { fill: color-mix(in srgb, var(--tr-ch-claude) 70%, var(--tr-on-light)); }
-.tr-bot-attention { display: inline-flex; align-items: center; gap: 3px; color: var(--tr-st-waiting); font-weight: 700; font-variant-numeric: tabular-nums; }
 /* A button that opens a menu is a shared one (quiet, primary, icon). */
 .tr-menu-button > svg { flex: none; }
 .tr-menu { position: relative; display: flex; min-width: 0; }

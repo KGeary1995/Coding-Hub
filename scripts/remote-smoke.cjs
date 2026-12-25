@@ -315,6 +315,10 @@ else if (args.startsWith('serve --bg --https=443')) {
     // A terminal channel's buttons follow it (1.31.4; they stayed as first drawn): stopped, Start; started, none. Stop is
     // in the Channel sheet and asks once more (2026-12 critique: one stray tap on a header icon stopped an agent).
     await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).click(); await stopFromPhone('CH2');
+    // Marked finished on the computer, it is put away on the phone too, a tap away; started there, it is open again.
+    await page.locator(`.tr-sidebar [data-channel="${codexId}"]`).click(); await page.locator('.session-tile').getByRole('button', { name: 'Mark finished', exact: true }).click(); await phone.getByRole('button', { name: 'Back to channels' }).click();
+    await phone.locator('#finished summary').getByText('1 finished', { exact: true }).click(); assert.equal(await phone.locator('#channel-list button').filter({ hasText: 'CH2' }).count(), 0, 'a finished channel leaves the list');
+    await phone.locator('#finished-list button').filter({ hasText: 'CH2' }).getByText('Finished', { exact: true }).waitFor(); if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-finished.png') }); await phone.locator('#finished-list button').filter({ hasText: 'CH2' }).click(); await openSettings(page, 'Phone and computers');
     await phone.getByRole('button', { name: 'Start CH2', exact: true }).click(); await phone.getByRole('button', { name: 'Start CH2', exact: true }).waitFor({ state: 'detached' });
     // At 320 px wide (the narrowest phones) nothing on the channel screen runs past its edge, and the name keeps room
     // (checked in 1.31.6, after a review said its header and tool bar ran over at 360).
@@ -588,12 +592,12 @@ else if (args.startsWith('serve --bg --https=443')) {
     await botBox.fill('please write a file'); await botBox.press('Enter');
     const botAllow = phone.locator('.chat-host').getByRole('button', { name: 'Allow', exact: true }); await botAllow.waitFor({ timeout: 30000 });
     assert.equal((await asPhone('/api/bot-chats')).body.find((item) => item.botId === botId).waiting, 'Approve Write: notes.txt');
-    await page.locator('.tr-sidebar .tr-bot-attention').waitFor({ state: 'attached' });
+    await page.locator('.tr-side-needing').getByText('Scout needs you', { exact: true }).waitFor({ state: 'attached' });
     await botAllow.click();
     await phone.locator('.chat-host .chat-message.assistant').filter({ hasText: 'Wrote notes.txt.' }).waitFor({ timeout: 30000 });
     for (let i = 0; i < 100 && (await hostChats()).find((item) => item.botId === botId).waiting; i++) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal((await hostChats()).find((item) => item.botId === botId).waiting, null, 'the phone’s answer clears what waited on the computer');
-    await page.locator('.tr-sidebar .tr-bot-attention').waitFor({ state: 'detached' });
+    await page.locator('.tr-side-needing').getByText('Scout needs you', { exact: true }).waitFor({ state: 'detached' });
     // The computer's Bots page shows the same conversation, the phone's messages as the person's.
     // Scout has a folder of its own: its roster is the last team's, Not in a project (the page opens on the project's team, where Vera is).
     await openView(page, 'Bots'); await page.locator('.bot-rail-team[data-team="own"]').click(); await page.locator(`.bot-roster [data-member="${botId}"]`).click();

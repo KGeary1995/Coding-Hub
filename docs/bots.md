@@ -146,7 +146,7 @@ the bot's agent, that does not fit):
   the bot's model, and sent once the agent is ready (the window's `scheduled-run`, `src/runtime/scheduled-run.ts`: a
   Claude Code or Codex chat, a Gemini or custom agent terminal whose task is read from its screen). It has no bot prompt:
   the channel is an ordinary one. A run is `skipped` while the routine's last run is still going (its channel runs and
-  its task is not finished: `active` on the routine), and when all 8 channels are taken (a task says so); the last run's
+  its task is not finished: `active` on the routine), and when all 12 channels are taken by ones not marked finished (a task says so); the last run's
   channel is closed for the new one once its task is in review or done. The run record ends `done` once the channel is
   open and keeps its task and channel ids; the work itself is followed on the Tasks board, as a job's was.
 
@@ -1767,7 +1767,7 @@ turn's approvals. The owner's first live run is the first real check.
 On desktop **Pop out Bots** moves the current page to a separate window and returns the main window to the workspace.
 **Dock in Trace** and closing the separate window both bring that page back. A single portal host moves between
 documents so the selected team, unsent draft and in-flight reply stay together. **Bots** brings the existing window
-forward. The bell counts each bot needing attention once, including pending questions, approvals and problems.
+forward. The sidebar's Needs you lists each bot needing attention once, including pending questions, approvals and problems.
 
 Stage 3 (section 22) put each bot's conversation in the middle of this page: where this section says **Open chat**, "no
 message box" or that the chat is a channel, section 22 is how it is now. Stage 4 (section 23) made the first row of a

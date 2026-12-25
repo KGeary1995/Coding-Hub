@@ -7,6 +7,7 @@ import type { LinkedComputer } from '../../../shared/remote';
 import type { TableKind } from '../../../shared/table-seats';
 import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
 import { seatRoom } from '../../runtime/round-table';
+import { makeRoom, useRoom } from '../../runtime/finish-channel';
 import { addLinkedChannel, refreshLinkedAgents, refreshLinkedProjects, useLinkedStore } from '../../state/linked-store';
 import { channelsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { refreshAgents, useAgentStore } from '../../state/agent-store';
@@ -51,15 +52,15 @@ function tableFailed(error: string) {
  * chat, the agents added on the Agents page, a Round Table, and plugins' tiles. `directory`: the project they start in.
  */
 export function ChannelMenu({ directory, className = '', buttonClassName = 'icon-button' }: { directory: string | null; className?: string; buttonClassName?: string }) {
-  const full = useWorkspaceStore((state) => state.sessions.length >= MAX_CHANNELS); const view = useWorkspaceStore((state) => state.activeView);
+  const full = !useRoom(); const view = useWorkspaceStore((state) => state.activeView);
   /** The Round Table setup panel, opened by the two Round Table items; it outlives the menu that opened it. */
   const [setup, setSetup] = useState<TableKind | null>(null);
   // The tiles of the plugins that are on (docs/plugins.md) and the custom agents turned on here (docs/custom-agents.md), read again when the view changes (after Settings).
   const [tiles, setTiles] = useState<{ plugin: string; tile: string; title: string; name: string }[]>([]);
   const agents = useAgentStore((state) => state.agents).filter((agent) => agent.active); const use = useEngineUse();
   useEffect(() => { void refreshAgents(); void workbench<PluginData>({ action: 'plugin-list' }).then((data) => setTiles(data.plugins.filter((plugin) => plugin.enabled && !plugin.problem).flatMap((plugin) => plugin.tiles.map((tile) => ({ plugin: plugin.id, tile: tile.id, title: tile.title, name: plugin.name }))))).catch(() => setTiles([])); }, [view]);
-  const store = useWorkspaceStore.getState; const terminal = (...args: Parameters<ReturnType<typeof store>['addSession']>) => () => { addIn(directory, () => store().addSession(...args)); };
-  const chat = (...args: Parameters<ReturnType<typeof store>['addChatSession']>) => () => { addIn(directory, () => store().addChatSession(...args)); };
+  const store = useWorkspaceStore.getState; const add = (channel: () => void) => { if (makeRoom()) addIn(directory, channel); }; const terminal = (...args: Parameters<ReturnType<typeof store>['addSession']>) => () => { add(() => store().addSession(...args)); };
+  const chat = (...args: Parameters<ReturnType<typeof store>['addChatSession']>) => () => { add(() => store().addChatSession(...args)); };
   const items: MenuItem[] = [{ ...channelItem('shell', terminal('shell')), detail: 'Your own shell, no agent' },
     // Only the engines used on this computer (Settings → Agents).
     ...BUILT_IN_ENGINES.filter((engine) => use[engine]).map((engine) => channelRow(channelItem(engine, terminal(engine)), agentChoices(CHANNEL_KINDS[engine].label, CHANNEL_KINDS[`${engine}Chat`].label, terminal(engine), chat(engine)), AGENT_DETAIL[engine])),
@@ -69,9 +70,9 @@ export function ChannelMenu({ directory, className = '', buttonClassName = 'icon
       return agent.look.chat ? channelRow(item, agentChoices(named.name, `${named.name} chat`, item.onSelect, chat('custom', named))) : item; }),
     // A table is at least two agents, each taking a place of its own: offered while two places are free. The panel opens with that kind's built-in (or last-used) table.
     ...(seatRoom() >= 2 ? [channelRow(channelItem('table', () => setSetup('discussion')), [{ label: 'Discuss', name: `${CHANNEL_KINDS.table.label}: discuss`, title: 'Round Table discussion: the agents talk your question over in rounds, then one makes the changes', onSelect: () => setSetup('discussion') }, { label: 'Plan and build', name: `${CHANNEL_KINDS.table.label}: plan and build`, title: 'Round Table hierarchy: one agent plans, you approve the plan, others build and review it', onSelect: () => setSetup('hierarchy') }], 'Two or more agents on one question')] : []),
-    ...tiles.map((item): MenuItem => ({ label: `${item.title} (${item.name})`, icon: <span className="ui-avatar small shell" aria-hidden="true"><Puzzle /></span>, onSelect: () => { addIn(directory, () => store().addPluginTile({ id: item.plugin, tile: item.tile }, item.title)); } }))];
+    ...tiles.map((item): MenuItem => ({ label: `${item.title} (${item.name})`, icon: <span className="ui-avatar small shell" aria-hidden="true"><Puzzle /></span>, onSelect: () => { add(() => store().addPluginTile({ id: item.plugin, tile: item.tile }, item.title)); } }))];
   return <>
-    <MenuButton className={`tr-channel-menu ${className}`} buttonClassName={buttonClassName} bare ariaLabel="Other ways to start a channel" title={full ? `All ${MAX_CHANNELS} places are taken. Close a channel first.` : 'A plain terminal, an agent’s own terminal, or a Round Table'} disabled={full} label={<ChevronDown size={16} aria-hidden="true" />} items={items} />
+    <MenuButton className={`tr-channel-menu ${className}`} buttonClassName={buttonClassName} bare ariaLabel="Other ways to start a channel" title={full ? `All ${MAX_CHANNELS} places are taken. Close a channel, or mark one finished.` : 'A plain terminal, an agent’s own terminal, or a Round Table'} disabled={full} label={<ChevronDown size={16} aria-hidden="true" />} items={items} />
     {setup && <Suspense fallback={null}><TableSetup mode={{ type: 'new', table: setup }} directory={directory} onFailure={tableFailed} onClose={() => { setSetup(null); document.querySelector<HTMLElement>('.tr-channel-menu .tr-menu-button')?.focus(); }} /></Suspense>}
   </>;
 }
@@ -91,6 +92,6 @@ export function LinkedChannelMenu({ computer }: { computer: LinkedComputer }): R
     {projects.length > 0 && <MenuButton className="tr-project" buttonClassName="quiet-button" ariaLabel={`Folder for new channels on ${computer.name}${chosen ? `: ${chosen.name}` : ''}`} title={chosen?.directory} disabled={!computer.connected}
       label={<><Folder className="tr-project-icon" size={16} aria-hidden="true" /><span className="tr-project-name">{chosen?.name ?? 'Folder'}</span></>}
       items={projects.map((project): MenuItem => ({ label: project.name, detail: `${project.directory}${project.open ? ' · open project' : ''}`, role: 'menuitemradio', checked: project.directory === chosen?.directory, onSelect: () => useLinkedStore.setState((state) => ({ folder: { ...state.folder, [computer.id]: project.directory } })) }))} />}
-    <MenuButton className="tr-linked-channel" buttonClassName="button primary" ariaLabel={`New channel on ${computer.name}`} disabled={!computer.connected || computer.channels.length >= MAX_CHANNELS} label={<><Plus size={16} aria-hidden="true" /><span>Channel</span></>} items={items} />
+    <MenuButton className="tr-linked-channel" buttonClassName="button primary" ariaLabel={`New channel on ${computer.name}`} disabled={!computer.connected || computer.channels.filter((channel) => !channel.finished).length >= MAX_CHANNELS} label={<><Plus size={16} aria-hidden="true" /><span>Channel</span></>} items={items} />
   </>;
 }

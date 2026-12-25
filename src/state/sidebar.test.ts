@@ -97,3 +97,11 @@ describe('a channel’s line', () => {
     rememberAbout('a', 'Fix it\nplease'); const before = useSidebar.getState(); expect(before.about.a).toBe('Fix it'); rememberAbout('a', 'Fix it'); expect(useSidebar.getState()).toBe(before);
   });
 });
+
+describe('the sidebar while another computer’s screen has the window', () => {
+  it('lies over the page when asked for, and is back beside it afterwards', () => {
+    useSidebar.setState({ narrow: false, whole: true, drawer: false, shown: true }); expect(sidebarDrawn(useSidebar.getState())).toBe(false);
+    toggleSidebar(); expect(sidebarDrawn(useSidebar.getState())).toBe(true); expect(useSidebar.getState()).toMatchObject({ drawer: true, shown: true });
+    useSidebar.setState({ whole: false, drawer: false }); expect(sidebarDrawn(useSidebar.getState())).toBe(true);
+  });
+});

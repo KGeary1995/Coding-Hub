@@ -35,11 +35,12 @@ function computer() {
     if (request.action === 'pause' || request.action === 'resume') { target.paused = request.action === 'pause'; target.state = target.paused ? 'paused' : 'idle'; target.doing = target.paused ? 'Paused' : 'Ready'; }
     if (request.action === 'team-pause' || request.action === 'team-resume') { team.paused = request.action === 'team-pause'; for (const item of state.bots.filter((bot) => bot.teamKey === team.key)) { item.state = team.paused || item.paused ? 'paused' : 'idle'; item.doing = item.paused ? 'Paused' : team.paused ? 'Paused with the team' : 'Ready'; if (team.paused) item.teamPaused = true; else delete item.teamPaused; } }
     if (request.action === 'lesson-approve') { delete target.waiting; delete target.needs; target.doing = 'Ready'; } return {}; };
+  let listed = []; const told = () => `event: channels\ndata: ${JSON.stringify(listed)}\n\n`;
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://x'); const answer = (status, value) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)); };
     if (request.headers.authorization !== `Bearer ${TOKEN}`) return answer(401, { error: 'Not paired.' });
     let body = ''; for await (const part of request) body += part; const sent = body ? JSON.parse(body) : null; if (request.method === 'POST') asked.push({ path: url.pathname, sent });
-    if (url.pathname === '/api/stream') { response.writeHead(200, { 'Content-Type': 'text/event-stream' }); response.write('event: channels\ndata: []\n\n'); return; }
+    if (url.pathname === '/api/stream') { response.writeHead(200, { 'Content-Type': 'text/event-stream' }); response.write(told()); made.say = (channels) => { listed = channels; response.write(told()); }; return; }
     if (url.pathname === '/api/bots') { made.lists += 1; return answer(200, state); }
     if (url.pathname === '/api/bot-chats') return answer(200, chats());
     if (url.pathname === '/api/bot-room') return answer(200, room(url.searchParams.get('team')));
@@ -56,7 +57,7 @@ function computer() {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'hub-linked-bots-'))); const storage = path.join(root, 'storage'); await fs.mkdir(storage, { recursive: true }); if (SHOTS) await fs.mkdir(SHOTS, { recursive: true });
   const other = await computer();
   await fs.writeFile(path.join(storage, 'linked-computers.json'), JSON.stringify([{ id: MAC, name: 'Test-Mac', url: other.url, token: TOKEN, linkedAt: new Date().toISOString() }]));
-  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_STORAGE_DIR: storage, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex') }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_STORAGE_DIR: storage, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), CODING_HUB_TEST_SCREEN_PORT: '9' }; delete env.ELECTRON_RUN_AS_NODE;
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'];
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
   let app;
@@ -91,6 +92,19 @@ function computer() {
     await size(640, 800); await room.getByRole('button', { name: 'Bots', exact: true }).click(); await list.waitFor(); assert.equal(await room.isVisible(), false, 'The list alone'); await fits('Narrow list'); assert.equal(await views.evaluate((node) => node.scrollWidth <= node.clientWidth), true, 'Every view is in sight in a small window'); await shot('640-list');
     await row('Tess').click(); const tess = page.getByRole('region', { name: 'Tess on Test-Mac', exact: true }); await tess.waitFor(); assert.equal(await list.isVisible(), false, 'The bot alone'); await fits('Narrow bot'); await shot('640-bot');
     await views.getByRole('button', { name: 'Channels', exact: true }).click(); await page.getByText('No channels on Test-Mac', { exact: true }).waitFor();
-    console.log('PASS: another computer’s Bots on its tab (teams, rooms, what each bot is doing, a lesson, skills, pauses, four window sizes, the way back).');
+    // Its channels: one marked finished there is put away here too, and is not counted.
+    await size(1440, 900); const channel = (number, more) => ({ sessionId: `there-${number}`, channel: number, title: `Work ${number}`, engine: 'claude', runId: null, running: false, attention: null, cols: null, rows: null, chat: true, ...more });
+    const list3 = [channel(1, {}), channel(2, { finished: true, failed: 'exit 1' }), channel(3, { running: true, runId: 'r3' })]; other.say(list3);
+    const grid = page.locator('.linked-grid .linked-tile'); await grid.nth(1).waitFor(); assert.equal(await grid.count(), 2, 'The finished one has no tile'); await page.locator('.tr-computer').getByText('Connected · 2 channels', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '1 finished', exact: true }).click(); await grid.nth(2).getByText('Finished', { exact: true }).waitFor(); await shot('1440-finished'); await page.getByRole('button', { name: 'Hide finished', exact: true }).click();
+    // Its screen has the window's whole width; the sidebar lies over it when asked for, and Needs you there still says what waits.
+    const wide = () => page.evaluate(() => document.querySelector('.linked-computer').getBoundingClientRect().left); assert.ok(await wide() > 200);
+    await views.getByRole('button', { name: 'Screen', exact: true }).click(); await page.locator('.tr-sidebar').waitFor({ state: 'detached' }); assert.ok(await wide() < 20, 'The screen starts at the window’s edge'); await shot('1440-screen');
+    await page.getByRole('button', { name: 'Show the sidebar', exact: true }).click(); await page.locator('.app-shell.drawer > .tr-sidebar').waitFor(); assert.ok(await wide() < 20, 'The sidebar over it moves nothing'); await shot('1440-screen-sidebar');
+    // A channel there that needs the person: its row leaves the screen for the channel itself, with the focus.
+    other.say([...list3.slice(0, 2), { ...list3[2], attention: 'Approve Bash: npm test' }]); await page.locator('.tr-side-needing').getByText('Test-Mac CH3 needs approval', { exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-linked') === 'there-3'); await page.locator('.app-shell:not(.drawer) > .tr-sidebar').waitFor(); assert.ok(await wide() > 200, 'The sidebar is beside the page again');
+    assert.equal(await views.getByRole('button', { name: 'Channels', exact: true }).getAttribute('aria-current'), 'page'); await shot('1440-need');
+    console.log('PASS: another computer’s Bots on its tab (teams, rooms, what each bot is doing, a lesson, skills, pauses, four window sizes, the way back), a finished channel put away, its screen’s width, and a channel there that needs the person.');
   } finally { await app?.close().catch(() => {}); other.server.closeAllConnections(); other.server.close(); await removeFolder(root); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

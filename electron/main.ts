@@ -1354,6 +1354,8 @@ let tray: Tray | null = null; let toldAboutTray = false;
  * and quitting end the page without its beforeunload (the window is destroyed), so they ask here first.
  */
 let unsavedWork: string | null = null;
+/** Channels marked finished in the window's sidebar, as it last said: their places are free for a new one. */
+let finishedChannels: string[] = [];
 /** A restart another computer asked for (remoteRestart): unattended, so unsaved work does not hold it (its answer says so, unsavedNote). */
 let remoteRestarting = false;
 /** What an update or restart says when unsaved work goes with it: the Restart and install question, and another computer's notice. */
@@ -1972,8 +1974,8 @@ else app.whenReady().then(() => {
     // Task routines (scheduled jobs until they became routines): the clock is here, so runs happen while the window is
     // hidden; the window opens each run's channel.
     tasks: {
-      // As the window counts them (channelsFullNote): every saved channel, a Round Table's hidden seats too.
-      channelsFull: (replace) => (storage?.load()?.sessions ?? []).filter((session) => session.id !== replace).length >= MAX_CHANNELS,
+      // As the window counts them (placesLeft): every saved channel, a Round Table's hidden seats too, but not one marked finished, which closes for a new one.
+      channelsFull: (replace) => (storage?.load()?.sessions ?? []).filter((session) => session.id !== replace && !(finishedChannels.includes(session.id) && !session.roundTable)).length >= MAX_CHANNELS,
       channelRunning: (sessionId) => manager.running().some((run) => run.sessionId === sessionId),
       task: (id) => tasks.list().find((task) => task.id === id),
       add: async (fields) => await tasks.execute({ action: 'task-save', ...fields, scope: ['**'], status: 'queued', verificationId: null }) as Task,
@@ -2262,7 +2264,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const ownTailnet = () => phone.tailscale.host ? tailnetOf('https://' + phone.tailscale.host) : null;
     devices.advertise = () => phone.enabled && phone.tailscale.serving ? phone.status().url : null;
     // Another computer's channel that needs the person is told here while this window is not in front; clicking opens its tab.
-    const linkedAlerts = new LinkedAlerts((alert) => desktopAlert({ title: alert.title, body: alert.body, target: { computerId: alert.id } }));
+    const linkedAlerts = new LinkedAlerts((alert) => desktopAlert({ title: alert.title, body: alert.body, target: { computerId: alert.id, channel: alert.channel } }));
     linked = new LinkedComputers(storageRoot, () => devices.machine, () => devices.advertised(), (event) => { if (event.type === 'computers') linkedAlerts.update(event.computers); sendToRenderer(IPC_CHANNELS.linkedEvent, event); },
       { output: (sessionId, runId, data) => phone.relayOutput(sessionId, runId, data), resize: (sessionId, runId, cols, rows) => phone.relayResize(sessionId, runId, cols, rows), changed: () => phone.relayChanged(), chat: (envelope) => phone.relayChat(envelope) }, fetch, () => powerMonitor.getSystemIdleTime());
     linked.chatEvents = (event) => sendToRenderer(IPC_CHANNELS.linkedChatEvent, event);
@@ -2763,8 +2765,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   });
   handle(IPC_CHANNELS.ackSession, (owner, payload) => { manager.ack(owner, payload); return null; });
   handle(IPC_CHANNELS.focusChannel, (_owner, payload) => { remote?.desktopFocus(z.object({ sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId); return null; });
-  // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too).
-  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { const ids = z.array(z.string().min(1).max(100)).max(MAX_CHANNELS); const told = z.object({ sessionIds: ids, ready: ids.optional(), review: ids.optional() }).strict().parse(payload); remote?.setDone(told.sessionIds); remote?.setTurns(told.ready ?? [], told.review ?? []); return null; });
+  // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too), and those marked finished.
+  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { const ids = z.array(z.string().min(1).max(100)).max(MAX_CHANNELS); const told = z.object({ sessionIds: ids, ready: ids.optional(), review: ids.optional(), finished: ids.optional() }).strict().parse(payload); finishedChannels = told.finished ?? []; remote?.setDone(told.sessionIds); remote?.setTurns(told.ready ?? [], told.review ?? []); remote?.setFinished(finishedChannels); return null; });
   // A message that starts a turn goes once Undo's snapshot is taken (turnGate).
   handle(IPC_CHANNELS.chat, async (owner, payload) => { const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId; if (typeof sessionId === 'string') await turnGate.deliver(sessionId, startsTurn(payload), () => manager.chat(owner, payload)); else manager.chat(owner, payload); return null; });
   handle(IPC_CHANNELS.resizeSession, (owner, payload) => {

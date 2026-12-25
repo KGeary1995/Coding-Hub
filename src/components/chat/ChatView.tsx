@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEv
 import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown, ImagePlus, MessageCircleQuestion, MessagesSquare, Send, Settings2, ShieldCheck, Square, Users, X } from 'lucide-react';
 import { sideQuestion, type ChatImage } from '../../../shared/chat';
-import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Session } from '../../../shared/types';
 import { hiddenSeatIds } from '../../../shared/table-seats';
 import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatRested, chatSent, chatWaiting, holdMessage, chatSuggestionUsed, chatWorking, retryMessage, seatOwner, useChatStore } from '../../state/chat-store';
@@ -33,6 +32,7 @@ import type { SetupMode } from './table-setup-model';
 import { SideChat } from './SideChat';
 import { useSideChats } from '../../state/side-chats';
 import { askAside, canAskAside } from '../../runtime/side-chat';
+import { useRoom } from '../../runtime/finish-channel';
 
 const live = (session: Session | null | undefined) => session?.status === 'running' || session?.status === 'starting';
 /**
@@ -89,7 +89,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   const measured = useHubStore(useShallow((state) => [session.id, ...hiddenIds].map((id) => state.usage.some((record) => record.sessionId === id))));
   /** This chat sits at another channel's table: it is written to from there. */
   const seatedAt = useChatStore((state) => seatOwner(state.threads, session.id));
-  const channels = useWorkspaceStore((state) => state.sessions.length);
+  const room = useRoom();
   const engine = seatEngineOf(session.config); const agentId = session.config.engine === 'custom' ? session.config.agentId : undefined;
   const permissions: PermissionLevel = isAgentConfig(session.config) ? permissionLevel(session.config) : 'ask';
   // A custom agent by its own name (custom agents, phase 2).
@@ -399,7 +399,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
       {command.list}
       <div className="chat-input-row">
         <button className="chat-icon" aria-label="Attach images" title="Attach images (or paste or drop them)" disabled={!writable || Boolean(seatedAt)} onClick={() => file.current?.click()}><ImagePlus size={16} /></button>
-        {!bot && !table && !seatedAt && !showable && <button className="chat-icon" aria-label="Round Table: add agents" title={channels >= MAX_CHANNELS ? TABLE_FULL : 'Round Table: bring other agents into this conversation, in this channel'} disabled={!running || channels >= MAX_CHANNELS} onClick={() => setSetup({ type: 'chat', leadId: session.id })}><Users size={16} /><span className="chat-icon-label" aria-hidden="true">Add agents</span></button>}
+        {!bot && !table && !seatedAt && !showable && <button className="chat-icon" aria-label="Round Table: add agents" title={!room ? TABLE_FULL : 'Round Table: bring other agents into this conversation, in this channel'} disabled={!running || !room} onClick={() => setSetup({ type: 'chat', leadId: session.id })}><Users size={16} /><span className="chat-icon-label" aria-hidden="true">Add agents</span></button>}
         {asideable && !side && <button className="chat-icon" aria-label="Side question" title={replied ? `Side question: ask ${agent} something about this conversation without adding it (or type /btw and the question)` : `Side questions start from the conversation so far: ask once ${agent} has replied`} disabled={!replied} onClick={() => void aside()}><MessageCircleQuestion size={16} /></button>}
         {/* The level with its mark, so it reads as permissions; in a narrow tile only the mark shows (the level is its tooltip). */}
         {!bot && !seatedAt && isAgentConfig(session.config) && <label className={`chat-permissions-wrap ${permissions}`}><ShieldCheck size={14} aria-hidden="true" /><select ref={level} className={`chat-permissions ${permissions}`} aria-label="Permissions" title={`${permissionHelp(engine, permissions, true, agent)}${isHermesChat(session.config) ? ` ${HERMES_COMMANDS_NOTE}` : ''}${tableNote}`} value={permissions} onChange={(event) => choose(event.target.value as PermissionLevel)}>

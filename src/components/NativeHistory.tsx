@@ -6,9 +6,9 @@ import { pathTail } from '../../shared/channel-name';
 import { ENGINE_ICONS } from './tile/engine-icons';
 import type { NativeConversation, NativeResume, NativeSearch, NativeSnippet } from '../../shared/workbench';
 import { workbench } from '../runtime/workbench';
+import { makeRoom, placesNow } from '../runtime/finish-channel';
 import { createSession, arrangeTiles, resumeConfig, RESUMED_TITLE, useWorkspaceStore } from '../state/workspace-store';
 import { showAdded } from '../state/sidebar';
-import { MAX_CHANNELS } from '../../shared/schemas';
 import { HERMES_ID } from '../../shared/hermes';
 import { lookOf, useAgentStore } from '../state/agent-store';
 const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', hermes: 'Hermes' } as const;
@@ -40,14 +40,14 @@ export function NativeHistory({ onBack }: { onBack: () => void }) {
   useEffect(() => { void refresh(); }, []);
   async function resume(item: NativeConversation, chooseDirectory: boolean) {
     setBusy(true); setError(''); try {
-      if (useWorkspaceStore.getState().sessions.length >= MAX_CHANNELS) throw new Error('Close an idle channel to make room for a resumed conversation.');
+      if (!placesNow()) throw new Error('Close an idle channel to make room for a resumed conversation.');
       const directory = chooseDirectory ? await window.codingHub?.pickDirectory() : undefined; if (chooseDirectory && !directory) return;
       const prepared = await workbench<NativeResume>({ action: 'native-resume', key: item.key, ...(directory ? { directory } : {}) });
       // A Hermes session goes on in a Hermes chat (session/load), on the model it was on.
       const session = item.engine === 'hermes' ? createSession('custom', { mode: 'independent', cwd: prepared.directory }, { id: HERMES_ID, name: lookOf(useAgentStore.getState().agents, HERMES_ID).name }) : createSession(item.engine, { mode: 'independent', cwd: prepared.directory });
       session.config = item.engine === 'hermes' ? { engine: 'custom', agentId: HERMES_ID, chat: true, model: '', resumeId: item.id, ...(item.profileId ? { accountProfileId: item.profileId } : {}) } : resumeConfig(item.engine, item.id, item.profileId);
       session.title = labelOf.get(item.key)?.name || (item.engine === 'hermes' ? 'Hermes · resumed' : RESUMED_TITLE[item.engine]);
-      const state = useWorkspaceStore.getState(); if (state.sessions.length >= MAX_CHANNELS) throw new Error('The workspace is now full. Close an idle channel.'); const sessions = [...state.sessions, session]; showAdded(() => useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid' }));
+      if (!makeRoom()) throw new Error('The workspace is now full. Close an idle channel.'); const state = useWorkspaceStore.getState(); const sessions = [...state.sessions, session]; showAdded(() => useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, 'grid'), layoutMode: 'grid' }));
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   // The agent's name is searched too ("codex" finds Codex's conversations).

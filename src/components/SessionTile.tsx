@@ -44,13 +44,13 @@ import { errorLines, errorText, setupTarget, setupView as setupPage, SETUP_TARGE
 import { useTerminalRow } from './tile/terminal-row';
 import { newTaskFor } from '../state/task-store';
 import { compact } from './shell/StatusBar';
-import { MAX_CHANNELS } from '../../shared/schemas';
 import { isAgentConfig, isChatEngineConfig, isChatRun } from '../../shared/types';
 import { closeAsks, ConfirmStep } from './ConfirmStep';
 import { openPreview, usePreviewStore } from '../state/preview-store';
 import { previewLabel } from '../../shared/app-preview';
 import { useChannel } from '../state/last-channel';
 import { sendPreparedTask } from '../runtime/scheduled-run';
+import { makeRoom, useRoom } from '../runtime/finish-channel';
 import { showsWelcome } from './tile/welcome';
 
 /** What "tok" counts, and the cache traffic it leaves out. */
@@ -148,7 +148,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
   // Counts, not the list: a change to another channel then does not draw this tile again.
   // Its place among the tiles, for Move earlier and Move later (only the two numbers: a drag elsewhere does not re-render every tile).
   const placeAt = useWorkspaceStore((s) => tilePlace(s.tiles, session.id).at); const placeCount = useWorkspaceStore((s) => s.tiles.length);
-  const sessionCount = useWorkspaceStore((s) => s.sessions.length); const channelCount = useWorkspaceStore((s) => channelsOf(s.sessions).length);
+  const room = useRoom(); const channelCount = useWorkspaceStore((s) => channelsOf(s.sessions).length);
   // A chat's turn (its reply, or its Round Table's round, under way or not), so the word follows the conversation.
   const chatTurn = useChatStore((s) => chatTurnOf(session, useWorkspaceStore.getState().sessions, s.threads));
   const state = session.status === 'running' && seatWaiting ? 'waiting' as const : channelState(session, usage, chatTurn); const meta = CHANNEL_STATES[state];
@@ -252,7 +252,7 @@ export const SessionTile = memo(function SessionTile({ session, index }: { sessi
           <button className={`tr-detail-button ${controlsOpen ? 'selected' : ''}`} title="Engine settings" aria-label={`Engine settings for channel ${channel}`} aria-expanded={controlsOpen} onClick={() => setControlsOpen(!controlsOpen)}><Settings2 size={13} className="tr-detail-icon" /><span className="tr-detail-label">Settings</span></button>
           {tasked && <button className="tr-detail-button" title="Give this channel a task" aria-label={`Give channel ${channel} a task`} onClick={() => newTaskFor(session.id)}><ClipboardList size={13} className="tr-detail-icon" /><span className="tr-detail-label">Task</span></button>}
           {!shell && undoUnavailable && <button className="tr-detail-button" aria-disabled="true" title={undoUnavailable} aria-label={`Undo last turn is unavailable: ${undoUnavailable}`}><Undo2 size={13} className="tr-detail-icon" /><span className="tr-detail-label">Undo last turn</span></button>}
-          {!switchedOff && <button className="tr-detail-button" title="Duplicate" aria-label={`Duplicate channel ${channel}`} disabled={sessionCount >= MAX_CHANNELS} onClick={() => showAdded(() => addSession(engine, session.id))}><Copy size={13} className="tr-detail-icon" /><span className="tr-detail-label">Duplicate</span></button>}
+          {!switchedOff && <button className="tr-detail-button" title="Duplicate" aria-label={`Duplicate channel ${channel}`} disabled={!room} onClick={() => { if (makeRoom(1, session.id)) showAdded(() => addSession(engine, session.id)); }}><Copy size={13} className="tr-detail-icon" /><span className="tr-detail-label">Duplicate</span></button>}
           {!focusedSessionId && placeCount > 1 && <><button className="tr-detail-button icon" title="Move earlier (Alt+Shift+Left)" aria-label={`Move channel ${channel} earlier`} disabled={placeAt <= 0} onClick={() => useWorkspaceStore.getState().moveTile(session.id, -1)}><ArrowLeft size={13} /></button><button className="tr-detail-button icon" title="Move later (Alt+Shift+Right)" aria-label={`Move channel ${channel} later`} disabled={placeAt < 0 || placeAt >= placeCount - 1} onClick={() => useWorkspaceStore.getState().moveTile(session.id, 1)}><ArrowRight size={13} /></button></>}
           <button className="tr-detail-button" title={focusedSessionId ? 'See all channels at once' : 'Show this channel alone'} aria-label={focusedSessionId ? 'Restore grid' : `Isolate channel ${channel}`} onClick={() => { if (focusedSessionId) showGrid(); else openChannel(session.id); }}>{focusedSessionId ? <Minimize2 size={13} className="tr-detail-icon" /> : <Maximize2 size={13} className="tr-detail-icon" />}<span className="tr-detail-label">{focusedSessionId ? 'Restore' : 'Maximize'}</span></button>
           {!large && !marked && <button className="tr-detail-button" title={FINISH_TITLE} aria-label={`Mark channel ${channel} finished`} disabled={session.status === 'starting' || stopping} onClick={askFinish}><CircleCheck size={13} className="tr-detail-icon" /><span className="tr-detail-label">Mark finished</span></button>}

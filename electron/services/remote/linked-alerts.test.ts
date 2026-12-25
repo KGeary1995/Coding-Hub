@@ -10,10 +10,10 @@ describe('alerts for linked computers\' channels', () => {
     const alerts: LinkedAlert[] = []; const linked = new LinkedAlerts((alert) => alerts.push(alert));
     linked.update([mac([channel({ attention: 'Allow Bash?' })])]); expect(alerts).toEqual([]);
     linked.update([mac([channel({})])]); linked.update([mac([channel({ attention: 'Allow Edit?' })])]);
-    expect(alerts).toEqual([{ id: 'mac', title: 'MacBook · CH2 needs you', body: 'Allow Edit?' }]);
+    expect(alerts).toEqual([{ id: 'mac', channel: expect.any(String), title: 'MacBook · CH2 needs you', body: 'Allow Edit?' }]);
     linked.update([mac([channel({ attention: 'Allow Edit?' })])]); expect(alerts).toHaveLength(1);
     linked.update([mac([channel({ running: false, runId: null, failed: 'Claude Code exited with code 1' })])]);
-    expect(alerts.at(-1)).toEqual({ id: 'mac', title: 'MacBook · CH2 stopped with an error', body: 'Claude Code exited with code 1' });
+    expect(alerts.at(-1)).toEqual({ id: 'mac', channel: expect.any(String), title: 'MacBook · CH2 stopped with an error', body: 'Claude Code exited with code 1' });
   });
   it('stay quiet while a computer is offline, and after it reconnects with the same state', () => {
     const alerts: LinkedAlert[] = []; const linked = new LinkedAlerts((alert) => alerts.push(alert));

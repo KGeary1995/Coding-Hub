@@ -14,6 +14,7 @@ describe('a channel’s state word on the phone', () => {
   });
   it('puts Needs you, Replied, Failed and Idle before it, as the tiles do', () => {
     expect(channelState(channel({ attention: 'Claude needs your permission to use Bash', ready: true }))).toBe('waiting');
+    expect(channelState(channel({ running: false, failed: 'exited', finished: true }))).toBe('finished');
     // A hierarchy Round Table's plan at review is Needs you, as on the tile; a discussion's "Your turn" is only Ready.
     expect(STATE_WORD[channelState(channel({ review: true, done: true }))]).toBe('Needs you');
     expect(channelState(channel({ done: true, ready: true }))).toBe('done'); expect(STATE_WORD.done).toBe('Replied');

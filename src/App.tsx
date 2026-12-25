@@ -7,7 +7,7 @@ import { SessionGrid } from './components/SessionGrid';
 import { useBotWindow } from './state/bot-window';
 import { BotsSurface, FeaturePanel, preloadScreens } from './components/FeaturePanel';
 import { useWorkspaceStore } from './state/workspace-store';
-import { NARROW, sidebarDrawn, useSidebar } from './state/sidebar';
+import { NARROW, sidebarDrawn, sidebarOver, useSidebar } from './state/sidebar';
 import { restoreLayout, useNativeHost } from './runtime/use-native-host';
 import { useViewShortcuts } from './runtime/view-shortcuts';
 import { guardUnsavedRules } from './state/rules-draft';
@@ -20,6 +20,7 @@ const WorkspaceExplorer = lazy(() => import('./components/WorkspaceExplorer').th
 import { AppPreviewPanel } from './components/AppPreviewPanel';
 import { CommandMenu } from './components/CommandMenu';
 import { Sidebar } from './components/shell/Sidebar';
+import { useBotNews } from './components/shell/NeedsYou';
 import { StatusBar } from './components/shell/StatusBar';
 import { Toasts } from './components/shell/Toasts';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -56,16 +57,17 @@ export function App() {
   const bots = useBotWindow((state) => state.child);
   useNativeHost();
   useViewShortcuts();
+  useBotNews();
   const [explorer, setExplorer] = useState(false);
-  // Beside the page, or over it in a narrow window; hidden, the status bar says what its foot does and holds its button.
-  const side = useSidebar(sidebarDrawn); const narrow = useSidebar((state) => state.narrow); const shell = useRef<HTMLDivElement>(null);
+  // Beside the page, or over it in a narrow window or while another computer's screen has it all; hidden, the status bar says what its foot does and holds its button.
+  const side = useSidebar(sidebarDrawn); const over = useSidebar(sidebarOver); const shell = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = shell.current; if (!element) return;
     // offsetWidth is the page's own pixels, so the display scale counts as a narrower window does.
     const measure = () => { const next = element.offsetWidth <= NARROW; if (next !== useSidebar.getState().narrow) useSidebar.setState({ narrow: next, drawer: false }); };
     measure(); const observer = new ResizeObserver(measure); observer.observe(element); return () => observer.disconnect();
   }, []);
-  const drawer = narrow && side;
+  const drawer = over && side;
   useEffect(() => {
     if (!drawer) return; const close = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented) useSidebar.setState({ drawer: false }); };
     window.addEventListener('keydown', close); return () => window.removeEventListener('keydown', close);
@@ -101,7 +103,7 @@ export function App() {
         </ErrorBoundary>
         {persistenceReady && (bots || activeView === 'bots') && <ErrorBoundary label="Bots"><BotsSurface child={bots} /></ErrorBoundary>}
       </main>
-      {(!side || narrow) && <StatusBar />}
+      {(!side || over) && <StatusBar />}
       <Toasts />
       </div>
       <CommandMenu />

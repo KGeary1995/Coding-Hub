@@ -68,12 +68,13 @@ export async function startNewChannel(directory: string, agentName?: string): Pr
   if (!window.codingHub) return fail('Starting an agent needs the desktop app.');
   useNewChannel.setState({ step: 'Starting…', error: '' });
   try {
-    if (!(await makeRoom())) return fail(`All ${MAX_CHANNELS} places are taken. Close or finish a channel first.`);
+    if (!makeRoom()) return fail(`All ${MAX_CHANNELS} places are taken. Close or finish a channel first.`);
     const copy = choice.copy ? await ownCopy(directory) : null; const folder = copy?.tree.directory ?? directory;
     useNewChannel.setState({ step: 'Starting…' });
     // The copy is known first, so the channel is listed under the project it came from, not as one of its own.
     if (copy) await refreshWorktrees();
-    const state = useWorkspaceStore.getState(); if (state.sessions.length >= MAX_CHANNELS) return fail(`All ${MAX_CHANNELS} places are taken. Close or finish a channel first.`);
+    if (!makeRoom()) return fail(`All ${MAX_CHANNELS} places are taken. Close or finish a channel first.`);
+    const state = useWorkspaceStore.getState();
     const session = newChannelSession(choice, text, folder, state.rootDirectory, agentName); const sessions = [...state.sessions, session];
     useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, state.layoutMode) });
     await startSession(session.id); const started = statusOf(session.id);
@@ -90,6 +91,6 @@ export async function startNewChannel(directory: string, agentName?: string): Pr
 }
 /** A plain terminal in the project, started at once: there is nothing to set up first. */
 export async function openTerminal(directory: string | null) {
-  if (!(await makeRoom())) { useNewChannel.setState({ error: `All ${MAX_CHANNELS} places are taken. Close or finish a channel first.` }); return; }
+  if (!makeRoom()) { useNewChannel.setState({ error: `All ${MAX_CHANNELS} places are taken. Close or finish a channel first.` }); return; }
   const id = addIn(directory, () => useWorkspaceStore.getState().addSession('shell')); if (id) void startSession(id); else showNew();
 }

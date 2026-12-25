@@ -85,7 +85,6 @@
 .tr-side-more { flex: 1; }
 .tr-side-more > .quiet-button { flex: 1; height: 32px; justify-content: flex-start; gap: 8px; color: var(--tr-fg-muted); }
 .tr-side-more > .quiet-button:is(.active, [aria-expanded="true"]) { background: var(--tr-raised); color: var(--tr-fg-strong); }
-.tr-side-more .tr-bot-attention { margin-left: auto; }
 .tr-side-more .tr-menu-list { top: auto; bottom: calc(100% + 8px); width: 264px; }
 
 /* In a narrow window it lies over the page while it is open; the status bar holds the button that opens it. */

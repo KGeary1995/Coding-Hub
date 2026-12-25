@@ -533,8 +533,10 @@ function showList() {
   if (reloadWhenIdle()) return;
   void whoAmI().then((value) => { me = value; renderList(); tabAgain(); }).catch(() => {});
   const list = h('ul', { id: 'channel-list', className: 'channels' });
+  // Marked finished in the computer's sidebar: put away here too, a tap away.
+  const finished = h('details', { id: 'finished', className: 'finished', hidden: true }, h('summary', {}), h('ul', { id: 'finished-list', className: 'channels' }));
   const remove = h('button', { className: 'quiet', onclick: async () => { if (!confirm('Remove this device from all your computers? You will need a new pairing code to use it again.')) return; await unpair().catch(() => {}); showPair(); } }, 'Remove this device');
-  app.replaceChildren(header(undefined, undefined, screenButton()), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, emptyList(), h('p', { id: 'assistants', className: 'assistants dim', hidden: true }), alertsPanel(), addMenu()), h('footer', {}, remove));
+  app.replaceChildren(header(undefined, undefined, screenButton()), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, finished, emptyList(), h('p', { id: 'assistants', className: 'assistants dim', hidden: true }), alertsPanel(), addMenu()), h('footer', {}, remove));
   // + Channel sits in the page's main landmark (it is fixed at the thumb wherever it is in the page), so all of it is in a landmark (audit A12).
   app.append(tabBar('channels'));
   renderList(); listen(null);
@@ -730,7 +732,7 @@ function renderList() {
   const several = new Set(channels.map((channel) => channel.computer?.id)).size > 1;
   // Each card is kept while it looks the same and drawn again in its place when it changes (audit A2/A8): an update that
   // changes nothing on screen (most do: one per input or output) touches nothing, and a focused card keeps the focus.
-  drawKeyed(list, shown.map((channel) => ({ key: channel.sessionId, element: h('li', {},
+  const card = (channel: RemoteChannel) => ({ key: channel.sessionId, element: h('li', {},
     h('button', { className: `channel ${state(channel)}`, dataset: { ...tone(channel), engine: channel.engine }, onclick: () => showChannel(channel.sessionId) },
       avatar(channel.engine, channel.agent),
       h('span', { className: 'main' }, h('span', { className: 'line' }, h('span', { className: 'chip', dataset: { engine: channel.engine } }, `CH${channel.channel}`), h('strong', {}, channel.title)), (meta(channel, several) || channel.account) && h('span', { className: 'line' }, meta(channel, several) && h('small', {}, meta(channel, several)), account(channel))),
@@ -738,7 +740,10 @@ function renderList() {
       ...factsLines(channel),
       channel.topic && h('span', { className: 'topic' }, channel.topic),
       // An approval is listed once, in Needs you above (with its exact request); the card keeps its colour and word.
-      !channel.attention && !channel.running && channel.failed && h('span', { className: 'ask failed' }, channel.failed))) })));
+      !channel.attention && !channel.running && channel.failed && !channel.finished && h('span', { className: 'ask failed' }, channel.failed))) });
+  drawKeyed(list, shown.filter((channel) => !channel.finished).map(card));
+  const box = document.getElementById('finished'); const finished = shown.filter((channel) => channel.finished);
+  if (box) { box.hidden = !finished.length; const words = `${finished.length} finished`; const summary = box.querySelector('summary')!; if (summary.textContent !== words) summary.textContent = words; drawKeyed(document.getElementById('finished-list')!, finished.map(card)); }
   showEmpty();
   // Built again when who this phone is (its custom agents and the engines used there among it) is known or changes.
   const offered = JSON.stringify([me?.agents ?? [], me?.engines ?? null]);

@@ -11,14 +11,15 @@ export type ChannelState = 'idle' | 'starting' | 'working' | 'ready' | 'waiting'
 export const STATE_WORDS: Record<ChannelState, string> = { idle: 'Idle', starting: 'Starting', working: 'Working', ready: 'Ready', waiting: 'Needs you', done: 'Replied', finished: 'Finished', failed: 'Failed', limit: 'Near limit' };
 
 /** The states a phone or a linked computer's tab can tell from what the channel's computer says of it (RemoteChannel). */
-export type RemoteChannelState = Extract<ChannelState, 'waiting' | 'done' | 'working' | 'ready' | 'failed' | 'idle'>;
+export type RemoteChannelState = Extract<ChannelState, 'waiting' | 'done' | 'working' | 'ready' | 'failed' | 'finished' | 'idle'>;
 /**
  * A channel's state from what its computer says (RemoteChannel). That computer's window decides `ready` and `review`
  * with its own tiles' channelState (src/state/channel-state.ts), so a phone and a linked tab show what its tile shows.
  * Working is only a turn under way. A computer up to 1.71.2 does not say `ready`, so its running channels stay Working,
- * as they always showed; one before 1.72 does not say `review` either.
+ * as they always showed; one before 1.72 does not say `review` either. Finished is the person's own mark there, and says
+ * more than how its last run ended.
  */
-export function remoteChannelState(channel: Pick<RemoteChannel, 'attention' | 'review' | 'running' | 'done' | 'ready' | 'failed'>): RemoteChannelState {
-  if (!channel.running) return channel.failed ? 'failed' : 'idle';
+export function remoteChannelState(channel: Pick<RemoteChannel, 'attention' | 'review' | 'running' | 'done' | 'ready' | 'failed' | 'finished'>): RemoteChannelState {
+  if (!channel.running) return channel.finished ? 'finished' : channel.failed ? 'failed' : 'idle';
   return channel.attention || channel.review ? 'waiting' : channel.done ? 'done' : channel.ready ? 'ready' : 'working';
 }

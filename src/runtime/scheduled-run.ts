@@ -1,8 +1,9 @@
 import type { ScheduledRunRequest } from '../../shared/remote';
 import type { Task, TaskSent } from '../../shared/workbench';
 import { isChatEngineConfig, type Session } from '../../shared/types';
-import { arrangeTiles, channelsFullNote, createSession, useWorkspaceStore } from '../state/workspace-store';
+import { arrangeTiles, createSession, useWorkspaceStore } from '../state/workspace-store';
 import { loadTasks, saveTask, sendTask, setTaskStatus, useTaskStore } from '../state/task-store';
+import { roomNote } from './finish-channel';
 import { closeChannel, startSession } from './use-native-host';
 import { sendWhenReady } from './start-order';
 import { sendToChannel } from './send-to-channel';
@@ -24,8 +25,8 @@ export async function scheduledRun(request: ScheduledRunRequest): Promise<string
   if (!useWorkspaceStore.getState().persistenceReady) return 'Trace was still opening its workspace.';
   if (sessionOf(request.sessionId)) return 'That channel is already open.';
   if (request.replace && sessionOf(request.replace)) await closeChannel(request.replace).catch(() => false);
+  const full = roomNote(); if (full) return full;
   const state = useWorkspaceStore.getState();
-  const full = channelsFullNote(state.sessions); if (full) return full;
   const session = createSession(request.engine, { mode: 'independent', cwd: request.directory }, request.engine === 'custom' && request.agent ? { id: request.agent, name: request.title } : undefined);
   if (request.engine === 'custom' && !request.agent) return 'The routine names no agent.';
   session.id = request.sessionId; session.title = request.title;

@@ -7,17 +7,18 @@ import { useChatStore } from '../../state/chat-store';
 import { needsYou, waited, type NeedsYouItem } from '../../state/needs-you';
 import { jumpToChannel } from './StatusBar';
 import { forgetTable } from '../../runtime/round-table';
-import { useLinkedStore } from '../../state/linked-store';
+import { showLinkedChannel, useLinkedStore } from '../../state/linked-store';
 import { useHandoffStore } from '../../state/handoff-store';
 import { useBotChats } from '../../state/bot-chats';
-import { openBotPage } from '../../state/bot-store';
+import { openBotPage, refreshBots, useBotStore } from '../../state/bot-store';
+import { useBotWindow } from '../../state/bot-window';
 
-const ACTION: Record<NeedsYouItem['action'], string> = { answer: 'Answer', retry: 'Open channel', handoff: 'Write handoff', tasks: 'Open Tasks', 'save-findings': 'Save to memory', open: 'Open channel' };
+const ACTION: Record<NeedsYouItem['action'], string> = { answer: 'Answer', retry: 'Open channel', handoff: 'Write handoff', tasks: 'Open Tasks', 'save-findings': 'Save to memory', open: 'Open channel', bot: 'Open bot' };
 
 /** Takes the person to what waits: the channel, the task, the bot, or the other computer. */
 export function goToNeed(item: NeedsYouItem) {
   if (item.action === 'save-findings' && item.sessionId) { /* As closing a table does: the findings, then any tasks still waiting there back to To do, then the record. */ void forgetTable(item.sessionId); }
-  else if (item.computerId) useWorkspaceStore.setState({ computerId: item.computerId, activeView: 'computer' });
+  else if (item.computerId) showLinkedChannel(item.computerId, item.sessionId);
   else if (item.botId) openBotPage(item.botId);
   else if (item.action === 'tasks') useWorkspaceStore.getState().setView('tasks'); else if (item.action === 'handoff') useWorkspaceStore.getState().setView('memory'); else if (item.sessionId) jumpToChannel(item.sessionId);
 }
@@ -28,7 +29,13 @@ export function useNeeds(): NeedsYouItem[] {
   const tables = useChatStore(useShallow((s) => Object.fromEntries(Object.entries(s.threads).map(([id, thread]) => [id, thread.table]))));
   const phases = useHandoffStore((s) => s.bySession); const automaticMemory = useHubStore((s) => s.preferences.automaticMemory);
   const bots = useBotChats(useShallow((s) => Object.values(s.chats)));
-  return needsYou(sessions, records, tasks, tables, computers, { phases, automaticMemory }, bots);
+  const views = useBotStore((s) => s.data.bots);
+  return needsYou(sessions, records, tasks, tables, computers, { phases, automaticMemory }, bots, views);
+}
+/** Keeps what the bots wait for current, sidebar or not. The Bots page watches its own list; elsewhere changes are listened for, without reading the teams' conversations. */
+export function useBotNews() {
+  const page = useWorkspaceStore((s) => s.activeView === 'bots'); const poppedOut = useBotWindow((s) => Boolean(s.child)); const showing = page || poppedOut;
+  useEffect(() => { if (showing || !window.codingHub) return; void refreshBots(); return window.codingHub.onBotsChanged?.(() => void refreshBots()); }, [showing]);
 }
 
 /**
