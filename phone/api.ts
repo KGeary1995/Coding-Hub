@@ -48,7 +48,7 @@ export function connectionProblem(error: unknown, name: string | null, host: str
   // Tailscale answers 502 for a computer that is on while Trace is closed or still starting.
   if (status && status >= 500) return `${computer} is on, but Trace is not open there. Open Trace on that computer, or add this app again from the computer you want.`;
   if (status) return `${computer} did not accept this phone: ${(error as Error).message}`;
-  return `${computer} can’t be reached. Check that it is on, and that Tailscale is connected on this phone.`;
+  return `${computer} can’t be reached. It may be asleep or off. Check that it is awake, and that Tailscale is connected on this phone.`;
 }
 
 export async function pair(code: string, name: string) {

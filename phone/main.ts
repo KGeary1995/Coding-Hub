@@ -77,6 +77,8 @@ const app = document.getElementById('app')!;
     document.addEventListener('focusout', () => document.documentElement.style.removeProperty('--keyboard-height-limit'));
   }
 }
+/** Why the computer did not answer when last asked; '' while connected, or when a connection has only just dropped. */
+let unreachable = '';
 let channels: RemoteChannel[] = []; let current: string | null = null; let run: string | null = null;
 /**
  * xterm and the chat view load when a channel first needs them, not before the channel list (the bundle was one 683 kB
@@ -284,7 +286,8 @@ function listen(sessionId: string | null) {
     // While no computer answers, the last screen stays, dimmed, and typing waits (herdr's cached panes).
     document.body.classList.toggle('offline', !value);
     for (const link of document.querySelectorAll('.link')) { link.className = `link ${value ? 'on' : ''}`; link.replaceChildren(h('span', { className: 'link-text' }, linkText())); }
-    for (const note of document.querySelectorAll<HTMLElement>('.offline-note')) note.hidden = value;
+    unreachable = value ? '' : problem ?? unreachable;
+    for (const note of document.querySelectorAll<HTMLElement>('.offline-note')) { note.hidden = value; const words = offlineWords(); if (note.textContent !== words) note.textContent = words; }
     // While nothing is connected, the list says which computer this app is asking for and why it does not answer.
     const text = !value && problem ? problem : via ? `${homeName() ?? 'This app’s computer'} can’t be reached, so this phone is connected straight to ${via}. It switches back by itself.` : '';
     const notice = document.getElementById('direct'); if (notice) { notice.hidden = !text; notice.querySelector('.banner-text')!.textContent = text; }
@@ -830,11 +833,9 @@ function renderSide() {
   drawKeyed(rows, channels.map((item) => ({ key: item.sessionId, element: h('button', { type: 'button', className: `switch-row${item.sessionId === current ? ' current' : ''}`, aria: { current: item.sessionId === current ? 'page' : 'false' }, onclick: () => { if (item.sessionId !== current) showChannel(item.sessionId); } },
     h('span', { className: 'chip', dataset: { engine: item.engine } }, `CH${item.channel}`), h('span', { className: 'switch-name' }, item.title), badge(item)) })));
 }
-/** While no computer answers: said in words over the channel, not only by the header's dot turning amber. */
-function offlineNote() {
-  const where = activeTarget().name ?? homeName() ?? 'the computer';
-  return h('p', { className: 'banner warning offline-note', hidden: connected, aria: { role: 'status' } }, `Reconnecting to ${where}… The last screen stays, and typing waits until it answers.`);
-}
+/** While no computer answers: said in words over the channel, not only by the header's dot turning amber; and why, once it was asked and did not answer. */
+const offlineWords = () => `${unreachable || `Reconnecting to ${activeTarget().name ?? homeName() ?? 'the computer'}…`} The last screen stays, and typing waits until it answers.`;
+const offlineNote = () => h('p', { className: 'banner warning offline-note', hidden: connected, aria: { role: 'status' } }, offlineWords());
 function showChannel(sessionId: string) {
   // What this channel draws with, loaded first: shown again once it is here, if it is still the channel asked for.
   const wanted = channels.find((item) => item.sessionId === sessionId); const isChat = Boolean(wanted?.chat && wanted.engine !== 'shell');
