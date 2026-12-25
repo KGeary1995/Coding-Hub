@@ -33,6 +33,8 @@ export class RunnerPty {
   write(data: string) { this.client.send(Kind.input, this.term, Buffer.from(data, 'utf8')); }
   /** A note for a chat's journal (Kind.note): kept in order with what is written, never written to the program. */
   note(bytes: Buffer) { this.client.send(Kind.note, this.term, bytes); }
+  /** The chat's state now, for its journal to start again from (Kind.checkpoint). False: this runner is from an earlier Trace and cannot. */
+  checkpoint(bytes: Buffer) { if (!this.client.checkpoints) return false; this.client.send(Kind.checkpoint, this.term, bytes); return true; }
   resize(cols: number, rows: number) { if (this.ended) throw new Error('The terminal has ended.'); this.cols = cols; this.rows = rows; this.client.send(Kind.resize, this.term, { cols, rows }); }
   pause() { this.client.send(Kind.pause, this.term); }
   resume() { this.client.send(Kind.resume, this.term); }
@@ -67,6 +69,8 @@ export class RunnerClient {
   pipes = false;
   /** Whether it keeps Trace's notes in a chat's journal (Kind.note): only such a runner is given chats to keep. */
   notes = false;
+  /** Whether a chat's journal there can start again from a checkpoint (Kind.checkpoint). */
+  checkpoints = false;
   /** Whether it runs bot routines while Trace is away (Kind.routines, docs/bots.md section 4.4). */
   routines = false;
   /** Whether it stops one bot's routine runs on request (Kind.cancel, a pause); an older one stops them only all at once. */
@@ -80,7 +84,7 @@ export class RunnerClient {
   get connected() { return Boolean(this.socket && !this.socket.destroyed); }
 
   /** Connects and says hello; resolves with the runner's welcome. Rejects when nothing answers, or on another protocol. */
-  connect(timeoutMs = 3000): Promise<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean; cancel?: boolean }> {
+  connect(timeoutMs = 3000): Promise<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean; cancel?: boolean; checkpoints?: boolean }> {
     return new Promise((resolve, reject) => {
       const socket = net.connect(this.address); const reader = new FrameReader(); let welcomed = false;
       const timer = setTimeout(() => { socket.destroy(); reject(new Error('The background runner did not answer.')); }, timeoutMs);
@@ -91,9 +95,9 @@ export class RunnerClient {
         for (const frame of frames) {
           if (!welcomed) {
             if (frame.kind !== Kind.welcome) { socket.destroy(); return; }
-            welcomed = true; clearTimeout(timer); const welcome = json<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean; cancel?: boolean }>(frame);
+            welcomed = true; clearTimeout(timer); const welcome = json<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean; cancel?: boolean; checkpoints?: boolean }>(frame);
             if (welcome.version !== RUNNER_PROTOCOL || welcome.draining) { socket.destroy(); reject(Object.assign(new Error(`The background runner speaks protocol ${welcome.version}.`), { welcome })); return; }
-            this.socket = socket; this.pipes = welcome.pipes === true; this.notes = welcome.notes === true; this.routines = welcome.routines === true; this.cancel = welcome.cancel === true; resolve(welcome); continue;
+            this.socket = socket; this.pipes = welcome.pipes === true; this.notes = welcome.notes === true; this.routines = welcome.routines === true; this.cancel = welcome.cancel === true; this.checkpoints = welcome.checkpoints === true; resolve(welcome); continue;
           }
           this.receive(frame);
         }

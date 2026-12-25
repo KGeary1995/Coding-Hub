@@ -26,6 +26,25 @@ describe('a chat journal', () => {
     expect(journal.overflowed).toBe(true); journal.add('out', Buffer.from('x'));
     expect(decodeJournal(journal.encode())).toEqual({ overflowed: true, entries: [] });
   });
+  const checkpoint = (at: number, text = 'state') => { const head = Buffer.alloc(6); head.writeUIntBE(at, 0, 6); return Buffer.concat([head, Buffer.from(text)]); };
+  const kept = (journal: Journal) => decodeJournal(journal.encode()).entries.map((entry) => [entry.dir, (entry.dir === 'note' ? entry.data.subarray(6) : entry.data).toString()]);
+
+  it('starts again from a checkpoint: what came before it goes, output Trace had not read yet stays', () => {
+    const journal = new Journal(); journal.add('note', checkpoint(0, 'start')); journal.add('in', Buffer.from('hello\n')); journal.add('out', Buffer.from('one\ntwo\n')); journal.add('note', checkpoint(8, 'send')); journal.add('out', Buffer.from('three\n'));
+    journal.checkpoint(checkpoint(4)); expect(kept(journal)).toEqual([['note', 'state'], ['out', 'two\nthree\n']]);
+    expect(journal.length).toBe(journal.encode().length - 1);
+    // Counted from the chat's start, a later one too.
+    journal.add('out', Buffer.from('four\n')); journal.checkpoint(checkpoint(14, 'later')); expect(kept(journal)).toEqual([['note', 'later'], ['out', 'four\n']]);
+    // A place the program has not reached is no checkpoint of this chat.
+    journal.checkpoint(checkpoint(99, 'wrong')); expect(kept(journal)[0]).toEqual(['note', 'later']);
+  });
+
+  it('takes a chat that passed its cap back in at a checkpoint, unless output after it was dropped too', () => {
+    const journal = new Journal(40); journal.add('out', Buffer.alloc(100, 'x')); expect(journal.overflowed).toBe(true);
+    journal.checkpoint(checkpoint(90)); expect(journal.overflowed).toBe(true);
+    journal.checkpoint(checkpoint(100)); expect(journal.overflowed).toBe(false); journal.add('out', Buffer.from('next\n')); expect(kept(journal)).toEqual([['note', 'state'], ['out', 'next\n']]);
+  });
+
   it('refuses bytes that are not a journal', () => {
     expect(() => decodeJournal(Buffer.alloc(0))).toThrow(); expect(() => decodeJournal(Buffer.from([0, 1, 0, 0, 0, 9, 65]))).toThrow(); expect(() => decodeJournal(Buffer.from([0, 7, 0, 0, 0, 0]))).toThrow();
   });

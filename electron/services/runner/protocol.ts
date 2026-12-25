@@ -14,7 +14,7 @@ export const MAX_FRAME_BYTES = 40 * 1024 * 1024;
 export const Kind = {
   /** Trace → runner: `{ version, secret }`. The newest connection that says hello takes over; the older is closed. */
   hello: 1,
-  /** Runner → Trace: `{ version, pid, draining, home?, pipes?, notes?, routines?, cancel? }`, the answer to hello. `routines`: it runs bot routines while Trace is away (Kind.routines); `cancel`: it stops one bot's runs on request (Kind.cancel). `pipes`: it runs chats too (pipe runs,
+  /** Runner → Trace: `{ version, pid, draining, home?, pipes?, notes?, routines?, cancel?, checkpoints? }`, the answer to hello. `checkpoints`: a chat's journal can start again from Trace's checkpoint (Kind.checkpoint). `routines`: it runs bot routines while Trace is away (Kind.routines); `cancel`: it stops one bot's runs on request (Kind.cancel). `pipes`: it runs chats too (pipe runs,
    * 1.47.0). `notes`: it keeps Trace's notes in a chat's journal (Kind.note), so a chat can be taken up again (docs/background-runner.md, section 10). */
   welcome: 2,
   /** Trace → runner: `{ id, file, args, cwd, env, cols, rows }`. The runner answers spawned or failed. */
@@ -63,6 +63,9 @@ export const Kind = {
   /** Trace → runner: `{ id, stops: RoutineStop[] }`, stop these bots' routine runs going (a pause of the bot or its team, routines.ts
    * `stopBots`); answered `{ id, runs: FiredRun[] }` once they ended (answers may come out of order: matched by id). Added without a new protocol: a runner that has it says `cancel`. */
   cancel: 23,
+  /** Trace → runner: a chat's state at a quiet moment (chat-tape.ts), which its journal starts again from (Journal.checkpoint).
+   * The runner reads only its first 6 bytes. Added without a new protocol: a runner that has it says `checkpoints`. */
+  checkpoint: 24,
 } as const;
 export type FrameKind = typeof Kind[keyof typeof Kind];
 

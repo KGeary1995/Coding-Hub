@@ -71,7 +71,7 @@ export class Runner {
           // A Trace on another protocol may only drain this runner (an update): it runs its own runner beside this one.
           // Routine runs waiting here are Trace's now (RunnerRoutines.handOver): one clock, one run per bot.
           if (current) { const previous = this.client; this.client = socket; previous?.destroy(); this.routines.handOver(); this.busy(); }
-          this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, routines: true, cancel: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}), ...(this.dependencies.program ? { program: this.dependencies.program } : {}) }));
+          this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, routines: true, cancel: true, checkpoints: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}), ...(this.dependencies.program ? { program: this.dependencies.program } : {}) }));
           continue;
         }
         if (!current) { if (frame.kind === Kind.drain) this.drain(); else this.send(socket, encode(Kind.error, 0, { message: `This runner speaks protocol ${RUNNER_PROTOCOL}.` })); continue; }
@@ -125,6 +125,7 @@ export class Runner {
     else if (frame.kind === Kind.tail) this.send(socket, encode(Kind.tail, terminal.term, terminal.tail.read()));
     else if (frame.kind === Kind.journal) { if (terminal.journal) this.send(socket, encode(Kind.journal, terminal.term, terminal.journal.encode())); else this.send(socket, encode(Kind.error, terminal.term, { message: `Terminal ${terminal.term} is not a chat.` })); }
     else if (frame.kind === Kind.note) { if (running) terminal.journal?.add('note', frame.payload); }
+    else if (frame.kind === Kind.checkpoint) { if (running) terminal.journal?.checkpoint(frame.payload); }
     else if (frame.kind === Kind.forget) { if (!running) this.terminals.delete(terminal.term); this.idle(); }
   }
 

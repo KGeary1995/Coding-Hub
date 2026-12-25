@@ -2,7 +2,7 @@ import { codexFile, fileApproval, type FileRequest } from './file-request';
 import { asyncQuestions, codexQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
 import { STOPPED, TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage, type StopBy } from '../../../shared/chat';
-import type { ChatStream } from './claude-stream';
+import type { ChatStream, StreamState } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
 import { effortLabel } from '../../../shared/model-name';
 import { basicLevel } from '../../../shared/schemas';
@@ -241,6 +241,14 @@ export class CodexStream implements ChatStream {
   }
   close() { this.followUps.close(); this.closeTurn(); }
   private closeTurn() { this.edits.clear(); this.questions.close(); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
+
+  /** As ClaudeStream.save: every field is here or must be empty (chat-tape.test.ts compares them all). */
+  save(): StreamState | null {
+    if (!this.threadId || this.failed || this.turning || this.turnId || this.calls.size || this.queued.length || this.steered.size || this.edits.size || this.awaiting()) return null;
+    const { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict } = this;
+    return { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict };
+  }
+  restore(state: StreamState) { Object.assign(this, state); }
 
   push(data: string) {
     // Trace already has the transcript. Older servers may still send it and lose the opening RPC to the line cap.
