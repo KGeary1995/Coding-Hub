@@ -163,7 +163,13 @@ ${terminalFixture}
     assert.ok((await width()) > 60, 'a channel restarted from the desktop tile is drawn at the desktop\'s size');
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-channel.png') });
     await phone.locator('#text').fill('after-restart'); await phone.getByRole('button', { name: 'Send', exact: true }).click();
-    await phone.locator('#output').filter({ hasText: 'ECHO:after-restart' }).waitFor();
+    // Missed once (2026-12-24) and not again in 91 tries: if it is, this says whether the phone refused to send it (its error
+    // line, the text still in the field), the computer never typed it, or it arrived and the phone did not draw it.
+    await phone.locator('#output').filter({ hasText: 'ECHO:after-restart' }).waitFor().catch(async (error) => {
+      const onPhone = await phone.evaluate(() => ({ error: document.getElementById('send-error')?.textContent, field: document.getElementById('text')?.value, offline: document.body.classList.contains('offline'), screen: document.querySelector('#output .xterm-rows')?.textContent.trim().slice(-300) }));
+      const onComputer = (await tile.locator('.xterm-rows').textContent({ timeout: 2000 }).catch(() => 'not drawn')).trim().slice(-300);
+      throw new Error(`The phone did not show the reply to a message sent after a restart: ${JSON.stringify({ onPhone, onComputer })}`, { cause: error });
+    });
     assert.equal(await phone.locator('#text').inputValue(), '', 'a delivered message leaves the field');
     // The phone shows the channel at its own size (the CLI redraws for it), so the text fills the phone.
     for (let i = 0; i < 50 && (await width()) > 60; i++) await new Promise((resolve) => setTimeout(resolve, 100));
