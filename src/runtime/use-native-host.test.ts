@@ -80,6 +80,11 @@ describe('a channel’s folder chosen from another computer or a phone', () => {
     expect(remoteAdd('claude', true, undefined, undefined, folder)).toBeUndefined(); expect(remoteAdd('codex')).toBeUndefined();
     expect(bound().slice(1)).toEqual([{ mode: 'independent', cwd: folder }, { mode: 'workspace' }]);
   });
+  it('puts the new channel on the account the connector named, or on the CLI’s own sign-in, and leaves the others alone', () => {
+    const own = createSession('claude'); const work = { ...own, config: { ...own.config, accountProfileId: 'work' } } as typeof own; useWorkspaceStore.setState({ sessions: [work], persistenceReady: true, rootDirectory: '/project' });
+    expect(remoteAdd('claude', true, undefined, undefined, folder, 'home')).toBeUndefined(); expect(remoteAdd('codex', true, undefined, undefined, folder, null)).toBeUndefined();
+    const { sessions } = useWorkspaceStore.getState(); expect(sessions.map((session) => (session.config as { accountProfileId?: string }).accountProfileId)).toEqual(['work', 'home', undefined]); expect(sessions[1].binding).toEqual({ mode: 'independent', cwd: folder });
+  });
   it('moves a stopped channel to the folder, and keeps a running one where it is', async () => {
     const stopped = createSession('claude'); const busy = running(createSession('claude'));
     useWorkspaceStore.setState({ sessions: [stopped, busy], persistenceReady: true, rootDirectory: '/project' });

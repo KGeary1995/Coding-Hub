@@ -242,7 +242,7 @@ export function useNativeHost() {
     const unsubscribeBots = host.onBotRun((request) => { void botRun(request).catch(() => ({ error: 'The bot’s chat could not be opened.' })).then((result) => host.finishRemoteControl({ requestId: request.requestId, ...result })).catch(() => {}); });
     const unsubscribeScheduled = host.onScheduledRun((request) => { void scheduledRun(request).catch(() => 'The channel could not be opened.').then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {}); });
     const unsubscribeControl = host.onRemoteControl((request) => {
-      void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'add' in request ? Promise.resolve(remoteAdd(request.add, request.chat === true, request.like, request.agent, request.directory)) : remoteControl(request.sessionId, request.control))
+      void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'add' in request ? Promise.resolve(remoteAdd(request.add, request.chat === true, request.like, request.agent, request.directory, request.account)) : remoteControl(request.sessionId, request.control))
         .then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {});
     });
     const unsubscribeFlush = host.onWorkspaceFlush((requestId) => {
@@ -497,7 +497,7 @@ function keepAcpSession(sessionId: string, runId: string, conversationId: string
   if (!validResumeId(conversationId) || !useWorkspaceStore.getState().sessions.some(fits)) return;
   useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => fits(session) && session.config.engine === 'custom' ? { ...session, config: { ...session.config, resumeId: conversationId } } : session) }));
 }
-export function remoteAdd(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string): string | undefined {
+export function remoteAdd(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string, account?: string | null): string | undefined {
   if (!useWorkspaceStore.getState().persistenceReady) return NOT_LOADED;
   const before = useWorkspaceStore.getState().sessions.length;
   const full = channelsFullNote(useWorkspaceStore.getState().sessions); if (full) return full;
@@ -512,6 +512,9 @@ export function remoteAdd(engine: ChannelEngine, chat = false, like?: string, ag
   // A folder the host checked as one of this computer's projects: the channel works there, as one added here and given its folder does.
   if (directory && !source) { const added = useWorkspaceStore.getState().sessions.at(-1);
     if (added && useWorkspaceStore.getState().sessions.length > before) useWorkspaceStore.getState().updateBinding(added.id, { mode: 'independent', cwd: directory }); }
+  // The account the connector asked for, whatever a new channel would take (null: the CLI's own sign-in).
+  if (account !== undefined) { const added = useWorkspaceStore.getState().sessions.at(-1);
+    if (added && useWorkspaceStore.getState().sessions.length > before && (added.config.engine === 'claude' || added.config.engine === 'codex' || added.config.engine === 'gemini')) { const { accountProfileId: _own, ...config } = added.config; useWorkspaceStore.getState().updateConfig(added.id, (account ? { ...config, accountProfileId: account } : config) as typeof added.config); } }
   return useWorkspaceStore.getState().sessions.length > before ? undefined : 'The channel could not be added.';
 }
 export async function remoteControl(id: string, control: ChannelControl): Promise<string | undefined> {

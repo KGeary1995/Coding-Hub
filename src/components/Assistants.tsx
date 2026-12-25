@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Bot, CircleAlert, Pause, X } from 'lucide-react';
-import type { ConnectedAssistant, ConnectorAccess, ConnectorRequest, ConnectorStatus } from '../../shared/connector';
+import type { ConnectedAssistant, ConnectorAccess, ConnectorAccount, ConnectorRequest, ConnectorStatus } from '../../shared/connector';
 import { askConnector, useConnector } from '../state/connector-store';
 import { ConfirmStep } from './ConfirmStep';
 import { SwitchField } from './Switch';
@@ -12,7 +12,7 @@ const STATES: Record<ConnectorStatus['state'], [string, string]> = { off: ['Off'
 const ASKED: Record<string, string> = { list_channels: 'listed the channels', read_channel: 'read', wait_for_channel: 'waited for', list_tasks: 'listed the tasks', send_message: 'message to', start_channel: 'start', stop_channel: 'stop', open_channel: 'open a channel', add_task: 'add a task', check_request: 'looked at its request' };
 /** What came of a request, step by step. */
 const CAME: Record<string, string> = { asked: 'asked for', done: 'done', unasked: 'done without asking you', declined: 'you said no', expired: 'nobody answered', withdrawn: 'dropped when paused or disconnected', failed: 'could not be done' };
-const REFUSED: Record<string, string> = { BUSY: 'refused: too many requests', CHANNEL: 'refused: no such channel for it', ARGUMENTS: 'refused: not understood', TOOL: 'refused: no such tool', GRANT: 'refused: disconnected', FAILED: 'Trace could not answer', OFF: 'refused: paused', READ_ONLY: 'refused: it may only read there', FULL_ACCESS: 'refused: Full access', WAITING: 'refused: the agent waits for you', STATE: 'refused: running or stopped already', NO_MESSAGES: 'refused: it takes no messages from assistants', AT_SIGN: 'refused: it named a file with @', PROJECT: 'refused: no such project for it', REQUEST: 'refused: no such request' };
+const REFUSED: Record<string, string> = { BUSY: 'refused: too many requests', CHANNEL: 'refused: no such channel for it', ARGUMENTS: 'refused: not understood', TOOL: 'refused: no such tool', GRANT: 'refused: disconnected', FAILED: 'Trace could not answer', OFF: 'refused: paused', READ_ONLY: 'refused: it may only read there', FULL_ACCESS: 'refused: Full access', WAITING: 'refused: the agent waits for you', STATE: 'refused: running or stopped already', NO_MESSAGES: 'refused: it takes no messages from assistants', AT_SIGN: 'refused: it named a file with @', PROJECT: 'refused: no such project for it', REQUEST: 'refused: no such request', ACCOUNT: 'refused: no such account for it' };
 
 type Project = ConnectorStatus['projects'][number];
 /** The computer's projects, and any the assistant still has that are no longer among them, so each can be turned off. */
@@ -26,7 +26,20 @@ function ProjectAccess({ assistant, project, busy, act }: { assistant: Connected
         <option value="off">Off</option><option value="read" disabled={Boolean(project.refusal)}>Read</option><option value="control" disabled={Boolean(project.refusal)}>Read and control</option>
       </select></label>
     {access === 'control' && <><SwitchField checked={Boolean(unasked)} disabled={busy} onChange={(on) => act({ action: 'connector-unasked', id, directory, on })}>Don’t ask me in {project.name} for 7 days</SwitchField>
-      <p className="ui-hint">{unasked ? `Until ${new Date(unasked.until).toLocaleString()}. ` : ''}What {assistant.name} writes then reaches agents unread by you. It reads web pages and mail, which can mislead it. An agent that may edit files can then be led to run code on this computer. Agents with Full access still ask you.</p></>}
+      <p className="ui-hint">{unasked ? `Until ${new Date(unasked.until).toLocaleString()}. ` : ''}What {assistant.name} writes then reaches agents unread by you. It reads web pages and mail, which can mislead it. An agent that may edit files can then be led to run code on this computer.{!(unasked?.full && assistant.full) && ' Agents with Full access still ask you.'}</p>
+      {unasked && assistant.full && <><SwitchField checked={unasked.full} disabled={busy} onChange={(full) => act({ action: 'connector-unasked', id, directory, on: true, full })}>Don’t ask me for agents with Full access in {project.name} either</SwitchField>
+        <p className="ui-hint">Those agents run any command without asking. With this on, nothing stands between what {assistant.name} writes and this computer: a web page or mail that misleads it could have files changed, deleted or sent away. It ends with the 7 days.</p></>}</>}
+  </div>;
+}
+/** The accounts by the names the person gave them: Work can be a Claude, a Codex and a Gemini sign-in, chosen together. */
+const accountGroups = (accounts: ConnectorAccount[]) => [...new Set(accounts.map((account) => account.name))].map((name) => { const own = accounts.filter((account) => account.name === name); return { name, ids: own.map((account) => account.id), agents: [...new Set(own.map((account) => account.agent))].join(', ') }; });
+/** Which accounts' agents an assistant is given: every one, or only those chosen. */
+function AccountAccess({ assistant, accounts, busy, act }: { assistant: ConnectedAssistant; accounts: ConnectorAccount[]; busy: boolean; act: (request: ConnectorRequest) => void }) {
+  const { id, name, accounts: chosen } = assistant; const set = (next: string[] | null) => act({ action: 'connector-accounts', id, accounts: next });
+  return <div className="assistant-project">
+    <SwitchField checked={chosen !== null} disabled={busy} onChange={(on) => set(on ? accounts.map((account) => account.id) : null)}>Only agents on the accounts I choose</SwitchField>
+    <p className="ui-hint">{chosen ? `${name} is not told of agents on any other account, in any project. An account you add later stays off until you choose it here.` : `${name} is given agents on every account, such as Work and Personal, in the projects above.`}</p>
+    {chosen && accountGroups(accounts).map((group) => { const on = group.ids.every((item) => chosen.includes(item)); return <SwitchField key={group.name} checked={on} disabled={busy} onChange={(next) => set(next ? [...new Set([...chosen, ...group.ids])] : chosen.filter((item) => !group.ids.includes(item)))}>{group.name} ({group.agents})</SwitchField>; })}
   </div>;
 }
 
@@ -81,8 +94,9 @@ export function AssistantsView({ status, ask }: { status: ConnectorStatus; ask: 
       {assistant.ended && <p className="ui-banner warning" role="status"><CircleAlert aria-hidden="true" /><span>Its 90 days are over, so it can do nothing. Connect it again to go on.</span></p>}
       <p className="ui-hint">{assistant.projects.length ? 'What it may do in each project:' : 'It sees nothing yet. Choose its projects:'}</p>
       {projectsFor(assistant, status.projects).map((project) => <ProjectAccess key={project.directory} assistant={assistant} project={project} busy={busy} act={act} />)}
+      <AccountAccess assistant={assistant} accounts={status.accounts} busy={busy} act={act} />
       <SwitchField checked={assistant.full} disabled={busy} onChange={(on) => act({ action: 'connector-full', id: assistant.id, on })}>May act on agents with Full access</SwitchField>
-      <p className="ui-hint">Such an agent runs any command without asking, so your yes to the message is the only check left. Trace asks you each time, always.</p>
+      <p className="ui-hint">Such an agent runs any command without asking, so your yes to the message is the only check left. Trace asks you each time, unless you turn that off for a project above.</p>
     </section>)}
     {status.log.length > 0 && <details className="link-this"><summary>What they asked for</summary>
       <p className="ui-hint">The newest {status.log.length}, kept for 30 days on this computer. What was read is not kept.</p>

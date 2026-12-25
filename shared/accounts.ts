@@ -20,7 +20,7 @@ export interface AccountLabel { name: string; tone: number }
  * `sameAccount`: named profiles signed in to one Claude account (its email and organization, and the profiles' names), so they share its
  * limits; usually a profile meant for another account that the browser signed in to the one it already had.
  */
-export interface AccountLabels { default: AccountLabel | null; profiles: Record<string, AccountLabel>; sameAccount?: { email: string; organization: string | null; names: string[] }[] }
+export interface AccountLabels { default: AccountLabel | null; /** The named profile on the default Claude sign-in's account, when there is one. */ defaultProfile?: string; profiles: Record<string, AccountLabel>; sameAccount?: { email: string; organization: string | null; names: string[] }[] }
 export interface AccountConnection {
   profileId?: string;
   provider: AccountProvider;
