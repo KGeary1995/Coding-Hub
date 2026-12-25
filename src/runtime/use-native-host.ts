@@ -300,30 +300,31 @@ export function useNativeHost() {
  * none would start a new one, so it is left stopped), a shell afresh. Round Table seats too, so the table opens again
  * (restoreTables). One at a time, after the tiles have drawn, so each starts at its own size.
  * `kept`: channels whose terminals the background runner kept running while Trace was closed (docs/background-runner.md).
- * `interrupted`: chats among `ids` cut off mid-reply when Trace quit (PtyManager.interrupted): each is sent CONTINUE_REQUEST once running.
  * Starting one takes its terminal up again, so it needs no saved conversation, and it is said apart.
+ * `interrupted`: chats in the middle of a reply when Trace quit (PtyManager.interrupted): each is sent CONTINUE_REQUEST once
+ * running, except a kept one that was taken up, whose reply never stopped (RunningSession.restarted says which was not).
  */
 /** What a chat cut off mid-reply by Trace closing is sent once it is running again (a bot's chat on the Bots page is sent the same by the host). */
 export { CONTINUE_REQUEST };
+/** Chats the runner kept that their start could not take up, so it started them again (startSession). */
+const startedAgain = new Set<string>();
 export async function resumeChannels(ids: string[], kept: string[] = [], interrupted: string[] = []) {
   await new Promise((resolve) => setTimeout(resolve, 300));
   const running = (id: string) => useWorkspaceStore.getState().sessions.find((item) => item.id === id)?.status === 'running';
   const back = useWorkspaceStore.getState().sessions.filter((session) => kept.includes(session.id) && session.status === 'idle');
-  for (const session of back) await startSession(session.id);
-  const taken = back.filter((session) => running(session.id)).length;
+  // A chat cut off mid-reply is asked to go on (T3 Code's restart continuation): only from a quit Trace recorded, so a reply that crashes Trace is never asked again.
+  const goOn = async (id: string) => { const now = useWorkspaceStore.getState().sessions.find((item) => item.id === id); if (now?.status === 'running' && interrupted.includes(id) && isChatRun(now.config)) await sendToChannel(now, CONTINUE_REQUEST); };
+  const again: string[] = [];
+  for (const session of back) { startedAgain.delete(session.id); await startSession(session.id); if (startedAgain.delete(session.id)) { again.push(session.id); await goOn(session.id); } }
+  const taken = back.filter((session) => running(session.id) && !again.includes(session.id)).length;
   if (taken) { const note = `${taken === 1 ? 'A channel' : `${taken} channels`} kept running while Trace was closed.`; useWorkspaceStore.setState((state) => ({ loadNotice: state.loadNotice ? `${state.loadNotice} ${note}` : note })); }
   const chosen = useWorkspaceStore.getState().sessions.filter((session) => ids.includes(session.id) && session.status === 'idle' && (!isAgentConfig(session.config) || Boolean(session.config.resumeId)));
-  for (const session of chosen) {
-    await startSession(session.id);
-    // A chat cut off mid-reply is asked to go on (T3 Code's restart continuation): only from a quit Trace recorded, so a reply that crashes Trace is never asked again.
-    const now = useWorkspaceStore.getState().sessions.find((item) => item.id === session.id);
-    if (now?.status === 'running' && interrupted.includes(session.id) && isChatRun(now.config)) await sendToChannel(now, CONTINUE_REQUEST);
-  }
-  const started = chosen.filter((session) => useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)?.status === 'running').length;
-  const shown = channelsOf(useWorkspaceStore.getState().sessions).filter((session) => chosen.some((item) => item.id === session.id)).length;
+  for (const session of chosen) { await startSession(session.id); await goOn(session.id); }
+  const all = [...again, ...chosen.map((session) => session.id)]; const started = all.filter(running).length;
+  const shown = channelsOf(useWorkspaceStore.getState().sessions).filter((session) => all.includes(session.id)).length;
   if (!started) return;
-  const going = chosen.filter((session) => interrupted.includes(session.id) && useWorkspaceStore.getState().sessions.find((item) => item.id === session.id)?.status === 'running').length;
-  const line = `${shown === 1 ? 'A channel' : `${shown} channels`} running when Trace closed ${shown === 1 ? 'was' : 'were'} started again on ${shown === 1 ? 'its' : 'their'} conversations${started < chosen.length ? ', and some could not be' : ''}.${going ? ` ${going === 1 ? 'A chat' : `${going} chats`} stopped in the middle of a reply ${going === 1 ? 'was' : 'were'} asked to go on.` : ''} Settings → Starting and quitting can turn this off.`;
+  const going = all.filter((id) => interrupted.includes(id) && running(id)).length;
+  const line = `${shown === 1 ? 'A channel' : `${shown} channels`} running when Trace closed ${shown === 1 ? 'was' : 'were'} started again on ${shown === 1 ? 'its' : 'their'} conversations${started < all.length ? ', and some could not be' : ''}.${going ? ` ${going === 1 ? 'A chat' : `${going} chats`} stopped in the middle of a reply ${going === 1 ? 'was' : 'were'} asked to go on.` : ''} Settings → Starting and quitting can turn this off.`;
   useWorkspaceStore.setState((state) => ({ loadNotice: state.loadNotice ? `${state.loadNotice} ${line}` : line }));
 }
 
@@ -359,7 +360,7 @@ export async function startSession(id: string, options: { firstRequest?: string;
     const result = await window.codingHub.startSession({ sessionId: id, cwd, config: session.config, ...terminalDimensions(id), ...(options.cloud ? { cloud: options.cloud } : {}), ...(options.docker ? { docker: options.docker } : {}), ...(firstRequest ? { firstRequest } : {}) });
     if (!result.ok) { useWorkspaceStore.getState().setSessionError(id, result.error.message, true); rulesOfFailure(result.error); }
     else {
-      prompted = result.value.prompted === true;
+      prompted = result.value.prompted === true; if (result.value.restarted) startedAgain.add(id);
       // Trace applied the shared rules to the channel's folder itself (launchRules): the person is told, once a folder.
       const { rulesApplied: applied, ...started } = result.value; if (applied) rulesApplied(applied);
       // The started event usually precedes the invoke reply; never overwrite a later exit.

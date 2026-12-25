@@ -134,8 +134,10 @@ describe('runner kit', () => {
 
   it('has an address for each storage folder, and one secret kept for this user', () => {
     const first = runnerPlace('C:\\Users\\a\\.coding-hub', 'win32'); const again = runnerPlace('c:\\users\\A\\.coding-hub', 'win32'); const other = runnerPlace('C:\\temp\\test-storage', 'win32');
-    expect(first.address).toMatch(/^\\\\\.\\pipe\\trace-runner-v1-[0-9a-f]{16}$/); expect(again.address).toBe(first.address); expect(other.address).not.toBe(first.address);
-    expect(runnerPlace('/home/a/.coding-hub', 'linux').address).toBe(path.join('/home/a/.coding-hub', 'runner', 'v1.sock'));
+    expect(first.address).toMatch(/^\\\\\.\\pipe\\trace-runner-v1\.2-[0-9a-f]{16}$/); expect(again.address).toBe(first.address); expect(other.address).not.toBe(first.address);
+    expect(runnerPlace('/home/a/.coding-hub', 'linux').address).toBe(path.join('/home/a/.coding-hub', 'runner', 'v1.2.sock'));
+    // The first generation's address is the one every Trace up to 1.98.0 used, so its runner is still found.
+    expect(runnerPlace('/home/a/.coding-hub', 'linux', 1).address).toBe(path.join('/home/a/.coding-hub', 'runner', 'v1.sock')); expect(runnerPlace('C:\\Users\\a\\.coding-hub', 'win32', 1).address).toMatch(/trace-runner-v1-[0-9a-f]{16}$/);
     const place = runnerPlace(temp()); const secret = runnerSecret(place); expect(secret.length).toBeGreaterThanOrEqual(32); expect(runnerSecret(place)).toBe(secret);
   });
   it.skipIf(!canSymlink)('keeps the kit its runner runs from when the storage folder is reached through a link (a Mac\'s /var)', () => {

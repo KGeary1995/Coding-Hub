@@ -67,6 +67,7 @@ linked tiles keep getting the latest screen from Trace's mirrors, as now.
 - **Trace reattaches:** LIST, then TAIL for each terminal. The tail is replayed into each tile's xterm and into the mirrors, as herdr-core's `adopt` does. The saved workspace matches each terminal to its channel by the spawn id Trace gave it (its runId).
 - **Trace quits:** the runner keeps going. Quit Trace and stop channels (the tray menu) stops them first, as now. A plain quit leaves them running; this choice goes to the owner (question 1).
 - **Trace crashes:** the runner notices the connection drop and keeps running. Trace reattaches when it is opened again.
+- **Generations** (from 1.99.0). A runner outlives updates, and protocol 1 never changed, so a Trace went on giving new channels to the runner an earlier Trace had started, without what the runner had learned since, until the computer restarted. The owner's Mac showed it on Dec 24, 2026: 1.98.0's checkpoints were installed, but the runner was from Dec 23, so two long chats still passed the cap and were stopped by the update. `RUNNER_GENERATION` (`protocol.ts`) is now part of the runner's address (`v1.2.sock`, `trace-runner-v1.2-…`; the first generation keeps `v1.sock`). `BackgroundRunner` starts and fills only its own generation. The one before (`earlier`) is asked for the channels it kept and never given a new one or a routine; it leaves a minute after Trace quits once its last channel has ended. **Raise it whenever the runner's own files gain something channels need.** A Trace older than 1.99.0 opened afterwards does not see channels a later generation keeps.
 - **Updating:** the new Trace sends HELLO; if the protocol version matches it simply takes over. If not, it sends DRAIN to the old runner and starts a new one for new channels. Running channels stay on the old runner until they end, so an update no longer waits for every channel to stop. (As built: nothing sends DRAIN to an older runner yet, since there is only protocol 1; see step 6 in section 7.)
 - **The computer restarts:** nothing survives a restart. 1.32.0's "start channels again" brings agents back on their conversations, as now.
 
@@ -211,7 +212,7 @@ The replay's own events reach nothing else: no window, Round Table, alert, hook,
 The turn goes on in the program while Trace is closed, and the journal keeps what it writes. When Trace takes the chat up, the stream is where the program is, and the reply ends with its `done` when that comes, live.
 - What the reply wrote while Trace was closed is in the transcript history; it is not streamed again. Text streamed into a message not yet finished shows only once that message is finished.
 - An approval asked while Trace was closed is in the journal and comes back open. Nobody can answer it while Trace is closed (the phone server is Trace's), so the agent waits, as it would for a person.
-- A kept chat is not sent the restart's "go on" message. `interrupted` chats are only those started again, not those kept.
+- A kept chat that is taken up is not sent the restart's "go on" message: its reply never stopped. One that could not be taken up was stopped and started again (`RunningSession.restarted`), so, from 1.99.0, it is sent that message if it was in the middle of a reply when Trace quit (`resumeChannels`; a bot's chat, `BotChats.takeUp`). Up to 1.98.0 nothing asked it, and it waited until the person wrote. Its reply may have ended while Trace was closed; the message asks it to check what it had already done first.
 
 ### The journal's cap
 
@@ -221,7 +222,7 @@ The cap is 32 MB a chat (`JOURNAL_BYTES`; 384 MB for twelve chats), the owner's 
 - **When:** right after a whole line of output, with nothing under way: no turn, message waiting, approval, question, subagent, timer or unanswered request, no Round Table (nor one earlier in the chat), and no permissions a routine or Discord lowered (`ClaudeStream.save`, `CodexStream.save`, `shown` in `attachChat`).
 - **What:** the stream's state as plain values, how many ids and timers were made, and what the window needs again (`ready`, a refused change of permissions, the context window, the commands). `CHECKPOINT_VERSION` is raised when a saved field changes its meaning; a checkpoint of another version is not taken up.
 - **In the runner:** a frame of its own (`checkpoint`, 24), which starts with `at` as a note does. `Journal.checkpoint` drops everything before it and keeps the output after `at`, which Trace had not read yet. The runner reads nothing else of it. A journal that had passed the cap starts again there.
-- **No new protocol:** a runner that has it says `checkpoints: true` in its welcome. A runner from an earlier Trace keeps the journal whole, as before, and its chats still meet the cap, until its last channel ends (**Stop all channels and quit** does that at once).
+- **No new protocol:** a runner that has it says `checkpoints: true` in its welcome. A runner from an earlier Trace keeps the journal whole, as before, and its chats still meet the cap, until they end. From 1.99.0 new channels, and a chat stopped there and started again, go to this Trace's own runner (section 3, Generations).
 - **Per engine:** Claude Code and Codex. Gemini chats are not kept in the runner, so they have no journal.
 
 What can still pass the cap is a single stretch of more than about 28 MB with no quiet moment in it.
@@ -229,9 +230,12 @@ What can still pass the cap is a single stretch of more than about 28 MB with no
 A journal that passes the cap is dropped and marked overflowed, because a replay needs all of it. Such a chat goes on running, but when Trace opens again it is not taken up. Instead Trace:
 1. stops it (its process tree, as Stop does);
 2. starts the channel again as after a quit, on its saved conversation;
-3. says so in its thread.
+3. says so in its thread;
+4. asks it to go on, if it was in the middle of a reply when Trace quit (from 1.99.0).
 
-A reply under way at that point is cut off, as it is today without the runner.
+The question before an update does not say **Keeps running** for such a chat (`ChatTape.lost`, `PtyManager.updateImpact`).
+
+A reply under way at that point is cut off, as it is without the runner.
 
 ### Per engine
 

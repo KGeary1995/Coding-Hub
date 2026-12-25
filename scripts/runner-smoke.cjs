@@ -118,6 +118,36 @@ async function keptChat() {
   console.log('Stop ended the kept chat');
 }
 
+/**
+ * A runner an earlier Trace left (RUNNER_GENERATION): it runs on through the update with its chat, which this Trace takes
+ * up from it, while a new chat starts in this Trace's own runner.
+ */
+async function earlierRunner() {
+  const { PtyManager } = require('../dist-electron/electron/services/cli/pty-manager.js');
+  const { BackgroundRunner } = require('../dist-electron/electron/services/runner/background.js');
+  const fixture = path.join(__dirname, 'fixtures', 'claude-stream-fixture.cjs');
+  const engine = { info: { engine: 'claude', available: true, executable: 'claude', version: '2.1.296', supportsModel: true, supportsConfig: true, supportsNoDaemon: false, error: null }, executable: { file: process.execPath, prefixArgs: [fixture], extraEnv: {}, displayPath: 'claude' } };
+  const request = (sessionId) => ({ sessionId, cwd: root, config: { engine: 'claude', chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } }, cols: 80, rows: 24 });
+  const trace = (generation) => {
+    const held = new BackgroundRunner(root, path.join(__dirname, '..'), electron, generation);
+    const manager = new PtyManager(() => {}, { discover: async () => engine, environment: () => ({ ...process.env }), onChat: () => {}, chatsHeld: () => true, held: { spawn: (...args) => held.spawn(...args), spawnChat: (...args) => held.spawnChat(...args), take: (id) => held.take(id) } });
+    return { held, manager };
+  };
+  const pidAt = async (generation) => { const socket = net.connect(runnerPlace(root, process.platform, generation).address); const reader = new FrameReader(); try { return await new Promise((resolve, reject) => { socket.once('error', reject); socket.on('data', (chunk) => { for (const frame of reader.push(chunk)) if (frame.kind === Kind.welcome) resolve(JSON.parse(text(frame)).pid); }); socket.once('connect', () => socket.write(encode(Kind.hello, 0, { version: RUNNER_PROTOCOL, secret }))); }); } finally { socket.destroy(); } };
+  const before = trace(1); const old = await before.manager.start(1, request('smoke-old')); await before.manager.dispose(false); before.held.close();
+  const oldRunner = await pidAt(1); const newRunner = await pidAt(2); if (oldRunner === newRunner) throw new Error('The earlier runner answers at the new one’s address.');
+  const now = trace(); if (JSON.stringify(await now.held.kept()) !== '["smoke-old"]') throw new Error(`The earlier runner’s chat was not found: ${JSON.stringify(await now.held.kept())}`);
+  const taken = await now.manager.start(1, request('smoke-old')); if (taken.pid !== old.pid || taken.restarted) throw new Error(`The earlier runner’s chat was not taken up: ${JSON.stringify(taken)}`);
+  const fresh = await now.manager.start(1, request('smoke-new'));
+  // Let go of both first: a connection of the smoke's own takes a runner over from Trace.
+  const live = []; for (const generation of [1, 2]) { const client = new (require('../dist-electron/electron/services/runner/client.js').RunnerClient)(runnerPlace(root, process.platform, generation).address, secret); now.held.close(); await client.connect(); live.push((await client.list()).filter((item) => item.exitCode === undefined).map((item) => item.pid)); client.close(); }
+  if (JSON.stringify(live) !== JSON.stringify([[old.pid], [fresh.pid]])) throw new Error(`Each chat should be in its own runner: ${JSON.stringify({ live, old: old.pid, fresh: fresh.pid })}`);
+  const last = trace(); for (const id of ['smoke-old', 'smoke-new']) { const run = await last.manager.start(1, request(id)); await last.manager.stop(1, { sessionId: id, runId: run.runId }); }
+  for (const end = Date.now() + 15000; alive(old.pid) || alive(fresh.pid);) { if (Date.now() > end) throw new Error('A chat outlived Stop.'); await new Promise((wake) => setTimeout(wake, 100)); }
+  last.held.close(); process.kill(oldRunner);
+  console.log('a runner an earlier Trace left kept its chat, which was taken up from it, and a new chat started in the new runner');
+}
+
 (async () => {
   const kit = ensureKit(place, path.join(__dirname, '..'), electron); startRunner(kit, place);
   const first = await retry(connect); const welcome = JSON.parse(text(await first.next(Kind.welcome)));
@@ -180,6 +210,7 @@ async function keptChat() {
   // Claude Code in the runner, asks it to write a file, and quits with the approval open. A new Trace takes the chat up
   // by replaying its journal: the approval is still there, and answering it reaches the same program, which goes on.
   await keptChat();
+  await earlierRunner();
 
   // Bot routines while Trace is away (docs/bots.md, section 4.4): Trace gives a table with a sealed spawn and leaves; the
   // runner's own clock (30 s) runs it with its message on stdin, keeps its output, and gives the record to the next Trace.

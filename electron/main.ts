@@ -232,7 +232,7 @@ let busyJobs = () => manager.hasSessions;
  * Whether the channels the background runner keeps go on running through an update here (runnerOutlivesUpdate): Windows,
  * and a Mac unless Trace or the runner runs from App Translocation.
  */
-const keptThroughUpdate = () => Boolean(background) && runnerOutlivesUpdate(process.platform, [process.execPath, background instanceof BackgroundRunner ? background.program : null]);
+const keptThroughUpdate = () => Boolean(background) && runnerOutlivesUpdate(process.platform, [process.execPath, ...(background instanceof BackgroundRunner ? background.programs : [])]);
 /** What holds back a restart or update a linked computer asks for (remote-update.ts); everything, until the jobs exist. */
 let remoteGate = (): RemoteGate => ({ keptStop: false, closing: true, blocked: true, kept: 0 });
 /** A linked computer restarted Trace: it starts again once quit (in the tray when its window was not showing). Kept Trace open: cleared. */
@@ -2609,7 +2609,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     record: (event, reason) => hostHealth?.record(event, reason.slice(0, 120)),
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
-      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ' Running chats stop and start again on their conversations after the restart; one stopped in the middle of a reply is asked to go on.' : ' All channels must be stopped.'}${updateSummary()}${unsavedNote()}` });
+      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ` A channel shown as Keeps running works on through the restart. Any other chat stops and starts again on its conversation after it; one stopped in the middle of a reply is asked to go on.${process.platform === 'darwin' ? ' Installing can take up to a minute. Trace opens again by itself: opening it before then stops the install.' : ''}` : ' All channels must be stopped.'}${updateSummary()}${unsavedNote()}` });
       if (answer.response !== 0) return false;
       updateRestart = true;
       try {
@@ -2657,7 +2657,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // the background runner kept running are taken up again whatever that setting says: they never stopped.
     const kept = workspaceLoaded || !workspace ? [] : await runner()?.kept().catch(() => []) ?? [];
     const saved = workspaceLoaded || !workspace ? { sessions: [], interrupted: [] } : takeResume(storageRoot);
-    const resume = saved.sessions.filter((id) => !kept.includes(id)); const interrupted = saved.interrupted.filter((id) => resume.includes(id));
+    const resume = saved.sessions.filter((id) => !kept.includes(id)); // One the runner kept is asked to go on only if it could not be taken up (resumeChannels): otherwise its reply never stopped.
+    const interrupted = saved.interrupted.filter((id) => resume.includes(id) || kept.includes(id));
     workspaceLoaded = true;
     // Only 1.20's hidden Gemini seats were saved (migrateWorkspace dropped them): no workspace is left, but its project folder is kept.
     return { workspace, info: database.info, ...(removedChannels ? { removedChannels } : {}), ...(!workspace && rootDirectory ? { rootDirectory } : {}), ...(resume.length ? { resume } : {}), ...(interrupted.length ? { interrupted } : {}), ...(kept.length ? { kept } : {}) };

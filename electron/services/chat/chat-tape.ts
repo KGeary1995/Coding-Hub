@@ -1,6 +1,6 @@
 import type { ChatImage, StopBy } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
-import type { JournalEntry } from '../runner/journal';
+import { JOURNAL_BYTES, type JournalEntry } from '../runner/journal';
 import type { ChatStream, StreamState } from './claude-stream';
 
 /**
@@ -71,6 +71,8 @@ export class ChatTape {
    */
   constructor(private note: (bytes: Buffer) => void, private saving?: { checkpoint: (bytes: Buffer) => boolean; ids: SeededIds; shown: () => Record<string, unknown> | null }) {}
 
+  /** Whether the journal has passed what the runner keeps of a chat, with no checkpoint since: such a chat cannot be taken up. */
+  get lost() { return this.grown > JOURNAL_BYTES; }
   /** The stream's state in place of the journal so far, if it is time and nothing is under way. Only right after a whole line. */
   private save(stream: ChatStream) {
     if (!this.saving || this.replaying || this.table || this.grown < CHECKPOINT_BYTES || this.armed.size) return;

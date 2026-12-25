@@ -466,6 +466,16 @@ describe('BotChats: a quit that cuts off a turn that was not the person’s (aud
     ]);
   });
 
+  it('a kept chat that could not be taken up was started again: the person’s and Discord’s replies go on, and a run is not taken for ended', async () => {
+    const { bots: [scout, vera, tess, quill], root, host, use, state, notices, interrupted, sent } = await cutOff();
+    state.kept = [scout, vera, tess, quill].map((bot) => bot.chatSessionId); const ended: string[] = []; const again = new Set([scout, vera, tess].map((bot) => bot.chatSessionId));
+    const next = new BotChats(root, { ...host, keptEnded: (sessionId) => { ended.push(sessionId); }, state: (sessionId) => { const now = host.state(sessionId); return now && again.has(sessionId) ? { ...now, restarted: true } : now; } }); use(next);
+    const count = sent.length; expect(await next.takeUp()).toEqual({ kept: 1, resumed: 2 });
+    expect(sent.slice(count).map((item) => item.sessionId)).toEqual([scout.chatSessionId, tess.chatSessionId]); expect(sent.slice(count).every((item) => item.text.endsWith(CONTINUE_REQUEST))).toBe(true);
+    // Vera's run is run again by BotService; only Quill's, taken up at rest, had ended.
+    expect(ended).toEqual([quill.chatSessionId]); expect(interrupted).toEqual([]); expect(notices).toEqual([]);
+  });
+
   it('a kept chat not taken up at first, then started by the person’s message: the cut is kept while it starts (routines held), and settled before their message goes in', async () => {
     const { bots: [, vera], chats, root, host, use, runs, state, hold, release } = setup(2);
     expect(await chats.deliver(request(vera), turn)).toBe('sent'); chats.quitting([vera.chatSessionId]); runs.clear();

@@ -547,17 +547,18 @@ export class PtyManager {
   }
   /**
    * What holds an update back: every run, or with `keepsTerminals` (Windows' background runner) only those outside it.
+   * A chat whose record the runner has dropped (ChatTape.lost) is not one it can be taken up from, so it counts as stopping.
    * With `chatsResume` (Preferences → start channels again, on by default) a chat does not: quitting stops it, and the
    * updated Trace starts it again on its conversation (and has one cut off mid-reply go on). A Round Table still does:
    * what its table was doing between seats is not saved.
    */
   updateImpact(keepsTerminals: boolean, chatsResume: boolean) {
     return [...this.runs.values()].filter(r => !r.finished).map(run => ({ ...run.session,
-      update: keepsTerminals && this.keeps(run) ? 'Keeps running' :
+      update: keepsTerminals && this.keeps(run) && !run.tape?.lost ? 'Keeps running' :
         chatsResume && run.chat && !this.leadsTableOrSeat(run.session.runId) ? 'Stops and resumes conversation' : 'Blocks restart' }));
   }
   blocksUpdate(keepsTerminals: boolean, chatsResume: boolean): boolean {
-    return [...this.runs.values()].some((run) => !(keepsTerminals && this.keeps(run)) && !(chatsResume && run.chat && !this.leadsTableOrSeat(run.session.runId))) || this.pending.size > 0;
+    return [...this.runs.values()].some((run) => !(keepsTerminals && this.keeps(run) && !run.tape?.lost) && !(chatsResume && run.chat && !this.leadsTableOrSeat(run.session.runId))) || this.pending.size > 0;
   }
   private leadsTableOrSeat(runId: string) { return this.tables.isSeated(runId) || this.tables.leads(runId) || this.chains.isSeated(runId) || this.chains.has(runId); }
   get hasHeldSessions(): boolean { return [...this.runs.values()].some((run) => this.keeps(run) && !run.finished) || this.pending.size > 0; }
@@ -714,6 +715,8 @@ export class PtyManager {
       const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
       const run: ManagedRun = { owner, session, pty, nativeKey, outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, launchLevel: cloud ? permissionLevel(request.config) : level, ...(stamp ? { stamp } : {}), ...(session.engine === 'codex' ? { osc: new OscNotifications() } : {}), ...(geminiTerminal ? { gemini: { reader: new GeminiStatusReader(), last: null, since, known: this.geminiKnown(session.accountProfileId) } } : {}), ...(session.engine !== 'gemini' && session.engine !== 'shell' && !chat ? { status7501: { reader: new GeminiStatusReader(), last: null } } : {}) };
       if (sandbox) run.sandbox = sandbox;
+      // After `meta`, so a later Trace that takes this run up is not told it was started again.
+      if (notice && chat) session.restarted = true;
       if (held) run.held = true; else if (this.dependencies.jobs) { run.job = true; void this.dependencies.jobs.add(pty.pid); }
       if (request.config.engine === 'custom') { run.agentName = agentName; run.agentId = request.config.agentId; if (!chat) run.custom = this.customReader(run, customStatus, request.cols, request.rows); }
       // The first request went in as arguments: the agent's first turn is under way without an Enter, and is not typed again.
@@ -1104,9 +1107,9 @@ export class PtyManager {
   /** Stops the reply under way in a chat, as its Stop does, when one is (Discord's stop, docs/bots.md section 19): whether there was one. */
   interruptTurn(sessionId: string, by: StopBy = 'discord'): boolean { const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.turnOpen) return false; run.stopped = true; run.chat.interrupt(by); return true; }
   /** A running chat's run, whether a turn is under way, and whether it waits on the person (an approval or a question); null when no chat runs there. */
-  chatState(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean } | null {
+  chatState(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean; restarted?: true } | null {
     const run = this.runs.get(sessionId); if (!run?.chat || run.finished || run.stopping) return null;
-    return { runId: run.session.runId, turnOpen: run.turnOpen === true, awaiting: run.chat.awaiting?.() === true || Boolean(run.open?.size) };
+    return { runId: run.session.runId, turnOpen: run.turnOpen === true, awaiting: run.chat.awaiting?.() === true || Boolean(run.open?.size), ...(run.session.restarted ? { restarted: true as const } : {}) };
   }
   /**
    * A window that loaded again while a bot's chat ran on (HOST_OWNER: a reload does not stop it) has nothing of its
