@@ -46,7 +46,8 @@ export interface BotChatsHost {
    * as the window's own (PtyManager.chat) and not drawn twice.
    */
   send(reference: { sessionId: string; runId: string }, text: string, images: ChatImage[], shown?: boolean): void;
-  state(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean } | null;
+  /** `restarted`: a chat the runner kept that could not be taken up, so it was stopped and started again. */
+  state(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean; restarted?: true } | null;
   /** A routine's turn at no more than its level (PtyManager.capTurn), and the cap lifted when its message did not go. */
   cap(sessionId: string, level: BotLevel, marker: string, strict?: boolean): void; uncap(sessionId: string): void;
   /** The window that loaded again gets a running chat's conversation (PtyManager.replayChat). */
@@ -584,6 +585,8 @@ export class BotChats {
    */
   private settleKept(bot: Bot) {
     const cut = this.cuts.get(bot.chatSessionId); if (!cut) return; this.cuts.delete(bot.chatSessionId);
+    // Not taken up but started again: that reply did not end, so a run's turn is run again, as after any quit.
+    if (this.host.state(bot.chatSessionId)?.restarted) return;
     if (!this.host.state(bot.chatSessionId)?.turnOpen) { if (cut.by !== 'discord') { try { this.host.keptEnded?.(bot.chatSessionId); } catch { /* Run again, as after any quit. */ } } return; }
     try { this.host.interrupt?.(bot.chatSessionId); } catch { /* Stopped at its silent limit. */ }
     const said = cut.by === 'discord' ? 'answered a message from Discord here, so Trace stopped that reply: its limits cannot be kept after a restart. Send the message again from Discord if it still needs doing.'
@@ -624,8 +627,10 @@ export class BotChats {
         // one start there is for it (`starts`): a message for it meanwhile waits for this, and does not start it a second time.
         // Not taken (an update's restart, a backup, a busy account): it still runs in the runner, so it is tried again at each tick.
         // One a message started meanwhile was taken up by that start.
-        try { const chat = this.chats.get(bot.chatSessionId); if (!(chat?.status === 'running' && this.host.state(bot.chatSessionId))) await (this.starts.get(bot.chatSessionId) ?? this.launch(bot)); taken++; this.settleKept(bot); } catch { this.untaken.add(bot.chatSessionId); }
-        continue;
+        try { const chat = this.chats.get(bot.chatSessionId); if (!(chat?.status === 'running' && this.host.state(bot.chatSessionId))) await (this.starts.get(bot.chatSessionId) ?? this.launch(bot)); } catch { this.untaken.add(bot.chatSessionId); continue; }
+        this.settleKept(bot);
+        // One that could not be taken up was started again: a reply it was cut off in goes on as after any quit (below).
+        if (!this.host.state(bot.chatSessionId)?.restarted) { taken++; continue; }
       }
       this.cuts.delete(bot.chatSessionId);
       const cut = quit.get(bot.chatSessionId); if (!cut || this.host.refusal(bot)) continue;

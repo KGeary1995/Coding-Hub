@@ -4,6 +4,13 @@
  * bytes, so a busy terminal costs no JSON encoding. Terminal 0 is the connection itself.
  */
 export const RUNNER_PROTOCOL = 1;
+/**
+ * Raised when the runner itself learns something channels need (2: a chat's checkpoints, 1.98.0). A runner outlives
+ * updates, so one from an earlier Trace would go on taking new channels without it until the computer restarted. Each
+ * generation listens at its own address (kit.ts): new channels start in this Trace's, and an earlier one keeps only the
+ * channels it has until they end (BackgroundRunner.earlier).
+ */
+export const RUNNER_GENERATION = 2;
 export const HEADER_BYTES = 9;
 /**
  * Larger than any tail (1 MB), message or chat journal (JOURNAL_BYTES, 32 MB, with its one-byte flag): a frame beyond it

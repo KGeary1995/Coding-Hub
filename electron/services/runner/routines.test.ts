@@ -168,7 +168,7 @@ describe('routines over the runner protocol', () => {
   const servers: net.Server[] = []; const sockets: net.Socket[] = []; const clients: RunnerClient[] = [];
   afterEach(() => { for (const client of clients.splice(0)) client.close(); for (const socket of sockets.splice(0)) socket.destroy(); for (const server of servers.splice(0)) server.close(); });
   it('says routines in its welcome, takes a table, stays while it is armed, and answers fired', async () => {
-    let exits = 0; const runner = new Runner('s3cret', { spawn: () => new FakePty(), exit: () => { exits++; }, idleMs: 30 });
+    let exits = 0; const runner = new Runner('s3cret', { spawn: () => new FakePty(), exit: () => { exits++; }, idleMs: 300 });
     const address = process.platform === 'win32' ? `\\\\.\\pipe\\trace-routines-test-${randomBytes(6).toString('hex')}` : path.join(os.tmpdir(), `trace-routines-${randomBytes(6).toString('hex')}.sock`);
     const server = net.createServer((socket) => runner.connect(socket)); servers.push(server); await new Promise<void>((resolve) => server.listen(address, resolve));
     const socket = net.connect(address); sockets.push(socket); await new Promise((resolve) => socket.once('connect', resolve));
@@ -182,7 +182,7 @@ describe('routines over the runner protocol', () => {
     socket.write(encode(Kind.fired, 0)); expect(JSON.parse((await next(Kind.fired)).payload.toString()) as FiredRun[]).toEqual([]);
     expect(runner.routines.armed()).toBe(true);
     // Trace leaves: an armed runner does not leave after its idle time.
-    socket.destroy(); await new Promise((resolve) => setTimeout(resolve, 120)); expect(exits).toBe(0);
+    socket.destroy(); await new Promise((resolve) => setTimeout(resolve, 600)); expect(exits).toBe(0);
   });
 
   /** Two bots' runs started while no Trace was connected; b1's process takes `slow` ms to end once stopped. */

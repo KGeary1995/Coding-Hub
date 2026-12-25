@@ -2324,7 +2324,9 @@ workspace; the window is not asked. It answers `sent`, `held` or `full`:
 - **The background runner:** with **Keep chats running after Trace quits too** on, a Claude Code or Codex bot chat
   starts in the runner like any chat (background-runner.md, section 10) and is kept through a quit. The next Trace
   **takes it up as it starts** (`takeUp` asks the runner what it kept and starts each kept bot chat, which adopts it),
-  so it never runs unseen until a message happens to be for it. A kept chat is not sent the "go on" message. One that
+  so it never runs unseen until a message happens to be for it. A kept chat is not sent the "go on" message, unless its
+  record could not be followed and it was started again (`restarted`, from 1.99.0): it then goes on as a chat that was not
+  kept does, and a `run`'s reply is not taken for ended. One that
   cannot be taken up then (an update's restart, a backup, a busy account) is tried again at each tick. A kept chat a quit
   cut off in a `run`'s or Discord's turn is **settled as it is taken up** (`settleKept`): a reply still under way is
   stopped and the thread says why (no cap outlives a restart, and Trace no longer follows that turn), so the run goes
