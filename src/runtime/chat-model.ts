@@ -26,6 +26,9 @@ export async function changeModel(sessionId: string, change: ModelChange): Promi
   return result?.ok ? null : result?.error.message ?? 'Trace could not change the model.';
 }
 
+/** By the name the chat's header and button say ("Opus 5.6", "GPT-6.2 Sol"); one Trace has no such name for keeps the CLI's own. */
+export const named = (models: readonly ModelChoice[]) => models.map((item) => { const name = modelLabel(item.id); return { ...item, name: name === item.id ? item.name : name }; });
+
 /** The models a chat's agent offers its account, read once they are wanted (the menu is open): `models` is null until then. */
 export function useChatModels(config: AgentConfig, directory: string | null, wanted: boolean): { models: ModelChoice[] | null; defaults?: CodexDefaults; error: string } {
   const { engine, accountProfileId } = config.engine === 'custom' ? { engine: 'custom' as const, accountProfileId: undefined } : config;
@@ -37,10 +40,9 @@ export function useChatModels(config: AgentConfig, directory: string | null, wan
     let active = true;
     const ask = engine === 'codex' ? workbench<CodexModelCatalog>({ action: 'codex-models', directory, profileId: accountProfileId }).then((catalog) => ({ models: modelChoices({ engine, models: catalog.models }, config.model || catalog.defaults?.model), defaults: catalog.defaults }))
       : workbench<GeminiModelCatalog>({ action: 'gemini-models', profileId: accountProfileId }).then((catalog) => ({ models: modelChoices({ engine, models: catalog.models }) }));
-    ask.then((found) => { if (active) setListed({ key, error: '', ...found }); }, (failure: Error) => { if (active) setListed((current) => current.key === key && current.models ? current : { key, models: null, error: failure.message }); });
+    ask.then((found) => { if (active) setListed({ key, error: '', ...found, models: named(found.models) }); }, (failure: Error) => { if (active) setListed((current) => current.key === key && current.models ? current : { key, models: null, error: failure.message }); });
     return () => { active = false; };
   }, [wanted, key]);
-  // By the name with its number ("Opus 5.6"), as the chat's header says it; one Trace has no such name for keeps the CLI's own.
-  if (engine === 'claude') return { models: claude.models.map((item) => ({ ...item, name: modelLabel(item.id) === item.id ? item.name : modelLabel(item.id) })), defaults: claude.defaults, error: '' };
+  if (engine === 'claude') return { models: named(claude.models), defaults: claude.defaults, error: '' };
   return listed.key === key ? listed : { models: null, error: '' };
 }
