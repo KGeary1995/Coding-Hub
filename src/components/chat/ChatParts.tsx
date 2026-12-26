@@ -402,14 +402,19 @@ export const workingText = (names: readonly string[], step: string | null, table
  * (tests) the first stays.
  */
 /**
- * A suggested next message (from 1.60), above the empty message box once a reply has ended. A click, or Tab in the empty
- * box, puts it in the box to edit or send: it is never sent by itself. It goes once the person writes or a turn starts.
+ * The message box, and the suggested next message (from 1.60) greyed inside it while it is empty, once a reply has ended.
+ * Tab, or its button (Use on a touch screen, which has no Tab), puts it in the box to edit or send: it is never sent by
+ * itself. A click elsewhere in the box only puts the cursor there. It goes once the person writes or a turn starts. The
+ * frame is there without a suggestion too, so the box is not made again, and keeps the cursor, when one comes or goes.
  */
-export function SuggestedReply({ suggestion, onUse }: { suggestion: ChatSuggestion; onUse: () => void }) {
+export function SuggestionBox({ suggestion, onUse, children }: { suggestion: ChatSuggestion | null; onUse: () => void; children: ReactNode }) {
+  return <div className={`chat-input-box${suggestion ? ' suggested' : ''}`}>{children}{suggestion && <SuggestedReply suggestion={suggestion} onUse={onUse} />}</div>;
+}
+function SuggestedReply({ suggestion, onUse }: { suggestion: ChatSuggestion; onUse: () => void }) {
   const source = suggestion.by ? `Suggested by ${suggestion.by.model} (${suggestion.by.tokens.toLocaleString('en-US')} tokens, counted in this chat's usage).` : 'Suggested by the agent.';
-  return <button type="button" className="chat-suggestion" title={`${source} Press Tab or click to put it in the message box.`} aria-label={`Suggested message: ${suggestion.text}. Put it in the message box.`} onClick={onUse}>
-    <span className="chat-suggestion-label">Suggested</span><span className="chat-suggestion-text">{suggestion.text}</span><kbd aria-hidden="true">Tab</kbd>
-  </button>;
+  return <div className="chat-suggestion"><span className="chat-suggestion-text" aria-hidden="true">{suggestion.text}</span>
+    <button type="button" title={`${suggestion.text}\n\n${source} Press Tab or click here to put it in the message box.`} aria-label={`Suggested message: ${suggestion.text}. Put it in the message box.`} onClick={onUse}><span className="with-keys">Tab</span><span className="with-touch">Use</span></button>
+  </div>;
 }
 /**
  * A message written during the reply of an agent that answers one message at a time (chatWaiting), shown above the box

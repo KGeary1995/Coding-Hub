@@ -27,7 +27,7 @@ import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
-import { AGENT, approvesPlan, type BarSeat, ChainBar, ChannelHistory, CloseTable, currentStep, emptyThread, useFollowOnResize, followsBottom, FullAccessConfirm, type ChainSeat, declinesWithMessage, EMPTY, FileChips, joinsReply, modelName, refocus, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SendAgain, SuggestedReply, TableBar, takesSuggestion, ThreadItems, type ThreadEntry, useHint, useMergedThread, useSeatAnswers, WaitingMessage, waitsForAnswer, workingText } from './ChatParts';
+import { AGENT, approvesPlan, type BarSeat, ChainBar, ChannelHistory, CloseTable, currentStep, emptyThread, useFollowOnResize, followsBottom, FullAccessConfirm, type ChainSeat, declinesWithMessage, EMPTY, FileChips, joinsReply, modelName, refocus, SeatDots, SeatShow, seatState, seatTone, type SeatThread, SendAgain, SuggestionBox, TableBar, takesSuggestion, ThreadItems, type ThreadEntry, useHint, useMergedThread, useSeatAnswers, WaitingMessage, waitsForAnswer, workingText } from './ChatParts';
 import { isAgentConfig, seatEngineOf } from '../../../shared/types';
 import { joinNames, seatViews, tableSeatIds, withShades, type SeatView } from './seat-view';
 import { TableSetup } from './TableSetup';
@@ -409,7 +409,6 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
       {/* A long Claude chat left idle is offered a compact first (T3 Code's idle compaction). */}
       {engine === 'claude' && running && session.runId && !chat.busy && !table && !seatedAt && <IdleCompact sessionId={session.id} runId={session.runId} usage={idleUsage} />}
       {confirmFull && <FullAccessConfirm text={`${permissionHelp(engine, 'full', true, agent)}${tableNote}`} onConfirm={() => choose('full', true)} onCancel={() => { setConfirmFull(false); backToLevel(); }} />}
-      {suggestion && <SuggestedReply suggestion={suggestion} onUse={takeSuggestion} />}
       {mention.list}
       {command.list}
       <div className="chat-input-row">
@@ -423,7 +422,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
         {/* At a Round Table each seat's model is set with Seats on its bar; a bot's is its own setting. */}
         {!bot && !table && !record && !seatedAt && isAgentConfig(session.config) && session.config.engine !== 'custom' && <ModelMenu sessionId={session.id} config={session.config} directory={channelDirectory(session, rootDirectory)} live={chat} running={running} busy={chat.busy} disabled={session.status === 'starting'} onError={setError} />}
         <input ref={file} type="file" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
-        <textarea ref={input} rows={1} value={text} disabled={!writable || Boolean(seatedAt)} placeholder={placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...mention.combo} {...command.combo} onChange={(event) => { setText(event.target.value); mention.setCaret(event.target.selectionStart ?? event.target.value.length); if (event.target.value) chatSuggestionUsed(session.id); }} onKeyDown={onKey} onPaste={onPaste} />
+        <SuggestionBox suggestion={suggestion} onUse={takeSuggestion}><textarea ref={input} rows={1} value={text} disabled={!writable || Boolean(seatedAt)} placeholder={suggestion ? '' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...mention.combo} {...command.combo} onChange={(event) => { setText(event.target.value); mention.setCaret(event.target.selectionStart ?? event.target.value.length); if (event.target.value) chatSuggestionUsed(session.id); }} onKeyDown={onKey} onPaste={onPaste} /></SuggestionBox>
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {/* At a table the bar's Stop is the one (it stays in the folded bar too): two read as two different stops (1.72). */}

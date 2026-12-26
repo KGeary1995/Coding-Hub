@@ -422,6 +422,20 @@ else if (args.startsWith('serve --bg --https=443')) {
     await (await tileControl(page, 'Isolate channel 3')).click(); assert.equal(await draft.inputValue(), 'kept while I look elsewhere', 'the draft is kept when the tile is maximised');
     await (await tileControl(page, 'Restore grid')).click(); await openView(page, 'Changes'); await openView(page, 'Workspace');
     assert.equal(await draft.inputValue(), 'kept while I look elsewhere', 'the draft is kept when the tile is restored and another page is opened'); await draft.fill('');
+    // Claude's suggested next message, greyed inside the empty message box, on the computer and on the phone: Tab, or its button, puts it there to edit; it is never sent by itself.
+    await draft.fill('suggest-fixture'); await draft.press('Enter');
+    const suggested = async (where, field) => {
+      await where.locator('.chat-suggestion-text').filter({ hasText: 'Now add a test for it.' }).waitFor();
+      const at = await field.evaluate((area) => { const box = area.getBoundingClientRect(); const words = area.parentElement.querySelector('.chat-suggestion-text').getBoundingClientRect(); const middle = document.elementFromPoint(words.left + 20, words.top + words.height / 2); return { inside: words.left >= box.left && words.right <= box.right && words.top >= box.top && words.bottom <= box.bottom, clicks: middle === area, value: area.value, hint: area.placeholder }; });
+      assert.deepEqual(at, { inside: true, clicks: true, value: '', hint: '' }, 'the suggestion stands inside the empty box, and a click on it reaches the box');
+    };
+    await suggested(page, draft); await suggested(phone, box);
+    if (process.env.CODING_HUB_SUGGESTION_SHOTS) for (const [name, view, title] of [['computer', page, 'Trace'], ['phone', phone, 'phone']]) await view.screenshot({ path: path.join(process.env.CODING_HUB_SUGGESTION_SHOTS, `${name}.png`) }).catch(() => console.log(`no picture of ${title}`));
+    await draft.click(); assert.equal(await draft.inputValue(), '', 'a click in the box does not take the suggestion');
+    await draft.press('Tab'); assert.equal(await draft.inputValue(), 'Now add a test for it.'); assert.equal(await draft.evaluate((area) => area === document.activeElement), true, 'the cursor stays in the box');
+    await phone.getByRole('button', { name: /^Suggested message: Now add a test for it\./ }).click(); assert.equal(await box.inputValue(), 'Now add a test for it.');
+    assert.equal(await page.locator('.chat-user-text').filter({ hasText: 'Now add a test for it.' }).count(), 0, 'a suggestion is not sent by itself');
+    assert.equal(await page.locator('.chat-suggestion').count() + await phone.locator('.chat-suggestion').count(), 0); await draft.fill(''); await box.fill('');
     // Full access asks once more; cancelled, the level in effect stays.
     const level = page.locator('[data-chat-session] select.chat-permissions').first(); const before = await level.inputValue();
     await level.selectOption('full'); const confirm = page.getByRole('alertdialog', { name: 'Turn on Full access?' });

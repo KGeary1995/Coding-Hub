@@ -58,15 +58,18 @@ describe('a Round Table with several seats on the phone and other computers', ()
     expect(html).toContain('Codex 2: waiting for your answer'); expect(html).not.toContain('aria-label="Stop all agents"'); expect(html).toContain('Stop all'); expect(html).toContain('aria-label="Agent that edits files"'); expect(html).not.toContain('>Seats<');
     expect(html).toContain('placeholder="Message all 4 agents, or start with @name for one"');
   });
-  it('shows a suggested reply above the empty box on its own chat, and none at a Round Table (1.60)', () => {
+  it('shows a suggested reply greyed inside the empty box on its own chat, and none at a Round Table (1.60)', () => {
     const resting = { runId: 'l', items: [said('a1', 1, 'Done.')], results: {}, busy: false, model: null, suggestion: { text: 'Now add a test.', by: { model: 'gpt-6-luna', tokens: 24119 } } };
     threads = { lead: resting };
     const html = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="codex" running send={async () => {}} />);
     expect(html).toContain('chat-suggestion'); expect(html).toContain('Now add a test.'); expect(html).toContain('24,119 tokens, counted in this chat&#x27;s usage');
+    // In the box's own frame, right after it, in the place of the box's hint; the words are not the box's text, so Send stays off.
+    expect(html).toMatch(/<div class="chat-input-box suggested"><textarea[^>]*placeholder=""[^>]*><\/textarea><div class="chat-suggestion">/); expect(html).toMatch(/aria-label="Send" disabled=""/);
     threads = { lead: { ...resting, table } };
     expect(renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="codex" running send={async () => {}} follow={() => () => {}} />)).not.toContain('chat-suggestion');
     threads = { lead: { ...resting, busy: true } };
-    expect(renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="codex" running send={async () => {}} />)).not.toContain('chat-suggestion');
+    const busy = renderToStaticMarkup(<RemoteChat sessionId="lead" runId="l" engine="codex" running send={async () => {}} />);
+    expect(busy).not.toContain('chat-suggestion'); expect(busy).toContain('<div class="chat-input-box"><textarea');
   });
   it('lists every other seat to follow, and none for a chat that leads no table', () => {
     expect(tableSeatIds(discussion, 'lead')).toEqual(['b', 'c', 'd']); expect(tableSeatIds({ ...discussion, seats: undefined }, 'lead')).toEqual(['b']);

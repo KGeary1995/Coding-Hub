@@ -371,6 +371,7 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 /* 16 px, off the size list on purpose: below 16 px, iPhone Safari zooms the page into a field when it is tapped. The
    composer's zoom grows it with the phone's text size. */
 .phone-chat .chat-input-row textarea { font-size: 16px; }
+.phone-chat .chat-suggestion { font-size: 16px; }
 /* iOS zooms the page into a field under 16 px when it is tapped: the Round Table's selects are 16 px here (1.31.4), grown by the bar's zoom. */
 .phone-chat .table-rounds select { height: 44px; min-height: 44px; font-size: 16px; }
 .phone-chat .chat-icon { min-width: 44px; min-height: 44px; }

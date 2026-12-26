@@ -191,14 +191,6 @@
 @container (max-height: 160px) { .chat-thread { padding-top: 0; padding-bottom: 0; } .chat-composer { padding-top: 2px; padding-bottom: 2px; } }
 /* A message or answer that did not go through: a danger banner above the box, not a faint centred line. */
 .chat-composer > .chat-notice.error { padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--tr-danger) 40%, transparent); border-radius: var(--tr-r-control); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-fg); font: 400 13px/20px var(--tr-font-ui); text-align: left; }
-/* A suggested next message (1.60): one quiet line above the box, the text greyed as the box's own hint is. */
-.chat-suggestion { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; border: 1px dashed var(--tr-line); border-radius: var(--tr-r-control); background: transparent; color: var(--tr-fg-dim); font: 400 13px/20px var(--tr-font-ui); text-align: left; cursor: pointer; }
-.chat-suggestion:hover, .chat-suggestion:focus-visible { border-color: var(--tr-accent); color: var(--tr-fg); }
-.chat-suggestion-label { flex-shrink: 0; font: var(--tr-t-micro); line-height: 18px; }
-.chat-suggestion-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: italic; }
-.chat-suggestion kbd { flex-shrink: 0; padding: 0 4px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-small); font: var(--tr-t-micro); }
-/* No Tab key on a touch screen: tapping it is the way. */
-@media (pointer: coarse) { .chat-suggestion kbd { display: none; } }
 .chat-attachments { display: flex; gap: 8px; margin: 0; padding: 8px 0 0; list-style: none; overflow-x: auto; }
 .chat-attachments li { position: relative; flex-shrink: 0; }
 .chat-attachments img { display: block; height: 56px; max-width: 110px; object-fit: cover; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); }
@@ -273,20 +265,35 @@
 /* Beside the message box (a chat under 420 px tall) the model keeps only its icon under 760 px, so the box keeps its width; on the row under it, under 660 px. */
 @container ((max-width: 760px) and (not (min-height: 420px))) or (max-width: 660px) { .chat-model { width: 40px; justify-content: center; padding: 0; } .chat-model-words, .chat-model > svg:last-child { display: none; } }
 @container (max-width: 420px) { .chat-permissions-wrap > select.chat-permissions { width: 40px; padding: 0; color: transparent; } .chat-permissions option { color: var(--tr-fg); } .chat-permissions-wrap > svg { left: 13px; } }
-@container (max-width: 300px) { .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions-wrap) textarea { flex-basis: calc(100% - 48px); } }
+@container (max-width: 300px) { .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions-wrap) .chat-input-box { flex-basis: calc(100% - 48px); } }
 /* A chat with the height for it: the box takes a row of its own, two lines tall, and its buttons stand under it with Stop and
    Send at the right, as in Claude's and ChatGPT's apps (after 1.101.0; one row left it half the width). A shorter chat, a
    bot's chat (two buttons) and the phone keep one row. */
 @container (min-height: 420px) {
   .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; }
-  .chat-input-row:has(> .chat-permissions-wrap) textarea { order: -1; flex: 1 0 100%; min-height: 64px; }
-  .chat-input-row:has(> .chat-permissions-wrap) textarea + .chat-icon { margin-left: auto; }
+  .chat-input-row:has(> .chat-permissions-wrap) .chat-input-box { order: -1; flex: 1 0 100%; }
+  .chat-input-row:has(> .chat-permissions-wrap) textarea { min-height: 64px; }
+  .chat-input-row:has(> .chat-permissions-wrap) .chat-input-box + .chat-icon { margin-left: auto; }
 }
 .chat-input-row textarea { flex: 1; min-height: 40px; resize: none; padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-strong); font: 400 14px/22px var(--tr-font-ui); }
 .chat-input-row textarea::placeholder { color: var(--tr-fg-faint); opacity: 1; }
 /* A long hint stays on one line in a narrow tile: wrapped, it made the empty box grow and show a scroll bar. */
 .chat-input-row textarea:placeholder-shown { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chat-input-row :is(textarea, select):focus { border-color: var(--tr-accent); outline: var(--tr-focus); outline-offset: 0; }
+/* The box with a suggested next message greyed inside it (SuggestionBox): both in one grid cell, so the box is as tall as a
+   suggestion of up to three lines. The words let clicks through to the box; only the Tab button takes them. */
+.chat-input-box { display: grid; flex: 1; min-width: 0; }
+.chat-input-box > textarea, .chat-suggestion { grid-area: 1 / 1; min-width: 0; }
+.chat-input-box.suggested > textarea { height: 100% !important; } /* over the height set as one writes */
+.chat-suggestion { display: flex; align-items: flex-start; gap: 8px; padding: 9px 9px 9px 13px; color: var(--tr-fg-dim); font: 400 14px/22px var(--tr-font-ui); pointer-events: none; }
+.chat-suggestion-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.chat-suggestion button { position: relative; flex: none; height: 22px; min-height: 0; padding: 0 6px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-small); background: var(--tr-surface); color: var(--tr-fg-muted); font: var(--tr-t-micro); cursor: pointer; pointer-events: auto; }
+.chat-suggestion button:hover, .chat-suggestion button:focus-visible { border-color: var(--tr-accent); color: var(--tr-fg-strong); }
+.chat-suggestion button::after { content: ""; position: absolute; inset: -6px; }
+.chat-suggestion .with-touch { display: none; }
+@media (pointer: coarse) { .chat-suggestion .with-keys { display: none; } .chat-suggestion .with-touch { display: inline; } .chat-suggestion button { padding: 0 10px; } .chat-suggestion button::after { inset: -12px -8px; } }
+/* A short tile's box is 32 px: one line. */
+@container (max-height: 300px) { .chat-suggestion { padding-top: 5px; padding-bottom: 5px; } .chat-suggestion-text { -webkit-line-clamp: 1; } }
 /* The composer's buttons: secondary icon buttons; Send is the one primary; Stop is the danger form. */
 .chat-icon { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; padding: 0; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-hover); color: var(--tr-fg); }
 .chat-icon:hover:not(:disabled) { border-color: var(--tr-line-strong); background: var(--tr-raised); color: var(--tr-fg-strong); }
