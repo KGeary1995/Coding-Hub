@@ -16,6 +16,7 @@
 - **The message box is bigger**, on a row of its own, with **Add agents** under it.
 - **A chat keeps running through an update after a very long reply.** One very long reply used to end the record Trace takes a chat up from, so the chat was started again.
 - **A terminal's turn ends when it should** after you answer a question on its screen.
+- **A Round Table's controls stay in view** when you choose an agent's own conversation. In some window sizes they folded away, with the way back in them.
 
 **Not tested yet.** Attached files in a chat on a real Windows computer, and agents watching a video there. An agent can still misread a small picture, so ask it to look again at anything that matters.
 

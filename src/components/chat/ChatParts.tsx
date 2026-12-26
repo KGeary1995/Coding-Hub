@@ -726,7 +726,9 @@ function BarFold({ className, toggle, summary, children }: { className: string; 
     const found = parts(); if (!found) return; const { element, tile, thread } = found;
     // The class is put back before anything is drawn, so the bar never shows unfolded for this.
     const now = element.offsetHeight; const was = element.classList.contains('folded'); element.classList.remove('folded'); const full = element.offsetHeight; if (was) element.classList.add('folded');
-    const fold = foldChainBar(full, now + thread.offsetHeight, tile.getBoundingClientRect().height); setFolded(fold); if (!fold) setOpen(false);
+    // The line over a seat's own conversation counts with it: else choosing a seat could fold the bar, and hide Show, the way back.
+    const seated = element.parentElement?.querySelector<HTMLElement>(':scope > .table-seated')?.offsetHeight ?? 0;
+    const fold = foldChainBar(full, now + seated + thread.offsetHeight, tile.getBoundingClientRect().height); setFolded(fold); if (!fold) setOpen(false);
   });
   useLayoutEffect(() => {
     measure(); const found = parts(); if (!found) return;
