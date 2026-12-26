@@ -205,8 +205,11 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await shot('6-hierarchy-done');
     // A hierarchy table shows a seat's own conversation too, as a discussion table does (1.31.2).
     // In a short window (the CI runner's) the bar is folded, with Show behind its disclosure: opened first.
-    if ((await bar.getAttribute('class')).includes('folded')) await bar.getByRole('button', { name: 'Round Table steps and controls', exact: true }).click();
-    const showSeat = bar.getByLabel("Show an agent's own conversation", { exact: true }); const seatNames = (await showSeat.locator('option').allTextContents()).slice(1);
+    // Looked at until Show is in view, not once: the bar folds by itself when it is measured, which may be just after a look (GitHub's Linux, twice on Dec 25 2026).
+    const showSeat = bar.getByLabel("Show an agent's own conversation", { exact: true }); const opener = bar.getByRole('button', { name: 'Round Table steps and controls', exact: true, expanded: false }); const looks = [];
+    for (let i = 0; i < 50 && !await showSeat.isVisible(); i++) { const look = await bar.evaluate((element) => `${element.className} ${element.offsetHeight} px of ${element.closest('.session-tile').offsetHeight}`); if (look !== looks.at(-1)) looks.push(look); if (await opener.count()) await opener.click({ timeout: 1000 }).catch(() => {}); await sleep(100); }
+    if (looks.length > 1) console.log('The hierarchy bar while its controls were opened: ' + looks.join(' | ')); assert.ok(await showSeat.isVisible(), `the folded bar's controls open: ${looks.join(' | ')}`);
+    const seatNames = (await showSeat.locator('option').allTextContents()).slice(1);
     assert.ok(seatNames.length >= 2, `seats offered: ${seatNames}`); await showSeat.selectOption({ index: 1 });
     await chain.locator('.table-seated').filter({ hasText: `${seatNames[0]}'s own conversation` }).waitFor(); await showSeat.selectOption(''); await chain.locator('.table-seated').waitFor({ state: 'detached' });
     // In a tile too short for it the bar folds, and it unfolds once there is room again: measured on resize, not on
