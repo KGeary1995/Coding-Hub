@@ -53,8 +53,9 @@
 .tr-menu-row { min-height: 36px; display: flex; align-items: center; gap: 12px; padding: 4px 6px 4px 12px; color: var(--tr-fg); font: var(--tr-t-control); white-space: nowrap; }
 .tr-menu-row-label { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .tr-menu-choices { display: inline-flex; gap: 4px; }
-.tr-menu-list .tr-menu-choices [role="menuitem"] { width: auto; height: 28px; padding: 0 10px; border: 1px solid var(--tr-line); font: var(--tr-t-small); color: var(--tr-fg); }
-.tr-menu-list .tr-menu-choices [role="menuitem"]:is(:hover, :focus-visible) { border-color: var(--tr-accent); background: var(--tr-accent-soft); }
+.tr-menu-list .tr-menu-choices :is([role="menuitem"], [role="menuitemradio"]) { width: auto; height: 28px; padding: 0 10px; border: 1px solid var(--tr-line); font: var(--tr-t-small); color: var(--tr-fg); }
+.tr-menu-list .tr-menu-choices [role="menuitemradio"].current { border-color: var(--tr-accent); background: var(--tr-accent-soft); box-shadow: none; color: var(--tr-fg-strong); }
+.tr-menu-list .tr-menu-choices :is([role="menuitem"], [role="menuitemradio"]):is(:hover, :focus-visible) { border-color: var(--tr-accent); background: var(--tr-accent-soft); }
 
 /* ---------- Command menu ---------- */
 /* A solid scrim, never blur (it is costly over terminals), and an overlay card 64 px from the top. */

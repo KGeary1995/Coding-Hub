@@ -12,7 +12,9 @@ import { useHubStore } from '../../state/hub-store';
 import { IdleCompact } from './IdleCompact';
 import { lookOf, useAgentLook, useAgentStore } from '../../state/agent-store';
 import { channelToday } from '../../state/channel-state';
+import { channelDirectory } from '../../state/channel-names';
 import { useModelMention } from './MentionModels';
+import { ModelMenu } from './ModelMenu';
 import { useCommandMenu } from './CommandMenu';
 import { chatCommands, commandStep } from './command-menu-model';
 import { newConversation } from '../../runtime/new-conversation';
@@ -89,7 +91,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   const measured = useHubStore(useShallow((state) => [session.id, ...hiddenIds].map((id) => state.usage.some((record) => record.sessionId === id))));
   /** This chat sits at another channel's table: it is written to from there. */
   const seatedAt = useChatStore((state) => seatOwner(state.threads, session.id));
-  const room = useRoom();
+  const room = useRoom(); const rootDirectory = useWorkspaceStore((state) => state.rootDirectory);
   const engine = seatEngineOf(session.config); const agentId = session.config.engine === 'custom' ? session.config.agentId : undefined;
   const permissions: PermissionLevel = isAgentConfig(session.config) ? permissionLevel(session.config) : 'ask';
   // A custom agent by its own name (custom agents, phase 2).
@@ -405,6 +407,8 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
         {!bot && !seatedAt && isAgentConfig(session.config) && <label className={`chat-permissions-wrap ${permissions}`}><ShieldCheck size={14} aria-hidden="true" /><select ref={level} className={`chat-permissions ${permissions}`} aria-label="Permissions" title={`${permissionHelp(engine, permissions, true, agent)}${isHermesChat(session.config) ? ` ${HERMES_COMMANDS_NOTE}` : ''}${tableNote}`} value={permissions} onChange={(event) => choose(event.target.value as PermissionLevel)}>
           {levelsFor(engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
         </select></label>}
+        {/* At a Round Table each seat's model is set with Seats on its bar; a bot's is its own setting. */}
+        {!bot && !table && !record && !seatedAt && isAgentConfig(session.config) && session.config.engine !== 'custom' && <ModelMenu sessionId={session.id} config={session.config} directory={channelDirectory(session, rootDirectory)} live={chat} running={running} busy={chat.busy} disabled={session.status === 'starting'} onError={setError} />}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         <textarea ref={input} rows={1} value={text} disabled={!writable || Boolean(seatedAt)} placeholder={placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...mention.combo} {...command.combo} onChange={(event) => { setText(event.target.value); mention.setCaret(event.target.selectionStart ?? event.target.value.length); if (event.target.value) chatSuggestionUsed(session.id); }} onKeyDown={onKey} onPaste={onPaste} />
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2

@@ -16,7 +16,7 @@ export function menuPlace(at: Point, size: { width: number; height: number }, vi
 }
 
 /** The menu, or its question, over the page: the sidebar's list clips what is in it. */
-function Popup({ at, row, dots, label, items, asking, close, done }: { at: Point; row: RefObject<HTMLButtonElement>; dots: RefObject<HTMLButtonElement>; label: string; items: MenuItem[]; asking: RowAsk | null; close: () => void; done: () => void }) {
+export function Popup({ at, row, dots, label, items, asking, close, done, className = '' }: { at: Point; className?: string; row: RefObject<HTMLButtonElement>; dots: RefObject<HTMLButtonElement>; label: string; items: MenuItem[]; asking: RowAsk | null; close: () => void; done: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const menu = box.current!; const rect = menu.getBoundingClientRect(); const scale = menu.offsetWidth ? rect.width / menu.offsetWidth : 1;
@@ -26,9 +26,10 @@ function Popup({ at, row, dots, label, items, asking, close, done }: { at: Point
     const outside = (event: PointerEvent) => { const target = event.target as Node; if (!menu.contains(target) && !dots.current?.contains(target)) close(); };
     document.addEventListener('pointerdown', outside, true); window.addEventListener('resize', close);
     return () => { unwire?.(); document.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', close); };
-  }, [at, asking]);
+    // Placed again once a list that was still being read has come.
+  }, [at, asking, items.length]);
   return createPortal(asking ? <div ref={box} className="tr-menu-list tr-row-menu asking"><ConfirmStep question={asking.question} action={asking.action} onConfirm={() => { close(); asking.run(); }} onCancel={close} /></div>
-    : <div ref={box} className="tr-menu-list tr-row-menu" role="menu" aria-label={label}><MenuItems items={items} done={done} /></div>, document.body);
+    : <div ref={box} className={`tr-menu-list tr-row-menu ${className}`.trim()} role="menu" aria-label={label}><MenuItems items={items} done={done} /></div>, document.body);
 }
 
 /**

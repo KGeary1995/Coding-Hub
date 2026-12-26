@@ -787,6 +787,12 @@ describe('Chat channels', () => {
     // Permissions change only on the computer itself: a phone must not be able to give an agent full access.
     expect(() => manager.chatRemote({ action: 'permissions', sessionId: session.sessionId, runId: session.runId, level: 'full' })).toThrow(/computer it runs on/);
     expect(() => manager.chat(3, { action: 'permissions', sessionId: session.sessionId, runId: session.runId, level: 'edits' })).not.toThrow();
+    // The model too: a phone changes it through the channel's settings, which need the permission to start and stop agents.
+    expect(() => manager.chatRemote({ action: 'model', sessionId: session.sessionId, runId: session.runId, model: 'claude-haiku-5-5' })).toThrow(/channel settings/);
+    expect(manager.takesModel(session.sessionId)).toBe(true); expect(manager.takesModel('nope')).toBe(false);
+    expect(() => manager.chat(3, { action: 'model', sessionId: session.sessionId, runId: session.runId, effort: 'ultra' })).toThrow(/effort level/);
+    expect(() => manager.chat(3, { action: 'model', sessionId: session.sessionId, runId: session.runId, model: '--flag' })).toThrow(/Invalid chat request/);
+    expect(() => manager.chat(3, { action: 'model', sessionId: session.sessionId, runId: session.runId, model: 'claude-haiku-5-5', effort: 'low' })).not.toThrow();
   });
   it('gives the person’s message its images’ thumbnails, from any device, and only their count when none could be made', async () => {
     const chats: ChatEnvelope[] = []; const made: number[] = [];

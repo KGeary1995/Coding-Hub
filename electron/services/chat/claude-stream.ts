@@ -2,7 +2,7 @@ import { claudeFile, type FileRequest } from './file-request';
 import { effortLabel } from '../../../shared/model-name';
 import { randomUUID } from 'node:crypto';
 import { cleanTopic, TOPIC_ID } from './topic';
-import { answersOf, cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type StopBy, type SubagentStep, STOPPED } from '../../../shared/chat';
+import { answersOf, cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type ModelChange, type StopBy, type SubagentStep, STOPPED } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
 import { Lines, readLines } from './lines';
@@ -58,6 +58,8 @@ export interface ChatStream {
   setReadOnly(readOnly: boolean): void;
   /** What the agent may do without asking, from its next action (Claude) or next turn (Codex). */
   setPermissions(level: PermissionLevel): void;
+  /** Another model or effort for the conversation that runs; taken, it says so with a `model` event, else with a notice. */
+  setModel?(change: ModelChange): void;
   /** The level the person set for this channel (a Round Table's read-only seat keeps it, for what it may do without asking). */
   permissions(): PermissionLevel;
   /** Whether it waits for the person: an approval or a question not yet answered. A reply cut off then is not continued by itself. */
@@ -165,6 +167,17 @@ export class ClaudeStream implements ChatStream {
   /** Says hello; Claude then sends approval requests here instead of refusing them, and answers with the commands it runs (`initialize`'s id kept for that). */
   start() { this.initialize = this.ids(); this.line({ type: 'control_request', request_id: this.initialize, request: { subtype: 'initialize', hooks: null } }); }
   private initialize = '';
+  /**
+   * Changes of model and effort sent and not yet answered. Checked with 2.1.358 (2026-12-25): both apply to this process
+   * alone (the person's settings file is left as it was), `--effort` does not hold the second back, and one sent during a
+   * reply holds from the next request. A model it does not know is refused, and the one before it stays.
+   */
+  private choices = new Map<string, ModelChange>();
+  setModel({ model, effort }: ModelChange) {
+    const ask = (request: Record<string, unknown>, change: ModelChange) => { const id = this.ids(); this.choices.set(id, change); this.line({ type: 'control_request', request_id: id, request }); };
+    if (model) ask({ subtype: 'set_model', model }, { model });
+    if (effort !== undefined) ask({ subtype: 'apply_flag_settings', settings: { effortLevel: effort } }, { effort });
+  }
   private requestedEffort?: string;
   private sessionEffort?: string;
   private settings?: { id: string; conversationId: string };
@@ -278,7 +291,7 @@ export class ClaudeStream implements ChatStream {
    * added to one of the two, and a changed meaning raises CHECKPOINT_VERSION (chat-tape.ts).
    */
   save(): StreamState | null {
-    if (!this.initSeen || this.owed || this.waiting.size || this.pending.size || this.modeRequests.size || this.settings || this.agents || this.held || this.timer || this.lost || this.ending) return null;
+    if (!this.initSeen || this.owed || this.waiting.size || this.pending.size || this.modeRequests.size || this.choices.size || this.settings || this.agents || this.held || this.timer || this.lost || this.ending) return null;
     const { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming } = this;
     return { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, limitsSaid: [...this.limitsSaid], subagentSteps: [...this.subagentSteps] };
   }
@@ -314,6 +327,14 @@ export class ClaudeStream implements ChatStream {
         const effort = response?.subtype === 'success' ? effortLabel(response.response?.applied?.effort) : '';
         if (effort) this.emit({ type: 'ready', conversationId, model: this.model || null, effort });
         return;
+      }
+      const chosen = this.choices.get(id);
+      if (chosen) {
+        this.choices.delete(id);
+        if (response?.subtype === 'error') { this.emit({ type: 'notice', text: `Claude did not change its ${chosen.model ? 'model' : 'effort'}: ${text(response.error) || 'it refused'}.` }); return; }
+        // An effort set with /effort is no longer the one in effect.
+        if (chosen.effort !== undefined) this.sessionEffort = effortLabel(chosen.effort) || undefined;
+        this.emit({ type: 'model', ...chosen }); return;
       }
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
       if (response?.subtype !== 'error') return;

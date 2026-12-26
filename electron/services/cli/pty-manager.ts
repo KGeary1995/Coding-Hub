@@ -35,7 +35,8 @@ import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
 import { cleanTopic, goodTopic, TOPIC_ASKS, TOPIC_EVERY, TOPIC_ID, topicContext, topicPrompt } from '../chat/topic';
 import { suggest, suggestionPrompt, type SuggestEngine, type SuggestionUsage } from '../chat/suggest';
 import type { Executable } from './discovery';
-import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type StopBy } from '../../../shared/chat';
+import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type ChatImage, type ModelChange, type RoundTableState, type StopBy } from '../../../shared/chat';
+import { effortLabel, isClaudeEffort, withModel } from '../../../shared/model-name';
 import { HERMES_ID } from '../../../shared/hermes';
 import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
@@ -251,6 +252,8 @@ export const HOST_OWNER = 0;
 
 /** What the window needs of a kept chat once its journal is replayed: its conversation and model, a refused change of permissions, its context window, and the approvals still open. */
 /** `live`: starts hearing the chat; called once the window has the run, as it hands over output held since the journal at once. */
+/** What a chat said of itself as it opened, with a model or effort it took since. */
+const readyWith = (ready: ChatEvent, change: ModelChange): ChatEvent => { if (ready.type !== 'ready') return ready; const { effort: before, ...rest } = ready; const effort = change.effort === undefined ? before : effortLabel(change.effort); return { ...rest, ...(change.model ? { model: change.model } : {}), ...(effort ? { effort } : {}) }; };
 interface Replayed { ready?: ChatEvent; permissions?: ChatEvent; contextWindow?: ChatEvent; commands?: ChatEvent; open: Map<string, ChatEvent>; live?: () => void }
 /** What Needs you says for an approval or a question, cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes. */
 /** How much each level lets an agent do without asking (Auto: Claude's classifier approves, so above Allow edits). */
@@ -540,6 +543,8 @@ export class PtyManager {
    * Whether quitting leaves a run going in the background runner: a held run, except a chat at a Round Table, which stops
    * as a chat Trace runs itself does (its table's state between seats is not kept, so it opens again from its saved table).
    */
+  /** Whether a chat takes another model or effort while it runs, for the phone's and a linked computer's settings. */
+  takesModel(sessionId: string): boolean { const run = this.runs.get(sessionId); return Boolean(run?.chat?.setModel && !run.finished && run.session.engine !== 'custom' && !this.leadsTableOrSeat(run.session.runId)); }
   private keeps(run: ManagedRun) { return run.held === true && !(run.chat && this.leadsTableOrSeat(run.session.runId)); }
   /** Channels in the background runner, which keep running when Trace quits (unless stopped); a start still on its way may become one. */
   /**
@@ -858,6 +863,7 @@ export class PtyManager {
         if (!quiet) { run.suggesting?.cancel(); run.suggesting = undefined; this.asked(run, event.text); this.capSend(run, event.text); }
         run.turnOpen = true; run.stopped = false;
       }
+      if (event.type === 'model') { if (run.config) run.config = withModel(run.config, event); if (run.ready) run.ready = readyWith(run.ready, event); if (shown.ready) shown.ready = readyWith(shown.ready, event); }
       if (tape) { if (event.type === 'ready') shown.ready = event; else if (event.type === 'permissions') shown.permissions = event; else if (event.type === 'context-window') shown.contextWindow = event; else if (event.type === 'commands') shown.commands = event; }
       if (quiet) {
         if (event.type === 'done') { run.turnOpen = false; run.stopped = false; }
@@ -1017,6 +1023,7 @@ export class PtyManager {
     else if (action.do === 'read-only') chat.setReadOnly(action.value);
     else if (action.do === 'strict') { chat.strictAsk?.(action.value); run.strict = action.value; }
     else if (action.do === 'title') chat.title?.(action.id, action.context);
+    else if (action.do === 'model') chat.setModel?.({ ...(action.model ? { model: action.model } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}) });
   }
 
   /**
@@ -1270,6 +1277,14 @@ export class PtyManager {
       // During a routine's turn the person's choice is what the chat goes back to; only a lower one applies at once.
       if (run.restoreLevel !== undefined) { run.restoreLevel = level; if (LEVEL_RANK[level] < LEVEL_RANK[run.chat.permissions()]) run.chat.setPermissions(level); }
       else run.chat.setPermissions(level);
+    }
+    else if (request.action === 'model') {
+      // As permissions: a phone or linked computer changes it through the channel's settings, for which it needs that permission.
+      if (remote) throw new HubError('MODEL_LOCAL', 'Change this chat’s model in its channel settings.');
+      if (!run.chat.setModel || run.session.engine === 'custom') throw new HubError('MODEL_RUNNING', `${run.agentName ?? 'This agent'} changes its model only while the channel is stopped.`);
+      if (this.leadsTableOrSeat(request.runId)) throw new HubError('MODEL_TABLE', 'At a Round Table, change each agent’s model with Seats on the table’s bar.');
+      if (run.session.engine === 'claude' && request.effort && !isClaudeEffort(request.effort)) throw new HubError('MODEL_EFFORT', 'Choose a Claude Code effort level.');
+      run.chat.setModel({ ...(request.model ? { model: request.model } : {}), ...(request.effort !== undefined ? { effort: request.effort } : {}) });
     }
     else if (request.action === 'table-open') {
       // Every seat's run belongs to the window that shows the table; the lead's own entry (if listed) is this chat.

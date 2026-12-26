@@ -6,6 +6,18 @@ export function effortChoices(engine: string, models: readonly ModelChoice[], mo
   return models.find(item => item.id === (model || defaults?.model))?.efforts ?? (engine === 'claude' ? CLAUDE_EFFORTS : ['none', 'low', 'medium', 'high', 'xhigh']);
 }
 
+/** The effort to go on with when the model changes: the one in use if the new model has it, else the new model's own (null when it names none). */
+export function effortFor(engine: string, models: readonly ModelChoice[], model: string, effort: string | null): string | null {
+  return effort && effortChoices(engine, models, model).includes(effort) ? effort : models.find((item) => item.id === model)?.defaultEffort ?? null;
+}
+/** When a chat that runs takes another model or effort, in the settings a phone or linked computer shows. */
+export const LIVE_NOTE: Record<string, string> = { claude: 'The model and effort change at once.', codex: 'The model and effort change with your next message.', gemini: 'The model changes with your next message.' };
+/** A channel's config with a model or effort chosen for it; Gemini's effort is part of its model's ID. */
+export function withModel<T extends import('./types').ChannelConfig>(config: T, { model, effort }: import('./chat').ModelChange): T {
+  if (config.engine === 'shell') return config;
+  return { ...config, ...(model !== undefined ? { model } : {}), ...(effort === undefined ? {} : config.engine === 'codex' ? { reasoningEffort: effort } : config.engine === 'claude' ? { effort: effort ?? undefined } : {}) };
+}
+
 /** Only short level names are safe to print in both a terminal and a Chat header. */
 export function effortLabel(level: unknown): string {
   return level === 'xhigh' ? 'Extra High' : typeof level === 'string' && /^[a-z]{1,12}$/.test(level) ? capital(level) : '';

@@ -1,0 +1,41 @@
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Sparkles } from 'lucide-react';
+import { effortLabel, modelLabel, DEFAULT_MODEL } from '../../../shared/model-name';
+import type { ModelChange } from '../../../shared/chat';
+import type { AgentConfig } from '../../../shared/types';
+import { changeModel, useChatModels } from '../../runtime/chat-model';
+import { Popup } from '../shell/RowMenu';
+import type { MenuItem } from '../shell/MenuButton';
+import { geminiModel, modelMenu } from './model-menu-model';
+
+/**
+ * A chat's model and effort, beside its permissions: the ones in use, and a menu to change either while it runs (Claude
+ * Code from its next step, Codex and Gemini from the next message) or for its next start. `live`: what the running chat reports.
+ */
+export function ModelMenu({ sessionId, config, directory, live, running, busy, disabled, onError }: { sessionId: string; config: Extract<AgentConfig, { engine: 'claude' | 'codex' | 'gemini' }>; directory: string | null; live: { model: string | null; effort?: string }; running: boolean; busy: boolean; disabled: boolean; onError: (message: string) => void }) {
+  const button = useRef<HTMLButtonElement>(null); const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  /** Chosen and not yet taken: Claude answers between two steps of a reply, Gemini at its end. Shown dimmed until then, or until nothing came of it (the thread says why). */
+  const [asked, setAsked] = useState<ModelChange | null>(null);
+  useEffect(() => setAsked(null), [live.model, live.effort, running]);
+  useEffect(() => { if (!asked || busy) return; const timer = setTimeout(() => setAsked(null), 5000); return () => clearTimeout(timer); }, [asked, busy]);
+  const { engine } = config; const { models, defaults, error } = useChatModels(config, directory, at !== null);
+  const model = (running && live.model) || config.model || defaults?.model || '';
+  const saved = config.engine === 'codex' ? config.reasoningEffort : config.engine === 'claude' ? config.effort ?? null : null;
+  const effort = (running && live.effort) || saved || (config.model ? null : defaults?.effort ?? null);
+  const shown = asked?.model ?? model; const wanted = asked?.effort !== undefined ? asked.effort : effort;
+  const gemini = engine === 'gemini' ? geminiModel(shown) : null; const level = effortLabel(gemini ? gemini.level : wanted) || (gemini ? '' : wanted ?? '');
+  const name = shown ? modelLabel(gemini?.base ?? shown) : DEFAULT_MODEL;
+  const view = modelMenu(engine, models ?? [], model, effort);
+  const choose = (change: ModelChange) => { if (running) setAsked(change); void changeModel(sessionId, change).then((failure) => { if (failure) setAsked(null); onError(failure ?? ''); }); };
+  const items: MenuItem[] = !models ? [{ label: error ? 'The models could not be listed' : 'Loading models…', ...(error ? { detail: error } : {}), disabled: true, onSelect: () => {} }] : [
+    ...view.models.map((item): MenuItem => ({ label: item.name, role: 'menuitemradio', checked: item.checked, onSelect: () => { if (!item.checked) choose(item.change); } })),
+    ...(view.efforts.length ? [{ label: 'Effort', onSelect: () => {}, choices: view.efforts.map((item) => ({ label: item.name, name: `${item.name} effort`, checked: item.checked, onSelect: () => { if (!item.checked) choose(item.change); } })) }] : []),
+  ];
+  const open = () => { const rect = button.current!.getBoundingClientRect(); setAt({ x: rect.left, y: rect.top > window.innerHeight / 2 ? rect.top - 8 : rect.bottom + 8 }); };
+  const close = () => setAt(null);
+  return <>
+    <button ref={button} type="button" className={`chat-model${asked ? ' asked' : ''}`} aria-label={`Model: ${name}${level ? `, ${level} effort` : ''}`} title={`${name}${level ? ` · ${level}` : ''}. ${running ? engine === 'claude' ? 'A change applies from its next step.' : 'A change applies from your next message.' : 'A change applies when the chat starts.'}`} aria-haspopup="menu" aria-expanded={at !== null} disabled={disabled} onClick={() => at ? close() : open()}>
+      <Sparkles size={14} aria-hidden="true" /><span className="chat-model-words"><span>{name}</span>{level && <small>{level}</small>}</span><ChevronDown size={14} aria-hidden="true" /></button>
+    {at && <Popup at={at} row={button} dots={button} label="Model and effort" className="chat-model-menu" items={items} asking={null} close={close} done={() => { button.current?.focus(); close(); }} />}
+  </>;
+}

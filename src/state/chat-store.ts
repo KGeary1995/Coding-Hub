@@ -1,3 +1,4 @@
+import { effortLabel } from '../../shared/model-name';
 import { create } from 'zustand';
 import { answersOf, isSideChat, STOP_SAID, STOPPED, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type StopBy, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
@@ -254,6 +255,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       // From another computer it may be a newer Trace's: only well-formed commands are kept.
       case 'commands': return { ...current, commands: knownCommands(event.commands) };
       // The channel's setting, not the thread (handled where chat events arrive).
+      case 'model': return { ...current, ...(event.model ? { model: event.model } : {}), ...(event.effort !== undefined ? { effort: effortLabel(event.effort) || undefined } : {}) };
       case 'permissions': case 'context-window': case 'agent-usage': return current;
       case 'assistant': {
         // Claude sends each block of a reply (thinking, text, a tool call) as its own message with the same id.

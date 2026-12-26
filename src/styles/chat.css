@@ -181,7 +181,7 @@
   .chat-composer { padding-top: 4px; padding-bottom: 4px; }
   .chat-thread { padding-top: 8px; padding-bottom: 4px; gap: 8px; }
   .chat-input-row .chat-icon { width: 32px; height: 32px; }
-  .chat-input-row .chat-permissions { height: 32px; }
+  .chat-input-row .chat-permissions, .chat-composer .chat-input-row .chat-model { height: 32px; }
   /* Named with the composer: the box's own rule comes later in this file and would win. */
   .chat-composer .chat-input-row textarea { min-height: 32px; padding-top: 4px; padding-bottom: 4px; }
   .chat-latest { align-self: flex-end; }
@@ -249,6 +249,20 @@
 /* In a tile of 420 px or less the level shows only its mark (40 px, the level is its tooltip and name), so the box and Send
    keep one row: wrapped under the buttons (before 1.72) they took two rows and a chat in a small grid kept 40 px of its
    conversation. Under 300 px they still wrap. */
+/* The model and effort in use, as the level beside it is drawn; its menu opens over the page (RowMenu's Popup). */
+.chat-model { flex-shrink: 0; height: 40px; max-width: 220px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); }
+.chat-model > svg { flex: none; color: var(--tr-fg-dim); }
+.chat-model.asked .chat-model-words { opacity: .6; }
+.chat-model:hover:not(:disabled) { background: var(--tr-hover); }
+.chat-model-words { min-width: 0; display: inline-flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; }
+.chat-model-words > span { overflow: hidden; text-overflow: ellipsis; }
+.chat-model-words > small { font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.chat-model-menu { max-height: min(520px, calc(100vh - 16px)); overflow-y: auto; }
+.chat-model-menu .tr-menu-row { position: sticky; bottom: -4px; margin: 4px -4px -4px; flex-wrap: wrap; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--tr-line-faint); background: var(--tr-card); }
+.chat-model-menu .tr-menu-row-label { flex-basis: 100%; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.chat-model-menu .tr-menu-choices { flex-wrap: wrap; }
+/* Under 760 px, where Add agents keeps only its icon, the model does too, so the message box keeps its width. */
+@container (max-width: 760px) { .chat-model { width: 40px; justify-content: center; padding: 0; } .chat-model-words, .chat-model > svg:last-child { display: none; } }
 @container (max-width: 420px) { .chat-permissions-wrap > select.chat-permissions { width: 40px; padding: 0; color: transparent; } .chat-permissions option { color: var(--tr-fg); } .chat-permissions-wrap > svg { left: 13px; } }
 @container (max-width: 300px) { .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions-wrap) textarea { flex-basis: calc(100% - 48px); } }
 .chat-input-row textarea { flex: 1; min-height: 40px; resize: none; padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-strong); font: 400 14px/22px var(--tr-font-ui); }

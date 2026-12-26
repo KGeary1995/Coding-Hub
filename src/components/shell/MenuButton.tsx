@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { MENU_ITEMS, menuMove } from '../../runtime/menu-keys';
 
 /** One way of an item that comes in two (an agent's CLI or chat, a Round Table's discussion or hierarchy): `label` is the button's word, `name` its full name. */
-export interface MenuChoice { label: string; name: string; onSelect: () => void; /** What the choice is, in a tooltip (the technical term one step away); else its name. */ title?: string }
+export interface MenuChoice { label: string; name: string; onSelect: () => void; /** What the choice is, in a tooltip (the technical term one step away); else its name. */ title?: string; /** One of a set: whether it is the one in use. */ checked?: boolean }
 /**
  * `icon` is drawn before the label: a view's icon (the one its page heading shows) or an engine's avatar. With
  * `choices`, the row itself is no command: each choice is its own menu item, a small button on the row.
@@ -16,7 +16,7 @@ export function MenuItems({ items, done }: { items: MenuItem[]; done: () => void
     {/* Keyed by place too: two projects whose folders have the same name are two rows with one label. */}
     {items.map((item, index) => item.choices ? <div key={`${index}:${item.label}`} className="tr-menu-row" role="group" aria-label={item.label}>
       {item.icon}<span className="tr-menu-row-label">{item.label}{item.detail && <small>{item.detail}</small>}</span>
-      <span className="tr-menu-choices">{item.choices.map((choice) => <button key={choice.name} role="menuitem" aria-label={choice.name} title={choice.title ?? choice.name} disabled={item.disabled} onClick={() => { done(); choice.onSelect(); }}>{choice.label}</button>)}</span>
+      <span className="tr-menu-choices">{item.choices.map((choice) => <button key={choice.name} role={choice.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={choice.checked} className={choice.checked ? 'current' : undefined} aria-label={choice.name} title={choice.title ?? choice.name} disabled={item.disabled} onClick={() => { done(); choice.onSelect(); }}>{choice.label}</button>)}</span>
     </div> : <button key={`${index}:${item.label}`} role={item.role ?? 'menuitem'} aria-describedby={item.detail ? `${id}-${index}` : undefined} className={item.current || item.checked ? 'current' : ''} aria-current={item.current ? 'page' : undefined} aria-checked={item.role ? Boolean(item.checked) : undefined} disabled={item.disabled} onClick={() => { done(); item.onSelect(); }}>
       {/* With a detail, the label is the item's name and the detail its description, so it is found and read by its name:
           the detail is left out of the name (aria-hidden; still read as the description), and the name comes from the

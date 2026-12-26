@@ -1258,7 +1258,8 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
     models = modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model || defaults?.model);
   } else models = modelChoices({ engine: 'gemini', models: (await within(modelCatalog.gemini({ action: 'gemini-models', profileId: config.accountProfileId })))?.models ?? [] });
   const agent = config.engine === 'custom' ? { name: customAgents?.look(config.agentId)?.name ?? config.agentId, ...customAgents?.settings(config.agentId, isChatRun(config)) ?? { models: false, permissions: false } } : null;
-  return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : config.engine === 'claude' ? { effort: config.effort ?? null } : {}), ...(defaults ? { defaults } : {}), models, ...(agent ? { agent } : {}) };
+  const live = manager.takesModel(sessionId);
+  return { ...base, ...(live ? { live } : {}), permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : config.engine === 'claude' ? { effort: config.effort ?? null } : {}), ...(defaults ? { defaults } : {}), models, ...(agent ? { agent } : {}) };
 }
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */
 function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string, account?: string | null): Promise<void> {

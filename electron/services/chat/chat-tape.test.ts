@@ -31,7 +31,7 @@ function reopen(build: Build, journal: Journal) {
   const stream = tape.wrap(build((line) => { if (!tape.captured(line)) written.push(line); }, (event) => events.push(event), tape));
   const act = (action: ChatAction) => {
     if (action.do === 'start') stream.start(); else if (action.do === 'send') stream.send(action.text, action.images); else if (action.do === 'answer') stream.answer(action.requestId, action.allow, action.allowEdits, action.answers, action.reason);
-    else if (action.do === 'interrupt') stream.interrupt(); else if (action.do === 'compact') stream.compact?.(); else if (action.do === 'permissions') stream.setPermissions(action.level); else if (action.do === 'read-only') stream.setReadOnly(action.value); else if (action.do === 'title') stream.title?.(action.id, action.context);
+    else if (action.do === 'interrupt') stream.interrupt(); else if (action.do === 'model') stream.setModel?.({ model: action.model, effort: action.effort }); else if (action.do === 'compact') stream.compact?.(); else if (action.do === 'permissions') stream.setPermissions(action.level); else if (action.do === 'read-only') stream.setReadOnly(action.value); else if (action.do === 'title') stream.title?.(action.id, action.context);
   };
   const failure = tape.replay(decodeJournal(journal.encode()).entries, stream, act);
   return { failure, events, written, stream, tape };
@@ -163,7 +163,7 @@ describe('a checkpoint: a long chat\'s state in place of its record', () => {
     const stream = tape.wrap(raw); const cli = (...messages: unknown[]) => { for (const message of messages) { const line = JSON.stringify(message) + '\n'; journal.add('out', Buffer.from(line)); stream.push(line); } };
     /** Lines the runner had all read before Trace read the first. */
     const together = (...messages: unknown[]) => { const lines = messages.map((message) => JSON.stringify(message) + '\n'); for (const line of lines) journal.add('out', Buffer.from(line)); for (const line of lines) stream.push(line); };
-    const failure = again ? tape.replay(decodeJournal(journal.encode()).entries, stream, (action) => { sent.push(action); if (action.do === 'send') stream.send(action.text, action.images); }) : null;
+    const failure = again ? tape.replay(decodeJournal(journal.encode()).entries, stream, (action) => { sent.push(action); if (action.do === 'start') stream.start(); else if (action.do === 'send') stream.send(action.text, action.images); else if (action.do === 'model') stream.setModel?.({ model: action.model, effort: action.effort }); }) : null;
     return { journal, events, written, stream, raw, cli, together, tape, ids, failure, sent, taken: () => taken };
   }
   /** Every field of a stream but what it was built with: what a checkpoint must carry, or find empty. */
@@ -246,10 +246,21 @@ describe('a checkpoint: a long chat\'s state in place of its record', () => {
     });
   });
 
+  it('replays a change of model and effort, for Claude Code and Codex, from a whole record and from a checkpoint', () => {
+    const first = claudeChat(); first.stream.setModel!({ model: 'claude-sonnet-5-6', effort: 'low' }); const [model, effort] = first.written.slice(-2).map((line) => (JSON.parse(line) as { request_id: string }).request_id);
+    const answers = [{ type: 'control_response', response: { subtype: 'success', request_id: model, response: { model: 'claude-sonnet-5-6' } } }, { type: 'control_response', response: { subtype: 'success', request_id: effort } }];
+    // Not at rest until Claude has answered both.
+    first.cli({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: big }] } }, result); expect(first.taken()).toBe(0);
+    first.cli(answers[0]); expect(first.taken()).toBe(0); first.cli(answers[1]); expect(first.taken()).toBe(1); expect(first.events.slice(-2)).toEqual([{ type: 'model', model: 'claude-sonnet-5-6' }, { type: 'model', effort: 'low' }]);
+    const again = keep('claude', first.journal, true); expect(again.failure).toBeNull(); expect(fields(again.raw)).toEqual(fields(first.raw));
+    const other = keep('codex'); other.stream.start(); other.cli({ id: 1, result: {} }, { id: 2, result: { thread: { id: 'thread-1' }, model: 'gpt' } });
+    other.stream.setModel!({ model: 'gpt-next', effort: 'high' }); const whole = keep('codex', other.journal, true); expect(whole.failure).toBeNull(); expect(whole.sent.at(-1)).toEqual({ do: 'model', model: 'gpt-next', effort: 'high' });
+  });
+
   it('has every field of a stream: saved, or empty at a checkpoint', () => {
     // A field added to a stream fails here until it is saved (ClaudeStream.save, CodexStream.save) or checked there to be empty.
     const built = ['write', 'emit', 'ids', 'timers', 'options', 'launchLevel', 'showEffort'];
-    const claudeEmpty = ['lines', 'pending', 'modeRequests', 'settings', 'owed', 'waiting', 'lost', 'stopping', 'ending', 'agents', 'held', 'timer'];
+    const claudeEmpty = ['lines', 'pending', 'modeRequests', 'choices', 'settings', 'owed', 'waiting', 'lost', 'stopping', 'ending', 'agents', 'held', 'timer'];
     const codexEmpty = ['lines', 'calls', 'questions', 'followUps', 'approvals', 'edits', 'turnId', 'queued', 'failed', 'turning', 'steered', 'quiet'];
     const first = claudeChat(); first.cli(result); const names = (stream: ChatStream) => Object.keys(stream).filter((name) => !built.includes(name)).sort();
     expect(names(first.raw)).toEqual([...Object.keys(first.raw.save!()!), ...claudeEmpty].sort());
