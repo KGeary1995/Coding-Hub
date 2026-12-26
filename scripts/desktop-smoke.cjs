@@ -6,6 +6,8 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
 const { waitForPage } = require('./lib/wait.cjs');
+/** Run in the main process: a stand-in for the system's encryption. */
+const keychain = ({ safeStorage }) => { safeStorage.isEncryptionAvailable = () => true; safeStorage.encryptString = (text) => Buffer.from(text).reverse(); safeStorage.decryptString = (data) => Buffer.from(data).reverse().toString(); };
 const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced, arrange, toggleExplorer, openProject, showGrid, channelMenu } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
@@ -424,6 +426,11 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     await page.getByLabel('Notes', { exact: true }).fill('Validation passed; continue from the saved task.');
     await page.getByRole('button', { name: 'Save handoff', exact: true }).click();
     await page.getByRole('heading', { name: 'Desktop handoff', exact: true }).waitFor();
+    // Nobody has said yes to this project yet: nothing of it goes to Drive, by itself or by a sync, until Sync it.
+    const memoryShot = (name) => process.env.CODING_HUB_TEST_MEMORY_SCREENSHOT ? page.screenshot({ path: process.env.CODING_HUB_TEST_MEMORY_SCREENSHOT.replace('.png', `-${name}.png`) }) : null;
+    const projectOnDrive = path.join(driveFolder, 'AI-Coding-Hub-Memory', memoryKey); const firstSync = page.locator('.memory-first'); await firstSync.getByText('Sync this project’s memory with Google Drive?', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Sync now', exact: true }).isDisabled(), true); assert.equal((await page.evaluate((project) => window.codingHub.hub({ action: 'drive-sync', project }), memoryKey)).error.code, 'MEMORY_UNDECIDED'); assert.equal(existsSync(projectOnDrive), false, 'Nothing goes to Drive before the yes'); await firstSync.scrollIntoViewIfNeeded(); await memoryShot('first');
+    await firstSync.getByRole('button', { name: 'Sync it', exact: true }).click(); await page.getByRole('status').filter({ hasText: 'sync with Google Drive from now on' }).waitFor(); await firstSync.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Sync now', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Folder sync complete' }).waitFor();
     const notes = await page.evaluate((project) => window.codingHub.hub({ action: 'memory-list', project }), memoryKey);
@@ -437,6 +444,20 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     if (process.env.CODING_HUB_TEST_MEMORY_SCREENSHOT) await page.screenshot({ path: process.env.CODING_HUB_TEST_MEMORY_SCREENSHOT.replace('.png', '-on.png') });
     assert.equal((await page.evaluate((project) => window.codingHub.hub({ action: 'memory-list', project }), memoryKey)).value.length, 1); assert.equal(await page.getByRole('button', { name: 'Sync now', exact: true }).isDisabled(), true); assert.deepEqual((await page.evaluate((project) => window.codingHub.hub({ action: 'drive-sync', project }), memoryKey)).value, { uploaded: 0, downloaded: 0 }); assert.equal(onDrive(), false, 'A sync sends nothing');
     await keepHere.click(); await page.getByRole('status').filter({ hasText: 'sync with Google Drive again' }).waitFor(); await page.getByRole('button', { name: 'Sync now', exact: true }).click(); await page.getByRole('status').filter({ hasText: 'Folder sync complete' }).waitFor(); assert.equal(onDrive(), true);
+    // Encrypted notes: asked first with the computers to update, then the copy on Drive cannot be read there. The key is
+    // kept with a stand-in for the system's encryption, so no keychain is asked for on any computer.
+    await app.evaluate(keychain); await app.evaluate(({ dialog }) => { const original = dialog.showMessageBox; dialog.showMessageBox = async (...args) => { globalThis.shownDetail = args.at(-1).detail; dialog.showMessageBox = original; return { response: 0 }; }; });
+    const lockCard = page.locator('.memory-lock'); await lockCard.getByRole('switch', { name: 'Encrypt notes on Google Drive', exact: true }).click(); await lockCard.getByText('Update Trace on laptop and any other computer first', { exact: false }).waitFor(); await lockCard.getByText('the copies on Google Drive cannot be read again', { exact: false }).waitFor(); await lockCard.scrollIntoViewIfNeeded(); await memoryShot('encrypt'); assert.equal(onDrive(), true, 'Nothing changes before the yes');
+    await lockCard.getByRole('button', { name: 'Encrypt them', exact: true }).click(); await lockCard.getByRole('status').filter({ hasText: 'Notes are encrypted from now on' }).waitFor();
+    const sealedNote = path.join(projectOnDrive, notes.value[0].id + '.sealed'); for (let i = 0; i < 100 && (onDrive() || !existsSync(sealedNote)); i++) await new Promise((resolve) => setTimeout(resolve, 100)); assert.equal(onDrive(), false, 'The plain copy is off Drive');
+    const sealedBytes = await readFile(sealedNote); for (const words of ['Desktop handoff', 'Validation passed', 'author']) assert.equal(sealedBytes.includes(words), false, `“${words}” can be read on Drive`);
+    await lockCard.getByRole('button', { name: 'Show recovery code', exact: true }).click(); await waitForPage(page, () => !document.querySelector('.memory-lock-code button')?.disabled, null, 'The recovery code was not shown.');
+    const code = (await app.evaluate(() => globalThis.shownDetail)).split('\n')[0]; assert.match(code, /^([0-9A-Z]{4}-){13}[0-9A-Z]{4}$/); assert.equal((await page.content()).includes(code), false, 'The recovery code is in the window');
+    await memoryShot('encrypted');
+    // A plain note on Drive that this computer does not have is named, not brought in by itself.
+    const stranger = path.join(projectOnDrive, '5b7d0f3e-6a1c-4d2b-9e8f-0a1b2c3d4e5f.json'); await writeFile(stranger, JSON.stringify({ id: path.basename(stranger, '.json'), project: memoryKey, title: 'From an older Trace', content: 'Made up.', author: 'human', createdAt: new Date().toISOString() }) + '\n');
+    await page.getByRole('button', { name: 'Sync now', exact: true }).click(); await page.getByRole('status').filter({ hasText: 'Folder sync complete' }).waitFor(); await openView(page, 'Usage'); await openView(page, 'Shared memory');
+    await page.locator('.memory-strangers').getByText('From an older Trace', { exact: true }).waitFor(); await memoryShot('stranger'); assert.equal((await page.evaluate((project) => window.codingHub.hub({ action: 'memory-list', project }), memoryKey)).value.length, 1); await rm(stranger);
     await page.getByRole('button', { name: 'Enable memory for both CLIs', exact: false }).click();
     await page.getByRole('button', { name: 'Install local memory server', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Memory configured for both CLIs.' }).waitFor();
@@ -561,7 +582,7 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     assert.equal(off.ok, true);
     await app.close();
     for (const pid of pids) assert.throws(() => process.kill(pid, 0));
-    app = await _electron.launch({ executablePath: require('electron'), args, env });
+    app = await _electron.launch({ executablePath: require('electron'), args, env }); await app.evaluate(keychain);
     const restored = await app.firstWindow();
     restored.on('pageerror', (error) => errors.push(error.stack));
     // Channel 2 works in the second project: the grid shows both channels, and the sidebar each under its own project.
@@ -689,6 +710,15 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     // The workspace is saved once changes settle.
     await waitForPage(restored, async (expected) => (await window.codingHub.loadWorkspace()).value.workspace.rootDirectory === expected, path.join(root, 'new-desktop-project'), 'The new project was not saved as the workspace root.');
     if (process.env.CODING_HUB_TEST_SCREENSHOT) await restored.screenshot({ path: process.env.CODING_HUB_TEST_SCREENSHOT, fullPage: true });
+    // The notice asks about a project with notes nobody has said yes or no to, one at a time (read as the window opens and
+    // each minute). Keep it here sends nothing; Sync it sends its notes, encrypted as chosen before the restart.
+    const undecided = ['garden-plan', 'recipe-box']; const folderOf = (project) => path.join(driveFolder, 'AI-Coding-Hub-Memory', project); const askedNote = [];
+    for (const project of undecided) askedNote.push((await restored.evaluate((name) => window.codingHub.hub({ action: 'memory-write', project: name, title: 'First note', content: 'Made up.', author: 'human' }), project)).value.id);
+    await restored.reload(); const ask = restored.locator('.sync-ask'); await ask.getByText('Sync garden-plan’s memory?', { exact: true }).waitFor(); assert.equal(await ask.count(), 1); for (const project of undecided) assert.equal(existsSync(folderOf(project)), false);
+    if (process.env.CODING_HUB_TEST_MEMORY_SCREENSHOT) await restored.screenshot({ path: process.env.CODING_HUB_TEST_MEMORY_SCREENSHOT.replace('.png', '-notice.png') });
+    await ask.getByRole('button', { name: 'Keep it here', exact: true }).click(); await ask.getByText('Sync recipe-box’s memory?', { exact: true }).waitFor(); await ask.getByRole('button', { name: 'Sync it', exact: true }).click(); await ask.waitFor({ state: 'detached' });
+    const sent = path.join(folderOf('recipe-box'), askedNote[1] + '.sealed'); for (let i = 0; i < 100 && !existsSync(sent); i++) await new Promise((resolve) => setTimeout(resolve, 100)); assert.equal(existsSync(sent), true, 'Sync it sent the note, encrypted');
+    for (const extension of ['.json', '.sealed']) assert.equal(existsSync(path.join(folderOf('garden-plan'), askedNote[0] + extension)), false, 'Keep it here sent a note');
     assert.deepEqual(errors, []);
     await app.close();
     const blockedStorage = path.join(root, 'not-a-directory');
