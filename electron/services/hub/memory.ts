@@ -12,17 +12,22 @@ import { decisions, DECISION_PREFIX, isItemNote, OPEN_PREFIX, openItems } from '
 /** Notes a project keeps listed; past it, the oldest handoffs move to its archive folder. */
 export const MAX_NOTES = 5000;
 export const ARCHIVE = 'archive';
-const NOTE_FILE = /^[0-9a-f-]{36}\.json$/;
+const NOTE_ID = /^[0-9a-f-]{36}$/;
 export const projectSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 export const noteSchema = z.object({ id: z.uuid(), project: projectSchema, title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000), author: z.enum(['claude', 'codex', 'gemini', 'human']), createdAt: z.iso.datetime(), supersedes: z.uuid().optional() }).loose();
 const MAX_NOTE_BYTES = 512000;
+/** How a note stands in its file: plain JSON here, and on Drive unless its notes are encrypted (sealed-notes.ts). `extra`: bytes a file has beyond its note's text. `read`: null when it cannot be opened. */
+export interface NoteFormat { extension: string; extra: number; write(text: string, project: string, id: string): string | Buffer; read(data: Buffer, project: string, id: string): string | null }
+/** An encrypted note's ending on Drive (sealed-notes.ts). */
+export const SEALED = '.sealed';
+const PLAIN: NoteFormat = { extension: '.json', extra: 0, write: (text) => text, read: (data) => data.toString('utf8') };
+const textOf = (note: MemoryNote) => JSON.stringify(note, null, 2) + '\n';
 /** Notes read or written at once by the asynchronous paths: enough to overlap a slow Drive folder, few enough to leave the process free. */
 const AT_ONCE = 8;
 const CONFLICT = 'A remote handoff conflicts with a local ID. Both files were preserved; inspect the remote note before importing.';
 const newestFirst = (a: MemoryNote, b: MemoryNote) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id);
 /** A note file's text as the note `id` of `project`, or null when list() would leave it out. */
-function parseNote(text: string, project: string, id: string): MemoryNote | null { try { const note = noteSchema.parse(JSON.parse(text)); return note.project === project && note.id === id ? note : null; } catch { return null; } }
-async function readNote(file: string, project: string, id: string): Promise<MemoryNote | null> { try { if ((await fs.promises.stat(file)).size > MAX_NOTE_BYTES) return null; return parseNote(await fs.promises.readFile(file, 'utf8'), project, id); } catch { return null; } }
+function parseNote(text: string | null, project: string, id: string): MemoryNote | null { if (text === null) return null; try { const note = noteSchema.parse(JSON.parse(text)); return note.project === project && note.id === id ? note : null; } catch { return null; } }
 /** The open items and decisions in effect among `notes`, by id. */
 const inEffect = (notes: MemoryNote[]) => new Set([...openItems(notes), ...decisions(notes)].map((item) => item.id));
 /**
@@ -38,7 +43,11 @@ function movable(notes: MemoryNote[]): MemoryNote[] {
 const itemOrRevision = (note: MemoryNote) => isItemNote(note) || note.supersedes !== undefined;
 export class MemoryService {
   /** `limit`: notes a project keeps listed (MAX_NOTES; smaller in tests). */
-  constructor(readonly root: string, private readonly limit = MAX_NOTES) { fs.mkdirSync(root, { recursive: true, mode: 0o700 }); this.checkRoot(); }
+  constructor(readonly root: string, private readonly limit = MAX_NOTES, private readonly format: NoteFormat = PLAIN) { fs.mkdirSync(root, { recursive: true, mode: 0o700 }); this.checkRoot(); }
+  private name(id: string) { return id + this.format.extension; }
+  /** The note a file name stands for, or null: not a note, or one in the other form. */
+  private idOf(name: string) { const id = name.slice(0, -this.format.extension.length); return name.endsWith(this.format.extension) && NOTE_ID.test(id) ? id : null; }
+  private async readFile(file: string, project: string, id: string): Promise<MemoryNote | null> { try { if ((await fs.promises.stat(file)).size > MAX_NOTE_BYTES + this.format.extra) return null; return parseNote(this.format.read(await fs.promises.readFile(file), project, id), project, id); } catch { return null; } }
   private checkRoot() { if (!fs.lstatSync(this.root).isDirectory() || fs.lstatSync(this.root).isSymbolicLink()) throw new HubError('MEMORY_PATH', 'Memory storage must be a real folder, not a symbolic link.'); }
   directory(project: string) { this.checkRoot(); projectSchema.parse(project); const target = path.join(this.root, project); if (fs.existsSync(target) && fs.lstatSync(target).isSymbolicLink()) throw new HubError('MEMORY_PATH', 'Memory project cannot be a symbolic link.'); return target; }
   /** Each project's count and newest date as last read, by the folder's modification time: notes are added or archived, never edited. */
@@ -67,7 +76,7 @@ export class MemoryService {
   private async countLater(project: string, stamp: number): Promise<{ notes: number; latest: string }> {
     try { const notes = await this.listLater(project); return { notes: notes.length, latest: notes[0]?.createdAt ?? '' }; }
     catch (error) { if ((error as HubError).code !== 'MEMORY_LIMIT') throw error; }
-    const files = (await fs.promises.readdir(path.join(this.root, project), { withFileTypes: true })).filter((e) => e.isFile() && NOTE_FILE.test(e.name));
+    const files = (await fs.promises.readdir(path.join(this.root, project), { withFileTypes: true })).filter((e) => e.isFile() && this.idOf(e.name));
     return { notes: files.length, latest: new Date(stamp).toISOString() };
   }
   /** checkRoot() without holding the process on a slow folder such as Google Drive (lstat does not follow a link, so a linked root is no directory here). */
@@ -83,25 +92,40 @@ export class MemoryService {
    * folder listings and file sizes alone (no note is read), without holding the process while a slow folder (Google
    * Drive answers each file in about half a millisecond) is read.
    */
-  async listing(project: string): Promise<{ sizes: Map<string, number>; archived: Set<string> }> {
-    const dir = await this.directoryLater(project); const sizes = new Map<string, number>(); const archived = new Set<string>();
+  async listing(project: string): Promise<{ sizes: Map<string, number>; archived: Set<string>; /** The folder holds encrypted notes. */ sealed: boolean }> {
+    const dir = await this.directoryLater(project); const sizes = new Map<string, number>(); const archived = new Set<string>(); let sealed = false;
     for (const folder of [dir, path.join(dir, ARCHIVE)]) {
       let entries: fs.Dirent[]; try { entries = await fs.promises.readdir(folder, { withFileTypes: true }); } catch { continue; }
-      const names = entries.filter((e) => e.isFile() && NOTE_FILE.test(e.name)).map((e) => e.name);
-      if (folder !== dir) for (const name of names) archived.add(name.slice(0, -5));
-      for (let i = 0; i < names.length; i += 32) await Promise.all(names.slice(i, i + 32).map(async (name) => { sizes.set(name.slice(0, -5), (await fs.promises.stat(path.join(folder, name))).size); }));
+      sealed ||= entries.some((e) => e.name.endsWith(SEALED)); const ids = entries.filter((e) => e.isFile()).flatMap((e) => this.idOf(e.name) ?? []);
+      if (folder !== dir) for (const id of ids) archived.add(id);
+      for (let i = 0; i < ids.length; i += 32) await Promise.all(ids.slice(i, i + 32).map(async (id) => { sizes.set(id, (await fs.promises.stat(path.join(folder, this.name(id)))).size - this.format.extra); }));
     }
-    return { sizes, archived };
+    return { sizes, archived, sealed };
   }
   /** One listed note, or null when list() would leave it out: missing, archived, too large, or not a valid note of this project. */
   note(project: string, id: string): MemoryNote | null {
-    const target = path.join(this.directory(project), id + '.json');
-    try { if (fs.statSync(target).size > MAX_NOTE_BYTES) return null; return parseNote(fs.readFileSync(target, 'utf8'), project, id); } catch { return null; }
+    const target = path.join(this.directory(project), this.name(id));
+    try { if (fs.statSync(target).size > MAX_NOTE_BYTES + this.format.extra) return null; return parseNote(this.format.read(fs.readFileSync(target), project, id), project, id); } catch { return null; }
+  }
+  /** A note's file, listed or archived, and what it holds (null: it cannot be opened, or is not readable as JSON). Null: not there. */
+  async file(project: string, id: string): Promise<{ file: string; archived: boolean; holds: string | null } | null> {
+    const dir = await this.directoryLater(project);
+    for (const archived of [false, true]) {
+      const file = path.join(dir, archived ? ARCHIVE : '', this.name(id)); let data: Buffer; try { data = await fs.promises.readFile(file); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
+      try { const text = this.format.read(data, project, id); return { file, archived, holds: text === null ? null : JSON.stringify(JSON.parse(text)) }; } catch { return { file, archived, holds: null }; }
+    }
+    return null;
+  }
+  /** Writes what file() read of a note elsewhere (`holds`) into this folder, listed or archived, replacing its file here. */
+  async put(project: string, id: string, holds: string, archived: boolean) {
+    const dir = path.join(await this.directoryLater(project), archived ? ARCHIVE : ''); await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 }); const temporary = path.join(dir, `.${randomUUID()}.tmp`);
+    try { await fs.promises.writeFile(temporary, this.format.write(textOf(JSON.parse(holds) as MemoryNote), project, id), { flag: 'wx', mode: 0o600 }); await fs.promises.rename(temporary, path.join(dir, this.name(id))); }
+    finally { await fs.promises.unlink(temporary).catch(() => { /* Renamed. */ }); }
   }
   /** note() for each of `ids`, read `atOnce` at a time without holding the process. */
   async notesLater(project: string, ids: string[], atOnce = AT_ONCE): Promise<Map<string, MemoryNote | null>> {
     const dir = await this.directoryLater(project); const notes = new Map<string, MemoryNote | null>();
-    for (let i = 0; i < ids.length; i += atOnce) await Promise.all(ids.slice(i, i + atOnce).map(async (id) => { notes.set(id, await readNote(path.join(dir, id + '.json'), project, id)); }));
+    for (let i = 0; i < ids.length; i += atOnce) await Promise.all(ids.slice(i, i + atOnce).map(async (id) => { notes.set(id, await this.readFile(path.join(dir, this.name(id)), project, id)); }));
     return notes;
   }
   /**
@@ -117,7 +141,7 @@ export class MemoryService {
     // Checked before any move: a write refused anyway must not archive handoffs for nothing.
     if (oldest.length < count && !closing) throw new HubError('MEMORY_LIMIT', this.fullMessage());
     fs.mkdirSync(path.join(dir, ARCHIVE), { recursive: true, mode: 0o700 });
-    for (const note of oldest) fs.renameSync(path.join(dir, note.id + '.json'), path.join(dir, ARCHIVE, note.id + '.json'));
+    for (const note of oldest) fs.renameSync(path.join(dir, this.name(note.id)), path.join(dir, ARCHIVE, this.name(note.id)));
     return closing;
   }
   list(project: string): MemoryNote[] { return this.read(project, this.limit); }
@@ -131,14 +155,14 @@ export class MemoryService {
   /** list(), reading up to `most` notes (Infinity: a project past its limit too, for making room in it). */
   private read(project: string, most: number): MemoryNote[] {
     const dir = this.directory(project); if (!fs.existsSync(dir)) return [];
-    const files = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && /^[0-9a-f-]{36}\.json$/.test(e.name));
+    const files = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && this.idOf(e.name));
     if (files.length > most) throw new HubError('MEMORY_LIMIT', this.overMessage());
     const notes: MemoryNote[] = [];
     // Invalid records are preserved, never executed. A file locked or archived since the listing is left out, as listLater does.
     for (const file of files) {
-      const target = path.join(dir, file.name); let text: string;
-      try { if (fs.statSync(target).size > MAX_NOTE_BYTES) continue; text = fs.readFileSync(target, 'utf8'); } catch { continue; }
-      const note = parseNote(text, project, file.name.slice(0, -5)); if (note) notes.push(note);
+      const target = path.join(dir, file.name); const id = this.idOf(file.name)!; let text: string | null;
+      try { if (fs.statSync(target).size > MAX_NOTE_BYTES + this.format.extra) continue; text = this.format.read(fs.readFileSync(target), project, id); } catch { continue; }
+      const note = parseNote(text, project, id); if (note) notes.push(note);
     }
     return notes.sort(newestFirst);
   }
@@ -147,24 +171,24 @@ export class MemoryService {
   private async readLater(project: string, most: number): Promise<MemoryNote[]> {
     const dir = await this.directoryLater(project); let entries: fs.Dirent[];
     try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
-    const ids = entries.filter((e) => e.isFile() && NOTE_FILE.test(e.name)).map((e) => e.name.slice(0, -5));
+    const ids = entries.filter((e) => e.isFile()).flatMap((e) => this.idOf(e.name) ?? []);
     if (ids.length > most) throw new HubError('MEMORY_LIMIT', this.overMessage());
     return [...(await this.notesLater(project, ids, 32)).values()].filter((note): note is MemoryNote => note !== null).sort(newestFirst);
   }
   import(input: unknown): boolean {
     const note = noteSchema.parse(input); const dir = this.directory(note.project); fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     // Full: the oldest handoff moves to the archive (kept), so new notes, the automatic summaries among them, still land.
-    const count = fs.existsSync(path.join(dir, note.id + '.json')) ? 0 : fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile() && NOTE_FILE.test(entry.name)).length;
+    const count = fs.existsSync(path.join(dir, this.name(note.id))) ? 0 : fs.readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile() && this.idOf(entry.name)).length;
     const closing = count >= this.limit ? this.makeRoom(note.project, dir, count - this.limit + 1, note) : null;
     // Write a temporary file and rename it into place so a crash never leaves a truncated note behind
     // (a partial file would block Drive sync for that ID forever). Notes are immutable, so never replace one.
-    const target = path.join(dir, note.id + '.json'); const temporary = path.join(dir, `.${randomUUID()}.tmp`);
+    const target = path.join(dir, this.name(note.id)); const temporary = path.join(dir, `.${randomUUID()}.tmp`);
     try {
       if (fs.existsSync(target)) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
-      try { fs.writeFileSync(temporary, JSON.stringify(note, null, 2) + '\n', { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, target); }
+      try { fs.writeFileSync(temporary, this.format.write(textOf(note), note.project, note.id), { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, target); }
       finally { try { fs.unlinkSync(temporary); } catch { /* Renamed. */ } }
       // After the note that closes it, so an item never leaves the list still open. One that cannot move stays, closed.
-      if (closing) try { fs.renameSync(path.join(dir, closing + '.json'), path.join(dir, ARCHIVE, closing + '.json')); } catch { /* Kept in place. */ }
+      if (closing) try { fs.renameSync(path.join(dir, this.name(closing)), path.join(dir, ARCHIVE, this.name(closing))); } catch { /* Kept in place. */ }
       return true;
     }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') { const original = this.note(note.project, note.id); if (original && JSON.stringify(original) === JSON.stringify(note)) return false; throw new HubError('MEMORY_CONFLICT', CONFLICT); } throw error; }
@@ -179,7 +203,7 @@ export class MemoryService {
     let imported = 0; let failure: unknown = null; const notes: MemoryNote[] = []; let held: Promise<Set<string>> | null = null; const closed = new Set<string>();
     // Checked and normalised as import() does: these files land in the shared Drive folder too.
     for (const each of input) { const parsed = noteSchema.safeParse(each); if (!parsed.success) failure ??= new HubError('MEMORY_INVALID', 'A note was not copied because it is not a valid note. The other notes were copied.'); else if (parsed.data.project !== project) failure ??= new HubError('MEMORY_CONFLICT', CONFLICT); else notes.push(parsed.data as MemoryNote); }
-    const listed = async () => new Set((await fs.promises.readdir(dir, { withFileTypes: true })).filter((e) => e.isFile() && NOTE_FILE.test(e.name)).map((e) => e.name.slice(0, -5)));
+    const listed = async () => new Set((await fs.promises.readdir(dir, { withFileTypes: true })).filter((e) => e.isFile()).flatMap((e) => this.idOf(e.name) ?? []));
     let present = await listed(); const fresh = (some: MemoryNote[]) => some.filter((note) => !present.has(note.id)).length;
     /** Free places for `count` notes, after moving handoffs to the archive when there are too few. */
     const room = async (count: number) => { const free = this.limit - present.size; if (count <= free) return free; try { return free + await this.makeRoomLater(project, dir, count - free); } catch (error) { failure ??= error; return free; } };
@@ -203,10 +227,10 @@ export class MemoryService {
   }
   /** One note written as import() writes it: false when the same note is there already; a different one there is a conflict. */
   private async writeLater(dir: string, note: MemoryNote): Promise<boolean> {
-    const target = path.join(dir, note.id + '.json'); const temporary = path.join(dir, `.${randomUUID()}.tmp`);
-    const there = async () => { if (!await fs.promises.lstat(target).then(() => true, () => false)) return false; const original = await readNote(target, note.project, note.id); if (original && JSON.stringify(original) === JSON.stringify(note)) return true; throw new HubError('MEMORY_CONFLICT', CONFLICT); };
+    const target = path.join(dir, this.name(note.id)); const temporary = path.join(dir, `.${randomUUID()}.tmp`);
+    const there = async () => { if (!await fs.promises.lstat(target).then(() => true, () => false)) return false; const original = await this.readFile(target, note.project, note.id); if (original && JSON.stringify(original) === JSON.stringify(note)) return true; throw new HubError('MEMORY_CONFLICT', CONFLICT); };
     if (await there()) return false;
-    try { await fs.promises.writeFile(temporary, JSON.stringify(note, null, 2) + '\n', { flag: 'wx', mode: 0o600 }); if (await there()) return false; await fs.promises.rename(temporary, target); return true; }
+    try { await fs.promises.writeFile(temporary, this.format.write(textOf(note), note.project, note.id), { flag: 'wx', mode: 0o600 }); if (await there()) return false; await fs.promises.rename(temporary, target); return true; }
     finally { await fs.promises.unlink(temporary).catch(() => { /* Renamed. */ }); }
   }
   /** makeRoom() for `count` notes at once, without holding the process: how many handoffs moved to the archive. */
@@ -218,7 +242,7 @@ export class MemoryService {
   }
   private async archiveLater(dir: string, ids: string[]) {
     await fs.promises.mkdir(path.join(dir, ARCHIVE), { recursive: true, mode: 0o700 });
-    for (const id of ids) await fs.promises.rename(path.join(dir, id + '.json'), path.join(dir, ARCHIVE, id + '.json'));
+    for (const id of ids) await fs.promises.rename(path.join(dir, this.name(id)), path.join(dir, ARCHIVE, this.name(id)));
   }
   /** Why a project past its limit is not read, and what brings it back: write() and import() make room in it. */
   private overMessage() { return `This project exceeds ${this.limit.toLocaleString('en-US')} notes, so Trace does not read them. Save a handoff to it: its oldest handoffs move to the archive and its notes show again.`; }
