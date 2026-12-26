@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatEvent } from '../../../shared/chat';
-import { decodeJournal, Journal } from '../runner/journal';
-import { ChatTape, CHECKPOINT_BYTES, SEED, seededIds, type ChatAction } from './chat-tape';
+import { decodeJournal, Journal, JOURNAL_BYTES } from '../runner/journal';
+import { ChatTape, CHECKPOINT_BYTES, CHECKPOINT_SETTLES_MS, SEED, seededIds, type ChatAction } from './chat-tape';
 import { ClaudeStream, type ChatStream } from './claude-stream';
 import { CodexStream } from './codex-stream';
 
@@ -161,8 +161,10 @@ describe('a checkpoint: a long chat\'s state in place of its record', () => {
     const write = (line: string) => { if (tape.captured(line)) return; written.push(line); journal.add('in', Buffer.from(line)); }; const emit = (event: ChatEvent) => { events.push(event); };
     const raw: ChatStream = engine === 'claude' ? new ClaudeStream(write, emit, 'ask', 'ask', ids, tape.timers) : new CodexStream(write, emit, { cwd: '/p', model: '', reasoningEffort: null, approvalScope: 'scope', ids });
     const stream = tape.wrap(raw); const cli = (...messages: unknown[]) => { for (const message of messages) { const line = JSON.stringify(message) + '\n'; journal.add('out', Buffer.from(line)); stream.push(line); } };
+    /** Lines the runner had all read before Trace read the first. */
+    const together = (...messages: unknown[]) => { const lines = messages.map((message) => JSON.stringify(message) + '\n'); for (const line of lines) journal.add('out', Buffer.from(line)); for (const line of lines) stream.push(line); };
     const failure = again ? tape.replay(decodeJournal(journal.encode()).entries, stream, (action) => { sent.push(action); if (action.do === 'send') stream.send(action.text, action.images); }) : null;
-    return { journal, events, written, stream, raw, cli, ids, failure, sent, taken: () => taken };
+    return { journal, events, written, stream, raw, cli, together, tape, ids, failure, sent, taken: () => taken };
   }
   /** Every field of a stream but what it was built with: what a checkpoint must carry, or find empty. */
   const fields = (stream: ChatStream) => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(stream).filter(([key]) => !['write', 'emit', 'ids', 'timers', 'options', 'launchLevel', 'showEffort'].includes(key))), (_key, value: unknown) => value instanceof Map ? ['map', ...value] : value instanceof Set ? ['set', ...value] : value)) as Record<string, unknown>;
@@ -208,6 +210,40 @@ describe('a checkpoint: a long chat\'s state in place of its record', () => {
     const again = keep('codex', first.journal, true); expect(again.failure).toBeNull(); expect(JSON.parse(first.written.at(-1)!)).toMatchObject({ id: 4, method: 'turn/start', params: { threadId: 'thread-1', sandboxPolicy: { type: 'workspaceWrite' } } });
     again.cli({ id: 4, result: { turn: { id: 'turn-2' } } }, { id: 'ask-2', method: 'item/commandExecution/requestApproval', params: { command: 'ls' } });
     expect(again.events.at(-1)).toMatchObject({ type: 'permission', requestId: 'codex-scope-2' });
+  });
+
+  describe('after a stretch longer than the runner keeps', () => {
+    afterEach(() => vi.useRealTimers());
+    const huge = 'x'.repeat(JOURNAL_BYTES + 1); const settle = () => { vi.advanceTimersByTime(CHECKPOINT_SETTLES_MS); vi.runAllTimers(); };
+    const lifecycle = { type: 'system', subtype: 'command_lifecycle', state: 'completed' };
+    const toolResult = (content: string) => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content }] } });
+
+    it('takes Claude Code\'s record up again at the last line after the reply, though the runner refused it at the reply\'s end', () => {
+      vi.useFakeTimers(); const first = claudeChat(); first.cli(toolResult(huge)); expect(first.journal.overflowed).toBe(true); expect(first.tape.lost).toBe(true);
+      // The runner has read the line after the end before Trace's checkpoint reaches it: that one is refused, the next is not.
+      first.together(result, lifecycle); expect(first.taken()).toBe(2); expect(first.journal.overflowed).toBe(false);
+      expect(first.tape.lost).toBe(true); settle(); expect(first.tape.lost).toBe(false);
+      first.stream.send('two', []); first.cli(echo(first.written.at(-1)!));
+      const again = keep('claude', first.journal, true); expect(again.failure).toBeNull(); expect(fields(again.raw)).toEqual(fields(first.raw));
+      // Counted from the checkpoint on: the next is made once the record has grown by as much again.
+      first.together(result, lifecycle); expect(first.taken()).toBe(2); first.cli(toolResult(big), result); expect(first.taken()).toBe(3);
+    });
+
+    it('does so for Codex too', () => {
+      vi.useFakeTimers(); const first = keep('codex'); first.stream.start(); first.cli({ id: 1, result: {} }, { id: 2, result: { thread: { id: 'thread-1' }, model: 'gpt' } });
+      first.stream.send('one', []); first.cli({ id: 3, result: { turn: { id: 'turn-1' } } }, { method: 'item/completed', params: { item: { type: 'commandExecution', id: 'c', aggregatedOutput: huge, exitCode: 0 } } }); expect(first.tape.lost).toBe(true);
+      first.together({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } }, { method: 'thread/status/changed', params: { threadId: 'thread-1', status: { type: 'idle' } } });
+      expect(first.journal.overflowed).toBe(false); settle(); expect(first.tape.lost).toBe(false);
+      const again = keep('codex', first.journal, true); expect(again.failure).toBeNull(); expect(fields(again.raw)).toEqual(fields(first.raw));
+    });
+
+    it('stays lost while the runner has refused every checkpoint, and tries again at the next reply\'s end', () => {
+      vi.useFakeTimers(); const first = claudeChat(); first.cli(toolResult(huge));
+      // The output after the end begins a reply of its own, so no later line is a quiet one.
+      const agent = { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't', task_type: 'local_agent' }] };
+      first.together(result, agent); expect(first.taken()).toBe(1); settle(); expect(first.tape.lost).toBe(true); expect(first.journal.overflowed).toBe(true);
+      first.cli({ ...agent, tasks: [] }); first.cli(result); expect(first.journal.overflowed).toBe(false); settle(); expect(first.tape.lost).toBe(false);
+    });
   });
 
   it('has every field of a stream: saved, or empty at a checkpoint', () => {
