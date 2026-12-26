@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import type { DriveStatus, HubPreferences, MemoryConflict, MemoryNote } from '../../../shared/hub';
-import { MemoryService, noteSchema } from './memory';
+import type { DriveStatus, HubPreferences, MemoryConflict, MemoryNote, MemoryPlace } from '../../../shared/hub';
+import { ARCHIVE, MemoryService, noteSchema } from './memory';
 import { HubError } from '../cli/engine-adapter';
 
 /**
@@ -21,6 +21,27 @@ export function driveFolderProblem(directory: string, isAbsolute: (value: string
 export const COMPARED_FILE = '.drive-compared.json';
 const comparedSchema = z.record(z.string(), z.record(z.string(), z.string().regex(/^\d+:\d+$/)));
 const CONFLICT = 'A Drive note has conflicting contents. No notes were overwritten. Review that file before syncing.';
+/** Marks a project's folder, here and on Drive, whose notes stay out of Drive; `machine`: the computer it was turned on at. */
+export const KEPT_FILE = '.kept-here.json';
+const keptSchema = z.object({ version: z.literal(1), machine: z.string().max(100), since: z.iso.datetime() }).loose();
+/** The computer that keeps this folder's notes out of Drive, or null. A marker that cannot be read counts: the notes must not go out by mistake. */
+async function keptBy(folder: string): Promise<string | null> {
+  let text: string; try { text = await fs.promises.readFile(path.join(folder, KEPT_FILE), 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+  try { return keptSchema.parse(JSON.parse(text)).machine; } catch { return 'another computer'; }
+}
+async function markKept(folder: string, machine: string) {
+  await fs.promises.mkdir(folder, { recursive: true, mode: 0o700 }); const temporary = path.join(folder, `.${randomUUID()}.tmp`);
+  try { await fs.promises.writeFile(temporary, JSON.stringify({ version: 1, machine, since: new Date().toISOString() }) + '\n', { flag: 'wx', mode: 0o600 }); await fs.promises.rename(temporary, path.join(folder, KEPT_FILE)); }
+  finally { await fs.promises.unlink(temporary).catch(() => { /* Renamed. */ }); }
+}
+/** A note's file, listed or archived, and what it holds (null: not there, or not readable as JSON). */
+async function noteFile(folder: string, id: string): Promise<{ file: string; holds: string | null } | null> {
+  for (const file of [path.join(folder, id + '.json'), path.join(folder, ARCHIVE, id + '.json')]) {
+    let text: string; try { text = await fs.promises.readFile(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
+    try { return { file, holds: JSON.stringify(JSON.parse(text)) }; } catch { return { file, holds: null }; }
+  }
+  return null;
+}
 const hash = (note: MemoryNote) => createHash('sha256').update(JSON.stringify(note)).digest('hex');
 
 /**
@@ -48,7 +69,45 @@ export class DriveMirror {
     let mirror: MemoryService; try { mirror = await this.mirror(); } catch { return null; }
     try { return (await fs.promises.stat(await mirror.directoryLater(project))).isDirectory(); } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? false : null; }
   }
+  /** Whether this computer keeps the project's notes out of Drive, and the computer that says so on Drive (null: none, or Drive cannot be read). */
+  async place(project: string): Promise<MemoryPlace> {
+    const here = await keptBy(await this.local.directoryLater(project)) !== null; let by: string | null = null;
+    try { by = await keptBy(await (await this.mirror()).directoryLater(project)); } catch { /* Offline: as this computer has it. */ }
+    return { here, by };
+  }
+  /**
+   * Keeps a project's notes out of Drive, or lets them sync again. On: marked here first, so nothing goes out from now on
+   * even with Drive offline, then the copies on Drive are taken off (`left`: how many are still there, null while Drive
+   * cannot be reached; the next sync goes on with it). Off: the notes sync as before.
+   */
+  keep(project: string, on: boolean, machine: string): Promise<{ left: number | null }> {
+    return this.exclusive(project, async () => {
+      const folder = await this.local.directoryLater(project);
+      if (on) { await markKept(folder, machine); try { return { left: await this.takeOff(await this.mirror(), project, machine) }; } catch { return { left: null }; } }
+      // Drive's first: with Drive offline nothing changes, rather than half of it.
+      await fs.promises.rm(path.join(await (await this.mirror()).directoryLater(project), KEPT_FILE), { force: true }); await fs.promises.rm(path.join(folder, KEPT_FILE), { force: true }); return { left: 0 };
+    });
+  }
+  /**
+   * Takes a kept project's notes off Drive and returns how many stay. The other computers are told first (the marker), the
+   * notes only Drive has are brought here, and a copy goes only when this computer holds the very same note.
+   */
+  private async takeOff(mirror: MemoryService, project: string, machine: string): Promise<number> {
+    const here = await this.local.directoryLater(project); const there = await mirror.directoryLater(project);
+    if (await keptBy(there) === null) await markKept(there, machine);
+    const [mine, theirs] = await Promise.all([this.local.listing(project), mirror.listing(project)]); const ids = [...theirs.sizes.keys()]; if (!ids.length) return 0;
+    const missing = ids.filter((id) => !mine.sizes.has(id) && !theirs.archived.has(id));
+    if (missing.length) await this.local.importLater(project, [...(await mirror.notesLater(project, missing)).values()].filter((note): note is MemoryNote => note !== null));
+    const old = ids.filter((id) => !mine.sizes.has(id) && theirs.archived.has(id)); if (old.length) await fs.promises.mkdir(path.join(here, ARCHIVE), { recursive: true, mode: 0o700 });
+    for (const id of old) await fs.promises.copyFile(path.join(there, ARCHIVE, id + '.json'), path.join(here, ARCHIVE, id + '.json'), fs.constants.COPYFILE_EXCL);
+    let left = 0;
+    for (let i = 0; i < ids.length; i += 8) await Promise.all(ids.slice(i, i + 8).map(async (id) => {
+      try { const [local, remote] = await Promise.all([noteFile(here, id), noteFile(there, id)]); if (!remote) return; if (local?.holds && local.holds === remote.holds) await fs.promises.unlink(remote.file); else left++; } catch { left++; }
+    }));
+    return left;
+  }
   async conflicts(project: string): Promise<MemoryConflict[]> {
+    if (await keptBy(await this.local.directoryLater(project)) !== null) return [];
     const mirror = await this.mirror(); const [mine, theirs] = await Promise.all([this.local.listLater(project), mirror.listLater(project)]);
     const local = new Map(mine.map((note) => [note.id, note]));
     return theirs.filter((note) => local.has(note.id) && hash(local.get(note.id)!) !== hash(note)).map((remote) => ({ id: remote.id, local: local.get(remote.id)!, remote, localHash: hash(local.get(remote.id)!), remoteHash: hash(remote) }));
@@ -119,7 +178,10 @@ export class DriveMirror {
     return this.saving;
   }
   private async run(project: string) {
-    const mirror = await this.mirror();
+    const kept = await keptBy(await this.local.directoryLater(project)); const mirror = await this.mirror();
+    // Kept by this computer: what another one (or an older Trace) put on Drive since is taken off again. Kept by another: nothing goes either way.
+    if (kept !== null) { await this.takeOff(mirror, project, kept); return { uploaded: 0, downloaded: 0 }; }
+    if (await keptBy(await mirror.directoryLater(project)) !== null) return { uploaded: 0, downloaded: 0 };
     const [here, there] = await Promise.all([this.local.listing(project), mirror.listing(project)]);
     // Notes are immutable files named by their id, so a note with the same size on both sides is the same note, and
     // is not read. A note whose sizes differ (another program rewrote its line endings, say) is read once on each

@@ -430,6 +430,13 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     assert.equal(notes.ok, true); assert.equal(notes.value.length, 1);
     const syncedNote = JSON.parse(await readFile(path.join(driveFolder, 'AI-Coding-Hub-Memory', memoryKey, notes.value[0].id + '.json'), 'utf8'));
     assert.equal(syncedNote.content, 'Validation passed; continue from the saved task.');
+    // Kept on this computer: asked first, then the copy comes off Drive and the note stays here; and it can sync again.
+    const onDrive = () => existsSync(path.join(driveFolder, 'AI-Coding-Hub-Memory', memoryKey, notes.value[0].id + '.json')); const keepHere = page.getByRole('switch', { name: 'Keep this project’s memory on this computer', exact: true });
+    await keepHere.click(); await page.getByText('Keep this project’s notes out of Google Drive?', { exact: false }).waitFor(); if (process.env.CODING_HUB_TEST_MEMORY_SCREENSHOT) await page.screenshot({ path: process.env.CODING_HUB_TEST_MEMORY_SCREENSHOT }); await page.getByRole('button', { name: 'Go on syncing', exact: true }).click(); assert.equal(onDrive(), true, 'Nothing changes before the yes');
+    await keepHere.click(); await page.getByRole('button', { name: 'Keep them here', exact: true }).click(); await page.getByRole('status').filter({ hasText: 'their copies are off Google Drive' }).waitFor(); assert.equal(onDrive(), false); await page.getByText('Nothing of this project goes to Google Drive', { exact: false }).waitFor();
+    if (process.env.CODING_HUB_TEST_MEMORY_SCREENSHOT) await page.screenshot({ path: process.env.CODING_HUB_TEST_MEMORY_SCREENSHOT.replace('.png', '-on.png') });
+    assert.equal((await page.evaluate((project) => window.codingHub.hub({ action: 'memory-list', project }), memoryKey)).value.length, 1); assert.equal(await page.getByRole('button', { name: 'Sync now', exact: true }).isDisabled(), true); assert.deepEqual((await page.evaluate((project) => window.codingHub.hub({ action: 'drive-sync', project }), memoryKey)).value, { uploaded: 0, downloaded: 0 }); assert.equal(onDrive(), false, 'A sync sends nothing');
+    await keepHere.click(); await page.getByRole('status').filter({ hasText: 'sync with Google Drive again' }).waitFor(); await page.getByRole('button', { name: 'Sync now', exact: true }).click(); await page.getByRole('status').filter({ hasText: 'Folder sync complete' }).waitFor(); assert.equal(onDrive(), true);
     await page.getByRole('button', { name: 'Enable memory for both CLIs', exact: false }).click();
     await page.getByRole('button', { name: 'Install local memory server', exact: true }).click();
     await page.getByRole('status').filter({ hasText: 'Memory configured for both CLIs.' }).waitFor();

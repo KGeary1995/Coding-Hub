@@ -55,7 +55,9 @@ export type HubRequest =
   /** The other computers' projects (GitHub repositories) this one has not opened: name, owner/repository, computer. */
   | { action: 'synced-projects' }
   | { action: 'device-sync-resolve'; document: SyncedDocument; keep: 'local' | 'remote' }
-  | { action: 'drive-sync'; project: string };
+  | { action: 'drive-sync'; project: string }
+  | { action: 'memory-place'; project: string }
+  | { action: 'memory-keep'; project: string; on: boolean };
 /**
  * What Trace asks an agent near the end of its context (src/runtime/auto-handoff.ts; a Round Table seat's from the host,
  * 1.47). `server`: the memory tools' server as that agent sees it (Gemini's come from Trace's agy plugin, named otherwise).
@@ -103,6 +105,8 @@ export interface DeviceSyncStatus { enabled: boolean; connected: boolean; machin
   /** Trace moved this computer's Drive folder by itself to join the others (once per folder; `from` is what it used before, to move back). */
   joined?: { directory: string; from: string; computers: string[]; at: string } | null }
 /** `problem` says why the Drive folder cannot be used, in words a person can act on; null when it can. */
+/** Where a project's notes may go. `here`: this computer keeps them out of Drive. `by`: the computer that says so on Drive, which every computer follows. */
+export interface MemoryPlace { here: boolean; by: string | null }
 export interface DriveStatus { connected: boolean; problem?: string | null }
 export interface RulesTargetReference { directory: string; claudeHash: string; codexHash: string }
 export interface RulesTarget extends RulesTargetReference { applied: boolean; error?: string }
@@ -117,7 +121,7 @@ export interface MemoryEntry { engine: CLIEngine; file: string; key: string | nu
 export interface MemoryProject { key: string; notes: number; latest: string }
 /** A project another computer opened: its folder's name, its GitHub owner/repository, and that computer's name. */
 export interface SyncedProject { name: string; repository: string; machine: string }
-export type HubResponse = SyncedProject[] | Pick<PublishedCatalog, 'asOf' | 'claudeModels'> | import('./commit-refs').CommitStatus | MemoryProject[] | MemoryEntry[] | string[] | MemoryConflict[] | SharedRules | ConfigInventory | ToolCheck | MemoryNote[] | MemoryNote | UsageRecord[] | HubPreferences | DriveStatus | DeviceSyncStatus | string | { uploaded: number; downloaded: number } | null;
+export type HubResponse = SyncedProject[] | Pick<PublishedCatalog, 'asOf' | 'claudeModels'> | import('./commit-refs').CommitStatus | MemoryProject[] | MemoryEntry[] | string[] | MemoryConflict[] | SharedRules | ConfigInventory | ToolCheck | MemoryNote[] | MemoryNote | UsageRecord[] | HubPreferences | DriveStatus | MemoryPlace | { left: number | null } | DeviceSyncStatus | string | { uploaded: number; downloaded: number } | null;
 /** The most projects whose opening time is kept, and the most removed from the Projects page's list. */
 export const MAX_OPENED_AT = 50; export const MAX_HIDDEN_PROJECTS = 100;
 /** Until the person fills it in. Never a real folder's ID: this file is public. Not empty, which other versions' settings refuse. */

@@ -47,7 +47,8 @@ export const hubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('update-preferences'), changes: preferencesSchema.partial(), unset: z.array(z.enum(OPTIONAL_PREFERENCES)).max(OPTIONAL_PREFERENCES.length).optional() }).strict(),
   z.object({ action: z.literal('device-sync-resolve'), document: z.enum(['settings', 'rules']), keep: z.enum(['local', 'remote']) }).strict(),
   ...(['usage', 'catalog', 'preferences', 'drive-status', 'device-sync-status', 'device-sync-now', 'synced-projects'] as const).map((action) => z.object({ action: z.literal(action) }).strict()),
-  z.object({ action: z.literal('drive-sync'), project: projectSchema }).strict(),
+  z.object({ action: z.literal('drive-sync'), project: projectSchema }).strict(), z.object({ action: z.literal('memory-place'), project: projectSchema }).strict(),
+  z.object({ action: z.literal('memory-keep'), project: projectSchema, on: z.boolean() }).strict(),
 ]);
 export class HubService {
   readonly configs = new ConfigService();
@@ -130,6 +131,8 @@ export class HubService {
       case 'drive-conflicts': return this.drive.conflicts(request.project);
       case 'drive-resolve': await this.drive.resolve(request.project, request.id, request.localHash, request.remoteHash); return null;
       case 'drive-sync': this.projects.add(request.project); return this.drive.syncLater(request.project);
+      case 'memory-place': return this.drive.place(request.project);
+      case 'memory-keep': { const kept = await this.drive.keep(request.project, request.on, this.devices.machine.name); this.trackProject(request.project); return kept; }
       // This computer's Git origins are read first (in the background), so its own projects are not offered to clone.
       case 'synced-projects': return this.devices.syncedProjects();
       default: return this.execute(request);
@@ -148,7 +151,7 @@ export class HubService {
       case 'add-server': this.configs.add(request); return null;
       case 'memory-key': return projectMemoryKey(request.directory);
       // Git and the Drive folder are read asynchronously: the IPC handler awaits them (see executeAsync).
-      case 'memory-commits': case 'memory-list': case 'memory-items': case 'memory-projects': case 'drive-conflicts': case 'drive-resolve': case 'drive-sync': case 'synced-projects': case 'tools-check': throw new HubError('HUB_ASYNC', `${request.action} is answered by executeAsync.`);
+      case 'memory-commits': case 'memory-list': case 'memory-items': case 'memory-projects': case 'drive-conflicts': case 'drive-resolve': case 'drive-sync': case 'memory-place': case 'memory-keep': case 'synced-projects': case 'tools-check': throw new HubError('HUB_ASYNC', `${request.action} is answered by executeAsync.`);
       // The note is saved here at once; Drive gets it in the background (offline notes sync on the next retry).
       case 'memory-write': { const note = this.memory.write(request.project, request.title, request.content, request.author, request.supersedes); this.trackProject(request.project); return note; }
       // One Drive sync per project for the lot. Notes saved before a failure stay saved, and the message says how many.

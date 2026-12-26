@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { committedKey, followedKey, heldKey, keptHandoff, openingKey } from './HubPanels';
+import { committedKey, followedKey, heldKey, keptHandoff, openingKey, placeWords } from './HubPanels';
 
 describe('the shared project key field', () => {
   it('keeps a valid typed key, and goes back to the key in use for one that is not valid', () => {
@@ -42,5 +42,11 @@ describe('the key Shared memory uses when Project context changes', () => {
     // The folder's key is followed once the revision is saved or cancelled; nothing is held when the key would not have moved.
     expect(heldKey('repo-a', 'repo-b', 'repo-a', openingKey(revision))).toBe('repo-b');
     expect(heldKey('rce-research', 'repo-b', 'repo-a', 'rce-research')).toBeNull(); expect(heldKey('repo-a', 'repo-b', 'repo-a', null)).toBeNull();
+  });
+});
+
+describe('where a project’s notes go', () => {
+  it('says that they stay here, who else keeps them out of Drive, or what the switch is for', () => {
+    expect(placeWords({ here: true, by: 'MacBook' })).toContain('stay on this computer'); expect(placeWords({ here: false, by: 'MacBook' })).toContain('Turned on at MacBook'); expect(placeWords({ here: false, by: null })).toContain('patients');
   });
 });

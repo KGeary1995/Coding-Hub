@@ -1,5 +1,16 @@
 ## What's new
 
+1.105.0 lets you keep a project's memory out of Google Drive, and blanks patient numbers in new notes.
+
+**Shared memory**
+
+- **Keep this project's memory on this computer** is a new switch for each project, in **Settings → Memory and rules → Shared memory notes**. Use it for work with patients, clients or anything else that should not be in Google Drive. Trace first brings over any notes that only Drive has, then takes the project's copies off Drive. Google keeps deleted files in its Trash for up to 30 days.
+- **Your other computers stop syncing that project too**, and keep the notes they have. **Update Trace on them first**: an older version puts its notes back on Drive, until this computer's next sync takes them off again.
+- **A copy that differs from the one here stays on Drive**, and Trace tells you how many did.
+- **Patient numbers are blanked in every new note**, whether Claude Code, Codex, Gemini or you wrote it. A number after "MRN", "chart" or "patient" becomes ######. Names, dates and numbers without such a word are not found, so use the switch as well for projects with patient information. Notes saved before are not changed.
+
+**Not tested yet.** Two real computers sharing one Google Drive. The tests use a folder that stands in for it.
+
 1.104.0 lets a connected assistant work while you are away, in the hidden preview of the Trace connector. Nothing changes for you unless you set the connector up.
 
 **Trace connector (preview, hidden)**

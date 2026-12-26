@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { MemoryNote } from '../../../shared/hub';
+import { blankPatientNumbers } from './patient-numbers';
 import { HubError } from '../cli/engine-adapter';
 import { readConfig, updateConfig } from './config';
 import { keepBackup } from './file-backups';
@@ -10,7 +11,7 @@ import { decisions, DECISION_PREFIX, isItemNote, OPEN_PREFIX, openItems } from '
 
 /** Notes a project keeps listed; past it, the oldest handoffs move to its archive folder. */
 export const MAX_NOTES = 5000;
-const ARCHIVE = 'archive';
+export const ARCHIVE = 'archive';
 const NOTE_FILE = /^[0-9a-f-]{36}\.json$/;
 export const projectSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/);
 export const noteSchema = z.object({ id: z.uuid(), project: projectSchema, title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000), author: z.enum(['claude', 'codex', 'gemini', 'human']), createdAt: z.iso.datetime(), supersedes: z.uuid().optional() }).loose();
@@ -222,7 +223,8 @@ export class MemoryService {
   /** Why a project past its limit is not read, and what brings it back: write() and import() make room in it. */
   private overMessage() { return `This project exceeds ${this.limit.toLocaleString('en-US')} notes, so Trace does not read them. Save a handoff to it: its oldest handoffs move to the archive and its notes show again.`; }
   private fullMessage() { return `This project holds ${this.limit.toLocaleString('en-US')} notes and none can move to its archive: they are open items, decisions or files Trace cannot read. Resolve or retire some open items before adding more.`; }
-  write(project: string, title: string, content: string, author: MemoryNote['author'], supersedes?: string): MemoryNote { if (supersedes && !this.note(project, supersedes)) throw new HubError('MEMORY_REVISION', 'The original handoff is unavailable. Refresh before saving a revision.'); const note = noteSchema.parse({ id: randomUUID(), project, title, content, author, createdAt: new Date().toISOString(), ...(supersedes ? { supersedes } : {}) }); this.import(note); return note; }
+  /** A new note, whoever writes it (an agent's tool, a session summary, the person): patient numbers are blanked first. */
+  write(project: string, title: string, content: string, author: MemoryNote['author'], supersedes?: string): MemoryNote { if (supersedes && !this.note(project, supersedes)) throw new HubError('MEMORY_REVISION', 'The original handoff is unavailable. Refresh before saving a revision.'); const [heading, body] = typeof title === 'string' && typeof content === 'string' ? blankPatientNumbers(title, content) : [title, content]; const note = noteSchema.parse({ id: randomUUID(), project, title: heading, content: body, author, createdAt: new Date().toISOString(), ...(supersedes ? { supersedes } : {}) }); this.import(note); return note; }
   install(directory: string, project: string, server: string, executable: string) {
     projectSchema.parse(project); if (!path.isAbsolute(directory) || !fs.statSync(directory).isDirectory() || fs.realpathSync(directory) !== path.resolve(directory)) throw new HubError('PROJECT_PATH', 'Use the canonical project folder for memory installation.');
     const args = [server, this.root, project];

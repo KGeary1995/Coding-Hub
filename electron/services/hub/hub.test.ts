@@ -5,7 +5,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { claudeProjectKey, ConfigService, publicArgs, readConfig, updateConfig } from './config';
 import { MemoryService } from './memory';
-import { COMPARED_FILE, DriveMirror } from './drive';
+import { COMPARED_FILE, DriveMirror, KEPT_FILE } from './drive';
 import { decisions, decisionTitle, itemTitle, openItems, resolvedTitle, retiredTitle } from '../../../shared/memory-items';
 import { memoryContext } from './auto-memory';
 import { DEFAULT_PREFERENCES, localDay, type UsageRecord } from '../../../shared/hub';
@@ -152,6 +152,28 @@ describe('Gemini CLI tools (agy 1.5.18)', () => {
 describe('shared handoff memory and Drive mirror', () => {
   it('syncs immutable notes in both directions and retries without duplication', async () => {
     const { root } = setup(); const folder = path.join(root, 'drive'); fs.mkdirSync(folder); const local = new MemoryService(path.join(root, 'local')); const remote = new MemoryService(path.join(folder, 'AI-Coding-Hub-Memory')); local.write('shared', 'Claude', 'Next task', 'claude'); remote.write('shared', 'Codex', 'Tests passed', 'codex'); const drive = new DriveMirror(local, () => ({ ...DEFAULT_PREFERENCES, driveDirectory: folder })); expect(await drive.syncLater('shared')).toEqual({ uploaded: 1, downloaded: 1 }); expect(await drive.syncLater('shared')).toEqual({ uploaded: 0, downloaded: 0 }); expect(local.list('shared')).toHaveLength(2); expect(remote.list('shared')).toHaveLength(2);
+  });
+  it('keeps a project out of Drive: its copies come off once they are here, no computer syncs it, an older Trace’s are taken off again, and it can sync again', async () => {
+    const { root } = setup(); const folder = path.join(root, 'drive'); fs.mkdirSync(folder); const base = path.join(folder, 'AI-Coding-Hub-Memory'); const prefs = () => ({ ...DEFAULT_PREFERENCES, driveDirectory: folder });
+    const mac = new MemoryService(path.join(root, 'mac')); const pc = new MemoryService(path.join(root, 'pc')); const remote = new MemoryService(base); const onMac = new DriveMirror(mac, prefs); const onPc = new DriveMirror(pc, prefs);
+    mac.write('clinic', 'Mac', 'One', 'claude'); mac.write('other', 'Other', 'Stays on Drive', 'codex'); await onMac.syncLater('clinic'); await onMac.syncLater('other'); await onPc.syncLater('clinic'); const fromPc = remote.write('clinic', 'PC', 'Only on Drive', 'gemini');
+    const archived = remote.write('clinic', 'Old', 'Archived on Drive', 'claude'); fs.mkdirSync(path.join(base, 'clinic', 'archive')); fs.renameSync(path.join(base, 'clinic', archived.id + '.json'), path.join(base, 'clinic', 'archive', archived.id + '.json'));
+    expect(await onMac.place('clinic')).toEqual({ here: false, by: null }); expect(await onMac.keep('clinic', true, 'MacBook')).toEqual({ left: 0 });
+    expect(remote.list('clinic')).toEqual([]); expect(fs.readdirSync(path.join(base, 'clinic', 'archive'))).toEqual([]); expect(mac.list('clinic').map((note) => note.title).sort()).toEqual(['Mac', 'PC']); expect(mac.note('clinic', fromPc.id)?.content).toBe('Only on Drive'); expect(fs.existsSync(path.join(mac.root, 'clinic', 'archive', archived.id + '.json'))).toBe(true); expect(remote.list('other')).toHaveLength(1);
+    // The other computer follows the marker on Drive, and its own notes stay with it.
+    expect(await onPc.place('clinic')).toEqual({ here: false, by: 'MacBook' }); pc.write('clinic', 'PC later', 'Three', 'codex'); mac.write('clinic', 'Mac later', 'Four', 'claude'); for (const mirror of [onPc, onMac]) expect(await mirror.syncLater('clinic')).toEqual({ uploaded: 0, downloaded: 0 }); expect(remote.list('clinic')).toEqual([]); expect(pc.list('clinic').map((note) => note.title)).not.toContain('Mac later');
+    // A Trace that does not know the marker puts its notes back: they come off at the next sync, and nothing is lost.
+    remote.import(pc.list('clinic').find((note) => note.title === 'PC later')!); await onMac.syncLater('clinic'); expect(remote.list('clinic')).toEqual([]); expect(mac.list('clinic').map((note) => note.title)).toContain('PC later');
+    await onMac.keep('clinic', false, 'MacBook'); expect(await onPc.place('clinic')).toEqual({ here: false, by: null }); await onMac.syncLater('clinic'); expect(remote.list('clinic')).toHaveLength(4);
+  });
+  it('never takes a note off Drive that differs from the one here, and keeps notes in while Drive is away or the marker is damaged', async () => {
+    const { root } = setup(); const folder = path.join(root, 'drive'); fs.mkdirSync(folder); const base = path.join(folder, 'AI-Coding-Hub-Memory'); const local = new MemoryService(path.join(root, 'local')); const remote = new MemoryService(base); const drive = new DriveMirror(local, () => ({ ...DEFAULT_PREFERENCES, driveDirectory: folder }));
+    const note = local.write('clinic', 'Same id', 'Here', 'claude'); remote.import({ ...note, content: 'There' }); expect(await drive.keep('clinic', true, 'MacBook')).toEqual({ left: 1 }); expect(remote.note('clinic', note.id)?.content).toBe('There'); expect(local.note('clinic', note.id)?.content).toBe('Here'); expect(await drive.conflicts('clinic')).toEqual([]);
+    fs.rmSync(folder, { recursive: true }); local.write('work', 'Later', 'Body', 'claude'); expect(await drive.keep('work', true, 'MacBook')).toEqual({ left: null }); expect(await drive.place('work')).toEqual({ here: true, by: null }); await expect(drive.keep('work', false, 'MacBook')).rejects.toThrow('was not found'); expect((await drive.place('work')).here).toBe(true);
+    fs.mkdirSync(folder); fs.writeFileSync(path.join(local.root, 'work', KEPT_FILE), '{'); await drive.syncLater('work'); expect(fs.readdirSync(path.join(base, 'work'))).toEqual([KEPT_FILE]);
+  });
+  it('blanks patient numbers in a note whoever writes it', () => {
+    const { root } = setup(); const memory = new MemoryService(path.join(root, 'memory')); const note = memory.write('clinic', 'Open item: rerun 123456', 'Filed chart 123456 at 10:42.', 'gemini'); expect(note).toMatchObject({ title: 'Open item: rerun ######', content: 'Filed chart ###### at 10:42.' }); expect(fs.readFileSync(path.join(memory.root, 'clinic', note.id + '.json'), 'utf8')).not.toContain('123456');
   });
   it('preserves both conflicting versions and remains usable offline', async () => {
     const { root } = setup(); const folder = path.join(root, 'drive'); fs.mkdirSync(folder); const local = new MemoryService(path.join(root, 'local')); const remote = new MemoryService(path.join(folder, 'AI-Coding-Hub-Memory')); const note = local.write('shared', 'Local', 'Content', 'human'); remote.import({ ...note, content: 'Remote changed' }); const drive = new DriveMirror(local, () => ({ ...DEFAULT_PREFERENCES, driveDirectory: folder })); await expect(drive.syncLater('shared')).rejects.toThrow('conflicting'); expect(local.list('shared')[0].content).toBe('Content'); expect(remote.list('shared')[0].content).toBe('Remote changed'); fs.rmSync(folder, { recursive: true }); await expect(drive.syncLater('shared')).rejects.toThrow('was not found. Start Google Drive for desktop'); expect(local.list('shared')).toHaveLength(1);
