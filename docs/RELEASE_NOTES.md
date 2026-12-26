@@ -11,7 +11,7 @@
 
 **Chats**
 
-- **Change the model and effort from the message box**, while the chat runs. It takes effect from your next message.
+- **Change the model and effort from the message box**, while the chat runs. Claude Code switches at once, Codex and Gemini from your next message.
 - **Attach files of any kind**, not only pictures, up to 10 a message: with the paperclip, or by pasting or dropping them. It works in every chat, on the start screen, on the phone and in another computer's chats.
 - **The message box is bigger**, on a row of its own, with **Add agents** under it.
 - **A chat keeps running through an update after a very long reply.** One very long reply used to end the record Trace takes a chat up from, so the chat was started again.

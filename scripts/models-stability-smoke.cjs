@@ -15,7 +15,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   if(process.platform==='win32'){const folder=path.join(bin,'node_modules',...(engine==='claude'?'@anthropic-ai/claude-code':'@openai/codex').split('/'));await fs.mkdir(folder,{recursive:true});await fs.writeFile(path.join(folder,'package.json'),JSON.stringify({bin:{[engine]:'fixture.cjs'}}));await fs.writeFile(path.join(folder,'fixture.cjs'),fixture);await fs.writeFile(path.join(bin,engine+'.cmd'),'@echo off\r\n');}
   else await fs.writeFile(path.join(bin,engine),'#!/usr/bin/env node\n'+fixture,{mode:0o755});
  }
- const env={...process.env,...NO_DRIVE,CODING_HUB_STORAGE_DIR:path.join(root,'storage'),CLAUDE_CONFIG_DIR:path.join(root,'claude'),CODEX_HOME:path.join(root,'codex')};delete env.ELECTRON_RUN_AS_NODE;
+ const env={...process.env,FIXTURE_SYSTEM_PROMPT:'1',...NO_DRIVE,CODING_HUB_STORAGE_DIR:path.join(root,'storage'),CLAUDE_CONFIG_DIR:path.join(root,'claude'),CODEX_HOME:path.join(root,'codex')};delete env.ELECTRON_RUN_AS_NODE;
  const key=Object.keys(env).find(name=>name.toUpperCase()==='PATH')||'PATH';env[key]=bin+path.delimiter+env[key];
  const args=['--user-data-dir='+path.join(root,'profile'),path.resolve(__dirname,'..'),'--production'];if(process.env.CODING_HUB_TEST_NO_SANDBOX==='1')args.unshift('--no-sandbox','--disable-gpu','--disable-dev-shm-usage');
  let app;const errors=[];let claude;
@@ -60,6 +60,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('READY')),claude.runId);
   await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('MODEL_OVERRIDE:claude-opus-fixture')),claude.runId);
   await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('EFFORT_OVERRIDE:max')),claude.runId);
+  // Told of Trace's own skill for videos (electron/services/hub/skills.ts), at a path that is there.
+  await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('SKILL_GIVEN')),claude.runId);
   for(const prompt of ['Review this project','Explain the current changes','Suggest the next task']){
    await first.locator('.xterm-helper-textarea').focus();await page.keyboard.type(prompt);await page.keyboard.press('Enter');
    await page.waitForFunction(({runId,prompt})=>window.events.filter(event=>event.runId===runId&&event.type==='data').map(event=>event.data).join('').includes('ECHO:'+prompt),{runId:claude.runId,prompt});

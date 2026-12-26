@@ -109,8 +109,8 @@ if (ENGINE === 'codex' && args[0] === 'exec' && args.includes('--ephemeral') && 
   setInterval(() => {}, 1000);
 } else if (ENGINE === 'claude' && args.includes('stream-json')) {
   const resumed = after('--resume'); const session = resumed ?? after('--session-id') ?? randomUUID();
-  const prompt = after('--append-system-prompt') ?? '';
-  log({ type: 'start', mode: 'chat', resumed: Boolean(resumed), session, botPrompt: prompt.includes('BOT-CHAT-RULE'), permissionMode: after('--permission-mode'), strictMcp: args.includes('--strict-mcp-config') });
+  const prompt = after('--append-system-prompt') ?? ''; const skill = /"([^"]*watch-and-listen[\\/]SKILL\.md)"/.exec(prompt)?.[1]; const allowed = JSON.parse(after('--settings') ?? '{}').permissions?.allow ?? [];
+  log({ type: 'start', mode: 'chat', resumed: Boolean(resumed), session, botPrompt: prompt.includes('BOT-CHAT-RULE'), permissionMode: after('--permission-mode'), strictMcp: args.includes('--strict-mcp-config'), skill: Boolean(skill && fs.existsSync(skill) && allowed.some((rule) => rule.startsWith('Read(//') && rule.endsWith('/watch-and-listen/**)'))) });
   const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', '-bot-chat'); fs.mkdirSync(dir, { recursive: true }); const file = path.join(dir, session + '.jsonl');
   const keep = (line) => fs.appendFileSync(file, JSON.stringify({ sessionId: session, cwd: process.cwd(), timestamp: new Date().toISOString(), ...line }) + '\n');
   let count = 0; if (resumed) try { count = fs.readFileSync(file, 'utf8').split('\n').filter((line) => line.includes('"type":"assistant"')).length; } catch { /* No transcript: counts from 0. */ }

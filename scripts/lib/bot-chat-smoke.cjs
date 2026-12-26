@@ -65,7 +65,7 @@ async function botChatSmoke() {
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Message to Scout');
     await page.locator('.bot-talk .chat-working').waitFor();
     await until(async () => (await thread()).includes('Reply 1 to: hello there'), 'the reply');
-    const first = (await botChatLog(log)).find((entry) => entry.type === 'start' && entry.mode === 'chat'); assert.equal(first.resumed, false); assert.equal(first.botPrompt, true);
+    const first = (await botChatLog(log)).find((entry) => entry.type === 'start' && entry.mode === 'chat'); assert.equal(first.resumed, false); assert.equal(first.botPrompt, true); assert.equal(first.skill, true);
     assert.ok((await botChatLog(log)).some((entry) => entry.type === 'recv' && entry.text === 'hello there'));
     assert.equal(await page.locator('.session-tile').count(), 0);
     const saved = await page.evaluate(async () => (await window.codingHub.loadWorkspace()).value.workspace?.sessions.map((session) => session.id) ?? []); assert.ok(!saved.includes(bot.chatSessionId), 'the bot’s chat is in the saved workspace');

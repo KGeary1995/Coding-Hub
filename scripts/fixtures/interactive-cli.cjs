@@ -1,5 +1,5 @@
 if (process.argv.includes('--version')) { console.log('2.1.296 (Coding Hub test fixture)'); process.exit(0); }
-if (process.argv.includes('--help')) { console.log('--cloud --env <id> --remote-agent --project <name> --conversation <id> --model <model> --effort <level> --config <value> --session-id <uuid> --resume <uuid> --settings <file-or-json>\nresume Resume conversation\nauth Manage authentication\nlogin Sign in\nstatus Show authentication status'); process.exit(0); }
+if (process.argv.includes('--help')) { console.log('--cloud --env <id> --remote-agent --project <name> --conversation <id> --model <model> --effort <level> --config <value> --session-id <uuid> --resume <uuid> --settings <file-or-json>' + (process.env.FIXTURE_SYSTEM_PROMPT ? ' --append-system-prompt <text>' : '') + '\nresume Resume conversation\nauth Manage authentication\nlogin Sign in\nstatus Show authentication status'); process.exit(0); }
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
@@ -45,6 +45,8 @@ function reportUsage() {
 console.log(`\x1b[32mREADY\x1b[0m CWD:${process.cwd()}`);
 if (fixtureArgs.includes('--cloud')) console.log('CLOUD_ARGS:' + JSON.stringify(fixtureArgs));
 if (process.argv.includes('--effort')) console.log('EFFORT_OVERRIDE:' + process.argv[process.argv.indexOf('--effort') + 1]);
+// Trace's own skill (hub/skills.ts): said only when the instructions name a file that is there.
+{ const told = process.argv.map((arg) => { try { return arg.startsWith('developer_instructions=') ? JSON.parse(arg.slice(23)) : arg; } catch { return arg; } }).join('\n'); const named = /"([^"]*watch-and-listen[\\/]SKILL\.md)"/.exec(told)?.[1]; if (named && fs.existsSync(named)) console.log('SKILL_GIVEN'); }
 const modelIndex = process.argv.indexOf('--model');
 console.log('MODEL_OVERRIDE:' + (modelIndex >= 0 ? process.argv[modelIndex + 1] : 'CLI_DEFAULT'));
 const size = () => console.log(`SIZE:${process.stdout.columns}x${process.stdout.rows}`);
