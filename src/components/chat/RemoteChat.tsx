@@ -9,7 +9,7 @@ import { sendFile, takeFiles } from '../../runtime/attach-files';
 import type { ChannelTranscript, ChatReplay, RunContext } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, chatSuggestionUsed, chatWaiting, chatWorking, holdMessage, retryRemote, useChatStore } from '../../state/chat-store';
-import { AGENT, ChainBar, ChannelHistory, WatchOnly, followsBottom, declinesWithMessage, EMPTY, FileChips, joinsReply, SendAgain, type SeatThread, SuggestedReply, TableBar, takesSuggestion, useHint, useMergedThread, useSeatAnswers, WaitingMessage, currentStep, waitsForAnswer, workingText } from './ChatParts';
+import { AGENT, ChainBar, ChannelHistory, WatchOnly, followsBottom, declinesWithMessage, EMPTY, FileChips, joinsReply, SendAgain, type SeatThread, SuggestionBox, TableBar, takesSuggestion, useHint, useMergedThread, useSeatAnswers, WaitingMessage, currentStep, waitsForAnswer, workingText } from './ChatParts';
 import { useCommandMenu } from './CommandMenu';
 import { chatCommands, commandStep } from './command-menu-model';
 import { TranscriptView } from './TranscriptView';
@@ -203,7 +203,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
    * on a phone's keyboard Enter stays a new line, as the Send button is beside it.
    */
   /** The suggested next message, as on the computer: while this chat rests on its own and the box is empty. */
-  const suggestion = live && !chat.busy && !table && !full && !images.length ? chat.suggestion ?? null : null;
+  const suggestion = live && !chat.busy && !table && !full && !images.length && !listening ? chat.suggestion ?? null : null;
   const takeSuggestion = () => { if (!suggestion) return; setText(suggestion.text); chatSuggestionUsed(keyOf(sessionId)); requestAnimationFrame(() => { const area = input.current; if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); } }); };
   const command = useCommandMenu(text, setText, input, commands, setCommandNote);
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (command.onKey(event)) return; if (takesSuggestion(event, !full, Boolean(suggestion))) { event.preventDefault(); takeSuggestion(); return; } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && window.matchMedia?.('(pointer: fine)').matches) { event.preventDefault(); void submit(); } };
@@ -254,7 +254,6 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
       {commandNote && <p className="chat-notice" role="status">{commandNote}</p>}
       {waiting && <WaitingMessage agent={agent} waiting={waiting} onTakeBack={() => { changeDraft(draftKey, (draft) => ({ text: joinMessages(waiting.text, draft.text), images: [...waiting.images, ...draft.images] })); hold(null); }} />}
       {reading && resting && runId && <IdleCompact sessionId={draftKey} runId={runId} usage={{ context: { used: reading.used, limit: 0 }, lastReply: reading.lastReply }} onCompact={() => act({ action: 'compact', sessionId, runId })} />}
-      {suggestion && <SuggestedReply suggestion={suggestion} onUse={takeSuggestion} />}
       {command.list}
       <div className="chat-input-row">
         {!compact && attachButton}
@@ -264,7 +263,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
             {tableButton && <button type="button" role="menuitem" className="quiet-button" disabled={opening} onClick={() => { setExtras(false); startTable(); }}><Users size={16} aria-hidden="true" />{`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`}</button>}</span>}</span>}
         <input ref={file} type="file" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         {dictation && <button type="button" className={`chat-icon mic${listening ? ' listening' : ''}`} aria-label="Speak a message" aria-pressed={listening} title={listening ? 'Listening… tap to stop' : 'Speak a message'} disabled={!live} onClick={listen}><Mic size={18} /></button>}
-        <textarea ref={input} rows={1} value={text} disabled={!writable} placeholder={listening ? 'Listening… tap the microphone to stop' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...command.combo} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(keyOf(sessionId)); }} onKeyDown={onKey} />
+        <SuggestionBox suggestion={suggestion} onUse={takeSuggestion}><textarea ref={input} rows={1} value={text} disabled={!writable} placeholder={listening ? 'Listening… tap the microphone to stop' : suggestion ? '' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...command.combo} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(keyOf(sessionId)); }} onKeyDown={onKey} /></SuggestionBox>
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {/* At a table the bar's Stop is the one, as on the desktop (1.72). */}

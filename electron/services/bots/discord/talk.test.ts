@@ -16,7 +16,8 @@ const OPS = '11111111-1111-4111-8111-111111111111'; const CODEX = '22222222-2222
 const OPS_CHAT = '33333333-3333-4333-8333-333333333333'; const RUN = '44444444-4444-4444-8444-444444444444';
 const GUILD = '900000000000000001'; const PERSON = { id: '700000000000000001', username: 'kim', global_name: 'Kim' }; const STRANGER = { id: '700000000000000002', username: 'someone' };
 const cipher = { available: () => true, encrypt: (text: string) => `sealed:${Buffer.from(text).toString('base64')}`, decrypt: (value: string) => Buffer.from(value.slice(7), 'base64').toString() };
-const until = async (check: () => boolean, ms = 5000) => { const end = Date.now() + ms; while (!check()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((resolve) => setTimeout(resolve, 10)); } };
+/** Long: a busy Windows computer once took over 5 s to reconnect after Try again. */
+const until = async (check: () => boolean, ms = 15_000) => { const end = Date.now() + ms; while (!check()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((resolve) => setTimeout(resolve, 10)); } };
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
 let root = ''; let fake: FakeDiscord; let api = ''; let service: DiscordService; let now = new Date('2026-12-09T10:00:00');

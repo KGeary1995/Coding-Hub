@@ -21,14 +21,14 @@ it('ends the whole process tree when the time limit passes, not only the direct 
 // A shell whose background job keeps the output pipe (Node's own children do not hand it on, on Windows): Git Bash there.
 const sh = process.platform === 'win32' ? [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean).map((root) => path.join(root!, 'Git', 'bin', 'sh.exe')).find((file) => fs.existsSync(file)) : 'sh';
 it.skipIf(!sh)('returns once the program ends, even when a job it left running holds the output open', async () => {
-  // As a hook that starts a background job: it shares the output pipe and outlives the shell by 6 s.
+  // As a hook that starts a background job: it shares the output pipe and outlives the shell by 6 s (a busy Windows computer takes over 4.5 s for its part).
   const started = Date.now();
   expect((await execFileTree(sh!, ['-c', 'sleep 6 & printf done'], { timeout: 10000, windowsHide: true })).stdout.toString()).toBe('done');
-  expect(Date.now() - started).toBeLessThan(4500);
+  expect(Date.now() - started).toBeLessThan(5500);
   // Past the limit it settles as a timeout, whether or not the stop reached that job.
   const again = Date.now();
   await expect(execFileTree(sh!, ['-c', 'sleep 6 & sleep 6'], { timeout: 300, windowsHide: true })).rejects.toMatchObject({ killed: true });
-  expect(Date.now() - again).toBeLessThan(4500);
+  expect(Date.now() - again).toBeLessThan(5500);
 }, 20000);
 
 it('returns output, and the output of a failure, as execFile does', async () => {

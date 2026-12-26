@@ -1,5 +1,13 @@
 ## What's new
 
+1.103.0 shows the suggested next message inside the message box.
+
+- **The suggestion is greyed inside the empty message box**, as in Claude's and ChatGPT's apps. It used to stand on a line of its own above the box. Press **Tab**, or the small **Tab** button in the box (**Use** on a phone), to put it there, then edit or send it. Nothing is sent by itself.
+- **It gives way as soon as you type.** A click elsewhere in the box only puts the cursor there.
+- **It works the same** on the computer, in another computer's chats and on the phone, and for every agent that suggests a message: Claude Code, and Codex and Gemini once you turn on **Settings → Agents → Also in Codex and Gemini chats**.
+
+**Not tested yet.** A real phone. The tests stand in for one.
+
 1.102.0 lets agents watch and listen to videos, takes files of any kind, and lets you change a chat's model and effort while it runs.
 
 **Videos and recordings**
