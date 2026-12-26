@@ -41,6 +41,10 @@ describe('the chat stylesheet', () => {
     const short = chat.slice(chat.indexOf('@container (max-height: 300px)'), chat.indexOf('\n}\n', chat.indexOf('@container (max-height: 300px)')));
     for (const part of ['.chat-input-row .chat-icon { width: 32px; height: 32px; }', '.chat-composer .chat-input-row textarea { min-height: 32px;', '.chat-thread { padding-top: 8px;', '.chat-latest { align-self: flex-end; }']) expect(short, part).toContain(part);
   });
+  it('gives the message box a row of its own, two lines tall, only in a chat tall enough and with a channel\'s buttons', () => {
+    const tall = chat.slice(chat.indexOf('@container (min-height: 420px)'), chat.indexOf('\n}\n', chat.indexOf('@container (min-height: 420px)')));
+    expect(tall).toContain('.chat-input-row:has(> .chat-permissions-wrap) textarea { order: -1; flex: 1 0 100%; min-height: 64px; }'); expect(tall).toContain('textarea + .chat-icon { margin-left: auto; }');
+  });
   it('drops the thread\'s padding in a very short chat, so the bar and the message box fit', () => {
     expect(chat).toContain('@container (max-height: 160px) { .chat-thread { padding-top: 0; padding-bottom: 0; }');
   });

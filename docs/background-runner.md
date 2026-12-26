@@ -227,6 +227,8 @@ The cap is 32 MB a chat (`JOURNAL_BYTES`; 384 MB for twelve chats), the owner's 
 
 What can still pass the cap is a single stretch of more than about 28 MB with no quiet moment in it.
 
+**After such a stretch** (after 1.101.0) the record starts again at the next quiet moment the runner accepts. It refuses a checkpoint of a dropped journal while it holds output Trace had not read when it made it, and it does not say so. Claude Code writes a line right after a reply's end, so the checkpoint made at that end was often refused; up to 1.101.0 Trace took it as accepted, waited for another 4 MB and met the same again, so the chat was stopped and started again at every update from then on. Now, once a journal has grown by more than 28 MB, Trace makes a checkpoint at every quiet line, and counts one as accepted only when no output has come for a second after it (`CHECKPOINT_SETTLES_MS`). Until then `ChatTape.lost` stays true. The fix is on Trace's side only, so it also works with a runner that is already running.
+
 A journal that passes the cap is dropped and marked overflowed, because a replay needs all of it. Such a chat goes on running, but when Trace opens again it is not taken up. Instead Trace:
 1. stops it (its process tree, as Stop does);
 2. starts the channel again as after a quit, on its saved conversation;

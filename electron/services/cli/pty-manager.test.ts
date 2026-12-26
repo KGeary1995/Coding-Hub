@@ -211,6 +211,19 @@ describe('PTY lifecycle and IPC ownership', () => {
     await vi.waitFor(() => expect(events.some((event) => event.type === 'answered' && event.finished)).toBe(true), { timeout: 12_000, interval: 200 });
     expect(manager.midTurn(run.sessionId)).toBe(false);
   }, 25_000);
+  it('still ends the turn when the screen goes on being drawn for a while after the form closed, and not while it asks again', async () => {
+    const { manager, processes, events } = fixture(); const run = await manager.start(7, request());
+    const draw = (title: string, lines: string[]) => processes[0].data(`\x1b]0;${title}\x07\x1b[2J\x1b[H${lines.join('\r\n')}`);
+    const keep = async (title: string, lines: string[], ms: number) => { for (let at = 0; at < ms; at += 300) { draw(title, lines); await new Promise((resolve) => setTimeout(resolve, 300)); } };
+    const form = ['› run the tests', 'Allow command?', '  1. Yes', '  2. No', 'Press enter to confirm or esc to cancel']; const idle = ['─'.repeat(80), '› Ask Codex to do anything', '─'.repeat(80), '  ? for shortcuts'];
+    const ended = () => events.some((event) => event.type === 'answered' && event.finished); const asks = () => events.filter((event) => event.type === 'attention').length;
+    await keep('⠋ codex', ['› run the tests', '• Working'], 1800); await keep('codex', form, 1800); await vi.waitFor(() => expect(asks()).toBe(1), { timeout: 4000 });
+    // Drawn for longer than the half second the quiet may lack, then a second question: a turn that asks has not ended.
+    await keep('codex', idle, 3000); await keep('codex', form, 1800); await vi.waitFor(() => expect(asks()).toBe(2), { timeout: 4000 });
+    await new Promise((resolve) => setTimeout(resolve, 9500)); expect(ended()).toBe(false); expect(manager.midTurn(run.sessionId)).toBe(true);
+    await keep('codex', idle, 3000); await vi.waitFor(() => expect(ended()).toBe(true), { timeout: 15_000, interval: 200 });
+    expect(manager.midTurn(run.sessionId)).toBe(false);
+  }, 45_000);
   it('types a request from the window as a bracketed paste when its terminal saw one asked for, and only into that window\'s own terminal', async () => {
     const { manager, processes } = fixture();
     const shell = await manager.start(7, { sessionId: 'shell-submit', cwd: process.cwd(), config: { engine: 'shell' }, cols: 80, rows: 24 });
@@ -490,6 +503,7 @@ describe('Chat channels', () => {
       nameAccount: (error, run) => `${error} [${run.engine}]`,
       refuseSend: (sessionId) => { askedOf.push(sessionId); if (paused) throw Object.assign(new Error(paused), { code: 'BOT_PAUSED' }); },
       prepareLaunch: (_session, _config, _info, launch) => { launch.args.push('--session-id', 'fixture'); },
+      saveAttachment: async (name) => { if (name === 'full disk') throw new Error('ENOSPC'); return `/kept/${name}`; },
       spawnChat: (file, args, options) => { launched = args; return spawnChatProcess(file, args, options); } });
     managers.push(manager);
     const session = await manager.start(1, chatRequest());
@@ -539,6 +553,11 @@ describe('Chat channels', () => {
     const said = chats.filter((chat) => chat.event.type === 'user').length;
     for (const text of ['/clear', '/new now', ' /RESET']) expect(() => manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text, images: [] })).toThrow(/starts a new conversation only from this chat on the computer/);
     expect(() => manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: '/clear', images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }] })).toThrow(/It was not sent/);
+    expect(chats.filter((chat) => chat.event.type === 'user')).toHaveLength(said);
+    // A file from a phone, a linked computer or a paste is kept by the host, which answers with where it is; what is wrong with it is said, and nothing is sent.
+    const file = { action: 'attach', sessionId: session.sessionId, runId: session.runId, name: 'q3.csv', data: 'YSxi' };
+    expect(await manager.chatRemote(file)).toEqual({ path: '/kept/q3.csv' }); expect(await manager.chat(1, file)).toEqual({ path: '/kept/q3.csv' });
+    await expect(manager.chatRemote({ ...file, name: 'full disk' })).rejects.toThrow(/could not be saved on the computer/); expect(() => manager.chatRemote({ ...file, data: 'not base64!' })).toThrow(/Invalid chat request/); expect(() => manager.chat(2, file)).toThrow();
     expect(chats.filter((chat) => chat.event.type === 'user')).toHaveLength(said);
     // A paused bot's chat takes no message (docs/bots.md, section 21), from the window, a phone or a table: it is refused with the reason, before anything is sent. Stop still reaches it.
     expect(askedOf.every((id) => id === session.sessionId)).toBe(true); expect(askedOf.length).toBeGreaterThan(0); paused = 'Ops is paused, so this was not sent. Resume it on the Bots page, then send it again.';
@@ -787,6 +806,12 @@ describe('Chat channels', () => {
     // Permissions change only on the computer itself: a phone must not be able to give an agent full access.
     expect(() => manager.chatRemote({ action: 'permissions', sessionId: session.sessionId, runId: session.runId, level: 'full' })).toThrow(/computer it runs on/);
     expect(() => manager.chat(3, { action: 'permissions', sessionId: session.sessionId, runId: session.runId, level: 'edits' })).not.toThrow();
+    // The model too: a phone changes it through the channel's settings, which need the permission to start and stop agents.
+    expect(() => manager.chatRemote({ action: 'model', sessionId: session.sessionId, runId: session.runId, model: 'claude-haiku-5-5' })).toThrow(/channel settings/);
+    expect(manager.takesModel(session.sessionId)).toBe(true); expect(manager.takesModel('nope')).toBe(false);
+    expect(() => manager.chat(3, { action: 'model', sessionId: session.sessionId, runId: session.runId, effort: 'ultra' })).toThrow(/effort level/);
+    expect(() => manager.chat(3, { action: 'model', sessionId: session.sessionId, runId: session.runId, model: '--flag' })).toThrow(/Invalid chat request/);
+    expect(() => manager.chat(3, { action: 'model', sessionId: session.sessionId, runId: session.runId, model: 'claude-haiku-5-5', effort: 'low' })).not.toThrow();
   });
   it('gives the person’s message its images’ thumbnails, from any device, and only their count when none could be made', async () => {
     const chats: ChatEnvelope[] = []; const made: number[] = [];

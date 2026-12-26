@@ -1,7 +1,8 @@
 import { createPortal } from 'react-dom';
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, RotateCcw, Settings2, Sparkle, Square, TerminalSquare, TriangleAlert, User, X } from 'lucide-react';
+import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, FileText, RotateCcw, Settings2, Sparkle, Square, TerminalSquare, TriangleAlert, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
+import { fileName, splitFiles } from '../../../shared/attached-files';
 import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, toolSummary, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState, type SubagentStep } from '../../../shared/chat';
 import type { ChatItem, ChatSuggestion, ChatThread, SubagentActivity, ToolResult } from '../../state/chat-store';
 import type { SeatEngine, Session } from '../../../shared/types';
@@ -20,31 +21,6 @@ import { HERMES_ID } from '../../../shared/hermes';
  * a Round Table's bar. They draw what they are given and report what the person does; sending it is the caller's.
  */
 export const EMPTY: ChatThread = { runId: null, items: [], results: {}, busy: false, model: null };
-const SUPPORTED = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-/** Claude accepts images up to about 5 MB; larger ones (and other formats) are redrawn as JPEG, at most 2000 px. */
-const MAX_IMAGE_BYTES = 4.5 * 1024 * 1024;
-
-export function readImage(file: Blob): Promise<ChatImage> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('The image could not be read.'));
-    reader.onload = () => {
-      const url = String(reader.result); const data = url.slice(url.indexOf(',') + 1);
-      if (SUPPORTED.includes(file.type) && data.length * 0.75 <= MAX_IMAGE_BYTES) { resolve({ mediaType: file.type as ChatImage['mediaType'], data }); return; }
-      const image = new Image();
-      image.onerror = () => reject(new Error('That file is not an image Trace can send.'));
-      image.onload = () => {
-        const scale = Math.min(1, 2000 / Math.max(image.width, image.height)); const canvas = document.createElement('canvas');
-        canvas.width = Math.round(image.width * scale); canvas.height = Math.round(image.height * scale);
-        canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
-        const jpeg = canvas.toDataURL('image/jpeg', 0.85); resolve({ mediaType: 'image/jpeg', data: jpeg.slice(jpeg.indexOf(',') + 1) });
-      };
-      image.src = url;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 /**
  * What a file tool will change, in full: an edit as the text removed and the text added (each edit of a MultiEdit), a
  * new file as its content. Read from the input's shape, as a tool may be shown under another name (Claude's display
@@ -393,7 +369,7 @@ export function refocus(doc: { activeElement: { isConnected?: boolean } | null; 
 }
 /** An empty conversation's words: a chat names its agent, a Round Table everyone at it (`table`; it said "Ask Claude" at a table of two agents). */
 export function emptyThread(agent: string, running: boolean, table: string | null) {
-  return running ? { title: 'No messages yet', line: `Ask ${table ?? agent} about this project. Paste or drop screenshots to include them.` } : { title: `${agent} is not running`, line: `Start the channel to chat with ${agent} in this folder.` };
+  return running ? { title: 'No messages yet', line: `Ask ${table ?? agent} about this project. Paste or drop files or screenshots to include them.` } : { title: `${agent} is not running`, line: `Start the channel to chat with ${agent} in this folder.` };
 }
 /** What a working seat is doing now, as a person says it: its latest tool call still waiting for a result ("Running npm test"), else null (it is writing). */
 export function currentStep(thread: ChatThread): string | null {
@@ -440,11 +416,12 @@ export function SuggestedReply({ suggestion, onUse }: { suggestion: ChatSuggesti
  * with what takes it back. Shared by the desktop's chat and RemoteChat (a phone, another computer's tab).
  */
 export function WaitingMessage({ agent, waiting, onTakeBack }: { agent: string; waiting: { text: string; images: ChatImage[] }; onTakeBack: () => void }) {
-  return <p className="chat-notice" role="status">{`Waiting to send once ${agent} has replied: ${waiting.text.slice(0, 80)}${waiting.text.length > 80 ? '…' : ''}${waiting.images.length ? ` (${waiting.images.length === 1 ? '1 image' : `${waiting.images.length} images`})` : ''} `}<button type="button" className="quiet-button small" onClick={onTakeBack}>Take back</button></p>;
+  const { body: words, files } = splitFiles(waiting.text);
+  return <p className="chat-notice" role="status">{`Waiting to send once ${agent} has replied: ${words.slice(0, 80)}${words.length > 80 ? '…' : ''}${files.length ? ` (${files.map(fileName).join(', ')})` : ''}${waiting.images.length ? ` (${waiting.images.length === 1 ? '1 image' : `${waiting.images.length} images`})` : ''} `}<button type="button" className="quiet-button small" onClick={onTakeBack}>Take back</button></p>;
 }
 /** Send again (retryMessage, retryRemote): the message a reply that failed answered, sent once more. */
 export function SendAgain({ retry, onSend }: { retry: { text: string; images: ChatImage[] }; onSend: () => void }) {
-  return <div className="chat-retry"><button type="button" className="quiet-button small" title={`Send your last message again: ${retry.text.slice(0, 120)}${retry.images.length ? ` (${retry.images.length === 1 ? 'with its image' : `with its ${retry.images.length} images`})` : ''}`} onClick={onSend}><RotateCcw size={13} aria-hidden="true" />Send again</button></div>;
+  return <div className="chat-retry"><button type="button" className="quiet-button small" title={`Send your last message again: ${splitFiles(retry.text).body.slice(0, 120)}${retry.images.length ? ` (${retry.images.length === 1 ? 'with its image' : `with its ${retry.images.length} images`})` : ''}`} onClick={onSend}><RotateCcw size={13} aria-hidden="true" />Send again</button></div>;
 }
 /** Whether Tab in the message box should take the suggestion: the box is empty and one is shown. */
 /**
@@ -484,6 +461,13 @@ function MarkedText({ text }: { text: string }) {
   return <>{shown && <Markdown text={shown} />}{marker && <p className="chat-marker"><span>{marker}</span></p>}</>;
 }
 
+/** The files of a message by name, the whole path in the tooltip; `onRemove` in a message box. */
+export function FileChips({ files, onRemove }: { files: readonly string[]; onRemove?: (path: string) => void }) {
+  return files.length ? <ul className="chat-files" aria-label="Attached files">{files.map((path) => <li key={path} title={path}><FileText size={14} aria-hidden="true" /><span>{fileName(path)}</span>{onRemove && <button type="button" aria-label={`Remove ${fileName(path)}`} onClick={() => onRemove(path)}><X size={12} /></button>}</li>)}</ul> : null;
+}
+/** The person's words, and the files that went with them by name. */
+function SaidText({ text }: { text: string }) { const { body, files } = splitFiles(text); return <>{body && <p className="chat-user-text">{body}</p>}<FileChips files={files} /></>; }
+
 /** One message, approval or notice in a thread; `author` labels it in a Round Table. */
 /** At a Round Table: `role` labels an agent's messages (driver or reviewer), and the person's messages say You. */
 export const Item = memo(function Item({ item, results, agents, agent, engine, author, answer, view, role, shade, decided, carded, quiet }: ItemProps) {
@@ -491,7 +475,7 @@ export const Item = memo(function Item({ item, results, agents, agent, engine, a
   if (item.kind === 'user') return <div className={`chat-message user ${author ? 'table-you' : ''}`} data-chat-item={item.id}>
     {author ? <p className="chat-author"><SeatAvatar seat="you" />You</p> : <span className="tr-sr-only">You said:</span>}
     {item.images.length > 0 && <div className="chat-images">{item.images.map((url, index) => <button key={index} className="chat-image" aria-label={`Enlarge image ${index + 1}`} onClick={() => view(url)}><img src={url} alt="" /></button>)}</div>}
-    {item.text && <p className="chat-user-text">{item.text}</p>}
+    <SaidText text={item.text} />
   </div>;
   if (item.kind === 'assistant') {
   // At a table the reply's closing step word (PLAN READY, NO FINDINGS …) is a chip, not a line of capitals (protocol-marker.ts).
@@ -742,7 +726,9 @@ function BarFold({ className, toggle, summary, children }: { className: string; 
     const found = parts(); if (!found) return; const { element, tile, thread } = found;
     // The class is put back before anything is drawn, so the bar never shows unfolded for this.
     const now = element.offsetHeight; const was = element.classList.contains('folded'); element.classList.remove('folded'); const full = element.offsetHeight; if (was) element.classList.add('folded');
-    const fold = foldChainBar(full, now + thread.offsetHeight, tile.getBoundingClientRect().height); setFolded(fold); if (!fold) setOpen(false);
+    // The line over a seat's own conversation counts with it: else choosing a seat could fold the bar, and hide Show, the way back.
+    const seated = element.parentElement?.querySelector<HTMLElement>(':scope > .table-seated')?.offsetHeight ?? 0;
+    const fold = foldChainBar(full, now + seated + thread.offsetHeight, tile.getBoundingClientRect().height); setFolded(fold); if (!fold) setOpen(false);
   });
   useLayoutEffect(() => {
     measure(); const found = parts(); if (!found) return;

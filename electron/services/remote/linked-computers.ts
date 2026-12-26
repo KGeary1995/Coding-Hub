@@ -100,7 +100,7 @@ const ROOM_SCHEMA = z.object({ team: z.object({ key: z.string().regex(/^t[0-9a-f
   unreadable: z.literal(true).optional().catch(undefined), teamsUnread: z.literal(true).optional().catch(undefined), stopped: z.object({ running: z.boolean(), waiting: z.number().int().min(0).max(10000) }).optional().catch(undefined) });
 /** Another computer's channel settings (its GET /api/channel-settings, from 1.27): fields it adds later are dropped, long lists cut. */
 const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean(), running: z.boolean(),
-  permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(),
+  permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(), live: z.boolean().optional().catch(undefined),
   defaults: z.object({ model: z.string().max(160).optional(), effort: z.string().max(40).optional() }).optional(),
   models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), defaultEffort: z.string().max(40).optional(), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500),
   agent: z.object({ name: z.string().max(40), models: z.boolean(), permissions: z.boolean() }).optional(), directory: z.string().max(1000).optional() });
@@ -704,10 +704,12 @@ export class LinkedComputers implements RemoteRelay {
     throw new HubError('OPEN_REFUSED', typeof said === 'string' && said ? said.slice(0, 300) : `${link.name} did not open Trace.`);
   }
   /** A chat request (send, answer, interrupt, Round Table) for a chat channel there. A Trace there before chat routes answers 404. */
-  async chat(id: string, request: ChatRequest) {
+  async chat(id: string, request: ChatRequest): Promise<{ path: string } | null> {
     const link = this.linked(id);
-    try { await this.request(link, 'api/chat', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(120000) }); }
-    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to use its chat channels from here.`); throw error; }
+    try {
+      const answer = await this.request(link, 'api/chat', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(120000) }); if (request.action !== 'attach') return null;
+      const kept = z.object({ path: z.string().min(1).max(4000) }).safeParse(await answer.json()); if (!kept.success) throw new HubError('LINK_FAILED', `${link.name} did not say where it kept the file.`); return { path: kept.data.path };
+    } catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to use its chat channels from here.`); throw error; }
   }
   /** A chat channel's recent events there, as this computer received them over the link. */
   chatHistory(id: string, sessionId: string): ChatReplay { this.linked(id); return this.connections.get(id)?.chats.take(sessionId) ?? { sessionId, runId: null, events: [] }; }
@@ -829,7 +831,7 @@ export class LinkedComputers implements RemoteRelay {
   async relayChat(request: ChatRequest) {
     const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === request.sessionId));
     if (!connection) throw new HubError('LINK_CHANNEL', 'That channel’s computer is not connected.');
-    await this.chat(connection.link.id, request);
+    return this.chat(connection.link.id, request);
   }
   async relaySeen(sessionId: string) {
     const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId));

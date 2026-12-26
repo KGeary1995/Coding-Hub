@@ -1,0 +1,2 @@
+# The skill ships with the same bytes from every build machine (a Windows checkout would rewrite its line ends).
+skills/** text eol=lf

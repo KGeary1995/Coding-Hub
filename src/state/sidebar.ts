@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { ManagedWorktree } from '../../shared/project-tools';
 import type { Session } from '../../shared/types';
+import { fileName, splitFiles } from '../../shared/attached-files';
 import { isDefaultTitle, saysNothing } from '../../shared/channel-name';
 import { STATE_WORDS, type ChannelState } from '../../shared/channel-state';
 import { channelDirectory } from './channel-names';
@@ -110,7 +111,7 @@ useWorkspaceStore.subscribe((state, previous) => {
 });
 
 /** A message's first line as a title: 52 characters at most. */
-export function titleOf(text: string) { const line = text.trim().split('\n')[0].trim(); return line.length > 52 ? `${line.slice(0, 50).trimEnd()}…` : line; }
+export function titleOf(text: string) { const { body, files } = splitFiles(text.trim()); const line = (body.trim() || files.map(fileName).join(', ')).split('\n')[0].trim(); return line.length > 52 ? `${line.slice(0, 50).trimEnd()}…` : line; }
 /** The first of a chat's messages that says what it is about: "Proceed" does not. */
 export const firstSaid = (messages: readonly string[]) => messages.find((text) => text.trim() && !saysNothing(text)) ?? '';
 /** Remembers what a channel is about; the store is left alone when it already says so. */

@@ -1,4 +1,5 @@
 import { CLAUDE_EFFORTS, isClaudeEffort } from './model-name';
+import { FILE_LIMIT } from './attached-files';
 import { z } from 'zod';
 import { cloudTerminalSchema } from './cloud-terminal';
 import { hiddenSeatIds } from './table-seats';
@@ -159,10 +160,12 @@ export const gitCommitFileSchema = gitCommitSchema.extend({ path: directory.min(
 /** Requests from the window to a chat run. Images are base64 (Claude's limit is about 5 MB each; 10 per message). */
 export const chatRequestSchema = z.discriminatedUnion('action', [
   runReferenceSchema.extend({ action: z.literal('send'), text: z.string().max(200_000), images: z.array(chatImage).max(10) }).strict(),
+  runReferenceSchema.extend({ action: z.literal('attach'), name: z.string().min(1).max(1000), data: z.string().max(Math.ceil(FILE_LIMIT / 3) * 4).regex(/^[A-Za-z0-9+/=]*$/) }).strict(),
   runReferenceSchema.extend({ action: z.literal('compact') }).strict(),
   runReferenceSchema.extend({ action: z.literal('answer'), requestId: z.string().min(1).max(200), allow: z.boolean(), allowEdits: z.boolean().optional(), reason: z.string().trim().min(1).max(MAX_ANSWER_TEXT).optional(), answers: z.record(z.string().min(1).max(MAX_QUESTION_TEXT), z.string().max(MAX_ANSWER_TEXT)).refine((value) => Object.keys(value).length <= MAX_QUESTIONS, 'Too many answers.').optional() }).strict(),
   runReferenceSchema.extend({ action: z.literal('interrupt') }).strict(),
   runReferenceSchema.extend({ action: z.literal('permissions'), level: permissionLevelSchema }).strict(),
+  runReferenceSchema.extend({ action: z.literal('model'), model: model.min(1).optional(), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable().optional() }).strict(),
   runReferenceSchema.extend({ action: z.literal('table-open'), partner: runReferenceSchema, driver: z.enum(['claude', 'codex', 'gemini', 'custom']), rounds: z.number().int().min(0).max(5), ...tableRecord, kind: z.literal('hierarchy').optional(), planner: runReferenceSchema.optional(), chain: savedChainSchema.optional(), rejoin: z.literal(true).optional(), seats: z.array(seatReference).min(2).max(MAX_CHANNELS).optional(), driverSeat: identifier.optional(), work }).strict(),
   runReferenceSchema.extend({ action: z.literal('table-seats'), seats: z.array(seatReference).min(2).max(MAX_CHANNELS), driverSeat: identifier.optional(), work }).strict(),
   runReferenceSchema.extend({ action: z.literal('table-plan'), approve: z.boolean(), note: z.string().max(20_000) }).strict(),

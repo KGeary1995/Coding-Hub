@@ -1,7 +1,7 @@
 import { codexFile, fileApproval, type FileRequest } from './file-request';
 import { asyncQuestions, codexQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
-import { STOPPED, TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage, type StopBy } from '../../../shared/chat';
+import { STOPPED, TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage, type ModelChange, type StopBy } from '../../../shared/chat';
 import type { ChatStream, StreamState } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
 import { effortLabel } from '../../../shared/model-name';
@@ -95,6 +95,13 @@ export class CodexStream implements ChatStream {
   /** Applies from the next turn: Codex takes its sandbox and approval policy with each turn. */
   setReadOnly(readOnly: boolean) { if (readOnly !== this.readOnly) { this.readOnly = readOnly; this.policyChanged = true; } }
   permissions() { return this.level; }
+  /**
+   * The model and effort chosen since the last turn began: Codex takes both with a turn, for it and the ones after
+   * (turn/start, checked with codex-cli 0.172, 2026-12-25). It cannot be told to go back to its own effort, so none is sent then.
+   */
+  private choice: { model?: string; effort?: string } = {};
+  /** `effort: null` takes back one not sent yet: a turn has no way to say the default (chat-model.ts sends its level instead). */
+  setModel({ model, effort }: ModelChange) { this.choice = { ...this.choice, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }; if (effort === null) delete this.choice.effort; this.emit({ type: 'model', ...(model ? { model } : {}), ...(effort !== undefined ? { effort } : {}) }); }
   awaiting() { return this.followUps.waiting || this.questions.waiting || this.approvals.size > 0; }
   setPermissions(next: PermissionLevel) {
     const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; }
@@ -141,8 +148,8 @@ export class CodexStream implements ChatStream {
           this.queued.splice(0); return;
         }
         this.threadId = text(thread.id);
-        const effort = effortLabel(result.reasoningEffort);
-        this.emit({ type: 'ready', conversationId: this.threadId, model: text(result.model) || null, ...(effort ? { effort } : {}) });
+        const effort = effortLabel(this.choice.effort ?? result.reasoningEffort);
+        this.emit({ type: 'ready', conversationId: this.threadId, model: this.choice.model ?? (text(result.model) || null), ...(effort ? { effort } : {}) });
         for (const run of this.queued.splice(0)) run();
       });
     });
@@ -167,9 +174,11 @@ export class CodexStream implements ChatStream {
     // The sandbox and approval policy carry over to later turns, so they are sent whenever they changed
     // (read-only for a Round Table reviewer, or the person's permission level).
     const sentLevel = this.policyChanged ? this.level : null; const policy = this.policyChanged ? this.policy() : {}; this.policyChanged = false;
-    this.request('turn/start', { threadId: this.threadId, input, ...policy }, (response) => {
+    const choice = this.choice; this.choice = {};
+    this.request('turn/start', { threadId: this.threadId, input, ...policy, ...choice }, (response) => {
       const turn = record(record(response.result).turn);
       if (response.error) {
+        this.choice = { ...choice, ...this.choice };
         if (sentLevel !== null) {
           // The turn (and the policy with it) was refused: Codex is still on what it last accepted. The next turn sends
           // the policy again, and a level changed for this turn goes back, unless the person chose another meanwhile.
@@ -245,8 +254,8 @@ export class CodexStream implements ChatStream {
   /** As ClaudeStream.save: every field is here or must be empty (chat-tape.test.ts compares them all). */
   save(): StreamState | null {
     if (!this.threadId || this.failed || this.turning || this.turnId || this.calls.size || this.queued.length || this.steered.size || this.edits.size || this.awaiting()) return null;
-    const { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict } = this;
-    return { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict };
+    const { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, choice } = this;
+    return { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, choice };
   }
   restore(state: StreamState) { Object.assign(this, state); }
 

@@ -114,6 +114,17 @@ describe('Codex messages sent during a reply (turn/steer)', () => {
     reply(steer, { turnId: 'u1' }); notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
     expect(sent.filter((line) => line.method === 'turn/start')).toHaveLength(1); expect(dones(events)).toHaveLength(1);
   });
+  it('takes a model and effort chosen during the turn with the next one, once, and again if that turn was refused', () => {
+    const { stream, sent, events, reply, notify } = open(); const params = () => last(sent).params as Record<string, unknown>; const end = () => notify('turn/completed', { turn: { id: 'u1', status: 'completed' } });
+    stream.setModel({ model: 'gpt-6.2-sol', effort: 'low' }); expect(events.at(-1)).toEqual({ type: 'model', model: 'gpt-6.2-sol', effort: 'low' });
+    end(); stream.send('two', []); expect(last(sent)).toMatchObject({ method: 'turn/start', params: { model: 'gpt-6.2-sol', effort: 'low' } });
+    stream.setModel({ effort: 'high' }); stream.push(JSON.stringify({ id: last(sent).id, error: { message: 'Busy.' } }) + '\n');
+    // Refused: the model goes again, with the effort chosen since.
+    stream.send('three', []); expect(params()).toMatchObject({ model: 'gpt-6.2-sol', effort: 'high' }); reply(last(sent).id, { turn: { id: 'u1' } }); end();
+    stream.send('four', []); expect(params()).not.toHaveProperty('model'); expect(params()).not.toHaveProperty('effort');
+    // An effort chosen and taken back before the next message does not go with it.
+    stream.setModel({ effort: 'high' }); stream.setModel({ effort: null }); reply(last(sent).id, { turn: { id: 'u2' } }); end(); stream.send('five', []); expect(params()).not.toHaveProperty('effort');
+  });
   it('keeps a permission change made during the turn for the next turn: turn/steer carries no policy', () => {
     const { stream, sent, reply, notify } = open();
     stream.setPermissions('full'); stream.send('two', []);

@@ -175,7 +175,7 @@ export const whoAmI = async (target: Target = active) => await (await api('/api/
  */
 export async function meOn(target: Target): Promise<RemoteMe | null> { const found = await whoAmI(target); return active === target ? found : null; }
 /** A chat request (a message, an approval, a stop, a Round Table change) for a chat channel. */
-export const chat = async (request: ChatRequest) => { await api('/api/chat', { method: 'POST', body: JSON.stringify(request) }); };
+export const chat = async (request: ChatRequest) => { const answer = await api('/api/chat', { method: 'POST', body: JSON.stringify(request) }); return request.action === 'attach' ? await answer.json() as { path?: string } : undefined; };
 /** Start, stop, restart or close a channel on this computer (the phone needs Can start and stop agents). */
 export const control = async (sessionId: string, value: ChannelControl) => { await api('/api/control', { method: 'POST', body: JSON.stringify({ sessionId, control: value }) }); };
 /** A channel's name, permissions, model and effort on this computer, and changing them (the phone needs Can start and stop agents). */

@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowDown, History, ImagePlus, MessagesSquare, Mic, Plus, Send, Square, Users, X } from 'lucide-react';
+import { ArrowDown, History, Paperclip, MessagesSquare, Mic, Plus, Send, Square, Users, X } from 'lucide-react';
 import { listenInto, withSpoken } from '../../runtime/dictation';
 import { wireMenu } from '../../runtime/menu-keys';
 import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat';
+import { joinFiles, joinMessages, MAX_FILES, splitFiles } from '../../../shared/attached-files';
+import { sendFile, takeFiles } from '../../runtime/attach-files';
 import type { ChannelTranscript, ChatReplay, RunContext } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, chatSuggestionUsed, chatWaiting, chatWorking, holdMessage, retryRemote, useChatStore } from '../../state/chat-store';
-import { AGENT, ChainBar, ChannelHistory, WatchOnly, followsBottom, declinesWithMessage, EMPTY, joinsReply, readImage, SendAgain, type SeatThread, SuggestedReply, TableBar, takesSuggestion, useHint, useMergedThread, useSeatAnswers, WaitingMessage, currentStep, waitsForAnswer, workingText } from './ChatParts';
+import { AGENT, ChainBar, ChannelHistory, WatchOnly, followsBottom, declinesWithMessage, EMPTY, FileChips, joinsReply, SendAgain, type SeatThread, SuggestedReply, TableBar, takesSuggestion, useHint, useMergedThread, useSeatAnswers, WaitingMessage, currentStep, waitsForAnswer, workingText } from './ChatParts';
 import { useCommandMenu } from './CommandMenu';
 import { chatCommands, commandStep } from './command-menu-model';
 import { TranscriptView } from './TranscriptView';
@@ -76,7 +78,7 @@ export const draftSent = (key: string, sent: ChatDraft) => changeDraft(key, (dra
 export interface RemoteChatProps {
   /** `gemini`: a Gemini chat that leads a Round Table (from 1.39); `custom`: a custom agent's ACP chat (phase 2), named by `agentName`; `agentId`: its agent (Hermes takes a message during its reply). */
   sessionId: string; runId: string | null; engine: SeatEngine; running: boolean; agentName?: string; agentId?: string;
-  send: (request: ChatRequest) => Promise<void>;
+  /** Answers `attach` with where the file was kept. */ send: (request: ChatRequest) => Promise<{ path?: string } | null | undefined | void>;
   /** Follows another channel's chat events (every other seat of a Round Table) until the returned function is called; none when they all arrive anyway. */
   follow?: (sessionId: string) => () => void;
   keyOf?: (sessionId: string) => string;
@@ -121,8 +123,11 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const hiddenIds = useMemo(() => hiddenKey ? hiddenKey.split('|') : [], [hiddenKey]);
   const threads = useChatStore(useShallow((state) => hiddenIds.map((id) => state.threads[keyOf(id)] ?? EMPTY)));
   const busy = chatWorking(chat, threads);
-  const draftKey = keyOf(sessionId); const { text, images } = useSyncExternalStore(watchDrafts, () => chatDraft(draftKey), () => chatDraft(draftKey));
-  const setText = (value: string) => changeDraft(draftKey, (draft) => ({ ...draft, text: value }));
+  const draftKey = keyOf(sessionId); const { text: full, images } = useSyncExternalStore(watchDrafts, () => chatDraft(draftKey), () => chatDraft(draftKey));
+  // The words, and the files after them (attached-files.ts): the draft keeps both as one text, as it is sent.
+  const { body: text, files } = useMemo(() => splitFiles(full), [full]);
+  const setText = (value: string) => changeDraft(draftKey, (draft) => ({ ...draft, text: joinFiles(value, splitFiles(draft.text).files) }));
+  const setFiles = (change: (files: string[]) => string[]) => changeDraft(draftKey, (draft) => { const now = splitFiles(draft.text); return { ...draft, text: joinFiles(now.body, change(now.files)) }; });
   const setImages = (change: (current: ChatImage[]) => ChatImage[]) => changeDraft(draftKey, (draft) => ({ ...draft, images: change(draft.images) }));
   const [error, setError] = useState(''); const [sending, setSending] = useState(false);
   /** A message written during the reply of an agent that answers one message at a time (Gemini, a custom agent): held on this device and sent once that reply has ended, as on the computer (chatWaiting). */
@@ -157,10 +162,13 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const commands = useMemo(() => commanding ? chatCommands({ engine, agent, reported: chat.commands, aside: false, remote: true }) : [], [commanding, engine, agent, chat.commands]);
   /** A line under the box about a command (one that works only on the computer, chosen); gone once the message changes. */
   const [commandNote, setCommandNote] = useState(''); useEffect(() => setCommandNote(''), [text]);
+  const [sendingFile, setSendingFile] = useState(false);
   /** `again`: a held message or Send again's, sent as written (with its images); the box is left as it is. Whether the computer took it. */
   const submit = async (again?: ChatDraft): Promise<boolean> => {
+    // Enter waits as the Send button does: the file belongs to this message.
+    if (!again && sendingFile) return false;
     // The box stays open while it goes: only this version leaves it once taken, even if the view was drawn again meanwhile.
-    const submitted = again ?? { text, images }; const message = submitted.text.trim(); const attached = submitted.images; const finish = () => { if (!again) draftSent(draftKey, submitted); };
+    const submitted = again ?? { text: full, images }; const message = submitted.text.trim(); const attached = submitted.images; const finish = () => { if (!again) draftSent(draftKey, submitted); };
     if (wakes && wake) { if (sending || (!message && !attached.length)) return false; setSending(true); setError(''); pinned.current = true; try { await wake(message, attached); finish(); return true; } catch (e) { setError((e as Error).message); return false; } finally { setSending(false); } }
     if (!live || sending || (!message && !attached.length)) return false;
     // Trace's commands and the greyed ones, which stay in the box with why; the rest go as written.
@@ -170,7 +178,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
     // Gemini and other custom agents answer one message at a time: one written during a reply is held, joined with any held before it, and sent once the reply has ended (below).
     if (chat.busy && !table && !joinsReply(engine, agentId)) { hold(holdMessage(chatWaiting.get(draftKey) ?? null, message, attached)); setError(''); finish(); return true; }
     setSending(true); pinned.current = true;
-    if (declining.length && !attached.length) {
+    if (declining.length && !attached.length && !splitFiles(message).files.length) {
       let sent = false; for (const requestId of declining) if (await act({ action: 'answer', sessionId, runId: runId!, requestId, allow: false, reason: message })) { sent = true; chatAnswered(keyOf(sessionId), requestId, false); }
       if (sent) finish(); setSending(false); return sent;
     }
@@ -182,7 +190,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   /** The held message goes once the reply has ended, whatever ended it (Stop too); one the computer did not take, or a chat no longer running, gives it back to the box. */
   useEffect(() => {
     const held = chatWaiting.get(draftKey); if (!held || chat.busy) return; hold(null);
-    const giveBack = () => changeDraft(draftKey, (draft) => ({ text: [held.text, draft.text].filter(Boolean).join('\n\n'), images: [...held.images, ...draft.images] }));
+    const giveBack = () => changeDraft(draftKey, (draft) => ({ text: joinMessages(held.text, draft.text), images: [...held.images, ...draft.images] }));
     if (live && !sending) void submit(held).then((taken) => { if (!taken) giveBack(); }); else giveBack();
   }, [waiting, chat.busy, live]);
   // Steady across renders, so a message that did not change is not drawn again (sameItem); an approval goes to the run of the seat it came from.
@@ -195,14 +203,19 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
    * on a phone's keyboard Enter stays a new line, as the Send button is beside it.
    */
   /** The suggested next message, as on the computer: while this chat rests on its own and the box is empty. */
-  const suggestion = live && !chat.busy && !table && !text && !images.length ? chat.suggestion ?? null : null;
+  const suggestion = live && !chat.busy && !table && !full && !images.length ? chat.suggestion ?? null : null;
   const takeSuggestion = () => { if (!suggestion) return; setText(suggestion.text); chatSuggestionUsed(keyOf(sessionId)); requestAnimationFrame(() => { const area = input.current; if (area) { area.focus(); area.setSelectionRange(area.value.length, area.value.length); } }); };
   const command = useCommandMenu(text, setText, input, commands, setCommandNote);
-  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (command.onKey(event)) return; if (takesSuggestion(event, !text, Boolean(suggestion))) { event.preventDefault(); takeSuggestion(); return; } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && window.matchMedia?.('(pointer: fine)').matches) { event.preventDefault(); void submit(); } };
+  const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (command.onKey(event)) return; if (takesSuggestion(event, !full, Boolean(suggestion))) { event.preventDefault(); takeSuggestion(); return; } if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && window.matchMedia?.('(pointer: fine)').matches) { event.preventDefault(); void submit(); } };
   // The box grows with what is written, up to a limit, as on the computer.
-  useLayoutEffect(() => { const area = input.current; if (area) { area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; } }, [text]);
+  useLayoutEffect(() => { const area = input.current; if (area) { area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight + area.offsetHeight - area.clientHeight, 220) + 'px'; } }, [text]);
   const stop = () => { if (!runId) return; void act(table ? { action: 'table-stop', sessionId, runId } : { action: 'interrupt', sessionId, runId }); };
-  const attach = async (files: Blob[]) => { try { const read = await Promise.all(files.filter((item) => item.type.startsWith('image/')).map(readImage)); setImages((current) => [...current, ...read].slice(0, 10)); } catch (e) { setError((e as Error).message); } };
+  /** Any file: a picture as a picture, another sent to the computer first, which says where it kept it. */
+  const attach = async (chosen: Blob[]) => {
+    setError(''); setSendingFile(true);
+    const taken = await takeFiles(chosen, (item) => sendFile(item, (name, data) => { if (!live || !runId) throw new Error('Files can be attached once this chat runs. Send a message first.'); return send({ action: 'attach', sessionId, runId, name, data }); }));
+    setSendingFile(false); if (taken.images.length) setImages((current) => [...current, ...taken.images].slice(0, 10)); if (taken.files.length) setFiles((current) => [...new Set([...current, ...taken.files])].slice(0, MAX_FILES)); if (taken.problem) setError(taken.problem);
+  };
   const workers = table ? views.filter((view) => view.lead ? chat.busy : threads[hiddenIds.indexOf(view.id)]?.busy).map((view) => view.working) : [agent];
   /** As the desktop's working line: a request waiting for the person, else the step under way (ChatParts' workingText). */
   const waitingSeats = sources.filter(({ thread }) => waitsForAnswer(thread)).map(({ seat }) => seat.working); const waitingAnswer = waitingSeats.length > 0;
@@ -212,9 +225,9 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const placeholder = useHint(input, wakes ? [`Message ${agent}`] : !live ? ['Not running'] : hierarchy ? (table?.chain?.step === 'plan-review' ? ['Say what to change in the plan, or Approve plan', 'What to change in the plan', 'Plan changes'] : ['Give the Round Table a task', 'Give it a task']) : table ? [`Message ${everyone}, or start with @name for one`, `Message ${everyone}`, views.length > 2 ? 'Message all' : 'Message both'] : declining.length ? ['Or write here to decline and say why', 'Decline and say why', 'Say why'] : chat.busy ? (joinsReply(engine, agentId) ? [`${agent} is working. Send to add to its reply.`, 'Send to add to its reply', 'Add to its reply'] : [`${agent} is working. You can write your next message.`, 'Write your next message', 'Next message']) : [`Message ${agent}`]);
 
   /** A reply that ended in an error, in a chat of its own with an empty box: Send again sends what this device last sent, once more. */
-  const retry = live && !busy && !table && !text && !images.length ? retryRemote(chat.items, lastSent.get(draftKey)) : null;
+  const retry = live && !busy && !table && !full && !images.length ? retryRemote(chat.items, lastSent.get(draftKey)) : null;
   const startTable = () => { if (!openTable) return; setOpening(true); setError(''); void openTable().then((failure) => { setOpening(false); if (failure) setError(failure); }); };
-  const attachButton = <button type="button" className="chat-icon" aria-label="Attach images or take a photo" disabled={!writable} onClick={() => file.current?.click()}><ImagePlus size={18} /></button>;
+  const attachButton = <button type="button" className="chat-icon" aria-label="Attach files or take a photo" disabled={!writable} onClick={() => file.current?.click()}><Paperclip size={18} /></button>;
   const tableButton = openTable && !table && live ? <button type="button" className="chat-icon" aria-label={`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`} title={opening ? 'Adding the other agent…' : `Round Table: bring ${engine === 'claude' ? 'Codex' : 'Claude Code'} into this conversation`} disabled={opening} onClick={startTable}><Users size={18} /></button> : null;
   return <WatchOnly.Provider value={watchOnly ?? null}><div ref={root} className={`chat-view remote-chat ${className} ${table ? 'at-table' : ''}${watchOnly ? ' watch-only' : ''}`}>
     {table && runId && <TableControls watchOnly={watchOnly}>
@@ -234,10 +247,12 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
     </div>
     {watchOnly ? <p className="chat-watch-only" role="note" style={whole ? HIDDEN : undefined}>{watchOnly}</p> : <form className="chat-composer" style={whole ? HIDDEN : undefined} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       {images.length > 0 && <ul className="chat-attachments" aria-label="Attached images">{images.map((image, index) => <li key={index}><img src={`data:${image.mediaType};base64,${image.data}`} alt={`Attached image ${index + 1}`} /><button type="button" aria-label={`Remove image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={11} /></button></li>)}</ul>}
+      <FileChips files={files} onRemove={(path) => setFiles((current) => current.filter((item) => item !== path))} />
+      {sendingFile && <p className="chat-notice" role="status">Sending the file to the computer…</p>}
       {error && <p className="chat-notice error" role="alert">{error}</p>}
       {note && <p className="chat-notice" role="status">{note}</p>}
       {commandNote && <p className="chat-notice" role="status">{commandNote}</p>}
-      {waiting && <WaitingMessage agent={agent} waiting={waiting} onTakeBack={() => { changeDraft(draftKey, (draft) => ({ text: [waiting.text, draft.text].filter(Boolean).join('\n\n'), images: [...waiting.images, ...draft.images] })); hold(null); }} />}
+      {waiting && <WaitingMessage agent={agent} waiting={waiting} onTakeBack={() => { changeDraft(draftKey, (draft) => ({ text: joinMessages(waiting.text, draft.text), images: [...waiting.images, ...draft.images] })); hold(null); }} />}
       {reading && resting && runId && <IdleCompact sessionId={draftKey} runId={runId} usage={{ context: { used: reading.used, limit: 0 }, lastReply: reading.lastReply }} onCompact={() => act({ action: 'compact', sessionId, runId })} />}
       {suggestion && <SuggestedReply suggestion={suggestion} onUse={takeSuggestion} />}
       {command.list}
@@ -245,16 +260,16 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
         {!compact && attachButton}
         {!compact && tableButton}
         {compact && <span className="chat-extras"><button ref={extrasButton} type="button" className="chat-icon" aria-label="Attach or add an agent" aria-expanded={extras} aria-haspopup="menu" disabled={!writable} onClick={() => setExtras((open) => !open)}><Plus size={18} /></button>
-          {extras && <span ref={extrasMenu} className="chat-extras-menu" role="menu" aria-label="Attach or add an agent"><button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); file.current?.click(); }}><ImagePlus size={16} aria-hidden="true" />Attach images</button>
+          {extras && <span ref={extrasMenu} className="chat-extras-menu" role="menu" aria-label="Attach or add an agent"><button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); file.current?.click(); }}><Paperclip size={16} aria-hidden="true" />Attach files</button>
             {tableButton && <button type="button" role="menuitem" className="quiet-button" disabled={opening} onClick={() => { setExtras(false); startTable(); }}><Users size={16} aria-hidden="true" />{`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`}</button>}</span>}</span>}
-        <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
+        <input ref={file} type="file" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         {dictation && <button type="button" className={`chat-icon mic${listening ? ' listening' : ''}`} aria-label="Speak a message" aria-pressed={listening} title={listening ? 'Listening… tap to stop' : 'Speak a message'} disabled={!live} onClick={listen}><Mic size={18} /></button>}
         <textarea ref={input} rows={1} value={text} disabled={!writable} placeholder={listening ? 'Listening… tap the microphone to stop' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...command.combo} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(keyOf(sessionId)); }} onKeyDown={onKey} />
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {/* At a table the bar's Stop is the one, as on the desktop (1.72). */}
         {busy && !table && <button type="button" className="chat-icon stop" aria-label={`Stop ${agent}'s reply`} onClick={stop}><Square size={16} /></button>}
-        {(!busy || table || text.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!writable || sending || (!text.trim() && !images.length)}><Send size={18} /></button>}
+        {(!busy || table || full.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!writable || sending || sendingFile || (!full.trim() && !images.length)}><Send size={18} /></button>}
       </div>
     </form>}
     {!watchOnly && <QuoteButton root={root} onQuote={quote} disabled={!live} />}

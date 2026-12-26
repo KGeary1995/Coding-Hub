@@ -20,7 +20,7 @@ import type RFB from '@novnc/novnc';
 import type { ChannelEngine, SeatEngine } from '../shared/types';
 import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
 import { PAIRING_PREFIX, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
-import { defaultReasoningLabel, effortChoices, effortLabel, modelLabel } from '../shared/model-name';
+import { defaultReasoningLabel, effortChoices, effortFor, effortLabel, LIVE_NOTE, modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
 import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
@@ -404,15 +404,16 @@ async function showSettings(channel: RemoteChannel) {
     const agent = now.engine !== 'shell';
     const note = h('small', { className: 'dim' }, now.permissions ? PERMISSION_NOTE[now.permissions] : '');
     const permissions = h('select', { aria: { label: 'Permissions' }, onchange: () => { note.textContent = PERMISSION_NOTE[permissions.value as keyof typeof PERMISSION_NOTE]; } }, ...PERMISSIONS.filter(([value]) => value !== 'auto' || now.engine === 'claude').map(([value, label]) => h('option', { value, selected: value === now.permissions }, label)));
+    /** The model and effort can change now: it is stopped, or a chat that takes both while it runs. */ const takesNow = !now.running || Boolean(now.live);
     const cli = now.agent?.name ?? ENGINE[now.engine]; const listed = now.models.some((item) => item.id === now.model);
-    const model = h('select', { aria: { label: 'Model' }, disabled: now.running, onchange: () => fillEfforts() },
-      h('option', { value: '', selected: !now.model }, `${cli}’s default`), ...now.models.map((item) => h('option', { value: item.id, selected: item.id === now.model }, item.name)),
+    const model = h('select', { aria: { label: 'Model' }, disabled: !takesNow, onchange: () => fillEfforts() },
+      now.live && now.model ? null : h('option', { value: '', selected: !now.model }, `${cli}’s default`), ...now.models.map((item) => h('option', { value: item.id, selected: item.id === now.model }, item.name)),
       now.model && !listed ? h('option', { value: now.model, selected: true }, `${modelLabel(now.model)} · saved`) : null);
-    const effort = h('select', { aria: { label: 'Reasoning effort' }, disabled: now.running });
+    const effort = h('select', { aria: { label: 'Reasoning effort' }, disabled: !takesNow });
     const canSetEffort = now.engine === 'codex' || (now.engine === 'claude' && now.effort !== undefined);
     const fillEfforts = () => {
       const levels = effortChoices(now.engine, now.models, model.value, now.defaults);
-      const chosen = effort.options.length ? (levels.includes(effort.value) ? effort.value : '') : now.effort ?? '';
+      const chosen = effort.options.length ? (levels.includes(effort.value) ? effort.value : now.live ? effortFor(now.engine, now.models, model.value, effort.value) ?? '' : '') : now.effort ?? '';
       effort.replaceChildren(h('option', { value: '' }, defaultReasoningLabel(now.models, model.value, now.engine === 'claude' && model.value && model.value !== now.defaults?.model ? undefined : now.defaults)), ...levels.map((level) => h('option', { value: level }, effortLabel(level) || level)), ...(chosen && !levels.includes(chosen) ? [h('option', { value: chosen }, `${chosen} · saved`)] : [])); effort.value = chosen;
     };
     // A custom agent (docs/custom-agents.md) has the levels and a model only when its definition maps them.
@@ -423,7 +424,7 @@ async function showSettings(channel: RemoteChannel) {
       if (!takesModel) fields.push(h('p', { className: 'dim' }, `${cli} takes no model setting in Trace.`));
       else fields.push(now.models.length ? h('label', { className: 'field' }, 'Model', model) : h('p', { className: 'dim' }, now.agent ? `${cli}’s definition lists no models, so the model stays ${now.model || 'its default'}. Choose another on the computer.` : `${cli} did not list its models, so the model stays ${now.model ? modelLabel(now.model) : 'its default'}. Try again in a moment, or change it on the computer.`));
       if (canSetEffort) { fillEfforts(); fields.push(h('label', { className: 'field' }, 'Reasoning effort', effort)); }
-      if (now.running && (levels || takesModel)) fields.push(h('p', { className: 'dim' }, `The model${canSetEffort ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.${now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}`));
+      if (now.running && (levels || takesModel)) fields.push(h('p', { className: 'dim' }, `${takesNow ? LIVE_NOTE[now.engine] : `The model${canSetEffort ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.`}${now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}`));
     }
     // The folder it works in, changed only while it is stopped and only to a project the computer lists (a Trace that lists none shows it, unchanged).
     const places = now.directory ? await projects() : []; const folder = h('select', { aria: { label: 'Folder' }, disabled: now.running },
@@ -436,8 +437,8 @@ async function showSettings(channel: RemoteChannel) {
       const change: RemoteChannelChange = { sessionId: now.sessionId };
       if (name.value.trim() && name.value.trim() !== now.title) change.title = name.value.trim();
       if (agent && levels && permissions.value !== now.permissions) change.permissions = permissions.value as RemoteChannelChange['permissions'];
-      if (agent && takesModel && now.models.length && !now.running && model.value !== (now.model ?? '')) change.model = model.value;
-      if (canSetEffort && !now.running && (effort.value || null) !== (now.effort ?? null)) change.effort = effort.value || null;
+      if (agent && takesModel && now.models.length && takesNow && model.value !== (now.model ?? '')) change.model = model.value;
+      if (canSetEffort && takesNow && (effort.value || null) !== (now.effort ?? null)) change.effort = effort.value || null;
       if (places.length && !now.running && folder.value && folder.value !== (now.directory ?? '')) change.directory = folder.value;
       return change;
     };

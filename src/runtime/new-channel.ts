@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import type { ChatImage } from '../../shared/chat';
+import { fileName, joinFiles, joinMessages, splitFiles } from '../../shared/attached-files';
+import { sendFile } from './attach-files';
 import { setupNote, type ManagedWorktree } from '../../shared/project-tools';
 import { MAX_CHANNELS } from '../../shared/schemas';
 import { sameFolder, saysNothing } from '../../shared/channel-name';
@@ -30,6 +32,8 @@ export function readChoice(saved: string | null): NewChannelChoice {
 }
 const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
 
+/** The files chosen on the start screen, by path: another computer needs what is in them. */
+export const chosenFiles = new Map<string, Blob>();
 /** The message being written on the start screen, what it is for, and where a start stands: kept while the person looks elsewhere. */
 export const useNewChannel = create<{ text: string; images: ChatImage[]; choice: NewChannelChoice; /** What is being done, while it starts. */ step: string; error: string; /** Its copy's setup, which can be skipped. */ settingUp: string | null; /** A copy made for a start that then failed: the next one uses it. */ tree: ManagedWorktree | null }>(() => ({ text: '', images: [], choice: readChoice(stored()), step: '', error: '', settingUp: null, tree: null }));
 export function choose(patch: Partial<NewChannelChoice>) {
@@ -64,7 +68,7 @@ async function ownCopy(directory: string): Promise<{ tree: ManagedWorktree; note
 const failed = (error: string) => { useNewChannel.setState({ step: '', error }); return false; };
 /** The message left the box. Written on meanwhile, the box keeps what was added: only the message as it was sent leaves it. Full access was for this one: the next is asked again. */
 function sent(text: string, images: ChatImage[]) {
-  const after = useNewChannel.getState(); useNewChannel.setState({ step: '', error: '', tree: null, ...(after.text === text ? { text: '' } : {}), ...(after.images === images ? { images: [] } : {}) });
+  chosenFiles.clear(); const after = useNewChannel.getState(); useNewChannel.setState({ step: '', error: '', tree: null, ...(after.text === text ? { text: '' } : {}), ...(after.images === images ? { images: [] } : {}) });
   if (useNewChannel.getState().choice.level === 'full') choose({ level: 'edits' });
 }
 /** Whether the person still waits on the start screen: only then is the new channel shown to them. */
@@ -94,7 +98,7 @@ export async function startNewChannel(directory: string, agentName?: string): Pr
     if (started?.status !== 'running') { removeChannel(session.id); return fail(started?.error ?? 'The agent could not be started.'); }
     sent(text, images);
     if (waiting()) { useSidebar.setState({ project: null }); openChannel(session.id); }
-    await sendToChannel(started, copy?.note ? `${text.trim()}\n\n${copy.note}` : text.trim(), images);
+    await sendToChannel(started, copy?.note ? joinMessages(text.trim(), copy.note) : text.trim(), images);
     return true;
   } catch (error) { return fail(error instanceof Error ? error.message : 'The agent could not be started.'); }
 }
@@ -118,7 +122,12 @@ export async function startChannelOn(computer: { id: string; name: string }, eng
     await workbench({ action: 'linked-control', id, sessionId, control: 'start' }); added = '';
     const run = await channelWhere(() => list().find((channel) => channel.sessionId === sessionId && channel.running && channel.runId), 60_000);
     if (!run?.runId) return failed(`${name} did not say in time that the channel runs. Look at it on its page: your message was not sent.`);
-    try { await workbench({ action: 'linked-chat', id, request: { action: 'send', sessionId, runId: run.runId, text: text.trim(), images } }); }
+    const { body, files } = splitFiles(text.trim()); const paths: string[] = [];
+    try {
+      // The files are on this computer: each is sent there first, and the message names where it was kept.
+      for (const path of files) { const file = chosenFiles.get(path); if (!file) throw new Error(`Attach ${fileName(path)} again: it is no longer at hand.`); paths.push(await sendFile(file, (name, data) => workbench<{ path?: string } | null>({ action: 'linked-chat', id, request: { action: 'attach', sessionId, runId: run.runId!, name, data } }))); }
+      await workbench({ action: 'linked-chat', id, request: { action: 'send', sessionId, runId: run.runId, text: joinFiles(body, paths), images } });
+    }
     catch (error) { return failed(`The channel is open on ${name}, but your message did not reach it. Send it from its page. ${(error as Error).message}`); }
     const shown = waiting(); sent(text, images); useSidebar.setState({ elsewhere: null });
     if (shown) showLinkedChannel(id, sessionId);

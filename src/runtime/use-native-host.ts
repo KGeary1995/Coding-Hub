@@ -88,6 +88,7 @@ export function chainTurnDone(leadId: string, before: ChainStep | undefined, tab
   turnDone(leadId);
 }
 import { permissionsRefused, setPermissions } from './permissions';
+import { changeModel, modelTaken } from './chat-model';
 import { askForHandoff } from './auto-handoff';
 import { hiddenSeatIds } from '../../shared/table-seats';
 import type { UsageRecord, HubPreferences, SharedRules } from '../../shared/hub';
@@ -174,6 +175,7 @@ export function useNativeHost() {
     const unsubscribeChat = host.onChatEvent((envelope) => {
       // The agent refused a permission change: the control shows the level still in effect.
       if (envelope.event.type === 'permissions') { void permissionsRefused(envelope.sessionId, envelope.runId, envelope.event.level); return; }
+      if (envelope.event.type === 'model') modelTaken(envelope.sessionId, envelope.runId, envelope.event);
       if (envelope.event.type === 'title') { channelTopic(envelope.sessionId, envelope.event.text); return; }
       // A custom agent's chat names its ACP session once ready: kept as its conversation, so a restart loads it (Trace reads no usage files of its).
       if (envelope.event.type === 'ready') keepAcpSession(envelope.sessionId, envelope.runId, envelope.event.conversationId);
@@ -492,6 +494,8 @@ export async function remoteSettings(change: RemoteChannelChange): Promise<strin
   const current = config.engine === 'codex' ? config.reasoningEffort : config.engine === 'claude' ? config.effort ?? null : null;
   const effort = change.effort !== undefined ? change.effort : current;
   if (model === config.model && current === effort) return undefined;
+  // A running chat of the three takes both as its own menu gives them (ModelMenu); by name, as there is no going back to a default while it runs.
+  if (now.status === 'running' && isChatRun(config) && config.engine !== 'custom') return !model && model !== config.model ? 'Choose a model by its name while the chat is running.' : await changeModel(now.id, { ...(model !== config.model ? { model } : {}), ...(current !== effort ? { effort } : {}) }) ?? undefined;
   if (now.status === 'running' || now.status === 'starting') return `The ${config.engine === 'codex' || config.engine === 'claude' ? 'model and reasoning effort change' : 'model changes'} only while the channel is stopped. Stop it, then choose again.`;
   useWorkspaceStore.getState().updateConfig(now.id, config.engine === 'codex' ? { ...config, model, reasoningEffort: effort } : config.engine === 'claude' ? { ...config, model, effort: effort ?? undefined } : { ...config, model });
   return undefined;

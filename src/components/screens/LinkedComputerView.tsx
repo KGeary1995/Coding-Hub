@@ -54,7 +54,7 @@ const ENGINE_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', c
  */
 function LinkedChat({ computer, channel, engine }: { computer: LinkedComputer; channel: RemoteChannel; engine: 'claude' | 'codex' | 'gemini' | 'custom' }) {
   const keyOf = linkedChatKey(computer.id);
-  const send = async (request: ChatRequest) => { await workbench({ action: 'linked-chat', id: computer.id, request }); };
+  const send = (request: ChatRequest) => workbench<{ path?: string } | null>({ action: 'linked-chat', id: computer.id, request });
   /** Round Table from here, as the phone's (a simple Claude Code and Codex table; the seats and duties editor stays on that computer). */
   const openTable = () => openSimpleTable(channel, { channels: () => useLinkedStore.getState().computers.find((item) => item.id === computer.id)?.channels ?? [], add: async (other, like) => { await workbench({ action: 'linked-add', id: computer.id, engine: other, chat: true, like }); }, start: async (sessionId) => { await workbench({ action: 'linked-control', id: computer.id, sessionId, control: 'start' }); }, open: send });
   useEffect(() => { void workbench<ChatReplay>({ action: 'linked-chat-history', id: computer.id, sessionId: channel.sessionId }).then((replay) => receiveReplay(replay, keyOf)).catch(() => {}); }, [computer.id, channel.sessionId, channel.runId]);

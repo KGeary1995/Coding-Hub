@@ -10,7 +10,7 @@ const remote = vi.hoisted(() => ({ workbench: vi.fn() })); vi.mock('./workbench'
 vi.mock('./use-native-host', () => host); vi.mock('./send-to-channel', () => send); vi.mock('./task-worktree', () => trees);
 import type { LinkedComputer, RemoteChannel } from '../../shared/remote';
 import { useLinkedStore } from '../state/linked-store';
-import { choose, DEFAULT_CHOICE, newChannelSession, readChoice, startChannelOn, startNewChannel, useNewChannel } from './new-channel';
+import { choose, chosenFiles, DEFAULT_CHOICE, newChannelSession, readChoice, startChannelOn, startNewChannel, useNewChannel } from './new-channel';
 
 const run = (id: string, change: Partial<Session>) => useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === id ? { ...session, ...change } : session) }));
 const projectTools = vi.fn();
@@ -88,6 +88,13 @@ describe('Enter with another computer chosen', () => {
   });
   it('says so when it runs there but the message was not sent, and closes nothing', async () => {
     answers({ 'linked-chat': 'Timed out.' }); expect(await startChannelOn(MINI, 'codex')).toBe(false); expect(asked().some((request) => request.control === 'close')).toBe(false); expect(useNewChannel.getState().error).toContain('did not reach it'); expect(useNewChannel.getState().text).not.toBe('');
+  });
+  it('sends attached files there first and names them where they were kept; one no longer at hand stops the message', async () => {
+    vi.stubGlobal('FileReader', class { result = ''; onload = () => {}; readAsDataURL() { this.result = 'data:;base64,YSxi'; queueMicrotask(() => this.onload()); } });
+    const plain = remote.workbench.getMockImplementation()!; remote.workbench.mockImplementation(async (request) => request.request?.action === 'attach' ? { path: `/there/${request.request.name}` } : plain(request));
+    const text = 'Fix the totals\n\nAttached files:\n@"/here/q3.csv"'; useNewChannel.setState({ text }); expect(await startChannelOn(MINI, 'codex')).toBe(false); expect(useNewChannel.getState()).toMatchObject({ text, error: expect.stringContaining('Attach q3.csv again') });
+    remote.workbench.mockClear(); say(there('old')); chosenFiles.set('/here/q3.csv', Object.assign(new Blob(['a,b']), { name: 'q3.csv' })); expect(await startChannelOn(MINI, 'codex')).toBe(true);
+    expect(asked().slice(-2).map((request) => request.request)).toEqual([{ action: 'attach', sessionId: 'new', runId: 'r1', name: 'q3.csv', data: 'YSxi' }, { action: 'send', sessionId: 'new', runId: 'r1', text: 'Fix the totals\n\nAttached files:\n@"/there/q3.csv"', images: [] }]); expect(chosenFiles.size).toBe(0);
   });
   it('tells that computer Full access was confirmed here, and asks again the next time', async () => {
     useNewChannel.setState({ choice: { ...DEFAULT_CHOICE, level: 'full' } }); await startChannelOn(MINI, 'claude'); expect(asked()[1].change).toMatchObject({ permissions: 'full', confirmFull: true }); expect(useNewChannel.getState().choice.level).toBe('edits');

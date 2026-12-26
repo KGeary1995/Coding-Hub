@@ -41,7 +41,7 @@ const CLAUDE_TERMINAL: Record<string, string> = { focus: 'In a chat it answers t
 const CLAUDE_CLEAR = new Set(['clear', 'reset', 'new']);
 /** Codex's terminal commands people reach for most, worded as codex-cli 0.174 words them. */
 const CODEX_TERMINAL: { name: string; description: string; note?: string }[] = [
-  { name: 'model', description: 'Choose what model and reasoning effort to use', note: 'Choose the model under Settings on this channel’s tile.' },
+  { name: 'model', description: 'Choose what model and reasoning effort to use', note: 'Choose the model and effort beside the message box.' },
   { name: 'status', description: 'Show current session configuration and token usage', note: 'The tile’s footer shows this chat’s context and tokens.' },
   { name: 'diff', description: 'Show git diff (including untracked files)', note: 'Changes shows this project’s diff.' },
   { name: 'review', description: 'Review my current changes and find issues', note: 'Ask for a review in your own words instead.' },

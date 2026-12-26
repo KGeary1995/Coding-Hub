@@ -1,6 +1,6 @@
 import { formQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
-import { STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type StopBy, type SubagentStep } from '../../../shared/chat';
+import { STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type ModelChange, type StopBy, type SubagentStep } from '../../../shared/chat';
 import { STALE_GATEWAY } from './hermes-gateway';
 import type { ChatStream } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
@@ -180,6 +180,29 @@ export class AcpStream implements ChatStream {
   /** From the next turn: the agent is not switched in the middle of one. */
   setPermissions(next: PermissionLevel) { const level = basicLevel(next); if (level === this.level) return; this.level = level; this.applyMode(); }
   permissions() { return this.level; }
+  /** A model chosen for the session that runs, not yet asked for; and whether one is being set, which messages wait for. */
+  private wanted: string | null = null; private setting = false;
+  /** From the next turn, as the mode is. The effort is part of agy's model ID. */
+  setModel({ model }: ModelChange) {
+    if (!model || this.failed) return;
+    if (!this.sessionId) { this.model = model; this.parts = modelParts(model); this.emit({ type: 'model', model }); return; }
+    this.wanted = model; this.applyMode();
+  }
+  private applyModel(wanted: string) {
+    const name = this.agent.name; this.wanted = null; this.setting = true; clearTimeout(this.confirmTimer);
+    const late = (why: string) => setTimeout(() => { if (!this.failed) this.fail(why); }, this.options.confirmMs ?? CONFIRM_MS);
+    this.confirmTimer = late(`${name} did not answer when Trace set ${wanted}, so Trace does not use it. Restart the channel.`);
+    this.request('session/set_model', { sessionId: this.sessionId, modelId: wanted }, (answer) => {
+      if (this.failed) return; clearTimeout(this.confirmTimer); this.setting = false;
+      if (answer.error) this.emit({ type: 'notice', text: `${name} did not change its model: ${this.errorText(answer)}.` });
+      else {
+        this.model = wanted; this.parts = modelParts(wanted); if (!this.agent.agy) this.config.model = wanted;
+        this.emit({ type: 'model', model: wanted });
+        if (!this.confirmed()) this.confirmTimer = late(`${name} did not confirm ${wanted} (it reports ${this.describe()}), so Trace does not use it. Restart the channel.`);
+      }
+      this.applyMode();
+    });
+  }
   awaiting() { return this.questions.waiting || this.approvals.size > 0; }
   /**
    * Asks the agent for the mode the run should be in, once the session is open and no turn runs (a turn's end asks
@@ -187,7 +210,8 @@ export class AcpStream implements ChatStream {
    */
   private applyMode() {
     const sessionId = this.sessionId; const mode = this.mode(); const name = this.agent.name;
-    if (!sessionId || this.failed || this.turn.busy || this.asked !== null) return;
+    if (!sessionId || this.failed || this.turn.busy || this.asked !== null || this.setting) return;
+    if (this.wanted && this.ready) { this.applyModel(this.wanted); return; }
     // Already in it (back to the mode it was in before the answer came), or no mode to ask for: the messages waiting go.
     if (mode === undefined || this.config.mode === mode) { this.check(); return; }
     this.asked = mode; clearTimeout(this.confirmTimer);
@@ -267,14 +291,16 @@ export class AcpStream implements ChatStream {
   }
   /** Ready once the session confirms the model and mode (and again after each change of mode); then the messages written meanwhile go. */
   private check() {
-    if (this.failed || !this.sessionId || this.asked !== null || !this.confirmed()) return;
+    if (this.failed || !this.sessionId || this.asked !== null || this.setting || !this.confirmed()) return;
     clearTimeout(this.confirmTimer);
     // agy names a model's effort apart (its thought level); another agent's model ID is whole (agy's own, seen with 1.5.16 driven as a custom agent, already ends in it).
     if (!this.ready) { this.ready = true; this.emit({ type: 'ready', conversationId: this.sessionId, model: this.model || (this.config.model ? (this.agent.agy ? [this.config.model, this.config.level].filter(Boolean).join('-') : this.config.model) : null) }); }
+    // Chosen while the session was still opening: set before the first message goes.
+    if (this.wanted && !this.turn.busy) { this.applyMode(); return; }
     for (const task of this.queued.splice(0)) task();
   }
   /** Whether a message can go now: the session is ready, and in the mode the run should be in. */
-  private open() { return this.ready && this.asked === null && this.confirmed(); }
+  private open() { return this.ready && this.asked === null && !this.setting && this.confirmed(); }
   private fail(reason: string) {
     if (this.failed) return; this.failed = reason; clearTimeout(this.confirmTimer);
     // A turn whose joined messages waited for the mode (settle) never starts: it ends for Hermes' record (a no-op if none is open).

@@ -56,6 +56,8 @@ for (const relative of [
   'dist-electron/electron/preload.js',
   'dist-electron/electron/services/cli/pty-manager.js',
   'dist-electron/shared/schemas.js',
+  'dist-electron/skills/watch-and-listen/SKILL.md',
+  'dist-electron/skills/watch-and-listen/scripts/watch.py',
   'node_modules/node-pty/lib/worker/conoutSocketWorker.js',
   'node_modules/node-pty/lib/conpty_console_list_agent.js',
 ]) assert.ok(fs.existsSync(path.join(resources, relative)), `Missing runtime file: ${relative}`);

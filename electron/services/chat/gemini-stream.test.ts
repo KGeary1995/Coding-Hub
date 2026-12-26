@@ -46,6 +46,26 @@ describe('a message sent while a Gemini turn runs', () => {
   });
 });
 
+describe('another model chosen for a Gemini chat that runs', () => {
+  const report = (level: string) => ({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'config_option_update', configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'thought_level', currentValue: level }, { id: 'mode', currentValue: 'plan' }] } } });
+  const prompts = (written: Record<string, unknown>[]) => written.filter((item) => item.method === 'session/prompt');
+  it('is set once the reply under way has ended, and the next message waits until agy reports it', () => {
+    const { stream, written, events, feed, open } = setup(); open(); stream.send('First', []);
+    stream.setModel({ model: 'gemini-4-argon-low' }); stream.send('Second', []); const sets = () => written.filter((item) => item.method === 'session/set_model');
+    expect(sets()).toHaveLength(1);
+    feed({ jsonrpc: '2.0', id: prompts(written)[0].id, result: { stopReason: 'end_turn' } });
+    expect(sets()).toHaveLength(2); expect(sets()[1]).toMatchObject({ params: { modelId: 'gemini-4-argon-low' } }); expect(prompts(written)).toHaveLength(1);
+    feed({ jsonrpc: '2.0', id: sets()[1].id, result: {} }); expect(events.at(-1)).toEqual({ type: 'model', model: 'gemini-4-argon-low' }); expect(prompts(written)).toHaveLength(1);
+    feed(report('low')); expect(prompts(written)).toHaveLength(2);
+  });
+  it('stays on its model when agy refuses the other, and goes on answering', () => {
+    const { stream, written, events, feed, open } = setup(); open(); stream.setModel({ model: 'gone' });
+    feed({ jsonrpc: '2.0', id: written.at(-1)!.id, error: { code: -32602, message: 'Unknown model ID: gone' } });
+    expect(events.at(-1)).toMatchObject({ type: 'notice', text: expect.stringContaining('did not change its model: Unknown model ID: gone') });
+    stream.send('Hi', []); expect(prompts(written)).toHaveLength(1);
+  });
+});
+
 describe('Gemini seat over ACP (agy acp)', () => {
   it('opens a session in the folder, sets the one allowed model and plan mode, and is ready only once agy reports both', () => {
     const { stream, written, events, answer, feed } = setup();

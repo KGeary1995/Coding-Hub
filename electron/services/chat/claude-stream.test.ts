@@ -371,6 +371,20 @@ describe('Claude chat protocol', () => {
     expect(events.at(-1)).toEqual({ type: 'permission-done', requestId: 'r1' });
     expect(stream.answer('r1', true)).toBe(false); expect(written).toEqual([]);
   });
+  it('changes its model and effort while running, says what Claude took, and keeps the old one when it refuses', () => {
+    const events: ChatEvent[] = []; const written: { request_id: string; request: Record<string, unknown> }[] = [];
+    const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event));
+    const answer = (index: number, response: Record<string, unknown>) => stream.push(JSON.stringify({ type: 'control_response', response: { request_id: written[index].request_id, ...response } }) + '\n');
+    stream.setModel({ model: 'claude-haiku-5-5', effort: null }); stream.setModel({ effort: 'xhigh' });
+    expect(written.map((line) => line.request)).toEqual([{ subtype: 'set_model', model: 'claude-haiku-5-5' }, { subtype: 'apply_flag_settings', settings: { effortLevel: null } }, { subtype: 'apply_flag_settings', settings: { effortLevel: 'xhigh' } }]);
+    expect(events).toEqual([]);
+    answer(0, { subtype: 'success', response: { model: 'claude-haiku-5-5' } }); answer(1, { subtype: 'success' }); answer(2, { subtype: 'success' });
+    expect(events).toEqual([{ type: 'model', model: 'claude-haiku-5-5' }, { type: 'model', effort: null }, { type: 'model', effort: 'xhigh' }]);
+    // The next turn's init names the model, and the effort chosen stays in the header with it.
+    stream.push(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's', model: 'claude-haiku-5-5' }) + '\n'); expect(events.at(-1)).toEqual({ type: 'ready', conversationId: 's', model: 'claude-haiku-5-5', effort: 'Extra High' });
+    stream.setModel({ model: 'no-such-model' }); answer(3, { subtype: 'error', error: "Model 'no-such-model' not found" });
+    expect(events.at(-1)).toEqual({ type: 'notice', text: "Claude did not change its model: Model 'no-such-model' not found." });
+  });
   it('changes permission mode while running, keeps a Round Table reviewer in plan mode, and returns Ask to the person’s own mode', () => {
     const events: ChatEvent[] = []; const written: Record<string, unknown>[] = [];
     const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event));

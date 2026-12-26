@@ -89,6 +89,8 @@ export type RemoteControlRequest = { requestId: string; sessionId: string; contr
  */
 export interface RemoteChannelSettings { sessionId: string; title: string; engine: RemoteEngine; chat: boolean; running: boolean; directory?: string;
   permissions?: import('./types').PermissionLevel; model?: string; effort?: string | null;
+  /** A chat that takes another model or effort while it runs (Claude Code, Codex or Gemini, not at a Round Table); not said before 1.102. */
+  live?: boolean;
   defaults?: import('./workbench').CodexDefaults;
   models: import('./model-name').ModelChoice[];
   /** A custom agent's channel: its name, and whether its definition takes a model and maps the permission levels. */

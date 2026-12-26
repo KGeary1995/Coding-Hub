@@ -21,7 +21,7 @@ const COMMANDS = [
   { name: 'design:ux-copy', description: 'Write or review interface text (claude.ai sync)', argumentHint: '', descriptionEnding: ' (claude.ai sync)' },
   { name: 'mcp__docs__summarize', description: 'Summarize a document (MCP)', argumentHint: '', descriptionEnding: ' (MCP)' },
 ];
-let initialized = false; let waiting = null; let count = 0; let slow = null;
+let initialized = false; let waiting = null; let count = 0; let slow = null; let model = 'fixture-model'; let effort = 'high';
 const reply = (id, text) => {
   out({ type: 'stream_event', event: { type: 'message_start', message: { id } } });
   for (const piece of text.match(/.{1,6}/g)) out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: piece } } });
@@ -30,7 +30,10 @@ const reply = (id, text) => {
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
   if (message.type === 'control_request' && message.request.subtype === 'initialize') { initialized = true; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { commands: COMMANDS, models: [{ value: 'opus', resolvedModel: 'claude-opus-fixture', displayName: 'Fixture Opus', supportedEffortLevels: ['low', 'medium', 'high', 'max'] }, { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5' }] } } }); return; }
-  if (message.type === 'control_request' && message.request.subtype === 'get_settings') { out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { applied: { effort: 'high' } } } }); return; }
+  // Another model or effort while it runs, as 2.1.358 answers it; the next turn's init names the model, and get_settings the effort.
+  if (message.type === 'control_request' && message.request.subtype === 'set_model') { const known = message.request.model !== 'no-such-model'; if (known) model = message.request.model; out({ type: 'control_response', response: known ? { subtype: 'success', request_id: message.request_id, response: { model } } : { subtype: 'error', request_id: message.request_id, error: "Model 'no-such-model' not found" } }); return; }
+  if (message.type === 'control_request' && message.request.subtype === 'apply_flag_settings') { effort = message.request.settings.effortLevel ?? 'high'; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } }); return; }
+  if (message.type === 'control_request' && message.request.subtype === 'get_settings') { out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { applied: { effort } } } }); return; }
   if (message.type === 'control_request' && message.request.subtype === 'generate_session_title') { const named = /hello from the phone/.test(message.request.description); out({ type: 'control_response', response: named ? { subtype: 'success', request_id: message.request_id, response: { title: 'Fixture topic' } } : { subtype: 'error', request_id: message.request_id, error: 'No title.' } }); return; }
   if (message.type === 'control_request' && message.request.subtype === 'interrupt') { clearTimeout(slow); slow = null; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } }); out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted by the person.' }); return; }
   if (message.type === 'control_response' && waiting) {
@@ -43,7 +46,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (message.type !== 'user') return;
   const content = message.message.content; const text = content.filter((block) => block.type === 'text').map((block) => block.text).join(' ');
   const images = content.filter((block) => block.type === 'image').length;
-  if (!count++) out({ type: 'system', subtype: 'init', session_id: session, per_turn_effort_active: true, model: 'fixture-model', cwd: process.cwd(), tools: [] });
+  if (!count++) out({ type: 'system', subtype: 'init', session_id: session, per_turn_effort_active: true, model, cwd: process.cwd(), tools: [] });
   if (/fail/.test(text)) { out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Fixture failure.' }); return; }
   if (/write/.test(text)) {
     const id = 'toolu_' + count; const messageId = 'msg-' + count;

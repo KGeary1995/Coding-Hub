@@ -6,6 +6,7 @@ const spy = vi.hoisted(() => ({ tasks: [] as string[], handoffs: [] as string[] 
 vi.mock('../state/task-store', async (original) => ({ ...(await original<typeof import('../state/task-store')>()), taskTurnDone: async (id: string) => { spy.tasks.push(id); } }));
 vi.mock('./auto-handoff', async (original) => ({ ...(await original<typeof import('./auto-handoff')>()), askForHandoff: async (id: string) => { spy.handoffs.push(id); } }));
 const { createSession, useWorkspaceStore } = await import('../state/workspace-store');
+const { modelTaken } = await import('./chat-model');
 const { chainTurnDone, hookTurnDone, remoteAdd, remoteResume, remoteSettings, removeChannel } = await import('./use-native-host');
 
 const running = (session: Session, chat = false): Session => ({ ...session, status: 'running', runId: 'r1', config: chat ? { ...session.config, chat: true } as Session['config'] : session.config });
@@ -84,6 +85,23 @@ describe('a channel’s folder chosen from another computer or a phone', () => {
     const own = createSession('claude'); const work = { ...own, config: { ...own.config, accountProfileId: 'work' } } as typeof own; useWorkspaceStore.setState({ sessions: [work], persistenceReady: true, rootDirectory: '/project' });
     expect(remoteAdd('claude', true, undefined, undefined, folder, 'home')).toBeUndefined(); expect(remoteAdd('codex', true, undefined, undefined, folder, null)).toBeUndefined();
     const { sessions } = useWorkspaceStore.getState(); expect(sessions.map((session) => (session.config as { accountProfileId?: string }).accountProfileId)).toEqual(['work', 'home', undefined]); expect(sessions[1].binding).toEqual({ mode: 'independent', cwd: folder });
+  });
+  it('changes the model of a running chat through its agent, of a stopped one in its settings, and of a running terminal not at all', async () => {
+    const chatOf = (session: Session) => ({ ...session, config: { ...session.config, chat: true } } as Session); const live = { ...running(chatOf(createSession('claude'))), runId: '11111111-1111-4111-8111-111111111111' }; const stopped = createSession('codex'); const terminal = running(createSession('claude'));
+    useWorkspaceStore.setState({ sessions: [live, stopped, terminal], persistenceReady: true, rootDirectory: '/project' }); const models = () => useWorkspaceStore.getState().sessions.map((session) => session.config.engine === 'shell' ? '' : session.config.model);
+    const chat = vi.fn(async (_request: Record<string, unknown>) => ({ ok: true })); vi.stubGlobal('window', { codingHub: { chat } });
+    try {
+      expect(await remoteSettings({ sessionId: live.id, model: 'claude-haiku-5-5', effort: 'low' })).toBeUndefined();
+      expect(chat).toHaveBeenCalledWith({ action: 'model', sessionId: live.id, runId: live.runId, model: 'claude-haiku-5-5', effort: 'low' });
+      // Kept only once the agent took it, and only from the run that said so.
+      expect(models()[0]).toBe(''); modelTaken(live.id, 'another-run', { model: 'claude-haiku-5-5' }); expect(models()[0]).toBe('');
+      modelTaken(live.id, live.runId, { model: 'claude-haiku-5-5' }); expect(models()[0]).toBe('claude-haiku-5-5');
+      expect(await remoteSettings({ sessionId: live.id, model: '' })).toMatch(/by its name/);
+      // The effort alone changes for a chat on its agent's own model.
+      modelTaken(live.id, live.runId, { model: '' }); chat.mockClear(); expect(await remoteSettings({ sessionId: live.id, effort: 'high' })).toBeUndefined(); expect(chat).toHaveBeenLastCalledWith({ action: 'model', sessionId: live.id, runId: live.runId, effort: 'high' });
+      expect(await remoteSettings({ sessionId: stopped.id, model: 'gpt-6.2-sol' })).toBeUndefined(); expect(models()[1]).toBe('gpt-6.2-sol');
+      expect(await remoteSettings({ sessionId: terminal.id, model: 'claude-haiku-5-5' })).toMatch(/only while the channel is stopped/); expect(chat).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllGlobals(); }
   });
   it('moves a stopped channel to the folder, and keeps a running one where it is', async () => {
     const stopped = createSession('claude'); const busy = running(createSession('claude'));

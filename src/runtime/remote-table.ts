@@ -12,7 +12,7 @@ export interface RemoteTableOps {
   /** Adds a chat channel of `engine` in the same folder as the channel `like`. */
   add: (engine: 'claude' | 'codex', like: string) => Promise<void>;
   start: (sessionId: string) => Promise<void>;
-  open: (request: ChatRequest) => Promise<void>;
+  open: (request: ChatRequest) => Promise<unknown>;
 }
 /**
  * Round Table from a phone or another computer's tab: the other agent as a chat channel in the same folder on the

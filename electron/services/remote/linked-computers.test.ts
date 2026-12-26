@@ -718,7 +718,7 @@ describe('linked computers', () => {
   it('passes a linked computer’s chat channels to this window’s tab and this computer’s phones, and their requests back', async () => {
     const RUN = '33333333-3333-4333-8333-333333333333'; const chats: unknown[] = [];
     // pc-chat leads a Round Table with Codex seated at it (pc-seat).
-    const host: RemoteHost = { sessions: () => [{ id: 'pc-chat', title: 'Claude Code', engine: 'claude', chat: true }, { id: 'pc-seat', title: 'Codex', engine: 'codex', chat: true, seatedAt: 'pc-chat' }], running: () => [{ sessionId: 'pc-chat', runId: RUN, pid: 1, cwd: '/p', engine: 'claude' }], write: () => {}, chat: (request) => { chats.push(request); } };
+    const host: RemoteHost = { sessions: () => [{ id: 'pc-chat', title: 'Claude Code', engine: 'claude', chat: true }, { id: 'pc-seat', title: 'Codex', engine: 'codex', chat: true, seatedAt: 'pc-chat' }], running: () => [{ sessionId: 'pc-chat', runId: RUN, pid: 1, cwd: '/p', engine: 'claude' }], write: () => {}, chat: async (request) => { chats.push(request); if (request.action === 'attach' && request.name !== 'lost.txt') return { path: `/there/${request.name}` }; } };
     const pc = new RemoteServer(temporary(), host, 0, '', async () => 'sent'); cleanup.push(() => pc.stop()); pc.identity = { id: PC, name: 'Obsidian-Halo' }; await pc.setEnabled(true);
     pc.onChat({ sessionId: 'pc-chat', runId: RUN, event: { type: 'user', text: 'before the link', images: 0 } });
     // This computer's own remote, which its phones use; it passes on the linked computer's chats.
@@ -746,6 +746,10 @@ describe('linked computers', () => {
     expect((await call('/api/chat', send)).status).toBe(200); expect(chats).toEqual([send]);
     here.setCanRun(here.status().devices[0].id, true);
     expect((await call('/api/chat', { action: 'table-open', sessionId: 'pc-chat', runId: RUN, partner: { sessionId: 'pc-chat', runId: RUN }, driver: 'claude', rounds: 1 })).status).toBe(403);
+    // A file goes to the computer that runs the chat, from the phone through this one and from this window's tab, and where it was kept comes back.
+    const file = { action: 'attach' as const, sessionId: 'pc-chat', runId: RUN, name: 'q3.csv', data: 'YSxi' };
+    expect(await (await call('/api/chat', file)).json()).toEqual({ ok: true, path: '/there/q3.csv' }); expect(await mac.chat(PC, file)).toEqual({ path: '/there/q3.csv' });
+    await expect(mac.chat(PC, { ...file, name: 'lost.txt' })).rejects.toThrow('Obsidian-Halo did not say where it kept the file.');
     // This window's tab answers there too.
     await mac.chat(PC, { action: 'interrupt', sessionId: 'pc-chat', runId: RUN }); expect(chats.at(-1)).toEqual({ action: 'interrupt', sessionId: 'pc-chat', runId: RUN });
   });

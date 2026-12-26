@@ -412,6 +412,11 @@ else if (args.startsWith('serve --bg --https=443')) {
     await openView(page, 'Workspace');
     await page.locator('[data-chat-session]').filter({ hasText: 'hello from the phone' }).filter({ hasText: 'You said: hello from the phone' }).waitFor();
     await page.locator('.session-tile').filter({ has: page.locator('[data-chat-session]') }).locator('.tr-tile-head .tr-tile-model').filter({ hasText: 'fixture-model | High' }).waitFor({ state: 'attached' });
+    // The running chat's model and effort, changed from the phone's settings: the agent takes them, and the computer shows them. A default is not offered while it runs with a named model.
+    await phone.getByRole('button', { name: /^Channel CH3:/ }).click(); await sheet.getByLabel('Model').waitFor(); assert.equal(await sheet.getByLabel('Model').isEnabled(), true, 'a running chat\u2019s model can change');
+    await sheet.getByLabel('Model').selectOption('claude-opus-fixture'); await sheet.getByLabel('Reasoning effort').selectOption('low'); await sheet.getByText('The model and effort change at once.').waitFor();
+    await sheet.getByRole('button', { name: 'Save', exact: true }).click(); await sheet.waitFor({ state: 'detached' });
+    await page.locator('.session-tile').filter({ has: page.locator('[data-chat-session]') }).locator('.tr-tile-head .tr-tile-model').filter({ hasText: 'claude-opus-fixture | Low' }).waitFor({ state: 'attached' });
     // A message being written on the computer outlives its view: maximising the tile, restoring it, another page.
     const draft = page.getByRole('textbox', { name: 'Message to Claude', exact: true }); await draft.fill('kept while I look elsewhere');
     await (await tileControl(page, 'Isolate channel 3')).click(); assert.equal(await draft.inputValue(), 'kept while I look elsewhere', 'the draft is kept when the tile is maximised');
@@ -447,18 +452,26 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.route('**/api/chat', async (route) => { await heldBack; await route.continue(); }, { times: 1 });
     await box.fill('held back'); await phone.getByRole('button', { name: 'Send', exact: true }).click(); await box.fill('the follow-up');
     await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); const chooser = phone.waitForEvent('filechooser');
-    await phone.getByRole('menuitem', { name: 'Attach images', exact: true }).click(); await (await chooser).setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
+    await phone.getByRole('menuitem', { name: 'Attach files', exact: true }).click(); await (await chooser).setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
     await phone.getByRole('img', { name: 'Attached image 1', exact: true }).waitFor();
     letGo(); await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'held back' }).waitFor(); await phone.locator('.phone-chat').filter({ hasText: 'You said: held back' }).waitFor();
     assert.equal(await box.inputValue(), 'the follow-up', 'the follow-up stays once the first message is taken'); assert.equal(await phone.locator('.phone-chat .chat-attachments img').count(), 1, 'and so does its image');
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').filter({ hasText: 'CH3' }).click();
     await phone.locator('.phone-chat .chat-attachments img').waitFor(); assert.equal(await box.inputValue(), 'the follow-up', 'the draft is kept when the chat is drawn again');
     await phone.getByRole('button', { name: 'Remove image 1', exact: true }).click(); await box.fill('');
+    // Any file from the phone: sent to the computer, kept there, named to the agent by its path and shown by its name.
+    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); const files = phone.waitForEvent('filechooser');
+    await phone.getByRole('menuitem', { name: 'Attach files', exact: true }).click(); await (await files).setFiles({ name: 'q3 totals.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n') });
+    await phone.getByRole('button', { name: 'Remove q3 totals.csv', exact: true }).waitFor(); assert.equal(await box.inputValue(), '', 'the box holds the words only');
+    if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-files.png') });
+    await box.fill('check these'); await phone.getByRole('button', { name: 'Send', exact: true }).click(); await phone.locator('.phone-chat .chat-message.user .chat-files').filter({ hasText: 'q3 totals.csv' }).waitFor();
+    const named = (await phone.locator('.phone-chat .chat-message.user .chat-files li').last().getAttribute('title')); assert.equal(await fs.readFile(named, 'utf8'), 'a,b\n1,2\n', 'the computer kept the file'); assert.ok(named.includes('attachments'), named);
+    await phone.locator('.phone-chat').filter({ hasText: 'You said: check these' }).waitFor();
     // A Round Table from the phone: Codex joins this chat as a chat channel in the same folder, started, and seated.
     // On the phone the Round Table is under the message box's + (2026-12 critique: three icons squeezed the box).
     // The chat's + is a menu as + Channel is (audit A3): Escape closes it back on +.
-    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Attach images', exact: true }).waitFor();
-    await phone.keyboard.press('Escape'); assert.equal(await phone.getByRole('menuitem', { name: 'Attach images', exact: true }).count(), 0, 'Escape closes the chat\'s +');
+    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Attach files', exact: true }).waitFor();
+    await phone.keyboard.press('Escape'); assert.equal(await phone.getByRole('menuitem', { name: 'Attach files', exact: true }).count(), 0, 'Escape closes the chat\'s +');
     assert.equal(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Attach or add an agent');
     await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Round Table: add Codex', exact: true }).click();
     await phone.locator('.phone-chat .table-bar').filter({ hasText: 'Claude Code edits files' }).waitFor({ timeout: 90000 });

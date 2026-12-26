@@ -1,4 +1,6 @@
+import { effortLabel } from '../../shared/model-name';
 import { create } from 'zustand';
+import { joinMessages } from '../../shared/attached-files';
 import { answersOf, isSideChat, STOP_SAID, STOPPED, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type StopBy, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
 import { knownCommands, type ChatCommand } from '../../shared/chat-commands';
@@ -67,7 +69,7 @@ export const chatDrafts = new Map<string, { text: string; images: ChatImage[] }>
  */
 export const chatWaiting = new Map<string, { text: string; images: ChatImage[] }>();
 /** What is held once `text` and `images` are written: the held message's, then these, joined by a blank line. */
-export const holdMessage = (held: { text: string; images: ChatImage[] } | null | undefined, text: string, images: ChatImage[]) => ({ text: [held?.text, text].filter(Boolean).join('\n\n'), images: [...(held?.images ?? []), ...images] });
+export const holdMessage = (held: { text: string; images: ChatImage[] } | null | undefined, text: string, images: ChatImage[]) => ({ text: joinMessages(held?.text, text), images: [...(held?.images ?? []), ...images] });
 
 /** The index of a reply in a thread, looked up from the end (the reply being streamed is the newest), or -1. */
 function assistantAt(items: ChatItem[], id: string) { for (let index = items.length - 1; index >= 0; index--) { const item = items[index]; if (item.kind === 'assistant' && item.id === id) return index; } return -1; }
@@ -254,6 +256,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       // From another computer it may be a newer Trace's: only well-formed commands are kept.
       case 'commands': return { ...current, commands: knownCommands(event.commands) };
       // The channel's setting, not the thread (handled where chat events arrive).
+      case 'model': return { ...current, ...(event.model ? { model: event.model } : {}), ...(event.effort !== undefined ? { effort: effortLabel(event.effort) || undefined } : {}) };
       case 'permissions': case 'context-window': case 'agent-usage': return current;
       case 'assistant': {
         // Claude sends each block of a reply (thinking, text, a tool call) as its own message with the same id.

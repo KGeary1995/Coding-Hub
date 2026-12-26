@@ -15,7 +15,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   if(process.platform==='win32'){const folder=path.join(bin,'node_modules',...(engine==='claude'?'@anthropic-ai/claude-code':'@openai/codex').split('/'));await fs.mkdir(folder,{recursive:true});await fs.writeFile(path.join(folder,'package.json'),JSON.stringify({bin:{[engine]:'fixture.cjs'}}));await fs.writeFile(path.join(folder,'fixture.cjs'),fixture);await fs.writeFile(path.join(bin,engine+'.cmd'),'@echo off\r\n');}
   else await fs.writeFile(path.join(bin,engine),'#!/usr/bin/env node\n'+fixture,{mode:0o755});
  }
- const env={...process.env,...NO_DRIVE,CODING_HUB_STORAGE_DIR:path.join(root,'storage'),CLAUDE_CONFIG_DIR:path.join(root,'claude'),CODEX_HOME:path.join(root,'codex')};delete env.ELECTRON_RUN_AS_NODE;
+ const env={...process.env,FIXTURE_SYSTEM_PROMPT:'1',...NO_DRIVE,CODING_HUB_STORAGE_DIR:path.join(root,'storage'),CLAUDE_CONFIG_DIR:path.join(root,'claude'),CODEX_HOME:path.join(root,'codex')};delete env.ELECTRON_RUN_AS_NODE;
  const key=Object.keys(env).find(name=>name.toUpperCase()==='PATH')||'PATH';env[key]=bin+path.delimiter+env[key];
  const args=['--user-data-dir='+path.join(root,'profile'),path.resolve(__dirname,'..'),'--production'];if(process.env.CODING_HUB_TEST_NO_SANDBOX==='1')args.unshift('--no-sandbox','--disable-gpu','--disable-dev-shm-usage');
  let app;const errors=[];let claude;
@@ -60,6 +60,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('READY')),claude.runId);
   await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('MODEL_OVERRIDE:claude-opus-fixture')),claude.runId);
   await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('EFFORT_OVERRIDE:max')),claude.runId);
+  // Told of Trace's own skill for videos (electron/services/hub/skills.ts), at a path that is there.
+  await page.waitForFunction(runId=>window.events.some(event=>event.runId===runId&&event.data?.includes('SKILL_GIVEN')),claude.runId);
   for(const prompt of ['Review this project','Explain the current changes','Suggest the next task']){
    await first.locator('.xterm-helper-textarea').focus();await page.keyboard.type(prompt);await page.keyboard.press('Enter');
    await page.waitForFunction(({runId,prompt})=>window.events.filter(event=>event.runId===runId&&event.type==='data').map(event=>event.data).join('').includes('ECHO:'+prompt),{runId:claude.runId,prompt});
@@ -78,6 +80,14 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   // through Electron instead of reusing that permanently cancelled Page scope.
   const result=await app.evaluate(async({BrowserWindow})=>BrowserWindow.getAllWindows().find(window=>window.getTitle()==='Trace').webContents.executeJavaScript('window.codingHub.workbench({action:\"host-health\"})'));assert.equal(result.ok,true);const health=result.value;assert.ok(health.events.some(event=>event.event==='renderer-process-gone'&&['crashed','killed'].includes(event.reason)));assert.ok(!JSON.stringify(health).includes('MODEL_OVERRIDE'));
   await app.close();app=null;page=await launch();assert.equal((await wb(page,{action:'host-health'})).previousShutdown,'clean');assert.equal((await native(page,'loadWorkspace')).workspace.sessions[1].config.model,'fixture-hidden-model');assert.equal((await native(page,'loadWorkspace')).workspace.sessions[0].config.effort,'max');
-  assert.deepEqual(errors,[]);console.log('PASS: full paginated/hidden CLI model catalog, exact selected model and raw effort delivery, repeated Claude prompt submission using physical Enter through Xterm/IPC/native PTY, software terminal default, private lifecycle diagnostics, renderer crash recovery with Claude process cleanup, saved model persistence and clean restart. Fixture CLIs; the reported Windows host crash cause is not reproduced.');
+  // A Claude chat's model and effort, changed from the menu beside its message box: while it runs, as the agent takes them, then kept with the channel.
+  await addChannel(page,'Claude Code chat');const talk=page.locator('.session-tile').nth(2);const box=talk.getByLabel('Message to Claude',{exact:true});await box.fill('hello');await box.press('Enter');
+  const menu=()=>talk.locator('.chat-model');await talk.locator('.chat-model-words').filter({hasText:'fixture-model'}).waitFor({state:'attached'});await menu().filter({hasText:'High'}).waitFor();
+  const saved=async()=>(await native(page,'loadWorkspace')).workspace.sessions[2].config;const settles=async(check)=>{for(let i=0;i<100;i++){if(check(await saved()))return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('The chat kept '+JSON.stringify(await saved()));};
+  await menu().click();const list=page.getByRole('menu',{name:'Model and effort'});await list.getByRole('menuitemradio',{name:'Fixture Opus',exact:true}).click();await menu().filter({hasText:'claude-opus-fixture'}).waitFor();
+  await menu().click();assert.equal(await list.getByRole('menuitemradio',{name:'Fixture Opus',exact:true}).getAttribute('aria-checked'),'true');assert.equal(await list.getByRole('menuitemradio',{name:'High effort',exact:true}).getAttribute('aria-checked'),'true');
+  await list.getByRole('menuitemradio',{name:'Low effort',exact:true}).click();await menu().filter({hasText:'Low'}).waitFor();await settles(config=>config.model==='claude-opus-fixture'&&config.effort==='low');
+  await menu().click();await page.keyboard.press('Escape');assert.equal(await list.count(),0);assert.equal(await menu().evaluate(button=>button===document.activeElement),true);
+  assert.deepEqual(errors,[]);console.log('PASS: full paginated/hidden CLI model catalog, exact selected model and raw effort delivery, repeated Claude prompt submission using physical Enter through Xterm/IPC/native PTY, software terminal default, private lifecycle diagnostics, renderer crash recovery with Claude process cleanup, saved model persistence and clean restart, and a running Claude chat’s model and effort changed from its message box. Fixture CLIs; the reported Windows host crash cause is not reproduced.');
  }finally{if(app)await app.close().catch(()=>{});await removeFolder(root);}
 })().catch(error=>{console.error(error);process.exitCode=1;});

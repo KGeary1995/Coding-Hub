@@ -86,6 +86,8 @@ export type ChatEvent =
   | { type: 'notice'; text: string }
   /** The agent refused a permission change: the level still in effect, which the window shows again. */
   | { type: 'permissions'; level: PermissionLevel }
+  /** The agent took a change of model or effort (ModelChange) made while it runs: saved with the channel, and shown in its header. */
+  | ({ type: 'model' } & ModelChange)
   /**
    * The size of the context window Claude reported with a reply; the host keeps it with the run's usage (never sent on).
    * `used`: the tokens in it now, from an agent that reports both (an ACP `usage_update`: agy, from 1.47).
@@ -227,8 +229,12 @@ export const MISSED_NOTE_LENGTH = 40_000;
 export const waitingImageCount = (table: Pick<RoundTableState, 'waitingImages' | 'waitingImageCount'> | undefined) => table?.waitingImages?.length ?? table?.waitingImageCount ?? 0;
 /** The most final reviews of one task: two by themselves (FINAL_ROUNDS), then each Review again the person asks for (1.43.0). */
 export const MAX_FINAL_ROUNDS = 5;
+/** A model by its ID, an effort by its level (null: the model's own). What is left out stays as it is. Gemini's effort is part of its model's ID. */
+export interface ModelChange { model?: string; effort?: string | null }
 export type ChatRequest =
   | { action: 'send'; sessionId: string; runId: string; text: string; images: ChatImage[] }
+  /** A file that is not on the computer that runs the chat (a phone's, a linked computer's, a paste): kept there, and answered with its path, which the message then names (attached-files.ts). */
+  | { action: 'attach'; sessionId: string; runId: string; name: string; data: string }
   /** Compacts the conversation (1.43.0): Claude Code's /compact, Codex's thread/compact/start. Trace asks for it after an automatic handoff. */
   | { action: 'compact'; sessionId: string; runId: string }
   /** `answers`: an AskUserQuestion's answers, question text to the chosen labels or typed text (askedQuestions). */
@@ -237,6 +243,8 @@ export type ChatRequest =
   | { action: 'interrupt'; sessionId: string; runId: string }
   /** What the agent may do without asking, from now on (this computer's window only). */
   | { action: 'permissions'; sessionId: string; runId: string; level: PermissionLevel }
+  /** Another model or effort for a chat that runs (docs/reference.md, Reasoning effort): Claude Code from its next step, Codex and Gemini from the next message. */
+  | ({ action: 'model'; sessionId: string; runId: string } & ModelChange)
   /** Seats a partner chat run (another engine, same folder) at this chat's Round Table. */
   | { action: 'table-open'; sessionId: string; runId: string; partner: { sessionId: string; runId: string }; driver: SeatEngine; rounds: number; findings?: import('./findings').Finding[]; waiting?: string; waitingImages?: ChatImage[]; missed?: MissedNotes[]; kind?: 'hierarchy'; planner?: { sessionId: string; runId: string }; chain?: SavedChain;
     /** From 1.26: every seat, the lead's own entry included (in any place), with what the person set for each; `partner` and `planner` are then not read. Absent: Claude Code with Codex, or planner, builder and reviewer, as before 1.26. */

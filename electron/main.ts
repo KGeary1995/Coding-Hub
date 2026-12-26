@@ -100,6 +100,7 @@ import { PluginApi } from './services/plugins/plugin-api';
 import type { PluginEventName } from '../shared/plugins';
 import { gpuCrashWindows, HostHealth, mainStalls, pruneCrashDumps, timed } from './services/storage/host-health';
 import { warmProcessList } from './services/cli/windows-tree';
+import { clearAttachments, saveAttachment } from './services/chat/attachments';
 import { chatImage, chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, submitSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
 import { DOWNLOADS_URL } from '../shared/updates';
 import { RepositoryFiles } from './services/repository/filesystem';
@@ -137,6 +138,7 @@ import { channelName, DEFAULT_TITLES } from '../shared/channel-name';
 import { hiddenSeatIds } from '../shared/table-seats';
 import { TelemetryService, totalTokens } from './services/hub/telemetry';
 import { AutoMemory, codexInstructions, projectMemoryKey } from './services/hub/auto-memory';
+import { claudeSkillRules, skillFolder, skillNote } from './services/hub/skills';
 import { GEMINI_PLUGIN, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin } from './services/hub/gemini-plugin';
 import { setBackupRoot } from './services/hub/file-backups';
 import { isAgentConfig, isBuiltInAgent, isChatRun } from '../shared/types';
@@ -159,6 +161,8 @@ app.setName('Trace');
 if (process.platform === 'darwin' && !app.isPackaged && homedir() !== os.userInfo().homedir) app.commandLine.appendSwitch('use-mock-keychain');
 const profileRoot = app.commandLine.getSwitchValue('user-data-dir') || app.getPath('userData');
 const storageRoot = resolveStorageRoot(storageBase, profileRoot);
+/** Files sent for a chat (chat/attachments.ts): in the profile, so no backup or sync carries them. */
+const attachmentRoot = path.join(profileRoot, 'attachments');
 /** The system's encryption (DPAPI on Windows, the Keychain on a Mac) for secrets Trace keeps: screen-sharing passwords, outgoing webhooks' signing secrets. */
 /** This computer's tailnet's addresses as last read for bots' webhooks, and when. */
 let tailnetRead: { at: number; addresses: string[] | null } | null = null;
@@ -484,6 +488,9 @@ function savePorts() { try { writePorts(runnerPlace(storageRoot), { attention: a
 let stopChannelsOnQuit = false;
 /** The channel-tools MCP server's private file for each run (Claude's settings file, Codex's address file; a custom agent's is one or the other), removed when the run ends. A run taken up after a restart is listed again (onAdopted). */
 const channelToolFiles = new Map<string, string>();
+/** The skill Trace gives every agent (hub/skills.ts), unless Settings → Agents turned it off; read at each launch. */
+const watchSkill = () => preference((saved) => saved.watchVideos !== false, true) ? skillFolder() : null;
+const watchNote = () => { const folder = watchSkill(); return folder ? skillNote(folder) : null; };
 /**
  * Trace's agy plugin (gemini-plugin.ts), written or pointed at this Trace before each Gemini launch. False when it could
  * not be, or the person turned it off in agy: the channel then starts without shared memory and channel tools, said once.
@@ -492,7 +499,7 @@ const geminiNoticed = new Set<string>();
 function geminiPluginReady(profile?: string): boolean {
   const root = profile ? path.join(claudeProfiles.forProvider('gemini').directory(profile), '.gemini', 'config') : geminiConfigRoot();
   const say = (id: string, message: string) => { if (geminiNoticed.has(id)) return; geminiNoticed.add(id); reportStorageError(message); };
-  try { installGeminiPlugin({ executable: process.execPath, memoryServer: path.join(__dirname, 'services', 'hub', 'memory-server.js'), channelServer: path.join(__dirname, 'services', 'hub', 'channel-server.js') }, root); }
+  try { installGeminiPlugin({ executable: process.execPath, memoryServer: path.join(__dirname, 'services', 'hub', 'memory-server.js'), channelServer: path.join(__dirname, 'services', 'hub', 'channel-server.js') }, root, watchSkill()); }
   catch (error) { hostHealth?.record('gemini-plugin-failed'); say('failed', `Gemini channels start without shared memory and channel tools: Trace could not write its plugin for Gemini in ${path.join(root, 'plugins', GEMINI_PLUGIN)}${error instanceof HubError ? ` (${error.message})` : ''}. Check that this folder can be written, then start the channel again.`); return false; }
   if (geminiPluginOff(root)) { say('off', 'Gemini channels start without shared memory and channel tools, because Trace’s plugin is turned off in Gemini. Run agy plugin enable trace to turn it back on.'); return false; }
   return true;
@@ -624,6 +631,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
 }, onReplay: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner)); },
   // A chat's name is the window's to give; phones and linked computers read it from the channel list.
+  saveAttachment: (name, data) => saveAttachment(attachmentRoot, name, data),
   onTopic: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, envelope, windowOf(owner)); }, channelTitle: (sessionId) => storage?.load()?.sessions.find((session) => session.id === sessionId)?.title ?? null, geminiKnown: (profile) => geminiConversations(geminiAccountHome(profile), 500).map((item) => item.id), geminiConversation: (cwd, since, known, profile) => geminiConversationSince(cwd, since, known, geminiAccountHome(profile)), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.accountProfileId); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id, provider) => (id && provider ? claudeProfiles.forProvider(provider) : claudeProfiles).environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   onStopping: (engine) => hostHealth?.record('cli-stopping', engine),
@@ -675,7 +683,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // each registration makes a new secret.
   // A side chat (a read-only copy of a Claude conversation or a Codex thread) gets neither the channel tools nor shared
   // memory: it would otherwise write handoffs and message channels from a question the main chat never sees.
-  const side = isSideConfig(config);
+  const side = isSideConfig(config); const skill = side ? null : watchSkill();
   // A bot's chat, or a side chat copied from one, keeps to the bot's own skills and apps unless its switch lets in the
   // rest (docs/bots.md, section 15); its shared memory then always comes as Trace's own --mcp-config file.
   const ownBot = config.engine === 'claude' || config.engine === 'codex' ? launchBot(run.sessionId, config, run.cwd) : null;
@@ -693,7 +701,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     // owner's decisions of 2026-11-25). A rule for a server this run does not have matches nothing.
     // A bot's chat that takes messages from Discord goes without them (docs/bots.md, section 19).
     const discordTalk = Boolean(ownBot && config.engine === 'claude' && talksFromDiscord(bots?.extra.discord(ownBot.id)));
-    const allow = [...claudeSafeRules(permissionLevel(config), preference((saved) => saved.safeActions !== false, true), discordTalk), ...(toolsUrl && info.supportsMcpConfig ? claudeLookOnlyRules() : []), ...(info.supportsMcpConfig && !side ? claudeMemoryRules() : [])];
+    const allow = [...claudeSafeRules(permissionLevel(config), preference((saved) => saved.safeActions !== false, true), discordTalk), ...(toolsUrl && info.supportsMcpConfig ? claudeLookOnlyRules() : []), ...(info.supportsMcpConfig && !side ? claudeMemoryRules() : []), ...(skill ? claudeSkillRules(skill) : [])];
     if (url) { launch.args.push('--settings', claudeAttentionSettings(url, supportsSessionHook(info.version) ? systemCurl() : null, statusLine, allow)); Object.assign(launch.env, withLoopbackNoProxy({ ...process.env, ...launch.env })); }
   }
   if (config.engine === 'codex' && info.supportsConfig) for (const value of CODEX_ATTENTION_CONFIG) launch.args.push('--config', value);
@@ -726,9 +734,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     else channelTools.unregister(run.runId);
   }
   // A bot's chat (docs/bots.md, section 3): its system prompt joins the launch's, and a Claude Code bot's apps join the
-  // --mcp-config list, which stays last.
+  // --mcp-config list, which stays last. Any other channel is told of Trace's skill the same way (a bot's prompt has it).
   const bot = side ? null : ownBot;
   let args = launch.args;
+  if (skill && !bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) args = withBotPrompt(config.engine, args, skillNote(skill), (text) => codexInstructions(run.cwd, text));
   if (bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) {
     args = withBotPrompt(config.engine, args, bots!.promptFor(bot), (text) => codexInstructions(run.cwd, text));
     if (config.engine === 'claude' && info.supportsMcpConfig) try { args = withBotApps(args, bot.apps, path.join(storageRoot, 'bots', bot.id)); } catch { /* Started without its apps. */ }
@@ -824,6 +833,7 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
       const memory = autoMemory?.customMemory(run.cwd) ?? null; if (memory) { servers['coding-hub-memory'] = memory.server; instructions = memory.context; }
       // A bot's chat: its system prompt, where the definition takes instructions (docs/bots.md, section 3).
       const bot = config.chat ? bots?.botOfChat(run.sessionId) : null; if (bot) instructions = [bots!.promptFor(bot), instructions].filter(Boolean).join('\n\n');
+      else instructions = [watchNote(), instructions].filter(Boolean).join('\n\n') || null;
       const toolsUrl = channelTools.register(run.runId);
       // Servers given as arguments (codex-toml) name a private file that holds the address, never the address, as Codex's do (prepareLaunch).
       let toolsEnv: Record<string, string> | null = toolsUrl ? { CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } : null;
@@ -1172,7 +1182,7 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-add') { await linked.add(request.id, request.engine, request.chat === true && (request.engine === 'claude' || request.engine === 'codex' || request.engine === 'gemini'), request.agent, request.directory, request.like); return null; }
   if (request.action === 'linked-agents') return linked.agents(request.id);
   if (request.action === 'linked-projects') return linked.projects(request.id);
-  if (request.action === 'linked-chat') { await linked.chat(request.id, request.request); return null; }
+  if (request.action === 'linked-chat') return linked.chat(request.id, request.request);
   if (request.action === 'linked-chat-history') return linked.chatHistory(request.id, request.sessionId);
   if (request.action === 'linked-history') return linked.history(request.id);
   if (request.action === 'linked-work') return linked.work(request.id, request.family, parseWork(request.family, request.request));
@@ -1258,7 +1268,8 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
     models = modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model || defaults?.model);
   } else models = modelChoices({ engine: 'gemini', models: (await within(modelCatalog.gemini({ action: 'gemini-models', profileId: config.accountProfileId })))?.models ?? [] });
   const agent = config.engine === 'custom' ? { name: customAgents?.look(config.agentId)?.name ?? config.agentId, ...customAgents?.settings(config.agentId, isChatRun(config)) ?? { models: false, permissions: false } } : null;
-  return { ...base, permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : config.engine === 'claude' ? { effort: config.effort ?? null } : {}), ...(defaults ? { defaults } : {}), models, ...(agent ? { agent } : {}) };
+  const live = manager.takesModel(sessionId);
+  return { ...base, ...(live ? { live } : {}), permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : config.engine === 'claude' ? { effort: config.effort ?? null } : {}), ...(defaults ? { defaults } : {}), models, ...(agent ? { agent } : {}) };
 }
 /** A linked computer (or a phone allowed to) adds a channel here: the window adds it to this computer's workspace, as + Channel does. */
 function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: string, directory?: string, account?: string | null): Promise<void> {
@@ -1702,6 +1713,7 @@ else app.whenReady().then(() => {
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu()));
   // The kept process lister starts a few seconds in, so the first Stop does not wait for PowerShell to start (windows-tree.ts).
   setTimeout(() => warmProcessList(), 5000).unref?.();
+  void clearAttachments(attachmentRoot);
   try { const dumps = path.join(storageRoot, 'crash-dumps'); fs.mkdirSync(dumps, { recursive: true, mode: 0o700 }); app.setPath('crashDumps', dumps); crashReporter.start({ uploadToServer: false, ignoreSystemCrashHandler: false }); void pruneCrashDumps(dumps).catch(() => {}); }
   catch { hostHealth.record('crash-dump-setup-unavailable'); }
   try { storage = new WorkspaceStorage(storageRoot, reportStorageError); }
@@ -1969,6 +1981,7 @@ else app.whenReady().then(() => {
     runner: () => { const held = runner(); return held instanceof BackgroundRunner ? held : null; },
     // A superseded note (a retired lesson) and the retiring note are left out (docs/bots.md, section 12).
     memoryTitles: (key) => liveTitles(hub?.memory.list(key) ?? []),
+    skill: watchNote,
     writeMemory: (key, title, content, supersedes) => { if (!hub) return; refuseDataWrite(); return (hub.execute({ action: 'memory-write', project: key, title: title.slice(0, 200), content: content.slice(0, 60000), author: 'human', ...(supersedes ? { supersedes } : {}) }) as MemoryNote).id; },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
     // Phones that turned alerts on (docs/bots.md, section 14); quiet hours, dedupe and caps are the bots' (bots/notify.ts).
@@ -2153,7 +2166,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       if (quietHours !== undefined) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); await bots.execute({ action: 'bot-quiet-hours', quiet: quietHours && { from: quietHours.from, to: quietHours.to, timezone: bots.extra.quiet()?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } }); }
       if (Object.values(preferences).some((value) => value !== undefined)) { hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), preferences) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); } },
     add: (engine, chat, like, agent, directory) => { if (directory && !remoteProjects().some((project) => folderKey(project.directory) === folderKey(directory))) return Promise.reject(new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects. Open it as a project in Trace on the computer first.')); return addChannel(engine, chat, like, agent, directory); }, projects: () => remoteProjects(), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
-    chat: (request) => turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
+    chat: async (request) => await turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on
     // Windows, Ctrl+V on a Mac), so the pasted image is put there first, as a paste here would.
     pasteImage: async (reference, data) => {
@@ -2777,7 +2790,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too), and those marked finished.
   handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { const ids = z.array(z.string().min(1).max(100)).max(MAX_CHANNELS); const told = z.object({ sessionIds: ids, ready: ids.optional(), review: ids.optional(), finished: ids.optional() }).strict().parse(payload); finishedChannels = told.finished ?? []; remote?.setDone(told.sessionIds); remote?.setTurns(told.ready ?? [], told.review ?? []); remote?.setFinished(finishedChannels); return null; });
   // A message that starts a turn goes once Undo's snapshot is taken (turnGate).
-  handle(IPC_CHANNELS.chat, async (owner, payload) => { const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId; if (typeof sessionId === 'string') await turnGate.deliver(sessionId, startsTurn(payload), () => manager.chat(owner, payload)); else manager.chat(owner, payload); return null; });
+  handle(IPC_CHANNELS.chat, async (owner, payload) => { const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId; return (typeof sessionId === 'string' ? await turnGate.deliver(sessionId, startsTurn(payload), () => manager.chat(owner, payload)) : await manager.chat(owner, payload)) ?? null; });
   handle(IPC_CHANNELS.resizeSession, (owner, payload) => {
     const parsed = resizeSessionSchema.safeParse(payload);
     // A channel a phone is showing keeps the phone's size; the desktop's new size is applied when the phone lets go.

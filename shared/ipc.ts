@@ -202,7 +202,7 @@ export interface CodingHubHost {
   /** A desktop notification was clicked: open what it is about. */
   onAlertClick(listener: (target: AlertTarget) => void): () => void;
   /** A chat channel: send a message (with images), answer an approval, or interrupt the reply. */
-  chat(request: ChatRequest): Promise<HostResult<null>>;
+  chat(request: ChatRequest): Promise<HostResult<{ path: string } | null>>;
   onChatEvent(listener: (envelope: ChatEnvelope) => void): () => void;
   /** A linked computer asks this window to start, stop or restart a channel, or add one; answer with finishRemoteControl. */
   onRemoteControl(listener: (request: RemoteControlRequest) => void): () => void;

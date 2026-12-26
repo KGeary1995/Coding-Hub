@@ -35,7 +35,8 @@ import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
 import { cleanTopic, goodTopic, TOPIC_ASKS, TOPIC_EVERY, TOPIC_ID, topicContext, topicPrompt } from '../chat/topic';
 import { suggest, suggestionPrompt, type SuggestEngine, type SuggestionUsage } from '../chat/suggest';
 import type { Executable } from './discovery';
-import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type StopBy } from '../../../shared/chat';
+import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type ChatImage, type ModelChange, type RoundTableState, type StopBy } from '../../../shared/chat';
+import { effortLabel, isClaudeEffort, withModel } from '../../../shared/model-name';
 import { HERMES_ID } from '../../../shared/hermes';
 import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
@@ -251,6 +252,8 @@ export const HOST_OWNER = 0;
 
 /** What the window needs of a kept chat once its journal is replayed: its conversation and model, a refused change of permissions, its context window, and the approvals still open. */
 /** `live`: starts hearing the chat; called once the window has the run, as it hands over output held since the journal at once. */
+/** What a chat said of itself as it opened, with a model or effort it took since. */
+const readyWith = (ready: ChatEvent, change: ModelChange): ChatEvent => { if (ready.type !== 'ready') return ready; const { effort: before, ...rest } = ready; const effort = change.effort === undefined ? before : effortLabel(change.effort); return { ...rest, ...(change.model ? { model: change.model } : {}), ...(effort ? { effort } : {}) }; };
 interface Replayed { ready?: ChatEvent; permissions?: ChatEvent; contextWindow?: ChatEvent; commands?: ChatEvent; open: Map<string, ChatEvent>; live?: () => void }
 /** What Needs you says for an approval or a question, cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes. */
 /** How much each level lets an agent do without asking (Auto: Claude's classifier approves, so above Allow edits). */
@@ -372,6 +375,7 @@ export class PtyManager {
       chatHistory?: (config: CLIEngineConfig) => Promise<Extract<ChatEvent, { type: 'history' }>> | Extract<ChatEvent, { type: 'history' }> | null;
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
       thumbnails?: (images: ChatImage[]) => Promise<string[]>;
+      /** Keeps a file sent for a chat, and says where (chat/attachments.ts). */ saveAttachment?: (name: string, data: string) => Promise<string>;
       /** The Gemini CLI conversation a run in `cwd` started at `since` (ms) wrote to, when agy did not print it. */
       geminiConversation?: (cwd: string, since: number, known: ReadonlySet<string>, profileId?: string) => string | null;
       /** The IDs of the conversations agy already had when a run started: none of them is that run's (tests replace it). */
@@ -404,7 +408,7 @@ export class PtyManager {
   notifyAttention(runId: string, message: string, kind: AttentionKind) {
     const run = [...this.runs.values()].find((candidate) => candidate.session.runId === runId);
     if (!run || run.finished) return;
-    run.screen?.asked();
+    run.screen?.asked(); this.unsettle(run);
     this.flush(run);
     this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId, message, kind, at: new Date().toISOString() });
     this.reportTurn(run);
@@ -540,6 +544,8 @@ export class PtyManager {
    * Whether quitting leaves a run going in the background runner: a held run, except a chat at a Round Table, which stops
    * as a chat Trace runs itself does (its table's state between seats is not kept, so it opens again from its saved table).
    */
+  /** Whether a chat takes another model or effort while it runs, for the phone's and a linked computer's settings. */
+  takesModel(sessionId: string): boolean { const run = this.runs.get(sessionId); return Boolean(run?.chat?.setModel && !run.finished && run.session.engine !== 'custom' && !this.leadsTableOrSeat(run.session.runId)); }
   private keeps(run: ManagedRun) { return run.held === true && !(run.chat && this.leadsTableOrSeat(run.session.runId)); }
   /** Channels in the background runner, which keep running when Trace quits (unless stopped); a start still on its way may become one. */
   /**
@@ -803,14 +809,14 @@ export class PtyManager {
     // clear a "needs you" once they work again (rules after herdr's), or once the form they showed is gone (declined).
     if ((session.engine === 'claude' || session.engine === 'codex') && !process.env.CODING_HUB_NO_SCREEN_STATE) run.screen = new ScreenReader(session.engine, pty.cols, pty.rows, () => run.title ?? '', (change, message) => {
       if (run.finished) return;
-      if (change === 'working' || change === 'resolved') { run.workingAt = Date.now(); if (run.settle) { clearTimeout(run.settle); run.settle = undefined; } this.reportTurn(run); }
+      if (change === 'working' || change === 'resolved') { run.workingAt = Date.now(); this.unsettle(run); this.reportTurn(run); }
       if (change === 'resolved') { this.notifyResolved(run.session.runId); return; }
       // A form declined, the idle box back: answered, and the turn ends once the run stays quiet (settledTurn), so the
       // next Enter starts a turn and Undo takes its snapshot (midTurn).
       if (change === 'closed') { this.notifyResolved(run.session.runId); this.settledTurn(run); return; }
       if (change === 'working') return;
       if (change === 'settled') { this.settledTurn(run); return; }
-      this.flush(run); this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId: run.session.runId, message: message ?? 'Waiting for your answer', kind: 'screen', at: new Date().toISOString() });
+      this.unsettle(run); this.flush(run); this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId: run.session.runId, message: message ?? 'Waiting for your answer', kind: 'screen', at: new Date().toISOString() });
     });
   }
 
@@ -858,6 +864,7 @@ export class PtyManager {
         if (!quiet) { run.suggesting?.cancel(); run.suggesting = undefined; this.asked(run, event.text); this.capSend(run, event.text); }
         run.turnOpen = true; run.stopped = false;
       }
+      if (event.type === 'model') { if (run.config) run.config = withModel(run.config, event); if (run.ready) run.ready = readyWith(run.ready, event); if (shown.ready) shown.ready = readyWith(shown.ready, event); }
       if (tape) { if (event.type === 'ready') shown.ready = event; else if (event.type === 'permissions') shown.permissions = event; else if (event.type === 'context-window') shown.contextWindow = event; else if (event.type === 'commands') shown.commands = event; }
       if (quiet) {
         if (event.type === 'done') { run.turnOpen = false; run.stopped = false; }
@@ -1017,6 +1024,7 @@ export class PtyManager {
     else if (action.do === 'read-only') chat.setReadOnly(action.value);
     else if (action.do === 'strict') { chat.strictAsk?.(action.value); run.strict = action.value; }
     else if (action.do === 'title') chat.title?.(action.id, action.context);
+    else if (action.do === 'model') chat.setModel?.({ ...(action.model ? { model: action.model } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}) });
   }
 
   /**
@@ -1129,7 +1137,7 @@ export class PtyManager {
   }
 
   /** The window's messages, approvals and interruptions for a chat run. */
-  chat(owner: number, payload: unknown) { this.chatRequest(payload, false, (reference) => this.ownedRun(owner, reference)); }
+  chat(owner: number, payload: unknown) { return this.chatRequest(payload, false, (reference) => this.ownedRun(owner, reference)); }
   /**
    * The same from a paired phone or linked computer: the run is reached by its reference rather than through a window,
    * and what it causes goes to the owning window as if sent there. Whether the device may open a Round Table is the
@@ -1188,7 +1196,7 @@ export class PtyManager {
     return run.chat.pendingFile?.(requestId);
   }
   chatRemote(payload: unknown) {
-    this.chatRequest(payload, true, (reference) => {
+    return this.chatRequest(payload, true, (reference) => {
       const run = this.runs.get(reference.sessionId);
       if (!run || run.session.runId !== reference.runId) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.');
       return run;
@@ -1221,13 +1229,14 @@ export class PtyManager {
     if (engine === 'claude' || engine === 'codex' && !/^\/reset$/i.test(word)) throw new HubError('CLEAR_HERE', `${word} starts a new conversation only from this chat on the computer it runs on, sent on its own (no words or pictures). It was not sent.`);
   }
   /** `remote`: from a phone or linked computer, so the person's message is marked for the window to add (it did not send it). */
-  private chatRequest(payload: unknown, remote: boolean, find: (reference: { sessionId: string; runId: string }) => ManagedRun) {
+  private chatRequest(payload: unknown, remote: boolean, find: (reference: { sessionId: string; runId: string }) => ManagedRun): Promise<{ path: string }> | void {
     const parsed = chatRequestSchema.safeParse(payload);
     if (!parsed.success) throw new HubError('INVALID_CHAT', 'Invalid chat request.');
     const run = find(parsed.data); const owner = run.owner;
     if (!run.chat || run.finished) throw new HubError('NOT_CHAT', 'This channel is not a running chat.');
     if (run.stopping) throw new HubError('SESSION_STOPPING', 'This channel is stopping.');
     const request = parsed.data;
+    if (request.action === 'attach') { const keep = this.dependencies.saveAttachment; if (!keep) throw new HubError('ATTACH_UNAVAILABLE', 'This computer cannot take files for a chat right now.'); return keep(request.name, request.data).then((path) => ({ path }), () => { throw new HubError('ATTACH_FAILED', 'The file could not be saved on the computer. Check its free space.'); }); }
     // Whatever would make this chat work: a message, a compact, and at a Round Table it leads a message to the table, an approved plan, a next step, another review, or a waiting message sent on.
     if (request.action === 'send' || request.action === 'table-send' || request.action === 'compact' || request.action === 'table-continue' || request.action === 'table-review-again' || request.action === 'table-plan' && request.approve || request.action === 'table-waiting' && request.send) this.dependencies.refuseSend?.(request.sessionId);
     if (request.action === 'send') {
@@ -1270,6 +1279,14 @@ export class PtyManager {
       // During a routine's turn the person's choice is what the chat goes back to; only a lower one applies at once.
       if (run.restoreLevel !== undefined) { run.restoreLevel = level; if (LEVEL_RANK[level] < LEVEL_RANK[run.chat.permissions()]) run.chat.setPermissions(level); }
       else run.chat.setPermissions(level);
+    }
+    else if (request.action === 'model') {
+      // As permissions: a phone or linked computer changes it through the channel's settings, for which it needs that permission.
+      if (remote) throw new HubError('MODEL_LOCAL', 'Change this chat’s model in its channel settings.');
+      if (!run.chat.setModel || run.session.engine === 'custom') throw new HubError('MODEL_RUNNING', `${run.agentName ?? 'This agent'} changes its model only while the channel is stopped.`);
+      if (this.leadsTableOrSeat(request.runId)) throw new HubError('MODEL_TABLE', 'At a Round Table, change each agent’s model with Seats on the table’s bar.');
+      if (run.session.engine === 'claude' && request.effort && !isClaudeEffort(request.effort)) throw new HubError('MODEL_EFFORT', 'Choose a Claude Code effort level.');
+      run.chat.setModel({ ...(request.model ? { model: request.model } : {}), ...(request.effort !== undefined ? { effort: request.effort } : {}) });
     }
     else if (request.action === 'table-open') {
       // Every seat's run belongs to the window that shows the table; the lead's own entry (if listed) is this chat.
@@ -1445,17 +1462,20 @@ export class PtyManager {
   /**
    * The screen showed the agent stop working (screen-reader.ts): the turn has ended if the run stays quiet, the screen
    * does not show it working again, and the CLI's own signal (a hook, a notification) did not say so already. Only then
-   * does Trace end the turn itself, so a missed hook still ends it, and a pause between steps does not (1.43.0).
+   * does Trace end the turn itself, so a missed hook still ends it, and a pause between steps does not (1.43.0). A run
+   * that wrote in the meantime is looked at again once it has been quiet as long: up to 1.101.0 it was looked at once, so
+   * a screen still being drawn half a second after its form closed left the turn open for good. Work or a question
+   * meanwhile ends the wait (unsettle).
    */
-  private settledTurn(run: ManagedRun) {
-    if (run.settle) clearTimeout(run.settle);
+  private settledTurn(run: ManagedRun, wait = SETTLED_MS) {
+    this.unsettle(run);
     run.settle = setTimeout(() => {
-      run.settle = undefined; if (run.finished || !run.screen) return;
-      const since = run.workingAt ?? 0;
-      if (Date.now() - run.screen.wroteAt < SETTLED_MS - 500 || (run.turnEndAt ?? 0) >= since) return;
+      run.settle = undefined; if (run.finished || !run.screen || (run.turnEndAt ?? 0) >= (run.workingAt ?? 0)) return;
+      const quiet = Date.now() - run.screen.wroteAt; if (quiet < SETTLED_MS - 500) { this.settledTurn(run, SETTLED_MS - quiet); return; }
       this.notifyResolved(run.session.runId, true);
-    }, SETTLED_MS); run.settle.unref?.();
+    }, wait); run.settle.unref?.();
   }
+  private unsettle(run: ManagedRun) { if (run.settle) clearTimeout(run.settle); run.settle = undefined; }
 
   /** A custom run's status reader: waiting is a notice, its going away answers it, and a turn's end is `finished`. */
   private customReader(run: ManagedRun, status: AgentDefinition['status'] | null, cols: number, rows: number) {

@@ -1,5 +1,25 @@
 ## What's new
 
+1.102.0 lets agents watch and listen to videos, takes files of any kind, and lets you change a chat's model and effort while it runs.
+
+**Videos and recordings**
+
+- **Give any agent a video and it goes through it frame by frame**: Claude Code, Codex, Gemini, agents you added, and bots. Every frame is read, and each one that differs is put in front of the agent with its time, so something shown for a single frame is not skipped. Words, how they are said, and other sounds are listed beside the pictures.
+- **Long videos use a lot of your plan.** The agent gets an overview first, then goes through every frame part by part. Before a very long one it says how much there is and asks.
+- **It needs ffmpeg and Python** on that computer, and asks before installing either. Hearing words needs a Mac with macOS 26 and Apple's command line tools. On Windows it reads captions, and only Gemini hears the sound.
+- **Turn it off** in **Settings → Agents → What agents may do → Let agents watch and listen to videos**.
+
+**Chats**
+
+- **Change the model and effort from the message box**, while the chat runs. Claude Code switches at once, Codex and Gemini from your next message.
+- **Attach files of any kind**, not only pictures, up to 10 a message: with the paperclip, or by pasting or dropping them. It works in every chat, on the start screen, on the phone and in another computer's chats.
+- **The message box is bigger**, on a row of its own, with **Add agents** under it.
+- **A chat keeps running through an update after a very long reply.** One very long reply used to end the record Trace takes a chat up from, so the chat was started again.
+- **A terminal's turn ends when it should** after you answer a question on its screen.
+- **A Round Table's controls stay in view** when you choose an agent's own conversation. In some window sizes they folded away, with the way back in them.
+
+**Not tested yet.** Attached files in a chat on a real Windows computer, and agents watching a video there. An agent can still misread a small picture, so ask it to look again at anything that matters.
+
 1.101.0 makes the sidebar quieter, names chats by what they are about, and lets you remove a computer you no longer use.
 
 **The sidebar**

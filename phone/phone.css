@@ -76,7 +76,7 @@ button.small { position: relative; min-height: 36px; padding: 0 12px; font-size:
 button.small::after { content: ""; position: absolute; inset: -4px 0; }
 button.icon-only { width: 36px; padding: 0; } button.icon-only svg { width: 16px; height: 16px; }
 /* An attached image's remove button stays a small circle (src/styles/chat.css), with a larger area around it to tap. */
-.chat-attachments button { min-height: 0; } .chat-attachments button::after { content: ""; position: absolute; inset: -12px; }
+.chat-attachments button { min-height: 0; } .chat-attachments button::after { content: ""; position: absolute; inset: -12px; } .chat-files button::after { inset: -12px; }
 
 /* ---------- Fields. 16 px text, not 13: below 16 px, iPhone Safari zooms the page into a field when it is tapped. ---------- */
 :where(input:not([type="checkbox"], [type="radio"]), select, textarea):where(:not(.phone-chat *)) { width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg); font: 400 max(16px, calc(16 * var(--u)))/calc(20 * var(--u)) var(--tr-font-ui); }

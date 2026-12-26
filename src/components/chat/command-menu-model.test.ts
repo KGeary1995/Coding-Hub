@@ -34,7 +34,7 @@ describe('the commands a chat lists', () => {
   it('Codex: Trace’s /compact and /clear, and its terminal’s commands greyed with what to do instead', () => {
     const list = chatCommands({ engine: 'codex', agent: 'Codex', reported: undefined, aside: true });
     expect(list.map((command) => [command.name, command.use])).toEqual([['btw', 'trace'], ['compact', 'trace'], ['clear', 'trace'], ['model', 'terminal'], ['status', 'terminal'], ['diff', 'terminal'], ['review', 'terminal'], ['init', 'terminal'], ['mcp', 'terminal']]);
-    expect(list.find((command) => command.name === 'model')?.note).toBe('/model works only in Codex’s terminal. Choose the model under Settings on this channel’s tile.');
+    expect(list.find((command) => command.name === 'model')?.note).toBe('/model works only in Codex’s terminal. Choose the model and effort beside the message box.');
   });
   it('an ACP agent (Hermes, Gemini): its own commands as it listed them, and none before it does', () => {
     const hermes = chatCommands({ engine: 'custom', agent: 'Hermes Agent', reported: [{ name: 'compress', description: 'Compress conversation context', source: 'agent' }, { name: 'steer', description: 'Inject guidance', source: 'agent', hint: 'guidance for the active turn' }], aside: true });

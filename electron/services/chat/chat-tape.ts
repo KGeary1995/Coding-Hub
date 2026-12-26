@@ -1,4 +1,4 @@
-import type { ChatImage, StopBy } from '../../../shared/chat';
+import type { ChatImage, ModelChange, StopBy } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import { JOURNAL_BYTES, type JournalEntry } from '../runner/journal';
 import type { ChatStream, StreamState } from './claude-stream';
@@ -21,6 +21,10 @@ import type { ChatStream, StreamState } from './claude-stream';
  * A chat used all day would outgrow the journal (JOURNAL_BYTES), so once CHECKPOINT_BYTES have gone by, the next moment
  * with nothing under way is a checkpoint: the stream's state as plain values, which the runner puts in place of everything
  * before it. A replay then starts from that state.
+ *
+ * The runner cannot say whether it took a checkpoint. One of a record it has dropped is refused while there is output Trace
+ * had not read when it was made (Claude Code's last line, right after a reply's end, often is). So near the cap and past it,
+ * a checkpoint is made at every quiet line, and counts only once nothing has come after it for CHECKPOINT_SETTLES_MS.
  */
 
 /** What Trace did to a chat's stream, as a note says it. `timer`: a timer the stream set went off (its number, from 1). `table`: the chat sat at a Round Table, whose state a replay cannot rebuild. */
@@ -28,10 +32,12 @@ export type ChatAction =
   | { do: 'start' } | { do: 'send'; text: string; images: ChatImage[] } | { do: 'compact' } | { do: 'interrupt'; by?: StopBy }
   | { do: 'answer'; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string>; reason?: string }
   | { do: 'checkpoint'; state: ChatCheckpoint }
-  | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'title'; id: string; context: string } | { do: 'timer'; n: number } | { do: 'table' };
+  | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'title'; id: string; context: string } | ({ do: 'model' } & ModelChange) | { do: 'timer'; n: number } | { do: 'table' };
 
 /** How much a chat's journal grows before its next quiet moment is a checkpoint: an eighth of JOURNAL_BYTES, so a short chat is replayed whole and a long reply still has room. */
 export const CHECKPOINT_BYTES = 4 * 1024 * 1024;
+/** How long after a checkpoint near the cap, or past it, no output may come for it to count as taken: output the runner had read by then arrives well within it. */
+export const CHECKPOINT_SETTLES_MS = 1000;
 /** Raised when a saved field of a stream changes its meaning: a checkpoint of another version is not taken up. */
 export const CHECKPOINT_VERSION = 1;
 /** A chat at a quiet moment. `ids`, `timers`, `watches`: how many its seed and its tape had made. `shown`: what the window needs again, PtyManager's own. */
@@ -65,6 +71,8 @@ export class ChatTape {
   private replaying: { written: string[]; timers: Map<number, Timer> } | null = null;
   /** Timers set and not gone off, and what the journal has grown by since its start or last checkpoint. */
   private armed = new Set<Timer>(); private grown = 0; private table = false;
+  /** A checkpoint not yet known to be taken: what the journal had grown by when it was made. */
+  private trying: { grown: number } | null = null;
   /**
    * `checkpoint`: sends one to the runner (false: that runner has none, and the journal is kept whole as before), with the
    * chat's own `ids`, and what `shown` gives for the window, null while the chat is not at rest for Trace.
@@ -78,7 +86,13 @@ export class ChatTape {
     if (!this.saving || this.replaying || this.table || this.grown < CHECKPOINT_BYTES || this.armed.size) return;
     const state = stream.save?.(); const shown = state ? this.saving.shown() : null; if (!state || !shown) return;
     const action: ChatAction = { do: 'checkpoint', state: { v: CHECKPOINT_VERSION, stream: state, ids: this.saving.ids.count, timers: this.timerCount, watches: this.watchCount, shown } };
-    try { if (this.saving.checkpoint(this.bytes(action))) this.grown = 0; else this.saving = undefined; } catch { /* The runner went away: the run ends with it. */ }
+    const bytes = this.bytes(action);
+    try { if (!this.saving.checkpoint(bytes)) { this.saving = undefined; return; } } catch { return; /* The runner went away: the run ends with it. */ }
+    // Well below the cap the runner still has the record, even with output Trace has not read, so it takes the checkpoint.
+    if (this.grown <= JOURNAL_BYTES - CHECKPOINT_BYTES) { this.grown = bytes.length; return; }
+    const trying = this.trying = { grown: this.grown };
+    // After a stall the timer goes off before output that was waiting is read, so it is looked at once that has been.
+    setTimeout(() => setImmediate(() => { if (this.trying !== trying) return; this.trying = null; this.grown += bytes.length - trying.grown; }), CHECKPOINT_SETTLES_MS).unref?.();
   }
   private bytes(action: ChatAction) { const at = Buffer.alloc(6); at.writeUIntBE(Math.min(this.seen, 2 ** 48 - 1), 0, 6); return Buffer.concat([at, Buffer.from(JSON.stringify(action), 'utf8')]); }
 
@@ -107,7 +121,7 @@ export class ChatTape {
     let start = 0;
     while (start < data.length) {
       const end = data.indexOf('\n', start); const piece = end < 0 ? data.slice(start) : data.slice(start, end + 1);
-      const size = Buffer.byteLength(piece, 'utf8'); start += piece.length; this.seen += size; this.grown += size; stream.push(piece); if (end >= 0) this.save(stream);
+      const size = Buffer.byteLength(piece, 'utf8'); start += piece.length; this.seen += size; this.grown += size; this.trying = null; stream.push(piece); if (end >= 0) this.save(stream);
     }
   }
 
@@ -126,6 +140,7 @@ export class ChatTape {
       push: (data) => this.push(stream, data),
       ...(stream.restore ? { restore: (state: StreamState) => stream.restore!(state) } : {}),
       ...(stream.awaiting ? { awaiting: () => stream.awaiting!() } : {}),
+      ...(stream.setModel ? { setModel: (change: ModelChange) => { this.record({ do: 'model', ...change }); stream.setModel!(change); } } : {}),
       ...(stream.compact ? { compact: () => { this.record({ do: 'compact' }); return stream.compact!(); } } : {}),
       ...(stream.strictAsk ? { strictAsk: (value: boolean) => { this.record({ do: 'strict', value }); stream.strictAsk!(value); } } : {}),
       ...(stream.title ? { title: (id: string, context: string) => { this.record({ do: 'title', id, context }); stream.title!(id, context); } } : {}),

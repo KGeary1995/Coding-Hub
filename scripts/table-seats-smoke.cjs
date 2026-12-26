@@ -209,9 +209,17 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     const showSeat = bar.getByLabel("Show an agent's own conversation", { exact: true }); const seatNames = (await showSeat.locator('option').allTextContents()).slice(1);
     assert.ok(seatNames.length >= 2, `seats offered: ${seatNames}`); await showSeat.selectOption({ index: 1 });
     await chain.locator('.table-seated').filter({ hasText: `${seatNames[0]}'s own conversation` }).waitFor(); await showSeat.selectOption(''); await chain.locator('.table-seated').waitFor({ state: 'detached' });
+    const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+    // In a window just tall enough for the whole bar, a seat's line under it does not fold it, which hid Show, the way back
+    // (GitHub's Linux opens Trace at such a height).
+    const isFolded = async (height) => { await app.evaluate(({ BrowserWindow }, tall) => BrowserWindow.getAllWindows()[0].setSize(1280, tall), height); await sleep(200); return (await bar.getAttribute('class')).includes('folded'); };
+    let short = 640; let tall = 1200; if (await isFolded(short) && !await isFolded(tall)) {
+      while (tall - short > 4) { const middle = Math.round((short + tall) / 2); if (await isFolded(middle)) short = middle; else tall = middle; }
+      assert.equal(await isFolded(tall), false); await showSeat.selectOption({ index: 1 }); await chain.locator('.table-seated').waitFor(); await sleep(300);
+      assert.equal(await showSeat.isVisible(), true, 'Show stays in view while a seat\u2019s own conversation is shown'); await showSeat.selectOption(''); await chain.locator('.table-seated').waitFor({ state: 'detached' });
+    } else console.log('This screen is too small to try the bar at the height where it just fits.');
     // In a tile too short for it the bar folds, and it unfolds once there is room again: measured on resize, not on
     // every draw (1.30.3). Typing in the message box does not change it.
-    const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 520));
     await until(async () => (await bar.getAttribute('class')).includes('folded'), 'the hierarchy bar folds in a short tile', 15000);
     const box = chain.getByRole('textbox', { name: 'Message to the Round Table', exact: true }); await box.pressSequentially('abc'); await box.fill('');

@@ -181,7 +181,7 @@
   .chat-composer { padding-top: 4px; padding-bottom: 4px; }
   .chat-thread { padding-top: 8px; padding-bottom: 4px; gap: 8px; }
   .chat-input-row .chat-icon { width: 32px; height: 32px; }
-  .chat-input-row .chat-permissions { height: 32px; }
+  .chat-input-row .chat-permissions, .chat-composer .chat-input-row .chat-model { height: 32px; }
   /* Named with the composer: the box's own rule comes later in this file and would win. */
   .chat-composer .chat-input-row textarea { min-height: 32px; padding-top: 4px; padding-bottom: 4px; }
   .chat-latest { align-self: flex-end; }
@@ -205,6 +205,15 @@
 .chat-attachments button { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--tr-line-strong); border-radius: 50%; background: var(--tr-surface); color: var(--tr-fg-muted); }
 .chat-attachments button::after { content: ""; position: absolute; inset: -6px; } /* a 32 px area to hit (WCAG 2.5.8), as on the phone */
 .chat-input-row { display: flex; align-items: flex-end; gap: 8px; }
+/* Files of a message, by name (attach.tsx): in the message box each with its remove button, in the thread the name alone. */
+.chat-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.chat-files li { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 280px; height: 32px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); }
+.chat-files li > svg { flex: none; color: var(--tr-fg-dim); }
+.chat-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-files button { position: relative; flex: none; display: grid; place-items: center; width: 20px; height: 20px; min-height: 0; margin-right: -6px; padding: 0; border: 0; border-radius: var(--tr-r-small); background: transparent; color: var(--tr-fg-muted); }
+.chat-files button::after { content: ""; position: absolute; inset: -6px; }
+.chat-files button:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.chat-message.user .chat-files { justify-content: flex-end; } .chat-message.user .chat-user-text + .chat-files { margin-top: 8px; }
 /* The models after @Hermes- (MentionModels.tsx): a short list above the box, the chosen one marked. */
 .chat-mention-models { margin: 0; padding: 4px; list-style: none; max-height: 220px; overflow-y: auto; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); font: var(--tr-t-term); }
 .chat-mention-models li { padding: 4px 8px; border-radius: var(--tr-r-control); color: var(--tr-fg); cursor: pointer; }
@@ -249,8 +258,30 @@
 /* In a tile of 420 px or less the level shows only its mark (40 px, the level is its tooltip and name), so the box and Send
    keep one row: wrapped under the buttons (before 1.72) they took two rows and a chat in a small grid kept 40 px of its
    conversation. Under 300 px they still wrap. */
+/* The model and effort in use, as the level beside it is drawn; its menu opens over the page (RowMenu's Popup). */
+.chat-model { flex-shrink: 0; height: 40px; max-width: 220px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); }
+.chat-model > svg { flex: none; color: var(--tr-fg-dim); }
+.chat-model.asked .chat-model-words { opacity: .6; }
+.chat-model:hover:not(:disabled) { background: var(--tr-hover); }
+.chat-model-words { min-width: 0; display: inline-flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; }
+.chat-model-words > span { overflow: hidden; text-overflow: ellipsis; }
+.chat-model-words > small { font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.chat-model-menu { max-height: min(520px, calc(100vh - 16px)); overflow-y: auto; }
+.chat-model-menu .tr-menu-row { position: sticky; bottom: -4px; margin: 4px -4px -4px; flex-wrap: wrap; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--tr-line-faint); background: var(--tr-card); }
+.chat-model-menu .tr-menu-row-label { flex-basis: 100%; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.chat-model-menu .tr-menu-choices { flex-wrap: wrap; }
+/* Beside the message box (a chat under 420 px tall) the model keeps only its icon under 760 px, so the box keeps its width; on the row under it, under 660 px. */
+@container ((max-width: 760px) and (not (min-height: 420px))) or (max-width: 660px) { .chat-model { width: 40px; justify-content: center; padding: 0; } .chat-model-words, .chat-model > svg:last-child { display: none; } }
 @container (max-width: 420px) { .chat-permissions-wrap > select.chat-permissions { width: 40px; padding: 0; color: transparent; } .chat-permissions option { color: var(--tr-fg); } .chat-permissions-wrap > svg { left: 13px; } }
 @container (max-width: 300px) { .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions-wrap) textarea { flex-basis: calc(100% - 48px); } }
+/* A chat with the height for it: the box takes a row of its own, two lines tall, and its buttons stand under it with Stop and
+   Send at the right, as in Claude's and ChatGPT's apps (after 1.101.0; one row left it half the width). A shorter chat, a
+   bot's chat (two buttons) and the phone keep one row. */
+@container (min-height: 420px) {
+  .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; }
+  .chat-input-row:has(> .chat-permissions-wrap) textarea { order: -1; flex: 1 0 100%; min-height: 64px; }
+  .chat-input-row:has(> .chat-permissions-wrap) textarea + .chat-icon { margin-left: auto; }
+}
 .chat-input-row textarea { flex: 1; min-height: 40px; resize: none; padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-strong); font: 400 14px/22px var(--tr-font-ui); }
 .chat-input-row textarea::placeholder { color: var(--tr-fg-faint); opacity: 1; }
 /* A long hint stays on one line in a narrow tile: wrapped, it made the empty box grow and show a scroll bar. */
@@ -265,9 +296,9 @@
 .chat-icon.listening { border-color: var(--tr-danger); color: var(--tr-danger); }
 .chat-icon.stop, .chat-icon.stop:hover:not(:disabled) { border-color: var(--tr-danger); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-danger); }
 .chat-icon:disabled { opacity: .45; }
-/* A word beside an icon button's mark where the tile has room ("Add agents"); in a narrower tile the mark alone, its name and tooltip saying it. */
+/* A word beside an icon button's mark ("Add agents") on the row under the message box, where it is wide enough; elsewhere the mark alone, its name and tooltip saying it, so the box keeps its width. */
 .chat-icon-label { display: none; }
-@container (min-width: 760px) { .chat-icon:has(> .chat-icon-label) { width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; } .chat-icon-label { display: inline; font: var(--tr-t-control); } }
+@container (min-width: 760px) and (min-height: 420px) { .chat-icon:has(> .chat-icon-label) { width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; } .chat-icon-label { display: inline; font: var(--tr-t-control); } }
 @keyframes chat-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 /* Reduced motion: the dots and the streaming mark are opacity, not movement, so they keep pulsing as the loading cue; the chevrons' turn is a transform, which tokens.css leaves out of every transition then. */
 /* A terminal channel's whole conversation (TranscriptView), shown in place of its terminal. */
