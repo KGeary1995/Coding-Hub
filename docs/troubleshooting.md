@@ -37,6 +37,14 @@ A stall with no channel starting or ending around it, or many in a row, is worth
 
 **Check on a Mac:** `pmset -g assertions` lists Trace under `NoIdleSleepAssertion` while it holds, and `pmset -g log | grep "Entering Sleep"` says when the computer slept and why. If it was awake, `tailscale ping <phone>` shows whether the phone answers, how fast, and whether through a relay (`via DERP`), which is slower.
 
+### The phone app takes 10 seconds or more to open
+
+**Symptom:** the app opens blank or on **Reconnecting…** for a while each time, then says that a computer can't be reached and that the phone is connected straight to another one. Opening a channel waits again.
+
+**Cause:** the installed app belongs to the computer it was added from, and that computer is off. Up to 1.100.0 it was waited for each time: up to 3 seconds for the app, then 6 for each connection. Its alerts come only from that computer too, and so do new versions of the app: an app whose computer stays off keeps the old wait.
+
+**Fix:** add the app from the computer that is usually on: **Settings → Phone and computers → Phone access → Pair a phone** there, open the address on the phone, add it to the Home Screen, turn on alerts in it, and remove the old one. On the computer, turn on **Can start and stop agents** for the new pairing (it is off for each new one).
+
 ### "Trace could not start"
 
 Something failed while Trace was starting (`app.whenReady` in `electron/main.ts`), before it could open its window. Trace records `host-start-failed` in `~/.coding-hub/host-health.json` and quits, instead of running on with no window. Open it again; if it keeps happening, the events just before `host-start-failed` in that file show how far it got.
