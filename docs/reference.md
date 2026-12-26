@@ -408,7 +408,7 @@ Older Claude Code versions, `--bare`, or organisation settings that disable hook
 
 ## Continuous integration
 
-Every pull request runs **CI** (`.github/workflows/ci.yml`) on Linux: unit tests, release-path tests, the production build with type checks, the desktop smoke tests against fixture CLIs on a virtual display, and the memory server and real PTY checks. The full **Windows release candidate** workflow, including the installer build and install, upgrade and uninstall test, runs nightly on main when it changed, on ready pull requests labeled `windows`, and by hand; its installers are uploaded only for `main` and manual runs. **Release** publishes only a commit that candidate passed on. [development.md](development.md#what-ci-runs) has the details.
+A pull request from anyone but the repository's owner runs **CI** (`.github/workflows/ci.yml`) on Linux; the owner's are checked on their computer with `npm run check`, which covers the same: unit tests, release-path tests, the production build with type checks, the desktop smoke tests against fixture CLIs on a virtual display, and the memory server and real PTY checks. The full **Windows release candidate** workflow, including the installer build and install, upgrade and uninstall test, runs nightly on main when it changed, on ready pull requests labeled `windows`, and by hand; its installers are uploaded only for `main` and manual runs. **Release** publishes only a commit that candidate passed on. [development.md](development.md#what-ci-runs) has the details.
 
 ## Windows installer and updates (v1.2)
 

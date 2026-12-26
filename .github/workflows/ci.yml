@@ -1,10 +1,10 @@
 name: CI
-# Fast checks on every pull request push. The full Windows build and install test is in windows-release.yml, which runs
-# nightly when main changed, on pull requests labeled `windows`, and by hand.
+# Pull requests from everyone but the repository's owner, whose changes are checked on the owner's computer with
+# `npm run check` (the same checks, scripts/check.cjs): running them here again, and once more after the merge, only made
+# every change wait (the owner, 2026-12-26). By hand for any branch. Windows is in windows-release.yml.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -12,6 +12,7 @@ permissions:
   contents: read
 jobs:
   linux:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login != github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -56,15 +57,3 @@ jobs:
           npm run typecheck
           npm test
           npm run test:trace
-  # The skill's script on Windows, where most installs are; it needs neither the app nor npm.
-  skill-windows:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Watch-and-listen skill
-        shell: pwsh
-        run: |
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress | Select-Object -Last 3 }
-          python skills/watch-and-listen/tests/test_watch.py
-          exit $LASTEXITCODE

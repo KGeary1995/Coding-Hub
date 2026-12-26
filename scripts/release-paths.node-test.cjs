@@ -135,6 +135,17 @@ test('auto-release and the nightly run repeat no Windows check that already pass
   assert.ok(asked >= 0 && asked < start && start < checked && checked < script.indexOf('gh workflow run release.yml'), 'asked before the candidate is started, and again before Release is');
   const { changed } = flow('windows-release.yml').jobs; assert.ok(changed.steps.some((step) => asksCandidate.test(step.run ?? ''))); assert.equal(changed.permissions.contents, 'read');
 });
+test('a push to main starts the release steps by itself, and the owner’s pull requests are not checked twice', () => {
+  const release = flow('auto-release.yml'); assert.deepEqual(release.on, { push: { branches: ['main'] } }); assert.equal(release.jobs.release.if, undefined);
+  assert.equal(release.jobs.release.steps.find((step) => step.env?.SHA).env.SHA, '${{ github.sha }}');
+  const ci = flow('ci.yml'); assert.deepEqual(Object.keys(ci.on), ['pull_request', 'workflow_dispatch']); assert.match(ci.jobs.linux.if, /user\.login != github\.repository_owner/);
+});
+test('npm run check covers what CI checks on Linux', () => {
+  const { smokes, stages } = require('./check.cjs'); const ci = flow('ci.yml').jobs.linux.steps.map((step) => step.run ?? '').join('\n');
+  assert.deepEqual(smokes, /for test in (.+); do/.exec(ci)[1].split(' ')); const ran = stages.flatMap((stage) => stage.steps.map(([, , args]) => args.join(' '))).join('\n');
+  for (const [, file] of ci.matchAll(/^\s*node (scripts\/\S+\.cjs)$/gm)) assert.ok(ran.includes(file), `${file} is missing from npm run check`);
+  for (const [, name] of ci.matchAll(/npm (?:run )?(test:release|build|typecheck|test:trace)$/gm)) assert.ok(ran.includes(name), `${name} is missing from npm run check`);
+});
 test('the Windows release candidate runs every check, each on one of its machines', () => {
   const { windows } = flow('windows-release.yml').jobs; const parts = windows.strategy.matrix.part; assert.equal(windows.strategy['fail-fast'], false);
   const ran = new Map();
@@ -144,11 +155,11 @@ test('the Windows release candidate runs every check, each on one of its machine
     if (step.run) { assert.ok(!step.if || step.if === `matrix.part == '${named[0]}'`, `${step.run}: ${step.if}`); ran.set(step.run, [...(ran.get(step.run) ?? []), named[0] ?? 'all']); }
   }
   const smokes = ['desktop', 'design', 'profiles', 'workbench', 'enterprise', 'productivity', 'models-stability', 'table-seats', 'paste', 'remote', 'linked-bots', 'connector', 'screen', 'screen-service', 'phone-screen', 'runner', 'runner-desktop', 'close-window'];
-  const once = [...smokes.map((name) => `node scripts/${name}-smoke.cjs`), 'npm run test:release', 'npm run dist:win', 'npx vitest run electron/services/remote/trace-input.test.ts', 'node scripts/build-windows.cjs --output release/baseline --version 1.2.0', 'npm run test:install'];
+  const once = [...smokes.map((name) => `node scripts/${name}-smoke.cjs`), 'npm run test:release', 'python skills/watch-and-listen/tests/test_watch.py', 'npm run dist:win', 'npx vitest run electron/services/remote/trace-input.test.ts', 'node scripts/build-windows.cjs --output release/baseline --version 1.2.0', 'npm run test:install'];
   // The unit tests in as many parts as are run: every part of them has a machine.
   const shards = [...ran.keys()].filter((run) => run.includes('--shard=')).sort(); assert.deepEqual(shards, shards.map((_, index) => `npx vitest run --shard=${index + 1}/${shards.length}`)); assert.ok(shards.length);
   for (const run of [...once, ...shards]) assert.equal(ran.get(run)?.length === 1 && ran.get(run)[0] !== 'all', true, `${run} runs on ${ran.get(run) ?? 'no machine'}`);
-  assert.deepEqual([...ran.keys()].filter((run) => !once.includes(run) && !shards.includes(run)), ['npm ci', 'npm run build']);
+  assert.deepEqual([...ran.keys()].filter((run) => !once.includes(run) && !shards.includes(run) && !run.includes('choco install ffmpeg')), ['npm ci', 'npm run build']);
   // The installer's checks are in their order on one machine: the install test needs both packages.
   const order = [...ran.keys()]; const at = once.slice(-4).map((run) => order.indexOf(run)); assert.deepEqual(at, [...at].sort((a, b) => a - b)); assert.deepEqual(new Set(once.slice(-4).map((run) => ran.get(run)[0])).size, 1);
 });

@@ -36,6 +36,7 @@ npm ci                 # Node >= 22.18 (node:sqlite; Vitest needs 22.18); postin
 npm run dev            # app with reload
 npm run typecheck      # renderer + host + host tests
 npm test               # vitest (unit)
+npm run check          # all of it but Windows, before a merge
 npm run test:release   # release/packaging invariants
 npm run test:memory    # memory MCP server over stdio
 npm run test:pty       # real PTY
@@ -43,7 +44,7 @@ npm run test:desktop   # end-to-end smoke (needs a display; xvfb + CODING_HUB_TE
 npm run build          # typecheck + renderer + phone + host
 ```
 
-Before you call a change done, run `typecheck`, `test` and the smoke test nearest your change. On Windows without Developer Mode, the symbolic-link tests are skipped (`canSymlink`), so an `EPERM` failure is a real one. Report results honestly, including flaky or skipped checks.
+Before you call a change done, run `typecheck`, `test` and the smoke test nearest your change. Before a merge, run `npm run check` on the exact commit, up to date with `main`, and put its closing lines in the pull request: GitHub checks only other people's pull requests, so one by the owner with no checks on it has not been tested. On Windows without Developer Mode, the symbolic-link tests are skipped (`canSymlink`), so an `EPERM` failure is a real one. Report results honestly, including flaky or skipped checks.
 
 ## Map
 
@@ -81,10 +82,10 @@ Before you call a change done, run `typecheck`, `test` and the smoke test neares
 
 ## Releasing (summary)
 
-Merging a PR that raises `package.json`'s version releases it: `auto-release.yml` starts **Windows release candidate** once CI passes on `main`, waits for it (rerunning a failed job once), and then starts **Release** (publish) on the same commit. The candidate is not run again when it already passed on exactly the same files, so run it on the release's branch before the merge (`gh workflow run windows-release.yml --ref <branch>`) and merge nothing else in between. It has published every release from 1.53.1 on without a hand step (1.27.0 was the last tagged by hand, before the candidate was waited for in the same job). If it fails, finish by hand. By hand, the same steps are:
+Merging a PR that raises `package.json`'s version releases it: `auto-release.yml` starts **Windows release candidate** as soon as `main` holds it, waits for it (rerunning a failed job once), and then starts **Release** (publish) on the same commit. The candidate is not run again when it already passed on exactly the same files, so run it on the release's branch before the merge (`gh workflow run windows-release.yml --ref <branch>`) and merge nothing else in between. It has published every release from 1.53.1 on without a hand step (1.27.0 was the last tagged by hand, before the candidate was waited for in the same job). If it fails, finish by hand. By hand, the same steps are:
 
 1. `npm version <x.y.z> --no-git-tag-version`, and add the new version's notes at the top of `docs/RELEASE_NOTES.md`, under "What's new". The file keeps every version; `scripts/release-notes.cjs` publishes the newest that fit as the public release description.
-2. Merge to `main` through a PR, wait for **CI**, then start **Windows release candidate** by hand (`gh workflow run windows-release.yml --ref main`; it otherwise runs only nightly, or on PRs labeled `windows`) and wait for it to pass on the merge commit (not needed when it passed on the branch with exactly the same files). Release's publish job refuses files it has not passed on. Windows runners sometimes time out in heavy tests: rerun the failed job once (`gh run rerun <id> --failed`), and investigate if it fails again.
+2. Run `npm run check`, merge to `main` through a PR, then start **Windows release candidate** by hand (`gh workflow run windows-release.yml --ref main`; it otherwise runs only nightly, or on PRs labeled `windows`) and wait for it to pass on the merge commit (not needed when it passed on the branch with exactly the same files). Release's publish job refuses files it has not passed on. Windows runners sometimes time out in heavy tests: rerun the failed job once (`gh run rerun <id> --failed`), and investigate if it fails again.
 3. Push the tag on the exact commit that passed: `git tag v<x.y.z> <sha> && git push origin v<x.y.z>`. That starts **Release**, which builds Windows and both Mac disk images and publishes them all to `trace-releases` as `Trace-<x.y.z>-…`. A manual run (`gh workflow run release.yml --ref main -f publish=true`) also works, but it builds whatever `main` holds when it starts, so don't merge anything else in between. A published version is never replaced.
 
 Windows installs update themselves from that feed. So do Macs on a version built with the Developer ID secrets (`latest-mac.yml`; see [docs/windows-releases.md](docs/windows-releases.md)); a Mac on an ad-hoc build installs the first signed version from the downloads page once.

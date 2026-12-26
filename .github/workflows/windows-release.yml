@@ -4,7 +4,7 @@ name: Windows release candidate
 # - nightly, on main, only when this workflow hasn't passed on what main holds yet (the `changed` job);
 # - on pull requests labeled `windows`, for a change worth checking on Windows before it merges;
 # - by hand (Run workflow), which is the step before tagging a release (docs/windows-releases.md).
-# ci.yml still runs the tests on Linux for every pull request push.
+# ci.yml runs the tests on Linux for other people's pull requests; the owner's are checked with `npm run check`.
 on:
   schedule:
     - cron: '0 9 * * *' # 09:00 UTC, overnight in the US
@@ -79,6 +79,11 @@ jobs:
         if: matrix.part == 'units-2'
       - run: npm run test:release
         if: matrix.part == 'units-1'
+      # The watch-and-listen skill's script, on the system most installs are on.
+      - run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress | Select-Object -Last 3 }
+        if: matrix.part == 'desktop'
+      - run: python skills/watch-and-listen/tests/test_watch.py
+        if: matrix.part == 'desktop'
       # Once for all of a machine's smokes below.
       - run: npm run build
       - run: node scripts/desktop-smoke.cjs

@@ -1,7 +1,7 @@
 name: Release a new version on main
 # Merging a pull request that raises package.json's version is the decision to release it; the steps after that were
-# done by hand (start the Windows release candidate, wait, tag). This does them, in one job: once CI passes on main's
-# newest commit and that version is not on the downloads page yet, it starts Windows release candidate, waits for it
+# done by hand (start the Windows release candidate, wait, tag). This does them, in one job: when main moves to a commit
+# whose version is not on the downloads page yet, it starts Windows release candidate, waits for it
 # (neither when that already passed on exactly the same files, on the release's branch),
 # and then starts Release with publish (which builds, refuses a commit the candidate has not passed on, and never
 # replaces a published version).
@@ -11,9 +11,7 @@ name: Release a new version on main
 # commit (asked before the candidate, after it and right before Release, which is given the commit and refuses another);
 # the newer one goes through the same steps. Doing the steps by hand still works (docs/windows-releases.md).
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  push:
     branches: [main]
 permissions:
   contents: read
@@ -23,7 +21,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
     # The candidate, when it is run here, takes about 10 minutes (at most 35, twice with its rerun) and the wait for Windows
     # machines (25 minutes for 1.99.0), and then a Release run already going on the commit is waited for at most 120 minutes
@@ -32,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.sha }}
       # The machine's own Node (24.24.0) crashed every time it read the run list below as it arrived (2026-12-25).
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -41,7 +38,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
+          SHA: ${{ github.sha }}
         run: |
           version=$(node -p "require('./package.json').version")
           newest() { gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha; }
@@ -59,7 +56,7 @@ jobs:
           passed() { gh api "repos/$GITHUB_REPOSITORY/actions/workflows/windows-release.yml/runs?per_page=100" | node scripts/candidate-passed.cjs "$tree"; }
           already=$(passed) || already=""
           if [ -n "$already" ]; then echo "The Windows release candidate already passed on exactly these contents, in run $already: not run again."; else
-            echo "CI passed on $SHA and Trace $version is not published: starting the Windows release candidate."
+            echo "Trace $version, at $SHA, is not published: starting the Windows release candidate."
             gh workflow run windows-release.yml --ref main
             run=""
             for attempt in $(seq 1 30); do

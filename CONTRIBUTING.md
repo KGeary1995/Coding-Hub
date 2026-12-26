@@ -30,7 +30,7 @@ Issues are public, so do not describe the problem in one. Open an issue that say
    npm test
    ```
 
-   Also run the smoke test nearest your change, and say in the pull request what you ran and what you did not.
+   Also run the smoke test nearest your change, or `npm run check` for everything, and say in the pull request what you ran and what you did not. GitHub runs the checks on your pull request too; a maintainer may have to start them for your first one.
 
 Leave the version in `package.json` as it is: merging a change to it publishes a release.
 
