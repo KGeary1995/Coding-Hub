@@ -111,6 +111,7 @@ import { channelDirectory, renameChannel } from '../state/channel-names';
 import { rememberProjects } from './recent-projects';
 import { channelTopic } from './channel-topic';
 import { announceSyncedRules, rulesApplied, rulesOfFailure } from '../state/rules-notice';
+import { askAboutSync } from '../state/sync-ask';
 
 export async function refreshEngines() {
   if (!window.codingHub) return;
@@ -171,7 +172,10 @@ export function useNativeHost() {
     // Shared rules synced from another computer wait for approval: announced once per arrival (rules-notice.ts), also ones that came while Trace was closed.
     const announce = () => void announceSyncedRules(() => hubCall<SharedRules>({ action: 'rules-read', directories: [] })).catch(() => { /* Tried again next minute. */ });
     announce();
-    const syncTimer = setInterval(() => { if (useHubStore.getState().preferences.syncDevices) { void refreshSynced().catch(() => { /* Tried again next minute. */ }); announce(); } }, 60000);
+    // A project whose notes have not been said yes or no to for Google Drive: asked about once, whatever else syncs (sync-ask.ts).
+    const askSync = () => void askAboutSync().catch(() => { /* Tried again next minute. */ });
+    askSync();
+    const syncTimer = setInterval(() => { askSync(); if (useHubStore.getState().preferences.syncDevices) { void refreshSynced().catch(() => { /* Tried again next minute. */ }); announce(); } }, 60000);
     const unsubscribeChat = host.onChatEvent((envelope) => {
       // The agent refused a permission change: the control shows the level still in effect.
       if (envelope.event.type === 'permissions') { void permissionsRefused(envelope.sessionId, envelope.runId, envelope.event.level); return; }

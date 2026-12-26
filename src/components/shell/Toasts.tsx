@@ -6,6 +6,7 @@ import { useLinkedStore } from '../../state/linked-store';
 import { sidebarDrawn, useSidebar } from '../../state/sidebar';
 import { useHubStore } from '../../state/hub-store';
 import { dismissRulesNotice, dismissRulesPending, rulesAppliedText, useRulesNotice, useRulesPending } from '../../state/rules-notice';
+import { answerSyncAsk, closeSyncAsk, useSyncAsk } from '../../state/sync-ask';
 import type { RulesApplied } from '../../../shared/ipc';
 import { CHANNEL_STATES, channelAlerts } from '../../state/channel-state';
 import { startSession } from '../../runtime/use-native-host';
@@ -193,7 +194,7 @@ export function Toasts() {
   const isSilent = (key: string, shows: TileShows) => silent.current.get(key) ?? !noticeSpeaks(shows, heard.current.has(key));
   useEffect(() => { silent.current = new Map(keyed.map(({ key, shows }) => [key, isSilent(key, shows)])); heard.current = new Set(active.map(({ key }) => key)); });
   // The restart notice shares the column, so notices never sit on top of each other (an empty column takes no space).
-  return <section ref={column} className={`tr-toasts ${place.raised ? 'raised' : ''} ${place.room === null ? '' : place.room === 0 ? 'short away' : 'short'}`} style={place.under === null ? undefined : { '--tr-toasts-under': `${place.under}%`, ...(place.room === null ? {} : { '--tr-toasts-room': `${place.room}%` }) } as CSSProperties} aria-label="Notifications" aria-live="polite"><AssistantAsks /><ControlNotice /><RestartNotice /><LoadNotice /><RulesNotice /><RulesPendingNotice /><ScaleNotice /><PageNotices />
+  return <section ref={column} className={`tr-toasts ${place.raised ? 'raised' : ''} ${place.room === null ? '' : place.room === 0 ? 'short away' : 'short'}`} style={place.under === null ? undefined : { '--tr-toasts-under': `${place.under}%`, ...(place.room === null ? {} : { '--tr-toasts-room': `${place.room}%` }) } as CSSProperties} aria-label="Notifications" aria-live="polite"><AssistantAsks /><ControlNotice /><RestartNotice /><LoadNotice /><RulesNotice /><RulesPendingNotice /><SyncAsk /><ScaleNotice /><PageNotices />
     {keyed.map(({ alert, session, key, shows }) => {
       const meta = CHANNEL_STATES[alert.state]; const channel = `CH${alert.channel}`;
       // One line with an ellipsis, so the whole text is also its tooltip.
@@ -236,6 +237,20 @@ export function RulesPendingCard({ title, message, onReview, onDismiss }: { titl
 function RulesPendingNotice() {
   const { title, message } = useRulesPending(useShallow((state) => ({ title: state.title, message: state.message })));
   return message ? <RulesPendingCard title={title} message={message} onReview={() => { dismissRulesPending(); useWorkspaceStore.getState().setView('rules'); }} onDismiss={dismissRulesPending} /> : null;
+}
+/** A project's notes wait for a yes before they first go to Google Drive (sync-ask.ts). Nothing goes there while it stands, or once it is closed. */
+export function SyncAskCard({ name, busy, error, onAnswer, onDismiss }: { name: string; busy: boolean; error: string; onAnswer(sync: boolean): void; onDismiss(): void }) {
+  const title = `Sync ${name}’s memory?`;
+  return <article className="tr-toast sync-ask" aria-label={title}>
+    <header><strong title={title}>{title}</strong><button className="tr-toast-close icon-button small" aria-label={`Dismiss the question about syncing ${name}`} disabled={busy} onClick={onDismiss}><X /></button></header>
+    <p>Its notes are only on this computer. Sync it puts them in Google Drive for your other computers. Keep it here suits patient, client or other private work.</p>
+    {error && <p className="error-message" role="alert">{error}</p>}
+    <footer><button className="button small secondary" disabled={busy} onClick={() => onAnswer(false)}>Keep it here</button><button className="tr-toast-action button small primary" disabled={busy} onClick={() => onAnswer(true)}>Sync it</button></footer>
+  </article>;
+}
+function SyncAsk() {
+  const { ask, busy, error } = useSyncAsk(useShallow((state) => ({ ask: state.ask, busy: state.busy, error: state.error })));
+  return ask ? <SyncAskCard name={ask.name} busy={busy} error={error} onAnswer={(sync) => void answerSyncAsk(sync)} onDismiss={() => closeSyncAsk()} /> : null;
 }
 function RulesNotice() {
   const applied = useRulesNotice((state) => state.applied);
