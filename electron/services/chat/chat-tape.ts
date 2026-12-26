@@ -28,7 +28,7 @@ export type ChatAction =
   | { do: 'start' } | { do: 'send'; text: string; images: ChatImage[] } | { do: 'compact' } | { do: 'interrupt'; by?: StopBy }
   | { do: 'answer'; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string>; reason?: string }
   | { do: 'checkpoint'; state: ChatCheckpoint }
-  | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'timer'; n: number } | { do: 'table' };
+  | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'title'; id: string; context: string } | { do: 'timer'; n: number } | { do: 'table' };
 
 /** How much a chat's journal grows before its next quiet moment is a checkpoint: an eighth of JOURNAL_BYTES, so a short chat is replayed whole and a long reply still has room. */
 export const CHECKPOINT_BYTES = 4 * 1024 * 1024;
@@ -128,6 +128,7 @@ export class ChatTape {
       ...(stream.awaiting ? { awaiting: () => stream.awaiting!() } : {}),
       ...(stream.compact ? { compact: () => { this.record({ do: 'compact' }); return stream.compact!(); } } : {}),
       ...(stream.strictAsk ? { strictAsk: (value: boolean) => { this.record({ do: 'strict', value }); stream.strictAsk!(value); } } : {}),
+      ...(stream.title ? { title: (id: string, context: string) => { this.record({ do: 'title', id, context }); stream.title!(id, context); } } : {}),
     };
     return wrapped;
   }

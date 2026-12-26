@@ -3,6 +3,7 @@
 // (control_request/can_use_tool) once the host has said initialize, the tool's result, and a result with usage.
 // A message containing "write" asks to write a file; one with an image says so; "fail" ends in an error result;
 // "slow-fixture-reply" is answered after 4 s, so a test can stop the turn while it works (an interrupt cancels the answer);
+// "hello from the phone" gives the chat a title when Trace asks what it is about (generate_session_title);
 // "suggest-fixture" is followed, after its result, by a predicted next message (prompt_suggestion, --prompt-suggestions).
 const readline = require('node:readline');
 const session = process.env.FIXTURE_SESSION ?? '11111111-2222-4333-8444-555555555555';
@@ -30,6 +31,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line);
   if (message.type === 'control_request' && message.request.subtype === 'initialize') { initialized = true; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { commands: COMMANDS, models: [{ value: 'opus', resolvedModel: 'claude-opus-fixture', displayName: 'Fixture Opus', supportedEffortLevels: ['low', 'medium', 'high', 'max'] }, { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5' }] } } }); return; }
   if (message.type === 'control_request' && message.request.subtype === 'get_settings') { out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: { applied: { effort: 'high' } } } }); return; }
+  if (message.type === 'control_request' && message.request.subtype === 'generate_session_title') { const named = /hello from the phone/.test(message.request.description); out({ type: 'control_response', response: named ? { subtype: 'success', request_id: message.request_id, response: { title: 'Fixture topic' } } : { subtype: 'error', request_id: message.request_id, error: 'No title.' } }); return; }
   if (message.type === 'control_request' && message.request.subtype === 'interrupt') { clearTimeout(slow); slow = null; out({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } }); out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'Interrupted by the person.' }); return; }
   if (message.type === 'control_response' && waiting) {
     const allowed = message.response.response.behavior === 'allow'; const id = waiting; waiting = null;

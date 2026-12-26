@@ -109,7 +109,7 @@ function computer() {
     // Its channels: one marked finished there is put away here too, and is not counted.
     await size(1440, 900); const channel = (number, more) => ({ sessionId: `there-${number}`, channel: number, title: `Work ${number}`, engine: 'claude', runId: null, running: false, attention: null, cols: null, rows: null, chat: true, ...more });
     const list3 = [channel(1, {}), channel(2, { finished: true, failed: 'exit 1' }), channel(3, { running: true, runId: 'r3' })]; other.say(list3);
-    const grid = page.locator('.linked-grid .linked-tile'); await grid.nth(1).waitFor(); assert.equal(await grid.count(), 2, 'The finished one has no tile'); await page.locator('.tr-computer').getByText('Connected · 2 channels', { exact: true }).waitFor();
+    const grid = page.locator('.linked-grid .linked-tile'); await grid.nth(1).waitFor(); assert.equal(await grid.count(), 2, 'The finished one has no tile'); await page.locator('.tr-computer[title="Test-Mac: connected · 2 channels"]').waitFor();
     await page.getByRole('button', { name: '1 finished', exact: true }).click(); await grid.nth(2).getByText('Finished', { exact: true }).waitFor(); await shot('1440-finished'); await page.getByRole('button', { name: 'Hide finished', exact: true }).click();
     // Its channels are listed under its row once asked for, the finished ones put away there too; one opens its page at it.
     const mac = page.locator('[data-computer="Test-Mac"]'); assert.equal(await mac.locator('[data-there]').count(), 0); await mac.getByRole('button', { name: 'Channels on Test-Mac', exact: true }).click(); assert.deepEqual(await mac.locator('[data-there] .tr-side-title').allTextContents(), ['Work 1', 'Work 3']);

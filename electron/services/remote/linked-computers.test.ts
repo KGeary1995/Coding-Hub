@@ -372,6 +372,19 @@ describe('linked computers', () => {
     await until(() => !owed().includes(phoneId), 'the revocation to be sent'); expect(await works()).toBe(false);
   });
 
+  it('takes a computer that is not linked off the list, across restarts, until it is put back or linked again', async () => {
+    const pc = await computer(PC, 'Old-Laptop', 'pc-1'); const root = temporary();
+    const trace = () => { const made = new LinkedComputers(root, () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Old-Laptop', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }); cleanup.push(() => made.stop()); return made; };
+    const mac = trace(); expect(mac.status()).toMatchObject([{ id: PC, linked: false }]); expect(mac.status()[0].hidden).toBeUndefined();
+    // Its address is still in Drive and it still answers on the tailnet: neither brings it back.
+    expect(mac.hide(PC, true)).toMatchObject([{ id: PC, hidden: true }]); await mac.discover(); expect(mac.status()[0].hidden).toBe(true); expect(trace().status()[0].hidden).toBe(true);
+    expect(mac.hide(PC, false)[0].hidden).toBeUndefined();
+    // Linking says it is wanted again, so unlinking it later leaves it listed; a linked one is not hidden.
+    mac.hide(PC, true); await mac.link(PC, pc.server.pair('computer').pairing!.code); expect(mac.status()[0]).toMatchObject({ linked: true }); expect(mac.status()[0].hidden).toBeUndefined();
+    expect(() => mac.hide(PC, true)).toThrow(/Unlink it first/); await mac.unlink(PC); expect(mac.status()[0]).toMatchObject({ linked: false }); expect(mac.status()[0].hidden).toBeUndefined();
+    // A damaged list hides nothing, and stops nothing.
+    fs.writeFileSync(path.join(root, 'linked-hidden.json'), '{'); expect(mac.status()[0].hidden).toBeUndefined();
+  });
   it('tells a computer unlinked while it was off once it answers, keeping what it is owed until then', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const mac = await computer(MAC, 'MacBook', 'mac-1'); const root = temporary(); let off = false;
     const fetcher = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => off ? Promise.reject(new TypeError('off')) : fetch(input, init)) as typeof fetch;

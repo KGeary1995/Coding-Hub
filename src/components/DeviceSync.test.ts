@@ -12,6 +12,8 @@ describe('computers outside this sync folder', () => {
   });
   it('says nothing until sync is on, the folder works and a sync has run', () => {
     const linked = [computer('pc', 'Obsidian-Halo')];
+    // One the person removed from Other computers is not asked about.
+    expect(outsideSyncFolder(linked.map((item) => ({ ...item, hidden: true })), status)).toEqual([]);
     expect(outsideSyncFolder(linked, { ...status, enabled: false })).toEqual([]);
     expect(outsideSyncFolder(linked, { ...status, connected: false })).toEqual([]);
     expect(outsideSyncFolder(linked, { ...status, lastSync: null })).toEqual([]);

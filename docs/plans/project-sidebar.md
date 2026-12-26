@@ -16,14 +16,18 @@ The owner found Trace clunky beside Herdr, T3 Code and Sandcastle. The window ha
 
 **The sidebar** (`src/components/shell/Sidebar.tsx`, `src/state/sidebar.ts`, `src/styles/sidebar.css`), from the top:
 
-1. The grid button (every open channel at once) and the button that hides the sidebar.
+1. Search (the command menu), the grid button (every open channel at once) and the button that hides the sidebar.
 2. **New channel** (Ctrl+N, on a Mac Cmd+N; in a terminal on Windows and Linux Ctrl+N stays the program's), and beside it the other ways to start one (`ChannelMenu.tsx`).
-3. The command field, and under it **the pages**, two to a line: Tasks, Changes, Files, Bots, Usage and History (`PAGES` in `views.ts`).
+3. **The pages**, two to a line: Tasks, Changes, Files, Bots, Usage and History (`PAGES` in `views.ts`).
 4. **Needs you**: a channel that waits moves here and back when it is answered; its project says "Waiting for you, above". Another computer's channels and the bots, this computer's and the others', are here too, each once: a bot whose chat waits, that has lessons or skills to look at, or with something only the person can put right.
-5. **Projects**: the heading opens the Projects page, with a button beside it that opens a folder. Under it the projects, in the order they first came, so none moves while it is looked for. Each folds, has a **+**, and keeps its finished channels under "2 finished". A row says what the channel is about (its name, its first message or its terminal's topic), its state, its agent, and its account where that agent has more than one. A project with a **bot team** has one line for it, **Bots**: who is working, else Paused, else how many there are, and Replied for an answer not read yet. A project with bots and no channel is listed for them.
+5. **Projects**: the heading opens the Projects page, with a button beside it that opens a folder. Under it the projects, in the order they first came, so none moves while it is looked for. Each folds, has a **+**, and keeps its finished channels under "2 finished". A row is one line: the agent's mark, what the channel is about (`rowTitle`), and at its end its state, when that says something (`quietWord`), else when it last replied. The agent and the account are in the tooltip and read out; an account other than the default is written too. A project with nothing in it is one dim line with nothing to fold. A project with a **bot team** has one line for it, **Bots**: who is working, else Paused, else how many there are, and Replied for an answer not read yet. A project with bots and no channel is listed for them.
 6. **Other computers**, if any are linked: a row each, which opens that computer's page. The chevron beside it lists its channels there, put away until asked for.
 7. The foot: each plan's limits, today's usage, an assistant's mark while one can read or act here, and a save that failed. How many of the twelve places are taken is said from ten on; finished channels are not counted, since they give theirs up.
 8. **More** (the advanced pages, the explorer and Help) and Settings.
+
+**Calmer rows** (after 1.100.1). The owner sent a picture of the sidebar, "Don't you think you could improve this even more?", and chose the quiet version of a mock-up (2026-12-25). Four channels took 472 px and take 340: every row said "Ready · Claude Code" on a second line, an empty project took three lines, and search a field of its own. Under Needs you a row keeps its second line, for the project and what is asked.
+
+**What a chat is about** (`electron/services/chat/topic.ts`, `src/runtime/channel-topic.ts`). Rows were named after the first message, so one read "Proceed": Claude Code titles its terminals but writes nothing for a chat. `PtyManager.titleFor` asks after the first reply and every five messages. Claude Code answers `generate_session_title` on the chat's connection; a kept chat's request is a `title` note in its journal, so a replay writes the same. Codex and Gemini take the one-shot run suggested replies use, with that setting on. The answer goes to the window alone (`onTopic`): it is no part of the conversation. There it takes the place of a name Trace gave (`named` in `sidebar.ts`, or a message's first line), never one the person typed.
 
 **The pages were all in More in 1.99.0.** The owner found it "very challenging to navigate to anything now, especially project management" (2026-12-25), so each everyday page is one click away again and named, in the height of three lines.
 
@@ -43,9 +47,9 @@ At 860 px or less (the page's own pixels) it lies over the page while it is open
 
 ## Choices worth keeping
 
-- What the sidebar remembers (hidden, folded, order, finished, grid) is in the window's `localStorage` under `trace-sidebar`, not in the saved workspace: an older Trace refuses a workspace field it does not know, and to it a finished channel is an ordinary stopped one.
+- What the sidebar remembers (hidden, folded, order, finished, grid, the names it gave) is in the window's `localStorage` under `trace-sidebar`, not in the saved workspace: an older Trace refuses a workspace field it does not know, and to it a finished channel is an ordinary stopped one.
 - The window tells the host which channels are finished (`channelsDone`): a bot's routine is then not skipped for want of a place, and phones and linked computers put those channels away as the sidebar does (`RemoteChannel.finished`). They cannot mark one finished themselves.
-- Channel notices are read out but not drawn while the sidebar is: Needs you says the same.
+- A channel that waits for the person raises a notice as well as standing under Needs you, unless its tile is on screen. 1.99.0 drew none while the sidebar was shown, since Needs you said the same; the owner wants to be told when they are needed (2026-12-25). A failure is still only read out then.
 - The Claude Code and Codex channels a new install starts with are still there. Dropping them, now that typing starts one, was left for later.
 
 ## With the other parts of Trace

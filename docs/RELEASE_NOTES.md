@@ -1,5 +1,25 @@
 ## What's new
 
+1.101.0 makes the sidebar quieter, names chats by what they are about, and lets you remove a computer you no longer use.
+
+**The sidebar**
+
+- **One line for each channel.** Its agent's mark, what it is about and, at the end, its state when that says something (Working, Replied, Failed, Stopped), or when it last replied. Point at it for the agent, the account and its full name. An empty project is one dim line; click it to start a channel there.
+- **Chats are named by what they are about**, in a few words, instead of by their first message. The name is made after the first reply and looked at again every five messages. A name you typed is never changed. Claude Code makes its own names. For Codex and Gemini, turn on **Settings → Agents → Also in Codex and Gemini chats**; those names use a few tokens, counted with the chat's.
+- **Needs you says what is asked**, beside the project.
+- **A notice when an agent needs you** shows again while the sidebar is open, unless the channel is already on screen. Since 1.99.0 it showed only with the sidebar hidden.
+- **Search is a small icon at the top.** Ctrl+Shift+P (Shift+Cmd+P on a Mac) opens it as before.
+
+**Settings → Phone and computers**
+
+- **Remove a computer that is not linked** from Other computers. One you had unlinked, or never linked, stayed on the list for as long as its address was in your Google Drive folder. **Remove** takes it off on this computer only. Nothing in Drive is deleted, and the usage it recorded still counts. **Show removed computers** puts it back.
+
+**Usage**
+
+- **Agent names and totals no longer overlap** in By agent, and the rows under it say plainly what they count: sessions at 80% of their context window or more, and median usage.
+
+**Not tested yet.** The names and the notice with real work over a full day.
+
 1.100.1 opens the phone app without waiting for a computer that is off.
 
 - **No more wait for a computer that is off.** The phone app belongs to the computer you added it from. While that computer was off, every open waited for it, and so did every channel you opened: often 10 seconds or more before another computer was asked. The phone now asks the computer it last reached first. If there is no answer in 1.5 seconds, it asks the next one too, and uses whichever answers first.

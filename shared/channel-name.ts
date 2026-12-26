@@ -8,6 +8,12 @@ export const isDefaultTitle = (engine: ChannelEngine, title: string) => title ==
 
 export const folderName = (directory: string) => directory.split(/[\\/]/).filter(Boolean).at(-1) || directory;
 
+/**
+ * A message that only answers ("Proceed", "yes, go ahead", "updated."): it says nothing of what a channel is about, so none
+ * is named after it.
+ */
+export const saysNothing = (text: string) => text.length < 60 && /^[\s\d.]*(?:(?:yes|yep|yeah|no|nope|ok|okay|sure|please|proceed|continue|go|ahead|go on|done|ready|updated|thanks|thank you|do it|do that|that|it|both|all|next|start|retry|again|try|as recommended|sounds good|hi|hello|hey)[\s\d,.!?&]*)+$/i.test(text.trim());
+
 /** A folder path as it is compared: separators, a trailing separator and (as on Windows and macOS) case aside. Two paths with one key name one folder. */
 export const folderKey = (path: string) => path.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
 /** Whether two folder paths name the same folder (`folderKey`). */

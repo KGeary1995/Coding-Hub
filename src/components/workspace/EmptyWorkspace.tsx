@@ -9,7 +9,7 @@ import { useWorkspaceStore } from '../../state/workspace-store';
 import { openProject } from '../../state/projects';
 import { openProjectFolder } from '../shell/views';
 import { showNew } from '../../state/sidebar';
-import { MOD_KEY } from '../platform';
+import { keyCap } from '../platform';
 import { TraceMark } from '../shell/TraceMark';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 
@@ -87,7 +87,7 @@ export function EmptyWorkspace({ onSkip }: { onSkip: () => void }) {
         <button className="button primary large" onClick={open}><FolderOpen size={16} aria-hidden="true" />Open project</button>
         <button className="button large" onClick={() => setView('projects')} title={github && !githubReady ? 'Cloning from GitHub needs a GitHub CLI sign-in first (Accounts).' : 'Clone a repository from GitHub, or create a new project folder'}><FolderPlus size={16} aria-hidden="true" />Clone or create</button>
       </div>
-      <p className="tr-start-keys"><span><kbd>{MOD_KEY} O</kbd> Open project</span><span><kbd>{MOD_KEY} ⇧ N</kbd> Clone or create</span></p>
+      <p className="tr-start-keys"><span><kbd>{keyCap('O')}</kbd> Open project</span><span><kbd>{keyCap('N', true)}</kbd> Clone or create</span></p>
       {error && <div role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></div>}
     </div>
     <div className="ui-grid">

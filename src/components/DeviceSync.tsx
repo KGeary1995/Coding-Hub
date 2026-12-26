@@ -16,7 +16,7 @@ const when = (iso: string) => new Date(iso).toLocaleString([], { month: 'short',
 export function outsideSyncFolder(linked: LinkedComputer[], status: Pick<DeviceSyncStatus, 'enabled' | 'connected' | 'lastSync' | 'machine'> & { computers: SyncedComputer[] }): LinkedComputer[] {
   if (!status.enabled || !status.connected || !status.lastSync) return [];
   const synced = new Set(status.computers.map((item) => item.id));
-  return linked.filter((item) => item.id !== status.machine.id && !synced.has(item.id) && (item.linked || item.url !== null));
+  return linked.filter((item) => item.id !== status.machine.id && !synced.has(item.id) && !item.hidden && (item.linked || item.url !== null));
 }
 
 /**
@@ -49,11 +49,13 @@ export function DeviceSyncCard({ children, asked }: { children: ReactNode; asked
   const head = (state: string, tone: string, actions?: ReactNode) => <div className="ui-card-head"><MonitorSmartphone aria-hidden="true" /><h3 id="device-sync-title">Sync between computers</h3>
     <span className={`ui-badge dot storage-status ${tone}`}>{state}</span>{actions && <div className="ui-card-actions">{actions}</div>}</div>;
   const outside = status ? outsideSyncFolder(linked, status) : []; const on = Boolean(status?.enabled);
+  // One removed from Other computers is not named here either; the usage it recorded still counts.
+  const removed = new Set(linked.filter((item) => item.hidden).map((item) => item.id)); const others = status?.computers.filter((item) => !removed.has(item.id)) ?? [];
   return <article className="storage-card ui-card settings-card device-sync" aria-labelledby="device-sync-title">
     {status ? head(!on ? 'Off' : status.connected ? 'On' : 'Drive folder unavailable', on && status.connected ? 'saved success' : on ? 'warning' : 'neutral', on && <button className="button secondary small" disabled={busy} onClick={() => void run({ action: 'device-sync-now' })}><RefreshCw size={14} />Sync now</button>) : error ? head('Unavailable', 'danger') : head('Checking', 'neutral')}
     <p className="ui-hint">Settings, rules, templates, custom agents and usage follow you through your Google Drive folder. Running channels, recorded output and the project list stay on each computer.</p>
     {status && on && <>
-      <p className="device-sync-now">{status.lastSync ? `Last synced ${when(status.lastSync)}` : 'Not synced yet'} as {status.machine.name}. {status.computers.length ? `With ${status.computers.map((item) => `${item.name} (${when(item.updatedAt)})`).join(', ')}.` : 'No other computer seen yet.'}</p>
+      <p className="device-sync-now">{status.lastSync ? `Last synced ${when(status.lastSync)}` : 'Not synced yet'} as {status.machine.name}. {others.length ? `With ${others.map((item) => `${item.name} (${when(item.updatedAt)})`).join(', ')}.` : 'No other computer seen yet.'}</p>
       {status.conflicts.map((conflict) => <div key={conflict.document} className="ui-banner warning device-sync-conflict" role="group" aria-label={`${DOCUMENT_LABEL[conflict.document]} conflict`}>
         <p><strong>{DOCUMENT_LABEL[conflict.document]} changed here and on {conflict.from}.</strong> Nothing was overwritten. Choose which version both computers keep.</p>
         <div className="ui-actions">

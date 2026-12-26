@@ -622,7 +622,9 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // Phones and linked computers following the channel get it too.
   // The command list too (from 1.86: a phone's and a linked computer's message box list them); the replay keeps only the latest (ChatReplayBuffer).
   try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
-}, onReplay: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner)); }, geminiKnown: (profile) => geminiConversations(geminiAccountHome(profile), 500).map((item) => item.id), geminiConversation: (cwd, since, known, profile) => geminiConversationSince(cwd, since, known, geminiAccountHome(profile)), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.accountProfileId); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id, provider) => (id && provider ? claudeProfiles.forProvider(provider) : claudeProfiles).environment(base, id),
+}, onReplay: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner)); },
+  // A chat's name is the window's to give; phones and linked computers read it from the channel list.
+  onTopic: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, envelope, windowOf(owner)); }, channelTitle: (sessionId) => storage?.load()?.sessions.find((session) => session.id === sessionId)?.title ?? null, geminiKnown: (profile) => geminiConversations(geminiAccountHome(profile), 500).map((item) => item.id), geminiConversation: (cwd, since, known, profile) => geminiConversationSince(cwd, since, known, geminiAccountHome(profile)), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.accountProfileId); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id, provider) => (id && provider ? claudeProfiles.forProvider(provider) : claudeProfiles).environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   onStopping: (engine) => hostHealth?.record('cli-stopping', engine),
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
@@ -941,6 +943,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-status') }).strict(),
   z.object({ action: z.literal('linked-link'), id: z.uuid(), code: z.string().min(1).max(40) }).strict(),
   z.object({ action: z.literal('linked-unlink'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-hide'), id: z.uuid(), hidden: z.boolean() }).strict(),
   z.object({ action: z.literal('linked-input'), id: z.uuid(), sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), data: z.string().min(1).max(4096) }).strict(),
   z.object({ action: z.literal('linked-control'), id: z.uuid(), sessionId: z.string().min(1).max(100), control: z.enum(['start', 'stop', 'restart', 'close']) }).strict(),
   z.object({ action: z.literal('linked-add'), id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), like: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => !(value.chat && (value.engine === 'shell' || value.engine === 'custom')), 'Only Claude Code, Codex and Gemini channels can be chats.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.'),
@@ -1163,6 +1166,7 @@ async function linkedRequest(payload: unknown) {
   const request = linkedSchema.parse(payload);
   if (request.action === 'linked-link') return linked.link(request.id, request.code);
   if (request.action === 'linked-unlink') return linked.unlink(request.id);
+  if (request.action === 'linked-hide') return linked.hide(request.id, request.hidden);
   if (request.action === 'linked-input') { await linked.input(request.id, request.sessionId, request.runId, request.data, AbortSignal.timeout(INPUT_TIMEOUT)); return null; }
   if (request.action === 'linked-control') { await linked.control(request.id, request.sessionId, request.control); return null; }
   if (request.action === 'linked-add') { await linked.add(request.id, request.engine, request.chat === true && (request.engine === 'claude' || request.engine === 'codex' || request.engine === 'gemini'), request.agent, request.directory, request.like); return null; }

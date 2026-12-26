@@ -31,7 +31,7 @@ function reopen(build: Build, journal: Journal) {
   const stream = tape.wrap(build((line) => { if (!tape.captured(line)) written.push(line); }, (event) => events.push(event), tape));
   const act = (action: ChatAction) => {
     if (action.do === 'start') stream.start(); else if (action.do === 'send') stream.send(action.text, action.images); else if (action.do === 'answer') stream.answer(action.requestId, action.allow, action.allowEdits, action.answers, action.reason);
-    else if (action.do === 'interrupt') stream.interrupt(); else if (action.do === 'compact') stream.compact?.(); else if (action.do === 'permissions') stream.setPermissions(action.level); else if (action.do === 'read-only') stream.setReadOnly(action.value);
+    else if (action.do === 'interrupt') stream.interrupt(); else if (action.do === 'compact') stream.compact?.(); else if (action.do === 'permissions') stream.setPermissions(action.level); else if (action.do === 'read-only') stream.setReadOnly(action.value); else if (action.do === 'title') stream.title?.(action.id, action.context);
   };
   const failure = tape.replay(decodeJournal(journal.encode()).entries, stream, act);
   return { failure, events, written, stream, tape };
@@ -101,6 +101,12 @@ describe('a Claude Code chat kept in the runner, taken up again', () => {
     vi.advanceTimersByTime(15_000); expect(later.events.filter((event) => event.type === 'done')).toHaveLength(1);
   });
 
+  it('replays a title that was asked for, and what came of it, without a difference', () => {
+    const first = live(claude); first.stream.start(); first.cli({ type: 'system', subtype: 'init', session_id: 's', model: 'm' });
+    first.stream.title!('trace-title-1', 'The person wrote: hi'); first.cli({ type: 'control_response', response: { subtype: 'success', request_id: 'trace-title-1', response: { title: 'Greeting' } } });
+    expect(first.events).toContainEqual({ type: 'title', text: 'Greeting' });
+    const again = reopen(claude, first.journal); expect(again.failure).toBeNull(); expect(again.events).toContainEqual({ type: 'title', text: 'Greeting' });
+  });
   it('numbers the held reply’s timer as before the watch, so a journal from an earlier version is still taken up after an update', () => {
     vi.useFakeTimers();
     const first = live(claude); first.stream.start(); first.stream.send('go', []);

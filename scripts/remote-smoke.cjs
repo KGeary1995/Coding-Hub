@@ -144,8 +144,8 @@ ${terminalFixture}
     await app.evaluate(({ BrowserWindow }, url) => { const list = new BrowserWindow({ width: 390, height: 844, show: true, title: 'phone-list' }); void list.loadURL(url); }, `http://127.0.0.1:${PORT}/#needs-you-check`);
     let listPage; for (let i = 0; i < 50 && !listPage; i++) { listPage = app.windows().find((item) => item.url().endsWith('#needs-you-check')); if (!listPage) await new Promise((resolve) => setTimeout(resolve, 100)); }
     listPage.setDefaultTimeout(20000); await listPage.locator('#needs-you').filter({ hasText: 'CH2 needs approval' }).filter({ hasText: 'Approval requested: npm test' }).waitFor(); await listPage.close();
-    // On another page of the computer the channel's tile is not on screen; the sidebar still names it.
-    await openView(page, 'Tasks'); await needing.waitFor(); assert.equal(await page.locator('.tr-toast.waiting').count(), 0, 'and no notice says it twice');
+    // On another page of the computer the channel's tile is not on screen: the sidebar names it, and one notice says so.
+    await openView(page, 'Tasks'); await needing.waitFor(); await page.locator('.tr-toast.waiting').waitFor(); assert.equal(await page.locator('.tr-toast.waiting').count(), 1);
     await phone.getByRole('button', { name: 'y', exact: true }).click(); await phone.getByRole('button', { name: 'Enter', exact: true }).click();
     await phone.locator('#output').filter({ hasText: 'ECHO:y' }).waitFor();
     await phone.locator('#waiting').waitFor({ state: 'hidden' });
@@ -401,6 +401,11 @@ else if (args.startsWith('serve --bg --https=443')) {
     await box.fill('hello from the phone'); await phone.getByRole('button', { name: 'Send', exact: true }).click();
     await phone.locator('.phone-chat').filter({ hasText: 'You said: hello from the phone' }).waitFor();
     await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'hello from the phone' }).waitFor();
+    // Its reply over, Claude is asked what the chat is about: the sidebar's line says it, and the phone's list of channels.
+    await page.locator('.tr-side-group .tr-side-row[data-channel] .tr-side-title').filter({ hasText: 'Fixture topic' }).waitFor({ state: 'attached' });
+    await app.evaluate(({ BrowserWindow }, url) => { const list = new BrowserWindow({ width: 390, height: 844, show: true, title: 'phone-list' }); void list.loadURL(url); }, `http://127.0.0.1:${PORT}/#topic-check`);
+    let topicPage; for (let i = 0; i < 50 && !topicPage; i++) { topicPage = app.windows().find((item) => item.url().endsWith('#topic-check')); if (!topicPage) await new Promise((resolve) => setTimeout(resolve, 100)); }
+    topicPage.setDefaultTimeout(20000); await topicPage.locator('.topic').filter({ hasText: 'Fixture topic' }).waitFor(); await topicPage.close();
     // However long the conversation (made long here), only it scrolls: the message box stays at the foot of the screen.
     const scrolled = await phone.locator('.phone-chat .chat-thread').evaluate((thread) => { const at = thread.scrollTop; thread.style.gap = '1500px'; try { const long = thread.scrollHeight > thread.clientHeight + 500; const moved = []; for (let box = thread.parentElement; box; box = box.parentElement) { const top = box.scrollTop; box.scrollTop = top + 400; if (box.scrollTop !== top) moved.push(box.className || box.tagName); box.scrollTop = top; } return { long, moved }; } finally { thread.style.gap = ''; thread.scrollTop = at; } });
     assert.deepEqual(scrolled, { long: true, moved: [] }, 'only the conversation scrolls on the phone');

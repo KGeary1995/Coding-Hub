@@ -4,7 +4,8 @@
 /* ---------- The sidebar ---------- */
 /* The panel's fill sets it off from the page; no line between them (Higher contrast draws one). Menus opened from it lie
    over the page, so only its list clips. */
-.tr-sidebar { position: relative; z-index: 20; flex: none; width: var(--tr-sidebar-w); display: flex; flex-direction: column; min-height: 0; background: var(--tr-panel); }
+.tr-sidebar { position: relative; z-index: 20; flex: none; width: var(--tr-sidebar-w); display: flex; flex-direction: column; min-height: 0; background: var(--tr-panel); user-select: none; }
+.tr-sidebar input { user-select: text; }
 .tr-side-top { display: flex; align-items: center; gap: 4px; padding: 12px 12px 8px; }
 .tr-side-top .tr-wordmark { margin-right: auto; padding: 4px 8px; }
 .tr-sidebar .icon-button { flex: none; }
@@ -19,7 +20,6 @@
 .tr-side-new .tr-menu { position: static; }
 .tr-side-new .icon-button { width: 32px; height: 36px; }
 .tr-side-new .tr-menu-list { width: max-content; min-width: 100%; }
-.tr-sidebar .command-trigger { flex: none; margin: 0 12px 8px; }
 /* The pages, two to a line: every one named and a click away, in the height of three lines. */
 .tr-side-pages { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 0 4px; margin: 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--tr-line); }
 .tr-side-pages > a { min-width: 0; height: 30px; display: flex; align-items: center; gap: 10px; padding: 0 8px; border-radius: var(--tr-r-control); color: var(--tr-fg-muted); font: 500 13px/18px var(--tr-font-ui); text-decoration: none; }
@@ -30,7 +30,11 @@
 /* What needs the person stays in view while the projects scroll under it; many of them scroll by themselves. */
 .tr-side-needing { flex: none; max-height: 40%; padding: 8px 12px 0; overflow-y: auto; overscroll-behavior: contain; }
 .tr-side-list { flex: 1; min-height: 0; padding: 8px 12px 16px; overflow-y: auto; overscroll-behavior: contain; }
-.tr-side-group + .tr-side-group { margin-top: 16px; }
+.tr-side-group + .tr-side-group { margin-top: 10px; }
+/* Projects with nothing in them are one quiet line each, their names under the others' (the 14 px chevron and its gap). */
+.tr-side-group.empty + .tr-side-group.empty { margin-top: 0; }
+.tr-side-group.empty .tr-side-name { padding-left: 24px; color: var(--tr-fg-dim); font-weight: 500; }
+.tr-side-group.empty .tr-side-name:hover { color: var(--tr-fg-strong); }
 .tr-side-head { display: flex; align-items: center; gap: 4px; height: 28px; }
 .tr-side-head :is(h2, h3) { flex: 1; min-width: 0; font: inherit; }
 /* The list's own heading, which opens the Projects page. */
@@ -47,9 +51,13 @@
 .tr-side-label, .tr-side-needs { padding: 0 8px; font: 600 13px/28px var(--tr-font-ui); color: var(--tr-fg-muted); }
 .tr-side-needs { color: var(--tr-st-waiting); }
 
-/* A channel: its agent's mark, what it is about, and under that its state, whose it is and when. */
+/* A channel: its agent's mark, what it is about, and at the end its state or when it last replied (`.one`). Under Needs
+   you, and on the start screen, a second line says more. */
 .tr-side-row { width: 100%; display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: 10px; align-items: start; padding: 8px; border: 0; border-radius: var(--tr-r-control); background: none; color: var(--tr-fg); text-align: left; }
 .tr-side-row > svg { margin-top: 1px; }
+.tr-side-row.one { grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; padding-block: 7px; }
+.tr-side-row.one > svg { margin-top: 0; }
+.tr-side-end { max-width: 128px; display: flex; gap: 6px; overflow: hidden; color: var(--tr-fg-dim); font: 400 12px/18px var(--tr-font-ui); white-space: nowrap; }
 .tr-side-row:hover { background: var(--tr-hover); }
 .tr-side-row[aria-current="page"] { background: var(--tr-raised); }
 .tr-side-row.renaming { padding-block: 5px; background: var(--tr-raised); }
@@ -59,9 +67,11 @@
 .tr-side-line { position: relative; }
 .tr-side-dots { opacity: 0; }
 .tr-side-line > .tr-side-dots { position: absolute; top: 4px; right: 4px; width: 26px; height: 24px; }
-:is(.tr-side-line, .tr-side-head):is(:hover, :focus-within) > .tr-side-dots, .tr-side-dots[aria-expanded="true"] { opacity: 1; }
-.tr-side-line:is(:hover, :focus-within) .tr-side-title, .tr-side-line:has(> .tr-side-dots[aria-expanded="true"]) .tr-side-title { padding-right: 24px; }
-@media (hover: none) { .tr-side-dots { opacity: 1; } .tr-side-line .tr-side-title { padding-right: 24px; } }
+:is(.tr-side-line, .tr-side-head):is(:hover, :has(:focus-visible)) > .tr-side-dots, .tr-side-dots[aria-expanded="true"] { opacity: 1; }
+.tr-side-line:is(:hover, :has(:focus-visible)) .tr-side-row:not(.one) .tr-side-title, .tr-side-line:has(> .tr-side-dots[aria-expanded="true"]) .tr-side-row:not(.one) .tr-side-title { padding-right: 24px; }
+/* On a channel's one line it takes the place of what stands at the end. */
+.tr-side-line:is(:hover, :has(:focus-visible)) .tr-side-end, .tr-side-line:has(> .tr-side-dots[aria-expanded="true"]) .tr-side-end { opacity: 0; }
+@media (hover: none) { .tr-side-dots { opacity: 1; } .tr-side-line .tr-side-row:not(.one) .tr-side-title { padding-right: 24px; } .tr-side-line .tr-side-row.one { padding-right: 34px; } .tr-side-line .tr-side-end { opacity: 1; } }
 /* A line's menu lies over the page where it was asked for. An item's second line is under its name. */
 .tr-row-menu { position: fixed; top: 0; left: 0; z-index: 100; width: 264px; }
 .tr-row-menu [role="menuitem"]:has(> small) { height: auto; min-height: 36px; flex-wrap: wrap; row-gap: 0; padding-block: 8px; }

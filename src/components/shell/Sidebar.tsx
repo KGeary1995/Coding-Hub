@@ -24,7 +24,7 @@ import { useStartScreen } from '../../state/start-screen';
 import { closable, useRoom } from '../../runtime/finish-channel';
 import { focusSoon } from '../focus-return';
 import { CommandTrigger } from '../CommandMenu';
-import { MAC, MOD_KEY } from '../platform';
+import { keyCap, MAC } from '../platform';
 import { ChannelMenu } from './ChannelMenu';
 import { ChannelRow, ENGINE_NAME } from './ChannelRow';
 import { compact } from './compact';
@@ -54,19 +54,21 @@ function BotsRow({ team, project }: { team: BotTeam; project: string }) {
   const pausedAll = useBotStore((state) => state.data.pausedAll); const busy = useBotChats(useShallow((state) => Object.values(state.chats).filter((chat) => chat.busy).map((chat) => chat.botId)));
   const replies = useBotChats((state) => team.bots.some((bot) => state.unread[bot.id])); const room = useBotRooms((state) => Boolean(state.unread[team.key])); const unread = replies || room;
   const current = useWorkspaceStore((state) => state.activeView === 'bots'); const shown = useBotStore((state) => current && shownBots(botTeams(state.data.bots, state.data.teams), state).team?.key === team.key);
-  return <button type="button" className={`tr-side-row ${unread ? 'unread' : ''}`} data-bots={team.key} aria-current={shown ? 'page' : undefined} title={`${project}’s bots: ${team.bots.map((bot) => bot.name).join(', ')}`} onClick={() => { useSidebar.setState({ drawer: false }); selectTeam(team.key); useWorkspaceStore.getState().setView('bots'); }}>
-    <Bot size={16} aria-hidden="true" /><span className="tr-side-title">Bots</span><span className="tr-side-meta">{unread && <span className="tr-side-word done">{STATE_WORDS.done}</span>}<span className="tr-side-who">{teamDoing(team, pausedAll, busy)}</span></span></button>;
+  return <button type="button" className={`tr-side-row one ${unread ? 'unread' : ''}`} data-bots={team.key} aria-current={shown ? 'page' : undefined} title={`${project}’s bots: ${team.bots.map((bot) => bot.name).join(', ')}`} onClick={() => { useSidebar.setState({ drawer: false }); selectTeam(team.key); useWorkspaceStore.getState().setView('bots'); }}>
+    <Bot size={16} aria-hidden="true" /><span className="tr-side-title">Bots</span><span className="tr-side-end">{unread ? <><span className="tr-side-word done">{STATE_WORDS.done}</span><span className="tr-sr-only">{teamDoing(team, pausedAll, busy)}</span></> : <span className="tr-side-who">{teamDoing(team, pausedAll, busy)}</span>}</span></button>;
 }
 
 /** `next`: the project that opens in this one's place when it is removed while it is the open one. */
 function ProjectGroup({ group, team, next }: { group: SidebarGroup; team?: BotTeam; next: string | null }) {
   const { key, name, directory, live, finished, waiting } = group; const open = useSidebar((state) => !state.folded.includes(key)); const listed = useSidebar((state) => state.tucked.includes(key));
   const menu = useRowMenu(name, (ask) => directory ? projectItems({ ...group, directory }, Boolean(team), next, ask) : [], true);
-  return <section className="tr-side-group" data-project={name}>
-    <div className="tr-side-head" {...(directory ? menu.line : {})}><h3><button type="button" {...(directory ? menu.row : {})} className="tr-side-name" aria-expanded={open} title={directory ?? 'Channels with no folder chosen'} onClick={() => toggleFolded(key)}><ChevronRight size={14} aria-hidden="true" /><span>{name}</span></button></h3>
+  // With nothing in it there is nothing to fold: its name starts its first channel, as its + does.
+  const empty = Boolean(directory) && !live.length && !waiting && !finished.length && !team;
+  return <section className={`tr-side-group ${empty ? 'empty' : ''}`} data-project={name}>
+    <div className="tr-side-head" {...(directory ? menu.line : {})}><h3><button type="button" {...(directory ? menu.row : {})} className="tr-side-name" aria-expanded={empty ? undefined : open} title={empty ? `${directory}\nNo open channels. Click to start one.` : directory ?? 'Channels with no folder chosen'} onClick={() => { if (empty) showNew(directory); else toggleFolded(key); }}>{!empty && <ChevronRight size={14} aria-hidden="true" />}<span>{name}</span>{empty && <span className="tr-sr-only">, no open channels</span>}</button></h3>
       {!open && live.length + waiting > 0 && <span className="tr-side-count" aria-label={`${live.length + waiting} open`}>{live.length + waiting}</span>}
       {directory && <>{menu.dots}<button type="button" className="icon-button" aria-label={`New channel in ${name}`} title={`New channel in ${name}`} onClick={() => showNew(directory)}><Plus size={16} aria-hidden="true" /></button></>}</div>{menu.popup}
-    {open && <>{live.map((session) => <ChannelRow key={session.id} session={session} />)}
+    {open && !empty && <>{live.map((session) => <ChannelRow key={session.id} session={session} />)}
       {team && <BotsRow team={team} project={name} />}
       {!live.length && (waiting > 0 || !team) && <p className="tr-side-none">{waiting ? 'Waiting for you, above' : 'No open channels'}</p>}
       {finished.length > 0 && <button type="button" className="tr-side-tucked" aria-expanded={listed} onClick={() => toggleTucked(key)}>{listed ? 'Hide finished' : `${finished.length} finished`}</button>}
@@ -81,9 +83,9 @@ function LinkedRow({ computer, channel }: { computer: LinkedComputer; channel: R
   const mark = <Icon className={`tr-state ${channel.engine}`} style={channel.agent ? { color: channel.agent.color } : undefined} size={16} aria-hidden="true" />;
   const [naming, setNaming] = useState(false); const menu = useRowMenu(`${title} on ${computer.name}`, (ask) => linkedItems(computer, channel, { title, agent, rename: () => setNaming(true) }, ask));
   if (naming) return <RowRename icon={mark} name={title} onDone={(next, byKey) => { if (next) renameLinked(computer.id, channel.sessionId, next); setNaming(false); if (byKey) focusSoon(() => menu.row.ref.current); }} />;
-  return <><div className="tr-side-line" {...menu.line}><button type="button" {...menu.row} className={`tr-side-row ${state === 'done' || state === 'failed' ? 'unread' : ''}`} data-there={channel.sessionId} title={`${computer.name} CH${channel.channel} · ${title}`} onClick={() => { useSidebar.setState({ drawer: false }); showLinkedChannel(computer.id, channel.sessionId); }}>
+  return <><div className="tr-side-line" {...menu.line}><button type="button" {...menu.row} className={`tr-side-row one ${state === 'done' || state === 'failed' ? 'unread' : ''}`} data-there={channel.sessionId} title={[`${computer.name} CH${channel.channel} · ${title}`, [agent === title ? '' : agent, folder, STATE_WORDS[state]].filter(Boolean).join(' · ')].join('\n')} onClick={() => { useSidebar.setState({ drawer: false }); showLinkedChannel(computer.id, channel.sessionId); }}>
     {mark}<span className="tr-side-title">{title}</span>
-    <span className="tr-side-meta"><span className={`tr-side-word ${state} ${state === 'working' ? channel.engine : ''}`}>{STATE_WORDS[state]}</span><span className="tr-side-who">{[agent === title ? '' : agent, folder].filter(Boolean).join(' · ')}</span></span></button>{menu.dots}</div>{menu.popup}</>;
+    <span className="tr-side-end">{state === 'ready' ? <span className="tr-side-who">{folder}</span> : <span className={`tr-side-word ${state} ${state === 'working' ? channel.engine : ''}`}>{STATE_WORDS[state]}</span>}<span className="tr-sr-only">{[agent === title ? '' : agent, state === 'ready' ? STATE_WORDS[state] : folder].filter(Boolean).join(' · ')}</span></span></button>{menu.dots}</div>{menu.popup}</>;
 }
 /** The channels of another computer under its row: those that need the person are above, as this computer's are. */
 function LinkedRows({ computer, needing }: { computer: LinkedComputer; needing: ReadonlySet<string> }) {
@@ -95,14 +97,15 @@ function LinkedRows({ computer, needing }: { computer: LinkedComputer; needing: 
     {listed && finished.map((channel) => <LinkedRow key={channel.sessionId} computer={computer} channel={channel} />)}</>;
 }
 
+const channels = (count: number) => `${count} ${count === 1 ? 'channel' : 'channels'}`;
 function ComputersGroup({ computers, current, needing }: { computers: LinkedComputer[]; current: string | null; needing: ReadonlySet<string> }) {
   const tucked = useSidebar((state) => state.tucked); const bots = useLinkedStore((state) => state.bots);
   if (!computers.length) return null;
   return <section className="tr-side-group" aria-labelledby="tr-side-computers"><h2 className="tr-side-label" id="tr-side-computers">Other computers</h2>
     {computers.map((computer) => { const waiting = waitingOn(computer) + (computer.connected ? botsWaiting(bots[computer.id]).length : 0); const key = computerKey(computer.id); const open = computer.connected && tucked.includes(key); const count = computer.channels.filter((channel) => !channel.finished).length;
-      return <div key={computer.id} data-computer={computer.name}><div className="tr-side-pair"><button type="button" className="tr-side-row tr-computer" aria-current={current === computer.id ? 'page' : undefined} onClick={() => { useSidebar.setState({ drawer: false }); useWorkspaceStore.setState({ computerId: computer.id, activeView: 'computer' }); }}>
+      return <div key={computer.id} data-computer={computer.name}><div className="tr-side-pair"><button type="button" className="tr-side-row one tr-computer" aria-current={current === computer.id ? 'page' : undefined} title={computer.connected ? `${computer.name}: connected · ${channels(count)}` : `${computer.name}: not connected`} onClick={() => { useSidebar.setState({ drawer: false }); useWorkspaceStore.setState({ computerId: computer.id, activeView: 'computer' }); }}>
         <Monitor size={16} aria-hidden="true" /><span className="tr-side-title">{computer.name}</span>
-        <span className="tr-side-meta"><span className="tr-side-who">{computer.connected ? `Connected · ${count} ${count === 1 ? 'channel' : 'channels'}` : 'Not connected'}</span>{waiting > 0 && <span className="tr-side-word waiting">{waiting} waiting</span>}</span></button>
+        <span className="tr-side-end">{waiting > 0 ? <span className="tr-side-word waiting">{waiting} waiting</span> : <span className="tr-side-who">{!computer.connected ? 'Not connected' : count ? channels(count) : 'Connected'}</span>}</span></button>
         {computer.connected && computer.channels.length > 0 && <button type="button" className="icon-button tr-side-open" aria-expanded={open} aria-label={`Channels on ${computer.name}`} title={open ? 'Hide its channels' : 'List its channels here'} onClick={() => toggleTucked(key)}><ChevronRight size={14} aria-hidden="true" /></button>}</div>
         {open && computer.channels.length > 0 && <LinkedRows computer={computer} needing={needing} />}</div>; })}
   </section>;
@@ -159,14 +162,14 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
   return <aside className="tr-sidebar" aria-label="Projects and channels">
     <div className="tr-side-top">
       <a className="tr-wordmark" href="#workspace" aria-label="Trace home" onClick={(event) => { event.preventDefault(); go('workspace'); }}><TraceMark size={20} /><span>Trace</span></a>
+      <CommandTrigger />
       <button type="button" className={`icon-button ${here && stage === 'grid' ? 'active' : ''}`} aria-pressed={here && stage === 'grid'} aria-label="See all channels at once" title="See all channels at once" onClick={() => { if (here && stage === 'grid') showNew(); else showGrid(); }}><LayoutGrid size={16} aria-hidden="true" /></button>
       <button type="button" className="icon-button" aria-label="Hide the sidebar" title="Hide the sidebar" onClick={toggleSidebar}><PanelLeft size={16} aria-hidden="true" /></button>
     </div>
     <div className="tr-side-new">
-      <button type="button" className="tr-side-start" aria-current={here && stage === 'new' ? 'page' : undefined} disabled={!room && !other} title={room ? undefined : full} onClick={() => showNew()}><Plus size={16} aria-hidden="true" /><span>New channel</span><kbd aria-hidden="true">{MOD_KEY} N</kbd></button>
+      <button type="button" className="tr-side-start" aria-current={here && stage === 'new' ? 'page' : undefined} disabled={!room && !other} title={room ? undefined : full} onClick={() => showNew()}><Plus size={16} aria-hidden="true" /><span>New channel</span><kbd aria-hidden="true">{keyCap('N')}</kbd></button>
       <ChannelMenu directory={startProject(project, here ? channels.find((session) => session.id === focused) ?? null : null, rootDirectory, worktrees)} />
     </div>
-    <CommandTrigger />
     <nav className="tr-side-pages" aria-label="Pages">{PAGES.map(({ view, label, short, icon: Icon }) => <a key={view} href={`#${view}`} draggable={false} aria-label={short ? label : undefined} title={short ? label : undefined} aria-current={activeView === view ? 'page' : undefined} onClick={(event) => { event.preventDefault(); go(view); }}><Icon size={16} aria-hidden="true" /><span>{short ?? label}</span></a>)}</nav>
     <NeedsGroup rows={needs} sessions={sessions} names={names} />
     <nav className="tr-side-list" aria-label="Projects and channels">

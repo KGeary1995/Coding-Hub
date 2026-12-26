@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Session } from '../../shared/types';
 import type { NeedsYouItem } from './needs-you';
 import type { ProjectCard } from './project-list';
-import { addIn, computerKey, needRows, NO_PROJECT, openChannel, openChannels, readSidebar, rememberAbout, rowTitle, rowWord, showAdded, showGrid, showNew, sidebarDrawn, sidebarGroups, stageNow, stageOf, startProject, titleOf, toggleSidebar, useSidebar, withOrder } from './sidebar';
+import { addIn, computerKey, firstSaid, needRows, NO_PROJECT, openChannel, openChannels, quietWord, readSidebar, rememberAbout, rowTitle, rowWord, showAdded, showGrid, showNew, sidebarDrawn, sidebarGroups, stageNow, stageOf, startProject, titleOf, toggleSidebar, useSidebar, withOrder } from './sidebar';
 import { useWorkspaceStore } from './workspace-store';
 
 const channel = (id: string, patch: Partial<Session> = {}): Session => ({ id, title: id, config: { engine: 'shell' }, binding: { mode: 'workspace' }, status: 'exited', pid: null, runId: null, error: null, attention: null, createdAt: '', endedAt: null, exitCode: null, logFile: null, ...patch } as Session);
@@ -16,14 +16,14 @@ beforeEach(() => {
 
 describe('what the sidebar remembers', () => {
   it('reads each part by itself, so one that does not read loses only itself', () => {
-    expect(readSidebar('{"shown":false,"grid":true,"finished":["a",3],"about":{"a":"x","b":1},"order":"no"}')).toEqual({ shown: false, folded: [], tucked: [], order: [], finished: ['a'], grid: true, about: { a: 'x' } });
+    expect(readSidebar('{"shown":false,"grid":true,"finished":["a",3],"about":{"a":"x","b":1},"order":"no"}')).toEqual({ shown: false, folded: [], tucked: [], order: [], finished: ['a'], grid: true, about: { a: 'x' }, named: {} });
     for (const saved of [null, 'nonsense', 'null', '3']) expect(readSidebar(saved)).toMatchObject({ shown: true, grid: false, finished: [] });
   });
   it('forgets a finished channel that starts again or is closed, but never before the saved workspace is in', () => {
-    useSidebar.setState({ finished: ['a', 'b'], about: { a: 'one', gone: 'x' } });
+    useSidebar.setState({ finished: ['a', 'b'], about: { a: 'one', gone: 'x' }, named: { a: 'one', gone: 'x' } });
     useWorkspaceStore.setState({ persistenceReady: false, sessions: [] }); expect(useSidebar.getState().finished).toEqual(['a', 'b']);
     useWorkspaceStore.setState({ persistenceReady: true, sessions: [channel('a'), channel('b', { status: 'running' })] });
-    expect(useSidebar.getState()).toMatchObject({ finished: ['a'], about: { a: 'one' } });
+    expect(useSidebar.getState()).toEqual(expect.objectContaining({ finished: ['a'], about: { a: 'one' }, named: { a: 'one' } }));
   });
 });
 
@@ -92,6 +92,10 @@ describe('a channel’s line', () => {
     expect(rowTitle({ ...codex, title: 'Fix the date filter' }, 'about', 'Codex')).toBe('Fix the date filter'); expect(rowTitle(codex, 'Compare the logs', 'Codex')).toBe('Compare the logs'); expect(rowTitle(codex, undefined, 'Codex')).toBe('Codex');
   });
   it('says Finished only of one the person marked; one that stopped says so', () => { expect(rowWord('finished', true, true)).toBe('Finished'); expect(rowWord('finished', false, true)).toBe('Stopped'); expect(rowWord('idle', false, true)).toBe('Stopped'); expect(rowWord('idle', false, false)).toBe('Not started'); });
+  it('says a state only when it tells something: a channel that is ready shows its time instead', () => {
+    expect(quietWord('ready', false, true)).toBeNull(); expect(quietWord('ready', true, true)).toBe('Finished'); expect(quietWord('working', false, false)).toBe('Working'); expect(quietWord('done', false, false)).toBe('Replied'); expect(quietWord('idle', false, false)).toBe('Not started');
+  });
+  it('is about the first message that says something', () => { expect(firstSaid(['Proceed', 'yes', 'Fix the footer', 'Next thing'])).toBe('Fix the footer'); expect(firstSaid(['ok'])).toBe(''); });
   it('titles a message by its first line, 52 characters at most, and remembers it once', () => {
     expect(titleOf('  Fix it\nplease')).toBe('Fix it'); expect(titleOf('x'.repeat(80)).length).toBeLessThanOrEqual(52);
     rememberAbout('a', 'Fix it\nplease'); const before = useSidebar.getState(); expect(before.about.a).toBe('Fix it'); rememberAbout('a', 'Fix it'); expect(useSidebar.getState()).toBe(before);

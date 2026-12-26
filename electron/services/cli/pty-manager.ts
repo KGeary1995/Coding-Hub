@@ -32,6 +32,7 @@ import { AcpStream, type AcpAgent } from '../chat/acp-stream';
 import { isEdit, RoundTables, type TableHost } from '../chat/round-table';
 import { legacySeats, ReviewChains } from '../chat/review-chain';
 import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
+import { cleanTopic, goodTopic, TOPIC_ASKS, TOPIC_EVERY, TOPIC_ID, topicContext, topicPrompt } from '../chat/topic';
 import { suggest, suggestionPrompt, type SuggestEngine, type SuggestionUsage } from '../chat/suggest';
 import type { Executable } from './discovery';
 import { askedQuestions, isSideConfig, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type StopBy } from '../../../shared/chat';
@@ -236,6 +237,8 @@ interface ManagedRun {
   oneShot?: { engine: SuggestEngine; executable: Executable; env: Record<string, string> };
   /** The person's last message and the reply's text so far, for a suggestion once it ends; the suggestion being asked for. */
   lastAsk?: string; lastReply?: string; suggesting?: { cancel(): void };
+  /** What the chat is about (chat/topic.ts): the person's messages since it was last asked, their latest ones, and a one-shot run asking now. */
+  untitled?: number; asks?: string[]; titling?: { cancel(): void };
   /** A chat's settings as started, its `ready` and the approvals still open: what a window that loaded again is given (replayChat). */
   config?: ChannelConfig; ready?: ChatEvent; effortLookup?: { model: string; level: Promise<string> }; open?: Map<string, ChatEvent>;
 }
@@ -364,6 +367,8 @@ export class PtyManager {
       /** What a window that loaded again is given of a chat that ran on (replayChat): for that window only, never the other listeners of `onChat`. */
       defaultEffort?: (session: RunningSession, model: string) => Promise<string>;
       onReplay?: (owner: number, envelope: ChatEnvelope) => void;
+      /** What a chat is about, for the window alone (titleFor); without it none is asked. `channelTitle`: the name its channel has now. */
+      onTopic?: (owner: number, envelope: ChatEnvelope) => void; channelTitle?: (sessionId: string) => string | null;
       chatHistory?: (config: CLIEngineConfig) => Promise<Extract<ChatEvent, { type: 'history' }>> | Extract<ChatEvent, { type: 'history' }> | null;
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
       thumbnails?: (images: ChatImage[]) => Promise<string[]>;
@@ -850,12 +855,13 @@ export class PtyManager {
     const emit = (event: import('../../../shared/chat').ChatEvent) => {
       // An answer to a nonblocking Codex question is a user message, even if its turn has already ended.
       if (event.type === 'user' && protocol.codex && !run.finished) {
-        if (!quiet) { run.suggesting?.cancel(); run.suggesting = undefined; run.lastAsk = event.text; run.lastReply = ''; this.capSend(run, event.text); }
+        if (!quiet) { run.suggesting?.cancel(); run.suggesting = undefined; this.asked(run, event.text); this.capSend(run, event.text); }
         run.turnOpen = true; run.stopped = false;
       }
       if (tape) { if (event.type === 'ready') shown.ready = event; else if (event.type === 'permissions') shown.permissions = event; else if (event.type === 'context-window') shown.contextWindow = event; else if (event.type === 'commands') shown.commands = event; }
       if (quiet) {
         if (event.type === 'done') { run.turnOpen = false; run.stopped = false; }
+        else if (event.type === 'title') run.title = event.text;
         else if (event.type === 'permission') quiet.open.set(event.requestId, event); else if (event.type === 'permission-done') quiet.open.delete(event.requestId);
         return;
       }
@@ -864,7 +870,9 @@ export class PtyManager {
       // A suggested reply is shown in a chat of its own (not at a Round Table, not a side chat), with the setting on, and only until a new turn starts.
       if (event.type === 'suggestion' && (run.side || run.turnOpen || this.leadsTableOrSeat(runId) || !this.suggestionsOn(run))) return;
       // The reply's text, for the suggestion Trace asks for once it ends (the last message with text is the reply's end).
-      if (event.type === 'assistant' && run.oneShot) { const said = event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n'); if (said.trim()) run.lastReply = said; }
+      if (event.type === 'assistant' && !run.side) { const said = event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n'); if (said.trim()) run.lastReply = said; }
+      // Not of the conversation: a name for its channel, and nothing else that follows the chat hears of it.
+      if (event.type === 'title') { this.titled(run, event.text); return; }
       // The window size goes with the run's usage (and from there to every view), not into the conversation.
       if (event.type === 'context-window') { try { this.dependencies.onContextWindow?.(runId, event.size, event.used); } catch { this.dependencies.onEventError?.(); } return; }
       if (event.type === 'agent-usage') { try { this.dependencies.onAgentUsage?.(runId, event); } catch { this.dependencies.onEventError?.(); } return; }
@@ -891,7 +899,7 @@ export class PtyManager {
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); }
       // After the window has it, so a reply that ends a round reaches the window before the next round starts.
       if (event.type !== 'permission') { try { this.tables.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } try { this.chains.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } }
-      if (event.type === 'done' && !event.isError) this.suggestFor(run);
+      if (event.type === 'done' && !event.isError) { this.suggestFor(run); this.titleFor(run); }
     };
     // Claude's settings response may contain private configuration. Keep it out of runner journals.
     const showEffort = !kept && !run.side && !run.oneShot;
@@ -1008,6 +1016,7 @@ export class PtyManager {
     else if (action.do === 'permissions') chat.setPermissions(action.level);
     else if (action.do === 'read-only') chat.setReadOnly(action.value);
     else if (action.do === 'strict') { chat.strictAsk?.(action.value); run.strict = action.value; }
+    else if (action.do === 'title') chat.title?.(action.id, action.context);
   }
 
   /**
@@ -1091,6 +1100,32 @@ export class PtyManager {
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event: { type: 'suggestion', text: result.text, ...by } }); } catch { this.dependencies.onEventError?.(); }
     });
     run.suggesting = handle;
+  }
+
+  /** A message of the person's went into a chat: what its suggestion and its title start from. */
+  private asked(run: ManagedRun, text: string) { run.lastAsk = text; run.lastReply = ''; run.untitled = (run.untitled ?? TOPIC_EVERY - 1) + 1; run.asks = [...run.asks ?? [], text].slice(-TOPIC_ASKS); }
+  /**
+   * Once a reply ends, asks what the chat is about (chat/topic.ts): after the first, then every TOPIC_EVERY messages.
+   * Only for a channel's own chat: a bot's is named by its bot, a Round Table by its task. Claude Code answers on the
+   * chat's connection; Codex and Gemini take a one-shot run, counted as a suggestion's is, so only with that setting on.
+   */
+  private titleFor(run: ManagedRun) {
+    const { sessionId, runId, engine } = run.session; const reply = run.lastReply?.trim(); const on = this.dependencies.suggestions?.();
+    if (!this.dependencies.onTopic || !reply || !run.asks?.length || (run.untitled ?? 0) < TOPIC_EVERY || run.side || run.owner === HOST_OWNER || run.finished || this.leadsTableOrSeat(runId) || on?.engines?.[engine] === false) return;
+    const shot = run.oneShot; const claude = engine === 'claude' && run.chat?.title; if (!claude && (!shot || !this.suggestionsOn(run))) return;
+    run.untitled = 0; const context = topicContext(goodTopic(engine, run.title ?? this.dependencies.channelTitle?.(sessionId)), run.asks, reply);
+    if (claude) { run.chat!.title!(TOPIC_ID + randomUUID(), context); return; }
+    run.titling?.cancel(); const id = randomUUID(); let handle: { cancel(): void } | undefined;
+    handle = (this.dependencies.suggest ?? suggest)(shot!.engine, shot!.executable, shot!.env, topicPrompt(context), (result) => {
+      if (handle && run.titling === handle) run.titling = undefined;
+      if (result?.usage) try { this.dependencies.onSuggestionUsage?.(runId, id, result.usage, shot!.engine, result.conversation ?? null); } catch { this.dependencies.onEventError?.(); }
+      const title = cleanTopic(result?.text); if (title) this.titled(run, title);
+    });
+    run.titling = handle;
+  }
+  private titled(run: ManagedRun, title: string) {
+    if (run.finished || run.side || this.leadsTableOrSeat(run.session.runId)) return; run.title = title;
+    try { this.dependencies.onTopic?.(run.owner, { sessionId: run.session.sessionId, runId: run.session.runId, event: { type: 'title', text: title } }); } catch { this.dependencies.onEventError?.(); }
   }
 
   /** The window's messages, approvals and interruptions for a chat run. */
@@ -1203,7 +1238,7 @@ export class PtyManager {
       if (run.turnOpen && run.session.engine !== 'claude' && run.session.engine !== 'codex' && run.agentId !== HERMES_ID) throw new HubError('CHAT_BUSY', `${run.agentName ?? 'Gemini'} answers one message at a time. Send this once its reply has finished.`);
       // Before the send: a stream that fails at once emits `done` during send(), which must leave the run not busy.
       // A suggestion still being asked for is no longer wanted; this message and its reply are what the next one starts from.
-      run.suggesting?.cancel(); run.suggesting = undefined; run.lastAsk = request.text; run.lastReply = '';
+      run.suggesting?.cancel(); run.suggesting = undefined; this.asked(run, request.text);
       this.capSend(run, request.text);
       run.turnOpen = true; run.stopped = false; run.chat.send(request.text, request.images);
       this.said(owner, request, request.text, request.images, remote);
@@ -1447,7 +1482,7 @@ export class PtyManager {
     // A Hermes chat's program ended by itself mid-turn (`hermes acp` crashed or was ended outside Trace): its turn goes on in
     // the gateway, which is asked to stop it.
     if (run.chat && run.turnOpen && !run.stopping && run.hermesSession) this.cancelHermes(run.hermesSession, run.session.accountProfileId);
-    run.finished = true; if (run.stall) clearTimeout(run.stall); run.chat?.close(); run.hermesWatch?.close(); run.hermesWatch = undefined; run.suggesting?.cancel(); run.suggesting = undefined;
+    run.finished = true; if (run.stall) clearTimeout(run.stall); run.chat?.close(); run.hermesWatch?.close(); run.hermesWatch = undefined; run.suggesting?.cancel(); run.suggesting = undefined; run.titling?.cancel(); run.titling = undefined;
     // A run being stopped lets go of its job once Stop has ended it (terminate), not before.
     if (run.job && !run.stopping) void this.dependencies.jobs?.drop(run.pty.pid);
     if (run.chat) { try { this.tables.ended(run.session.runId); } catch { /* The table is gone with it. */ } try { this.chains.ended(run.session.runId); } catch { /* The table is gone with it. */ } }
@@ -1530,7 +1565,7 @@ export class PtyManager {
     this.closing = true;
     for (const reservation of this.pending.values()) reservation.cancelled = true;
     // A kept chat's suggestion run is Trace's own child, not the runner's: it stops with Trace.
-    if (!stopHeld) for (const run of this.runs.values()) if (this.keeps(run) && !run.finished) { run.released = true; run.suggesting?.cancel(); run.suggesting = undefined; }
+    if (!stopHeld) for (const run of this.runs.values()) if (this.keeps(run) && !run.finished) { run.released = true; run.suggesting?.cancel(); run.suggesting = undefined; run.titling?.cancel(); run.titling = undefined; }
     await Promise.all([...new Set(this.active().map((run) => run.owner))].map((owner) => this.stopOwner(owner)));
   }
 }
