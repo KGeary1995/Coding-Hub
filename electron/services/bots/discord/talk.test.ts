@@ -419,6 +419,8 @@ describe('Discord: the last round', () => {
   it('after Try again, approval messages whose buttons no longer answer say to answer in Trace', async () => {
     await paired(); const ops = channelOf('ops'); fake.say(PERSON, 'go', ops, GUILD); await until(() => turns.length === 1); chat({ type: 'user', text: turns[0].text, images: 0 });
     chat(permission('r1')); await until(() => buttons(last(ops)).length > 0); const id = last(ops)!.id;
+    // Trace knows the message's ID just after its buttons show: waited for, as in the restart test (a busy Windows runner retried before that, 2026-12-26).
+    await until(() => { try { return JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')).pending.length === 1; } catch { return false; } });
     await service.execute({ action: 'discord-retry' });
     await until(() => /Trace reconnected to Discord: answer in Trace\./.test(fake.messages.find((message) => message.id === id)!.content)); expect(fake.messages.find((message) => message.id === id)!.components).toEqual([]);
   });
