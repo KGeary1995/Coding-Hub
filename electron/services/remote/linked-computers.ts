@@ -625,6 +625,11 @@ export class LinkedComputers implements RemoteRelay {
   }
   /** Its projects' newest handoff notes (GET /api/memory). */
   memory(id: string): Promise<RemoteMemory[]> { return this.checked(id, 'api/memory', {}, MEMORY_SCHEMA, { old: 'read its memory from here', unreadable: 'its memory' }) as Promise<RemoteMemory[]>; }
+  /** Its key for the encrypted notes on Google Drive (POST /api/memory-key), by the id Drive names. The caller checks that it is that key. */
+  async memoryKey(id: string, key: string): Promise<Buffer> {
+    const answer = await this.checked(id, 'api/memory-key', { method: 'POST', body: JSON.stringify({ id: key }) }, z.object({ key: z.base64().max(64) }), { old: 'get the key from it', unreadable: 'an answer' });
+    return Buffer.from(answer.key, 'base64');
+  }
   /** Leaves a handoff for that computer's agents (POST /api/memory), in a project it lists. */
   async handoff(id: string, project: string, title: string, content: string) {
     await this.checked(id, 'api/memory', { method: 'POST', body: JSON.stringify({ project, title, content }) }, z.unknown(), { old: 'leave handoffs there from here', unreadable: 'an answer' });

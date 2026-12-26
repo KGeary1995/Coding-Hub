@@ -12,7 +12,7 @@ import { BotService, type SealedSpawn } from './services/bots/service';
 import { BotChats, exitReason } from './services/bots/chats';
 import { DiscordService } from './services/bots/discord/service';
 import { LocalHookServer } from './services/bots/local-hook';
-import { BOT_HOOK_PORT } from '../shared/bots';
+import { BOT_HOOK_PORT, botMemoryKey } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
 import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
@@ -1721,7 +1721,19 @@ else app.whenReady().then(() => {
   // Side chats' copies of Claude conversations and Codex threads are left out of the conversations to resume.
   nativeSessions.hiddenIds = () => new Set(storage?.sideRuns() ?? []);
   try {
-    hub = new HubService(storageRoot);
+    hub = new HubService(storageRoot, systemCipher);
+    // Encrypted notes on Google Drive: the key comes from another linked computer, and the recovery code is shown in a dialog of its own, so neither reaches the window.
+    hub.askComputers = async (id) => {
+      const computers = linked?.status().filter((item) => item.linked) ?? []; if (!computers.length) throw new HubError('MEMORY_KEY_NONE', 'No other computer is linked here. Enter the recovery code instead.');
+      const said: string[] = []; for (const computer of computers) try { return await linked!.memoryKey(computer.id, id); } catch (error) { said.push(error instanceof HubError ? error.message : `${computer.name} did not answer.`); }
+      throw new HubError('MEMORY_KEY_NONE', `${said.join(' ')} You can also enter the recovery code.`);
+    };
+    hub.showCode = async (code) => {
+      const options = { type: 'info' as const, title: 'Recovery code', message: 'Recovery code for the notes on Google Drive', detail: `${code}\n\nAnyone with this code and your Google Drive can read the notes. Keep it in a password manager or on paper, not in Google Drive.\n\nCopy keeps it on the clipboard for a minute.`, buttons: ['Done', 'Copy'], defaultId: 0, cancelId: 0 };
+      const { response } = window && !window.isDestroyed() ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options); if (response !== 1) return;
+      await clipboard.writeText(code); setTimeout(() => { void (async () => { if (await clipboard.readText() === code) await clipboard.writeText(''); })().catch(() => { /* Left as it is. */ }); }, 60_000).unref();
+    };
+    hub.projectName = (project) => { const own = channelProjects().find((item) => item.project === project); if (own) return path.basename(own.directory); const bot = bots?.store.bots().find((item) => botMemoryKey(item.id) === project); return bot ? `${bot.name} (bot)` : null; };
     // Its sync tick waits out a backup copying storage and an update restart, as the window's writes do (refuseDataWrite).
     hub.held = () => Boolean(backups?.busy) || updateRestart;
     // Today's total from the CLIs' logs goes to the sync folder, so the other computers' Today adds it in (todayEverywhere).
@@ -2251,6 +2263,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     resume: (key) => resumeConversation(key),
     memoryProjects: () => channelProjects(),
     memoryNotes: (project) => { if (!hub) throw new HubError('HUB_STORAGE', 'Memory storage is unavailable on this computer.'); return hub.memory.listLater(project); },
+    memoryKey: (id) => { const key = hub?.keys.key(id) ?? null; hostHealth?.record(key ? 'memory-key-given' : 'memory-key-asked'); return key; },
     writeMemory: (project, title, content) => { if (!hub) throw new HubError('HUB_STORAGE', 'Memory storage is unavailable on this computer.'); refuseDataWrite(); hub.execute({ action: 'memory-write', project, title, content, author: 'human' }); },
     // The app a channel printed the address of (1.39.0): its address for the channel list, and pictures of it.
     preview: (sessionId) => previewOffers.list().find((offer) => offer.sessionId === sessionId)?.url ?? null,

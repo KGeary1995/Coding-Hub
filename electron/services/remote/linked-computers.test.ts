@@ -61,6 +61,15 @@ describe('linked computers', () => {
     delete host.botAsks; await expect(mac.botAsks(PC)).rejects.toMatchObject({ code: 'LINK_FAILED' });
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 }); expect(await mac.botAsks(PC)).toEqual([]);
   });
+  it('asks a linked computer for the key of the encrypted notes, and says plainly when it has none or its Trace is too old', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host; const key = Buffer.alloc(32, 9); const id = '0123456789abcdef';
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    await expect(mac.memoryKey(PC, id)).rejects.toThrow('Obsidian-Halo does not have that key.');
+    host.memoryKey = (wanted) => wanted === id ? key : null; expect((await mac.memoryKey(PC, id)).equals(key)).toBe(true);
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
+    await expect(mac.memoryKey(PC, id)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to get the key from it.' });
+  });
   it('reads another computer’s running bot chats for its tab with one small read: names and a team’s name only, a chat that is a channel left out (docs/bots.md, section 24)', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host;
     const chat = (botId: string, name: string | undefined, more: Partial<RemoteBotChat>): RemoteBotChat => ({ botId, sessionId: `chat-${botId}`, running: true, runId: 'r', busy: false, waiting: null, workspace: false, queued: 0, engine: 'claude', ...(name ? { name } : {}), ...more });

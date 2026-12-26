@@ -1393,7 +1393,7 @@ describe('usage, tasks, history and memory for phones', () => {
   it('needs a device key for every one of them', async () => {
     const { server } = await phoneRemote();
     for (const pathname of ['/api/usage', '/api/tasks', '/api/history', '/api/memory']) expect((await get(server, 'x'.repeat(43), pathname)).status).toBe(401);
-    for (const pathname of ['/api/task-status', '/api/history-resume', '/api/memory']) expect((await post(server, 'x'.repeat(43), pathname, {})).status).toBe(401);
+    for (const pathname of ['/api/task-status', '/api/history-resume', '/api/memory', '/api/memory-key']) expect((await post(server, 'x'.repeat(43), pathname, {})).status).toBe(401);
   });
 
   it('gives any paired phone today\'s usage, plan limits and the daily budget', async () => {
@@ -1470,6 +1470,26 @@ describe('usage, tasks, history and memory for phones', () => {
     // A second one at once waits: each handoff also syncs the project's memory.
     expect((await post(server, token, '/api/memory', { project: 'app-0123456789', title: 'Again', content: 'y' })).status).toBe(429);
     expect(written).toHaveLength(1);
+  });
+
+  it('gives the key of the encrypted notes to a linked computer only: never to a phone, whatever it may do here or through whichever computer it came', async () => {
+    const { server } = await phoneRemote(); const id = '0123456789abcdef'; const key = Buffer.alloc(32, 7); const asked: string[] = [];
+    (server as unknown as { host: RemoteHost }).host.memoryKey = (wanted) => { asked.push(wanted); return wanted === id ? key : null; };
+    const phone = await runner(server); const linked = await computer(server);
+    const relayed = await post(server, linked, '/api/phone-key', { name: 'Relayed phone', relayKey: 'p1' }); expect(relayed.status).toBe(200);
+    server.setCanRun(server.status().devices.find((device) => device.name === 'Relayed phone')!.id, true);
+    for (const token of [phone, relayed.body.token as string]) {
+      const refused = await post(server, token, '/api/memory-key', { id }); expect(refused).toEqual({ status: 403, body: { error: 'Only a linked computer can ask for the key of the notes on Google Drive.' } });
+    }
+    expect(asked).toEqual([]);
+    expect(await post(server, linked, '/api/memory-key', { id })).toEqual({ status: 200, body: { key: key.toString('base64') } });
+    // Only the key it names, by an id of the right form, and never a list of what is held here.
+    const missing = await post(server, linked, '/api/memory-key', { id: 'f'.repeat(16) }); expect(missing.status).toBe(409); expect(missing.body.error).toMatch(/does not have that key\.$/);
+    for (const body of [{}, { id: '' }, { id: '../memory-key' }, { id: id.toUpperCase() }, { id, all: true }]) expect((await post(server, linked, '/api/memory-key', body)).status).toBe(400);
+    expect((await get(server, linked, '/api/memory-key')).status).toBe(404); expect(asked).toEqual([id, 'f'.repeat(16)]);
+    // Unlinked: nothing more.
+    server.revoke(server.status().devices.find((device) => device.kind === 'computer')!.id);
+    expect((await post(server, linked, '/api/memory-key', { id })).status).toBe(401); expect(asked).toHaveLength(2);
   });
 });
 

@@ -170,6 +170,8 @@ export interface RemoteHost {
   memoryNotes?(project: string): MemoryNote[] | Promise<MemoryNote[]>;
   /** A handoff the person wrote on a phone, as the desktop's Memory saves one. */
   writeMemory?(project: string, title: string, content: string): void;
+  /** This computer's key for the encrypted notes on Google Drive, by its id; null when it does not have that one. */
+  memoryKey?(id: string): Buffer | null;
   /** The address of the app a channel printed while running (1.39.0, app preview), or null; and a JPEG picture of it. */
   preview?(sessionId: string): string | null;
   previewPicture?(sessionId: string): Promise<Buffer>;
@@ -1623,6 +1625,14 @@ export class RemoteServer {
       try { this.host.writeMemory(parsed.data.project, parsed.data.title, parsed.data.content); this.handoffs.set(device.id, Date.now()); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The handoff could not be saved.' }); }
       return this.send(response, 200, { ok: true });
+    }
+    if (request.method === 'POST' && url.pathname === '/api/memory-key') {
+      // The key that opens every note on Google Drive: only for another of the person's computers, never a phone, and only by the id it already read there.
+      if (kind !== 'computer') return this.send(response, 403, { error: 'Only a linked computer can ask for the key of the notes on Google Drive.' });
+      const parsed = z.object({ id: z.string().regex(/^[0-9a-f]{16}$/) }).strict().safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid request.' });
+      if (this.current(device.id)?.kind !== 'computer') return this.send(response, 401, { error: unpaired });
+      const key = this.host.memoryKey?.(parsed.data.id) ?? null; if (!key) return this.send(response, 409, { error: `${this.identity?.name ?? 'This computer'} does not have that key.` });
+      return this.send(response, 200, { key: key.toString('base64') });
     }
     if (request.method === 'POST' && url.pathname === '/api/coaching-review') {
       // A review runs Claude Code or Codex on this computer, on the person's account: only for a key that may run agents, still paired once the request is read.
