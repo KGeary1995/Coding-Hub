@@ -287,6 +287,9 @@
 .chat-icon.listening { border-color: var(--tr-danger); color: var(--tr-danger); }
 .chat-icon.stop, .chat-icon.stop:hover:not(:disabled) { border-color: var(--tr-danger); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-danger); }
 .chat-icon:disabled { opacity: .45; }
+/* A word beside an icon button's mark ("Add agents") on the row under the message box, where it is wide enough; elsewhere the mark alone, its name and tooltip saying it, so the box keeps its width. */
+.chat-icon-label { display: none; }
+@container (min-width: 760px) and (min-height: 420px) { .chat-icon:has(> .chat-icon-label) { width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; } .chat-icon-label { display: inline; font: var(--tr-t-control); } }
 @keyframes chat-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 /* Reduced motion: the dots and the streaming mark are opacity, not movement, so they keep pulsing as the loading cue; the chevrons' turn is a transform, which tokens.css leaves out of every transition then. */
 /* A terminal channel's whole conversation (TranscriptView), shown in place of its terminal. */
