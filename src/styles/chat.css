@@ -261,7 +261,7 @@
 .chat-model-menu .tr-menu-row { position: sticky; bottom: -4px; margin: 4px -4px -4px; flex-wrap: wrap; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--tr-line-faint); background: var(--tr-card); }
 .chat-model-menu .tr-menu-row-label { flex-basis: 100%; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .chat-model-menu .tr-menu-choices { flex-wrap: wrap; }
-/* Under 760 px, where Add agents keeps only its icon, the model does too, so the message box keeps its width. */
+/* Under 760 px the model keeps only its icon, so the message box keeps its width. */
 @container (max-width: 760px) { .chat-model { width: 40px; justify-content: center; padding: 0; } .chat-model-words, .chat-model > svg:last-child { display: none; } }
 @container (max-width: 420px) { .chat-permissions-wrap > select.chat-permissions { width: 40px; padding: 0; color: transparent; } .chat-permissions option { color: var(--tr-fg); } .chat-permissions-wrap > svg { left: 13px; } }
 @container (max-width: 300px) { .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions-wrap) textarea { flex-basis: calc(100% - 48px); } }
@@ -279,9 +279,6 @@
 .chat-icon.listening { border-color: var(--tr-danger); color: var(--tr-danger); }
 .chat-icon.stop, .chat-icon.stop:hover:not(:disabled) { border-color: var(--tr-danger); background: color-mix(in srgb, var(--tr-danger) 14%, transparent); color: var(--tr-danger); }
 .chat-icon:disabled { opacity: .45; }
-/* A word beside an icon button's mark where the tile has room ("Add agents"); in a narrower tile the mark alone, its name and tooltip saying it. */
-.chat-icon-label { display: none; }
-@container (min-width: 760px) { .chat-icon:has(> .chat-icon-label) { width: auto; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; } .chat-icon-label { display: inline; font: var(--tr-t-control); } }
 @keyframes chat-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
 /* Reduced motion: the dots and the streaming mark are opacity, not movement, so they keep pulsing as the loading cue; the chevrons' turn is a transform, which tokens.css leaves out of every transition then. */
 /* A terminal channel's whole conversation (TranscriptView), shown in place of its terminal. */
