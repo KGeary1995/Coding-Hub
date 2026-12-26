@@ -108,6 +108,7 @@ import { lookOf, useAgentStore } from '../state/agent-store';
 import { validResumeId } from '../../shared/agent-definition';
 import { channelDirectory, renameChannel } from '../state/channel-names';
 import { rememberProjects } from './recent-projects';
+import { channelTopic } from './channel-topic';
 import { announceSyncedRules, rulesApplied, rulesOfFailure } from '../state/rules-notice';
 
 export async function refreshEngines() {
@@ -173,6 +174,7 @@ export function useNativeHost() {
     const unsubscribeChat = host.onChatEvent((envelope) => {
       // The agent refused a permission change: the control shows the level still in effect.
       if (envelope.event.type === 'permissions') { void permissionsRefused(envelope.sessionId, envelope.runId, envelope.event.level); return; }
+      if (envelope.event.type === 'title') { channelTopic(envelope.sessionId, envelope.event.text); return; }
       // A custom agent's chat names its ACP session once ready: kept as its conversation, so a restart loads it (Trace reads no usage files of its).
       if (envelope.event.type === 'ready') keepAcpSession(envelope.sessionId, envelope.runId, envelope.event.conversationId);
       // The step shown until now: a hierarchy table that comes to rest from a step under way marks its lead Replied (chainTurnDone).

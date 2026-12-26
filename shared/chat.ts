@@ -114,6 +114,11 @@ export type ChatEvent =
    */
   | { type: 'suggestion'; text: string; by?: { model: string; tokens: number } }
   /**
+   * What the conversation is about, in a few words: the sidebar's name for the channel (runtime/channel-topic.ts). Asked for by
+   * Trace once a reply has ended (chat/topic.ts). For the window only: phones and linked computers get it as the channel's `topic`.
+   */
+  | { type: 'title'; text: string }
+  /**
    * The slash commands the agent runs, as it lists them (shared/chat-commands.ts): Claude Code's when it starts and when
    * they change, an ACP agent's `available_commands_update`. For the list under the message box: sent on to phones and
    * linked computers too (from 1.86), which keep only the latest (ChatReplayBuffer). A Trace that does not know it leaves the thread as it is.

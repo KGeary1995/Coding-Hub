@@ -48,6 +48,8 @@
 @container shell (max-width: 900px) { .phone-pairing { flex-direction: column; } }
 
 /* Other computers: the link code beside a computer, and the two sections under the list. */
+.linked-computers .ui-actions { flex-wrap: wrap; }
+.other-computers > .quiet-button { align-self: flex-start; justify-self: start; }
 .linked-computers .link-code { display: inline-flex; gap: 8px; align-items: center; }
 .linked-computers .link-code input { width: 200px; font-family: var(--tr-font-mono); }
 /* The code is typed in mono; its placeholder is words, which in mono did not fit the field. */

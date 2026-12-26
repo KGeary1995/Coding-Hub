@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { ManagedWorktree } from '../../shared/project-tools';
 import type { Session } from '../../shared/types';
-import { isDefaultTitle } from '../../shared/channel-name';
+import { isDefaultTitle, saysNothing } from '../../shared/channel-name';
 import { STATE_WORDS, type ChannelState } from '../../shared/channel-state';
 import { channelDirectory } from './channel-names';
 import type { NeedsYouItem } from './needs-you';
@@ -20,6 +20,7 @@ interface Remembered {
   /** Channels the person marked finished, the oldest first (makeRoom closes them in this order). */ finished: string[];
   /** Every open channel at once, rather than one. */ grid: boolean;
   /** What each channel was last known to be about: its first message, or its terminal's topic. */ about: Record<string, string>;
+  /** The names Trace gave channels by what they are about, so the next one may take its place and a name the person typed never is. */ named: Record<string, string>;
 }
 interface SidebarState extends Remembered {
   /** The project a new channel starts in, chosen on the start screen or by a project's +. Null: the one in use. */ project: string | null;
@@ -32,19 +33,19 @@ interface SidebarState extends Remembered {
 /** In a window this wide or less, in the page's own pixels, the sidebar is a drawer. */
 export const NARROW = 860;
 const KEY = 'trace-sidebar';
-const FRESH: Remembered = { shown: true, folded: [], tucked: [], order: [], finished: [], grid: false, about: {} };
+const FRESH: Remembered = { shown: true, folded: [], tucked: [], order: [], finished: [], grid: false, about: {}, named: {} };
 const texts = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+const named = (value: unknown): Record<string, string> => value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {};
 /** What was remembered, each part checked by itself, so one that does not read loses only itself. */
 export function readSidebar(saved: string | null): Remembered {
   let value: Record<string, unknown>; try { value = JSON.parse(saved ?? '{}') as Record<string, unknown>; } catch { return FRESH; }
   if (!value || typeof value !== 'object') return FRESH;
-  const about = value.about && typeof value.about === 'object' ? Object.fromEntries(Object.entries(value.about).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {};
-  return { shown: value.shown !== false, folded: texts(value.folded), tucked: texts(value.tucked), order: texts(value.order), finished: texts(value.finished), grid: value.grid === true, about };
+  return { shown: value.shown !== false, folded: texts(value.folded), tucked: texts(value.tucked), order: texts(value.order), finished: texts(value.finished), grid: value.grid === true, about: named(value.about), named: named(value.named) };
 }
 const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
 export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, elsewhere: null, drawer: false, narrow: false, whole: false, changes: false }));
 useSidebar.subscribe((state) => {
-  const { shown, folded, tucked, order, finished, grid, about } = state; const next = JSON.stringify({ shown, folded, tucked, order, finished, grid, about });
+  const { shown, folded, tucked, order, finished, grid, about, named } = state; const next = JSON.stringify({ shown, folded, tucked, order, finished, grid, about, named });
   try { if (localStorage.getItem(KEY) !== next) localStorage.setItem(KEY, next); } catch { /* It lasts for this window. */ }
 });
 
@@ -103,17 +104,24 @@ useWorkspaceStore.subscribe((state, previous) => {
   if (state.sessions === previous.sessions || !state.persistenceReady) return;
   const sidebar = useSidebar.getState(); const byId = new Map(state.sessions.map((session) => [session.id, session]));
   const finished = sidebar.finished.filter((id) => { const session = byId.get(id); return session && session.status !== 'running' && session.status !== 'starting'; });
-  const gone = Object.keys(sidebar.about).filter((id) => !byId.has(id));
+  const gone = [...Object.keys(sidebar.about), ...Object.keys(sidebar.named)].filter((id) => !byId.has(id)); const kept = (names: Record<string, string>) => Object.fromEntries(Object.entries(names).filter(([id]) => byId.has(id)));
   if (finished.length === sidebar.finished.length && !gone.length) return;
-  useSidebar.setState({ finished, ...(gone.length ? { about: Object.fromEntries(Object.entries(sidebar.about).filter(([id]) => byId.has(id))) } : {}) });
+  useSidebar.setState({ finished, ...(gone.length ? { about: kept(sidebar.about), named: kept(sidebar.named) } : {}) });
 });
 
 /** A message's first line as a title: 52 characters at most. */
 export function titleOf(text: string) { const line = text.trim().split('\n')[0].trim(); return line.length > 52 ? `${line.slice(0, 50).trimEnd()}…` : line; }
+/** The first of a chat's messages that says what it is about: "Proceed" does not. */
+export const firstSaid = (messages: readonly string[]) => messages.find((text) => text.trim() && !saysNothing(text)) ?? '';
 /** Remembers what a channel is about; the store is left alone when it already says so. */
 export function rememberAbout(id: string, text: string) { const line = titleOf(text); if (line && useSidebar.getState().about[id] !== line) useSidebar.setState((state) => ({ about: { ...state.about, [id]: line } })); }
 /** A channel's line in the sidebar: the name the person or its first message gave it, else what it is about, else its agent. */
 export const rowTitle = (session: Pick<Session, 'title' | 'config'>, about: string | undefined, agent: string) => !isDefaultTitle(session.config.engine, session.title) && session.title !== agent ? session.title : about || agent;
+/**
+ * What a channel's line says of its state, beside its name. Null when that says nothing: it has read the reply and waits for
+ * the next message, which is when the time is worth more.
+ */
+export const quietWord = (state: ChannelState, marked: boolean, ran: boolean): string | null => state === 'ready' && !marked ? null : rowWord(state, marked, ran);
 /** A channel's state in the sidebar. "Finished" is the person's own mark there, so one that only stopped says so. */
 export const rowWord = (state: ChannelState, marked: boolean, ran: boolean) => marked ? STATE_WORDS.finished : state === 'finished' || (state === 'idle' && ran) ? 'Stopped' : state === 'idle' ? 'Not started' : STATE_WORDS[state];
 

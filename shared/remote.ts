@@ -306,6 +306,8 @@ export interface LinkedComputer {
   linked: boolean; connected: boolean; error: string | null;
   /** It answered, but its Trace is too old to show its channels here (audit F11). */
   old?: boolean;
+  /** Not linked, and removed from the list by the person: Settings shows it only when asked. */
+  hidden?: boolean;
   channels: RemoteChannel[];
 }
 /**
@@ -352,6 +354,8 @@ export type LinkedComputerRequest =
   | { action: 'linked-status' }
   | { action: 'linked-link'; id: string; code: string }
   | { action: 'linked-unlink'; id: string }
+  /** Removes a computer that is not linked from the list, or puts it back. */
+  | { action: 'linked-hide'; id: string; hidden: boolean }
   | { action: 'linked-input'; id: string; sessionId: string; runId: string; data: string }
   | { action: 'linked-control'; id: string; sessionId: string; control: ChannelControl }
   | { action: 'linked-watch'; id: string }

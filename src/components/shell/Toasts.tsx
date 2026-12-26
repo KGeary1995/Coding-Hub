@@ -198,10 +198,12 @@ export function Toasts() {
       const meta = CHANNEL_STATES[alert.state]; const channel = `CH${alert.channel}`;
       // One line with an ellipsis, so the whole text is also its tooltip.
       const message = alert.state === 'waiting' ? session.attention?.message : session.error?.split('\n')[0] ?? `${session.title} stopped with an error.`;
-      if (listed) return isSilent(key, shows) ? null : <p key={key} className="tr-sr-only">{channelNameNow(leadOf(sessions, session.id) ?? session)} · {alert.text}. {message}</p>;
+      // The sidebar's own line says a failure; one that waits for the person is work standing still, so it is said here too
+      // while they look at something else (owner, 2026-12-25).
+      if (listed && alert.state !== 'waiting') return isSilent(key, shows) ? null : <p key={key} className="tr-sr-only">{channelNameNow(leadOf(sessions, session.id) ?? session)} · {alert.text}. {message}</p>;
       return <article key={key} className={`tr-toast ${alert.state}`} aria-live={isSilent(key, shows) ? 'off' : undefined}>
-        {/* The channel's name before its number ("Codex · CH2 needs approval"), as its tile names it: a number alone said little. */}
-        <header><span aria-hidden="true">{meta.glyph}</span><strong>{channelNameNow(leadOf(sessions, session.id) ?? session)} · {alert.text}</strong>
+        {/* What it needs before its name, which is a few words long and would push it off the line. */}
+        <header><span aria-hidden="true">{meta.glyph}</span><strong>{alert.text} · {channelNameNow(leadOf(sessions, session.id) ?? session)}</strong>
           <button className="tr-toast-close icon-button small" aria-label={`Dismiss ${channel} notification`} onClick={() => setDismissed([...dismissed, key])}><X /></button></header>
         <p title={message}>{message}</p>
         {/* Actions sit at the right, the main one last. */}

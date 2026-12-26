@@ -16,7 +16,7 @@ import { VIEW_KEYS } from '../runtime/view-shortcuts';
 import { jumpToChannel } from './shell/StatusBar';
 import { useLinkedStore } from '../state/linked-store';
 import { channelKeyHint } from './channel-key';
-import { MOD_KEY } from './platform';
+import { keyCap } from './platform';
 import type { SearchHit, SearchResults } from '../../shared/productivity';
 import type { VerificationData } from '../../shared/workbench';
 import type { PluginData } from '../../shared/plugins';
@@ -48,7 +48,7 @@ export const openerChannel = (focused: { closest?: (selector: string) => { getAt
 
 /** The command menu's button, in the sidebar; the menu itself is drawn over the whole window (App). */
 export function CommandTrigger() {
-  return <button className="command-trigger" title={`Search or run a command (${MOD_KEY} ⇧ P; ${MOD_KEY} ⇧ F searches files)`} onClick={() => openCommandMenu()}><Search className="command-trigger-icon" size={16} aria-hidden="true" /><span>Search or run a command</span><kbd aria-hidden="true">{MOD_KEY} ⇧ P</kbd></button>;
+  return <button type="button" className="icon-button" aria-label="Search or run a command" title={`Search or run a command (${keyCap('P', true)}; ${keyCap('F', true)} searches files)`} onClick={() => openCommandMenu()}><Search size={16} aria-hidden="true" /></button>;
 }
 
 /** Ctrl ⇧ P: actions, live channels, project files and memory in one list (docs/design/trace, sheet 06). */

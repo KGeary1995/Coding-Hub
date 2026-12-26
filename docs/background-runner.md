@@ -205,7 +205,7 @@ When Trace opens again and the window starts the channel, `take()` finds the pip
    The last context window goes to telemetry (`onContextWindow`). Claude reported that value; Trace does not guess it.
 6. **Goes live:** only now is the held output given to the stream (`Replayed.live`). `RunnerPty.onData` hands it over at once, so it comes after the run is registered and the window has `started`: an approval or a `done` in the same chunk as the journal is shown, not dropped as another run's.
 
-The replay's own events reach nothing else: no window, Round Table, alert, hook, saved log or usage. A suggested reply in the journal (Claude's `prompt_suggestion`) is not shown again, and a replayed reply's end starts no Codex suggestion run. A taken-up Codex chat asks for them again once Trace has found its CLI and environment as a start finds them (`PtyManager.codexShot`, not waited for: the runner keeps neither, and a Codex chat's launch adds no variables of its own); a taken-up Claude chat shows Claude Code's live ones again.
+A chat's title asked for (`title`, chat/topic.ts) is a note like the rest, and its answer only names the run again. The replay's own events reach nothing else: no window, Round Table, alert, hook, saved log or usage. A suggested reply in the journal (Claude's `prompt_suggestion`) is not shown again, and a replayed reply's end starts no Codex suggestion run. A taken-up Codex chat asks for them again once Trace has found its CLI and environment as a start finds them (`PtyManager.codexShot`, not waited for: the runner keeps neither, and a Codex chat's launch adds no variables of its own); a taken-up Claude chat shows Claude Code's live ones again.
 
 ### A turn in progress
 

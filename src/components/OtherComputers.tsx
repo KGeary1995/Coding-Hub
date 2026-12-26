@@ -20,7 +20,8 @@ const left = (iso: string, now: number) => { const seconds = Math.max(0, Math.ro
  * computer is linked, then folded, as in Phone access.
  */
 export function OtherComputersCard() {
-  const computers = useLinkedStore((state) => state.computers);
+  const all = useLinkedStore((state) => state.computers); const [showRemoved, setShowRemoved] = useState(false);
+  const removed = all.filter((computer) => computer.hidden); const computers = showRemoved ? all : all.filter((computer) => !computer.hidden);
   const [remote, setRemote] = useState<RemoteStatus | null>(null); const [codes, setCodes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [now, setNow] = useState(Date.now());
   const [share, setShare] = useState<ScreenShareStatus | null>(null); const [start, setStart] = useState<TraceStartStatus | null>(null);
@@ -37,6 +38,7 @@ export function OtherComputersCard() {
   async function act<T>(work: () => Promise<T>) { setBusy(true); setError(''); try { return await work(); } catch (e) { setError((e as Error).message); return undefined; } finally { setBusy(false); } }
   const link = (computer: LinkedComputer) => act(async () => { useLinkedStore.setState({ computers: await workbench<LinkedComputer[]>({ action: 'linked-link', id: computer.id, code: codes[computer.id] ?? '' }) }); setCodes((current) => ({ ...current, [computer.id]: '' })); });
   const unlink = (computer: LinkedComputer) => act(async () => { useLinkedStore.setState({ computers: await workbench<LinkedComputer[]>({ action: 'linked-unlink', id: computer.id }) }); });
+  const hide = (computer: LinkedComputer, hidden: boolean) => act(async () => { useLinkedStore.setState({ computers: await workbench<LinkedComputer[]>({ action: 'linked-hide', id: computer.id, hidden }) }); if (!hidden && removed.length === 1) setShowRemoved(false); });
   const linkedHere = remote?.devices.filter((device) => device.kind === 'computer') ?? [];
   const linked = linkedHere.length > 0 || computers.some((computer) => computer.linked); const ready = Boolean(remote?.listening && remote.tailscale.serving); const connected = computers.filter((item) => item.connected).length;
   return <article className="storage-card ui-card settings-card other-computers" aria-labelledby="other-computers-title">
@@ -47,11 +49,13 @@ export function OtherComputersCard() {
     {!computers.length && <p className="ui-hint">No other computers yet. On each computer, turn on Phone access with Tailscale HTTPS; computers on your Tailscale account appear here within a minute.</p>}
     {computers.length > 0 && <ul className="ui-list linked-computers" aria-label="Other computers">{computers.map((computer) => <li key={computer.id} className="ui-row">
       <div className="ui-row-main"><strong>{computer.name}</strong>
-      <small>{computer.linked ? (computer.connected ? `Connected · ${computer.channels.length} ${computer.channels.length === 1 ? 'channel' : 'channels'}` : computer.error ?? 'Connecting…') : computer.url ? computer.error ?? 'Not linked' : 'Phone access with Tailscale HTTPS is not set up there yet'}</small></div>
+      <small>{computer.hidden ? 'Removed from this list' : computer.linked ? (computer.connected ? `Connected · ${computer.channels.length} ${computer.channels.length === 1 ? 'channel' : 'channels'}` : computer.error ?? 'Connecting…') : computer.url ? computer.error ?? 'Not linked' : 'Phone access with Tailscale HTTPS is not set up there yet'}</small></div>
       {computer.linked
         ? <div className="ui-actions"><button className="button secondary small" disabled={!computer.connected} onClick={() => useWorkspaceStore.setState({ computerId: computer.id, activeView: 'computer' })}>Open</button><button className="button danger small" aria-label={`Unlink ${computer.name}`} disabled={busy} onClick={() => void unlink(computer)}><X size={16} />Unlink</button></div>
-        : computer.url && <span className="link-code"><input aria-label={`Link code from ${computer.name}`} placeholder="Code from that computer" value={codes[computer.id] ?? ''} maxLength={20} spellCheck={false} autoCapitalize="characters" onChange={(event) => setCodes((current) => ({ ...current, [computer.id]: event.target.value.toUpperCase() }))} onKeyDown={(event) => { if (event.key === 'Enter' && codes[computer.id]) void link(computer); }} /><button className="button primary" disabled={busy || !codes[computer.id]?.trim()} onClick={() => void link(computer)}>Link</button></span>}
+        : computer.hidden ? <button className="button secondary small" aria-label={`Put ${computer.name} back on the list`} disabled={busy} onClick={() => void hide(computer, false)}>Put back</button>
+        : <div className="ui-actions">{computer.url && <span className="link-code"><input aria-label={`Link code from ${computer.name}`} placeholder="Code from that computer" value={codes[computer.id] ?? ''} maxLength={20} spellCheck={false} autoCapitalize="characters" onChange={(event) => setCodes((current) => ({ ...current, [computer.id]: event.target.value.toUpperCase() }))} onKeyDown={(event) => { if (event.key === 'Enter' && codes[computer.id]) void link(computer); }} /><button className="button primary" disabled={busy || !codes[computer.id]?.trim()} onClick={() => void link(computer)}>Link</button></span>}<button className="button secondary small" aria-label={`Remove ${computer.name} from the list`} title="Takes it off this list, on this computer only" disabled={busy} onClick={() => void hide(computer, true)}><X size={16} />Remove</button></div>}
     </li>)}</ul>}
+    {removed.length > 0 && <button className="quiet-button" aria-expanded={showRemoved} onClick={() => setShowRemoved(!showRemoved)}>{showRemoved ? 'Hide removed computers' : `Show removed computers (${removed.length})`}</button>}
     {ready && pairing && <div className="phone-pairing" role="group" aria-label="Link code">
       <div>
         <p>On the other computer, open Settings → Phone and computers and enter this code next to this computer’s name:</p>

@@ -1,6 +1,7 @@
 import { claudeFile, type FileRequest } from './file-request';
 import { effortLabel } from '../../../shared/model-name';
 import { randomUUID } from 'node:crypto';
+import { cleanTopic, TOPIC_ID } from './topic';
 import { answersOf, cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type StopBy, type SubagentStep, STOPPED } from '../../../shared/chat';
 import type { PermissionLevel } from '../../../shared/types';
 import { CLAUDE_MODE } from '../cli/engine-adapter';
@@ -68,6 +69,8 @@ export interface ChatStream {
    * section 19). Claude refusing that change stops the turn, with STRICT_REFUSED as a notice. Only Claude chats have it.
    */
   strictAsk?(on: boolean): void;
+  /** Asks what the chat is about (topic.ts), under an id of the caller's that starts with TOPIC_ID; the answer is a `title`. Claude chats only. */
+  title?(id: string, context: string): void;
   /** Its state as plain values, for a checkpoint (chat-tape.ts); null while anything is under way that only a replay can rebuild. A chat kept in the runner only (Claude Code, Codex). */
   save?(): StreamState | null;
   /** Puts back what `save` gave, into a stream just built as the first one was. */
@@ -285,6 +288,7 @@ export class ClaudeStream implements ChatStream {
   push(data: string) { readLines(this.lines, data, 'Claude Code', this.emit, (message) => this.read(message)); }
 
   private line(value: unknown) { this.write(JSON.stringify(value) + '\n'); }
+  title(id: string, context: string) { this.line({ type: 'control_request', request_id: id, request: { subtype: 'generate_session_title', description: context, persist: false } }); }
   private control(request: Record<string, unknown>) { this.line({ type: 'control_request', request_id: this.ids(), request }); }
 
   private read(message: Record<string, unknown>) {
@@ -301,6 +305,8 @@ export class ClaudeStream implements ChatStream {
     // subagent's steps, shown under that call's card. The Agent call and its result are the main agent's.
     if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) { this.subagent(text(message.parent_tool_use_id), message); return; }
     if (type === 'control_response') {
+      const named = message.response as { subtype?: string; request_id?: unknown; response?: { title?: unknown } } | undefined;
+      if (text(named?.request_id).startsWith(TOPIC_ID)) { const title = named?.subtype === 'success' ? cleanTopic(named.response?.title) : null; if (title) this.emit({ type: 'title', text: title }); return; }
       const response = message.response as { subtype?: string; request_id?: unknown; error?: unknown; response?: { commands?: unknown; applied?: { effort?: unknown } } } | undefined; const id = text(response?.request_id);
       if (id && id === this.initialize) { if (response?.subtype === 'success') this.commands(response.response?.commands); return; }
       if (this.settings && id === this.settings.id) {

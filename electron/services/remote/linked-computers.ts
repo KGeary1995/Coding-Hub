@@ -37,6 +37,12 @@ const revokedSchema = z.record(z.uuid(), z.array(z.string().max(100)).max(100));
  * (REVOKED) are kept too.
  */
 const UNLINKING = 'linked-unlinking.json';
+/**
+ * Computers not linked that the person removed from the list, by sync identity. A computer's address stays in the Drive
+ * folder (and in Tailscale) after it was last used, so one that is gone for good was offered for linking for ever.
+ */
+const HIDDEN = 'linked-hidden.json';
+const HIDDEN_LIMIT = 200;
 const linkSchema = z.object({ id: z.uuid(), name: z.string().min(1).max(100), url: z.string().max(500), token: z.string().regex(/^[A-Za-z0-9_-]{43}$/), linkedAt: z.iso.datetime() }).strict();
 type Link = z.infer<typeof linkSchema>;
 /** The most computers one Trace links. */
@@ -264,13 +270,13 @@ export class LinkedComputers implements RemoteRelay {
   stop() { this.stopActive(); for (const connection of this.connections.values()) this.disconnect(connection); this.connections.clear(); }
 
   status(): LinkedComputer[] {
-    const self = this.self().id; const links = new Map(this.links().map((link) => [link.id, link]));
+    const self = this.self().id; const links = new Map(this.links().map((link) => [link.id, link])); const hidden = new Set(this.hidden());
     const found = new Map([...this.found.values(), ...this.advertised()].filter((item) => item.id !== self).map((item) => [item.id, item]));
     return [...new Set([...found.keys(), ...links.keys(), ...this.removed.keys()])].map((id): LinkedComputer => {
       const link = links.get(id); const advertised = found.get(id); const connection = this.connections.get(id); const removed = link ? undefined : this.removed.get(id);
       const name = advertised?.name ?? link?.name ?? removed!.name;
       // A linked computer is reached only at the address saved with its key; Drive's address is only offered for linking.
-      return { id, name, url: link?.url ?? this.trusted(advertised?.url ?? null) ?? removed?.url ?? null, linked: Boolean(link), connected: Boolean(connection?.connected), old: Boolean(connection?.old && !connection.connected), error: connection?.error ?? (removed ? `Removed on ${name}. Enter a code from ${name} to link again.` : null), channels: connection?.connected ? this.tagged(connection) : [] };
+      return { id, name, url: link?.url ?? this.trusted(advertised?.url ?? null) ?? removed?.url ?? null, linked: Boolean(link), connected: Boolean(connection?.connected), old: Boolean(connection?.old && !connection.connected), error: connection?.error ?? (removed ? `Removed on ${name}. Enter a code from ${name} to link again.` : null), channels: connection?.connected ? this.tagged(connection) : [], ...(!link && hidden.has(id) ? { hidden: true } : {}) };
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
   /**
@@ -326,6 +332,8 @@ export class LinkedComputers implements RemoteRelay {
     const others = this.current().filter((item) => item.id !== link.id);
     if (others.length >= LINK_LIMIT) throw limitReached();
     save(this.root, FILE, [...others, link]);
+    // Listed again if it is unlinked later: removing it was about the computer as it was then.
+    if (this.hidden().includes(link.id)) try { this.hide(link.id, false); } catch { /* A linked computer is listed anyway. */ }
     const existing = this.connections.get(link.id); if (existing) { this.disconnect(existing); this.connections.delete(link.id); }
     this.connect(link); this.notify();
   }
@@ -387,6 +395,13 @@ export class LinkedComputers implements RemoteRelay {
     if (!await this.farewell(link)) this.unlinking({ add: link });
     this.notify(); this.sink.changed();
     return this.status();
+  }
+  private hidden(): string[] { try { return load(this.root, HIDDEN, z.array(z.uuid()).max(HIDDEN_LIMIT), []); } catch { return []; } }
+  /** Removes a computer that is not linked from the list, here only, or puts it back. Linking it again puts it back too. */
+  hide(id: string, hidden: boolean): LinkedComputer[] {
+    if (hidden && this.links().some((item) => item.id === id)) throw new HubError('LINK_LINKED', 'That computer is still linked. Unlink it first, then remove it.');
+    const rest = this.hidden().filter((item) => item !== id); save(this.root, HIDDEN, hidden ? [...rest, id].slice(-HIDDEN_LIMIT) : rest);
+    this.notify(); return this.status();
   }
   private unlinking(change?: { add?: Link; done?: string }): Link[] {
     let list: Link[] = []; try { list = load(this.root, UNLINKING, z.array(linkSchema).max(LINK_LIMIT * 2), []); } catch { /* Unreadable: none to tell. */ }

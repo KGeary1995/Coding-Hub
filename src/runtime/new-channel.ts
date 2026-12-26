@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { ChatImage } from '../../shared/chat';
 import { setupNote, type ManagedWorktree } from '../../shared/project-tools';
 import { MAX_CHANNELS } from '../../shared/schemas';
-import { sameFolder } from '../../shared/channel-name';
+import { sameFolder, saysNothing } from '../../shared/channel-name';
 import { isAgentConfig, type PermissionLevel, type SeatEngine, type Session } from '../../shared/types';
 import { showLinkedChannel, useLinkedStore } from '../state/linked-store';
 import { refreshWorktrees } from '../state/projects';
@@ -42,7 +42,7 @@ export const skipSetup = () => { const id = useNewChannel.getState().settingUp; 
 export function newChannelSession(choice: NewChannelChoice, text: string, directory: string, rootDirectory: string | null, agentName?: string): Session {
   const session = createSession(choice.engine, isRoot(directory, rootDirectory) ? { mode: 'workspace' } : { mode: 'independent', cwd: directory }, choice.engine === 'custom' && choice.agentId ? { id: choice.agentId, name: agentName ?? 'Agent' } : undefined);
   if (isAgentConfig(session.config)) session.config = { ...session.config, chat: true, permissions: choice.level, ...(choice.profileId ? { accountProfileId: choice.profileId } : {}) };
-  const title = titleOf(text); if (title) session.title = title;
+  const title = titleOf(text); if (title && !saysNothing(text)) session.title = title;
   return session;
 }
 const statusOf = (id: string) => useWorkspaceStore.getState().sessions.find((session) => session.id === id);
@@ -106,7 +106,7 @@ export async function startNewChannel(directory: string, agentName?: string): Pr
 export async function startChannelOn(computer: { id: string; name: string }, engine: 'claude' | 'codex' | 'gemini', directory?: string): Promise<boolean> {
   const { text, images, choice, step } = useNewChannel.getState(); if (step || (!text.trim() && !images.length)) return false;
   const { id, name } = computer; const list = () => useLinkedStore.getState().computers.find((item) => item.id === id)?.channels ?? [];
-  const level = levelsFor(engine).includes(choice.level) ? choice.level : 'edits'; const title = titleOf(text); let added = '';
+  const level = levelsFor(engine).includes(choice.level) ? choice.level : 'edits'; const title = saysNothing(text) ? '' : titleOf(text); let added = '';
   useNewChannel.setState({ step: `Starting on ${name}…`, error: '' });
   try {
     const before = new Set(list().map((channel) => channel.sessionId));

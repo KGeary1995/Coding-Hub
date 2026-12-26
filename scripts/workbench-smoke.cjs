@@ -96,9 +96,9 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     assert.equal(await tile.getByRole('status', { name: 'Channel 3 needs you', exact: true }).textContent(), 'Needs you');
     assert.equal(await tile.getAttribute('data-state'), 'waiting');
     const toast = page.locator('.tr-toast.waiting');
-    // The sidebar lists it under Needs you, on every page, so nothing lies over the page to say it again.
-    await openView(page, 'Changes'); assert.match(await page.locator('.tr-side-needing .tr-side-row').getAttribute('title'), /CH3 .*\nApproval requested: npm test/s); assert.equal(await toast.count(), 0, 'With the sidebar drawn a request raises no notice');
-    await openView(page, 'Workspace');
+    // The sidebar lists it under Needs you, on every page; while its tile is not on screen a notice says it too.
+    await openView(page, 'Changes'); assert.match(await page.locator('.tr-side-needing .tr-side-row').getAttribute('title'), /CH3 .*\nApproval requested: npm test/s); await toast.waitFor(); assert.match(await toast.textContent(), /Approval requested: npm test/);
+    await openView(page, 'Workspace'); await toast.waitFor({ state: 'detached' });
     // With the sidebar hidden its tile says so itself (the strip, the badge), so no notice is drawn; the status bar always
     // says it, in Needs you, its only alert (the chip's tooltip names what waits).
     await page.getByRole('button', { name: 'Hide the sidebar', exact: true }).click();

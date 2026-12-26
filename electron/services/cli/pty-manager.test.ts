@@ -1734,6 +1734,45 @@ describe('suggested replies (1.60)', () => {
   });
 });
 
+describe('what a chat is about, for its channel’s name', () => {
+  async function chat(engine: 'codex' | 'claude', on = { claude: true, others: true }, owner = 1) {
+    const processes: (FakePty & { onStderr: () => void })[] = []; const topics: string[] = []; const events: string[] = []; const prompts: { prompt: string; done: (result: { text: string | null; usage: null } | null) => void }[] = [];
+    const manager = new PtyManager(() => {}, { discover: async (name) => engines(name), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => events.push(envelope.event.type), suggestions: () => on,
+      onTopic: (_owner, envelope) => { if (envelope.event.type === 'title') topics.push(envelope.event.text); }, channelTitle: () => 'Proceed',
+      suggest: (_engine, _executable, _env, prompt, done) => { if (prompt.startsWith('Name what')) prompts.push({ prompt, done }); return { cancel() {} }; },
+      spawnChat: () => { const pty = Object.assign(new FakePty(), { onStderr: () => {} }); processes.push(pty); return pty as unknown as IPty; } });
+    managers.push(manager);
+    const config = engine === 'codex' ? { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null } : { engine: 'claude' as const, chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } };
+    const run = await manager.start(owner, { sessionId: 'topic-chat', cwd: process.cwd(), config, cols: 80, rows: 24 });
+    const push = (message: unknown) => processes[0].data(JSON.stringify(message) + '\n');
+    if (engine === 'codex') { push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: 'thread-1' }, model: 'gpt-6.1-sol' } }); }
+    else push({ type: 'system', subtype: 'init', session_id: 's', model: 'claude-opus-5-6' });
+    let count = 0;
+    const turn = (text: string, reply: string) => {
+      manager.chat(owner, { action: 'send', sessionId: run.sessionId, runId: run.runId, text, images: [] }); count++;
+      if (engine === 'codex') { push({ method: 'item/completed', params: { item: { type: 'agentMessage', id: `m-${count}`, text: reply } } }); push({ method: 'turn/completed', params: { turn: { id: `turn-${count}`, status: 'completed' } } }); }
+      else { push({ type: 'assistant', message: { id: `m-${count}`, content: [{ type: 'text', text: reply }] } }); push({ type: 'result', subtype: 'success', is_error: false }); }
+    };
+    const requests = () => processes[0].write.mock.calls.flatMap(([line]) => String(line).split('\n').filter(Boolean)).map((line) => JSON.parse(line) as { request_id?: string; request?: { subtype?: string; description?: string } }).filter((line) => line.request?.subtype === 'generate_session_title');
+    return { manager, run, push, turn, requests, topics, events, prompts };
+  }
+  it('asks Claude Code on the chat’s own connection after the first reply, then every five messages, and tells only the window', async () => {
+    const claude = await chat('claude'); claude.turn('Proceed', 'The picture upload now retries.');
+    expect(claude.requests()).toHaveLength(1); expect(claude.requests()[0].request!.description).toContain('The picture upload now retries.'); expect(claude.requests()[0].request!.description).not.toContain('Current title');
+    claude.push({ type: 'control_response', response: { subtype: 'success', request_id: claude.requests()[0].request_id, response: { title: 'Picture upload retries' } } });
+    expect(claude.topics).toEqual(['Picture upload retries']); expect(claude.events).not.toContain('title'); expect(claude.manager.running()[0].title).toBe('Picture upload retries');
+    for (let n = 0; n < 4; n++) claude.turn('more', 'ok'); expect(claude.requests()).toHaveLength(1);
+    claude.turn('more', 'ok'); expect(claude.requests()).toHaveLength(2); expect(claude.requests()[1].request!.description).toContain('Current title: Picture upload retries');
+    claude.push({ type: 'control_response', response: { subtype: 'error', request_id: claude.requests()[1].request_id, error: 'Unknown request' } }); expect(claude.topics).toHaveLength(1);
+  });
+  it('asks a one-shot run for Codex, only with its setting on', async () => {
+    const codex = await chat('codex'); codex.turn('Proceed', 'The footer links work.'); expect(codex.prompts).toHaveLength(1); expect(codex.prompts[0].prompt).toContain('The footer links work.');
+    codex.prompts[0].done({ text: '"Footer links."', usage: null }); expect(codex.topics).toEqual(['Footer links']);
+    const off = await chat('codex', { claude: true, others: false }); off.turn('Proceed', 'Done.'); expect(off.prompts).toEqual([]);
+  });
+  it('asks nothing for a bot’s chat, which its bot names', async () => { const bot = await chat('claude', undefined, HOST_OWNER); bot.turn('Hi', 'Hello.'); expect(bot.requests()).toEqual([]); });
+});
+
 describe('stopping Hermes Agent, whose turns run in its gateway (docs/hermes.md)', () => {
   function hermes(turnEndMilliseconds = 5000, extra: Partial<ConstructorParameters<typeof PtyManager>[1]> = {}) {
     const processes: FakePty[] = []; const terminals: FakePty[] = []; const turns: [string, boolean][] = []; const cancelled: string[][] = [];

@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../../shared/types';
+import { useAccountStore } from '../../state/account-store';
+import { useHubStore } from '../../state/hub-store';
 import { useSidebar } from '../../state/sidebar';
 import { useWorkspaceStore } from '../../state/workspace-store';
 
@@ -24,6 +26,14 @@ beforeEach(() => { vi.clearAllMocks(); useSidebar.setState({ finished: [] }); pa
 afterEach(() => { act(() => root.unmount()); page.remove(); });
 
 describe('a channel’s line in the sidebar', () => {
+  it('says when it last replied, its state only when that tells something, and the agent and account in its tooltip', () => {
+    const run = (patch: Partial<Session> = {}) => channel('a', { status: 'running', runId: 'r', pid: 1, config: { engine: 'claude', chat: true, model: '', accountProfileId: 'w1' } as Session['config'], ...patch }); const end = () => page.querySelector('.tr-side-end')!;
+    useAccountStore.setState({ profiles: [{ id: 'w1', name: 'Work', provider: 'claude' }] as never });
+    useHubStore.setState({ usage: [{ runId: 'r', sessionId: 'a', lastReply: new Date(Date.now() - 5 * 60000).toISOString(), activity: 'idle' }] as never });
+    draw([run()]); expect(end().querySelector('.tr-side-when')?.textContent).toBe('5 min'); expect(end().querySelector('.tr-side-word')).toBeNull(); expect(end().querySelector('.tr-side-who')?.textContent).toBe('Work'); expect(line().title).toContain('Claude Code, Work');
+    draw([channel('a', { endedAt: new Date().toISOString() })]); expect(end().querySelector('.tr-side-word')?.textContent).toBe('Stopped'); expect(end().querySelector('.tr-side-when')).toBeNull();
+    useHubStore.setState({ usage: [] }); useAccountStore.setState({ profiles: [] });
+  });
   it('opens its actions by a right click, the ⋯ beside it, and Shift+F10', () => {
     draw([channel('a'), channel('b')]); rightClick(); expect(items().map((button) => button.querySelector('span')!.textContent)).toEqual(['Open', 'Rename', 'Duplicate', 'Start', 'Mark finished', 'Close']);
     key(document.activeElement!, 'Escape'); expect(items()).toEqual([]); expect(document.activeElement).toBe(line());
