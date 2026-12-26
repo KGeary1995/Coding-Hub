@@ -1,5 +1,13 @@
 ## What's new
 
+1.100.1 opens the phone app without waiting for a computer that is off.
+
+- **No more wait for a computer that is off.** The phone app belongs to the computer you added it from. While that computer was off, every open waited for it, and so did every channel you opened: often 10 seconds or more before another computer was asked. The phone now asks the computer it last reached first. If there is no answer in 1.5 seconds, it asks the next one too, and uses whichever answers first.
+- **The app itself opens almost at once** while its computer is off, from the copy saved on the phone.
+- **Add the app from the computer that is usually on.** Alerts and new versions of the app come only from the computer you added it from, so an app from one that stays off does not get this fix. **Settings → Phone and computers → Phone access → Pair a phone** on the other computer, then remove the old app from the phone. Turn on **Can start and stop agents** for the new pairing, and alerts in the new app.
+
+**Not tested yet.** The time on a real phone. The tests stand in for a computer that is off.
+
 1.100.0 makes the sidebar easier to get around in and shortens Phone and computers.
 
 **The sidebar**
