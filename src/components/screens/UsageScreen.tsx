@@ -115,14 +115,14 @@ export function UsageScreen() {
         <div className="ui-card-head"><ChartPie aria-hidden="true" /><h2>By agent · {windowLabel}</h2></div>
         {/* With nothing counted, the bar was an empty track and every row read 0 · 0%. */}
         {byEngine.some((item) => item.tokens > 0) ? <><div className="tr-split" aria-hidden="true">{byEngine.map((item) => <i key={item.name} className={item.name} style={{ flexGrow: item.tokens }} />)}</div>
-        <div className="ui-list">{byEngine.map((item) => <div key={item.name} className="ui-row tr-side-row"><span><i className={`tr-engine-square ${item.name}`} aria-hidden="true" />{ENGINE_LABEL[item.name]}</span><span className="tnum">{compact(item.tokens)} · {Math.round(item.tokens / engineTotal * 100)}%</span><span className="tnum">{dollars(item.cost)}</span></div>)}</div></>
-          : <div className="ui-empty"><ChartPie aria-hidden="true" /><h3>No tokens in this window</h3><p>Each agent’s share shows once one reports its use.</p></div>}
+        <div className="ui-list">{byEngine.map((item) => <div key={item.name} className="ui-row tr-usage-row"><span><i className={`tr-engine-square ${item.name}`} aria-hidden="true" />{ENGINE_LABEL[item.name]}</span><span className="tnum">{compact(item.tokens)} · {Math.round(item.tokens / engineTotal * 100)}%</span><span className="tnum">{dollars(item.cost)}</span></div>)}</div></>
+          : <div className="ui-empty"><ChartPie aria-hidden="true" /><h3>No tokens in this window</h3><p>Each agent’s share will appear here when usage is reported.</p></div>}
         {claudePlan > 0 && <p className="ui-hint">{compact(claudePlan)} of Hermes' tokens ran on the Claude subscription through Hermes. They are not counted as spend, and they draw on the Claude plan's limits above, the same account as Claude Code's.</p>}
         {customAgents && <p className="ui-hint">Agents you added under Settings → Agents{hermes ? ', other than Hermes,' : ''} are listed in Sessions, but not counted here. Their tokens and cost show only when the agent reports them, in a chat; the others say “not reported”.</p>}
-        <h3 title="Context at the last report">How full conversations got</h3>
-        <div className="ui-list"><div className="ui-row tr-side-row"><span>Sessions 80% full or more</span><span className={`ui-count ${totals.overContext ? 'limit' : 'neutral'}`}>{totals.overContext}</span></div>
-          <div className="ui-row tr-side-row"><span title="Median">Typical</span><span className="tnum">{percent(median(contexts))}</span></div></div>
-        <p className="ui-hint">Codex{hermes ? ' and Hermes report their' : ' reports its'} context window.</p>
+        <h3 title="Context at the last report">Context window usage</h3>
+        <div className="ui-list"><div className="ui-row tr-usage-row"><span>Sessions at 80% or more</span><span className={`ui-count ${totals.overContext ? 'limit' : 'neutral'}`}>{totals.overContext}</span></div>
+          <div className="ui-row tr-usage-row"><span>Median usage</span><span className="tnum">{percent(median(contexts))}</span></div></div>
+        <p className="ui-hint">Codex{hermes ? ' and Hermes report their context window sizes' : ' reports its context window size'}.</p>
       </aside>
       <section className="ui-card tr-usage-sessions" aria-labelledby="usage-sessions-title">
         <div className="ui-card-head"><Rows3 aria-hidden="true" /><h2 id="usage-sessions-title">Sessions</h2><span className="ui-count neutral">{current.length}</span><span className="ui-card-actions"><span className="ui-caption">Trace's own sessions</span><HelpTip label="Help: how sessions are counted" text="Costs use your configured rates (Settings) and need an exact model match. Claude cache reads and writes are separate from input; Codex cached input and reasoning are inside its totals." /></span></div>

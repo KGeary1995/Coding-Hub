@@ -42,8 +42,10 @@
 .tr-split i + i { border-left: 2px solid var(--tr-well); }
 /* Each figure is a row (a well inside the card): the rows take the card down to its hint, level with the chart's, so the
    card beside the taller chart holds no gap. */
-.tr-side-row > span:first-child { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 8px; }
-.tr-side-row .tnum { color: var(--tr-fg-muted); }
+.tr-usage-row { flex-wrap: wrap; row-gap: 4px; }
+.tr-usage-row > span:first-child { flex: 1 0 auto; display: inline-flex; align-items: center; gap: 8px; }
+.tr-usage-row .tnum { margin-left: auto; color: var(--tr-fg-muted); }
+@container shell (max-width: 1024px) { .ui-grid > .tr-usage-side { grid-column: span 12; } }
 .tr-usage-table-wrap { overflow-x: auto; }
 .tr-usage-sessions td { white-space: nowrap; }
 .tr-cell-channel { display: inline-flex; align-items: center; gap: 8px; }
