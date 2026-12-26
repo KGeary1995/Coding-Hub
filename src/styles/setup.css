@@ -78,7 +78,7 @@
 .memory-lock-key .ui-field { flex: 1; }
 .memory-lock-code { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
 .memory-lock > .hub-feedback { margin: 12px 0 0; }
-:is(.memory-lock-not, .memory-strangers ul) { margin: 0; padding-left: 16px; }
+:is(.memory-lock-not, .memory-strangers ul) { margin: 0; padding-left: 16px; list-style: disc; }
 .memory-lock-not li { max-width: 72ch; color: var(--tr-fg-muted); font: var(--tr-t-small); }
 .memory-strangers li { overflow-wrap: anywhere; }
 .memory-connection code { color: var(--tr-fg-muted); font: var(--tr-t-meta); overflow-wrap: anywhere; }

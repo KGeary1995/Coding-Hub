@@ -11,7 +11,7 @@ const card = (lock: Partial<MemoryLock>, more: { asking?: 'on' | 'off'; busy?: b
 describe('encryption of the notes on Google Drive, on the Memory page', () => {
   it('is off until turned on, and asks first with the computers to update', () => {
     expect(card({})).toContain('aria-checked="false"'); expect(card({})).toContain('can read the notes there'); expect(card({})).not.toContain('Encrypt them'); expect(card({})).not.toContain('Show recovery code');
-    const asked = card({}, { asking: 'on' }); expect(asked).toContain('Update Trace on Desk and Laptop and any other computer first'); expect(asked).toContain('puts plain ones back'); expect(asked).toContain('>Encrypt them<'); expect(asked).toContain('>Not now<');
+    const asked = card({}, { asking: 'on' }); expect(asked).toContain('Update Trace on Desk and Laptop and any other computer first'); expect(asked).toContain('puts plain ones back'); expect(asked).toContain('>Encrypt them<'); expect(asked).toContain('>Not now<'); expect(asked).toMatch(/<details class="ui-how" open="">/); expect(card({})).toMatch(/<details class="ui-how">/);
     expect(lockQuestion([])).toContain('Update Trace on your other computers first'); expect(namesOf(['A', 'B', 'C'])).toBe('A, B and C');
   });
   it('always says what stays readable, and what losing the key means', () => {

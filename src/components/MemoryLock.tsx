@@ -48,7 +48,8 @@ export function MemoryLockCard({ lock, computers, busy, error = '', notice = '',
         : <span>This computer cannot keep the key safely, so it cannot read them.</span>}</div></div>}
     {lock.state === 'on' && <div className="memory-lock-code"><button type="button" className="button secondary small" disabled={busy} onClick={actions.showCode}><KeyRound size={14} aria-hidden="true" />Show recovery code</button><span className="ui-hint">Keep it in a password manager or on paper, not in Google Drive.</span></div>}
     <Feedback error={error} notice={notice} />
-    <details className="ui-how"><summary>What this does not cover</summary><div><ul className="memory-lock-not">{NOT_COVERED.map((line) => <li key={line}>{line}</li>)}</ul></div></details>
+    {/* Open beside the question, so it is read before the yes. */}
+    <details key={asking ?? ''} className="ui-how" open={asking === 'on'}><summary>What this does not cover</summary><div><ul className="memory-lock-not">{NOT_COVERED.map((line) => <li key={line}>{line}</li>)}</ul></div></details>
   </article>;
 }
 /** Encryption of the notes on Drive, for every project. `onState`: read again by the page, which shows what waits because of it. */
