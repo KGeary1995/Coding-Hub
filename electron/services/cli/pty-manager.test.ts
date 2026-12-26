@@ -211,6 +211,19 @@ describe('PTY lifecycle and IPC ownership', () => {
     await vi.waitFor(() => expect(events.some((event) => event.type === 'answered' && event.finished)).toBe(true), { timeout: 12_000, interval: 200 });
     expect(manager.midTurn(run.sessionId)).toBe(false);
   }, 25_000);
+  it('still ends the turn when the screen goes on being drawn for a while after the form closed, and not while it asks again', async () => {
+    const { manager, processes, events } = fixture(); const run = await manager.start(7, request());
+    const draw = (title: string, lines: string[]) => processes[0].data(`\x1b]0;${title}\x07\x1b[2J\x1b[H${lines.join('\r\n')}`);
+    const keep = async (title: string, lines: string[], ms: number) => { for (let at = 0; at < ms; at += 300) { draw(title, lines); await new Promise((resolve) => setTimeout(resolve, 300)); } };
+    const form = ['› run the tests', 'Allow command?', '  1. Yes', '  2. No', 'Press enter to confirm or esc to cancel']; const idle = ['─'.repeat(80), '› Ask Codex to do anything', '─'.repeat(80), '  ? for shortcuts'];
+    const ended = () => events.some((event) => event.type === 'answered' && event.finished); const asks = () => events.filter((event) => event.type === 'attention').length;
+    await keep('⠋ codex', ['› run the tests', '• Working'], 1800); await keep('codex', form, 1800); await vi.waitFor(() => expect(asks()).toBe(1), { timeout: 4000 });
+    // Drawn for longer than the half second the quiet may lack, then a second question: a turn that asks has not ended.
+    await keep('codex', idle, 3000); await keep('codex', form, 1800); await vi.waitFor(() => expect(asks()).toBe(2), { timeout: 4000 });
+    await new Promise((resolve) => setTimeout(resolve, 9500)); expect(ended()).toBe(false); expect(manager.midTurn(run.sessionId)).toBe(true);
+    await keep('codex', idle, 3000); await vi.waitFor(() => expect(ended()).toBe(true), { timeout: 15_000, interval: 200 });
+    expect(manager.midTurn(run.sessionId)).toBe(false);
+  }, 45_000);
   it('types a request from the window as a bracketed paste when its terminal saw one asked for, and only into that window\'s own terminal', async () => {
     const { manager, processes } = fixture();
     const shell = await manager.start(7, { sessionId: 'shell-submit', cwd: process.cwd(), config: { engine: 'shell' }, cols: 80, rows: 24 });

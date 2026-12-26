@@ -407,7 +407,7 @@ export class PtyManager {
   notifyAttention(runId: string, message: string, kind: AttentionKind) {
     const run = [...this.runs.values()].find((candidate) => candidate.session.runId === runId);
     if (!run || run.finished) return;
-    run.screen?.asked();
+    run.screen?.asked(); this.unsettle(run);
     this.flush(run);
     this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId, message, kind, at: new Date().toISOString() });
     this.reportTurn(run);
@@ -808,14 +808,14 @@ export class PtyManager {
     // clear a "needs you" once they work again (rules after herdr's), or once the form they showed is gone (declined).
     if ((session.engine === 'claude' || session.engine === 'codex') && !process.env.CODING_HUB_NO_SCREEN_STATE) run.screen = new ScreenReader(session.engine, pty.cols, pty.rows, () => run.title ?? '', (change, message) => {
       if (run.finished) return;
-      if (change === 'working' || change === 'resolved') { run.workingAt = Date.now(); if (run.settle) { clearTimeout(run.settle); run.settle = undefined; } this.reportTurn(run); }
+      if (change === 'working' || change === 'resolved') { run.workingAt = Date.now(); this.unsettle(run); this.reportTurn(run); }
       if (change === 'resolved') { this.notifyResolved(run.session.runId); return; }
       // A form declined, the idle box back: answered, and the turn ends once the run stays quiet (settledTurn), so the
       // next Enter starts a turn and Undo takes its snapshot (midTurn).
       if (change === 'closed') { this.notifyResolved(run.session.runId); this.settledTurn(run); return; }
       if (change === 'working') return;
       if (change === 'settled') { this.settledTurn(run); return; }
-      this.flush(run); this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId: run.session.runId, message: message ?? 'Waiting for your answer', kind: 'screen', at: new Date().toISOString() });
+      this.unsettle(run); this.flush(run); this.send(run.owner, { type: 'attention', sessionId: run.session.sessionId, runId: run.session.runId, message: message ?? 'Waiting for your answer', kind: 'screen', at: new Date().toISOString() });
     });
   }
 
@@ -1460,17 +1460,20 @@ export class PtyManager {
   /**
    * The screen showed the agent stop working (screen-reader.ts): the turn has ended if the run stays quiet, the screen
    * does not show it working again, and the CLI's own signal (a hook, a notification) did not say so already. Only then
-   * does Trace end the turn itself, so a missed hook still ends it, and a pause between steps does not (1.43.0).
+   * does Trace end the turn itself, so a missed hook still ends it, and a pause between steps does not (1.43.0). A run
+   * that wrote in the meantime is looked at again once it has been quiet as long: up to 1.101.0 it was looked at once, so
+   * a screen still being drawn half a second after its form closed left the turn open for good. Work or a question
+   * meanwhile ends the wait (unsettle).
    */
-  private settledTurn(run: ManagedRun) {
-    if (run.settle) clearTimeout(run.settle);
+  private settledTurn(run: ManagedRun, wait = SETTLED_MS) {
+    this.unsettle(run);
     run.settle = setTimeout(() => {
-      run.settle = undefined; if (run.finished || !run.screen) return;
-      const since = run.workingAt ?? 0;
-      if (Date.now() - run.screen.wroteAt < SETTLED_MS - 500 || (run.turnEndAt ?? 0) >= since) return;
+      run.settle = undefined; if (run.finished || !run.screen || (run.turnEndAt ?? 0) >= (run.workingAt ?? 0)) return;
+      const quiet = Date.now() - run.screen.wroteAt; if (quiet < SETTLED_MS - 500) { this.settledTurn(run, SETTLED_MS - quiet); return; }
       this.notifyResolved(run.session.runId, true);
-    }, SETTLED_MS); run.settle.unref?.();
+    }, wait); run.settle.unref?.();
   }
+  private unsettle(run: ManagedRun) { if (run.settle) clearTimeout(run.settle); run.settle = undefined; }
 
   /** A custom run's status reader: waiting is a notice, its going away answers it, and a turn's end is `finished`. */
   private customReader(run: ManagedRun, status: AgentDefinition['status'] | null, cols: number, rows: number) {
