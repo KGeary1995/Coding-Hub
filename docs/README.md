@@ -17,6 +17,7 @@ Keep these accurate when you change the behaviour they describe.
 | [reference.md](reference.md) | What each feature does, from the user's side, plus local storage. The top sections are older release notes (v1.2–v1.7) |
 | [RELEASE_NOTES.md](RELEASE_NOTES.md) | Every version's notes, newest first: add the next release's at the top. The Release workflow publishes the newest that fit, with the Install section, as the release description (`scripts/release-notes.cjs`) |
 | [custom-agents.md](custom-agents.md) | Custom agents: the design, with **as built** sections for 1.40.0 and 1.41.0 that say where the code differs from it |
+| [strata.md](strata.md) | Strata, local models as a chat: how Trace starts its agent, what is left out, the gate that asks first, and what was checked |
 | [background-runner.md](background-runner.md) | The background runner: the reviewed plan, with what is built (terminal channels from 1.36.0; Claude Code and Codex chats behind a preference, section 10) |
 | [design/midnight/](design/midnight/README.md) | **Midnight**, the visual design specification: tokens, shared parts, the frame, the channel tile, pages, words and the rules for changing a screen. `src/tokens.css` and `src/ui.css` implement it |
 | [design/trace/DECISIONS.md](design/trace/DECISIONS.md) | Design decisions and deviations from October 2026 on, including why Midnight replaced Flight Deck Lite |

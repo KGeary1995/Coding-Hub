@@ -31,7 +31,8 @@ export interface AgentEntry {
   /** Off because it came from another computer through sync and was not confirmed here yet: that computer's name, and whether it replaced a definition this computer had. */
   synced?: { from: string; changed: boolean } | null;
 }
-export interface AgentList { agents: AgentEntry[] }
+/** `found`: the ready-made agents that belong to an app (`placeOnly`) and were found on this computer; the others are always offered. */
+export interface AgentList { agents: AgentEntry[]; found?: string[] }
 /** What Test start showed: the command it ran and what came back. */
 export interface AgentTestResult { command: string; output: string; exitCode: number | null; timedOut: boolean }
 /** A definition Claude Code drafted from the program's help, and what the schema says about it (empty when valid). */

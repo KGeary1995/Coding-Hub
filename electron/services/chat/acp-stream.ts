@@ -66,8 +66,11 @@ export interface AcpMcpServer { name: string; command: string; args: string[]; e
  *   (acp_adapter/gateway_session_meta.py `turn_usage`); counted as each turn's, a chat's second turn counted the first again.
  * - `steer`: a message sent during a turn joins it as a prompt of `/<command> <text>`, which the agent answers with the
  *   line `taken` when it took it in (Hermes Agent, shared/hermes.ts HERMES_STEER); otherwise it goes as the next turn.
+ * - `kinds`: what a tool does, by its name, for an agent that calls every tool `other` (Strata's).
+ * - `strict`: the agent asks before every tool but `reads` only while Trace's own part runs in it (agents/strata.ts): no
+ *   message goes before `ready` says it does, and a tool that finished without asking stops the chat.
  */
-export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; cumulativeUsage?: boolean; steer?: { command: string; taken: string }; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean }
+export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; cumulativeUsage?: boolean; steer?: { command: string; taken: string }; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean; kinds?: Readonly<Record<string, string>>; strict?: { reads: ReadonlySet<string>; ready: () => boolean } }
 type Counters = { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null };
 /** What a turn used, from the session's counters now and at the last report: their gain, or all of them when they went down (Hermes built its agent again: a restart, a model switch). */
 export function turnGain(now: Counters, before: Counters | null): Counters {
@@ -146,7 +149,9 @@ export class AcpStream implements ChatStream {
   private turn = { busy: false, count: 0, messageId: '', text: '', thinking: '', segment: 0, heard: false, joined: false };
   /** The agent's own id for the message it streams (ACP's `messageId`) and its text so far. */
   private said = { id: '', text: '' };
-  private tools = new Map<string, { title: string; kind: string }>();
+  private tools = new Map<string, { title: string; kind: string; input: Record<string, unknown>; paths: string[] }>();
+  /** `strict` agents: the tools that asked. */
+  private askedFor = new Set<string>();
   /** The commands the agent lists (`available_commands_update`): agy's `compact` is run by a prompt of `/compact`. */
   private commands = new Set<string>();
   /** `cumulativeUsage`: the session's counters at the last report (a turn's tokens are what they gained since). */
@@ -233,18 +238,20 @@ export class AcpStream implements ChatStream {
     this.request('initialize', { protocolVersion: 1, clientCapabilities: { elicitation: { form: {} }, fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, (response) => {
       if (response.error) return this.fail(`${name} did not start its session (${this.errorText(response)}).`);
       const capabilities = record(record(response.result).agentCapabilities);
-      this.offers = this.agent.agy ? { load: true, images: true } : { load: capabilities.loadSession === true, images: record(capabilities.promptCapabilities).image === true };
+      const resumes = !this.agent.agy && capabilities.loadSession !== true && 'resume' in record(capabilities.sessionCapabilities);
+      this.offers = this.agent.agy ? { load: true, images: true } : { load: capabilities.loadSession === true || resumes, images: record(capabilities.promptCapabilities).image === true };
       // A side question (docs/hermes.md): a copy of the session, which the agent must offer (`sessionCapabilities.fork`); its usage is the copy's own turns.
       const fork = this.options.forkOf; if (fork && (this.agent.agy || !('fork' in record(capabilities.sessionCapabilities)))) return this.fail(`${name} cannot copy a conversation, so it cannot answer a side question.`);
       // A saved conversation is loaded (the agent replays it as updates first, which no turn takes in), else a new one opened.
       let resume = fork ? undefined : this.options.resumeId;
       if (resume && !this.offers.load) { this.emit({ type: 'notice', text: `${name} can't open an earlier conversation, so this is a new one.` }); resume = undefined; }
       if (resume) this.replay = [];
-      this.request(fork ? 'session/fork' : resume ? 'session/load' : 'session/new', { ...(fork ? { sessionId: fork } : resume ? { sessionId: resume } : {}), cwd: this.options.cwd, mcpServers: this.agent.mcpServers ?? [] }, (created) => {
+      this.request(fork ? 'session/fork' : resume ? (resumes ? 'session/resume' : 'session/load') : 'session/new', { ...(fork ? { sessionId: fork } : resume ? { sessionId: resume } : {}), cwd: this.options.cwd, mcpServers: this.agent.mcpServers ?? [] }, (created) => {
         const result = record(created.result); const sessionId = created.error ? '' : text(result.sessionId) || resume || '';
         const earlier = (this.replay ?? []).slice(-REPLAYED); this.replay = null;
         if (sessionId && earlier.length) this.emit({ type: 'history', messages: earlier, results: {} });
         if (!sessionId) return this.fail(fork ? (busyCopy(created) ? `${name} could not copy this conversation: it copies one only between turns, and the chat was still at work. Ask again once its reply ends.` : `${name} could not copy this conversation (${this.errorText(created)}).`) : resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
+        if (this.agent.strict && !this.agent.strict.ready()) return this.fail(`${name} started without the part that asks before each change, so Trace does not use it. Update ${name}, or Trace, and start the channel again.`);
         this.sessionId = sessionId; this.readConfig(result.configOptions);
         const models = record(result.models);
         // An agent with no `models` object whose config options name the model is set through that option (not agy, held to set_model as before).
@@ -531,11 +538,12 @@ export class AcpStream implements ChatStream {
     if (kind === 'agent_message_chunk') { const piece = this.newPart(text(update.messageId), text(record(update.content).text)); if (piece) { this.turn.text += piece; this.emit({ type: 'delta', messageId: this.messageId(), text: piece }); } return; }
     if (kind === 'agent_thought_chunk') { this.turn.thinking += text(record(update.content).text); return; }
     if (kind === 'tool_call') {
-      const id = text(update.toolCallId); const tool = { title: text(update.title) || text(update.name) || 'Tool', kind: text(update.kind) };
-      this.tools.set(id, tool); this.flush();
+      const id = text(update.toolCallId); const input = record(update.rawInput); const title = text(update.title) || text(update.name) || 'Tool'; const kind = this.agent.kinds?.[title] ?? text(update.kind);
+      // An agent whose tools are known by name (`kinds`) reports no locations: a file change's is its `file_path`.
+      const paths = this.paths(update); if (!paths.length && this.agent.kinds && WRITES.has(kind) && text(input.file_path)) paths.push(text(input.file_path));
+      const tool = { title, kind, input, paths }; this.tools.set(id, tool); this.flush();
       // Hermes names a delegation's card `delegate_task: <goal>` (acp_adapter/tools.py build_tool_title): its subagents' steps go under it.
       if (/^delegate_task\b/.test(tool.title)) this.delegation = id;
-      const input = record(update.rawInput); const paths = this.paths(update);
       this.emit({ type: 'assistant', messageId: `${this.agent.prefix}-tool-${id}`, blocks: [{ type: 'tool', id, name: text(update.name) || tool.kind || 'tool', input: { ...input, ...(paths.length ? { paths } : {}), title: tool.title } }] });
       // A write a read-only run makes without asking (plan mode writes its own notes so) is shown, so nothing it writes goes unseen.
       if (WRITES.has(tool.kind) && this.readsOnly()) this.emit({ type: 'notice', text: `${this.agent.name} writes ${paths.length ? paths.join(', ') : tool.title} (Trace checks the project's files after this step).` });
@@ -543,6 +551,8 @@ export class AcpStream implements ChatStream {
     }
     if (kind === 'tool_call_update') {
       const id = text(update.toolCallId); const status = text(update.status); if (status !== 'completed' && status !== 'failed') return;
+      const strict = this.agent.strict; const ran = this.tools.get(id);
+      if (strict && status === 'completed' && !this.failed && !strict.reads.has(ran?.title ?? '') && !this.askedFor.has(id)) { this.interrupt('trace'); this.fail(`${this.agent.name} ran ${ran?.title ?? 'a tool'} without asking, so Trace stopped this chat. Check the project’s changes, then start the channel again.`); }
       const output = record(update.rawOutput); const content = Array.isArray(update.content) ? update.content.map((item) => text(record(record(item).content).text)).filter(Boolean).join('\n') : '';
       this.emit({ type: 'tool-result', toolUseId: id, text: shorten(text(output.output) || content || (status === 'failed' ? 'Failed.' : 'Done.')), isError: status === 'failed', image: false });
     }
@@ -568,17 +578,17 @@ export class AcpStream implements ChatStream {
   }
   private paths(update: Record<string, unknown>) { return Array.isArray(update.locations) ? update.locations.map((item) => text(record(item).path)).filter(Boolean) : []; }
   private approval(message: Record<string, unknown>) {
-    const params = record(message.params); const call = record(params.toolCall); const kind = text(call.kind);
+    const params = record(message.params); const call = record(params.toolCall); const known = this.agent.kinds ? this.tools.get(text(call.toolCallId)) : undefined; const kind = text(call.kind) || known?.kind || ''; this.askedFor.add(text(call.toolCallId));
     const requestId = `${this.agent.prefix}-${String(message.id)}`;
     const options = Array.isArray(params.options) ? params.options.map((item) => ({ optionId: text(record(item).optionId), kind: text(record(item).kind) })) : [];
     this.approvals.set(requestId, { id: message.id as number | string, options });
     // Full access on a run that may edit: allowed at once, with no approval card, as Claude's and Codex's full access never ask.
     // Allow edits, for an agent whose own mode does not already say so: its file changes likewise.
     if (!this.readOnly && (this.level === 'full' || (this.level === 'edits' && ((this.agent.allowEdits && WRITES.has(kind)) || this.agent.allows?.(call, this.options.safeCommands !== false))))) { this.answer(requestId, true, false, undefined, undefined, false); return; }
-    const paths = this.paths(call); const title = text(call.title) || text(call.name);
+    const paths = known?.paths.length ? known.paths : this.paths(call); const title = text(call.title) || text(call.name) || known?.title || '';
     const toolName = WRITES.has(kind) ? 'File changes' : kind === 'execute' ? 'Shell' : title || 'Tool';
     // A chat at Ask is read-only: a file change is declined, and said. (A table's read-only seat is the table's to decline.)
     if (WRITES.has(kind) && this.level === 'ask' && !this.readOnly) { this.answer(requestId, false, false, undefined, undefined, false); this.emit({ type: 'notice', text: `${this.agent.name} asked to change ${paths.length ? paths.join(', ') : 'files'}. At Ask it only reads, so Trace said no. Choose Allow edits to let it edit.` }); return; }
-    this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input: record(call.rawInput), canAllowEdits: false, ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
+    this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input: known ? known.input : record(call.rawInput), canAllowEdits: false, ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
   }
 }

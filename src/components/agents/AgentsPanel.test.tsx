@@ -22,6 +22,10 @@ describe('Agents → Ready-made', () => {
     const after = renderToStaticMarkup(<ReadyAgents added={['hermes']} busy={false} onAdd={() => {}} />);
     expect(after).not.toContain('aria-label="Add Hermes Agent"'); expect(after).toContain('>Added<');
   });
+  it('offers Strata only where its app was found', () => {
+    const page = (found?: string[]) => renderToStaticMarkup(<ReadyAgents added={[]} found={found} busy={false} onAdd={() => {}} />);
+    expect(page()).not.toContain('Strata'); expect(page(['strata'])).toContain('aria-label="Add Strata"');
+  });
 });
 
 describe('Remove agent', () => {

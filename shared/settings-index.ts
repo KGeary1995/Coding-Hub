@@ -38,7 +38,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   { section: 'agents', name: 'Also in Codex and Gemini chats', words: 'suggestions predicted prompt reply small model cost' },
   { section: 'agents', name: 'Let agents read and update Tasks', words: 'task board tools' },
   { section: 'agents', name: 'Let agents see and message other channels', words: 'channel tools talk', advanced: true },
-  { section: 'agents', name: 'Add an agent', words: 'custom agents program aider goose hermes ready-made github definition' },
+  { section: 'agents', name: 'Add an agent', words: 'custom agents program aider goose hermes strata local model ready-made github definition' },
   { section: 'accounts', name: 'Accounts & connections', words: 'sign in login connect cli github claude codex gemini credentials' },
   { section: 'accounts', name: 'Claude account profiles', words: 'profiles several logins work personal' },
   { section: 'memory', name: 'Automatic shared memory for every project', words: 'handoff notes remember' },

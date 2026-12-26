@@ -17,7 +17,7 @@ import type { SyncedAgents } from '../hub/device-sync';
 import { fetchDefinition } from './from-github';
 import { offeredModels } from '../chat/acp-stream';
 import { onChildEnd, stopTree } from '../repository/process-tree';
-import { readyAgent, type ReadyAgent } from '../../../shared/agent-catalog';
+import { READY_AGENTS, readyAgent, type ReadyAgent } from '../../../shared/agent-catalog';
 import { terminalModelArg } from '../../../shared/hermes';
 
 /**
@@ -109,11 +109,12 @@ export async function findProgram(command: string, env: Record<string, string>, 
  */
 export async function findReady(ready: ReadyAgent, env: Record<string, string>, platform: NodeJS.Platform = process.platform): Promise<{ command: string; executable: Executable }> {
   const name = ready.definition.program.command;
-  try { return { command: name, executable: await findProgram(name, env, platform) }; }
+  try { if (ready.placeOnly) throw new Error('Not looked for on PATH.'); return { command: name, executable: await findProgram(name, env, platform) }; }
   catch {
-    const place = platform === 'win32' && ready.windowsDefault && env[ready.windowsDefault.variable] ? path.join(env[ready.windowsDefault.variable]!, ...ready.windowsDefault.parts) : null;
+    const place = platform === 'win32' && ready.windowsDefault && env[ready.windowsDefault.variable] ? path.join(env[ready.windowsDefault.variable]!, ...ready.windowsDefault.parts) : platform === 'darwin' ? ready.macDefault ?? null : null;
     let found = false; try { found = Boolean(place) && fs.statSync(place!).isFile(); } catch { /* Not there either. */ }
     if (!found) throw new HubError('AGENT_NOT_FOUND', `${ready.definition.name} was not found on this computer. ${ready.install}`);
+    if (SCRIPT.test(place!)) return { command: place!, executable: await findProgram(place!, env, platform) };
     return { command: place!, executable: { file: place!, prefixArgs: [], extraEnv: {}, displayPath: place! } };
   }
 }
@@ -264,7 +265,8 @@ export class CustomAgents implements SyncedAgents {
       const active = Boolean(definition && confirmed[id] === definitionHash(definition)); const from = received[id];
       return { id, look: agentLook(definition ?? { id, name: id }), definition, active, program, problem, synced: !active && definition && from?.hash === definitionHash(definition) ? { from: from.from, changed: from.changed } : null };
     }));
-    return { agents };
+    const found = (await Promise.all(READY_AGENTS.filter((ready) => ready.placeOnly).map((ready) => findReady(ready, env, this.options.platform).then(() => [ready.definition.id], () => [])))).flat();
+    return { agents, found };
   }
 
   /** How each agent turned on here looks, read without looking for programs: for phones' + Channel and channel lists. */

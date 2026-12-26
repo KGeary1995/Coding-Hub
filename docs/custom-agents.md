@@ -214,6 +214,10 @@ Definitions Trace ships for agents it was checked against (`shared/agent-catalog
 
 **Repeated final chunk.** Hermes streams a reply, then sends it whole again as its last `agent_message_chunk` under the same `messageId`, sometimes with a note after it. `AcpStream` now adds only what such a chunk adds beyond what was already said under that id (at least 16 characters said, so a short start is never taken for a repeat).
 
+### Strata (`strata`)
+
+A chat on the model the Strata app has loaded on this computer; see [strata.md](strata.md). It is offered only where the app is found (`placeOnly`, `macDefault`, `windowsDefault`; `AgentList.found`), and Trace gives its arguments and configuration at each start, so its definition holds only the program and the server's address.
+
 ### Hermes Agent (`hermes`)
 
 From `feat-hermes-engine`, Hermes gets an engine's depth on top of this definition (usage in the totals from its `state.db`, prices, plan limits, side questions, suggested replies, handoff and compaction, Session history, `@Hermes-<model>`): see [hermes.md](hermes.md). What follows is the first check of the agent.

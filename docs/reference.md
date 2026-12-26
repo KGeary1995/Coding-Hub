@@ -727,6 +727,14 @@ A CLI installed while Trace runs is found without a restart: channel starts, cus
 - **Safety.** Every update runs hidden (`windowsHide`, plain pipes, no shell, stdin closed) with a 10-minute limit. The window only asks for the lines (`cli-updates`) or Update now (`cli-updates-run`); neither takes a program, path or argument. Output is read only for a version or a reason and never logged or kept. Tests and smoke runs set `CODING_HUB_TEST_NO_CLI_UPDATES=1` (in `scripts/lib/no-drive.cjs`), and such a Trace never checks or updates anything.
 - **Data:** the last line per agent in `cli-updates.json` in the storage root.
 
+## Strata (ready-made custom agent, local models)
+
+Where the [Strata](https://github.com/Niko1221/Strata) app is installed, Settings → **Agents** → Add an agent → **Ready-made** also offers **Strata**. **Add** shows the usual system dialog; then **+ Channel** has **Strata chat**. Load a model in Strata first: the chat uses the one that is loaded, and says so when none is.
+
+- **It works on this computer only.** The chat talks to the model Strata serves here, with no web tools, no shared memory notes and no channel tools. A command you approve can still use the internet, and a connected assistant can read the chat if you share that project with it.
+- **Levels:** at Ask it reads files, Trace refuses its file changes, and it asks before every command. Allow edits lets file changes through and still asks before commands. Full access asks about neither, but Strata keeps changes to the channel's folder.
+- **How it works, its limits and what was checked:** [strata.md](strata.md).
+
 ## Hermes Agent (ready-made custom agent)
 
 Settings → **Agents** → Add an agent → **Ready-made** → **Hermes Agent** → **Add** adds [Hermes Agent](custom-agents.md#ready-made-agents) (Nous Research; one sign-in for Claude, GPT, Gemini and other models) with no form. The usual system dialog names the exact command first. Trace finds `hermes` on PATH, else at `%LOCALAPPDATA%\hermes\bin\hermes.exe` (where its Windows installer puts it), else says to install it. Then it is a custom agent like any other: **Hermes Agent** (terminal) and **Hermes Agent chat** in + Channel, on the phone, and at Round Tables.

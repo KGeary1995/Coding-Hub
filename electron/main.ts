@@ -130,6 +130,8 @@ import { PlanLimitsService } from './services/hub/plan-limits';
 import { DayUsage } from './services/hub/day-usage';
 import { hermesConversations, hermesHome } from './services/hub/hermes-usage';
 import { HERMES_ID } from '../shared/hermes';
+import { STRATA_ID } from '../shared/strata';
+import { prepareStrata, strataAddress, strataModel } from './services/agents/strata';
 import { load, save } from './services/workbench/local-store';
 import { isNewerVersion, latestMacRelease, startMacUpdate } from './services/updates/mac-script-update';
 import { LinkedAlerts } from './services/remote/linked-alerts';
@@ -825,6 +827,16 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
   if (config.forkOf && (!config.chat || config.resumeId)) throw new HubError('INVALID_FORK', 'A side chat is a chat of its own that starts from a copy of the conversation.');
   const { definition, executable } = await customAgents.launchable(config.agentId, base);
   if (config.accountProfileId && (await inspectAccount('hermes', base, executable)).connection.state !== 'authenticated') throw new HubError('PROFILE_LOGIN_REQUIRED', 'Connect this Hermes profile in Settings → Accounts.');
+  // Strata (docs/strata.md): its own agent on the model it has loaded here. It gets neither the shared notes nor the
+  // channel tools, which would carry its words to agents that work online.
+  if (config.agentId === STRATA_ID) {
+    if (!config.chat) throw new HubError('AGENT_NO_TERMINAL', 'Strata runs as a chat in Trace. Add it with + Channel → Strata chat.');
+    const url = strataAddress(definition.env); const model = await strataModel(url);
+    return timed('launch-prepare', () => {
+      launchRules.check(run); const launch = prepareStrata({ root: storageRoot, runId: run.runId, entry: definition.program.command, executable, model, url });
+      return { file: launch.file, name: definition.name, status: definition.status, level: permissionLevel(config), args: launch.args, env: { ...base, ...launch.env }, chat: { ...buildAcpLaunch({ definition, config, servers: {}, instructions: null }).agent, ...launch.agent } };
+    });
+  }
   return timed('launch-prepare', () => {
     launchRules.check(run);
     const servers: Record<string, McpServer> = {}; let instructions: string | null = null;

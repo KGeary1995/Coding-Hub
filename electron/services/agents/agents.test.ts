@@ -198,6 +198,13 @@ describe('ready-made agents (shared/agent-catalog.ts)', () => {
     const { agents: declined } = store({ save: false, run: true }, { environment: async () => ({ PATH: fixture(), LOCALAPPDATA: home }), platform: 'win32' });
     await expect(declined.addReady('hermes')).rejects.toMatchObject({ code: 'AGENT_DECLINED' });
   });
+  it('finds Strata only inside its app, never a strata program on PATH, and says so in the list', async () => {
+    const bin = path.join(fixture(), 'bin'); for (const name of ['strata', 'strata.exe', 'strata-agent', 'strata-agent.exe']) placeProgram(bin, name); const home = fixture();
+    const { agents } = store(undefined, { environment: async () => ({ PATH: bin, LOCALAPPDATA: home }), platform: 'win32' });
+    expect((await agents.list()).found).toEqual([]); await expect(agents.addReady('strata')).rejects.toMatchObject({ code: 'AGENT_NOT_FOUND', message: expect.stringContaining('Install Strata') });
+    const installed = placeProgram(path.join(home, 'Programs', 'Strata', 'harness', 'lib'), 'bin.js'); expect((await agents.list()).found).toEqual(['strata']);
+    expect((await agents.addReady('strata')).agents[0]).toMatchObject({ id: 'strata', look: { chatOnly: true }, definition: { program: { command: installed } } });
+  });
   it('asks an ACP agent with no model list for the models a new session offers, without a prompt', async () => {
     const FIXTURE = path.join(__dirname, '../../../scripts/fixtures/acp-agent.cjs'); const log = path.join(fixture(), 'received.log');
     const { agents } = store(undefined, { environment: async () => ({ ...process.env as Record<string, string>, ACP_FIXTURE_LOG: log }) });

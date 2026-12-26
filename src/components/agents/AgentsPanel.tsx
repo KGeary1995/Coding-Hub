@@ -27,7 +27,7 @@ function useAgentWork() {
  * form takes the card's place and saves through a native confirmation that names the exact command.
  */
 export function AddAgentCard() {
-  const { agents, error: listError } = useAgentStore(useShallow((s) => ({ agents: s.agents, error: s.error }))); const { form, setForm, busy, error, run } = useAgentWork();
+  const { agents, found, error: listError } = useAgentStore(useShallow((s) => ({ agents: s.agents, found: s.found, error: s.error }))); const { form, setForm, busy, error, run } = useAgentWork();
   const [program, setProgram] = useState(''); const [noClaude, setNoClaude] = useState(false);
   const [repo, setRepo] = useState(''); const [list, setList] = useState<PluginBrowseItem[] | null>(null);
   const loadList = () => run(async () => setList(await workbench<PluginBrowseItem[]>({ action: 'agent-browse' })));
@@ -44,7 +44,7 @@ export function AddAgentCard() {
     {(error || listError) && <p className="error-message" role="alert">{error || listError}</p>}
     {form ? <div className="tr-wide"><AgentDefinitionForm key={form.editing ?? 'new'} initial={form.draft} editing={form.editing} problems={form.problems} note={form.note} onSaved={saved} onCancel={() => setForm(null)} /></div>
       : <article className="ui-card agents-add" id="settings-add-agent" aria-label="Add an agent"><div className="ui-card-head"><Wand2 aria-hidden="true" /><h3>Add an agent</h3></div>
-        <ReadyAgents added={agents.map((agent) => agent.id)} busy={busy} onAdd={(id) => void run(async () => saved(await workbench<AgentList>({ action: 'agent-ready', id })))} />
+        <ReadyAgents added={agents.map((agent) => agent.id)} found={found} busy={busy} onAdd={(id) => void run(async () => saved(await workbench<AgentList>({ action: 'agent-ready', id })))} />
         <p>Or type the program’s name. Trace reads its help and asks your Claude Code to fill in the details; you check them before saving.</p>
         <form className="hub-form" onSubmit={(event) => { event.preventDefault(); if (program.trim()) void draft(); }}>
           <label>Program<input aria-label="Program to add" value={program} spellCheck={false} onChange={(event) => setProgram(event.target.value)} placeholder="aider, goose…" /></label>
@@ -101,10 +101,10 @@ export function RemoveAgentStep({ name, asking, busy, error, onAsk, onCancel, on
 }
 
 /** Ready-made agents (shared/agent-catalog.ts): one click adds one, through the host's usual confirmation dialog. */
-export function ReadyAgents({ added, busy, onAdd }: { added: string[]; busy: boolean; onAdd: (id: string) => void }) {
+export function ReadyAgents({ added, found = [], busy, onAdd }: { added: string[]; /** Of those that belong to an app, the ones on this computer: the others are not offered. */ found?: string[]; busy: boolean; onAdd: (id: string) => void }) {
   return <section className="agents-ready" aria-labelledby="agents-ready-title">
     <h3 id="agents-ready-title">Ready-made</h3>
-    <ul className="ui-list">{READY_AGENTS.map(({ definition, about }) => <li key={definition.id} className="ui-row"><span className="ui-row-main"><strong>{definition.name}</strong><small title={about}>{about}</small></span>
+    <ul className="ui-list">{READY_AGENTS.filter((ready) => !ready.placeOnly || found.includes(ready.definition.id) || added.includes(ready.definition.id)).map(({ definition, about }) => <li key={definition.id} className="ui-row"><span className="ui-row-main"><strong>{definition.name}</strong><small title={about}>{about}</small></span>
       {added.includes(definition.id) ? <span className="ui-badge dot neutral">Added</span> : <button type="button" className="button secondary small" disabled={busy} aria-label={`Add ${definition.name}`} onClick={() => onAdd(definition.id)}><Plus size={14} aria-hidden="true" />Add</button>}</li>)}</ul>
   </section>;
 }

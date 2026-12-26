@@ -1,5 +1,6 @@
 import type { AgentDefinition } from './agent-definition';
 import { HERMES_MODEL_ARG } from './hermes';
+import { STRATA_ID, STRATA_URL, STRATA_URL_VARIABLE } from './strata';
 
 /**
  * Ready-made agents (Settings → Agents → Add an agent → Ready-made; docs/custom-agents.md): definitions Trace ships for agents it was
@@ -14,6 +15,10 @@ export interface ReadyAgent {
   install: string;
   /** Where its installer puts the program on Windows when PATH does not have it yet: path parts under an environment variable. */
   windowsDefault?: { variable: string; parts: string[] };
+  /** The same on a Mac: a full path. */
+  macDefault?: string;
+  /** Looked for only there: a program of that name on PATH is another one. */
+  placeOnly?: true;
 }
 
 /**
@@ -44,5 +49,24 @@ const HERMES: ReadyAgent = {
   windowsDefault: { variable: 'LOCALAPPDATA', parts: ['hermes', 'bin', 'hermes.exe'] },
 };
 
-export const READY_AGENTS: readonly ReadyAgent[] = [HERMES];
+/**
+ * Strata (docs/strata.md), as checked with 0.2.34 on a Mac (2026-12-26): a chat only, on the model Strata has loaded on
+ * this computer. The program is the agent inside Strata's app; `acp.args` is empty because Trace gives its arguments and
+ * configuration itself at each start (electron/services/agents/strata.ts).
+ */
+const STRATA: ReadyAgent = {
+  definition: {
+    schema: 1, id: STRATA_ID, name: 'Strata', color: '#5fb3a1',
+    program: { command: 'strata-agent' },
+    env: { [STRATA_URL_VARIABLE]: STRATA_URL },
+    acp: { args: [] },
+  },
+  about: 'A model on this computer, run by the Strata app. Chat channels; load a model in Strata first.',
+  install: 'Install Strata, open it once and load a model, then choose Add again.',
+  windowsDefault: { variable: 'LOCALAPPDATA', parts: ['Programs', 'Strata', 'harness', 'lib', 'bin.js'] },
+  macDefault: '/Applications/Strata.app/Contents/Resources/harness/lib/bin.js',
+  placeOnly: true,
+};
+
+export const READY_AGENTS: readonly ReadyAgent[] = [HERMES, STRATA];
 export const readyAgent = (id: string) => READY_AGENTS.find((agent) => agent.definition.id === id) ?? null;
