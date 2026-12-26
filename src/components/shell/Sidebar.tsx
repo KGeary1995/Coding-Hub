@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { BellRing, Bot, ChevronRight, CircleHelp, Coins, Ellipsis, LayoutGrid, Monitor, PanelLeft, Plus, Settings2 } from 'lucide-react';
+import { BellRing, Bot, ChevronRight, CircleHelp, Coins, Ellipsis, FolderPlus, LayoutGrid, Monitor, PanelLeft, Plus, Settings2 } from 'lucide-react';
 import { botTeams, teamDoing, teamKey, type BotTeam } from '../../../shared/bot-teams';
 import { isDefaultTitle } from '../../../shared/channel-name';
 import { remoteChannelState, STATE_WORDS } from '../../../shared/channel-state';
@@ -22,6 +22,7 @@ import { computerKey, needRows, showGrid, showNew, sidebarGroups, stageOf, start
 import { shownViews, useAdvanced } from '../../state/simple-mode';
 import { useStartScreen } from '../../state/start-screen';
 import { closable, useRoom } from '../../runtime/finish-channel';
+import { focusSoon } from '../focus-return';
 import { CommandTrigger } from '../CommandMenu';
 import { MAC, MOD_KEY } from '../platform';
 import { ChannelMenu } from './ChannelMenu';
@@ -32,7 +33,9 @@ import { goToNeed, useNeeds } from './NeedsYou';
 import { AssistantsCell, PlanLimitCells, SaveState, useToday } from './StatusBar';
 import { TraceMark } from './TraceMark';
 import { ENGINE_ICONS } from '../tile/engine-icons';
-import { MORE_VIEWS } from './views';
+import { linkedItems, projectItems, renameLinked } from './row-items';
+import { RowRename, useRowMenu } from './RowMenu';
+import { MORE_VIEWS, openProjectFolder, PAGES } from './views';
 
 /** Ctrl+N is a terminal's own (the next command, the next line), so there it stays the terminal's; Cmd+N on a Mac never is one. */
 export const newChannelKey = (event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>, inTerminal: boolean, mac = MAC) => event.key.toLowerCase() === 'n' && !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey && !inTerminal);
@@ -55,12 +58,14 @@ function BotsRow({ team, project }: { team: BotTeam; project: string }) {
     <Bot size={16} aria-hidden="true" /><span className="tr-side-title">Bots</span><span className="tr-side-meta">{unread && <span className="tr-side-word done">{STATE_WORDS.done}</span>}<span className="tr-side-who">{teamDoing(team, pausedAll, busy)}</span></span></button>;
 }
 
-function ProjectGroup({ group, team }: { group: SidebarGroup; team?: BotTeam }) {
+/** `next`: the project that opens in this one's place when it is removed while it is the open one. */
+function ProjectGroup({ group, team, next }: { group: SidebarGroup; team?: BotTeam; next: string | null }) {
   const { key, name, directory, live, finished, waiting } = group; const open = useSidebar((state) => !state.folded.includes(key)); const listed = useSidebar((state) => state.tucked.includes(key));
+  const menu = useRowMenu(name, (ask) => directory ? projectItems({ ...group, directory }, Boolean(team), next, ask) : [], true);
   return <section className="tr-side-group" data-project={name}>
-    <div className="tr-side-head"><h2><button type="button" className="tr-side-name" aria-expanded={open} title={directory ?? 'Channels with no folder chosen'} onClick={() => toggleFolded(key)}><ChevronRight size={14} aria-hidden="true" /><span>{name}</span></button></h2>
+    <div className="tr-side-head" {...(directory ? menu.line : {})}><h3><button type="button" {...(directory ? menu.row : {})} className="tr-side-name" aria-expanded={open} title={directory ?? 'Channels with no folder chosen'} onClick={() => toggleFolded(key)}><ChevronRight size={14} aria-hidden="true" /><span>{name}</span></button></h3>
       {!open && live.length + waiting > 0 && <span className="tr-side-count" aria-label={`${live.length + waiting} open`}>{live.length + waiting}</span>}
-      {directory && <button type="button" className="icon-button" aria-label={`New channel in ${name}`} title={`New channel in ${name}`} onClick={() => showNew(directory)}><Plus size={16} aria-hidden="true" /></button>}</div>
+      {directory && <>{menu.dots}<button type="button" className="icon-button" aria-label={`New channel in ${name}`} title={`New channel in ${name}`} onClick={() => showNew(directory)}><Plus size={16} aria-hidden="true" /></button></>}</div>{menu.popup}
     {open && <>{live.map((session) => <ChannelRow key={session.id} session={session} />)}
       {team && <BotsRow team={team} project={name} />}
       {!live.length && (waiting > 0 || !team) && <p className="tr-side-none">{waiting ? 'Waiting for you, above' : 'No open channels'}</p>}
@@ -73,9 +78,12 @@ function ProjectGroup({ group, team }: { group: SidebarGroup; team?: BotTeam }) 
 function LinkedRow({ computer, channel }: { computer: LinkedComputer; channel: RemoteChannel }) {
   const state = remoteChannelState(channel); const agent = channel.table ? 'Round Table' : channel.agent?.name ?? ENGINE_NAME[channel.engine]; const Icon = ENGINE_ICONS[channel.engine];
   const title = isDefaultTitle(channel.engine, channel.title) ? channel.topic || agent : channel.title; const folder = channel.directory ? folderName(channel.directory) : channel.folder;
-  return <button type="button" className={`tr-side-row ${state === 'done' || state === 'failed' ? 'unread' : ''}`} data-there={channel.sessionId} title={`${computer.name} CH${channel.channel} · ${title}`} onClick={() => { useSidebar.setState({ drawer: false }); showLinkedChannel(computer.id, channel.sessionId); }}>
-    <Icon className={`tr-state ${channel.engine}`} style={channel.agent ? { color: channel.agent.color } : undefined} size={16} aria-hidden="true" /><span className="tr-side-title">{title}</span>
-    <span className="tr-side-meta"><span className={`tr-side-word ${state} ${state === 'working' ? channel.engine : ''}`}>{STATE_WORDS[state]}</span><span className="tr-side-who">{[agent === title ? '' : agent, folder].filter(Boolean).join(' · ')}</span></span></button>;
+  const mark = <Icon className={`tr-state ${channel.engine}`} style={channel.agent ? { color: channel.agent.color } : undefined} size={16} aria-hidden="true" />;
+  const [naming, setNaming] = useState(false); const menu = useRowMenu(`${title} on ${computer.name}`, (ask) => linkedItems(computer, channel, { title, agent, rename: () => setNaming(true) }, ask));
+  if (naming) return <RowRename icon={mark} name={title} onDone={(next, byKey) => { if (next) renameLinked(computer.id, channel.sessionId, next); setNaming(false); if (byKey) focusSoon(() => menu.row.ref.current); }} />;
+  return <><div className="tr-side-line" {...menu.line}><button type="button" {...menu.row} className={`tr-side-row ${state === 'done' || state === 'failed' ? 'unread' : ''}`} data-there={channel.sessionId} title={`${computer.name} CH${channel.channel} · ${title}`} onClick={() => { useSidebar.setState({ drawer: false }); showLinkedChannel(computer.id, channel.sessionId); }}>
+    {mark}<span className="tr-side-title">{title}</span>
+    <span className="tr-side-meta"><span className={`tr-side-word ${state} ${state === 'working' ? channel.engine : ''}`}>{STATE_WORDS[state]}</span><span className="tr-side-who">{[agent === title ? '' : agent, folder].filter(Boolean).join(' · ')}</span></span></button>{menu.dots}</div>{menu.popup}</>;
 }
 /** The channels of another computer under its row: those that need the person are above, as this computer's are. */
 function LinkedRows({ computer, needing }: { computer: LinkedComputer; needing: ReadonlySet<string> }) {
@@ -117,8 +125,8 @@ function SidebarStatus() {
 }
 
 /**
- * The window's one way around (docs/plans/project-sidebar.md): what needs the person, then every project with its
- * channels, and at the foot the usage and limits, More and Settings. `explorer`: the file explorer beside the channels.
+ * The window's one way around (docs/plans/project-sidebar.md): the pages, what needs the person, then every project with
+ * its channels, and at the foot the usage and limits, More and Settings. `explorer`: the file explorer beside the channels.
  */
 export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onToggleExplorer: () => void }) {
   const { sessions, rootDirectory, activeView, setView, focused, computerId } = useWorkspaceStore(useShallow((state) => ({ sessions: state.sessions, rootDirectory: state.rootDirectory, activeView: state.activeView, setView: state.setView, focused: state.focusedSessionId, computerId: state.computerId })));
@@ -159,9 +167,12 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
       <ChannelMenu directory={startProject(project, here ? channels.find((session) => session.id === focused) ?? null : null, rootDirectory, worktrees)} />
     </div>
     <CommandTrigger />
+    <nav className="tr-side-pages" aria-label="Pages">{PAGES.map(({ view, label, short, icon: Icon }) => <a key={view} href={`#${view}`} draggable={false} aria-label={short ? label : undefined} title={short ? label : undefined} aria-current={activeView === view ? 'page' : undefined} onClick={(event) => { event.preventDefault(); go(view); }}><Icon size={16} aria-hidden="true" /><span>{short ?? label}</span></a>)}</nav>
     <NeedsGroup rows={needs} sessions={sessions} names={names} />
-    <nav className="tr-side-list" aria-label="Channels">
-      {groups.map((group) => <ProjectGroup key={group.key} group={group} team={teamAt(group.directory)} />)}
+    <nav className="tr-side-list" aria-label="Projects and channels">
+      <div className="tr-side-head tr-side-projects"><h2><a href="#projects" draggable={false} aria-current={activeView === 'projects' ? 'page' : undefined} title="All your projects, on this computer and your others" onClick={(event) => { event.preventDefault(); go('projects'); }}>Projects</a></h2>
+        <button type="button" className="icon-button" aria-label="Open a project folder" title="Open a project folder" onClick={() => void openProjectFolder()}><FolderPlus size={16} aria-hidden="true" /></button></div>
+      {groups.map((group) => <ProjectGroup key={group.key} group={group} team={teamAt(group.directory)} next={groups.find((other) => other.directory && other.key !== group.key)?.directory ?? null} />)}
       <ComputersGroup computers={computers} current={activeView === 'computer' ? computerId : null} needing={there} />
     </nav>
     <SidebarStatus />

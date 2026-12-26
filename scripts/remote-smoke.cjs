@@ -140,7 +140,7 @@ ${terminalFixture}
     await tile.locator('.session-attention').getByText('Approval requested: npm test', { exact: true }).waitFor();
     assert.equal(await page.locator('.tr-toast.waiting').count(), 0, 'A channel whose tile is on screen raises no desktop notice');
     // Needs you lists the approval with its exact request, on the computer and on the phone's channel list.
-    const needing = page.getByRole('region', { name: 'Needs you', exact: true }).getByRole('button'); assert.match(await needing.getAttribute('title'), /^CH2 [^]*Approval requested: npm test$/);
+    const needing = page.getByRole('region', { name: 'Needs you', exact: true }).locator('.tr-side-row'); assert.match(await needing.getAttribute('title'), /^CH2 [^]*Approval requested: npm test$/);
     await app.evaluate(({ BrowserWindow }, url) => { const list = new BrowserWindow({ width: 390, height: 844, show: true, title: 'phone-list' }); void list.loadURL(url); }, `http://127.0.0.1:${PORT}/#needs-you-check`);
     let listPage; for (let i = 0; i < 50 && !listPage; i++) { listPage = app.windows().find((item) => item.url().endsWith('#needs-you-check')); if (!listPage) await new Promise((resolve) => setTimeout(resolve, 100)); }
     listPage.setDefaultTimeout(20000); await listPage.locator('#needs-you').filter({ hasText: 'CH2 needs approval' }).filter({ hasText: 'Approval requested: npm test' }).waitFor(); await listPage.close();
@@ -163,7 +163,13 @@ ${terminalFixture}
     assert.ok((await width()) > 60, 'a channel restarted from the desktop tile is drawn at the desktop\'s size');
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-channel.png') });
     await phone.locator('#text').fill('after-restart'); await phone.getByRole('button', { name: 'Send', exact: true }).click();
-    await phone.locator('#output').filter({ hasText: 'ECHO:after-restart' }).waitFor();
+    // Missed once (2026-12-24) and not again in 91 tries: if it is, this says whether the phone refused to send it (its error
+    // line, the text still in the field), the computer never typed it, or it arrived and the phone did not draw it.
+    await phone.locator('#output').filter({ hasText: 'ECHO:after-restart' }).waitFor().catch(async (error) => {
+      const onPhone = await phone.evaluate(() => ({ error: document.getElementById('send-error')?.textContent, field: document.getElementById('text')?.value, offline: document.body.classList.contains('offline'), screen: document.querySelector('#output .xterm-rows')?.textContent.trim().slice(-300) }));
+      const onComputer = (await tile.locator('.xterm-rows').textContent({ timeout: 2000 }).catch(() => 'not drawn')).trim().slice(-300);
+      throw new Error(`The phone did not show the reply to a message sent after a restart: ${JSON.stringify({ onPhone, onComputer })}`, { cause: error });
+    });
     assert.equal(await phone.locator('#text').inputValue(), '', 'a delivered message leaves the field');
     // The phone shows the channel at its own size (the CLI redraws for it), so the text fills the phone.
     for (let i = 0; i < 50 && (await width()) > 60; i++) await new Promise((resolve) => setTimeout(resolve, 100));
@@ -258,7 +264,9 @@ else if (args.startsWith('serve --bg --https=443')) {
       // The person turns certificates on and returns: HTTPS is set up without another click.
       await fs.writeFile(state + '.certificates', '');
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      await card.getByText('https://desk.example.ts.net/', { exact: true }).waitFor();
+      // Set up with a phone paired, the steps go; the address stays under How this works.
+      await card.locator('.storage-status').filter({ hasText: 'Ready' }).waitFor(); assert.equal(await card.locator('.phone-steps').count(), 0); assert.equal(await card.getByRole('button', { name: 'Pair a phone', exact: true }).count(), 1);
+      await card.getByText('How this works', { exact: true }).click(); await card.getByText('https://desk.example.ts.net/', { exact: true }).waitFor();
       assert.equal(await guide.count(), 0); assert.equal(await app.evaluate(() => globalThis.smokeDialogs), 1);
       await fs.rm(path.join(bin, 'tailscale'));
     }

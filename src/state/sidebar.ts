@@ -136,7 +136,7 @@ export function needRows(items: readonly NeedsYouItem[], sessions: Session[], fi
   return rows;
 }
 
-export interface SidebarGroup { key: string; name: string; directory: string | null; live: Session[]; finished: Session[]; /** Its channels under Needs you. */ waiting: number }
+export interface SidebarGroup { key: string; name: string; directory: string | null; /** All of its channels. */ channels: readonly Session[]; live: Session[]; finished: Session[]; /** Its channels under Needs you. */ waiting: number }
 /** The key of the channels that have no folder yet. */
 export const NO_PROJECT = '';
 /**
@@ -144,7 +144,7 @@ export const NO_PROJECT = '';
  * the person is under Needs you instead of its project, which says so.
  */
 export function sidebarGroups(cards: readonly ProjectCard[], channels: readonly Session[], finished: readonly string[], needing: ReadonlySet<string>, order: readonly string[], botted: ReadonlySet<string> = new Set()): SidebarGroup[] {
-  const group = (key: string, name: string, directory: string | null, own: readonly Session[]): SidebarGroup => ({ key, name, directory, live: own.filter((session) => !finished.includes(session.id) && !needing.has(session.id)), finished: own.filter((session) => finished.includes(session.id)), waiting: own.filter((session) => needing.has(session.id)).length });
+  const group = (key: string, name: string, directory: string | null, own: readonly Session[]): SidebarGroup => ({ key, name, directory, channels: own, live: own.filter((session) => !finished.includes(session.id) && !needing.has(session.id)), finished: own.filter((session) => finished.includes(session.id)), waiting: own.filter((session) => needing.has(session.id)).length });
   const placed = new Set(cards.flatMap((card) => card.channels.map((session) => session.id))); const loose = channels.filter((session) => !placed.has(session.id));
   const place = (key: string) => { const at = order.indexOf(key); return at < 0 ? order.length : at; };
   return [...cards.filter((card) => card.directory && (card.open || card.channels.length || botted.has(card.key))).map((card) => group(card.key, card.name, card.directory, card.channels)).sort((a, b) => place(a.key) - place(b.key)), ...(loose.length ? [group(NO_PROJECT, 'No project', null, loose)] : [])];

@@ -119,9 +119,11 @@ async function sidebar(page, shown) {
     // Simple mode (1.38.0): AI coaching and Verification join the pages in More (in the menu itself, 1.31.5) once Settings →
     // Show advanced tools is on. The button names the page it is on. Search is in no menu.
     const pages = async () => { await page.getByRole('button', { name: 'More', exact: true }).click(); return page.getByRole('menuitem').allTextContents(); };
-    assert.deepEqual(await pages(), ['Changes', 'Files', 'Tasks', 'Bots', 'Usage', 'Session history', 'Projects', 'Help and shortcuts']);
+    // The everyday pages are in sight, each a click away; Projects is the heading of its list.
+    assert.deepEqual(await page.locator('.tr-sidebar').getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('aria-label') ?? link.textContent)), ['Trace home', 'Tasks', 'Changes', 'Files', 'Bots', 'Usage', 'Session history', 'Projects']);
+    assert.deepEqual(await pages(), ['Help and shortcuts']);
     await page.keyboard.press('Escape'); await showAdvanced(page);
-    assert.deepEqual(await pages(), ['Changes', 'Files', 'Tasks', 'Bots', 'Usage', 'Session history', 'AI coaching', 'Verification profiles', 'Projects', 'Help and shortcuts']);
+    assert.deepEqual(await pages(), ['AI coaching', 'Verification profiles', 'Help and shortcuts']);
     await page.getByRole('menuitem', { name: 'Verification profiles', exact: true }).click();
     await page.getByRole('heading', { name: 'Verification profiles', exact: true }).waitFor();
     // A reading or form page stops at --tr-page-max and stands in the middle of its room, so a wide screen does not show
@@ -189,6 +191,31 @@ async function sidebar(page, shown) {
     const todayChip = page.locator('.tr-side-status .tr-sb-today');
     const backToChannels = async () => { await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('w'); await page.locator('.session-tile').first().waitFor(); };
     for (const press of [() => page.keyboard.press('Enter'), () => page.keyboard.press('Space'), () => todayChip.click()]) { await todayChip.focus(); await press(); await page.getByRole('heading', { name: 'Usage', exact: true }).waitFor(); await backToChannels(); }
+    // A channel's line by a right click, at the page's own size and at 125%: the menu stands at the pointer, whole in the window, over the list that would clip it.
+    await sidebar(page, true); const rows = page.locator('.tr-side-group .tr-side-row[data-channel]'); const rowMenu = page.locator('.tr-row-menu'); const project = page.locator(`.tr-side-group[data-project=${JSON.stringify(path.basename(process.cwd()))}]`);
+    for (const scale of [1.25, 1]) {
+      await page.evaluate((value) => { document.documentElement.style.zoom = String(value); document.documentElement.style.setProperty('--display-scale', String(value)); }, scale); await page.waitForTimeout(300);
+      await rows.nth(1).click({ button: 'right', position: { x: 60, y: 12 } }); await rowMenu.getByRole('menuitem', { name: 'Rename', exact: true }).waitFor();
+      const stands = await page.evaluate(() => { const row = document.querySelectorAll('.tr-side-group .tr-side-row[data-channel]')[1].getBoundingClientRect(); const menu = document.querySelector('.tr-row-menu').getBoundingClientRect(); return { x: menu.left - row.left - 60, y: menu.top - row.top - 12, right: innerWidth - menu.right, bottom: innerHeight - menu.bottom, wide: document.querySelector('.tr-row-menu').scrollWidth > document.querySelector('.tr-row-menu').clientWidth }; });
+      assert.ok(Math.abs(stands.x) < 3 && Math.abs(stands.y) < 3 && stands.right > 0 && stands.bottom > 0 && !stands.wide, `a channel's menu at ${scale * 100}%: ${JSON.stringify(stands)}`);
+      if (process.env.CODING_HUB_DESIGN_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CODING_HUB_DESIGN_SCREENSHOTS, `row-menu-${scale * 100}.png`) });
+      await page.keyboard.press('Escape'); await rowMenu.waitFor({ state: 'detached' });
+    }
+    // Renamed in place, by the keyboard alone; closed from there, and the others stay.
+    const before = await rows.count(); await rows.nth(1).focus(); await page.keyboard.press('Shift+F10'); await rowMenu.getByRole('menuitem', { name: 'Rename', exact: true }).focus(); await page.keyboard.press('Enter');
+    await page.locator('.tr-side-row.renaming input').fill('Fix the footer links'); await page.keyboard.press('Enter'); assert.equal(await rows.nth(1).locator('.tr-side-title').textContent(), 'Fix the footer links');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-channel')); await rows.nth(1).click({ button: 'right' }); await rowMenu.getByRole('menuitem', { name: 'Duplicate', exact: true }).click(); await page.waitForFunction((count) => document.querySelectorAll('.tr-side-group .tr-side-row[data-channel]').length === count, before + 1);
+    await rows.nth(1).click({ button: 'right' }); await rowMenu.getByRole('menuitem', { name: 'Close', exact: true }).click(); await page.waitForFunction((count) => document.querySelectorAll('.tr-side-group .tr-side-row[data-channel]').length === count, before);
+    // The open project with no channels can be taken off the sidebar, and another is open then; one whose only channels these are stays, saying why.
+    const empty = path.join(root, 'Empty-Project'); await require('node:fs/promises').mkdir(empty); await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, empty);
+    await page.getByRole('button', { name: 'Open a project folder', exact: true }).click(); const added = page.locator('.tr-side-group[data-project="Empty-Project"]'); await added.getByText('No open channels', { exact: true }).waitFor();
+    await added.locator('.tr-side-name').click({ button: 'right' }); if (process.env.CODING_HUB_DESIGN_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.CODING_HUB_DESIGN_SCREENSHOTS, 'project-menu.png') });
+    await rowMenu.getByRole('menuitem', { name: 'Remove from sidebar', exact: true }).click(); await added.waitFor({ state: 'detached' }); await project.waitFor(); await page.locator('.tr-notice').filter({ hasText: 'Empty-Project is off the sidebar' }).getByRole('button', { name: 'Close this notice', exact: true }).click();
+    await project.getByRole('button', { name: `Actions for ${path.basename(process.cwd())}`, exact: true }).click(); assert.equal(await rowMenu.getByRole('menuitem', { name: 'Remove from sidebar', exact: true }).isDisabled(), true); await rowMenu.getByText('Trace’s only channels are here', { exact: true }).waitFor(); await page.keyboard.press('Escape');
+    await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, process.cwd()); await page.locator('.tr-sidebar').getByRole('link', { name: 'Projects', exact: true }).click(); await page.getByRole('heading', { name: 'Projects', exact: true, level: 1 }).waitFor();
+    // It is still on the Projects page, whose own Remove from list takes it off there (the bot steps below want every project they find to have a team).
+    const kept = page.locator('.tr-project-card').filter({ hasText: 'Empty-Project' }); if (!await kept.getByRole('button', { name: 'Remove from list', exact: true }).count()) await kept.getByRole('button', { name: /More|Details|Actions/ }).first().click();
+    await kept.getByRole('button', { name: 'Remove from list', exact: true }).click(); await kept.getByRole('button', { name: 'Remove from list', exact: true }).click(); await kept.waitFor({ state: 'detached' }); await openView(page, 'Workspace');
     // How many places are taken is said only once few are left.
     assert.equal(await page.locator('.tr-side-places').count(), 0, 'no count of places with four channels');
     // Twelve channels, the most there are, in the narrowest windows: nothing in the status bar may reach past its end,

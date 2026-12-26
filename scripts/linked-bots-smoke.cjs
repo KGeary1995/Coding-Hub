@@ -114,6 +114,11 @@ function computer() {
     // Its channels are listed under its row once asked for, the finished ones put away there too; one opens its page at it.
     const mac = page.locator('[data-computer="Test-Mac"]'); assert.equal(await mac.locator('[data-there]').count(), 0); await mac.getByRole('button', { name: 'Channels on Test-Mac', exact: true }).click(); assert.deepEqual(await mac.locator('[data-there] .tr-side-title').allTextContents(), ['Work 1', 'Work 3']);
     await mac.getByRole('button', { name: '1 finished', exact: true }).click(); assert.equal(await mac.locator('[data-there]').count(), 3); await shot('1440-listed'); await mac.getByRole('button', { name: 'Hide finished', exact: true }).click();
+    // Renamed and stopped there from its line here, with a right click.
+    const asks = other.asked.length; await mac.locator('[data-there="there-1"]').click({ button: 'right' }); await page.locator('.tr-row-menu').getByRole('menuitem', { name: 'Rename', exact: true }).click(); await mac.locator('.renaming input').fill('Fix the header'); await page.keyboard.press('Enter');
+    await mac.locator('[data-there="there-3"]').click({ button: 'right' }); await shot('1440-line-menu'); await page.locator('.tr-row-menu').getByRole('menuitem', { name: 'Stop', exact: true }).click();
+    for (let tries = 0; tries < 50 && other.asked.slice(asks).filter((item) => ['/api/channel-settings', '/api/control'].includes(item.path)).length < 2; tries++) await page.waitForTimeout(100);
+    assert.deepEqual(other.asked.slice(asks).filter((item) => ['/api/channel-settings', '/api/control'].includes(item.path)).map((item) => item.sent), [{ sessionId: 'there-1', title: 'Fix the header' }, { sessionId: 'there-3', control: 'stop' }]);
     await views.getByRole('button', { name: 'Bots', exact: true }).click(); await mac.locator('[data-there="there-3"]').click(); await page.waitForFunction(() => document.activeElement?.getAttribute('data-linked') === 'there-3');
     // Its screen has the window's whole width; the sidebar lies over it when asked for, and Needs you there still says what waits.
     const wide = () => page.evaluate(() => document.querySelector('.linked-computer').getBoundingClientRect().left); assert.ok(await wide() > 200);

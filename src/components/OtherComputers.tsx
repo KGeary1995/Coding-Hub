@@ -16,7 +16,8 @@ const left = (iso: string, now: number) => { const seconds = Math.max(0, Math.ro
 /**
  * Settings card for the person's other computers: the ones found through the Drive sync folder, linking one with the
  * code it shows, and a code for linking this one from elsewhere. Linked computers can watch, type into, start and stop
- * each other's channels; each gets a tab, and phones paired with either see both.
+ * each other's channels; each gets a tab, and phones paired with either see both. How linking works is in view until a
+ * computer is linked, then folded, as in Phone access.
  */
 export function OtherComputersCard() {
   const computers = useLinkedStore((state) => state.computers);
@@ -37,16 +38,13 @@ export function OtherComputersCard() {
   const link = (computer: LinkedComputer) => act(async () => { useLinkedStore.setState({ computers: await workbench<LinkedComputer[]>({ action: 'linked-link', id: computer.id, code: codes[computer.id] ?? '' }) }); setCodes((current) => ({ ...current, [computer.id]: '' })); });
   const unlink = (computer: LinkedComputer) => act(async () => { useLinkedStore.setState({ computers: await workbench<LinkedComputer[]>({ action: 'linked-unlink', id: computer.id }) }); });
   const linkedHere = remote?.devices.filter((device) => device.kind === 'computer') ?? [];
-  const ready = Boolean(remote?.listening && remote.tailscale.serving); const connected = computers.filter((item) => item.connected).length;
+  const linked = linkedHere.length > 0 || computers.some((computer) => computer.linked); const ready = Boolean(remote?.listening && remote.tailscale.serving); const connected = computers.filter((item) => item.connected).length;
   return <article className="storage-card ui-card settings-card other-computers" aria-labelledby="other-computers-title">
-    <div className="ui-card-head"><Monitor aria-hidden="true" /><h3 id="other-computers-title">Other computers</h3><span className={`ui-badge dot storage-status ${connected ? 'success saved' : 'neutral'}`}>{connected ? `${connected} connected` : 'None connected'}</span></div>
-    <p>Watch, type into, start and stop the channels on your other computers, each in its own tab.</p>
-    {/* Who else gets to see these channels stays in view, not behind the help button: it is what linking gives away. The
-        hints share a box so they stand 4 px apart, not the card's 12 px plus 4 (ui.css). */}
-    <div><p className="ui-hint ui-help-line">They connect over Tailscale, and each link's key stays on this computer.<HelpTip label="Help: how computers find each other" text="Computers find each other on your tailnet and through the Drive sync folder." /></p>
-    <p className="ui-hint">A phone paired with either computer sees the channels of both.</p></div>
-    <p className="ui-hint">To link two computers, make a code in Settings → Phone and computers on one of them and enter it on the other.</p>
-    {!computers.length && <div className="ui-empty"><Monitor aria-hidden="true" /><h4>No other computers yet</h4><p>On each computer, turn on Phone access with Tailscale HTTPS; computers on your Tailscale account appear here within a minute.</p></div>}
+    <div className="ui-card-head"><Monitor aria-hidden="true" /><h3 id="other-computers-title">Other computers</h3><span className={`ui-badge dot storage-status ${connected ? 'success saved' : 'neutral'}`}>{connected ? `${connected} connected` : 'None connected'}</span>
+      {ready && !pairing && <div className="ui-card-actions"><button className="button secondary small" disabled={busy} onClick={() => void act(async () => setRemote(await workbench<RemoteStatus>({ action: 'remote-pair', kind: 'computer' })))}>Show link code</button></div>}</div>
+    {!linked && <p>Watch, type into, start and stop the channels on your other computers, each in its own tab.</p>}
+    {!linked && <p className="ui-hint">To link two computers, press Show link code on one of them and enter the code on the other.{!ready && ' Set up Phone access first, above.'}</p>}
+    {!computers.length && <p className="ui-hint">No other computers yet. On each computer, turn on Phone access with Tailscale HTTPS; computers on your Tailscale account appear here within a minute.</p>}
     {computers.length > 0 && <ul className="ui-list linked-computers" aria-label="Other computers">{computers.map((computer) => <li key={computer.id} className="ui-row">
       <div className="ui-row-main"><strong>{computer.name}</strong>
       <small>{computer.linked ? (computer.connected ? `Connected · ${computer.channels.length} ${computer.channels.length === 1 ? 'channel' : 'channels'}` : computer.error ?? 'Connecting…') : computer.url ? computer.error ?? 'Not linked' : 'Phone access with Tailscale HTTPS is not set up there yet'}</small></div>
@@ -54,25 +52,22 @@ export function OtherComputersCard() {
         ? <div className="ui-actions"><button className="button secondary small" disabled={!computer.connected} onClick={() => useWorkspaceStore.setState({ computerId: computer.id, activeView: 'computer' })}>Open</button><button className="button danger small" aria-label={`Unlink ${computer.name}`} disabled={busy} onClick={() => void unlink(computer)}><X size={16} />Unlink</button></div>
         : computer.url && <span className="link-code"><input aria-label={`Link code from ${computer.name}`} placeholder="Code from that computer" value={codes[computer.id] ?? ''} maxLength={20} spellCheck={false} autoCapitalize="characters" onChange={(event) => setCodes((current) => ({ ...current, [computer.id]: event.target.value.toUpperCase() }))} onKeyDown={(event) => { if (event.key === 'Enter' && codes[computer.id]) void link(computer); }} /><button className="button primary" disabled={busy || !codes[computer.id]?.trim()} onClick={() => void link(computer)}>Link</button></span>}
     </li>)}</ul>}
-    <section className="link-this">
-      <h4>Link this computer from another one</h4>
-      {!ready ? <p className="ui-hint">Set up Phone access first, in its own card.</p>
-        : pairing ? <div className="phone-pairing" role="group" aria-label="Link code">
-          <div>
-            <p>On the other computer, open Settings → Other computers and enter this code next to this computer’s name:</p>
-            <p className="phone-code" aria-label="Link code">{pairing.code.replace(/(.{5})/, '$1 ')}</p>
-            <p className="ui-hint">Expires in {left(pairing.expiresAt, now)}. Works once. A computer linked with it can start and stop channels here.</p>
-            <button className="quiet-button" disabled={busy} onClick={() => void act(async () => setRemote(await workbench<RemoteStatus>({ action: 'remote-cancel-pairing' })))}>Cancel</button>
-          </div>
-        </div>
-        : <button className="button secondary" disabled={busy} onClick={() => void act(async () => setRemote(await workbench<RemoteStatus>({ action: 'remote-pair', kind: 'computer' })))}>Show link code</button>}
-      {linkedHere.length > 0 && <ul className="ui-list" aria-label="Computers linked to this one">{linkedHere.map((device) => <li key={device.id} className="ui-row">
-        <div className="ui-row-main"><strong>{device.name}</strong><small>Can control this computer’s channels · linked {new Date(device.createdAt).toLocaleDateString()}{device.lastSeen ? ` · last seen ${new Date(device.lastSeen).toLocaleString()}` : ''}</small></div>
+    {ready && pairing && <div className="phone-pairing" role="group" aria-label="Link code">
+      <div>
+        <p>On the other computer, open Settings → Phone and computers and enter this code next to this computer’s name:</p>
+        <p className="phone-code" aria-label="Link code">{pairing.code.replace(/(.{5})/, '$1 ')}</p>
+        <p className="ui-hint">Expires in {left(pairing.expiresAt, now)}. Works once. A computer linked with it can start and stop channels here.</p>
+        <button className="quiet-button" disabled={busy} onClick={() => void act(async () => setRemote(await workbench<RemoteStatus>({ action: 'remote-cancel-pairing' })))}>Cancel</button>
+      </div>
+    </div>}
+    {linkedHere.length > 0 && <section className="link-plain"><h4>Can control this computer’s channels</h4>
+      <ul className="ui-list" aria-label="Computers linked to this one">{linkedHere.map((device) => <li key={device.id} className="ui-row">
+        <div className="ui-row-main"><strong>{device.name}</strong><small>Linked {new Date(device.createdAt).toLocaleDateString()}{device.lastSeen ? ` · last seen ${new Date(device.lastSeen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : ''}</small></div>
         <button className="button danger small" aria-label={`Remove ${device.name}`} disabled={busy} onClick={() => void act(async () => setRemote(await workbench<RemoteStatus>({ action: 'remote-revoke', id: device.id })))}><X size={16} />Remove</button>
-      </li>)}</ul>}
-    </section>
+      </li>)}</ul></section>}
+    {/* Who else gets to see these channels stays in view, not behind a fold: it is what linking gives away. */}
+    {linked && <p className="ui-hint">A phone paired with either computer sees the channels of both.</p>}
     {start?.supported && <section className="link-this">
-      <div className="ui-help-line"><h4>Start Trace from your other computers</h4><HelpTip label="Help: starting Trace from elsewhere" text="When Trace is closed here, a linked computer starts it with Start Trace on this computer’s tab. Restart and Update there work while Trace runs." /></div>
       <SwitchField checked={start.enabled} disabled={busy} onChange={(on) => { const enabled = on; void act(async () => setStart(await screen<TraceStartStatus>({ action: 'trace-start-set', enabled }))); }}>Let my other computers start Trace here</SwitchField>
       {/* What runs, and from when, stays in view: it runs while Trace is closed. */}
       <p className="ui-hint">{start.enabled ? (start.linked ? `A small Trace service starts when you sign in${share?.supported ? ' to Windows' : ' (System Settings → General → Login Items lists Trace)'}, so it works while Trace is closed. Only a linked computer’s key is accepted, never a phone’s. ${start.running ? 'It is running.' : 'It is not running yet.'}` : 'It starts once a computer is linked to this one.') : 'Your other computers can’t start Trace here while it is closed.'}</p>
@@ -87,10 +82,10 @@ export function OtherComputersCard() {
       <p className="ui-hint">A Trace service starts when you sign in to Windows, so it works while Trace is closed.</p></div>
       {share.enabled && <p className="ui-banner warning"><TriangleAlert aria-hidden="true" /><span>{share.elevated ? 'A small helper presses keys and moves the mouse as administrator every time you sign in, without asking (a scheduled task starts it). It runs from Program Files\\Trace Input, which only administrators can change, and does nothing but press keys and move the mouse. Anyone viewing this screen also controls apps running as administrator, and any program running as you can send the helper keys and clicks too. Windows prompts and the lock screen still cannot be controlled. Turning this off asks Windows’ permission again to remove the helper.' : 'Windows lets only a program running as administrator control apps that run as administrator. Turning this on asks Windows’ permission once (an administrator account is needed). The cost: a small helper in Program Files then presses keys and moves the mouse as administrator at every sign-in without asking, for Trace and for any other program running as you; and anyone viewing this screen controls apps running as administrator.'}</span></p>}
       {share.enabled && <p className="ui-hint">{share.running ? 'Sharing: the service is running.' : 'The service is not running. Turn this off and on again.'}</p>}
-      {!ready && !share.enabled && <p className="ui-hint">Set up Phone access first, in its own card.</p>}
+      {!ready && !share.enabled && <p className="ui-hint">Set up Phone access first, above.</p>}
     </section>}
     {/* What is only how to: what each computer needs, kept closed until asked for (docs/design/midnight, section 7). */}
-    <HowThisWorks><p>The other computer reaches this one the same way your phone does. Every link needs a code made on the computer being linked to, and a computer you unlink stays unlinked until you link it with a new code.</p>{share?.supported && <p>To share this screen, this computer must be on, awake and unlocked. A Trace icon by the clock shows while someone is watching, with <strong>Disconnect</strong>.</p>}</HowThisWorks>
+    <HowThisWorks><p>Computers find each other on your tailnet and through the Drive sync folder, and connect over Tailscale; each link’s key stays on this computer.{linked && ' To link another, press Show link code on one computer and enter the code on the other.'}</p><p>The other computer reaches this one the same way your phone does. Every link needs a code made on the computer being linked to, and a computer you unlink stays unlinked until you link it with a new code.</p>{share?.supported && <p>To share this screen, this computer must be on, awake and unlocked. A Trace icon by the clock shows while someone is watching, with <strong>Disconnect</strong>.</p>}{start?.supported && <p>When Trace is closed here, a linked computer starts it with Start Trace on this computer’s tab. Restart and Update there work while Trace runs.</p>}</HowThisWorks>
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
   </article>;
 }

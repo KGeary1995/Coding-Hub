@@ -45,7 +45,6 @@
 .phone-qr { width: 200px; height: 200px; flex: none; border-radius: var(--tr-r-control); }
 .phone-devices .ui-row, .linked-computers .ui-row { flex-wrap: wrap; }
 .phone-devices .ui-row-main, .linked-computers .ui-row-main { flex: 1 1 240px; }
-.phone-devices :is(.ui-check, .ui-switch-line) { flex-basis: 100%; }
 @container shell (max-width: 900px) { .phone-pairing { flex-direction: column; } }
 
 /* Other computers: the link code beside a computer, and the two sections under the list. */
@@ -369,6 +368,31 @@
 [data-contrast="high"] .tr-settings .button.primary:hover:not(:disabled) { border-color: var(--tr-fg-strong); }
 /* Local engines: a CLI's version line wraps under its name rather than being cut ("2.1.296 (…)" lost its end at 1920 px). */
 .tr-settings .engine-health-item .ui-row-main > small { overflow: visible; white-space: normal; }
-/* What an assistant may do in one project. */
+/* An assistant: a line that opens on its projects. What it may do in one project is one row, its question under it. */
+.assistant { border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); }
+.assistant > summary { min-height: 40px; padding: 4px 12px; flex-wrap: wrap; gap: 0 8px; }
+.assistant > summary strong { color: var(--tr-fg-strong); font-weight: 600; }
+.assistant > summary small { color: var(--tr-fg-dim); }
+.assistant > div { display: grid; gap: 8px; padding: 4px 12px 12px; }
+.assistant p { margin: 0; }
 .assistant-project { display: grid; gap: 4px; }
-.assistant-project select { flex: none; }
+.assistant-project .ui-row { flex-wrap: wrap; }
+.assistant-project .ui-row-main { flex: 1 1 200px; }
+.assistant-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.assistant-project .confirm-step { padding: 4px 12px 8px; }
+.ui-how > .assistant-more { display: grid; align-items: stretch; padding-left: 0; }
+/* A question here is a sentence or three that must be read whole. */
+.settings-card .confirm-step { flex-wrap: wrap; gap: 8px; }
+.settings-card .confirm-step-question { flex: 1 1 100%; max-width: 72ch; white-space: normal; }
+/* A card's folds at its foot stand together, and a card's buttons wrap under its name where there is no room. */
+.settings-folds { display: grid; gap: 4px; }
+.settings-folds > .ui-how { margin: 0; }
+.settings-folds .ui-how > div { max-width: 72ch; }
+.settings-card .ui-how p { margin: 0; font: var(--st-hint); }
+.settings-folds code { overflow-wrap: anywhere; }
+.settings-folds .link-code { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-folds .link-code input { flex: 1 1 240px; max-width: 420px; }
+.settings-card > .ui-card-head { flex-wrap: wrap; margin-bottom: 0; }
+.link-plain { display: grid; gap: 8px; }
+.link-plain h4 { margin: 0; font: var(--tr-t-small); font-weight: 600; color: var(--tr-fg-dim); }
+.device-sync-now { font: var(--st-hint); }

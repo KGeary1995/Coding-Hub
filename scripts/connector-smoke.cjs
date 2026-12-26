@@ -55,6 +55,8 @@ async function standIn() {
     const saved = await page.evaluate((directory) => window.codingHub.workbench({ action: 'task-save', title: 'Fix the login', directory, sessionId: null, scope: ['**'], status: 'queued', notes: '', verificationId: null }), project); assert.ok(saved.ok, JSON.stringify(saved));
 
     await openSettings(page, 'Phone and computers', false); const card = page.locator('article[aria-labelledby="assistants-title"]'); const press = (name) => card.getByRole('button', { name, exact: true }).click();
+    // An assistant with projects is one folded line whenever the page opens.
+    const unfold = async () => { const line = card.locator('details.assistant'); await line.waitFor(); if (!await line.evaluate((element) => element.open)) await line.locator('summary').first().click(); };
     await press('Set up the connector'); await card.getByLabel('Relay address').fill(`http://${relay.host}`); await press('Save address'); await press('Connect Trace to the relay'); await card.locator('.storage-status').filter({ hasText: 'Connected' }).waitFor();
     assert.equal(await page.locator('.tr-sb-assistants').count(), 0, 'No mark before an assistant is there');
     await press('Connect an assistant'); const code = (await card.locator('.phone-code').textContent()).replace(/\D/g, ''); const joined = await relay.ask({ type: 'code', code, client: { name: 'Claude', domain: 'claude.ai' } }); assert.ok(joined.ok, JSON.stringify(joined));
@@ -74,7 +76,7 @@ async function standIn() {
     assert.equal(await use('send_message', { channel: id, text: 'no' }), 'READ_ONLY');
 
     // Control: nothing reaches the agent before the person's yes in the window, and then exactly what was shown.
-    await mark.click(); await allow('control'); await openView(page, 'Workspace'); const asks = page.locator('.assistant-ask');
+    await mark.click(); await unfold(); await allow('control'); await openView(page, 'Workspace'); const asks = page.locator('.assistant-ask');
     // A card takes no press for a second after it moved, and pressing scrolls it where it is cut short: scrolled first, and seen to have moved (it looks every 100 ms).
     const answer = async (name) => { const button = asks.getByRole('button', { name, exact: true }); await button.scrollIntoViewIfNeeded(); await sleep(300); await button.click(); await asks.waitFor({ state: 'detached' }); };
     const state = async (request, seconds = 0) => (await use('check_request', { request, ...(seconds ? { seconds } : {}) }, 60000)).status;
@@ -95,7 +97,7 @@ async function standIn() {
     const third = async () => (await use('list_channels')).channels[2]; await told(async () => (await third()).state === 'stopped', 'the channel stops'); assert.equal(await use('read_channel', { channel: id }), 'CHANNEL', 'The old run’s id is over');
 
     // A week without asking: started, written to and a new channel opened at once.
-    await card.getByRole('switch', { name: 'Don’t ask me in project for 7 days', exact: true }).click(); await card.getByText(/^Until /).waitFor(); const done = async (tool, args) => { const answer = await use(tool, args, 60000); assert.equal(answer.status, 'done', JSON.stringify(answer)); return answer; };
+    await unfold(); const asking = card.getByLabel('project: whether Claude asks you first', { exact: true }); await asking.selectOption('week'); await card.getByText(/reaches agents unread by you\. It reads web pages/).waitFor(); await press('Keep asking'); assert.equal(await asking.inputValue(), 'ask', 'Nothing changes before the yes'); await asking.selectOption('week'); await shot('8-week'); await press('Don’t ask me'); await card.getByText(/Doesn’t ask you until /).waitFor(); const done = async (tool, args) => { const answer = await use(tool, args, 60000); assert.equal(answer.status, 'done', JSON.stringify(answer)); return answer; };
     const started = await done('start_channel', { channel: (await third()).id }); assert.notEqual(started.channel, id); await told(async () => (await third()).state === 'idle', 'it runs again'); const opened = await done('open_channel', { project: projects[0].id, agent: 'claude' }); assert.equal((await use('list_channels')).channels.length, 4);
     await told(async () => (await use('list_channels')).channels[3].state === 'idle', 'the new channel is ready'); await done('send_message', { channel: opened.channel, text: 'First work' }); await told(async () => /lets write here.*First work/s.test((await use('read_channel', { channel: opened.channel })).replies?.[0] ?? ''), 'the new agent answers'); assert.equal(await asks.count(), 0);
     // On an account it names, and kept to some: it is told of no other.
@@ -107,7 +109,7 @@ async function standIn() {
     await press('Pause'); await card.locator('.storage-status').filter({ hasText: 'Paused' }).waitFor(); await until(() => !relay.connected(), 'the connection closes'); await mark.waitFor({ state: 'detached' }); await shot('4-paused');
     await press('Resume'); await until(() => relay.connected(), 'it connects again'); await card.locator('.storage-status').filter({ hasText: 'Connected' }).waitFor(); assert.equal((await use('list_channels')).channels.length, 4);
     await phone.getByRole('button', { name: 'Pause', exact: true }).click(); await phone.getByRole('button', { name: 'Pause now', exact: true }).click(); await phone.getByText('Claude paused: turn it on again on the computer').waitFor(); await until(() => !relay.connected(), 'the phone pauses it'); await press('Resume'); await until(() => relay.connected(), 'it connects once more'); await card.locator('.storage-status').filter({ hasText: 'Connected' }).waitFor();
-    await press('Disconnect Claude'); await told(async () => await use('list_channels') === 'GRANT', 'a disconnected assistant gets nothing'); assert.deepEqual(errors, []);
+    await unfold(); await press('Disconnect Claude'); await told(async () => await use('list_channels') === 'GRANT', 'a disconnected assistant gets nothing'); assert.deepEqual(errors, []);
     console.log('PASS: the Trace connector in the app (set up, sign in, a project, list, wait, read, tasks, messages and control with a yes here and on a phone, a week without asking, the status bar, the log, Pause here and there, Resume, Disconnect).');
   } catch (error) { await shot('failed').catch(() => {}); throw error; } finally { await app?.close().catch(() => {}); relay.close(); await removeFolder(root); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

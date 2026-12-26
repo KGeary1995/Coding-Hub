@@ -1,5 +1,5 @@
 // Opens a view by its name through Trace's sidebar (docs/plans/project-sidebar.md): Workspace is every open channel at once
-// (the grid), a page is an item of More, and Settings has a button beside More. Agent setup's pages (until 1.65 a menu of
+// (the grid), a page is a link or an item of More, and Settings has a button beside More. Agent setup's pages (until 1.65 a menu of
 // their own) are sections of Settings: their old names open their section. Search is the command field's.
 /** Agent setup's old pages: the Settings section each is in, and the button in it that opens its own page, if any. */
 const MOVED = { 'Accounts & connections': ['Accounts'], 'Agents': ['Agents'], 'Shared memory': ['Memory and rules', 'Open shared memory notes'], 'Shared rules': ['Memory and rules'], 'MCP servers': ['Tools'], 'Skills & plugins': ['Tools'] };
@@ -24,7 +24,10 @@ async function openView(page, name, advanced = true) {
   if (name === 'Settings') { await page.locator('.tr-sidebar').getByRole('button', { name: 'Settings', exact: true }).click(); await page.locator('.tr-settings').waitFor(); if (advanced) await showAdvanced(page); return; }
   if (MOVED[name]) { const [section, button] = MOVED[name]; if (advanced) await showAdvanced(page); await openSettings(page, section, false); if (button) await page.getByRole('button', { name: button, exact: true }).click(); return; }
   if (name === 'Search') { await runCommand(page, 'Search files, notes and rules'); return; }
-  // The button's name starts with the page it is on ("Usage, More").
+  // The everyday pages are links in the sidebar, Projects the heading of its list; the others are items of More.
+  const link = page.locator('.tr-sidebar').getByRole('link', { name, exact: true });
+  if (await link.count()) { await link.click(); return; }
+  // The button's name starts with the page it is on ("Verification profiles, More").
   await page.getByRole('button', { name: /^(.+, )?More$/ }).click();
   const item = page.getByRole('menuitem', { name, exact: true });
   if (await item.count()) { await item.click(); return; }
