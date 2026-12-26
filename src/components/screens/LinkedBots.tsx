@@ -165,7 +165,7 @@ export function LinkedBotChat({ computer, bot }: { computer: LinkedComputer; bot
     const timer = setInterval(() => { if (document.hidden) return; void read(false).then((next) => { if (live && `${next.runId}:${next.running}` !== shown.current) { shown.current = `${next.runId}:${next.running}`; setChat((was) => was ? { ...was, runId: next.runId, running: next.running } : was); } }, () => {}); }, 15_000);
     return () => { live = false; clearInterval(timer); };
   }, [computer.id, bot.id]);
-  const send = async (request: ChatRequest) => { await workbench({ action: 'linked-chat', id: computer.id, request }); };
+  const send = (request: ChatRequest) => workbench<{ path?: string } | null>({ action: 'linked-chat', id: computer.id, request });
   const wake = async (text: string, images: ChatImage[]) => {
     const answer = await workbench<{ queued?: true }>({ action: 'linked-bot-chat-say', id: computer.id, botId: bot.id, text, images }); if (answer.queued) setNote('All of that computer’s bots’ chats are busy: your message goes as soon as one is free.');
     for (let tries = 0; tries < 60; tries++) { const next = await read(false).catch(() => undefined); if (next?.running) { shown.current = `${next.runId}:${next.running}`; setChat((was) => was ? { ...was, runId: next.runId, running: true } : was); return; } await new Promise((resolve) => setTimeout(resolve, 1000)); }

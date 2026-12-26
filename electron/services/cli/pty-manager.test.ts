@@ -503,6 +503,7 @@ describe('Chat channels', () => {
       nameAccount: (error, run) => `${error} [${run.engine}]`,
       refuseSend: (sessionId) => { askedOf.push(sessionId); if (paused) throw Object.assign(new Error(paused), { code: 'BOT_PAUSED' }); },
       prepareLaunch: (_session, _config, _info, launch) => { launch.args.push('--session-id', 'fixture'); },
+      saveAttachment: async (name) => { if (name === 'full disk') throw new Error('ENOSPC'); return `/kept/${name}`; },
       spawnChat: (file, args, options) => { launched = args; return spawnChatProcess(file, args, options); } });
     managers.push(manager);
     const session = await manager.start(1, chatRequest());
@@ -552,6 +553,11 @@ describe('Chat channels', () => {
     const said = chats.filter((chat) => chat.event.type === 'user').length;
     for (const text of ['/clear', '/new now', ' /RESET']) expect(() => manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text, images: [] })).toThrow(/starts a new conversation only from this chat on the computer/);
     expect(() => manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: '/clear', images: [{ mediaType: 'image/png', data: 'iVBORw0KGgo=' }] })).toThrow(/It was not sent/);
+    expect(chats.filter((chat) => chat.event.type === 'user')).toHaveLength(said);
+    // A file from a phone, a linked computer or a paste is kept by the host, which answers with where it is; what is wrong with it is said, and nothing is sent.
+    const file = { action: 'attach', sessionId: session.sessionId, runId: session.runId, name: 'q3.csv', data: 'YSxi' };
+    expect(await manager.chatRemote(file)).toEqual({ path: '/kept/q3.csv' }); expect(await manager.chat(1, file)).toEqual({ path: '/kept/q3.csv' });
+    await expect(manager.chatRemote({ ...file, name: 'full disk' })).rejects.toThrow(/could not be saved on the computer/); expect(() => manager.chatRemote({ ...file, data: 'not base64!' })).toThrow(/Invalid chat request/); expect(() => manager.chat(2, file)).toThrow();
     expect(chats.filter((chat) => chat.event.type === 'user')).toHaveLength(said);
     // A paused bot's chat takes no message (docs/bots.md, section 21), from the window, a phone or a table: it is refused with the reason, before anything is sent. Stop still reaches it.
     expect(askedOf.every((id) => id === session.sessionId)).toBe(true); expect(askedOf.length).toBeGreaterThan(0); paused = 'Ops is paused, so this was not sent. Resume it on the Bots page, then send it again.';

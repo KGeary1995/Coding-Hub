@@ -375,6 +375,7 @@ export class PtyManager {
       chatHistory?: (config: CLIEngineConfig) => Promise<Extract<ChatEvent, { type: 'history' }>> | Extract<ChatEvent, { type: 'history' }> | null;
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
       thumbnails?: (images: ChatImage[]) => Promise<string[]>;
+      /** Keeps a file sent for a chat, and says where (chat/attachments.ts). */ saveAttachment?: (name: string, data: string) => Promise<string>;
       /** The Gemini CLI conversation a run in `cwd` started at `since` (ms) wrote to, when agy did not print it. */
       geminiConversation?: (cwd: string, since: number, known: ReadonlySet<string>, profileId?: string) => string | null;
       /** The IDs of the conversations agy already had when a run started: none of them is that run's (tests replace it). */
@@ -1136,7 +1137,7 @@ export class PtyManager {
   }
 
   /** The window's messages, approvals and interruptions for a chat run. */
-  chat(owner: number, payload: unknown) { this.chatRequest(payload, false, (reference) => this.ownedRun(owner, reference)); }
+  chat(owner: number, payload: unknown) { return this.chatRequest(payload, false, (reference) => this.ownedRun(owner, reference)); }
   /**
    * The same from a paired phone or linked computer: the run is reached by its reference rather than through a window,
    * and what it causes goes to the owning window as if sent there. Whether the device may open a Round Table is the
@@ -1195,7 +1196,7 @@ export class PtyManager {
     return run.chat.pendingFile?.(requestId);
   }
   chatRemote(payload: unknown) {
-    this.chatRequest(payload, true, (reference) => {
+    return this.chatRequest(payload, true, (reference) => {
       const run = this.runs.get(reference.sessionId);
       if (!run || run.session.runId !== reference.runId) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.');
       return run;
@@ -1228,13 +1229,14 @@ export class PtyManager {
     if (engine === 'claude' || engine === 'codex' && !/^\/reset$/i.test(word)) throw new HubError('CLEAR_HERE', `${word} starts a new conversation only from this chat on the computer it runs on, sent on its own (no words or pictures). It was not sent.`);
   }
   /** `remote`: from a phone or linked computer, so the person's message is marked for the window to add (it did not send it). */
-  private chatRequest(payload: unknown, remote: boolean, find: (reference: { sessionId: string; runId: string }) => ManagedRun) {
+  private chatRequest(payload: unknown, remote: boolean, find: (reference: { sessionId: string; runId: string }) => ManagedRun): Promise<{ path: string }> | void {
     const parsed = chatRequestSchema.safeParse(payload);
     if (!parsed.success) throw new HubError('INVALID_CHAT', 'Invalid chat request.');
     const run = find(parsed.data); const owner = run.owner;
     if (!run.chat || run.finished) throw new HubError('NOT_CHAT', 'This channel is not a running chat.');
     if (run.stopping) throw new HubError('SESSION_STOPPING', 'This channel is stopping.');
     const request = parsed.data;
+    if (request.action === 'attach') { const keep = this.dependencies.saveAttachment; if (!keep) throw new HubError('ATTACH_UNAVAILABLE', 'This computer cannot take files for a chat right now.'); return keep(request.name, request.data).then((path) => ({ path }), () => { throw new HubError('ATTACH_FAILED', 'The file could not be saved on the computer. Check its free space.'); }); }
     // Whatever would make this chat work: a message, a compact, and at a Round Table it leads a message to the table, an approved plan, a next step, another review, or a waiting message sent on.
     if (request.action === 'send' || request.action === 'table-send' || request.action === 'compact' || request.action === 'table-continue' || request.action === 'table-review-again' || request.action === 'table-plan' && request.approve || request.action === 'table-waiting' && request.send) this.dependencies.refuseSend?.(request.sessionId);
     if (request.action === 'send') {

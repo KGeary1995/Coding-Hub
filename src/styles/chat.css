@@ -205,6 +205,15 @@
 .chat-attachments button { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 1px solid var(--tr-line-strong); border-radius: 50%; background: var(--tr-surface); color: var(--tr-fg-muted); }
 .chat-attachments button::after { content: ""; position: absolute; inset: -6px; } /* a 32 px area to hit (WCAG 2.5.8), as on the phone */
 .chat-input-row { display: flex; align-items: flex-end; gap: 8px; }
+/* Files of a message, by name (attach.tsx): in the message box each with its remove button, in the thread the name alone. */
+.chat-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.chat-files li { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 280px; height: 32px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); }
+.chat-files li > svg { flex: none; color: var(--tr-fg-dim); }
+.chat-files span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-files button { position: relative; flex: none; display: grid; place-items: center; width: 20px; height: 20px; min-height: 0; margin-right: -6px; padding: 0; border: 0; border-radius: var(--tr-r-small); background: transparent; color: var(--tr-fg-muted); }
+.chat-files button::after { content: ""; position: absolute; inset: -6px; }
+.chat-files button:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.chat-message.user .chat-files { justify-content: flex-end; } .chat-message.user .chat-user-text + .chat-files { margin-top: 8px; }
 /* The models after @Hermes- (MentionModels.tsx): a short list above the box, the chosen one marked. */
 .chat-mention-models { margin: 0; padding: 4px; list-style: none; max-height: 220px; overflow-y: auto; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); font: var(--tr-t-term); }
 .chat-mention-models li { padding: 4px 8px; border-radius: var(--tr-r-control); color: var(--tr-fg); cursor: pointer; }

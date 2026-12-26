@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowUp, Bot, Copy, Folder, ImagePlus, LoaderCircle, Monitor, ShieldCheck, X } from 'lucide-react';
+import { ArrowUp, Bot, Copy, Folder, Paperclip, LoaderCircle, Monitor, ShieldCheck, X } from 'lucide-react';
 import { DEFAULT_ACCOUNT } from '../../../shared/accounts';
 import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
 import type { PermissionLevel, SeatEngine } from '../../../shared/types';
 import { levelsFor, PERMISSION_LABEL, permissionHelp } from '../../runtime/permissions';
 import { addProject } from '../../runtime/project-actions';
-import { choose, openTerminal, skipSetup, startChannelOn, startNewChannel, useNewChannel, type NewChannelChoice } from '../../runtime/new-channel';
+import { choose, chosenFiles, openTerminal, skipSetup, startChannelOn, startNewChannel, useNewChannel, type NewChannelChoice } from '../../runtime/new-channel';
 import { accountLabel, refreshClaudeProfiles, useAccountStore } from '../../state/account-store';
 import { refreshAgents, useAgentStore } from '../../state/agent-store';
 import { useEngineUse } from '../../state/engine-use';
@@ -16,7 +16,9 @@ import { buildProjects } from '../../state/project-list';
 import { clean, folderName, openProject, useWorktrees } from '../../state/projects';
 import { startProject, useSidebar } from '../../state/sidebar';
 import { channelsOf, useWorkspaceStore } from '../../state/workspace-store';
-import { FullAccessConfirm, readImage } from '../chat/ChatParts';
+import { FileChips, FullAccessConfirm } from '../chat/ChatParts';
+import { pathHere, takeFiles } from '../../runtime/attach-files';
+import { joinFiles, MAX_FILES, splitFiles } from '../../../shared/attached-files';
 import { ChannelRow } from '../shell/ChannelRow';
 import { ENGINE_ICONS } from '../tile/engine-icons';
 
@@ -63,9 +65,14 @@ export function NewChannel() {
 
   const box = useRef<HTMLTextAreaElement>(null); const file = useRef<HTMLInputElement>(null);
   useEffect(() => { const field = box.current; if (!field) return; field.focus(); field.setSelectionRange(field.value.length, field.value.length); }, [project]);
-  const attach = async (files: Blob[]) => { setImageError(''); try { const read = await Promise.all(files.filter((item) => item.type.startsWith('image/')).map(readImage)); useNewChannel.setState((state) => ({ images: [...state.images, ...read].slice(0, 10) })); } catch (cause) { setImageError((cause as Error).message); } };
-  const onPaste = (event: ClipboardEvent) => { const files = [...event.clipboardData.files].filter((item) => item.type.startsWith('image/')); if (files.length) { event.preventDefault(); void attach(files); } };
-  const onDrop = (event: DragEvent) => { const files = [...event.dataTransfer.files]; if (files.some((item) => item.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } };
+  const { body, files } = splitFiles(text); const setFiles = (change: (files: string[]) => string[]) => useNewChannel.setState((state) => { const now = splitFiles(state.text); return { text: joinFiles(now.body, change(now.files)) }; });
+  /** Any file: a picture as a picture, another by where it is here (startChannelOn sends it on when another computer runs the channel). */
+  const attach = async (chosen: Blob[]) => {
+    setImageError(''); const taken = await takeFiles(chosen, async (item) => { const path = pathHere(item); if (!path) throw new Error('Save that file on this computer first, then attach it.'); chosenFiles.set(path, item); return path; });
+    useNewChannel.setState((state) => ({ images: [...state.images, ...taken.images].slice(0, 10) })); if (taken.files.length) setFiles((current) => [...new Set([...current, ...taken.files])].slice(0, MAX_FILES)); setImageError(taken.problem);
+  };
+  const onPaste = (event: ClipboardEvent) => { const pasted = [...event.clipboardData.files]; if (pasted.length) { event.preventDefault(); void attach(pasted); } };
+  const onDrop = (event: DragEvent) => { const dropped = [...event.dataTransfer.files]; if (dropped.length) { event.preventDefault(); void attach(dropped); } };
   const ready = Boolean((there ? there.connected : directory) && shown && !step && !confirming && (text.trim() || images.length));
   const start = () => { if (!ready || !shown) return; if (there) { void startChannelOn(there, shown.choice.engine as (typeof BUILT_IN_ENGINES)[number], at?.directory); return; } if (shown !== picked) choose({ agentId: undefined, profileId: undefined, ...shown.choice }); void startNewChannel(directory!, agentName); };
   const onKey = (event: KeyboardEvent) => { if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return; event.preventDefault(); start(); };
@@ -81,7 +88,8 @@ export function NewChannel() {
     <h1 id="tr-new-title">What should it work on?</h1>
     <div className="tr-new-box">
       {images.length > 0 && <ul className="chat-attachments" aria-label="Attached images">{images.map((image, index) => <li key={index}><img src={`data:${image.mediaType};base64,${image.data}`} alt={`Attached image ${index + 1}`} /><button type="button" aria-label={`Remove image ${index + 1}`} onClick={() => useNewChannel.setState({ images: images.filter((_, at) => at !== index) })}><X size={11} /></button></li>)}</ul>}
-      <textarea ref={box} rows={3} aria-labelledby="tr-new-title" aria-describedby="tr-new-keys" placeholder="Describe the job, or paste an error" value={text} readOnly={Boolean(step)} onChange={(event) => useNewChannel.setState({ text: event.target.value, error: '' })} onKeyDown={onKey} onPaste={onPaste} />
+      <FileChips files={files} onRemove={(path) => setFiles((current) => current.filter((item) => item !== path))} />
+      <textarea ref={box} rows={3} aria-labelledby="tr-new-title" aria-describedby="tr-new-keys" placeholder="Describe the job, or paste an error" value={body} readOnly={Boolean(step)} onChange={(event) => useNewChannel.setState({ text: joinFiles(event.target.value, files), error: '' })} onKeyDown={onKey} onPaste={onPaste} />
       <div className="tr-new-foot"><div className="tr-new-picks">
         {(there || linked.some((computer) => computer.connected)) && <label className="tr-pick" title="The computer it runs on"><Monitor size={14} aria-hidden="true" /><select aria-label="Computer" value={there?.id ?? ''} disabled={Boolean(step)} onChange={(event) => { useSidebar.setState({ elsewhere: event.target.value || null }); useNewChannel.setState({ error: '' }); }}>
           <option value="">This computer</option>{linked.map((computer) => <option key={computer.id} value={computer.id} disabled={!computer.connected}>{computer.connected ? computer.name : `${computer.name} (not connected)`}</option>)}</select></label>}
@@ -99,8 +107,8 @@ export function NewChannel() {
           {levelsFor(shown?.choice.engine ?? 'claude').map((item) => <option key={item} value={item}>{PERMISSION_LABEL[item]}</option>)}</select></label>
         {!there && <label className="tr-pick" title={choice.copy ? 'A separate copy of the project (a Git worktree), so it never touches the files another channel is changing' : 'The project’s own files'}><Copy size={14} aria-hidden="true" /><select aria-label="Where it works" value={choice.copy ? 'copy' : 'here'} disabled={Boolean(step)} onChange={(event) => choose({ copy: event.target.value === 'copy' })}>
           <option value="here">Project folder</option><option value="copy">Its own copy</option></select></label>}</div>
-        <button type="button" className="icon-button" aria-label="Attach images" title="Attach images (or paste or drop them)" disabled={Boolean(step)} onClick={() => file.current?.click()}><ImagePlus size={16} /></button>
-        <input ref={file} type="file" accept="image/*" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
+        <button type="button" className="icon-button" aria-label="Attach files" title="Attach files or images (or paste or drop them)" disabled={Boolean(step)} onClick={() => file.current?.click()}><Paperclip size={16} /></button>
+        <input ref={file} type="file" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         <button type="button" className="button primary" disabled={!ready} onClick={start}>Start<ArrowUp size={16} aria-hidden="true" /></button>
       </div>
     </div>

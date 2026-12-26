@@ -100,6 +100,7 @@ import { PluginApi } from './services/plugins/plugin-api';
 import type { PluginEventName } from '../shared/plugins';
 import { gpuCrashWindows, HostHealth, mainStalls, pruneCrashDumps, timed } from './services/storage/host-health';
 import { warmProcessList } from './services/cli/windows-tree';
+import { clearAttachments, saveAttachment } from './services/chat/attachments';
 import { chatImage, chatRequestSchema, finishWorkspaceFlushSchema, MAX_CHANNELS, openLinkSchema, permissionLevel, resizeSessionSchema, submitSessionSchema, webLink, windowHealthSchema } from '../shared/schemas';
 import { DOWNLOADS_URL } from '../shared/updates';
 import { RepositoryFiles } from './services/repository/filesystem';
@@ -159,6 +160,8 @@ app.setName('Trace');
 if (process.platform === 'darwin' && !app.isPackaged && homedir() !== os.userInfo().homedir) app.commandLine.appendSwitch('use-mock-keychain');
 const profileRoot = app.commandLine.getSwitchValue('user-data-dir') || app.getPath('userData');
 const storageRoot = resolveStorageRoot(storageBase, profileRoot);
+/** Files sent for a chat (chat/attachments.ts): in the profile, so no backup or sync carries them. */
+const attachmentRoot = path.join(profileRoot, 'attachments');
 /** The system's encryption (DPAPI on Windows, the Keychain on a Mac) for secrets Trace keeps: screen-sharing passwords, outgoing webhooks' signing secrets. */
 /** This computer's tailnet's addresses as last read for bots' webhooks, and when. */
 let tailnetRead: { at: number; addresses: string[] | null } | null = null;
@@ -624,6 +627,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
 }, onReplay: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner)); },
   // A chat's name is the window's to give; phones and linked computers read it from the channel list.
+  saveAttachment: (name, data) => saveAttachment(attachmentRoot, name, data),
   onTopic: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, envelope, windowOf(owner)); }, channelTitle: (sessionId) => storage?.load()?.sessions.find((session) => session.id === sessionId)?.title ?? null, geminiKnown: (profile) => geminiConversations(geminiAccountHome(profile), 500).map((item) => item.id), geminiConversation: (cwd, since, known, profile) => geminiConversationSince(cwd, since, known, geminiAccountHome(profile)), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.accountProfileId); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id, provider) => (id && provider ? claudeProfiles.forProvider(provider) : claudeProfiles).environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   onStopping: (engine) => hostHealth?.record('cli-stopping', engine),
@@ -1172,7 +1176,7 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-add') { await linked.add(request.id, request.engine, request.chat === true && (request.engine === 'claude' || request.engine === 'codex' || request.engine === 'gemini'), request.agent, request.directory, request.like); return null; }
   if (request.action === 'linked-agents') return linked.agents(request.id);
   if (request.action === 'linked-projects') return linked.projects(request.id);
-  if (request.action === 'linked-chat') { await linked.chat(request.id, request.request); return null; }
+  if (request.action === 'linked-chat') return linked.chat(request.id, request.request);
   if (request.action === 'linked-chat-history') return linked.chatHistory(request.id, request.sessionId);
   if (request.action === 'linked-history') return linked.history(request.id);
   if (request.action === 'linked-work') return linked.work(request.id, request.family, parseWork(request.family, request.request));
@@ -1703,6 +1707,7 @@ else app.whenReady().then(() => {
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu()));
   // The kept process lister starts a few seconds in, so the first Stop does not wait for PowerShell to start (windows-tree.ts).
   setTimeout(() => warmProcessList(), 5000).unref?.();
+  void clearAttachments(attachmentRoot);
   try { const dumps = path.join(storageRoot, 'crash-dumps'); fs.mkdirSync(dumps, { recursive: true, mode: 0o700 }); app.setPath('crashDumps', dumps); crashReporter.start({ uploadToServer: false, ignoreSystemCrashHandler: false }); void pruneCrashDumps(dumps).catch(() => {}); }
   catch { hostHealth.record('crash-dump-setup-unavailable'); }
   try { storage = new WorkspaceStorage(storageRoot, reportStorageError); }
@@ -2154,7 +2159,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       if (quietHours !== undefined) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); await bots.execute({ action: 'bot-quiet-hours', quiet: quietHours && { from: quietHours.from, to: quietHours.to, timezone: bots.extra.quiet()?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } }); }
       if (Object.values(preferences).some((value) => value !== undefined)) { hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), preferences) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); } },
     add: (engine, chat, like, agent, directory) => { if (directory && !remoteProjects().some((project) => folderKey(project.directory) === folderKey(directory))) return Promise.reject(new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects. Open it as a project in Trace on the computer first.')); return addChannel(engine, chat, like, agent, directory); }, projects: () => remoteProjects(), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
-    chat: (request) => turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
+    chat: async (request) => await turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on
     // Windows, Ctrl+V on a Mac), so the pasted image is put there first, as a paste here would.
     pasteImage: async (reference, data) => {
@@ -2778,7 +2783,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too), and those marked finished.
   handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { const ids = z.array(z.string().min(1).max(100)).max(MAX_CHANNELS); const told = z.object({ sessionIds: ids, ready: ids.optional(), review: ids.optional(), finished: ids.optional() }).strict().parse(payload); finishedChannels = told.finished ?? []; remote?.setDone(told.sessionIds); remote?.setTurns(told.ready ?? [], told.review ?? []); remote?.setFinished(finishedChannels); return null; });
   // A message that starts a turn goes once Undo's snapshot is taken (turnGate).
-  handle(IPC_CHANNELS.chat, async (owner, payload) => { const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId; if (typeof sessionId === 'string') await turnGate.deliver(sessionId, startsTurn(payload), () => manager.chat(owner, payload)); else manager.chat(owner, payload); return null; });
+  handle(IPC_CHANNELS.chat, async (owner, payload) => { const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId; return (typeof sessionId === 'string' ? await turnGate.deliver(sessionId, startsTurn(payload), () => manager.chat(owner, payload)) : await manager.chat(owner, payload)) ?? null; });
   handle(IPC_CHANNELS.resizeSession, (owner, payload) => {
     const parsed = resizeSessionSchema.safeParse(payload);
     // A channel a phone is showing keeps the phone's size; the desktop's new size is applied when the phone lets go.

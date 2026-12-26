@@ -233,6 +233,8 @@ export const MAX_FINAL_ROUNDS = 5;
 export interface ModelChange { model?: string; effort?: string | null }
 export type ChatRequest =
   | { action: 'send'; sessionId: string; runId: string; text: string; images: ChatImage[] }
+  /** A file that is not on the computer that runs the chat (a phone's, a linked computer's, a paste): kept there, and answered with its path, which the message then names (attached-files.ts). */
+  | { action: 'attach'; sessionId: string; runId: string; name: string; data: string }
   /** Compacts the conversation (1.43.0): Claude Code's /compact, Codex's thread/compact/start. Trace asks for it after an automatic handoff. */
   | { action: 'compact'; sessionId: string; runId: string }
   /** `answers`: an AskUserQuestion's answers, question text to the chosen labels or typed text (askedQuestions). */

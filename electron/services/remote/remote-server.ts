@@ -77,7 +77,7 @@ export interface RemoteHost {
   changeSettings?(change: PhoneSettingsChange): void | Promise<void>;
   /** A chat request (ChatRequest, validated again there) for a run on this computer, as if its window sent it. */
   /** A promise when the message waits for its turn's snapshot (TurnGate). */
-  chat?(request: ChatRequest): void | Promise<void>;
+  /** `path`: where a file sent with `attach` was kept. */ chat?(request: ChatRequest): void | Promise<{ path: string } | void>;
   /** An image a linked computer pasted into a channel here: onto this clipboard, then the CLI's image key. */
   pasteImage?(reference: RunReference, image: Buffer): Promise<void>;
   /** Live coaching on a channel's last prompt, and its AI review on request (see LiveCoach). */
@@ -196,7 +196,7 @@ export interface RemoteRelay {
   /** A linked computer's chat's context size and last reply, for a phone of this computer. */
   relayRunContext?(sessionId: string): Promise<RunContext>;
   /** A chat request from a phone of this computer for a chat on a linked computer. */
-  relayChat?(request: ChatRequest): Promise<void>;
+  relayChat?(request: ChatRequest): Promise<{ path: string } | null | void>;
   /** A linked computer's chat's recent events, as this computer received them; null when none of them runs it. */
   relayChatReplay?(sessionId: string): ChatReplay | null;
   /** One of this computer's phones looked at a linked computer's channel: its Done clears there. */
@@ -1062,16 +1062,17 @@ export class RemoteServer {
     // Every seat, as the partner and planner before 1.26, is a channel of this computer.
     const seats = chat.action === 'table-open' ? [chat.partner, ...(chat.planner ? [chat.planner] : []), ...(chat.seats ?? [])] : chat.action === 'table-seats' ? chat.seats : [];
     if (seating && local && !seats.every((seat) => this.local(seat.sessionId))) return this.send(response, 400, { error: 'Unknown channel.' });
+    let kept: { path: string } | null | void;
     try {
-      if (local) { if (!this.host.chat) return this.send(response, 409, { error: 'This computer cannot take chat messages from here right now.' }); await this.host.chat(chat); }
+      if (local) { if (!this.host.chat) return this.send(response, 409, { error: 'This computer cannot take chat messages from here right now.' }); kept = await this.host.chat(chat); }
       else if (kind === 'phone' && this.relay?.relayChat) {
         if (chat.action === 'table-open') return this.send(response, 403, { error: 'Open a Round Table on another computer’s channel from that computer.' });
         if (chat.action === 'table-seats') return this.send(response, 403, { error: 'Change the seats of a Round Table on another computer from that computer.' });
-        await this.relay.relayChat(chat);
+        kept = await this.relay.relayChat(chat);
       }
       else return this.send(response, 400, { error: 'Unknown channel.' });
     } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The chat request could not be delivered.' }); }
-    return this.send(response, 200, { ok: true });
+    return this.send(response, 200, { ok: true, ...(kept ? { path: kept.path } : {}) });
   }
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
     if (!this.allowedHost(request.headers.host)) return this.send(response, 421, { error: 'Unknown host.' });

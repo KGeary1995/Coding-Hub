@@ -26,6 +26,12 @@ describe('a message being written in a chat on the phone or another computer’s
     }
     expect(hasChatDrafts()).toBe(true); changeDraft('bot-chat', () => ({ text: '', images: [] })); expect(hasChatDrafts()).toBe(false);
   });
+  it('shows attached files by name beside the words, not as part of them', () => {
+    changeDraft('files', () => ({ text: 'Check these\n\nAttached files:\n@"/kept/q3 totals.csv"', images: [] }));
+    const html = renderToStaticMarkup(<RemoteChat sessionId="files" runId="r" engine="claude" running send={async () => {}} />);
+    expect(html).toMatch(/<textarea[^>]*>Check these<\/textarea>/); expect(html).toContain('<span>q3 totals.csv</span>'); expect(html).toContain('aria-label="Remove q3 totals.csv"'); expect(html).toMatch(/<input type="file" multiple="" hidden=""\/>/);
+    changeDraft('files', () => ({ text: '', images: [] }));
+  });
   it('keeps each computer’s chats apart', () => {
     changeDraft(linkedChatKey('pc-a')('chat'), () => ({ text: 'for A', images: [] }));
     const other = renderToStaticMarkup(<RemoteChat sessionId="chat" runId="r" engine="codex" running keyOf={linkedChatKey('pc-b')} send={async () => {}} />);

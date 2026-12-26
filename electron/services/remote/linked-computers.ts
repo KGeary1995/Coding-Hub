@@ -704,10 +704,12 @@ export class LinkedComputers implements RemoteRelay {
     throw new HubError('OPEN_REFUSED', typeof said === 'string' && said ? said.slice(0, 300) : `${link.name} did not open Trace.`);
   }
   /** A chat request (send, answer, interrupt, Round Table) for a chat channel there. A Trace there before chat routes answers 404. */
-  async chat(id: string, request: ChatRequest) {
+  async chat(id: string, request: ChatRequest): Promise<{ path: string } | null> {
     const link = this.linked(id);
-    try { await this.request(link, 'api/chat', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(120000) }); }
-    catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to use its chat channels from here.`); throw error; }
+    try {
+      const answer = await this.request(link, 'api/chat', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(120000) }); if (request.action !== 'attach') return null;
+      const kept = z.object({ path: z.string().min(1).max(4000) }).safeParse(await answer.json()); if (!kept.success) throw new HubError('LINK_FAILED', `${link.name} did not say where it kept the file.`); return { path: kept.data.path };
+    } catch (error) { if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to use its chat channels from here.`); throw error; }
   }
   /** A chat channel's recent events there, as this computer received them over the link. */
   chatHistory(id: string, sessionId: string): ChatReplay { this.linked(id); return this.connections.get(id)?.chats.take(sessionId) ?? { sessionId, runId: null, events: [] }; }
@@ -829,7 +831,7 @@ export class LinkedComputers implements RemoteRelay {
   async relayChat(request: ChatRequest) {
     const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === request.sessionId));
     if (!connection) throw new HubError('LINK_CHANNEL', 'That channel’s computer is not connected.');
-    await this.chat(connection.link.id, request);
+    return this.chat(connection.link.id, request);
   }
   async relaySeen(sessionId: string) {
     const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId));

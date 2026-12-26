@@ -1160,6 +1160,13 @@ describe('phone permissions and chat channels', () => {
     expect((await post(server, token, '/api/chat', { action: 'compact', ...ref })).status).toBe(200); expect((await post(server, await computer(server), '/api/chat', { action: 'compact', ...ref })).status).toBe(200);
     expect(chats).toEqual([{ action: 'compact', ...ref }, { action: 'compact', ...ref }]);
   });
+  it('takes a file for a chat from an allowed phone or a linked computer, says where it was kept, and refuses a watch-only phone', async () => {
+    const chats: unknown[] = []; const { server } = await chatRemote({ chat: async (request) => { chats.push(request); return request.action === 'attach' ? { path: '/kept/report.pdf' } : undefined; } }); const token = await paired(server);
+    const file = { action: 'attach', sessionId: 's1', runId: RUN, name: 'report.pdf', data: 'JVBERi0=' };
+    expect((await post(server, token, '/api/chat', file)).status).toBe(403); expect(chats).toEqual([]); server.setCanRun(server.status().devices[0].id, true);
+    for (const key of [token, await computer(server)]) { const kept = await post(server, key, '/api/chat', file); expect(kept.status).toBe(200); expect(await kept.json()).toEqual({ ok: true, path: '/kept/report.pdf' }); }
+    expect(chats).toEqual([file, file]);
+  });
   it('opens a Round Table for a linked computer on that computer’s own channels, and for a phone only with the permission to start agents', async () => {
     const { server, chats } = await chatRemote(); const open = { action: 'table-open', sessionId: 's1', runId: RUN, partner: { sessionId: 's2', runId: RUN }, driver: 'claude', rounds: 2 };
     expect((await post(server, await paired(server), '/api/chat', open)).status).toBe(403); expect(chats).toEqual([]);

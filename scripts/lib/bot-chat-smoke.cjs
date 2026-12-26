@@ -1,13 +1,13 @@
 // The desktop smoke's bot-chat part (docs/bots.md, section 22), run by scripts/desktop-smoke.cjs after its own checks: a
 // bot's chat on the Bots page against the stand-in Claude Code (scripts/fixtures/bot-chat-cli.cjs), in a Trace of its own.
 // A message from the page starts the chat with no tile (shown at once, the box keeping the keyboard), its reply streams
-// in, Stop stops a reply as stopped by you, an approval shows in Needs you by the bot's name, comes back in a window that
+// in, files of any kind are attached by name (one on the disk where it is, one pasted from nowhere kept by Trace), Stop stops a reply as stopped by you, an approval shows in Needs you by the bot's name, comes back in a window that
 // loaded again and is answered in the conversation, a routine's message is delivered by the host and counted unread while
 // another page is shown, Work shows it in the conversation, the chat stops by itself when idle, and after Trace restarts
 // its saved conversation shows while it is stopped and a message resumes it.
 // Pictures of it when asked for: CODING_HUB_BOT_CHAT_SCREENSHOTS=<folder>.
 const assert = require('node:assert/strict');
-const { mkdir, mkdtemp, realpath, writeFile } = require('node:fs/promises');
+const { mkdir, mkdtemp, readFile, realpath, writeFile } = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
@@ -73,6 +73,14 @@ async function botChatSmoke() {
     // Once, not again from the chat's own event; and nothing a channel has that a bot's chat has not.
     assert.equal(await page.locator('.bot-talk .chat-message.user').count(), 1);
     for (const name of ['Round Table: add agents', 'Side question', 'Permissions']) assert.equal(await page.locator('.bot-talk').getByLabel(name, { exact: true }).count(), 0, name);
+
+    // Files of any kind: one on the disk goes by where it is, one pasted from nowhere is kept first; the box holds the words only.
+    const report = path.join(root, 'Q3 totals.csv'); await writeFile(report, 'a,b'); const chooser = page.waitForEvent('filechooser');
+    await page.locator('.bot-talk').getByRole('button', { name: 'Attach files', exact: true }).click(); await (await chooser).setFiles(report); await page.getByRole('button', { name: 'Remove Q3 totals.csv', exact: true }).waitFor();
+    await box().evaluate((area) => { const data = new DataTransfer(); data.items.add(new File(['pasted words'], 'pasted.bin')); area.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); });
+    await page.getByRole('button', { name: 'Remove pasted.bin', exact: true }).waitFor(); const [here, kept] = await page.locator('.bot-talk .chat-composer .chat-files li').evaluateAll((items) => items.map((item) => item.title));
+    assert.equal(await realpath(here), report); assert.equal(await readFile(kept, 'utf8'), 'pasted words'); assert.equal(await box().inputValue(), '');
+    for (const name of ['Q3 totals.csv', 'pasted.bin']) await page.getByRole('button', { name: `Remove ${name}`, exact: true }).click(); assert.equal(await page.locator('.bot-talk .chat-files').count(), 0);
 
     // Stop in its header: the reply stops, said as stopped by you.
     await say('slow job please');
