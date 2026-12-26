@@ -185,9 +185,9 @@ export class DriveMirror {
   /** Notes still encrypted with an earlier key kept here (two computers turned it on at once, and one's key won) are encrypted with the one in use: looked for once a start. */
   private rekeyed = new Set<string>();
   private async rekey(project: string, sealed: MemoryService) {
-    if (this.rekeyed.has(project) || (this.keys?.count() ?? 0) < 2) return; const { current } = this.keys!.state();
+    const folder = path.join(sealed.root, project); if (this.rekeyed.has(folder) || (this.keys?.count() ?? 0) < 2) return; const { current } = this.keys!.state();
     for (const id of (await sealed.listing(project)).sizes.keys()) { const old = await sealed.file(project, id); if (old?.holds && sealedWith(await fs.promises.readFile(old.file)) !== current) await sealed.put(project, id, old.holds, old.archived); }
-    this.rekeyed.add(project);
+    this.rekeyed.add(folder);
   }
   /** A project's notes on Drive all in the form in use. */
   private async tidy(project: string, forms: Forms, encrypted: boolean) {
@@ -196,7 +196,9 @@ export class DriveMirror {
   }
 
   /** `left`: projects a sweep has still to look at; null when none runs. */
-  private left: number | null = null; private swept = false; /** Counts the changes of form: a sweep that one overtook runs again. */ private turned = 0; private sweeping: Promise<void> | null = null;
+  private left: number | null = null; /** The Drive folder that was gone through: another one chosen in Settings is gone through too. */ private swept: string | null = null; /** Counts the changes of form: a sweep that one overtook runs again. */ private turned = 0; private sweeping: Promise<void> | null = null;
+  /** Notes on Drive are being turned into the other form: a backup, a restart and an update wait for it. */
+  get converting() { return this.left !== null; }
   /**
    * Every project on Drive, open here or not, brought into the form in use: when encryption is turned on or off, and once
    * after each start (an older Trace may have put plain notes back, or the last sweep was cut short). Goes on where it
@@ -206,7 +208,7 @@ export class DriveMirror {
     return this.sweeping ??= this.sweepAll(held).finally(() => { this.left = null; this.sweeping = null; });
   }
   private async sweepAll(held: () => boolean) {
-    if (this.swept && !this.keys?.state().pending.length) return; const turned = this.turned; const { plain } = await this.open();
+    const { root } = (await this.forms()).plain; if (this.swept === root && !this.keys?.state().pending.length) return; const turned = this.turned; const { plain } = await this.open(); if (held()) return;
     const projects = (await fs.promises.readdir(plain.root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && projectSchema.safeParse(entry.name).success).map((entry) => entry.name); this.left = projects.length;
     for (const project of projects) {
       if (held()) return;
@@ -217,7 +219,7 @@ export class DriveMirror {
       this.left = Math.max(0, (this.left ?? 1) - 1);
     }
     for (const project of this.keys?.state().pending ?? []) if (!projects.includes(project)) this.keys!.brought(project);
-    this.swept = turned === this.turned;
+    this.swept = turned === this.turned && (await this.forms()).plain.root === root ? root : null;
   }
   /** For the Memory page: `on` is this computer's choice, `state` what comes of it. */
   async lock(): Promise<MemoryLock> {
@@ -234,7 +236,7 @@ export class DriveMirror {
       const keys = this.keys; if (!keys?.available()) throw new HubError('MEMORY_CIPHER', 'This computer cannot keep the key safely, so notes cannot be encrypted from here.');
       const { plain } = await this.forms(); const now = await this.lockState(plain.root); const { choice, current } = keys.state();
       if (choice === 'damaged' || now.onDrive && !now.key) throw new HubError('MEMORY_LOCKED', now.problem ?? UNREADABLE_LOCK);
-      if (now.onDrive) { const have = Boolean(keys.key(now.key!)); keys.use(now.key); this.swept = false; this.turned++; if (!have) throw new HubError('MEMORY_KEY_NEEDED', NEEDS_KEY); return; }
+      if (now.onDrive) { const have = Boolean(keys.key(now.key!)); keys.use(now.key); this.swept = null; this.turned++; if (!have) throw new HubError('MEMORY_KEY_NEEDED', NEEDS_KEY); return; }
       const projects = (await fs.promises.readdir(plain.root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && projectSchema.safeParse(entry.name).success).map((entry) => entry.name);
       if (current && keys.key(current)) keys.use(current, projects);
       else {
@@ -242,7 +244,7 @@ export class DriveMirror {
         keys.create(projects);
       }
       // This computer's choice is saved first: a stop here leaves it on, and the next sync names the key on Drive.
-      this.swept = false; this.turned++; await this.open();
+      this.swept = null; this.turned++; await this.open();
     });
   }
   /** Takes the key from another computer or a recovery code. It must be the one Drive names; the key and code are never repeated in an error. */
@@ -251,7 +253,7 @@ export class DriveMirror {
       const { plain } = await this.forms(); const there = await lockedWith(plain.root);
       if (there && there.key === null) throw new HubError('MEMORY_LOCKED', UNREADABLE_LOCK);
       if (there && there.key !== keyIdOf(key)) throw new HubError('MEMORY_KEY_WRONG', 'That is the key of other notes, not of the ones on this Google Drive.');
-      this.keys!.adopt(key); this.swept = false; this.turned++; this.rekeyed.clear(); await this.open();
+      this.keys!.adopt(key); this.swept = null; this.turned++; this.rekeyed.clear(); await this.open();
     });
   }
   async enterCode(code: string) { const key = keyOfCode(code); if (!key) throw new HubError('MEMORY_CODE', 'That is not a recovery code: a letter is wrong or missing. It has 56 letters and digits.'); await this.adopt(key); }
@@ -266,7 +268,7 @@ export class DriveMirror {
    */
   lockOff(): Promise<void> {
     return this.change(async () => {
-      const { plain } = await this.forms(); const there = await lockedWith(plain.root); this.keys!.off(); this.swept = false; this.turned++;
+      const { plain } = await this.forms(); const there = await lockedWith(plain.root); this.keys!.off(); this.swept = null; this.turned++;
       if (there?.key && this.keys!.key(there.key)) await fs.promises.rm(path.join(plain.root, LOCK_FILE), { force: true });
     });
   }
@@ -286,21 +288,30 @@ export class DriveMirror {
     if (await keptBy(await this.local.directoryLater(project)) !== null) return [];
     const kept = await keptBy(await (await this.forms()).plain.directoryLater(project)); if (kept !== null) return [];
     const { mirror, plain, encrypted } = await this.open(); const [mine, theirs, older] = await Promise.all([this.local.listLater(project), mirror.listLater(project), encrypted ? plain.listLater(project) : []]);
-    const local = new Map(mine.map((note) => [note.id, note])); const read = new Set(theirs.map((note) => note.id));
-    // While notes are encrypted, a plain one that differs from the one here is a conflict too, unless its encrypted copy is there.
-    return [...theirs, ...older.filter((note) => !read.has(note.id))].filter((note) => local.has(note.id) && hash(local.get(note.id)!) !== hash(note)).map((remote) => ({ id: remote.id, local: local.get(remote.id)!, remote, localHash: hash(local.get(remote.id)!), remoteHash: hash(remote) }));
+    const local = new Map(mine.map((note) => [note.id, note])); const differs = (note: MemoryNote) => local.has(note.id) && hash(local.get(note.id)!) !== hash(note);
+    // While notes are encrypted, a plain one that differs from the one here is a conflict too (an older Trace put it there); after the encrypted copy's own, when that differs as well.
+    const first = theirs.filter(differs); const settled = new Set(first.map((note) => note.id));
+    return [...first, ...older.filter((note) => !settled.has(note.id) && differs(note))].map((remote) => ({ id: remote.id, local: local.get(remote.id)!, remote, localHash: hash(local.get(remote.id)!), remoteHash: hash(remote) }));
   }
   /**
    * Keeps both versions of a conflicting note. Drive's keeps the note's ID and this computer's copy is replaced by it; this
    * computer's version is saved as a new note (here and on Drive). Every computer compares its copy with Drive's, so the
    * Drive version is the one they can all agree on: replacing Drive's instead moved the conflict to the computer that
-   * wrote it, whose own resolution moved it back. Waits for a sync of the project that is running.
+   * wrote it, whose own resolution moved it back. Waits for a sync of the project that is running. A plain copy beside an
+   * encrypted one that is the same as the note here is the odd one out: it becomes the new note, and its file goes.
    */
   resolve(project: string, id: string, localHash: string, remoteHash: string): Promise<void> {
     return this.exclusive(project, async () => {
       const conflict = (await this.conflicts(project)).find((item) => item.id === id);
       if (!conflict || conflict.localHash !== localHash || conflict.remoteHash !== remoteHash) throw new HubError('MEMORY_CHANGED', 'Conflict changed. Refresh before resolving.');
-      const { mirror, plain } = await this.open(); const file = path.join(this.local.directory(project), id + '.json');
+      const { mirror, plain, encrypted } = await this.open(); const agreed = encrypted ? await mirror.file(project, id) : null;
+      if (agreed?.holds && agreed.holds === (await this.local.file(project, id))?.holds) {
+        const odd: MemoryNote = { ...conflict.remote, id: randomUUID(), title: ('Drive conflict: ' + conflict.remote.title).slice(0, 200), supersedes: id };
+        this.local.import(odd); const { failure } = await mirror.importLater(project, [odd]); if (failure) throw failure;
+        const old = await plain.file(project, id); const now = plain.note(project, id); if (!old || !now || hash(now) !== remoteHash) throw new HubError('MEMORY_CHANGED', 'A note changed during resolution. Both versions remain preserved; refresh.');
+        await fs.promises.unlink(old.file); return;
+      }
+      const file = path.join(this.local.directory(project), id + '.json');
       if (fs.lstatSync(file).isSymbolicLink()) throw new HubError('MEMORY_PATH', 'Conflict file cannot be a link.');
       const before = fs.readFileSync(file, 'utf8');
       if (hash(noteSchema.parse(JSON.parse(before)) as MemoryNote) !== localHash) throw new HubError('MEMORY_CHANGED', 'Conflict changed. Refresh before resolving.');

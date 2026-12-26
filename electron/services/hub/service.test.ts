@@ -91,6 +91,9 @@ describe('Drive sync from the hub', () => {
     // The switch turned off while the question stood open there: the late key does not turn it on again.
     other.askComputers = async (id) => { await second({ action: 'memory-lock-set', on: false }); return service.keys.key(id)!; }; expect(await second({ action: 'memory-lock-fetch' })).toBeNull(); expect(await second({ action: 'memory-lock' })).toMatchObject({ on: false }); await second({ action: 'memory-lock-set', on: true });
     other.askComputers = async (id) => service.keys.key(id)!; expect(await second({ action: 'memory-lock-fetch' })).toBeNull(); expect(await second({ action: 'memory-lock' })).toMatchObject({ on: true, state: 'on' });
+    // A computer where nothing was chosen, whose tick finds the encrypted notes while the question stands: the key is still taken.
+    const third = hub(false).service; third.execute({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, driveDirectory: service.preferences().driveDirectory } }); expect(third.keys.state().choice).toBe('new');
+    third.askComputers = async (id) => { await (third as unknown as { tick(): Promise<void> }).tick(); expect(third.keys.state().choice).toBe('on'); return service.keys.key(id)!; }; await third.executeAsync({ action: 'memory-lock-fetch' }); expect(await third.executeAsync({ action: 'memory-lock' })).toMatchObject({ on: true, state: 'on' });
     await service.drain(5000); const said = JSON.stringify(answers); const key = service.keys.currentKey()!; for (const secret of [code, code.replaceAll('-', ''), code.slice(0, 9), key.toString('base64'), key.toString('hex')]) expect(said.includes(secret)).toBe(false);
   });
   it('saves several notes with one Drive sync per project, and says how many were saved when one fails', async () => {
