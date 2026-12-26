@@ -72,6 +72,12 @@ Trace restarted and you did not expect it: `host-health.json` also has `update-d
 
 Crash dumps stay on this computer and are never uploaded. From this version Trace removes those older than 14 days at each start (`pruneCrashDumps`, `electron/services/storage/host-health.ts`), and programs started in channels no longer inherit Trace's crash handler (`CHROME_CRASHPAD_PIPE_NAME` is removed from their environment), so an Electron or Chromium program run there no longer leaves its dumps here. Dumps from before that may belong to such programs, or to the GPU crash smoke test, and can be deleted.
 
+### Notes do not sync: "does not have the key", or `.trace-encrypted.json` cannot be read
+
+The notes on Google Drive are encrypted, and this computer stops both ways rather than put plain notes beside them. Get the key on the Memory page, from a linked computer or with the recovery code. If the page says that `.trace-encrypted.json` cannot be read, that file in `AI-Coding-Hub-Memory` was damaged or changed; local notes are not affected. On a computer that has the key, delete the file: its next sync writes it again. Do not delete it to go back to plain notes, which it does not do: turn encryption off on each computer.
+
+"some encrypted notes could not be opened" names files that were changed, moved from another project, or encrypted with a key this computer does not have. Trace leaves them as they are.
+
 ### Drive memory sync reports a conflict, or a project says it exceeds its note limit
 
 A Drive note whose content differs from the copy here (same id) is reported as a conflict and neither copy is overwritten; the project's other notes keep syncing (`DriveMirror.run`). Review it with **Settings → Memory and rules → Open shared memory notes → Check for sync conflicts**.
