@@ -16,7 +16,7 @@ function worker(network: (request: Page | string) => Promise<Response>, saved: R
   const name = (key: string | Page) => typeof key === 'string' ? key : new URL(key.url).pathname;
   const cache = {
     match: async (key: string | Page) => store.get(name(key))?.clone(), put: async (key: string | Page, response: Response) => { store.set(name(key), response); },
-    keys: async () => [...store.keys()].map((key) => ({ url: ORIGIN + key })), delete: async (key: { url: string }) => store.delete(new URL(key.url).pathname),
+    keys: async () => [...store.keys()].map((key) => ({ url: ORIGIN + key })), delete: async (key: string | { url: string }) => store.delete(typeof key === 'string' ? key : new URL(key.url).pathname),
   };
   const listeners: Record<string, (event: unknown) => void> = {};
   const self = { addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; }, location: { origin: ORIGIN } };
@@ -49,6 +49,16 @@ describe('the phone app’s saved copy', () => {
     await vi.advanceTimersByTimeAsync(100); expect(await (await response).text()).toBe('saved app');
     answer(new Response('new app')); await Promise.all(waits);
     expect(await sw.saved('/')).toBe('new app');
+  });
+
+  it('hardly waits for a computer that left the last start unanswered, until it answers again', async () => {
+    vi.useFakeTimers(); const silent = () => new Promise<Response>(() => {});
+    const first = worker(silent, { '/': 'saved app' }); const opened = first.open(PAGE); await vi.advanceTimersByTimeAsync(3000); await opened.response;
+    const again = worker(silent, first.store).open(PAGE).response; await vi.advanceTimersByTimeAsync(300); expect(await settled(again)).toBe(true); expect(await (await again).text()).toBe('saved app');
+    // Back on, but slower than that: its page is saved for the next start, which waits for it as usual.
+    let answer: (response: Response) => void = () => {}; const slow = worker(() => new Promise((resolve) => { answer = resolve; }), first.store).open(PAGE);
+    await vi.advanceTimersByTimeAsync(300); await slow.response; answer(new Response('new app')); await Promise.all(slow.waits);
+    const usual = worker(silent, first.store).open(PAGE).response; await vi.advanceTimersByTimeAsync(2900); expect(await settled(usual)).toBe(false); await vi.advanceTimersByTimeAsync(100); expect(await (await usual).text()).toBe('new app');
   });
 
   it('uses the computer’s answer when it comes in time, and the saved app when Trace there is not answering', async () => {

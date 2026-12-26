@@ -37,6 +37,14 @@ A stall with no channel starting or ending around it, or many in a row, is worth
 
 **Check on a Mac:** `pmset -g assertions` lists Trace under `NoIdleSleepAssertion` while it holds, and `pmset -g log | grep "Entering Sleep"` says when the computer slept and why. If it was awake, `tailscale ping <phone>` shows whether the phone answers, how fast, and whether through a relay (`via DERP`), which is slower.
 
+### The phone app takes 10 seconds or more to open
+
+**Symptom:** the app opens blank or on **Reconnecting…** for a while each time, then says that a computer can't be reached and that the phone is connected straight to another one. Opening a channel waits again.
+
+**Cause:** the installed app belongs to the computer it was added from, and that computer is off. Up to 1.100.0 it was waited for each time: up to 3 seconds for the app, then 6 for each connection. Its alerts come only from that computer too, and so do new versions of the app: an app whose computer stays off keeps the old wait.
+
+**Fix:** add the app from the computer that is usually on: **Settings → Phone and computers → Phone access → Pair a phone** there, open the address on the phone, add it to the Home Screen, turn on alerts in it, and remove the old one. On the computer, turn on **Can start and stop agents** for the new pairing (it is off for each new one).
+
 ### "Trace could not start"
 
 Something failed while Trace was starting (`app.whenReady` in `electron/main.ts`), before it could open its window. Trace records `host-start-failed` in `~/.coding-hub/host-health.json` and quits, instead of running on with no window. Open it again; if it keeps happening, the events just before `host-start-failed` in that file show how far it got.
@@ -181,6 +189,8 @@ Heavy tests are close to their limits on slow machines and Windows runners. Exam
 ### Release's publish job fails: "No successful Windows release candidate run on what <sha> holds"
 
 Publish checks that **Windows release candidate** passed on exactly the files being released (`release.yml`, step "Check the Windows release candidate passed on these contents"; `scripts/candidate-passed.cjs`), because Release itself never starts the Windows installer. A run by hand on the release's branch counts while the merge commit holds the same files; one a pull request started does not, nor does one from before anything else was merged. Start it on main (`gh workflow run windows-release.yml --ref main`), wait for it to pass on that commit, then rerun only the failed job: `gh run rerun <release run id> --failed`. If main has moved on since the tag, the candidate must be run on the tagged commit itself, for example from a branch that points at it.
+
+**1.100.0 failed this way although the candidate had passed:** the Node on GitHub's own machine (24.24.0, image 20261214.36) crashed (exit code 139) each time it read the run list as it arrived from `gh api`, 12 times of 12, and a crash reads as "nothing passed". The three jobs that ask now set up Node 22.21.0 first, as the others do. 1.100.0 was never published; 1.100.1 has everything in it.
 
 ### GitHub Actions jobs fail in about 2 seconds with no logs
 

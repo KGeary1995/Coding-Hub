@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { activeTarget, connectionProblem, follow, INPUT_TIMEOUT, meOn, revive, send, type Target } from './api';
+import { activeTarget, connectionProblem, follow, HEAD_START, INPUT_TIMEOUT, meOn, revive, send, type Target } from './api';
 
 describe('why the phone app cannot connect', () => {
   const host = 'macbook.tail0000.ts.net';
@@ -111,5 +111,47 @@ describe('the phone talking to its computer', () => {
       await until(() => connected.length === 2, 'the move to the Mac'); expect(connected[1].id).toBe('mac'); expect(activeTarget().id).toBe('mac');
       await until(() => asked.includes(seatOnMac), 'the seat’s stream on the Mac');
     } finally { for (const stop of stops) stop(); }
+  });
+
+  /** This app's own computer (off: requests to it are left unanswered, as Tailscale leaves them) and a Mac that answers. */
+  const twoComputers = () => {
+    localStorage.setItem('trace-remote-token', 'home-key');
+    localStorage.setItem('trace-remote-computers', JSON.stringify([{ id: 'mac', name: 'MacBook', url: 'https://mac.tail0000.ts.net/', token: 'mac-key' }]));
+    const net = { asked: [] as string[], home: 'silent' as 'silent' | 'on' | 'removed' };
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      net.asked.push(url); const signal = init.signal!;
+      if (!url.startsWith('https://mac') && net.home !== 'on') return net.home === 'removed' ? Promise.resolve(new Response('{}', { status: 401 })) : new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+      if (!url.includes('/api/stream')) return Promise.resolve(new Response('{}'));
+      return Promise.resolve(new Response(new ReadableStream<Uint8Array>({ start(controller) { signal.addEventListener('abort', () => { try { controller.error(signal.reason); } catch { /* Ended already. */ } }); } })));
+    });
+    return net;
+  };
+
+  it('does not wait for a computer that is off: the next one is asked soon after, and first from then on', async () => {
+    const net = twoComputers(); vi.useFakeTimers(); const connected: (string | null)[] = [];
+    const open = (id: string | null) => follow(id, () => {}, (value, target) => { if (value) connected.push(target.id); }, () => {});
+    const first = open(null);
+    try { await vi.advanceTimersByTimeAsync(HEAD_START - 1); expect(connected).toEqual([]); await vi.advanceTimersByTimeAsync(1); expect(connected).toEqual(['mac']); } finally { first(); }
+    // Opening a channel, or the app again: straight to the Mac, with no wait and nothing asked of the one that is off.
+    net.asked.length = 0; const second = open('s1');
+    try { await vi.advanceTimersByTimeAsync(0); expect(connected).toEqual(['mac', 'mac']); expect(net.asked).toEqual(['https://mac.tail0000.ts.net/api/stream?sessionId=s1']); } finally { second(); }
+  });
+
+  it('goes back to this app’s own computer once it answers, at once, and asks it first again', async () => {
+    const net = twoComputers(); vi.useFakeTimers(); const states: string[] = [];
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => new AbortController().signal);
+    const stop = follow(null, () => {}, (value, target) => states.push(`${value} ${target.id}`), () => {});
+    try {
+      await vi.advanceTimersByTimeAsync(HEAD_START); net.home = 'on'; await vi.advanceTimersByTimeAsync(30001);
+      expect(states).toEqual(['true mac', 'false mac', 'true null']); expect(activeTarget().id).toBeNull();
+      expect(localStorage.getItem('trace-remote-last')).toBe('');
+    } finally { stop(); }
+  });
+
+  it('notices it was removed on this app’s own computer, also while connected to another', async () => {
+    const net = twoComputers(); vi.useFakeTimers(); const removed = vi.fn();
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => new AbortController().signal);
+    const stop = follow(null, () => {}, () => {}, removed);
+    try { await vi.advanceTimersByTimeAsync(HEAD_START); net.home = 'removed'; await vi.advanceTimersByTimeAsync(30000); expect(removed).toHaveBeenCalledTimes(1); expect(localStorage.getItem('trace-remote-token')).toBeNull(); } finally { stop(); }
   });
 });

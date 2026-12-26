@@ -5,6 +5,8 @@
 const SHELL = 'trace-shell-v1';
 /** A computer that is off or asleep can leave a request unanswered rather than refuse it: past this, the saved copy opens. */
 const NETWORK_MS = 3000;
+/** Kept beside the app while its computer left the last request unanswered: the next start then waits only this long for it. */
+const AWAY = '/trace-away'; const AWAY_MS = 300;
 self.addEventListener('fetch', (event) => {
   const request = event.request; const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
@@ -14,14 +16,17 @@ self.addEventListener('fetch', (event) => {
     // Files under /assets/ are named by their content and served as immutable: a saved one is right without asking,
     // also when the page shown is an older one whose files an update removed from the computer.
     if (saved && url.pathname.startsWith('/assets/')) return saved;
-    const network = fetch(request);
+    const away = await cache.match(AWAY); const network = fetch(request);
+    if (away) event.waitUntil(network.then(() => cache.delete(AWAY)).catch(() => {}));
     if (!saved) { const response = await network.catch(() => Response.error()); if (response.ok) event.waitUntil(keep(cache, key, response.clone(), false).catch(() => {})); return response; }
-    const response = await Promise.race([network.catch(() => null), new Promise((resolve) => setTimeout(() => resolve(null), NETWORK_MS))]);
+    let late = false;
+    const response = await Promise.race([network.catch(() => null), new Promise((resolve) => setTimeout(() => { late = true; resolve(null); }, away ? AWAY_MS : NETWORK_MS))]);
     if (response && response.status < 500) { if (response.ok) event.waitUntil(keep(cache, key, response.clone(), false).catch(() => {})); return response; }
+    if (late && !away) { await cache.put(AWAY, new Response('1')); event.waitUntil(network.then(() => cache.delete(AWAY)).catch(() => {})); }
     // No answer in time or none at all, or the computer is on but Trace is not answering (Tailscale serve replies 502
     // while Trace is closed or starting): open the saved app, which can then reach the person's other computer. A later
     // answer is still saved, so the next start has the newest app.
-    event.waitUntil(network.then((late) => late.ok ? keep(cache, key, late, true) : undefined).catch(() => {}));
+    event.waitUntil(network.then((answer) => answer.ok ? keep(cache, key, answer, true) : undefined).catch(() => {}));
     return saved;
   })());
 });

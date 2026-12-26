@@ -23,11 +23,21 @@ export const siblings = {
 };
 export const homeName = () => localStorage.getItem(HOME_NAME);
 
+/**
+ * The computer this phone last connected to ('' for the one that served this app), asked first the next time. Before,
+ * every open, and every channel opened, waited six seconds for this app's own computer even when it had been off for days.
+ */
+const LAST = 'trace-remote-last';
 /** Where requests go: the computer that served this app (`id` null), or another one directly. */
 export interface Target { id: string | null; name: string | null; base: string; key: () => string | null }
 const home: Target = { id: null, name: null, base: '', key: () => token.get() };
 const direct = (sibling: Sibling): Target => ({ id: sibling.id, name: sibling.name, base: sibling.url.replace(/\/$/, ''), key: () => sibling.token });
 let active: Target = home;
+/** Every computer this phone can reach, the one it last connected to first, then the one that served this app. */
+function computers(): Target[] {
+  const all = [home, ...siblings.list().map(direct)]; const last = localStorage.getItem(LAST) || null;
+  return [...all.filter((target) => target.id === last), ...all.filter((target) => target.id !== last)];
+}
 /** The computer the phone is talking to now. */
 export const activeTarget = () => active;
 
@@ -188,11 +198,40 @@ export const STREAM_QUIET = 30000;
  */
 export function revive(quiet = STREAM_QUIET) { const now = Date.now(); for (const stream of [...streams]) if (now - stream.heard > quiet) stream.restart(); }
 
+/** How long a computer is asked alone before the next one is asked as well: one that is off leaves a request unanswered. */
+export const HEAD_START = 1500;
+interface Opened { target: Target; response: Response; controller: AbortController }
+/**
+ * Opens `path` on the first of `targets` to answer, or null when none does within six seconds each. They are asked in
+ * order, each with a head start on the next (none after one that fails at once); the others are dropped once one answers.
+ */
+function firstAnswer(targets: Target[], path: string, signal: AbortSignal, onError: (target: Target, error: unknown) => void): Promise<Opened | null> {
+  return new Promise((resolve) => {
+    const tries = new Set<AbortController>(); let next = 0; let head: ReturnType<typeof setTimeout> | undefined; let done = false;
+    const finish = (value: Opened | null) => {
+      if (done) return; done = true; clearTimeout(head); signal.removeEventListener('abort', give);
+      for (const controller of tries) if (controller !== value?.controller) controller.abort();
+      resolve(value);
+    };
+    const give = () => finish(null); signal.addEventListener('abort', give);
+    const ask = () => {
+      clearTimeout(head); const target = targets[next++]; if (!target) { if (!tries.size) finish(null); return; }
+      const controller = new AbortController(); tries.add(controller); const limit = setTimeout(() => controller.abort(), 6000);
+      void api(path, { signal: controller.signal }, target).finally(() => clearTimeout(limit)).then((response) => finish({ target, response, controller }), (error) => {
+        tries.delete(controller); if (done) return;
+        onError(target, error); ask();
+      });
+      if (next < targets.length) head = setTimeout(ask, HEAD_START);
+    };
+    ask();
+  });
+}
+
 /**
  * Follows a computer's event stream (server-sent events read through fetch, which can send the device key): the one
- * that served this app when it answers, otherwise each other computer the phone has a key for, directly. It reconnects
- * after a drop until `stop` is called, trying this app's computer first each time, and while on another computer it
- * checks every 30 seconds whether this app's computer is back. `onState` reports the connection and which computer,
+ * the phone last connected to, or whichever of its computers answers first after that (firstAnswer). It reconnects
+ * after a drop until `stop` is called, and while on another computer than the one that served this app it checks every
+ * 30 seconds whether that one is back, and moves there. `onState` reports the connection and which computer,
  * and, when no computer could be connected to, why this app's own could not (`problem`).
  *
  * `leads`: the one stream that chooses the computer every request goes to (the list's, or the channel's own). Any other
@@ -203,26 +242,33 @@ export function follow(sessionId: string | null, onEvent: (event: StreamEvent) =
   let stopped = false; let controller: AbortController | null = null; let revived = false;
   const run = async () => {
     while (!stopped) {
-      let problem: string | undefined;
-      for (const target of leads ? [home, ...siblings.list().map(direct)] : [active]) {
-        if (stopped) return;
-        controller = new AbortController(); const connecting = setTimeout(() => controller?.abort(), 6000); let back: ReturnType<typeof setInterval> | null = null; let opened = false;
-        let stream: OpenStream | null = null;
+      let problem: string | undefined; let removed = false; let targets = leads ? computers() : [active];
+      while (targets.length) {
+        controller = new AbortController(); let back: ReturnType<typeof setInterval> | null = null; let stream: OpenStream | null = null;
+        const opened = await firstAnswer(targets, '/api/stream' + (sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''), controller.signal, (target, error) => {
+          if (error instanceof Unpaired && error.home) { removed = true; controller?.abort(); return; }
+          // Only a connection that never opened is explained: one that dropped is usually back in two seconds.
+          if (target === home) problem = connectionProblem(error, homeName(), location.host);
+        });
+        if (removed && !stopped) { stopped = true; onUnpaired(); }
+        if (stopped) { opened?.controller.abort(); return; }
+        if (!opened) break;
+        const { target, response } = opened; const current = controller = opened.controller;
         try {
-          const response = await api('/api/stream' + (sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''), { signal: controller.signal }, target);
-          clearTimeout(connecting); opened = true;
           // The phone moved to this computer: streams still open on the one it left start again here, at once.
-          if (leads) { active = target; for (const other of [...streams]) if (other.target.id !== target.id) other.restart(); }
+          if (leads) { active = target; localStorage.setItem(LAST, target.id ?? ''); for (const other of [...streams]) if (other.target.id !== target.id) other.restart(); }
           onState(true, target);
-          const open = controller; stream = { heard: Date.now(), restart: () => { revived = true; open.abort(); }, target }; streams.add(stream);
-          if (leads && target !== home) {
-            const current = controller;
-            back = setInterval(() => { void api('/api/computers', { signal: AbortSignal.timeout(4000) }, home).then(() => current.abort()).catch(() => {}); }, 30000);
-          }
+          stream = { heard: Date.now(), restart: () => { revived = true; current.abort(); }, target }; streams.add(stream);
+          if (leads && target !== home) back = setInterval(() => {
+            void api('/api/computers', { signal: AbortSignal.timeout(4000) }, home).then(() => { localStorage.setItem(LAST, ''); revived = true; current.abort(); }, (error) => {
+              // Removed on this app's own computer, which is no longer always the first one asked.
+              if (error instanceof Unpaired && !stopped) { stopped = true; current.abort(); onUnpaired(); }
+            });
+          }, 30000);
           const reader = response.body!.getReader(); const decoder = new TextDecoder(); let buffer = '';
           // The computer sends a heartbeat every 25 seconds: a connection silent for a minute has stalled (the network
           // dropped it without saying so), and is replaced rather than left showing "live".
-          const current = controller; let silence: ReturnType<typeof setTimeout> | null = null;
+          let silence: ReturnType<typeof setTimeout> | null = null;
           const listen = () => { if (silence) clearTimeout(silence); silence = setTimeout(() => current.abort(), 60000); };
           for (;;) {
             listen(); let next: ReadableStreamReadResult<Uint8Array>;
@@ -238,13 +284,11 @@ export function follow(sessionId: string | null, onEvent: (event: StreamEvent) =
             }
           }
           break;
-        } catch (error) {
-          if (error instanceof Unpaired && error.home) { stopped = true; onUnpaired(); return; }
-          // Only a connection that never opened is explained: one that dropped is usually back in two seconds.
-          if (target === home && !opened && !stopped) problem = connectionProblem(error, homeName(), location.host);
-          // Replaced after the phone woke: start again from this app's own computer, at once.
-          if (revived || (active === target && target !== home)) break;
-        } finally { clearTimeout(connecting); if (back) clearInterval(back); if (stream) streams.delete(stream); }
+        } catch {
+          // Replaced after the phone woke, or another computer's stream ended: start again from the first one, not the next.
+          if (revived || target !== home) break;
+          targets = targets.filter((item) => item !== home);
+        } finally { if (back) clearInterval(back); if (stream) streams.delete(stream); }
       }
       if (stopped) return;
       onState(false, active, problem); const wait = revived ? 0 : 2000; revived = false; await new Promise((resolve) => setTimeout(resolve, wait));

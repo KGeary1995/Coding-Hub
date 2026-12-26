@@ -1,6 +1,6 @@
 name: Windows release candidate
-# About 16 billed minutes a run (Windows minutes count double on a private repository), and in October 2026 it ran on
-# every pull request push and every merge, about 200 times. So it runs:
+# In October 2026 it ran on every pull request push and every merge, about 200 times. A run is about 16 billed
+# minutes on a private repository (Windows counts double) and free on a public one, as this is now. So it runs:
 # - nightly, on main, only when this workflow hasn't passed on what main holds yet (the `changed` job);
 # - on pull requests labeled `windows`, for a change worth checking on Windows before it merges;
 # - by hand (Run workflow), which is the step before tagging a release (docs/windows-releases.md).
@@ -32,6 +32,10 @@ jobs:
       run: ${{ steps.check.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The machine's own Node (24.24.0) crashed every time it read the run list below as it arrived (2026-12-25).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.21.0'
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,7 +63,7 @@ jobs:
       matrix:
         part: [units-1, units-2, desktop, installer]
     runs-on: windows-latest
-    # A hung smoke test would otherwise run for GitHub's default 6 hours, billed double on Windows.
+    # A hung smoke test would otherwise run for GitHub's default 6 hours.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

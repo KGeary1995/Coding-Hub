@@ -118,6 +118,16 @@ test('publish refuses files the Windows release candidate has not passed on', ()
     assert.equal(step(runs(tree)).status, 0); assert.equal(step(runs('b'.repeat(40))).status, 1); assert.equal(step(runs(tree, 'failure')).status, 1); assert.equal(step('{"message":"Server Error"}', '1').status, 1); assert.equal(step('').status, 1);
   }
 });
+test('every job that asks which candidate passed sets up its own Node first', () => {
+  // The Node of GitHub's own machine crashed on that read, which looked like "nothing passed" (1.100.0 was not published).
+  let jobs = 0;
+  for (const name of ['auto-release.yml', 'release.yml', 'windows-release.yml']) for (const job of Object.values(flow(name).jobs)) {
+    const steps = job.steps ?? []; const ask = steps.findIndex((step) => asksCandidate.test(step.run ?? '')); if (ask < 0) continue;
+    const node = steps.findIndex((step) => /actions\/setup-node@/.test(step.uses ?? '')); jobs++;
+    assert.ok(node >= 0 && node < ask && steps[node].with['node-version'] === '22.21.0', `${name}: Node is set up before the candidate check`);
+  }
+  assert.equal(jobs, 3);
+});
 test('auto-release and the nightly run repeat no Windows check that already passed on the same files', () => {
   const script = flow('auto-release.yml').jobs.release.steps.map((step) => step.run ?? '').join('\n');
   const asked = script.indexOf('already=$(passed)'); const start = script.indexOf('gh workflow run windows-release.yml --ref main'); const checked = script.lastIndexOf('if [ -z "$(passed)" ]; then echo "::error::');
