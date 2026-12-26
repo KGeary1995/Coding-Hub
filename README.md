@@ -63,4 +63,4 @@ npm run dev
 
 Run `npm run build` for a production build with type checking. Run `npm test` for unit tests, `npm run test:release` for packaging checks and `npm run test:desktop` for the desktop smoke test with fixture CLIs.
 
-Read [AGENTS.md](AGENTS.md) for the repository map, [development](docs/development.md) for platform setup and smoke tests, and [release instructions](docs/windows-releases.md) for Windows and macOS packaging, signing and publication. The [documentation index](docs/README.md) lists the remaining guides.
+To report a bug or send a change, see [CONTRIBUTING.md](CONTRIBUTING.md). Read [AGENTS.md](AGENTS.md) for the repository map, [development](docs/development.md) for platform setup and smoke tests, and [release instructions](docs/windows-releases.md) for Windows and macOS packaging, signing and publication. The [documentation index](docs/README.md) lists the remaining guides.
