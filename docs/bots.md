@@ -966,6 +966,10 @@ Canva and so on: remote MCP servers that live in the account, not on this comput
 `~/.agents/skills` (which holds a copy of the Claude.ai skills under `synced/`), `~/.codex/skills` and the project's
 `.agents/skills`. A bot's own skills (in its prompt, section 3) and apps (`--mcp-config`) came on top of all that.
 
+From 1.102.0 a bot also has the one skill Trace gives every agent, `watch-and-listen` (`electron/services/hub/skills.ts`):
+`promptFor` puts a paragraph that says where it is before the bot's own prompt, so it works with every other skill off.
+Settings → Agents turns it off for bots and channels alike.
+
 The owner's decisions (2026-12-09):
 
 1. A bot uses **only its own skills and apps** by default. A per-bot switch, **Use my Claude.ai connectors and plugins

@@ -7,7 +7,7 @@ import type { HubPreferences } from './hub';
  */
 export const SETTINGS_GROUPS = ['Agents', 'Trace', 'This computer'] as const;
 export const SETTINGS_SECTIONS = [
-  { id: 'agents', group: 'Agents', title: 'Agents', about: 'The coding agents your channels run, and what they may do by themselves.', fields: ['useClaude', 'useCodex', 'useGemini', 'updateAgents', 'safeActions', 'suggestReplies', 'suggestRepliesOthers', 'taskTools', 'channelTools'] },
+  { id: 'agents', group: 'Agents', title: 'Agents', about: 'The coding agents your channels run, and what they may do by themselves.', fields: ['useClaude', 'useCodex', 'useGemini', 'updateAgents', 'safeActions', 'suggestReplies', 'suggestRepliesOthers', 'taskTools', 'watchVideos', 'channelTools'] },
   { id: 'accounts', group: 'Agents', title: 'Accounts', about: 'Sign in to the CLIs, and choose a Claude account for each channel.', fields: [] },
   { id: 'memory', group: 'Agents', title: 'Memory and rules', about: 'What every agent remembers between channels, and the instructions they all follow.', fields: ['automaticMemory', 'autoApplyRules'] },
   { id: 'tools', group: 'Agents', title: 'Tools', about: 'What your agents load when a channel starts: MCP servers, skills and plugins.', fields: [] },

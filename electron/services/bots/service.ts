@@ -102,6 +102,8 @@ export interface BotHost {
   /** `cancelRoutines`: stops these bots' runs going in it (a pause); their records once ended, false from an earlier runner that cannot, null when it cannot say. */
   runner(): { setRoutines(table: RunnerRoutine[], start: boolean, stop?: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }>; cancelRoutines?(stops: RoutineStop[]): Promise<FiredRun[] | null | false> } | null;
   memoryTitles(key: string): string[];
+  /** What a bot is told of the skill Trace gives every agent (hub/skills.ts); null when it is off. Its own skills are the only others it has. */
+  skill?(): string | null;
   /** A new memory note (immutable: rule 6); `supersedes`: the note it replaces. Its id, when it was written. */
   writeMemory(key: string, title: string, content: string, supersedes?: string): string | void;
   /** A desktop notification (Settings → Desktop notifications); clicking it opens the Bots page. */
@@ -736,7 +738,7 @@ export class BotService {
       void this.pump().catch(() => {});
     } catch { /* Not handed off: the run itself is recorded. */ }
   }
-  promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return botPrompt(bot, { key, titles }); }
+  promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return [this.host.skill?.(), botPrompt(bot, { key, titles })].filter(Boolean).join('\n\n'); }
 
   async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotLearningView | BotRoomView> {
     // Said as a sentence the room can show, not as the schema's "text: Too big".

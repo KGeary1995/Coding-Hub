@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { geminiConfigRoot, readConfig, updateConfig } from './config';
+import { SKILL_FILES, WATCH_SKILL } from './skills';
 import { LOOK_ONLY_TOOLS, MEMORY_TOOLS } from '../../../shared/safe-actions';
 
 /**
@@ -35,18 +36,22 @@ const object = (value: unknown): Record<string, any> => value && typeof value ==
 /**
  * Writes Trace's agy plugin, or points it at this Trace (a reinstall, the app moved, another copy of Trace wrote it last).
  * Only the two servers' command, arguments and ELECTRON_RUN_AS_NODE are Trace's: anything else in the files is kept.
- * Returns whether a file changed. readConfig/updateConfig throw a HubError the person can act on.
+ * `skill`: the folder of the skill Trace gives every agent (skills.ts), copied into the plugin, where agy finds skills by
+ * itself; null takes it out again. Returns whether a file changed. readConfig/updateConfig throw a HubError the person can act on.
  */
-export function installGeminiPlugin(programs: GeminiPluginPrograms, root = geminiConfigRoot()): boolean {
+export function installGeminiPlugin(programs: GeminiPluginPrograms, root = geminiConfigRoot(), skill: string | null = null): boolean {
   const folder = path.join(root, 'plugins', GEMINI_PLUGIN); let changed = false;
   const manifest = path.join(folder, 'plugin.json'); const inspected = readConfig(manifest);
   if (inspected.data.name !== GEMINI_PLUGIN) { updateConfig(manifest, inspected.hash, (data) => { data.name = GEMINI_PLUGIN; }); changed = true; }
   const servers: Record<string, { command: string; args: string[] }> = { memory: { command: programs.executable, args: [programs.memoryServer] }, channels: { command: programs.executable, args: [programs.channelServer] } };
   const file = path.join(folder, 'mcp_config.json'); const config = readConfig(file); const present = object(config.data.mcpServers);
   const stale = Object.keys(servers).filter((name) => { const entry = object(present[name]); return entry.command !== servers[name].command || JSON.stringify(entry.args) !== JSON.stringify(servers[name].args) || object(entry.env).ELECTRON_RUN_AS_NODE !== '1'; });
-  // The rule is Trace's own file (no settings of the person's in it): replaced whole, through a temporary file.
-  const rule = path.join(folder, 'rules', 'AGENTS.md'); let written = ''; try { written = fs.readFileSync(rule, 'utf8'); } catch { /* Not written yet. */ }
-  if (written !== GEMINI_RULE) { fs.mkdirSync(path.dirname(rule), { recursive: true }); const temp = `${rule}.coding-hub-${randomUUID()}`; try { fs.writeFileSync(temp, GEMINI_RULE, { flag: 'wx' }); fs.renameSync(temp, rule); } finally { try { fs.unlinkSync(temp); } catch { /* Renamed. */ } } changed = true; }
+  // The rule and the skill are Trace's own files (no settings of the person's in them): replaced whole, through a temporary file.
+  const own = (file: string, text: string) => { let written = ''; try { written = fs.readFileSync(file, 'utf8'); } catch { /* Not written yet. */ }
+    if (written === text) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true }); const temp = `${file}.coding-hub-${randomUUID()}`; try { fs.writeFileSync(temp, text, { flag: 'wx' }); fs.renameSync(temp, file); } finally { try { fs.unlinkSync(temp); } catch { /* Renamed. */ } } changed = true; };
+  own(path.join(folder, 'rules', 'AGENTS.md'), GEMINI_RULE);
+  for (const name of SKILL_FILES) { const file = path.join(folder, 'skills', WATCH_SKILL, name); if (skill) own(file, fs.readFileSync(path.join(skill, name), 'utf8')); else if (fs.existsSync(file)) { fs.rmSync(file); changed = true; } }
   if (stale.length) {
     updateConfig(file, config.hash, (data) => { data.mcpServers = object(data.mcpServers); for (const name of stale) { const entry = object(data.mcpServers[name]); data.mcpServers[name] = { ...entry, ...servers[name], env: { ...object(entry.env), ELECTRON_RUN_AS_NODE: '1' } }; } });
     changed = true;

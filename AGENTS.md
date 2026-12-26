@@ -58,6 +58,7 @@ Before you call a change done, run `typecheck`, `test` and the smoke test neares
   - `agents/` (custom agents), `bots/` (bots, routines, Discord), `runner/` (background runner), `plugins/` (Trace plugins), `editor/` (the VS Code connection), `alerts.ts` (desktop notifications)
 - `src/`: React 18 renderer. zustand stores in `state/`, side effects in `runtime/`, UI in `components/`, `screens/`, `shell/`
 - `shared/`: contracts used by both sides (`ipc.ts`, `hub.ts`, `types.ts`, `schemas.ts`, `chat.ts`) and pure logic
+- `skills/`: the skill Trace gives every agent, `watch-and-listen` (`electron/services/hub/skills.ts`)
 - `phone/`: phone PWA. `scripts/`: build, packaging, smoke tests, fixture CLI. `.github/workflows/`: CI and releases
 
 ## Rules that keep it working

@@ -138,6 +138,7 @@ import { channelName, DEFAULT_TITLES } from '../shared/channel-name';
 import { hiddenSeatIds } from '../shared/table-seats';
 import { TelemetryService, totalTokens } from './services/hub/telemetry';
 import { AutoMemory, codexInstructions, projectMemoryKey } from './services/hub/auto-memory';
+import { claudeSkillRules, skillFolder, skillNote } from './services/hub/skills';
 import { GEMINI_PLUGIN, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin } from './services/hub/gemini-plugin';
 import { setBackupRoot } from './services/hub/file-backups';
 import { isAgentConfig, isBuiltInAgent, isChatRun } from '../shared/types';
@@ -487,6 +488,9 @@ function savePorts() { try { writePorts(runnerPlace(storageRoot), { attention: a
 let stopChannelsOnQuit = false;
 /** The channel-tools MCP server's private file for each run (Claude's settings file, Codex's address file; a custom agent's is one or the other), removed when the run ends. A run taken up after a restart is listed again (onAdopted). */
 const channelToolFiles = new Map<string, string>();
+/** The skill Trace gives every agent (hub/skills.ts), unless Settings → Agents turned it off; read at each launch. */
+const watchSkill = () => preference((saved) => saved.watchVideos !== false, true) ? skillFolder() : null;
+const watchNote = () => { const folder = watchSkill(); return folder ? skillNote(folder) : null; };
 /**
  * Trace's agy plugin (gemini-plugin.ts), written or pointed at this Trace before each Gemini launch. False when it could
  * not be, or the person turned it off in agy: the channel then starts without shared memory and channel tools, said once.
@@ -495,7 +499,7 @@ const geminiNoticed = new Set<string>();
 function geminiPluginReady(profile?: string): boolean {
   const root = profile ? path.join(claudeProfiles.forProvider('gemini').directory(profile), '.gemini', 'config') : geminiConfigRoot();
   const say = (id: string, message: string) => { if (geminiNoticed.has(id)) return; geminiNoticed.add(id); reportStorageError(message); };
-  try { installGeminiPlugin({ executable: process.execPath, memoryServer: path.join(__dirname, 'services', 'hub', 'memory-server.js'), channelServer: path.join(__dirname, 'services', 'hub', 'channel-server.js') }, root); }
+  try { installGeminiPlugin({ executable: process.execPath, memoryServer: path.join(__dirname, 'services', 'hub', 'memory-server.js'), channelServer: path.join(__dirname, 'services', 'hub', 'channel-server.js') }, root, watchSkill()); }
   catch (error) { hostHealth?.record('gemini-plugin-failed'); say('failed', `Gemini channels start without shared memory and channel tools: Trace could not write its plugin for Gemini in ${path.join(root, 'plugins', GEMINI_PLUGIN)}${error instanceof HubError ? ` (${error.message})` : ''}. Check that this folder can be written, then start the channel again.`); return false; }
   if (geminiPluginOff(root)) { say('off', 'Gemini channels start without shared memory and channel tools, because Trace’s plugin is turned off in Gemini. Run agy plugin enable trace to turn it back on.'); return false; }
   return true;
@@ -679,7 +683,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // each registration makes a new secret.
   // A side chat (a read-only copy of a Claude conversation or a Codex thread) gets neither the channel tools nor shared
   // memory: it would otherwise write handoffs and message channels from a question the main chat never sees.
-  const side = isSideConfig(config);
+  const side = isSideConfig(config); const skill = side ? null : watchSkill();
   // A bot's chat, or a side chat copied from one, keeps to the bot's own skills and apps unless its switch lets in the
   // rest (docs/bots.md, section 15); its shared memory then always comes as Trace's own --mcp-config file.
   const ownBot = config.engine === 'claude' || config.engine === 'codex' ? launchBot(run.sessionId, config, run.cwd) : null;
@@ -697,7 +701,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     // owner's decisions of 2026-11-25). A rule for a server this run does not have matches nothing.
     // A bot's chat that takes messages from Discord goes without them (docs/bots.md, section 19).
     const discordTalk = Boolean(ownBot && config.engine === 'claude' && talksFromDiscord(bots?.extra.discord(ownBot.id)));
-    const allow = [...claudeSafeRules(permissionLevel(config), preference((saved) => saved.safeActions !== false, true), discordTalk), ...(toolsUrl && info.supportsMcpConfig ? claudeLookOnlyRules() : []), ...(info.supportsMcpConfig && !side ? claudeMemoryRules() : [])];
+    const allow = [...claudeSafeRules(permissionLevel(config), preference((saved) => saved.safeActions !== false, true), discordTalk), ...(toolsUrl && info.supportsMcpConfig ? claudeLookOnlyRules() : []), ...(info.supportsMcpConfig && !side ? claudeMemoryRules() : []), ...(skill ? claudeSkillRules(skill) : [])];
     if (url) { launch.args.push('--settings', claudeAttentionSettings(url, supportsSessionHook(info.version) ? systemCurl() : null, statusLine, allow)); Object.assign(launch.env, withLoopbackNoProxy({ ...process.env, ...launch.env })); }
   }
   if (config.engine === 'codex' && info.supportsConfig) for (const value of CODEX_ATTENTION_CONFIG) launch.args.push('--config', value);
@@ -730,9 +734,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     else channelTools.unregister(run.runId);
   }
   // A bot's chat (docs/bots.md, section 3): its system prompt joins the launch's, and a Claude Code bot's apps join the
-  // --mcp-config list, which stays last.
+  // --mcp-config list, which stays last. Any other channel is told of Trace's skill the same way (a bot's prompt has it).
   const bot = side ? null : ownBot;
   let args = launch.args;
+  if (skill && !bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) args = withBotPrompt(config.engine, args, skillNote(skill), (text) => codexInstructions(run.cwd, text));
   if (bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) {
     args = withBotPrompt(config.engine, args, bots!.promptFor(bot), (text) => codexInstructions(run.cwd, text));
     if (config.engine === 'claude' && info.supportsMcpConfig) try { args = withBotApps(args, bot.apps, path.join(storageRoot, 'bots', bot.id)); } catch { /* Started without its apps. */ }
@@ -828,6 +833,7 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
       const memory = autoMemory?.customMemory(run.cwd) ?? null; if (memory) { servers['coding-hub-memory'] = memory.server; instructions = memory.context; }
       // A bot's chat: its system prompt, where the definition takes instructions (docs/bots.md, section 3).
       const bot = config.chat ? bots?.botOfChat(run.sessionId) : null; if (bot) instructions = [bots!.promptFor(bot), instructions].filter(Boolean).join('\n\n');
+      else instructions = [watchNote(), instructions].filter(Boolean).join('\n\n') || null;
       const toolsUrl = channelTools.register(run.runId);
       // Servers given as arguments (codex-toml) name a private file that holds the address, never the address, as Codex's do (prepareLaunch).
       let toolsEnv: Record<string, string> | null = toolsUrl ? { CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } : null;
@@ -1975,6 +1981,7 @@ else app.whenReady().then(() => {
     runner: () => { const held = runner(); return held instanceof BackgroundRunner ? held : null; },
     // A superseded note (a retired lesson) and the retiring note are left out (docs/bots.md, section 12).
     memoryTitles: (key) => liveTitles(hub?.memory.list(key) ?? []),
+    skill: watchNote,
     writeMemory: (key, title, content, supersedes) => { if (!hub) return; refuseDataWrite(); return (hub.execute({ action: 'memory-write', project: key, title: title.slice(0, 200), content: content.slice(0, 60000), author: 'human', ...(supersedes ? { supersedes } : {}) }) as MemoryNote).id; },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
     // Phones that turned alerts on (docs/bots.md, section 14); quiet hours, dedupe and caps are the bots' (bots/notify.ts).
