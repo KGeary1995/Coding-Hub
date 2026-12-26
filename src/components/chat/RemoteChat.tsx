@@ -162,8 +162,11 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const commands = useMemo(() => commanding ? chatCommands({ engine, agent, reported: chat.commands, aside: false, remote: true }) : [], [commanding, engine, agent, chat.commands]);
   /** A line under the box about a command (one that works only on the computer, chosen); gone once the message changes. */
   const [commandNote, setCommandNote] = useState(''); useEffect(() => setCommandNote(''), [text]);
+  const [sendingFile, setSendingFile] = useState(false);
   /** `again`: a held message or Send again's, sent as written (with its images); the box is left as it is. Whether the computer took it. */
   const submit = async (again?: ChatDraft): Promise<boolean> => {
+    // Enter waits as the Send button does: the file belongs to this message.
+    if (!again && sendingFile) return false;
     // The box stays open while it goes: only this version leaves it once taken, even if the view was drawn again meanwhile.
     const submitted = again ?? { text: full, images }; const message = submitted.text.trim(); const attached = submitted.images; const finish = () => { if (!again) draftSent(draftKey, submitted); };
     if (wakes && wake) { if (sending || (!message && !attached.length)) return false; setSending(true); setError(''); pinned.current = true; try { await wake(message, attached); finish(); return true; } catch (e) { setError((e as Error).message); return false; } finally { setSending(false); } }
@@ -208,7 +211,6 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   useLayoutEffect(() => { const area = input.current; if (area) { area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight + area.offsetHeight - area.clientHeight, 220) + 'px'; } }, [text]);
   const stop = () => { if (!runId) return; void act(table ? { action: 'table-stop', sessionId, runId } : { action: 'interrupt', sessionId, runId }); };
   /** Any file: a picture as a picture, another sent to the computer first, which says where it kept it. */
-  const [sendingFile, setSendingFile] = useState(false);
   const attach = async (chosen: Blob[]) => {
     setError(''); setSendingFile(true);
     const taken = await takeFiles(chosen, (item) => sendFile(item, (name, data) => { if (!live || !runId) throw new Error('Files can be attached once this chat runs. Send a message first.'); return send({ action: 'attach', sessionId, runId, name, data }); }));

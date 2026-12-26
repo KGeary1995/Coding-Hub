@@ -156,13 +156,14 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   useFollowOnResize(scroller, pinned, child);
 
   /** Any file: a picture as a picture, another by where it is on this computer; one that is nowhere (a paste) is kept by Trace first. */
+  const [adding, setAdding] = useState(false);
   const attach = async (chosen: Blob[]) => {
-    setError('');
+    setError(''); setAdding(true);
     const taken = await takeFiles(chosen, async (item) => pathHere(item) ?? await sendFile(item, async (name, data) => {
       if (!running || !session.runId || !window.codingHub) throw new Error('Start the chat first to paste a file that is not saved on this computer.');
       const kept = await window.codingHub.chat({ action: 'attach', sessionId: session.id, runId: session.runId, name, data }); if (!kept.ok) throw new Error(kept.error.message); return kept.value;
     }));
-    setImages((current) => [...current, ...taken.images].slice(0, 10)); if (taken.files.length) setFiles((current) => [...new Set([...current, ...taken.files])].slice(0, MAX_FILES)); if (taken.problem) setError(taken.problem);
+    setAdding(false); setImages((current) => [...current, ...taken.images].slice(0, 10)); if (taken.files.length) setFiles((current) => [...new Set([...current, ...taken.files])].slice(0, MAX_FILES)); if (taken.problem) setError(taken.problem);
   };
   /** A side question (T3 Code's side chats): a Claude or Codex chat, not at a Round Table, once it has saved a reply to copy. */
   const side = useSideChats((state) => state.sides[session.id] ?? null);
@@ -189,7 +190,8 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
    * held message's effect below then gives its message back to the box, since it is no longer there.
    */
   const send = async (again?: { text: string; images: ChatImage[] }): Promise<false | void> => {
-    if (bot?.held) return false;
+    // Enter waits, as the Send button does, for a file still being kept: it belongs to this message.
+    if (bot?.held || (adding && again === undefined)) return false;
     // A bot's chat that is stopped: the host starts it and sends the message, which the thread shows from the chat's own event.
     if (wakes && bot?.wake) {
       const message = (again?.text ?? full).trim(); const attached = again === undefined ? images : again.images; if (!message && !attached.length) return;
@@ -426,7 +428,7 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {/* At a table the bar's Stop is the one (it stays in the folded bar too): two read as two different stops (1.72). */}
         {busy && !table && !(bot && !running) && <button className="chat-icon stop" aria-label={`Stop ${agent}'s reply`} title={`Stop the reply (${agent} keeps what it has done; Esc in the empty box)`} onClick={interrupt}><Square size={14} /></button>}
-        {(!busy || table || full.trim() || images.length > 0) && <button className="chat-icon send" aria-label="Send" disabled={!writable || reviving || Boolean(seatedAt) || (!full.trim() && !images.length)} onClick={() => void send()}><Send size={16} /></button>}
+        {(!busy || table || full.trim() || images.length > 0) && <button className="chat-icon send" aria-label="Send" disabled={!writable || reviving || adding || Boolean(seatedAt) || (!full.trim() && !images.length)} onClick={() => void send()}><Send size={16} /></button>}
       </div>
     </div>
     <dialog ref={dialog} className="pasted-viewer" onClose={() => setViewing(null)} onClick={(event) => { if (event.target === event.currentTarget) setViewing(null); }}>

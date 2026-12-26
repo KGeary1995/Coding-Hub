@@ -100,7 +100,8 @@ export class CodexStream implements ChatStream {
    * (turn/start, checked with codex-cli 0.172, 2026-12-25). It cannot be told to go back to its own effort, so none is sent then.
    */
   private choice: { model?: string; effort?: string } = {};
-  setModel({ model, effort }: ModelChange) { this.choice = { ...this.choice, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }; this.emit({ type: 'model', ...(model ? { model } : {}), ...(effort !== undefined ? { effort } : {}) }); }
+  /** `effort: null` takes back one not sent yet: a turn has no way to say the default (chat-model.ts sends its level instead). */
+  setModel({ model, effort }: ModelChange) { this.choice = { ...this.choice, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }; if (effort === null) delete this.choice.effort; this.emit({ type: 'model', ...(model ? { model } : {}), ...(effort !== undefined ? { effort } : {}) }); }
   awaiting() { return this.followUps.waiting || this.questions.waiting || this.approvals.size > 0; }
   setPermissions(next: PermissionLevel) {
     const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; }

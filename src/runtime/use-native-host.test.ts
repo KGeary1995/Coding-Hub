@@ -97,6 +97,8 @@ describe('a channel’s folder chosen from another computer or a phone', () => {
       expect(models()[0]).toBe(''); modelTaken(live.id, 'another-run', { model: 'claude-haiku-5-5' }); expect(models()[0]).toBe('');
       modelTaken(live.id, live.runId, { model: 'claude-haiku-5-5' }); expect(models()[0]).toBe('claude-haiku-5-5');
       expect(await remoteSettings({ sessionId: live.id, model: '' })).toMatch(/by its name/);
+      // The effort alone changes for a chat on its agent's own model.
+      modelTaken(live.id, live.runId, { model: '' }); chat.mockClear(); expect(await remoteSettings({ sessionId: live.id, effort: 'high' })).toBeUndefined(); expect(chat).toHaveBeenLastCalledWith({ action: 'model', sessionId: live.id, runId: live.runId, effort: 'high' });
       expect(await remoteSettings({ sessionId: stopped.id, model: 'gpt-6.2-sol' })).toBeUndefined(); expect(models()[1]).toBe('gpt-6.2-sol');
       expect(await remoteSettings({ sessionId: terminal.id, model: 'claude-haiku-5-5' })).toMatch(/only while the channel is stopped/); expect(chat).toHaveBeenCalledTimes(1);
     } finally { vi.unstubAllGlobals(); }

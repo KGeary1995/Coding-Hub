@@ -495,7 +495,7 @@ export async function remoteSettings(change: RemoteChannelChange): Promise<strin
   const effort = change.effort !== undefined ? change.effort : current;
   if (model === config.model && current === effort) return undefined;
   // A running chat of the three takes both as its own menu gives them (ModelMenu); by name, as there is no going back to a default while it runs.
-  if (now.status === 'running' && isChatRun(config) && config.engine !== 'custom') return !model ? 'Choose a model by its name while the chat is running.' : await changeModel(now.id, { ...(model !== config.model ? { model } : {}), ...(current !== effort ? { effort } : {}) }) ?? undefined;
+  if (now.status === 'running' && isChatRun(config) && config.engine !== 'custom') return !model && model !== config.model ? 'Choose a model by its name while the chat is running.' : await changeModel(now.id, { ...(model !== config.model ? { model } : {}), ...(current !== effort ? { effort } : {}) }) ?? undefined;
   if (now.status === 'running' || now.status === 'starting') return `The ${config.engine === 'codex' || config.engine === 'claude' ? 'model and reasoning effort change' : 'model changes'} only while the channel is stopped. Stop it, then choose again.`;
   useWorkspaceStore.getState().updateConfig(now.id, config.engine === 'codex' ? { ...config, model, reasoningEffort: effort } : config.engine === 'claude' ? { ...config, model, effort: effort ?? undefined } : { ...config, model });
   return undefined;

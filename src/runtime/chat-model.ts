@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { modelChoices, modelLabel, withModel, type ModelChoice } from '../../shared/model-name';
 import type { ModelChange } from '../../shared/chat';
-import { isAgentConfig, isChatRun, type AgentConfig } from '../../shared/types';
+import { isAgentConfig, isChatRun, type AgentConfig, type Session } from '../../shared/types';
 import type { CodexDefaults, CodexModelCatalog, GeminiModelCatalog } from '../../shared/workbench';
+import { channelDirectory } from '../state/channel-names';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { useClaudeModels } from './use-claude-models';
 import { workbench } from './workbench';
@@ -10,6 +11,14 @@ import { workbench } from './workbench';
 /** The agent took a change of model or effort while it runs: kept with the channel, so a restart goes on with it. */
 export function modelTaken(sessionId: string, runId: string, change: ModelChange) {
   useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === sessionId && session.runId === runId && isAgentConfig(session.config) ? { ...session, config: withModel(session.config, change) } : session) }));
+}
+
+/** The level Codex starts `model` (else the channel's) at: the person's own in its settings where the model has it, else the model's. Empty when it cannot be read. */
+async function codexDefaultEffort(session: Session, model?: string): Promise<string> {
+  if (session.config.engine !== 'codex') return '';
+  const catalog = await workbench<CodexModelCatalog>({ action: 'codex-models', directory: channelDirectory(session, useWorkspaceStore.getState().rootDirectory), profileId: session.config.accountProfileId }).catch(() => null);
+  const id = model || session.config.model || catalog?.defaults?.model; const found = catalog?.models.find((item) => id ? item.model === id : item.isDefault);
+  const own = catalog?.defaults?.effort; return (own && found?.reasoningEfforts.includes(own) ? own : found?.defaultEffort) ?? '';
 }
 
 /**
@@ -22,7 +31,14 @@ export async function changeModel(sessionId: string, change: ModelChange): Promi
   if (session.status === 'starting') return 'The chat is still starting. Try again in a moment.';
   if (session.status !== 'running') { useWorkspaceStore.getState().updateConfig(sessionId, withModel(session.config, change)); return null; }
   if (!isChatRun(session.config) || !session.runId || !window.codingHub) return 'The model changes only while the channel is stopped.';
-  const result = await window.codingHub.chat({ action: 'model', sessionId, runId: session.runId, ...change }).catch(() => null);
+  const { runId } = session;
+  // Codex keeps a level once a turn had it, and takes no "default": the default's own level goes instead.
+  if (session.config.engine === 'codex' && change.effort === null) {
+    const level = await codexDefaultEffort(session, change.model);
+    if (!level && !change.model) return 'Choose an effort by its name while the chat is running.';
+    if (level) change = { ...change, effort: level };
+  }
+  const result = await window.codingHub.chat({ action: 'model', sessionId, runId, ...change }).catch(() => null);
   return result?.ok ? null : result?.error.message ?? 'Trace could not change the model.';
 }
 
