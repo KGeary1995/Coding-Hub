@@ -261,10 +261,18 @@
 .chat-model-menu .tr-menu-row { position: sticky; bottom: -4px; margin: 4px -4px -4px; flex-wrap: wrap; gap: 6px; padding: 8px 12px 10px; border-top: 1px solid var(--tr-line-faint); background: var(--tr-card); }
 .chat-model-menu .tr-menu-row-label { flex-basis: 100%; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .chat-model-menu .tr-menu-choices { flex-wrap: wrap; }
-/* Under 760 px the model keeps only its icon, so the message box keeps its width. */
-@container (max-width: 760px) { .chat-model { width: 40px; justify-content: center; padding: 0; } .chat-model-words, .chat-model > svg:last-child { display: none; } }
+/* Beside the message box (a chat under 420 px tall) the model keeps only its icon under 760 px, so the box keeps its width; on the row under it, under 660 px. */
+@container ((max-width: 760px) and (not (min-height: 420px))) or (max-width: 660px) { .chat-model { width: 40px; justify-content: center; padding: 0; } .chat-model-words, .chat-model > svg:last-child { display: none; } }
 @container (max-width: 420px) { .chat-permissions-wrap > select.chat-permissions { width: 40px; padding: 0; color: transparent; } .chat-permissions option { color: var(--tr-fg); } .chat-permissions-wrap > svg { left: 13px; } }
 @container (max-width: 300px) { .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions-wrap) textarea { flex-basis: calc(100% - 48px); } }
+/* A chat with the height for it: the box takes a row of its own, two lines tall, and its buttons stand under it with Stop and
+   Send at the right, as in Claude's and ChatGPT's apps (after 1.101.0; one row left it half the width). A shorter chat, a
+   bot's chat (two buttons) and the phone keep one row. */
+@container (min-height: 420px) {
+  .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; }
+  .chat-input-row:has(> .chat-permissions-wrap) textarea { order: -1; flex: 1 0 100%; min-height: 64px; }
+  .chat-input-row:has(> .chat-permissions-wrap) textarea + .chat-icon { margin-left: auto; }
+}
 .chat-input-row textarea { flex: 1; min-height: 40px; resize: none; padding: 8px 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg-strong); font: 400 14px/22px var(--tr-font-ui); }
 .chat-input-row textarea::placeholder { color: var(--tr-fg-faint); opacity: 1; }
 /* A long hint stays on one line in a narrow tile: wrapped, it made the empty box grow and show a scroll bar. */

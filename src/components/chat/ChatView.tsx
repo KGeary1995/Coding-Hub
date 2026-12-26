@@ -126,7 +126,8 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   const { quote, note } = useQuoteInto(input, text, setText);
   useEffect(() => { if (viewing) dialog.current?.showModal(); else dialog.current?.close(); }, [viewing]);
   // An empty box takes the stylesheet's height, which a short tile lowers to 32 px: a height set here stayed at what it was measured at.
-  useLayoutEffect(() => { const area = input.current; if (!area) return; if (!text) { area.style.height = ''; return; } area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight, 220) + 'px'; }, [text]);
+  // With its border, which scrollHeight leaves out: 2 px short, it showed a scroll bar beside text that fits.
+  useLayoutEffect(() => { const area = input.current; if (!area) return; if (!text) { area.style.height = ''; return; } area.style.height = 'auto'; area.style.height = Math.min(area.scrollHeight + area.offsetHeight - area.clientHeight, 220) + 'px'; }, [text]);
 
   const showable = hidden.some(Boolean);
   const plannerId = table?.planner?.sessionId ?? record?.planner ?? null; const plannerSession = hidden.find((item) => item?.id === plannerId) ?? null;
