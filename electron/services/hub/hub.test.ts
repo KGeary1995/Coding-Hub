@@ -172,6 +172,14 @@ describe('shared handoff memory and Drive mirror', () => {
     fs.rmSync(folder, { recursive: true }); local.write('work', 'Later', 'Body', 'claude'); expect(await drive.keep('work', true, 'MacBook')).toEqual({ left: null }); expect(await drive.place('work')).toEqual({ here: true, by: null }); await expect(drive.keep('work', false, 'MacBook')).rejects.toThrow('was not found'); expect((await drive.place('work')).here).toBe(true);
     fs.mkdirSync(folder); fs.writeFileSync(path.join(local.root, 'work', KEPT_FILE), '{'); await drive.syncLater('work'); expect(fs.readdirSync(path.join(base, 'work'))).toEqual([KEPT_FILE]);
   });
+  it('offers and resolves no conflict on another computer once a project is kept out of Drive, so its version is not put there', async () => {
+    const { root } = setup(); const folder = path.join(root, 'drive'); fs.mkdirSync(folder); const prefs = () => ({ ...DEFAULT_PREFERENCES, driveDirectory: folder }); const remote = new MemoryService(path.join(folder, 'AI-Coding-Hub-Memory'));
+    const mac = new DriveMirror(new MemoryService(path.join(root, 'mac')), prefs); const local = new MemoryService(path.join(root, 'pc')); const pc = new DriveMirror(local, prefs);
+    const note = local.write('clinic', 'Same id', 'Private here', 'claude'); remote.import({ ...note, content: 'There' }); const [shown] = await pc.conflicts('clinic'); expect(shown.id).toBe(note.id);
+    // The page still shows the conflict when the other computer turns the switch on.
+    await mac.keep('clinic', true, 'MacBook'); remote.import({ ...note, content: 'There' }); expect(await pc.conflicts('clinic')).toEqual([]);
+    await expect(pc.resolve('clinic', shown.id, shown.localHash, shown.remoteHash)).rejects.toThrow('Conflict changed'); expect(remote.list('clinic').map((item) => item.content)).toEqual(['There']); expect(local.note('clinic', note.id)?.content).toBe('Private here');
+  });
   it('blanks patient numbers in a note whoever writes it', () => {
     const { root } = setup(); const memory = new MemoryService(path.join(root, 'memory')); const note = memory.write('clinic', 'Open item: rerun 123456', 'Filed chart 123456 at 10:42.', 'gemini'); expect(note).toMatchObject({ title: 'Open item: rerun ######', content: 'Filed chart ###### at 10:42.' }); expect(fs.readFileSync(path.join(memory.root, 'clinic', note.id + '.json'), 'utf8')).not.toContain('123456');
   });

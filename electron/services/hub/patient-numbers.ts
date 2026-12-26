@@ -14,8 +14,13 @@ export function patientNumbers(text: string): string[] {
   const found = new Set<string>(); for (const label of LABELS) for (const [, list] of text.matchAll(label)) for (const [number] of list.matchAll(/\d{4,12}/g)) found.add(number);
   return [...found];
 }
-/** Each text with every number that any of them labels as a patient's written as "#", one for each digit. */
+const blanked = (number: string) => '#'.repeat(number.length);
+/**
+ * Each text with every number that any of them labels as a patient's written as "#", one for each digit. A labelled number
+ * goes as it was found, even joined to its word ("MRN123456", "chart_123456.pdf"); elsewhere only when it stands alone.
+ */
 export function blankPatientNumbers(...texts: string[]): string[] {
   const numbers = patientNumbers(texts.join('\n\n')); if (!numbers.length) return texts;
-  const any = new RegExp(String.raw`(?<![\w.])(?:${numbers.join('|')})(?!\w)`, 'g'); return texts.map((text) => text.replace(any, (number) => '#'.repeat(number.length)));
+  const any = new RegExp(String.raw`(?<![\w.])(?:${numbers.join('|')})(?!\w)`, 'g');
+  return texts.map((text) => LABELS.reduce((out, label) => out.replace(label, (match: string, list: string) => match.slice(0, match.length - list.length) + list.replace(/\d{4,12}/g, blanked)), text).replace(any, blanked));
 }

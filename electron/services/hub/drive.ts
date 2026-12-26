@@ -106,9 +106,11 @@ export class DriveMirror {
     }));
     return left;
   }
+  /** Notes that differ here and on Drive. None for a project kept out of Drive, by this computer or another: resolving one (which asks here again first) would put this computer's version on Drive. */
   async conflicts(project: string): Promise<MemoryConflict[]> {
     if (await keptBy(await this.local.directoryLater(project)) !== null) return [];
-    const mirror = await this.mirror(); const [mine, theirs] = await Promise.all([this.local.listLater(project), mirror.listLater(project)]);
+    const mirror = await this.mirror(); if (await keptBy(await mirror.directoryLater(project)) !== null) return [];
+    const [mine, theirs] = await Promise.all([this.local.listLater(project), mirror.listLater(project)]);
     const local = new Map(mine.map((note) => [note.id, note]));
     return theirs.filter((note) => local.has(note.id) && hash(local.get(note.id)!) !== hash(note)).map((remote) => ({ id: remote.id, local: local.get(remote.id)!, remote, localHash: hash(local.get(remote.id)!), remoteHash: hash(remote) }));
   }
