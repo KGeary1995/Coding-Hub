@@ -5,6 +5,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { HubService } from './service';
 import { defaultDriveDirectory } from './preferences';
+
+/** Stands in for the system's encryption. */
+const cipher = { available: () => true, encrypt: (text: string) => Buffer.from(text).reverse().toString('base64'), decrypt: (value: string) => Buffer.from(value, 'base64').reverse().toString() };
 import { mainStalls } from '../storage/host-health';
 import { DEFAULT_PREFERENCES, type HubPreferences, type MemoryNote, type UsageRecord } from '../../../shared/hub';
 import { SYNC_FOLDER } from './device-sync';
@@ -25,10 +28,10 @@ describe('installing project memory', () => {
 });
 
 describe('Drive sync from the hub', () => {
-  /** A hub whose Drive folder is a temporary one (never the person's real Drive), or none. */
-  function hub(drive: boolean) {
-    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const folder = path.join(root, 'drive'); if (drive) fs.mkdirSync(folder);
-    const service = new HubService(path.join(root, 'hub'));
+  /** A hub whose Drive folder is a temporary one (never the person's real Drive), or none. `yes`: projects someone has said yes to. */
+  function hub(drive: boolean, yes = ['shared', 'other']) {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const folder = path.join(root, 'drive'); if (drive) for (const project of yes) fs.mkdirSync(path.join(folder, 'AI-Coding-Hub-Memory', project), { recursive: true });
+    const service = new HubService(path.join(root, 'hub'), cipher);
     // A note write starts a Drive sync the test need not wait for: removing the folder under it left the folder behind.
     cleanup.push(async () => { await service.drain(5000); service.close(); fs.rmSync(root, { recursive: true, force: true }); });
     service.execute({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, driveDirectory: drive ? folder : '' } });
@@ -64,6 +67,29 @@ describe('Drive sync from the hub', () => {
     service.execute({ action: 'memory-write', project: 'shared', title: 'Handoff', content: 'Body', author: 'human' }); await service.syncProject('shared'); tracked().clear();
     expect(await service.executeAsync({ action: 'memory-list', project: 'shared' })).toHaveLength(1); expect(tracked().has('shared')).toBe(true);
     expect(await service.executeAsync({ action: 'memory-projects' })).toEqual([expect.objectContaining({ key: 'shared', notes: 1 })]);
+  });
+  it('asks before a project first syncs: nothing goes to Drive by any way until Sync it, and a kept or a chosen project is not asked about', async () => {
+    const { service, copy } = hub(true, ['chosen']); service.projectName = (project) => project === 'fresh-0123456789' ? 'Fresh folder' : null;
+    const written = ['fresh-0123456789', 'bare-0123456789', 'chosen', 'kept'].map((project) => service.memory.write(project, 'Handoff', 'Body', 'gemini'));
+    for (const note of written) service.trackProject(note.project); await service.executeAsync({ action: 'memory-keep', project: 'kept', on: true });
+    await service.drain(5000); await (service as unknown as { tick(): Promise<void> }).tick();
+    expect(written.map((note) => fs.existsSync(copy(note)))).toEqual([false, false, true, false]);
+    await expect(service.executeAsync({ action: 'drive-sync', project: 'fresh-0123456789' })).rejects.toThrow('does not sync with Google Drive yet');
+    expect(await service.executeAsync({ action: 'memory-undecided' })).toEqual([{ project: 'fresh-0123456789', name: 'Fresh folder' }, { project: 'bare-0123456789', name: 'bare' }]);
+    await service.executeAsync({ action: 'memory-choose', project: 'fresh-0123456789' }); await service.drain(5000); expect(fs.existsSync(copy(written[0]))).toBe(true);
+    expect(await service.executeAsync({ action: 'memory-undecided' })).toEqual([{ project: 'bare-0123456789', name: 'bare' }]);
+  });
+  it('gives the key and the recovery code only to the host: neither is in an answer or an error, and another computer’s key is checked', async () => {
+    const { service } = hub(true); const answers: unknown[] = []; const ask = async (request: object) => { try { answers.push(await service.executeAsync(request)); } catch (error) { answers.push((error as Error).message); } return answers.at(-1); };
+    await ask({ action: 'memory-lock-set', on: true }); let code = ''; service.showCode = async (value) => { code = value; }; await ask({ action: 'memory-lock-show' }); expect(code).toMatch(/^([0-9A-Z]{4}-){13}[0-9A-Z]{4}$/);
+    expect(await ask({ action: 'memory-lock' })).toMatchObject({ on: true, state: 'on', available: true });
+    // A second computer: asks the linked ones, and refuses a key that is not the one Drive names.
+    const other = hub(false).service; other.execute({ action: 'save-preferences', preferences: { ...DEFAULT_PREFERENCES, driveDirectory: service.preferences().driveDirectory } });
+    const second = async (request: object) => { try { answers.push(await other.executeAsync(request)); } catch (error) { answers.push((error as Error).message); } return answers.at(-1); };
+    expect(await second({ action: 'memory-lock-fetch' })).toContain('No other computer is linked'); other.askComputers = async () => Buffer.alloc(32, 7); expect(await second({ action: 'memory-lock-fetch' })).toContain('another key');
+    expect(await second({ action: 'memory-lock-code', code: code.replace(/^./, (letter) => letter === '0' ? '1' : '0') })).toContain('not a recovery code'); expect(await second({ action: 'memory-lock' })).toMatchObject({ on: true, state: 'needs-key' });
+    other.askComputers = async (id) => service.keys.key(id)!; expect(await second({ action: 'memory-lock-fetch' })).toBeNull(); expect(await second({ action: 'memory-lock' })).toMatchObject({ on: true, state: 'on' });
+    await service.drain(5000); const said = JSON.stringify(answers); const key = service.keys.currentKey()!; for (const secret of [code, code.replaceAll('-', ''), code.slice(0, 9), key.toString('base64'), key.toString('hex')]) expect(said.includes(secret)).toBe(false);
   });
   it('saves several notes with one Drive sync per project, and says how many were saved when one fails', async () => {
     const { service, copy } = hub(true); const sync = vi.spyOn(service, 'syncProject');

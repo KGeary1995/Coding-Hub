@@ -6,6 +6,9 @@ import { DEFAULT_PREFERENCES, type HubPreferences, type HubRequest, type HubResp
 import { ConfigService, readConfig, updateConfig } from './config';
 import { MemoryService, projectSchema } from './memory';
 import { DriveMirror } from './drive';
+import { MemoryKeys } from './memory-keys';
+import { codeOf, keyIdOf } from './sealed-notes';
+import type { SecretCipher } from '../remote/screen-sharing';
 import { commitStatus } from './commit-status';
 import { memoryEntries, projectConfigRoot, projectMemoryKey, useAutomaticKey } from './auto-memory';
 import { HubError } from '../cli/engine-adapter';
@@ -49,6 +52,10 @@ export const hubRequestSchema = z.discriminatedUnion('action', [
   ...(['usage', 'catalog', 'preferences', 'drive-status', 'device-sync-status', 'device-sync-now', 'synced-projects'] as const).map((action) => z.object({ action: z.literal(action) }).strict()),
   z.object({ action: z.literal('drive-sync'), project: projectSchema }).strict(), z.object({ action: z.literal('memory-place'), project: projectSchema }).strict(),
   z.object({ action: z.literal('memory-keep'), project: projectSchema, on: z.boolean() }).strict(),
+  z.object({ action: z.literal('memory-choose'), project: projectSchema }).strict(), z.object({ action: z.literal('memory-lock-set'), on: z.boolean() }).strict(),
+  z.object({ action: z.literal('memory-lock-code'), code: z.string().min(1).max(200) }).strict(), z.object({ action: z.literal('memory-strangers'), project: projectSchema }).strict(),
+  z.object({ action: z.literal('memory-bring-in'), project: projectSchema, ids: z.array(z.uuid()).min(1).max(5000) }).strict(),
+  ...(['memory-undecided', 'memory-lock', 'memory-lock-fetch', 'memory-lock-show'] as const).map((action) => z.object({ action: z.literal(action) }).strict()),
 ]);
 export class HubService {
   readonly configs = new ConfigService();
@@ -67,15 +74,23 @@ export class HubService {
   }
   /** Syncs started by trackProject or syncProject, so quitting can let a session's last summary reach Drive. */
   private pending = new Set<Promise<void>>();
+  /** Goes through the notes on Drive after encryption was turned on or off, without the request waiting for it. */
+  private sweepSoon() { void this.drive.sweep(this.held).then(() => {}, () => { /* The next tick goes on with it. */ }).then(() => { for (const project of this.projects) this.trackProject(project); }); }
   /** Waits up to `limit` milliseconds for those syncs: call after AutoMemory.drain, before close(). */
   async drain(limit: number) { await Promise.race([Promise.allSettled([...this.pending]), new Promise((resolve) => setTimeout(resolve, limit).unref?.())]); }
   private interval: ReturnType<typeof setInterval>;
   telemetry: TelemetryService | null = null;
   readonly catalog: PublishedCatalogService;
-  constructor(root: string) {
+  /** Set by main.ts: a project's name for the person (its folder's, its bot's), or null; asking the linked computers for the key with this id; and showing the recovery code in a dialog of the host's, so it never reaches the window. */
+  projectName: (project: string) => string | null = () => null;
+  askComputers: ((keyId: string) => Promise<Buffer>) | null = null;
+  showCode: ((code: string) => Promise<void>) | null = null;
+  readonly keys: MemoryKeys;
+  /** `cipher`: the system's encryption, for the key of encrypted notes on Drive. */
+  constructor(root: string, cipher: SecretCipher | null = null) {
     fs.mkdirSync(root, { recursive: true, mode: 0o700 }); this.preferencesPath = path.join(root, 'preferences.json');
     this.rules = new RulesService(root); this.catalog = new PublishedCatalogService(root);
-    this.memory = new MemoryService(path.join(root, 'memory')); this.drive = new DriveMirror(this.memory, () => this.preferences());
+    this.memory = new MemoryService(path.join(root, 'memory')); this.keys = new MemoryKeys(root, cipher); this.drive = new DriveMirror(this.memory, () => this.preferences(), this.keys);
     this.devices = new DeviceSync(root, () => this.preferences(), (preferences) => this.execute({ action: 'save-preferences', preferences }), this.rules,
       // Every run, Gemini CLI's too: device sync keeps Gemini records out of `<id>.json` (an older Trace refuses that whole
       // file for one record it does not know) and writes them to `<id>.gemini.json` instead. Without a usage store (usage.db
@@ -91,6 +106,7 @@ export class HubService {
     if (this.ticking || this.held()) return; this.ticking = true;
     try {
       for (const project of [...this.projects]) { if (this.held()) return; try { await this.drive.syncLater(project); } catch { /* Offline sync retries; originals remain local. */ } }
+      if (this.held()) return; try { await this.drive.sweep(this.held); } catch { /* Offline, or the key is not here: the next tick retries. */ }
       // Labelled for the stall record: device sync reads and writes the Drive folder synchronously.
       if (this.held()) return; try { timed('hub-tick', () => this.devices.sync()); } catch { /* Reported in Settings; the next tick retries. */ }
     } finally { this.ticking = false; }
@@ -133,6 +149,15 @@ export class HubService {
       case 'drive-sync': this.projects.add(request.project); return this.drive.syncLater(request.project);
       case 'memory-place': return this.drive.place(request.project);
       case 'memory-keep': { const kept = await this.drive.keep(request.project, request.on, this.devices.machine.name); this.trackProject(request.project); return kept; }
+      case 'memory-choose': await this.drive.choose(request.project); this.trackProject(request.project); return null;
+      case 'memory-undecided': return (await this.drive.undecided([...this.projects])).map((project) => ({ project, name: this.projectName(project) ?? project.replace(/-[0-9a-f]{10}$/, '') }));
+      case 'memory-lock': return this.drive.lock();
+      case 'memory-lock-set': await (request.on ? this.drive.lockOn() : this.drive.lockOff()); this.sweepSoon(); return null;
+      case 'memory-lock-code': await this.drive.enterCode(request.code); this.sweepSoon(); return null;
+      case 'memory-lock-fetch': { const id = await this.drive.missingKey(); if (!this.askComputers) throw new HubError('MEMORY_KEY_NONE', 'No other computer is linked here. Enter the recovery code instead.'); const key = await this.askComputers(id); if (keyIdOf(key) !== id) throw new HubError('MEMORY_KEY_WRONG', 'The other computer sent another key, so it was not used.'); await this.drive.adopt(key); this.sweepSoon(); return null; }
+      case 'memory-lock-show': { const key = this.keys.currentKey(); if (!key || !this.showCode) throw new HubError('MEMORY_KEY_NONE', 'This computer has no key to show.'); await this.showCode(codeOf(key)); return null; }
+      case 'memory-strangers': return this.drive.strangers(request.project);
+      case 'memory-bring-in': { const imported = await this.drive.bringIn(request.project, request.ids); this.trackProject(request.project); return { imported }; }
       // This computer's Git origins are read first (in the background), so its own projects are not offered to clone.
       case 'synced-projects': return this.devices.syncedProjects();
       default: return this.execute(request);
@@ -151,7 +176,7 @@ export class HubService {
       case 'add-server': this.configs.add(request); return null;
       case 'memory-key': return projectMemoryKey(request.directory);
       // Git and the Drive folder are read asynchronously: the IPC handler awaits them (see executeAsync).
-      case 'memory-commits': case 'memory-list': case 'memory-items': case 'memory-projects': case 'drive-conflicts': case 'drive-resolve': case 'drive-sync': case 'memory-place': case 'memory-keep': case 'synced-projects': case 'tools-check': throw new HubError('HUB_ASYNC', `${request.action} is answered by executeAsync.`);
+      case 'memory-commits': case 'memory-list': case 'memory-items': case 'memory-projects': case 'drive-conflicts': case 'drive-resolve': case 'drive-sync': case 'memory-place': case 'memory-keep': case 'memory-choose': case 'memory-undecided': case 'memory-lock': case 'memory-lock-set': case 'memory-lock-code': case 'memory-lock-fetch': case 'memory-lock-show': case 'memory-strangers': case 'memory-bring-in': case 'synced-projects': case 'tools-check': throw new HubError('HUB_ASYNC', `${request.action} is answered by executeAsync.`);
       // The note is saved here at once; Drive gets it in the background (offline notes sync on the next retry).
       case 'memory-write': { const note = this.memory.write(request.project, request.title, request.content, request.author, request.supersedes); this.trackProject(request.project); return note; }
       // One Drive sync per project for the lot. Notes saved before a failure stay saved, and the message says how many.
