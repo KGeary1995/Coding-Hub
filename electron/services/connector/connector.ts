@@ -39,7 +39,7 @@ const ACCESS = 3;
 /** The makers whose assistants may sign in; the relay checks too, and is not relied on. */
 const DOMAINS = ['claude.ai', 'chatgpt.com'];
 const assistantSchema = z.object({ id: z.uuid(), name: z.string().min(1).max(60), domain: z.string().max(253), added: z.iso.datetime(), lastUsed: z.iso.datetime().nullable(), projects: z.array(z.string().max(4096)).max(200),
-  control: z.array(z.string().max(4096)).max(200).default([]), unasked: z.array(z.object({ directory: z.string().max(4096), until: z.iso.datetime(), full: z.boolean().default(false) }).strict()).max(200).default([]), full: z.boolean().default(false), accounts: z.array(z.string().max(100)).max(60).nullable().default(null) }).strict();
+  control: z.array(z.string().max(4096)).max(200).default([]), unasked: z.array(z.object({ directory: z.string().max(4096), until: z.iso.datetime(), full: z.boolean().default(false) }).strict()).max(200).default([]), full: z.boolean().default(false), alone: z.boolean().default(false), accounts: z.array(z.string().max(100)).max(60).nullable().default(null) }).strict();
 /** `key`: the private key, only as the system encrypts it (safeStorage). */
 const fileSchema = z.object({ enabled: z.boolean(), host: z.string().max(253).nullable(), publicKey: z.string().max(100).nullable(), key: z.string().max(4096).nullable(), assistants: z.array(assistantSchema).max(20), agreed: z.number().int().default(1) }).strict();
 type Saved = z.infer<typeof fileSchema>;
@@ -69,7 +69,7 @@ export const connectorSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('connector-status') }).strict(), z.object({ action: z.literal('connector-key') }).strict(),
   z.object({ action: z.literal('connector-address'), address: z.string().max(400) }).strict(), z.object({ action: z.literal('connector-enable'), enabled: z.boolean() }).strict(),
   z.object({ action: z.literal('connector-sign-in'), open: z.boolean() }).strict(), z.object({ action: z.literal('connector-project'), id: z.uuid(), directory: z.string().min(1).max(4096), access: z.enum(['off', 'read', 'control']) }).strict(),
-  z.object({ action: z.literal('connector-unasked'), id: z.uuid(), directory: z.string().min(1).max(4096), on: z.boolean(), full: z.boolean().optional() }).strict(), z.object({ action: z.literal('connector-accounts'), id: z.uuid(), accounts: z.array(z.string().min(1).max(100)).max(60).nullable() }).strict(), z.object({ action: z.literal('connector-full'), id: z.uuid(), on: z.boolean() }).strict(),
+  z.object({ action: z.literal('connector-unasked'), id: z.uuid(), directory: z.string().min(1).max(4096), on: z.boolean(), full: z.boolean().optional() }).strict(), z.object({ action: z.literal('connector-accounts'), id: z.uuid(), accounts: z.array(z.string().min(1).max(100)).max(60).nullable() }).strict(), z.object({ action: z.literal('connector-full'), id: z.uuid(), on: z.boolean() }).strict(), z.object({ action: z.literal('connector-alone'), id: z.uuid(), on: z.boolean() }).strict(),
   z.object({ action: z.literal('connector-disconnect'), id: z.uuid() }).strict(), z.object({ action: z.literal('connector-remove') }).strict(),
 ]) satisfies z.ZodType<Exclude<ConnectorRequest, { action: 'connector-decide' }>>;
 export const decideSchema = z.object({ action: z.literal('connector-decide'), id: z.uuid(), allow: z.boolean() }).strict();
@@ -173,6 +173,7 @@ export class Connector {
       case 'connector-unasked': this.unask(request.id, request.directory, request.on, request.full === true); break;
       case 'connector-accounts': { const { accounts } = request; const real = new Set(this.host.accounts().map((item) => item.id)); this.change(request.id, () => ({ accounts: accounts && [...new Set(accounts)].filter((id) => real.has(id)) })); break; }
       case 'connector-full': this.change(request.id, (item) => ({ full: request.on, ...(request.on ? {} : { unasked: item.unasked.map((one) => ({ ...one, full: false })) }) })); break;
+      case 'connector-alone': this.change(request.id, () => ({ alone: request.on })); break;
       // Trace forgets it first, so it ends here at once; the relay then ends its sign-in, now or when it is next reached.
       case 'connector-disconnect': this.asks.withdraw(request.id); this.save({ assistants: this.saved.assistants.filter((item) => item.id !== request.id) }); this.sayGrants(); break;
       case 'connector-remove': this.sayNone(); this.stop(); this.saved = EMPTY; fs.rmSync(path.join(this.root, FILE), { force: true }); this.host.changed(); break;
@@ -222,7 +223,7 @@ export class Connector {
     }
     // The code is used up. One sign-in for each maker: connecting again replaces the earlier one, and starts with no project.
     this.endSignIn(); const { domain } = message.client; for (const old of this.saved.assistants) if (old.domain === domain) this.asks.withdraw(old.id); const name = this.plain(message.client.name).slice(0, 60) || domain;
-    const added: ConnectedAssistant = { id: randomUUID(), name, domain, added: new Date().toISOString(), lastUsed: null, projects: [], control: [], unasked: [], full: false, accounts: null };
+    const added: ConnectedAssistant = { id: randomUUID(), name, domain, added: new Date().toISOString(), lastUsed: null, projects: [], control: [], unasked: [], full: false, alone: false, accounts: null };
     this.save({ assistants: [...this.saved.assistants.filter((item) => item.domain !== domain), added] }); this.sayGrants(); this.host.joined(name);
     return { ok: true, value: { grant: added.id } };
   }
@@ -306,7 +307,7 @@ export class Connector {
   /** The projects an assistant may use now. */
   private own(assistant: ConnectedAssistant): Place[] {
     const control = new Set(assistant.control.map(folderKey)); const live = assistant.unasked.filter((item) => Date.parse(item.until) > Date.now()); const unasked = new Set(live.map((item) => folderKey(item.directory))); const full = new Set(live.filter((item) => item.full && assistant.full).map((item) => folderKey(item.directory)));
-    return assistant.projects.filter((directory) => !this.host.refusal(directory)).map((directory) => { const key = folderKey(directory); return { directory, key, name: this.plain(path.basename(directory)) || 'project', control: control.has(key), unasked: control.has(key) && unasked.has(key), unaskedFull: control.has(key) && full.has(key) }; });
+    return assistant.projects.filter((directory) => !this.host.refusal(directory)).map((directory) => { const key = folderKey(directory); return { directory, key, name: this.plain(path.basename(directory)) || 'project', control: control.has(key), unasked: control.has(key) && (assistant.alone || unasked.has(key)), unaskedFull: control.has(key) && (assistant.alone || full.has(key)) }; });
   }
   /** The accounts whose agents it is given. */
   private accountsOf(assistant: ConnectedAssistant) { return this.host.accounts().filter((item) => !assistant.accounts || assistant.accounts.includes(item.id)); }
@@ -358,7 +359,7 @@ export class Connector {
     if (plan.kind === 'message' && !found.chat) no('NO_MESSAGES', 'That channel takes messages from the person only, as its agent runs in a terminal or leads a Round Table. list_channels says which take yours (takesMessages), and open_channel opens one that does.');
     // A question it asks is the person's alone to answer.
     if (plan.kind === 'message' && state === 'waiting for the person') no('WAITING', 'That agent is waiting for the person to answer it, so it takes no message now. Tell the person: only they can answer, in Trace.');
-    if (level === 'full' && plan.kind !== 'stop' && !assistant.full) no('FULL_ACCESS', 'That agent has Full access: it acts without asking anyone. The person has not let you act on such agents (Settings → Phone and computers → Assistants).');
+    if (level === 'full' && plan.kind !== 'stop' && !assistant.full && !assistant.alone) no('FULL_ACCESS', 'That agent has Full access: it acts without asking anyone. The person has not let you act on such agents (Settings → Phone and computers → Assistants).');
     if (plan.level && plan.level !== level) no('LEVEL', `The agent’s permission level changed to ${LEVELS[level]} since the person was asked. Ask again.`);
     return { project, found, level };
   }

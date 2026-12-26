@@ -9,7 +9,7 @@ export async function askConnector(request: ConnectorRequest = { action: 'connec
 export function connectorNote(status: ConnectorStatus | null): string | null {
   if (!status?.preview || status.state !== 'connected' || !status.assistants.length) return null;
   const count = (folders: string[]) => `the agents in ${folders.length} ${folders.length === 1 ? 'project' : 'projects'}`;
-  const said = status.assistants.filter((item) => !item.ended).map(({ name, projects, control, unasked }) => `${name} can ${projects.length === 0 ? 'read nothing yet' : control.length ? `control ${count(control)}${unasked.length ? ' (without asking you in some)' : ''}${projects.length > control.length ? ` and read ${count(projects.filter((folder) => !control.includes(folder)))}` : ''}` : `read ${count(projects)}`}`);
+  const said = status.assistants.filter((item) => !item.ended).map(({ name, projects, control, unasked, alone }) => `${name} can ${projects.length === 0 ? 'read nothing yet' : control.length ? `control ${count(control)}${alone ? ' (without asking you)' : unasked.length ? ' (without asking you in some)' : ''}${projects.length > control.length ? ` and read ${count(projects.filter((folder) => !control.includes(folder)))}` : ''}` : `read ${count(projects)}`}`);
   if (!said.length) return null;
   return `Assistants connected: ${said.join('; ')}. Open Settings to pause or disconnect them.`;
 }

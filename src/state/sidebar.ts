@@ -110,8 +110,8 @@ useWorkspaceStore.subscribe((state, previous) => {
   useSidebar.setState({ finished, ...(gone.length ? { about: kept(sidebar.about), named: kept(sidebar.named) } : {}) });
 });
 
-/** A message's first line as a title: 52 characters at most. */
-export function titleOf(text: string) { const { body, files } = splitFiles(text.trim()); const line = (body.trim() || files.map(fileName).join(', ')).split('\n')[0].trim(); return line.length > 52 ? `${line.slice(0, 50).trimEnd()}…` : line; }
+/** A message's first line as a title: 52 characters at most. The line Trace puts above one from an assistant, a channel or a plugin is not it. */
+export function titleOf(text: string) { const { body, files } = splitFiles(text.trim().replace(/^\[Message from [^\n]*\]\n+/, '')); const line = (body.trim() || files.map(fileName).join(', ')).split('\n')[0].trim(); return line.length > 52 ? `${line.slice(0, 50).trimEnd()}…` : line; }
 /** The first of a chat's messages that says what it is about: "Proceed" does not. */
 export const firstSaid = (messages: readonly string[]) => messages.find((text) => text.trim() && !saysNothing(text)) ?? '';
 /** Remembers what a channel is about; the store is left alone when it already says so. */

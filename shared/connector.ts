@@ -55,10 +55,11 @@ export type ConnectorAccess = 'off' | 'read' | 'control';
  * One assistant the person connected. `projects`: the folders whose channels it may see; none until the person adds one.
  * `control`: those of them where it may also act. `unasked`: where it does so without the person's yes, until when.
  * With its own `full`, that covers agents with Full access too; otherwise each of those is asked about.
- * `full`: it may act on agents with Full access. `accounts`: the only accounts whose agents it is given (ConnectorAccount's
- * ids), null for any. `ended`: its 90 days are over.
+ * `full`: it may act on agents with Full access. `alone` (“Works without me”): wherever it has control it acts without the
+ * person's yes, on agents with Full access too, until they turn it off; `unasked` and `full` then wait unused.
+ * `accounts`: the only accounts whose agents it is given (ConnectorAccount's ids), null for any. `ended`: its 90 days are over.
  */
-export interface ConnectedAssistant { id: string; name: string; domain: string; added: string; lastUsed: string | null; projects: string[]; control: string[]; unasked: { directory: string; until: string; full: boolean }[]; full: boolean; accounts: string[] | null; ended?: boolean }
+export interface ConnectedAssistant { id: string; name: string; domain: string; added: string; lastUsed: string | null; projects: string[]; control: string[]; unasked: { directory: string; until: string; full: boolean }[]; full: boolean; alone: boolean; accounts: string[] | null; ended?: boolean }
 /** An account agents run on, by the name the person gave it (Settings → Accounts), or Default: the sign-in a CLI has by itself. Never an email address. */
 export interface ConnectorAccount { id: string; name: string; engine: 'claude' | 'codex' | 'gemini'; agent: string }
 /** One thing an assistant asked for. `channel`: its number and name (CH3 Fix the login), where the tool is about one. `result`: `ok`, or what came of it. */
@@ -111,6 +112,7 @@ export type ConnectorRequest =
   | { action: 'connector-unasked'; id: string; directory: string; on: boolean; /** For agents with Full access too. */ full?: boolean }
   | { action: 'connector-accounts'; id: string; accounts: string[] | null }
   | { action: 'connector-full'; id: string; on: boolean }
+  | { action: 'connector-alone'; id: string; on: boolean }
   | { action: 'connector-decide'; id: string; allow: boolean }
   | { action: 'connector-disconnect'; id: string }
   | { action: 'connector-remove' };

@@ -1,5 +1,23 @@
 ## What's new
 
+1.104.0 lets a connected assistant work while you are away, in the hidden preview of the Trace connector. Nothing changes for you unless you set the connector up.
+
+**Trace connector (preview, hidden)**
+
+- **Works without me** is one switch for each assistant. While it is on, the assistant messages, starts, stops and opens agents without asking, in every project where it has **Read and control**, agents with Full access included. It stays on until you turn it off, disconnect the assistant, or its 90-day sign-in ends. **Pause** still stops everything at once.
+- **It is off until you turn it on**, and Trace says first what it gives up. With it on, nothing stands between what the assistant writes and your computer: a web page or mail that misleads it could have files changed, deleted or sent away.
+- **Your earlier choices come back** when you turn it off: which projects ask, and whether it may act on agents with Full access.
+
+**Chats**
+
+- **A chat that an assistant, another channel or a plugin starts is named after its message**, not after the line Trace puts above it.
+
+**Settings**
+
+- **Drive folder ID**, a note for yourself under Advanced, starts as "not-set" on a new install. Trace does not use it.
+
+**Not tested yet.** The switch with the real Claude and ChatGPT apps.
+
 1.103.0 shows the suggested next message inside the message box.
 
 - **The suggestion is greyed inside the empty message box**, as in Claude's and ChatGPT's apps. It used to stand on a line of its own above the box. Press **Tab**, or the small **Tab** button in the box (**Use** on a phone), to put it there, then edit or send it. Nothing is sent by itself.

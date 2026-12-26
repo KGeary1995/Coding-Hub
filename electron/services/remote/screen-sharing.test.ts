@@ -46,7 +46,7 @@ describe('why a phone’s screen did not open', () => {
 
 describe('screen sharing with a linked computer', () => {
   it('connects only to linked computers on their Tailscale name', () => {
-    expect(screenHost('https://macbook-air-2.tail433c9f.ts.net/')).toBe('macbook-air-2.tail433c9f.ts.net');
+    expect(screenHost('https://macbook.example-tailnet.ts.net/')).toBe('macbook.example-tailnet.ts.net');
     expect(screenHost('https://example.com/')).toBeNull(); expect(screenHost('http://127.0.0.1:47821/')).toBeNull(); expect(screenHost(null)).toBeNull();
   });
 

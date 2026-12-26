@@ -258,6 +258,21 @@ describe('the Trace connector', () => {
     near.ask({ action: 'connector-full', id: grant, on: true }); expect(await send('five')).toBe('waiting for the person'); full(); share(at('app')); share(at('app'), 'control'); expect(await send('six')).toBe('waiting for the person'); expect(world.send).toHaveBeenCalledTimes(1);
   });
 
+  it('works without the person once told to: every project it controls, Full access too, with no week to run out, and asks again at once when that ends', async () => {
+    const { near, use, id, set, open, unasked, grant, share, results } = await control(); const { world } = near; const alone = (on = true) => near.ask({ action: 'connector-alone', id: grant, on }); const send = async (text: string) => { const answer = await use('send_message', { channel: await id(), text }); return answer.code ?? answer.status; }; const saved = () => JSON.parse(fs.readFileSync(path.join(near.root, 'connector.json'), 'utf8')).assistants[0];
+    expect(near.connector.status().assistants[0].alone).toBe(false); expect(await send('one')).toBe('waiting for the person'); alone(); expect(saved().alone).toBe(true); expect(await send('two')).toBe('done'); set({ level: 'full' }); expect(await send('three')).toBe('done'); expect(world.send).toHaveBeenCalledTimes(2); expect(world.send.mock.calls[1][1]).toMatch(/lets write here, not the person’s own words\]\nthree/); expect(results()).toContain('send_message unasked');
+    // Past the week that “Doesn’t ask for 7 days” would have had. Its own limits stay: a question is the person's to answer, and Read is only reading.
+    const now = Date.now(); vi.spyOn(Date, 'now').mockReturnValue(now + 8 * 86_400_000); try { const about = near.connector as unknown as { own(assistant: unknown): { unasked: boolean; unaskedFull: boolean }[]; saved: { assistants: unknown[] } }; expect(about.own(about.saved.assistants[0])[0]).toMatchObject({ unasked: true, unaskedFull: true }); } finally { vi.restoreAllMocks(); }
+    set({ waiting: true }); expect(await send('four')).toBe('WAITING'); set({}); share(at('app')); expect(await send('five')).toBe('READ_ONLY'); share(at('app'), 'control'); expect(await send('six')).toBe('done');
+    // What it stood above comes back as it was: Full access off, and the week, if any, still running.
+    unasked(); alone(false); expect(saved()).toMatchObject({ alone: false, full: false, unasked: [{ directory: at('app'), full: false }] }); expect(await send('seven')).toBe('done'); set({ level: 'full' }); expect(await send('eight')).toBe('FULL_ACCESS'); unasked(false); set({}); expect(await send('nine')).toBe('waiting for the person'); expect(open().at(-1)?.text).toBe('nine');
+  });
+
+  it('stops what was under way without the person when Works without me is turned off before it goes in', async () => {
+    const { near, use, id, grant } = await control(); const { world } = near; near.ask({ action: 'connector-alone', id: grant, on: true });
+    world.send.mockImplementationOnce(async (_session: string, _text: string, last: () => void) => { near.ask({ action: 'connector-alone', id: grant, on: false }); last(); }); expect(await use('send_message', { channel: await id(), text: 'late' })).toMatchObject({ status: 'failed' });
+  });
+
   it('gives an assistant kept to some accounts nothing of the others: channels, messages, tasks and the way through another agent', async () => {
     const { near, use, grant, list, open, decide } = await control(); const { world, connector } = near; const personal = { id: 'home', name: 'Personal' };
     world.channels = [near.channel('one', at('app')), near.channel('mine', at('app'), { account: personal }), near.channel('table', at('app'), { accounts: ['work', 'home'] }), near.channel('unknown', at('app'), { account: null })];

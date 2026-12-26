@@ -120,7 +120,8 @@ export interface SyncedProject { name: string; repository: string; machine: stri
 export type HubResponse = SyncedProject[] | Pick<PublishedCatalog, 'asOf' | 'claudeModels'> | import('./commit-refs').CommitStatus | MemoryProject[] | MemoryEntry[] | string[] | MemoryConflict[] | SharedRules | ConfigInventory | ToolCheck | MemoryNote[] | MemoryNote | UsageRecord[] | HubPreferences | DriveStatus | DeviceSyncStatus | string | { uploaded: number; downloaded: number } | null;
 /** The most projects whose opening time is kept, and the most removed from the Projects page's list. */
 export const MAX_OPENED_AT = 50; export const MAX_HIDDEN_PROJECTS = 100;
-export const DEFAULT_DRIVE_FOLDER ='1X057crI-PHRV3ie1tl5btF4bUbuhxzwM';
+/** Until the person fills it in. Never a real folder's ID: this file is public. Not empty, which other versions' settings refuse. */
+export const DEFAULT_DRIVE_FOLDER = 'not-set';
 export const DEFAULT_PREFERENCES: HubPreferences = { folderId: DEFAULT_DRIVE_FOLDER, driveDirectory: 'G:\\My Drive\\Coding Hub', terminalFontSize: 13, terminalWebGL: false, automaticMemory: true, prices: [] };
 
 /**

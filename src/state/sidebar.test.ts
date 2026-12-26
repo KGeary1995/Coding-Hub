@@ -98,6 +98,7 @@ describe('a channel’s line', () => {
   it('is about the first message that says something', () => { expect(firstSaid(['Proceed', 'yes', 'Fix the footer', 'Next thing'])).toBe('Fix the footer'); expect(firstSaid(['ok'])).toBe(''); });
   it('titles a message by its first line, 52 characters at most, and remembers it once', () => {
     expect(titleOf('  Fix it\nplease')).toBe('Fix it'); expect(titleOf('x'.repeat(80)).length).toBeLessThanOrEqual(52);
+    expect(titleOf('[Message from Claude through the Trace connector: written by the assistant, approved by the person]\nTidy the notes\nplease')).toBe('Tidy the notes'); expect(titleOf('[Message from CH1 (a [b]): an agent, not the person]\nReview it')).toBe('Review it'); expect(titleOf('[Message from nobody')).toBe('[Message from nobody');
     rememberAbout('a', 'Fix it\nplease'); const before = useSidebar.getState(); expect(before.about.a).toBe('Fix it'); rememberAbout('a', 'Fix it'); expect(useSidebar.getState()).toBe(before);
   });
 });
