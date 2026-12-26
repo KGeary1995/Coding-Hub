@@ -8,7 +8,7 @@
 
 **Not tested yet.** The time on a real phone. The tests stand in for a computer that is off.
 
-1.100.0 makes the sidebar easier to get around in and shortens Phone and computers.
+1.100.0 makes the sidebar easier to get around in and shortens Phone and computers. It was never published by itself: 1.100.1 is the first version with it.
 
 **The sidebar**
 

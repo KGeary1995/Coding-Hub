@@ -190,6 +190,8 @@ Heavy tests are close to their limits on slow machines and Windows runners. Exam
 
 Publish checks that **Windows release candidate** passed on exactly the files being released (`release.yml`, step "Check the Windows release candidate passed on these contents"; `scripts/candidate-passed.cjs`), because Release itself never starts the Windows installer. A run by hand on the release's branch counts while the merge commit holds the same files; one a pull request started does not, nor does one from before anything else was merged. Start it on main (`gh workflow run windows-release.yml --ref main`), wait for it to pass on that commit, then rerun only the failed job: `gh run rerun <release run id> --failed`. If main has moved on since the tag, the candidate must be run on the tagged commit itself, for example from a branch that points at it.
 
+**1.100.0 failed this way although the candidate had passed:** the Node on GitHub's own machine (24.24.0, image 20261214.36) crashed (exit code 139) each time it read the run list as it arrived from `gh api`, 12 times of 12, and a crash reads as "nothing passed". The three jobs that ask now set up Node 22.21.0 first, as the others do. 1.100.0 was never published; 1.100.1 has everything in it.
+
 ### GitHub Actions jobs fail in about 2 seconds with no logs
 
 The run's annotations say why. "The job was not started because recent account payments have failed or your spending limit needs to be increased" is a billing problem on the account that owns the repository, not the code. Fix it under **Settings → Billing and plans**, then rerun.
