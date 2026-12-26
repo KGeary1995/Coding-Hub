@@ -66,7 +66,7 @@ describe('linked computers', () => {
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
     cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
     await expect(mac.memoryKey(PC, id)).rejects.toThrow('Obsidian-Halo does not have that key.');
-    host.memoryKey = (wanted) => wanted === id ? key : null; expect((await mac.memoryKey(PC, id)).equals(key)).toBe(true);
+    host.memoryKey = async (wanted) => wanted === id ? key : null; expect((await mac.memoryKey(PC, id)).equals(key)).toBe(true);
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
     await expect(mac.memoryKey(PC, id)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to get the key from it.' });
   });

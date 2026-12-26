@@ -170,8 +170,8 @@ export interface RemoteHost {
   memoryNotes?(project: string): MemoryNote[] | Promise<MemoryNote[]>;
   /** A handoff the person wrote on a phone, as the desktop's Memory saves one. */
   writeMemory?(project: string, title: string, content: string): void;
-  /** This computer's key for the encrypted notes on Google Drive, by its id; null when it does not have that one. */
-  memoryKey?(id: string): Buffer | null;
+  /** This computer's key for the encrypted notes on Google Drive, by its id, once the person here says yes to the computer that asks; null when it does not have that one. `gone`: it stopped waiting. */
+  memoryKey?(id: string, from: { id: string; name: string }, gone: AbortSignal): Promise<Buffer | null>;
   /** The address of the app a channel printed while running (1.39.0, app preview), or null; and a JPEG picture of it. */
   preview?(sessionId: string): string | null;
   previewPicture?(sessionId: string): Promise<Buffer>;
@@ -1630,8 +1630,13 @@ export class RemoteServer {
       // The key that opens every note on Google Drive: only for another of the person's computers, never a phone, and only by the id it already read there.
       if (kind !== 'computer') return this.send(response, 403, { error: 'Only a linked computer can ask for the key of the notes on Google Drive.' });
       const parsed = z.object({ id: z.string().regex(/^[0-9a-f]{16}$/) }).strict().safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid request.' });
+      const asking = this.current(device.id); if (asking?.kind !== 'computer') return this.send(response, 401, { error: unpaired });
+      const gone = new AbortController(); response.once('close', () => gone.abort()); let key: Buffer | null;
+      try { key = await this.host.memoryKey?.(parsed.data.id, { id: asking.id, name: asking.name }, gone.signal) ?? null; }
+      catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The key could not be given.' }); }
+      // Unlinked while the question stood open: no key, whatever the answer was.
       if (this.current(device.id)?.kind !== 'computer') return this.send(response, 401, { error: unpaired });
-      const key = this.host.memoryKey?.(parsed.data.id) ?? null; if (!key) return this.send(response, 409, { error: `${this.identity?.name ?? 'This computer'} does not have that key.` });
+      if (!key) return this.send(response, 409, { error: `${this.identity?.name ?? 'This computer'} does not have that key.` });
       return this.send(response, 200, { key: key.toString('base64') });
     }
     if (request.method === 'POST' && url.pathname === '/api/coaching-review') {

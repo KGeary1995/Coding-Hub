@@ -1,5 +1,18 @@
 ## What's new
 
+1.106.0 asks before a project's memory first goes to Google Drive, and can encrypt the notes there.
+
+**Shared memory**
+
+- **Trace asks before a project first syncs.** A project that is not on Google Drive yet stays on this computer until you press **Sync it** in the notice or on the Memory page. **Keep it here** keeps it off Drive for good. Closing the notice sends nothing and does not ask again. Projects already on Drive go on as before.
+- **Encrypt notes on Google Drive** is a new switch in **Settings → Memory and rules → Shared memory notes**, off until you turn it on. Each note of every project is then encrypted on this computer before it goes to Drive, and the plain copies there are replaced. Your agents read and write notes as before.
+- **Update Trace on your other computers first.** An older version cannot read encrypted notes and puts its plain ones back.
+- **Save the recovery code** when you turn it on, in a password manager or on paper. If every computer and the code are lost, the copies on Drive cannot be read again.
+- **Each other computer needs the key** before it syncs again. **Get the key from my other computers** makes Trace ask on the computer that has it, and someone there must press **Give the key** within 2 minutes. You can also type the recovery code. A phone or an assistant never gets the key.
+- **Not encrypted:** project folder names, the dates and sizes of notes, the notes on your computers, and the AI-Coding-Hub-Sync folder.
+
+**Not tested yet.** Real Google Drive, and two real computers: the tests use a folder and a second Trace that stand in for them.
+
 1.105.0 lets you keep a project's memory out of Google Drive, and blanks patient numbers in new notes.
 
 **Shared memory**

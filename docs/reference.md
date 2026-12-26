@@ -547,7 +547,7 @@ On Windows the default shared folder is **`G:\My Drive\Coding Hub`**; on a Mac t
 
 1. Update Trace on your other computers first. An older version cannot read encrypted notes and puts its plain ones back; Trace encrypts those again.
 2. Turn it on at one computer, press **Show recovery code**, and keep the code in a password manager or on paper, not in Google Drive. Trace shows it in a system dialog; **Copy** leaves it on the clipboard for a minute.
-3. On each other computer, the Memory page says that it needs the key, and nothing syncs from it until then. Press **Get the key from my other computers** if they are linked and Trace is open on one that has it, or type the recovery code. A phone or an assistant never gets the key.
+3. On each other computer, the Memory page says that it needs the key, and nothing syncs from it until then. Press **Get the key from my other computers** if they are linked and Trace is open on one that has it: Trace asks there first, so someone must be at that computer to press **Give the key**. The question closes after 2 minutes, and after **Don't give it** that computer can ask again in 10 minutes. Or type the recovery code, which needs nobody at the other computer. A phone or an assistant never gets the key.
 
 Claude Code, Codex and Gemini CLI read and write notes as before, since the notes on your computers stay as they are. A plain note on Drive that this computer does not have is not brought in by itself while encryption is on: the Memory page shows its title, with a button to bring it in. Turning it off is per computer: this one puts plain copies back, but while another still encrypts, it waits until that one is turned off too.
 

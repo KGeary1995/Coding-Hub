@@ -134,6 +134,7 @@ import { load, save } from './services/workbench/local-store';
 import { isNewerVersion, latestMacRelease, startMacUpdate } from './services/updates/mac-script-update';
 import { LinkedAlerts } from './services/remote/linked-alerts';
 import { usageAlerts, type DesktopAlert } from './services/alerts';
+import { firstKey, KeyAsks } from './services/hub/key-asks';
 import { channelName, DEFAULT_TITLES } from '../shared/channel-name';
 import { hiddenSeatIds } from '../shared/table-seats';
 import { TelemetryService, totalTokens } from './services/hub/telemetry';
@@ -912,6 +913,18 @@ function desktopAlert(alert: DesktopAlert, always = false) {
   notice.on('click', () => { if (!window || window.isDestroyed() || TEST_HIDDEN) return; if (window.isMinimized()) window.restore(); window.show(); window.focus(); sendToRenderer(IPC_CHANNELS.alertClick, alert.target); });
   notice.show();
 }
+/**
+ * Asks here before the notes' key goes to a linked computer. Always over the window: macOS closes a message box by itself
+ * (the question's 2 minutes) only when it belongs to one, so a hidden window is shown first.
+ */
+const keyAsks = new KeyAsks(async (computer, signal) => {
+  desktopAlert({ title: `${computer} asks for a key`, body: 'It wants to read the encrypted notes on Google Drive. Answer in Trace.', target: { view: 'settings', section: 'memory' } });
+  if (!window || window.isDestroyed() || !window.isVisible() || window.isMinimized()) showWindow();
+  const over = window; if (over && !over.isDestroyed() && !over.isVisible()) await new Promise<void>((resolve) => { over.once('show', () => resolve()); setTimeout(resolve, 5000).unref(); });
+  if (!over || over.isDestroyed()) throw new HubError('MEMORY_KEY_UNANSWERED', 'Trace could not ask there. Open its window and try again.');
+  const { response } = await dialog.showMessageBox(over, { type: 'question', title: 'Key for the notes on Google Drive', message: `Give ${computer} the key to the notes on Google Drive?`, detail: `With the key, ${computer} can read and add to every project's encrypted notes, and it keeps the key if you unlink it later. Say yes only if you just asked for it there.\n\nThis question closes after 2 minutes, and no key is given.`, buttons: ['Don’t give it', 'Give the key'], defaultId: 0, cancelId: 0, signal });
+  return response === 1;
+});
 /** This computer's channel, by number and name as its tile shows it, for alerts. */
 function channelLabel(sessionId: string) {
   const all = workspaceChannels(); const seat = all.find((channel) => channel.id === sessionId && channel.seatedAt);
@@ -1722,12 +1735,8 @@ else app.whenReady().then(() => {
   nativeSessions.hiddenIds = () => new Set(storage?.sideRuns() ?? []);
   try {
     hub = new HubService(storageRoot, systemCipher);
-    // Encrypted notes on Google Drive: the key comes from another linked computer, and the recovery code is shown in a dialog of its own, so neither reaches the window.
-    hub.askComputers = async (id) => {
-      const computers = linked?.status().filter((item) => item.linked) ?? []; if (!computers.length) throw new HubError('MEMORY_KEY_NONE', 'No other computer is linked here. Enter the recovery code instead.');
-      const said: string[] = []; for (const computer of computers) try { return await linked!.memoryKey(computer.id, id); } catch (error) { said.push(error instanceof HubError ? error.message : `${computer.name} did not answer.`); }
-      throw new HubError('MEMORY_KEY_NONE', `${said.join(' ')} You can also enter the recovery code.`);
-    };
+    // Encrypted notes on Google Drive: the key comes from another linked computer, whose person is asked there, and the recovery code is shown in a dialog of its own, so neither reaches the window.
+    hub.askComputers = (id) => firstKey(linked?.status().filter((item) => item.linked) ?? [], id, (computer, signal) => linked!.memoryKey(computer, id, signal));
     hub.showCode = async (code) => {
       const options = { type: 'info' as const, title: 'Recovery code', message: 'Recovery code for the notes on Google Drive', detail: `${code}\n\nAnyone with this code and your Google Drive can read the notes. Keep it in a password manager or on paper, not in Google Drive.\n\nCopy keeps it on the clipboard for a minute.`, buttons: ['Done', 'Copy'], defaultId: 0, cancelId: 0 };
       const { response } = window && !window.isDestroyed() ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options); if (response !== 1) return;
@@ -2263,7 +2272,11 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     resume: (key) => resumeConversation(key),
     memoryProjects: () => channelProjects(),
     memoryNotes: (project) => { if (!hub) throw new HubError('HUB_STORAGE', 'Memory storage is unavailable on this computer.'); return hub.memory.listLater(project); },
-    memoryKey: (id) => { const key = hub?.keys.key(id) ?? null; hostHealth?.record(key ? 'memory-key-given' : 'memory-key-asked'); return key; },
+    memoryKey: async (id, from, gone) => {
+      if (!hub?.keys.key(id)) { hostHealth?.record('memory-key-asked'); return null; }
+      try { await keyAsks.ask(from, hub.devices.machine.name, gone); } catch (error) { hostHealth?.record('memory-key-refused'); throw error; }
+      hostHealth?.record('memory-key-given'); return hub.keys.key(id);
+    },
     writeMemory: (project, title, content) => { if (!hub) throw new HubError('HUB_STORAGE', 'Memory storage is unavailable on this computer.'); refuseDataWrite(); hub.execute({ action: 'memory-write', project, title, content, author: 'human' }); },
     // The app a channel printed the address of (1.39.0): its address for the channel list, and pictures of it.
     preview: (sessionId) => previewOffers.list().find((offer) => offer.sessionId === sessionId)?.url ?? null,

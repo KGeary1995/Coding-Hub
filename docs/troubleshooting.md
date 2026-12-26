@@ -74,7 +74,7 @@ Crash dumps stay on this computer and are never uploaded. From this version Trac
 
 ### Notes do not sync: "does not have the key", or `.trace-encrypted.json` cannot be read
 
-The notes on Google Drive are encrypted, and this computer stops both ways rather than put plain notes beside them. Get the key on the Memory page, from a linked computer or with the recovery code. If the page says that `.trace-encrypted.json` cannot be read, that file in `AI-Coding-Hub-Memory` was damaged or changed; local notes are not affected. On a computer that has the key, delete the file: its next sync writes it again. Do not delete it to go back to plain notes, which it does not do: turn encryption off on each computer.
+The notes on Google Drive are encrypted, and this computer stops both ways rather than put plain notes beside them. Get the key on the Memory page, from a linked computer (someone there must press **Give the key** within 2 minutes) or with the recovery code. If the page says that `.trace-encrypted.json` cannot be read, that file in `AI-Coding-Hub-Memory` was damaged or changed; local notes are not affected. On a computer that has the key, delete the file: its next sync writes it again. Do not delete it to go back to plain notes, which it does not do: turn encryption off on each computer.
 
 "some encrypted notes could not be opened" names files that were changed, moved from another project, or encrypted with a key this computer does not have. Trace leaves them as they are.
 

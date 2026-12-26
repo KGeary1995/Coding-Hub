@@ -1474,8 +1474,8 @@ describe('usage, tasks, history and memory for phones', () => {
 
   it('gives the key of the encrypted notes to a linked computer only: never to a phone, whatever it may do here or through whichever computer it came', async () => {
     const { server } = await phoneRemote(); const id = '0123456789abcdef'; const key = Buffer.alloc(32, 7); const asked: string[] = [];
-    (server as unknown as { host: RemoteHost }).host.memoryKey = (wanted) => { asked.push(wanted); return wanted === id ? key : null; };
-    const phone = await runner(server); const linked = await computer(server);
+    (server as unknown as { host: RemoteHost }).host.memoryKey = async (wanted, from) => { asked.push(wanted); names.push(from.name); if (no) throw new HubError('MEMORY_KEY_REFUSED', 'Desk was told not to give the key.'); await during(); return wanted === id ? key : null; };
+    let no = false; let during = async () => {}; const names: string[] = []; const phone = await runner(server); const linked = await computer(server);
     const relayed = await post(server, linked, '/api/phone-key', { name: 'Relayed phone', relayKey: 'p1' }); expect(relayed.status).toBe(200);
     server.setCanRun(server.status().devices.find((device) => device.name === 'Relayed phone')!.id, true);
     for (const token of [phone, relayed.body.token as string]) {
@@ -1487,9 +1487,19 @@ describe('usage, tasks, history and memory for phones', () => {
     const missing = await post(server, linked, '/api/memory-key', { id: 'f'.repeat(16) }); expect(missing.status).toBe(409); expect(missing.body.error).toMatch(/does not have that key\.$/);
     for (const body of [{}, { id: '' }, { id: '../memory-key' }, { id: id.toUpperCase() }, { id, all: true }]) expect((await post(server, linked, '/api/memory-key', body)).status).toBe(400);
     expect((await get(server, linked, '/api/memory-key')).status).toBe(404); expect(asked).toEqual([id, 'f'.repeat(16)]);
-    // Unlinked: nothing more.
-    server.revoke(server.status().devices.find((device) => device.kind === 'computer')!.id);
-    expect((await post(server, linked, '/api/memory-key', { id })).status).toBe(401); expect(asked).toHaveLength(2);
+    // A no there is passed on in its own words; and the computer that asks is named by its link here, not by what it says of itself.
+    no = true; expect(await post(server, linked, '/api/memory-key', { id })).toEqual({ status: 409, body: { error: 'Desk was told not to give the key.' } }); no = false; const own = server.status().devices.find((device) => device.kind === 'computer')!; expect(new Set(names)).toEqual(new Set([own.name]));
+    // Unlinked while the question stood open: a yes gives nothing. Unlinked: nothing more is asked.
+    during = async () => { server.revoke(own.id); };
+    expect((await post(server, linked, '/api/memory-key', { id })).status).toBe(401); expect(asked).toHaveLength(4);
+    expect((await post(server, linked, '/api/memory-key', { id })).status).toBe(401); expect(asked).toHaveLength(4);
+  });
+
+  it('closes the question when the computer that asked hangs up', async () => {
+    const { server } = await phoneRemote(); const linked = await computer(server); let asked = () => {}; const shown = new Promise<void>((resolve) => { asked = resolve; }); let closed = () => {}; const gone = new Promise<void>((resolve) => { closed = resolve; });
+    (server as unknown as { host: RemoteHost }).host.memoryKey = (_id, _from, signal) => new Promise((resolve) => { signal.addEventListener('abort', () => { closed(); resolve(null); }); asked(); });
+    const stop = new AbortController(); const request = fetch(base(server) + '/api/memory-key', { method: 'POST', headers: { Authorization: `Bearer ${linked}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: '0123456789abcdef' }), signal: stop.signal }).catch(() => null);
+    await shown; stop.abort(); await gone; await request;
   });
 });
 

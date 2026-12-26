@@ -34,16 +34,17 @@ export const NOT_COVERED = [
 ];
 export interface LockActions { set(on: boolean): void; fetchKey(): void; enterCode(code: string): void; showCode(): void }
 /** The card itself: `asking` is the question that stands open. */
-export function MemoryLockCard({ lock, computers, busy, error = '', notice = '', actions, asking = null, setAsking }: { lock: MemoryLock; computers: string[]; busy: boolean; error?: string; notice?: string; actions: LockActions; asking?: 'on' | 'off' | null; setAsking: (asking: 'on' | 'off' | null) => void }) {
+export function MemoryLockCard({ lock, computers, busy, error = '', notice = '', waiting = false, actions, asking = null, setAsking }: { lock: MemoryLock; computers: string[]; busy: boolean; error?: string; notice?: string; /** The question stands open on another computer. */ waiting?: boolean; actions: LockActions; asking?: 'on' | 'off' | null; setAsking: (asking: 'on' | 'off' | null) => void }) {
   const [code, setCode] = useState(''); const needs = lock.state === 'needs-key';
   useEffect(() => { if (!needs) setCode(''); }, [needs]);
   return <article className="ui-card memory-lock"><div className="ui-card-head"><Lock aria-hidden="true" /><h3>Encryption</h3></div>
-    <div className="memory-keep"><SwitchField checked={lock.on} disabled={busy || (!lock.on && (!lock.available || lock.state === 'offline'))} onChange={(next) => setAsking(next ? 'on' : 'off')}>Encrypt notes on Google Drive</SwitchField><p className="ui-hint" role="status">{lockWords(lock)}</p>
+    <div className="memory-keep"><SwitchField checked={lock.on} disabled={busy || waiting || (!lock.on && (!lock.available || lock.state === 'offline'))} onChange={(next) => setAsking(next ? 'on' : 'off')}>Encrypt notes on Google Drive</SwitchField><p className="ui-hint" role="status">{lockWords(lock)}</p>
       {asking === 'on' && !lock.on && <ConfirmStep question={lockQuestion(computers)} action="Encrypt them" keep="Not now" busy={busy} actionClassName="button small primary" onConfirm={() => actions.set(true)} onCancel={() => setAsking(null)} />}
       {asking === 'off' && lock.on && <ConfirmStep question="Stop encrypting? This computer puts plain notes back on Google Drive. While another computer still encrypts them, nothing syncs from here until it is off there too." action="Stop encrypting" keep="Go on encrypting" busy={busy} actionClassName="button small primary" onConfirm={() => actions.set(false)} onCancel={() => setAsking(null)} />}
     </div>
     {needs && <div className="ui-banner warning memory-lock-key"><KeyRound aria-hidden="true" /><div><span>{lock.problem ?? 'The notes on Google Drive are encrypted, and this computer does not have the key.'}</span>
-      {lock.available ? <><button type="button" className="button primary small" disabled={busy} onClick={actions.fetchKey}>Get the key from my other computers</button>
+      {lock.available ? <><button type="button" className="button primary small" disabled={busy || waiting} onClick={actions.fetchKey}>{waiting ? 'Waiting for an answer…' : 'Get the key from my other computers'}</button>
+        <span className="ui-hint" role="status">{waiting ? 'Answer the question Trace shows on a computer that has the key. It closes after 2 minutes.' : 'Trace asks on the computer that has the key, so someone must be there to say yes.'}</span>
         <form className="hub-toolbar" onSubmit={(event) => { event.preventDefault(); if (code.trim()) actions.enterCode(code); }}><label className="ui-field">Recovery code<input value={code} maxLength={200} autoComplete="off" spellCheck={false} onChange={(event) => setCode(event.target.value)} /></label><button className="button secondary small" disabled={busy || !code.trim()}>Use this code</button></form></>
         : <span>This computer cannot keep the key safely, so it cannot read them.</span>}</div></div>}
     {lock.state === 'on' && <div className="memory-lock-code"><button type="button" className="button secondary small" disabled={busy} onClick={actions.showCode}><KeyRound size={14} aria-hidden="true" />Show recovery code</button><span className="ui-hint">Keep it in a password manager or on paper, not in Google Drive.</span></div>}
@@ -59,14 +60,19 @@ export function MemoryLockSetting({ driveDirectory, onState }: { driveDirectory:
   useEffect(() => { let active = true; hubCall<MemoryLock>({ action: 'memory-lock' }).then((value) => { if (active) setLock(value); }).catch(() => { /* The card is left out. */ }); return () => { active = false; }; }, [driveDirectory]);
   useEffect(() => { let active = true; hubCall<DeviceSyncStatus>({ action: 'device-sync-status' }).then((status) => { if (active) setComputers(status.computers.filter((item) => item.id !== status.machine.id).map((item) => item.name)); }).catch(() => { /* Asked without names. */ }); return () => { active = false; }; }, []);
   useEffect(() => { onState(lock?.state ?? null); }, [lock?.state, onState]);
-  const running = lock !== null && lock.left !== null;
+  const [waiting, setWaiting] = useState(false); const running = lock !== null && lock.left !== null;
   useEffect(() => { if (!running) return; const timer = setInterval(() => void read().catch(() => { /* Asked again. */ }), LEFT_MS); return () => clearInterval(timer); }, [running, read]);
   // Read again after a failure too: a key that turned out to be missing is asked for here.
   const act = (work: () => Promise<unknown>, notice: string) => void op.run(async () => { setAsking(null); try { await work(); } finally { await read().catch(() => { /* As it was. */ }); } if (notice) op.setNotice(notice); });
+  // Waits for a person at the other computer, so it holds nothing else up: a recovery code can be typed meanwhile, and then its answer no longer matters.
+  const fetchKey = () => { setWaiting(true); op.setError(''); op.setNotice(''); void (async () => {
+    let failed = ''; try { await hubCall({ action: 'memory-lock-fetch' }); } catch (error) { failed = error instanceof Error ? error.message : 'The key could not be fetched.'; }
+    const now = await read().catch(() => null); setWaiting(false); if (now?.state === 'on') { if (!failed) op.setNotice('This computer has the key now.'); } else if (failed) op.setError(failed);
+  })(); };
   if (!lock) return null;
-  return <MemoryLockCard lock={lock} computers={computers} busy={op.busy} error={op.error} notice={op.notice} asking={asking} setAsking={setAsking} actions={{
+  return <MemoryLockCard lock={lock} computers={computers} waiting={waiting} busy={op.busy} error={op.error} notice={op.notice} asking={asking} setAsking={setAsking} actions={{
     set: (on) => act(() => hubCall({ action: 'memory-lock-set', on }), on ? 'Notes are encrypted from now on. Show the recovery code and save it, so the notes can be read if this computer is lost.' : 'This computer no longer encrypts notes.'),
-    fetchKey: () => act(() => hubCall({ action: 'memory-lock-fetch' }), 'This computer has the key now.'), enterCode: (code) => act(() => hubCall({ action: 'memory-lock-code', code }), 'This computer has the key now.'),
+    fetchKey, enterCode: (code) => act(() => hubCall({ action: 'memory-lock-code', code }), 'This computer has the key now.'),
     showCode: () => act(() => hubCall({ action: 'memory-lock-show' }), ''),
   }} />;
 }

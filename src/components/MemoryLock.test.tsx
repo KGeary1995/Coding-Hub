@@ -6,7 +6,7 @@ import { lockQuestion, lockWords, MemoryLockCard, namesOf, NOT_COVERED, Stranger
 
 const OFF: MemoryLock = { on: false, state: 'off', available: true, left: null, problem: null };
 const actions = { set: () => {}, fetchKey: () => {}, enterCode: () => {}, showCode: () => {} };
-const card = (lock: Partial<MemoryLock>, more: { asking?: 'on' | 'off'; busy?: boolean } = {}) => renderToStaticMarkup(<MemoryLockCard lock={{ ...OFF, ...lock }} computers={['Desk', 'Laptop']} busy={more.busy ?? false} asking={more.asking ?? null} setAsking={() => {}} actions={actions} />);
+const card = (lock: Partial<MemoryLock>, more: { asking?: 'on' | 'off'; busy?: boolean; waiting?: boolean } = {}) => renderToStaticMarkup(<MemoryLockCard lock={{ ...OFF, ...lock }} computers={['Desk', 'Laptop']} busy={more.busy ?? false} waiting={more.waiting ?? false} asking={more.asking ?? null} setAsking={() => {}} actions={actions} />);
 
 describe('encryption of the notes on Google Drive, on the Memory page', () => {
   it('is off until turned on, and asks first with the computers to update', () => {
@@ -25,6 +25,7 @@ describe('encryption of the notes on Google Drive, on the Memory page', () => {
   });
   it('offers both ways to the key where it is missing, and neither where it could not be kept', () => {
     const needs = card({ on: true, state: 'needs-key' }); expect(needs).toContain('Get the key from my other computers'); expect(needs).toContain('Recovery code<input'); expect(needs).toContain('autoComplete="off"'); expect(needs).not.toContain('Show recovery code'); expect(needs).toContain('Nothing syncs from this computer until it has the key.');
+    expect(needs).toContain('someone must be there to say yes'); const waits = card({ on: true, state: 'needs-key' }, { waiting: true }); expect(waits).toContain('Waiting for an answer…'); expect(waits).toContain('closes after 2 minutes'); expect(waits).toMatch(/Recovery code<input(?![^>]*disabled)/);
     expect(card({ on: true, state: 'needs-key', problem: 'Its record cannot be read.' })).toContain('Its record cannot be read.');
     const cannot = card({ on: true, state: 'needs-key', available: false }); expect(cannot).not.toContain('Get the key'); expect(cannot).toContain('cannot keep the key safely');
   });
