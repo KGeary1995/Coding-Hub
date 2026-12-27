@@ -304,6 +304,8 @@ describe('a price that changes on a day (Gemini Flash, 2027-01-01)', () => {
     const own = [{ model: 'gemini-3.8-flash-high', input: 1, output: 1, cacheRead: 1, cacheWrite: 0 }]; expect(usageCost(flash, own, '2026-12-31')).toBe(3); expect(usageCost(flash, own, '2027-01-01')).toBe(3);
     // Another computer's run, by the day it started.
     expect(repriced(flash, []).cost).toBeCloseTo(4.575); expect(repriced({ ...flash, timestamp: '2027-01-02T20:00:00.000Z' }, []).cost).toBeCloseTo(9.15);
+    // The day it was here, not in UTC: late on New Year's Eve west of Greenwich, early on New Year's Day east of it.
+    for (const [at, cost] of [[new Date(2026, 11, 31, 23, 30), 4.575], [new Date(2027, 0, 1, 0, 30), 9.15]] as const) expect(repriced({ ...flash, timestamp: at.toISOString() }, []).cost).toBeCloseTo(cost);
   });
   it('publishes the list as it stands on the day', () => {
     const input = (day: string) => pricesOn(day).find((rate) => rate.model === 'gemini-3.8-flash')!.input; expect(input('2026-12-31')).toBe(0.75); expect(input('2027-01-01')).toBe(1.5);

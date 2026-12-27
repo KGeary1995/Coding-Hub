@@ -206,6 +206,8 @@ export function LinkedComputerView() {
   const screen = view === 'screen'; useEffect(() => { if (!screen) return; useSidebar.setState({ whole: true, drawer: false }); return () => useSidebar.setState({ whole: false, drawer: false }); }, [screen]);
   // Channels marked finished in that computer's sidebar are put away here too.
   const [listed, setListed] = useState(false); const open = computer?.channels.filter((channel) => !channel.finished) ?? []; const finished = computer?.channels.filter((channel) => channel.finished) ?? [];
+  // One of them asked for (the sidebar lists them too): they are shown, so the grid finds it.
+  const put = asked && finished.some((channel) => channel.sessionId === wanted?.sessionId); useEffect(() => { if (put) setListed(true); }, [put]);
   // Every channel's current screen, whenever the tab opens, reconnects, or a channel starts a new run.
   const runs = computer?.channels.map((channel) => `${channel.sessionId}:${channel.runId}`).join() ?? '';
   useEffect(() => { if (computer?.connected) void workbench({ action: 'linked-watch', id: computer.id }).catch(() => {}); }, [computer?.id, computer?.connected, runs]);
@@ -252,11 +254,12 @@ function LinkedGrid({ computer, channels }: { computer: LinkedComputer; channels
     const observer = new ResizeObserver(measure); observer.observe(element); return () => observer.disconnect();
   }, []);
   const ids = channels.map((channel) => channel.sessionId); const wanted = useLinkedStore((state) => state.wanted);
-  // Its tile once it is laid out: in view, with the focus, so the next key goes to it.
+  // Its tile once it is laid out: in view, with the focus, so the next key goes to it. One marked finished is not listed yet: waited for.
+  const waits = Boolean(wanted?.sessionId) && !ids.includes(wanted!.sessionId!) && computer.channels.some((channel) => channel.sessionId === wanted!.sessionId);
   useEffect(() => {
-    if (!width || wanted?.id !== computer.id || wanted.botId) return; useLinkedStore.setState({ wanted: null });
+    if (!width || wanted?.id !== computer.id || wanted.botId || waits) return; useLinkedStore.setState({ wanted: null });
     const tile = [...container.current?.querySelectorAll<HTMLElement>('[data-linked]') ?? []].find((item) => item.dataset.linked === wanted.sessionId); tile?.scrollIntoView({ block: 'nearest' }); tile?.focus({ preventScroll: true });
-  }, [wanted, width, computer.id]);
+  }, [wanted, width, computer.id, waits]);
   const layout = arrangeLinked(ids, saved);
   const change = (next: Layout[]) => {
     const places = Object.fromEntries(next.filter((tile) => ids.includes(tile.i)).map(({ i, x, y, w, h }) => [i, { x, y, w, h }]));

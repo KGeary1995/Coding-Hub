@@ -12,7 +12,7 @@ import { useWorkspaceStore } from '../state/workspace-store';
  */
 export function channelTopic(id: string, text: string) {
   const session = useWorkspaceStore.getState().sessions.find((item) => item.id === id); const title = titleOf(text); if (!session || !title) return;
-  setTerminalTitle(id, title); if (isDefaultTitle(session.config.engine, session.title)) return;
+  setTerminalTitle(id, title); if (isDefaultTitle(session.config.engine, session.title) || useSidebar.getState().typed.includes(id)) return;
   // The message it was named after may be too far back to be loaded: a name cut with "…", or one that only answers, was never typed as a name.
   const mine = /^.{40,}…$/.test(session.title) || saysNothing(session.title) || useSidebar.getState().named[id] === session.title || (useChatStore.getState().threads[id]?.items ?? []).some((item) => item.kind === 'user' && titleOf(item.text) === session.title);
   if (!mine) return;

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Session } from '../../shared/types';
 import { useTitleStore } from '../state/channel-names';
 import { useChatStore } from '../state/chat-store';
-import { readSidebar, useSidebar } from '../state/sidebar';
+import { nameChannel, readSidebar, useSidebar } from '../state/sidebar';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { channelTopic } from './channel-topic';
 
@@ -21,6 +21,9 @@ describe('a chat’s name from what it is about', () => {
   it('never takes the place of a name the person typed, before or after one of its own', () => {
     channel('My release work', ['Proceed']); channelTopic('a', 'Picture upload retries'); expect(title()).toBe('My release work');
     channel('Proceed', ['Proceed']); channelTopic('a', 'First'); useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => ({ ...session, title: 'Mine' })) })); channelTopic('a', 'Second'); expect(title()).toBe('Mine');
+  });
+  it('never takes the place of a typed name that reads like a message, or only answers', () => {
+    for (const typed of ['Retry the build', 'Proceed']) { channel('Claude Code', ['Retry the build']); nameChannel('a', typed); channelTopic('a', 'Picture upload retries'); expect(title()).toBe(typed); useSidebar.setState({ typed: [] }); }
   });
   it('takes the place of a message cut short, or one that only answers, when that message is no longer loaded', () => {
     for (const old of ['updated. Chat messages that are midwork get interr…', 'Proceed']) { channel(old); channelTopic('a', 'Sidebar names'); expect(title()).toBe('Sidebar names'); }

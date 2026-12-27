@@ -35,6 +35,13 @@
 .tr-side-group.empty + .tr-side-group.empty { margin-top: 0; }
 .tr-side-group.empty .tr-side-name { padding-left: 24px; color: var(--tr-fg-dim); font-weight: 500; }
 .tr-side-group.empty .tr-side-name:hover { color: var(--tr-fg-strong); }
+/* A project dragged by its name, and the line where it would go: in the middle of the gap between two. */
+.tr-side-group { position: relative; }
+.tr-side-group.dragged { opacity: .5; }
+.tr-side-group:is(.drop-before, .drop-after)::before { content: ''; position: absolute; left: 4px; right: 4px; height: 2px; border-radius: 1px; background: var(--tr-accent); pointer-events: none; }
+.tr-side-group.drop-before::before { top: -6px; }
+.tr-side-group.empty + .tr-side-group.empty.drop-before::before { top: -1px; }
+.tr-side-group.drop-after::before { bottom: -6px; }
 .tr-side-head { display: flex; align-items: center; gap: 4px; height: 28px; }
 .tr-side-head :is(h2, h3) { flex: 1; min-width: 0; font: inherit; }
 /* The list's own heading, which opens the Projects page. */

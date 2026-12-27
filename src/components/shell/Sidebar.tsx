@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { BellRing, Bot, ChevronRight, CircleHelp, Coins, Ellipsis, FolderPlus, LayoutGrid, Monitor, PanelLeft, Plus, Settings2 } from 'lucide-react';
 import { botTeams, teamDoing, teamKey, type BotTeam } from '../../../shared/bot-teams';
@@ -18,7 +18,7 @@ import { botsWaiting, waited } from '../../state/needs-you';
 import { buildProjects } from '../../state/project-list';
 import { folderName, refreshWorktrees, useWorktrees } from '../../state/projects';
 import { isSettingsView } from '../../state/settings-section';
-import { computerKey, needRows, showGrid, showNew, sidebarGroups, stageOf, startProject, toggleFolded, toggleSidebar, toggleTucked, useSidebar, withOrder, type NeedRow, type SidebarGroup } from '../../state/sidebar';
+import { computerKey, movedProject, needRows, showGrid, showNew, sidebarGroups, stageOf, startProject, toggleFolded, toggleSidebar, toggleTucked, useSidebar, withOrder, type NeedRow, type SidebarGroup } from '../../state/sidebar';
 import { shownViews, useAdvanced } from '../../state/simple-mode';
 import { useStartScreen } from '../../state/start-screen';
 import { closable, useRoom } from '../../runtime/finish-channel';
@@ -33,12 +33,19 @@ import { goToNeed, useNeeds } from './NeedsYou';
 import { AssistantsCell, PlanLimitCells, SaveState, useToday } from './StatusBar';
 import { TraceMark } from './TraceMark';
 import { ENGINE_ICONS } from '../tile/engine-icons';
-import { linkedItems, projectItems, renameLinked } from './row-items';
+import { linkedItems, projectItems, renameLinked, type ProjectMoves } from './row-items';
 import { RowRename, useRowMenu } from './RowMenu';
 import { MORE_VIEWS, openProjectFolder, PAGES } from './views';
 
 /** Ctrl+N is a terminal's own (the next command, the next line), so there it stays the terminal's; Cmd+N on a Mac never is one. */
 export const newChannelKey = (event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>, inTerminal: boolean, mac = MAC) => event.key.toLowerCase() === 'n' && !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey && !inTerminal);
+/** The New channel key, kept by the window (App): it works while the sidebar is hidden too. */
+export function useNewChannelKey() {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { const target = event.target instanceof Element ? event.target : null; if (event.defaultPrevented || !newChannelKey(event, Boolean(target?.closest('.xterm, .linked-screen'))) || document.querySelector('dialog[open], [aria-modal="true"]')) return; event.preventDefault(); showNew(); };
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
+  }, []);
+}
 
 function NeedsGroup({ rows, sessions, names }: { rows: NeedRow[]; sessions: Session[]; names: ReadonlyMap<string, string> }) {
   if (!rows.length) return null;
@@ -58,14 +65,22 @@ function BotsRow({ team, project }: { team: BotTeam; project: string }) {
     <Bot size={16} aria-hidden="true" /><span className="tr-side-title">Bots</span><span className="tr-side-end">{unread ? <><span className="tr-side-word done">{STATE_WORDS.done}</span><span className="tr-sr-only">{teamDoing(team, pausedAll, busy)}</span></> : <span className="tr-side-who">{teamDoing(team, pausedAll, busy)}</span>}</span></button>;
 }
 
-/** `next`: the project that opens in this one's place when it is removed while it is the open one. */
-function ProjectGroup({ group, team, next }: { group: SidebarGroup; team?: BotTeam; next: string | null }) {
+/** What a dragged project is, for the browser: no text, so a message box or terminal it is let go over takes nothing. */
+const DRAGGED = 'application/x-trace-project';
+/**
+ * `next`: the project that opens in this one's place when it is removed while it is the open one. `move` puts it before
+ * another project, or last (null); `ends`: the projects it stands between. `drag`: it is being dragged, or where the one dragged would go.
+ */
+function ProjectGroup({ group, team, next, move, ends, drag, onDrag }: { group: SidebarGroup; team?: BotTeam; next: string | null; move: (before: string | null) => void; ends: { up?: string; down?: string | null }; drag: '' | 'dragged' | 'drop-before' | 'drop-after'; onDrag: () => void }) {
   const { key, name, directory, live, finished, waiting } = group; const open = useSidebar((state) => !state.folded.includes(key)); const listed = useSidebar((state) => state.tucked.includes(key));
-  const menu = useRowMenu(name, (ask) => directory ? projectItems({ ...group, directory }, Boolean(team), next, ask) : [], true);
+  // The line keeps the focus: the page loses it when a line changes places.
+  const moved = (before: string | null) => () => { move(before); focusSoon(() => menu.row.ref.current); };
+  const moves: ProjectMoves = { ...(ends.up !== undefined ? { up: moved(ends.up) } : {}), ...(ends.down !== undefined ? { down: moved(ends.down) } : {}) };
+  const menu = useRowMenu(name, (ask) => directory ? projectItems({ ...group, directory }, Boolean(team), next, moves, ask) : [], true);
   // With nothing in it there is nothing to fold: its name starts its first channel, as its + does.
   const empty = Boolean(directory) && !live.length && !waiting && !finished.length && !team;
-  return <section className={`tr-side-group ${empty ? 'empty' : ''}`} data-project={name}>
-    <div className="tr-side-head" {...(directory ? menu.line : {})}><h3><button type="button" {...(directory ? menu.row : {})} className="tr-side-name" aria-expanded={empty ? undefined : open} title={empty ? `${directory}\nNo open channels. Click to start one.` : directory ?? 'Channels with no folder chosen'} onClick={() => { if (empty) showNew(directory); else toggleFolded(key); }}>{!empty && <ChevronRight size={14} aria-hidden="true" />}<span>{name}</span>{empty && <span className="tr-sr-only">, no open channels</span>}</button></h3>
+  return <section className={`tr-side-group ${empty ? 'empty' : ''} ${drag}`} data-project={name} data-group={directory ? key : undefined}>
+    <div className="tr-side-head" {...(directory ? { ...menu.line, draggable: true, onDragStart: (event: DragEvent) => { event.dataTransfer.setData(DRAGGED, key); event.dataTransfer.effectAllowed = 'move'; onDrag(); } } : {})}><h3><button type="button" {...(directory ? menu.row : {})} className="tr-side-name" aria-expanded={empty ? undefined : open} title={empty ? `${directory}\nNo open channels. Click to start one.` : directory ?? 'Channels with no folder chosen'} onClick={() => { if (empty) showNew(directory); else toggleFolded(key); }}>{!empty && <ChevronRight size={14} aria-hidden="true" />}<span>{name}</span>{empty && <span className="tr-sr-only">, no open channels</span>}</button></h3>
       {!open && live.length + waiting > 0 && <span className="tr-side-count" aria-label={`${live.length + waiting} open`}>{live.length + waiting}</span>}
       {directory && <>{menu.dots}<button type="button" className="icon-button" aria-label={`New channel in ${name}`} title={`New channel in ${name}`} onClick={() => showNew(directory)}><Plus size={16} aria-hidden="true" /></button></>}</div>{menu.popup}
     {open && !empty && <>{live.map((session) => <ChannelRow key={session.id} session={session} />)}
@@ -148,11 +163,14 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
   const groups = sidebarGroups(cards, channels, finished, needing, order, new Set(cards.flatMap((card) => teamAt(card.directory) ? [card.key] : []))); const names = new Map(cards.flatMap((card) => card.channels.map((session) => [session.id, card.name] as const)));
   const keys = groups.map((group) => group.key).join('\n');
   useEffect(() => { const next = withOrder(useSidebar.getState().order, keys.split('\n')); if (next !== useSidebar.getState().order) useSidebar.setState({ order: next }); }, [keys]);
+  // A project dragged by its name goes where the line shows: before the first project whose middle is under the pointer, or last.
+  const shown = groups.flatMap((group) => group.directory ? [group.key] : []); const list = useRef<HTMLElement>(null); const [drag, setDrag] = useState<{ key: string; /** Undefined: not over the list. */ before?: string | null } | null>(null); const [placed, setPlaced] = useState('');
+  const moveTo = (key: string, before: string | null) => { const now = useSidebar.getState().order; const next = movedProject(now, shown, key, before); if (next === now) return; useSidebar.setState({ order: next }); setPlaced(`${groups.find((group) => group.key === key)?.name} is now ${next.filter((item) => shown.includes(item)).indexOf(key) + 1} of ${shown.length}`); };
+  const dropAt = (y: number) => [...list.current?.querySelectorAll<HTMLElement>('[data-group]') ?? []].find((section) => { const box = section.getBoundingClientRect(); return y < box.top + box.height / 2; })?.dataset.group ?? null;
+  const lands = drag && drag.before !== undefined && movedProject(order, shown, drag.key, drag.before) !== order;
+  const markOf = (key: string) => !drag ? '' : lands && drag.before === key ? 'drop-before' : lands && drag.before === null && key === shown.at(-1) ? 'drop-after' : drag.key === key ? 'dragged' : '';
+  const places = (key: string) => { const at = shown.indexOf(key); return { move: (before: string | null) => moveTo(key, before), ends: { ...(at > 0 ? { up: shown[at - 1] } : {}), ...(at >= 0 && at < shown.length - 1 ? { down: shown[at + 2] ?? null } : {}) }, drag: markOf(key), onDrag: () => setDrag({ key }) } as const; };
   const computers = useLinkedStore((state) => state.computers).filter((computer) => computer.linked);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { const target = event.target instanceof Element ? event.target : null; if (event.defaultPrevented || !newChannelKey(event, Boolean(target?.closest('.xterm, .linked-screen'))) || document.querySelector('dialog[open], [aria-modal="true"]')) return; event.preventDefault(); showNew(); };
-    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
-  }, []);
   const go = (view: Parameters<typeof setView>[0]) => { useSidebar.setState({ drawer: false }); setView(view); };
   const views = shownViews(MORE_VIEWS, useAdvanced()); const page = views.find((item) => item.view === activeView);
   const more: MenuItem[] = [...views.map(({ view, label, icon: Icon }): MenuItem => ({ label, icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => go(view) })),
@@ -172,10 +190,12 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
     </div>
     <nav className="tr-side-pages" aria-label="Pages">{PAGES.map(({ view, label, short, icon: Icon }) => <a key={view} href={`#${view}`} draggable={false} aria-label={short ? label : undefined} title={short ? label : undefined} aria-current={activeView === view ? 'page' : undefined} onClick={(event) => { event.preventDefault(); go(view); }}><Icon size={16} aria-hidden="true" /><span>{short ?? label}</span></a>)}</nav>
     <NeedsGroup rows={needs} sessions={sessions} names={names} />
-    <nav className="tr-side-list" aria-label="Projects and channels">
+    <nav ref={list} className="tr-side-list" aria-label="Projects and channels" onDragOver={(event) => { if (!drag) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; const before = dropAt(event.clientY); if (before !== drag.before) setDrag({ ...drag, before }); }}
+      onDragLeave={(event) => { if (drag && !event.currentTarget.contains(event.relatedTarget as Node | null)) setDrag({ key: drag.key }); }} onDrop={(event) => { if (!drag) return; event.preventDefault(); moveTo(drag.key, dropAt(event.clientY)); setDrag(null); }} onDragEnd={() => setDrag(null)}>
       <div className="tr-side-head tr-side-projects"><h2><a href="#projects" draggable={false} aria-current={activeView === 'projects' ? 'page' : undefined} title="All your projects, on this computer and your others" onClick={(event) => { event.preventDefault(); go('projects'); }}>Projects</a></h2>
         <button type="button" className="icon-button" aria-label="Open a project folder" title="Open a project folder" onClick={() => void openProjectFolder()}><FolderPlus size={16} aria-hidden="true" /></button></div>
-      {groups.map((group) => <ProjectGroup key={group.key} group={group} team={teamAt(group.directory)} next={groups.find((other) => other.directory && other.key !== group.key)?.directory ?? null} />)}
+      {groups.map((group) => <ProjectGroup key={group.key} group={group} team={teamAt(group.directory)} next={groups.find((other) => other.directory && other.key !== group.key)?.directory ?? null} {...places(group.key)} />)}
+      <span className="tr-sr-only" role="status">{placed}</span>
       <ComputersGroup computers={computers} current={activeView === 'computer' ? computerId : null} needing={there} />
     </nav>
     <SidebarStatus />

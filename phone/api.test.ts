@@ -148,6 +148,10 @@ describe('the phone talking to its computer', () => {
     } finally { stop(); }
   });
 
+  it('asks no other computer once its own says it was removed', async () => {
+    const net = twoComputers(); net.home = 'removed'; const removed = vi.fn(); const stop = follow(null, () => {}, () => {}, removed);
+    try { await until(() => removed.mock.calls.length > 0, 'the removal'); expect(net.asked.filter((url) => url.startsWith('https://mac'))).toEqual([]); } finally { stop(); }
+  });
   it('notices it was removed on this app’s own computer, also while connected to another', async () => {
     const net = twoComputers(); vi.useFakeTimers(); const removed = vi.fn();
     vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => new AbortController().signal);

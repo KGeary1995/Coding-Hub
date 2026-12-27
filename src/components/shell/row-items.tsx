@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX, Copy, FileDiff, Files, FolderOpen, Maximize2, PencilLine, Play, Plus, RotateCcw, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, CircleCheck, CircleX, Copy, FileDiff, Files, FolderOpen, Maximize2, PencilLine, Play, Plus, RotateCcw, Square } from 'lucide-react';
 import type { ChannelState } from '../../../shared/channel-state';
 import type { ChannelControl, LinkedComputer, RemoteChannel } from '../../../shared/remote';
 import type { Session } from '../../../shared/types';
@@ -8,7 +8,7 @@ import { revealProject } from '../../runtime/project-actions';
 import { keptBy, removeProject } from '../../runtime/remove-project';
 import { closeChannel, startSession, stopSession } from '../../runtime/use-native-host';
 import { workbench } from '../../runtime/workbench';
-import { useLastChannel } from '../../state/last-channel';
+import { showRoot } from '../../state/last-channel';
 import { showLinkedChannel } from '../../state/linked-store';
 import { showNotice } from '../../state/page-notice';
 import { openProject } from '../../state/projects';
@@ -54,14 +54,17 @@ export function linkedItems(computer: LinkedComputer, channel: RemoteChannel, ro
 export const renameLinked = (computer: string, sessionId: string, title: string) => void workbench({ action: 'linked-change', id: computer, change: { sessionId, title } }).then(() => refreshLinked()).catch((error: Error) => showNotice(error.message));
 
 /** A page at a project's own folder, not at the channel used last. */
-function showAt(directory: string, view: NavigationView) { openProject(directory); useLastChannel.setState({ sessionId: null }); useSidebar.setState({ drawer: false }); useWorkspaceStore.setState({ reviewSessionId: null }); useWorkspaceStore.getState().setView(view); }
+function showAt(directory: string, view: NavigationView) { openProject(directory); showRoot(); useSidebar.setState({ drawer: false }); useWorkspaceStore.setState({ reviewSessionId: null }); useWorkspaceStore.getState().setView(view); }
+/** Moves a project one place in the sidebar, as dragging it does; none at that end of the list, or alone in it. */
+export interface ProjectMoves { up?: () => void; down?: () => void }
 /** A project. `next`: the project that opens in its place when it is the open one. */
-export function projectItems(group: SidebarGroup & { directory: string }, bots: boolean, next: string | null, ask: (step: RowAsk) => void): MenuItem[] {
+export function projectItems(group: SidebarGroup & { directory: string }, bots: boolean, next: string | null, moves: ProjectMoves, ask: (step: RowAsk) => void): MenuItem[] {
   const { name, directory, channels } = group; const kept = keptBy(channels, bots, channelsOf(useWorkspaceStore.getState().sessions).length); const remove = () => void removeProject(group, next);
   return [
     { label: 'New channel', icon: icon(Plus), onSelect: () => showNew(directory) },
     { label: 'Changes', icon: icon(FileDiff), onSelect: () => showAt(directory, 'diff') }, { label: 'Files', icon: icon(Files), onSelect: () => showAt(directory, 'files') },
     { label: 'Show folder', icon: icon(FolderOpen), onSelect: () => void revealProject(directory).catch((error: Error) => showNotice(error.message)) },
+    ...(moves.up || moves.down ? [{ label: 'Move up', icon: icon(ArrowUp), disabled: !moves.up, onSelect: () => moves.up?.() }, { label: 'Move down', icon: icon(ArrowDown), disabled: !moves.down, onSelect: () => moves.down?.() }] : []),
     { label: 'Remove from sidebar', icon: icon(CircleX), detail: kept ?? 'Its files are not touched', disabled: kept !== null, onSelect: () => { if (channels.length) ask({ question: `Close ${channels.length === 1 ? 'its channel' : `its ${channels.length} channels`} and remove ${name}?`, action: 'Close and remove', run: remove }); else remove(); } },
   ];
 }

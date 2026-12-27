@@ -19,7 +19,7 @@ const RepositoryPanel = lazy(() => import('./components/RepositoryPanel').then((
 const WorkspaceExplorer = lazy(() => import('./components/WorkspaceExplorer').then((module) => ({ default: module.WorkspaceExplorer })));
 import { AppPreviewPanel } from './components/AppPreviewPanel';
 import { CommandMenu } from './components/CommandMenu';
-import { Sidebar } from './components/shell/Sidebar';
+import { Sidebar, useNewChannelKey } from './components/shell/Sidebar';
 import { useBotNews } from './components/shell/NeedsYou';
 import { useLinkedBotNews } from './runtime/linked-bots';
 import { StatusBar } from './components/shell/StatusBar';
@@ -57,7 +57,7 @@ export function App() {
   useAccessibility();
   const bots = useBotWindow((state) => state.child);
   useNativeHost();
-  useViewShortcuts();
+  useViewShortcuts(); useNewChannelKey();
   useBotNews(); useLinkedBotNews();
   const [explorer, setExplorer] = useState(false);
   // Beside the page, or over it in a narrow window or while another computer's screen has it all; hidden, the status bar says what its foot does and holds its button.

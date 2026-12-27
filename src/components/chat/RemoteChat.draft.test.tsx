@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatImage } from '../../../shared/chat';
 // Server rendering reads a store's initial state, so the threads come from this stand-in.
 vi.mock('../../state/chat-store', async (actual) => ({ ...(await actual<typeof import('../../state/chat-store')>()), useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads: {} }), chatAnswered: () => {}, chatSuggestionUsed: () => {} }));
-const { RemoteChat, changeDraft, chatDraft, draftSent, hasChatDrafts, keepDrafts, linkedChatKey } = await import('./RemoteChat');
+const { RemoteChat, changeDraft, chatDraft, draftSent, hasChatDrafts, heldLeaves, heldWent, keepDrafts, linkedChatKey } = await import('./RemoteChat');
+
+const { chatWaiting } = await import('../../state/chat-store');
 
 const image = (data: string): ChatImage => ({ mediaType: 'image/png', data });
 
@@ -46,5 +48,12 @@ describe('a message being written in a chat on the phone or another computer’s
     changeDraft('phone', () => ({ text: 'half a tho', images: [] })); expect(kept.get('phone')).toBe('half a tho'); expect(hasChatDrafts()).toBe(false);
     changeDraft('phone', (draft) => ({ ...draft, images: [image('cGlj')] })); expect(hasChatDrafts()).toBe(true);
     draftSent('phone', chatDraft('phone')); expect(kept.get('phone')).toBe(''); expect(hasChatDrafts()).toBe(false);
+  });
+  it('keeps a message held until a reply ended until the computer has it, and puts it back in the box when it does not', () => {
+    const kept = new Map<string, string>(); keepDrafts([], (key, text) => { kept.set(key, text); }); expect(heldLeaves('held')).toBeNull();
+    chatWaiting.set('held', { text: 'held words', images: [] }); const first = heldLeaves('held')!; expect(kept.get('held')).toBe('held words'); expect(hasChatDrafts()).toBe(true); expect(chatWaiting.has('held')).toBe(false);
+    changeDraft('held', () => ({ text: 'written since', images: [] })); expect(kept.get('held')).toBe('held words\n\nwritten since');
+    heldWent('held', first, true); expect(kept.get('held')).toBe('written since'); expect(hasChatDrafts()).toBe(false);
+    chatWaiting.set('held', { text: 'refused', images: [] }); heldWent('held', heldLeaves('held')!, false); expect(chatDraft('held').text).toBe('refused\n\nwritten since'); expect(kept.get('held')).toBe('refused\n\nwritten since');
   });
 });

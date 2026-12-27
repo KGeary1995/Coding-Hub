@@ -18,7 +18,7 @@ import { loadTasks, useTaskStore } from '../state/task-store';
 import { openSettings } from '../state/settings-section';
 import { cloneSyncedProject, useSyncedProjects } from '../runtime/recent-projects';
 import { addProject, cleanUpWorktrees, findMissing, hideProject, loadProjectGit, revealProject, showProject, useProjectGit, type CleanupResult } from '../runtime/project-actions';
-import { useRoom } from '../runtime/finish-channel';
+import { makeRoom, useRoom } from '../runtime/finish-channel';
 import { ConfirmStep } from './ConfirmStep';
 import { compact } from './shell/StatusBar';
 import { MenuButton } from './shell/MenuButton';
@@ -157,7 +157,7 @@ export function ProjectCardView({ card, git, missing, full, now = Date.now() }: 
   const act =(operation: () => Promise<unknown>) => void (async () => { setBusy(true); setError(''); try { await operation(); } catch (e) { setError(e instanceof Error ? e.message : 'That did not work.'); } finally { setBusy(false); } })();
   const directory = card.directory; const usable = Boolean(directory) && !missing; const desktop = Boolean(window.codingHub);
   const open = () => { openProject(directory!); showNew(directory); };
-  const newChannel = (engine: ChannelEngine) => { addIn(directory, () => useWorkspaceStore.getState().addSession(engine)); };
+  const newChannel = (engine: ChannelEngine) => { if (makeRoom()) addIn(directory, () => useWorkspaceStore.getState().addSession(engine)); };
   const finished = finishedWorktrees(card); const ids = useId(); const use = useEngineUse();
   // buildProjects keeps the open project and one with channels, so removing them would do nothing.
   const kept = card.open ? 'The open project stays in the list.' : card.channels.length ? 'A project with channels stays in the list.' : null;

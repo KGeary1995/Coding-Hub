@@ -51,6 +51,11 @@ describe('the phone app’s saved copy', () => {
     expect(await sw.saved('/')).toBe('new app');
   });
 
+  it('opens the saved app when the phone has no room to note that the computer is away', async () => {
+    vi.useFakeTimers(); const store = new Map([['/', new Response('saved app')]]); store.set = () => { throw new DOMException('Full', 'QuotaExceededError'); };
+    const { response } = worker(() => new Promise(() => {}), store).open(PAGE); await vi.advanceTimersByTimeAsync(3000); expect(await (await response).text()).toBe('saved app');
+  });
+
   it('hardly waits for a computer that left the last start unanswered, until it answers again', async () => {
     vi.useFakeTimers(); const silent = () => new Promise<Response>(() => {});
     const first = worker(silent, { '/': 'saved app' }); const opened = first.open(PAGE); await vi.advanceTimersByTimeAsync(3000); await opened.response;

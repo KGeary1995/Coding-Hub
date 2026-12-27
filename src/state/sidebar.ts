@@ -4,7 +4,7 @@ import type { Session } from '../../shared/types';
 import { fileName, splitFiles } from '../../shared/attached-files';
 import { isDefaultTitle, saysNothing } from '../../shared/channel-name';
 import { STATE_WORDS, type ChannelState } from '../../shared/channel-state';
-import { channelDirectory } from './channel-names';
+import { channelDirectory, renameChannel } from './channel-names';
 import type { NeedsYouItem } from './needs-you';
 import type { ProjectCard } from './project-list';
 import { clean, within } from './projects';
@@ -17,11 +17,12 @@ import { channelsOf, leadOf, useWorkspaceStore } from './workspace-store';
 interface Remembered {
   /** The sidebar is drawn; hidden, the status bar takes its foot's place. */ shown: boolean;
   /** Projects folded to their name, and those whose finished channels are listed, by the project's key; and other computers whose channels are listed (`computerKey`). */ folded: string[]; tucked: string[];
-  /** The projects in the order they first came, so a project never moves while the person looks for it. */ order: string[];
+  /** The projects in the order they first came, or were put in: one never moves by itself while the person looks for it. */ order: string[];
   /** Channels the person marked finished, the oldest first (makeRoom closes them in this order). */ finished: string[];
   /** Every open channel at once, rather than one. */ grid: boolean;
   /** What each channel was last known to be about: its first message, or its terminal's topic. */ about: Record<string, string>;
   /** The names Trace gave channels by what they are about, so the next one may take its place and a name the person typed never is. */ named: Record<string, string>;
+  /** Channels whose name the person typed. */ typed: string[];
 }
 interface SidebarState extends Remembered {
   /** The project a new channel starts in, chosen on the start screen or by a project's +. Null: the one in use. */ project: string | null;
@@ -34,19 +35,19 @@ interface SidebarState extends Remembered {
 /** In a window this wide or less, in the page's own pixels, the sidebar is a drawer. */
 export const NARROW = 860;
 const KEY = 'trace-sidebar';
-const FRESH: Remembered = { shown: true, folded: [], tucked: [], order: [], finished: [], grid: false, about: {}, named: {} };
+const FRESH: Remembered = { shown: true, folded: [], tucked: [], order: [], finished: [], grid: false, about: {}, named: {}, typed: [] };
 const texts = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 const named = (value: unknown): Record<string, string> => value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {};
 /** What was remembered, each part checked by itself, so one that does not read loses only itself. */
 export function readSidebar(saved: string | null): Remembered {
   let value: Record<string, unknown>; try { value = JSON.parse(saved ?? '{}') as Record<string, unknown>; } catch { return FRESH; }
   if (!value || typeof value !== 'object') return FRESH;
-  return { shown: value.shown !== false, folded: texts(value.folded), tucked: texts(value.tucked), order: texts(value.order), finished: texts(value.finished), grid: value.grid === true, about: named(value.about), named: named(value.named) };
+  return { shown: value.shown !== false, folded: texts(value.folded), tucked: texts(value.tucked), order: texts(value.order), finished: texts(value.finished), grid: value.grid === true, about: named(value.about), named: named(value.named), typed: texts(value.typed) };
 }
 const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
 export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, elsewhere: null, drawer: false, narrow: false, whole: false, changes: false }));
 useSidebar.subscribe((state) => {
-  const { shown, folded, tucked, order, finished, grid, about, named } = state; const next = JSON.stringify({ shown, folded, tucked, order, finished, grid, about, named });
+  const { shown, folded, tucked, order, finished, grid, about, named, typed } = state; const next = JSON.stringify({ shown, folded, tucked, order, finished, grid, about, named, typed });
   try { if (localStorage.getItem(KEY) !== next) localStorage.setItem(KEY, next); } catch { /* It lasts for this window. */ }
 });
 
@@ -105,9 +106,9 @@ useWorkspaceStore.subscribe((state, previous) => {
   if (state.sessions === previous.sessions || !state.persistenceReady) return;
   const sidebar = useSidebar.getState(); const byId = new Map(state.sessions.map((session) => [session.id, session]));
   const finished = sidebar.finished.filter((id) => { const session = byId.get(id); return session && session.status !== 'running' && session.status !== 'starting'; });
-  const gone = [...Object.keys(sidebar.about), ...Object.keys(sidebar.named)].filter((id) => !byId.has(id)); const kept = (names: Record<string, string>) => Object.fromEntries(Object.entries(names).filter(([id]) => byId.has(id)));
+  const gone = [...Object.keys(sidebar.about), ...Object.keys(sidebar.named), ...sidebar.typed].filter((id) => !byId.has(id)); const kept = (names: Record<string, string>) => Object.fromEntries(Object.entries(names).filter(([id]) => byId.has(id)));
   if (finished.length === sidebar.finished.length && !gone.length) return;
-  useSidebar.setState({ finished, ...(gone.length ? { about: kept(sidebar.about), named: kept(sidebar.named) } : {}) });
+  useSidebar.setState({ finished, ...(gone.length ? { about: kept(sidebar.about), named: kept(sidebar.named), typed: sidebar.typed.filter((id) => byId.has(id)) } : {}) });
 });
 
 /** A message's first line as a title: 52 characters at most. The line Trace puts above one from an assistant, a channel or a plugin is not it. */
@@ -116,6 +117,8 @@ export function titleOf(text: string) { const { body, files } = splitFiles(text.
 export const firstSaid = (messages: readonly string[]) => messages.find((text) => text.trim() && !saysNothing(text)) ?? '';
 /** Remembers what a channel is about; the store is left alone when it already says so. */
 export function rememberAbout(id: string, text: string) { const line = titleOf(text); if (line && useSidebar.getState().about[id] !== line) useSidebar.setState((state) => ({ about: { ...state.about, [id]: line } })); }
+/** Gives a channel the name the person typed, which no topic takes the place of. */
+export function nameChannel(id: string, title: string) { renameChannel(id, title); useSidebar.setState((state) => state.typed.includes(id) ? {} : { typed: [...state.typed, id] }); }
 /** A channel's line in the sidebar: the name the person or its first message gave it, else what it is about, else its agent. */
 export const rowTitle = (session: Pick<Session, 'title' | 'config'>, about: string | undefined, agent: string) => !isDefaultTitle(session.config.engine, session.title) && session.title !== agent ? session.title : about || agent;
 /**
@@ -149,7 +152,7 @@ export interface SidebarGroup { key: string; name: string; directory: string | n
 /** The key of the channels that have no folder yet. */
 export const NO_PROJECT = '';
 /**
- * The projects the sidebar lists: the open one, and each with a channel or a bot team (`botted`: their cards' keys), in the order they first came. A channel that needs
+ * The projects the sidebar lists: the open one, and each with a channel or a bot team (`botted`: their cards' keys), in the person's order (`order`). A channel that needs
  * the person is under Needs you instead of its project, which says so.
  */
 export function sidebarGroups(cards: readonly ProjectCard[], channels: readonly Session[], finished: readonly string[], needing: ReadonlySet<string>, order: readonly string[], botted: ReadonlySet<string> = new Set()): SidebarGroup[] {
@@ -160,6 +163,17 @@ export function sidebarGroups(cards: readonly ProjectCard[], channels: readonly 
 }
 /** The order with the projects that are new to it at its end; the same array when there are none. */
 export const withOrder = (order: string[], keys: readonly string[]) => { const added = keys.filter((key) => key && !order.includes(key)); return added.length ? [...order, ...added] : order; };
+
+/**
+ * The order with `key` just before the project `before`, or after the last one listed (null); the same array when it is
+ * there already. `shown`: the projects listed now, as listed: one that is not keeps its place among them.
+ */
+export function movedProject(order: string[], shown: readonly string[], key: string, before: string | null): string[] {
+  const at = shown.indexOf(key); if (at < 0 || before === key || (shown[at + 1] ?? null) === before) return order;
+  const kept = withOrder(order, shown).filter((item) => item !== key); const last = shown.filter((item) => item !== key).at(-1);
+  const to = before === null ? kept.indexOf(last ?? '') + 1 : kept.indexOf(before); if (to < 0) return order;
+  return [...kept.slice(0, to), key, ...kept.slice(to)];
+}
 
 /** The project a new channel is offered for: the one chosen, else the open channel's, else the open project. */
 export function startProject(chosen: string | null, session: Session | null, rootDirectory: string | null, worktrees: readonly ManagedWorktree[]): string | null {

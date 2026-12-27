@@ -8,9 +8,11 @@ import { useWorkspaceStore } from './workspace-store';
  * and Files open on its folder, so with channels in several repositories they show the one being worked in, not
  * always the workspace root. Not saved: a restarted Trace starts at the root again.
  */
-export const useLastChannel = create<{ sessionId: string | null }>(() => ({ sessionId: null }));
+export const useLastChannel = create<{ sessionId: string | null; /** Grows each time the open project's own folder is asked for (showRoot), which a page already open follows. */ root: number }>(() => ({ sessionId: null, root: 0 }));
 // Another project opened: its Changes and Files start at its root, not on a channel the last project kept.
 useWorkspaceStore.subscribe((state, previous) => { if (state.rootDirectory !== previous.rootDirectory && useLastChannel.getState().sessionId) useLastChannel.setState({ sessionId: null }); });
+/** Changes and Files show the open project's own folder next, not the channel used last. */
+export const showRoot = () => useLastChannel.setState((state) => ({ sessionId: null, root: state.root + 1 }));
 export function useChannel(sessionId: string) { if (useLastChannel.getState().sessionId !== sessionId) useLastChannel.setState({ sessionId }); }
 
 /** Where Changes and Files start: the channel reviewed, else the last one used when its folder is not the root, else the root ('workspace'). */

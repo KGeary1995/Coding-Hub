@@ -15,7 +15,7 @@ import { useSideChats } from '../state/side-chats';
 import { applyBotChats, botChatEvent, botChatReplied, loadBotChats, watchBotDrafts, watchBotTiles } from '../state/bot-chats';
 import { openBotPage } from '../state/bot-store';
 import { applyChatEvent, chatEnded, chatStarted } from '../state/chat-store';
-import { useSidebar } from '../state/sidebar';
+import { nameChannel, useSidebar } from '../state/sidebar';
 import { roomNote } from './finish-channel';
 import { showLinkedChannel } from '../state/linked-store';
 import { arrangeTiles, channelsOf, createSession, hiddenSeats, resumeConfig, RESUMED_TITLE, leadOf, savedWorkspace, tableDirectory, useWorkspaceStore } from '../state/workspace-store';
@@ -490,7 +490,8 @@ export async function remoteSettings(change: RemoteChannelChange): Promise<strin
   if (session.config.engine === 'claude' && change.effort != null && !isClaudeEffort(change.effort)) return 'Choose a Claude Code effort level.';
   const moves = change.directory !== undefined && channelDirectory(session, useWorkspaceStore.getState().rootDirectory) !== change.directory;
   if (moves && (session.status === 'running' || session.status === 'starting')) return 'The folder changes only while the channel is stopped. Stop it, then choose again.';
-  if (change.title !== undefined) renameChannel(session.id, change.title);
+  // One that has not run yet is named by what starts it, after its message (startChannelOn): not a name somebody chose.
+  if (change.title !== undefined) (session.status === 'idle' && !useSidebar.getState().about[session.id] ? renameChannel : nameChannel)(session.id, change.title);
   if (moves) useWorkspaceStore.getState().updateBinding(session.id, { mode: 'independent', cwd: change.directory! });
   const agentChange = change.permissions !== undefined || change.model !== undefined || change.effort !== undefined;
   if (!isAgentConfig(session.config)) return agentChange ? 'A terminal channel has no agent settings.' : undefined;

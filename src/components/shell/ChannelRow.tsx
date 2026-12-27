@@ -5,12 +5,12 @@ import type { Session } from '../../../shared/types';
 import { accountLabel, useAccountStore } from '../../state/account-store';
 import { useAgentLook } from '../../state/agent-store';
 import { channelState, chatTurnOf, usageFor } from '../../state/channel-state';
-import { renameChannel, useChannelName } from '../../state/channel-names';
+import { useChannelName } from '../../state/channel-names';
 import { useChatStore } from '../../state/chat-store';
 import { useEngineUse } from '../../state/engine-use';
 import { useHubStore } from '../../state/hub-store';
 import { waited } from '../../state/needs-you';
-import { firstSaid, openChannel, quietWord, rememberAbout, rowTitle, useSidebar } from '../../state/sidebar';
+import { firstSaid, nameChannel, openChannel, quietWord, rememberAbout, rowTitle, useSidebar } from '../../state/sidebar';
 import { channelNumber, hiddenSeats, useWorkspaceStore } from '../../state/workspace-store';
 import { useRoom } from '../../runtime/finish-channel';
 import { focusSoon } from '../focus-return';
@@ -43,7 +43,7 @@ export function ChannelRow({ session, project, detail, since }: { session: Sessi
   const [naming, setNaming] = useState(false); const offered = engineOffered(useEngineUse(), engine); const room = useRoom();
   const menu = useRowMenu(title, (ask) => channelItems(session, { title, agent, state, marked, offered, room, rename: () => setNaming(true) }, ask));
   const word = quietWord(state, marked, Boolean(session.endedAt)); const ago = when ? waited(when).replace('just now', 'now') : ''; const who = [account ? `${agent}, ${account}` : agent === title ? '' : agent, project === undefined ? word ?? 'Ready' : ''].filter(Boolean).join(' · ');
-  if (naming) return <RowRename icon={mark} name={title} onDone={(next, byKey) => { if (next) renameChannel(session.id, next); setNaming(false); if (byKey) focusSoon(() => menu.row.ref.current); }} />;
+  if (naming) return <RowRename icon={mark} name={title} onDone={(next, byKey) => { if (next) nameChannel(session.id, next); setNaming(false); if (byKey) focusSoon(() => menu.row.ref.current); }} />;
   return <><div className="tr-side-line" {...menu.line}><button type="button" {...menu.row} className={`tr-side-row ${project === undefined ? 'one' : ''} ${state === 'waiting' || state === 'done' || state === 'failed' ? 'unread' : ''}`} data-channel={session.id} data-state={marked ? 'finished' : state} aria-current={current ? 'page' : undefined} title={[`CH${number} · ${title}`, [who, ago].filter(Boolean).join(' · '), detail].filter(Boolean).join('\n')} onClick={() => openChannel(session.id)}>
     {mark}
     <span className="tr-side-title">{title}</span>

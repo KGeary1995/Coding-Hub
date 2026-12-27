@@ -29,6 +29,14 @@ describe('the price list and model names from the downloads page', () => {
     setPublishedPrices(null); const again = new PublishedCatalogService(root, answering('never asked').fetcher);
     expect(again.current().asOf).toBe('2099-01-01'); expect(builtInRate('claude-nova-6')?.input).toBe(1);
   });
+  it('takes a price put right before a dated change for the days before it, and the new price after', () => {
+    const list = (asOf: string, input: number) => setPublishedPrices({ asOf, prices: [{ model: 'gemini-3.8-flash', input, output: 1, cacheRead: 0.1, cacheWrite: 0 }] }); const on = (day: string) => builtInRate('gemini-3.8-flash', day)!.input;
+    expect([on('2026-12-28'), on('2027-01-02')]).toEqual([0.75, 1.5]);
+    list('2026-12-28', 1); expect([on('2026-12-28'), on('2027-01-02')]).toEqual([1, 1.5]);
+    list('2027-01-05', 2); expect([on('2026-12-28'), on('2027-01-02')]).toEqual([0.75, 2]);
+    // Read before the change, with the new price in it already.
+    setPublishedPrices(null); setPublishedPrices({ asOf: '2026-12-28', prices: [builtInRate('gemini-3.8-flash', '2027-01-02')!] }); expect([on('2026-12-28'), on('2027-01-02')]).toEqual([0.75, 1.5]);
+  });
   it('keeps the built-in list when the download is older, missing, too odd to be a list, or fails', async () => {
     for (const body of [{ ...newer, asOf: '2020-01-01' }, { ...newer, prices: [] }, { ...newer, claudeModels: ['rm -rf /'] }, { ...newer, extra: true }, 'not json']) {
       const catalog = new PublishedCatalogService(temporary(), answering(body).fetcher); await catalog.refresh();

@@ -22,7 +22,8 @@ self.addEventListener('fetch', (event) => {
     let late = false;
     const response = await Promise.race([network.catch(() => null), new Promise((resolve) => setTimeout(() => { late = true; resolve(null); }, away ? AWAY_MS : NETWORK_MS))]);
     if (response && response.status < 500) { if (response.ok) event.waitUntil(keep(cache, key, response.clone(), false).catch(() => {})); return response; }
-    if (late && !away) { await cache.put(AWAY, new Response('1')); event.waitUntil(network.then(() => cache.delete(AWAY)).catch(() => {})); }
+    // Not kept (the phone's storage is full): the saved app opens all the same.
+    if (late && !away) { await cache.put(AWAY, new Response('1')).catch(() => {}); event.waitUntil(network.then(() => cache.delete(AWAY)).catch(() => {})); }
     // No answer in time or none at all, or the computer is on but Trace is not answering (Tailscale serve replies 502
     // while Trace is closed or starting): open the saved app, which can then reach the person's other computer. A later
     // answer is still saved, so the next start has the newest app.

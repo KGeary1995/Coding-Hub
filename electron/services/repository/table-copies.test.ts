@@ -64,12 +64,12 @@ describe('a seat’s own copy of the project (table-copies.ts)', () => {
     const copy = await copies.create(project); const sameStatus = () => expect(own(copy.folder, 'status', '--porcelain')).toBe(before); sameStatus();
     const text = (folder: string, name: string) => read(folder, name)!.replaceAll('\r\n', '\n'); expect(text(copy.folder, 'c.txt')).toBe(text(project, 'c.txt')); expect(read(copy.folder, 'run.bat')).toBe(read(project, 'run.bat')); expect(await copies.collect(copy.folder)).toBeNull();
     for (const round of ['first', 'second']) {
-      put(copy.folder, 'a.txt', read(copy.folder, 'a.txt')!.replace('two', round)); put(copy.folder, 'c.txt', read(copy.folder, 'c.txt')!.replace('two', round)); own(copy.folder, 'status');
+      put(copy.folder, 'a.txt', read(copy.folder, 'a.txt')!.replace('two', round)); put(copy.folder, 'c.txt', read(copy.folder, 'c.txt')!.replace('two', round)); put(copy.folder, 'run.bat', read(copy.folder, 'run.bat')!.replace('two', round)); own(copy.folder, 'status');
       // Written again with the other line endings, as an editor or agent may: no change where Git converts them, and none that keeps the copy.
       if (autocrlf === 'true') put(copy.folder, 'd.txt', round === 'first' ? 'one\ntwo\nthree\n' : 'one\r\ntwo\r\nthree\r\n');
-      const part = (await copies.collect(copy.folder))!; expect(part.files).toEqual(['a.txt', 'c.txt']);
+      const part = (await copies.collect(copy.folder))!; expect(part.files).toEqual(['a.txt', 'c.txt', 'run.bat']);
       // One line of each, not every line of a file whose line endings differ.
-      expect(own(project, 'show', '--numstat', '--format=', part.commit).trim().split('\n')).toEqual(['1\t1\ta.txt', '1\t1\tc.txt']);
+      expect(own(project, 'show', '--numstat', '--format=', part.commit).trim().split('\n')).toEqual(['1\t1\ta.txt', '1\t1\tc.txt', '1\t1\trun.bat']);
       expect(await copies.refresh(copy.folder)).toBeNull(); sameStatus(); expect(await copies.collect(copy.folder)).toBeNull();
     }
     await copies.sweep(); expect(service.list()).toEqual([]); expect(fs.existsSync(copy.directory)).toBe(false); expect(own(project, 'status', '--porcelain')).toBe(before);

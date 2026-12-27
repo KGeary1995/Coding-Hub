@@ -68,10 +68,16 @@ export const chatDraft = (key: string) => drafts.get(key) ?? NO_DRAFT;
 let keepWords: ((key: string, text: string) => void) | null = null;
 /** The words not sent yet by chat, as the phone kept them, and where to keep them from now on. */
 export function keepDrafts(saved: readonly (readonly [string, string])[], keep: (key: string, text: string) => void) { for (const [key, text] of saved) if (!drafts.has(key)) drafts.set(key, { text, images: [] }); keepWords = keep; }
-/** A message held until a reply ends is kept too, before what is written since: reopened, both are in the box. */
-const keepNow = (key: string) => keepWords?.(key, joinMessages(chatWaiting.get(key)?.text ?? '', chatDraft(key).text));
+/** Held messages on their way: no longer held, and not yet known to have arrived. */
+const going = new Map<string, ChatDraft>();
+/** A message held until a reply ends is kept too, before what is written since, until the computer has it: reopened, both are in the box. */
+const keepNow = (key: string) => keepWords?.(key, joinMessages(going.get(key)?.text ?? '', joinMessages(chatWaiting.get(key)?.text ?? '', chatDraft(key).text)));
+/** The message held for a chat is on its way: it is no longer held, but kept until `heldWent`. Null when none is. */
+export function heldLeaves(key: string): ChatDraft | null { const held = chatWaiting.get(key); if (!held) return null; going.set(key, held); chatWaiting.delete(key); keepNow(key); return held; }
+/** The computer took it, or did not: then it is back in the box, before what was written since. */
+export function heldWent(key: string, held: ChatDraft, taken: boolean) { if (going.get(key) === held) going.delete(key); if (taken) keepNow(key); else changeDraft(key, (draft) => ({ text: joinMessages(held.text, draft.text), images: [...held.images, ...draft.images] })); }
 /** Something written here that reloading would lose, so the phone does not reload itself over it: pictures, a message held until a reply ends, and any words when they are not kept. */
-export const hasChatDrafts = () => chatWaiting.size > 0 || [...drafts.values()].some((draft) => !keepWords || draft.images.length > 0);
+export const hasChatDrafts = () => chatWaiting.size > 0 || going.size > 0 || [...drafts.values()].some((draft) => !keepWords || draft.images.length > 0);
 export function changeDraft(key: string, change: (draft: ChatDraft) => ChatDraft) {
   const next = change(chatDraft(key)); if (next.text || next.images.length) drafts.set(key, next); else drafts.delete(key); keepNow(key);
   draftWatchers.forEach((watch) => watch());
@@ -215,9 +221,8 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   };
   /** The held message goes once the reply has ended, whatever ended it (Stop too); one the computer did not take, or a chat no longer running, gives it back to the box. */
   useEffect(() => {
-    const held = chatWaiting.get(draftKey); if (!held || chat.busy) return; hold(null);
-    const giveBack = () => changeDraft(draftKey, (draft) => ({ text: joinMessages(held.text, draft.text), images: [...held.images, ...draft.images] }));
-    if (live && !sending) void submit(held).then((taken) => { if (!taken) giveBack(); }); else giveBack();
+    const held = chat.busy ? null : heldLeaves(draftKey); if (!held) return; setWaiting(null);
+    if (live && !sending) void submit(held).then((taken) => heldWent(draftKey, held, taken)); else heldWent(draftKey, held, false);
   }, [waiting, chat.busy, live]);
   // Steady across renders, so a message that did not change is not drawn again (sameItem); an approval goes to the run of the seat it came from.
   const answerSeat = useSeatAnswers(async (seatId, requestId, allow, allowEdits, answers) => {

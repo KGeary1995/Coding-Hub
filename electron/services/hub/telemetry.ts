@@ -153,8 +153,8 @@ export function repriced(usage: UsageRecord, rates: PriceRate[]): UsageRecord {
   if ((usage.incomplete || usage.unreported) && !usage.eventCount && !(usage.input + usage.output + usage.cached + (usage.cacheWrite ?? 0))) return { ...usage, cost: null, costBasis: 'unpriced' };
   // A Hermes run's `:free` model other than its own is its suggested replies' (runUsage prices them so): nothing.
   const free = (model: string) => usage.engine === 'hermes' && model !== usage.model && /:free$/i.test(model);
-  // Its tokens come without their days: priced as of the day it started.
-  const day = usage.timestamp?.slice(0, 10) || undefined;
+  // Its tokens come without their days: priced as of the day it started here, as this computer's own days are (localDay).
+  const started = new Date(usage.timestamp ?? NaN); const day = Number.isNaN(started.getTime()) ? undefined : localDay(started);
   const parts = usage.models?.length ? usage.models.map((part) => free(part.model) ? 0 : usageCost({ ...usage, ...part, cacheWrite5m: part.cacheWrite5m }, rates, day)) : [usageCost(usage, rates, day)];
   const cost = parts.some((part) => part === null) ? null : parts.reduce<number>((sum, part) => sum + part!, 0);
   return { ...usage, cost, costBasis: cost === null ? 'unpriced' : 'configured-model-rates' };

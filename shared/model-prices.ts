@@ -53,12 +53,23 @@ export const BUILT_IN_PRICES: readonly PriceRate[] = [
 /**
  * What a model cost before a change its provider dated (`until`: the new price's first day, YYYY-MM-DD). Costs are worked
  * out again each time they are shown, so a day keeps the price it had: without this, a new price would change past days too.
+ * One change a model.
  */
 const EARLIER: readonly { until: string; rate: PriceRate }[] = [
   { until: '2027-01-01', rate: gemini('gemini-3.8-flash', 0.75, 3.75, 0.075) }, { until: '2027-01-01', rate: gemini('gemini-3.6-flash', 0.75, 3.75, 0.075) },
 ];
 const today = () => new Date().toISOString().slice(0, 10);
-const onDay = (rate: PriceRate, day: string) => EARLIER.find((item) => day < item.until && item.rate.model === rate.model)?.rate ?? rate;
+const sameRate = (a: PriceRate, b: PriceRate) => a.input === b.input && a.output === b.output && a.cacheRead === b.cacheRead && a.cacheWrite === b.cacheWrite;
+/**
+ * A rate as it was on a day. `readOn`: the day a downloaded list's prices were read. One read before a dated change speaks
+ * for the days before it (a price put right there counts), and this list for those after; unless it has the new price already.
+ */
+function onDay(rate: PriceRate, day: string, readOn?: string): PriceRate {
+  const change = EARLIER.find((item) => item.rate.model === rate.model); if (!change) return rate;
+  const now = BUILT_IN_PRICES.find((item) => item.model === rate.model); const before = day < change.until;
+  if (readOn && now && readOn < change.until && !sameRate(rate, now)) return before ? rate : now;
+  return before ? change.rate : rate;
+}
 /** The built-in list as it stands on a day: what catalog.json holds (scripts/make-catalog.cjs) is the one of the day it was built. */
 export const pricesOn = (day = today()): PriceRate[] => BUILT_IN_PRICES.map((rate) => onDay(rate, day));
 
@@ -71,9 +82,9 @@ export const baseModel = (model: string) => model.trim().toLowerCase().replace(/
 const byModel = (rates: readonly PriceRate[]) => new Map(rates.map((rate) => [baseModel(rate.model), rate]));
 const BUILT_IN = byModel(BUILT_IN_PRICES);
 /** The list in use in this process: the built-in one, or a newer one from the downloads page (electron/services/hub/catalog.ts). */
-let published = BUILT_IN;
+let published = BUILT_IN; let publishedOn: string | undefined;
 /** Takes a newer published list for this process's estimates; null goes back to the built-in one. */
-export function setPublishedPrices(catalog: { prices: readonly PriceRate[] } | null) { published = catalog ? byModel(catalog.prices) : BUILT_IN; }
+export function setPublishedPrices(catalog: { asOf?: string; prices: readonly PriceRate[] } | null) { published = catalog ? byModel(catalog.prices) : BUILT_IN; publishedOn = catalog?.asOf; }
 /** The published price of a model; the `[1m]` variant of one costs the same (the listed models include their full context). */
 /**
  * Gemini CLI names a model with what it adds to it: an effort (`gemini-4-neon-high`), `-tiered` and, on a trial of a
@@ -129,5 +140,5 @@ const lookup = (base: string) => published.get(base) ?? published.get(base.repla
 /** The published price of a model on a day (today's when none is given), also when it is named the way Hermes names it (modelCore). */
 export function builtInRate(model: string, day = today()): PriceRate | undefined {
   const core = modelCore(model); const rate = lookup(baseModel(model)) ?? (core !== model.trim() ? lookup(baseModel(core)) : undefined);
-  return rate && onDay(rate, day);
+  return rate && onDay(rate, day, publishedOn);
 }

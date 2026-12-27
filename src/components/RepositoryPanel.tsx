@@ -1,6 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import { GitDeliveryPanel, useDelivery } from './GitDeliveryPanel';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CircleAlert, Files, FolderOpen, GitCompareArrows, LoaderCircle, MonitorOff, RefreshCw } from 'lucide-react';
 import type { RepositoryContext } from '../../shared/types';
 import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
@@ -18,6 +18,8 @@ export function RepositoryPanel({ mode }: { mode: 'files' | 'diff' }) {
   // not the workspace root (several projects, step 3), else the root.
   const [selection, setSelection] = useState(() => startingChoice(channelsOf(sessions), rootDirectory, useWorkspaceStore.getState().reviewSessionId, useLastChannel.getState().sessionId));
   useEffect(() => { if (useWorkspaceStore.getState().reviewSessionId) useWorkspaceStore.setState({ reviewSessionId: null }); }, []);
+  // Asked for at a project's own folder while it is open already (the project's menu in the sidebar).
+  const root = useLastChannel((s) => s.root); const seen = useRef(root); useEffect(() => { if (seen.current === root) return; seen.current = root; setSelection('workspace'); }, [root]);
   const [repository, setRepository] = useState<RepositoryContext | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);

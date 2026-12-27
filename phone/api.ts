@@ -229,7 +229,8 @@ function firstAnswer(targets: Target[], path: string, signal: AbortSignal, onErr
       const controller = new AbortController(); tries.add(controller); const limit = setTimeout(() => controller.abort(), 6000);
       void api(path, { signal: controller.signal }, target).finally(() => clearTimeout(limit)).then((response) => finish({ target, response, controller }), (error) => {
         tries.delete(controller); if (done) return;
-        onError(target, error); ask();
+        // Told of an error, the caller may have stopped it all (this phone was removed there): no other computer is asked then.
+        onError(target, error); if (!signal.aborted) ask();
       });
       if (next < targets.length) head = setTimeout(ask, HEAD_START);
     };

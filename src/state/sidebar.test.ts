@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Session } from '../../shared/types';
 import type { NeedsYouItem } from './needs-you';
 import type { ProjectCard } from './project-list';
-import { addIn, computerKey, firstSaid, needRows, NO_PROJECT, openChannel, openChannels, quietWord, readSidebar, rememberAbout, rowTitle, rowWord, showAdded, showGrid, showNew, sidebarDrawn, sidebarGroups, stageNow, stageOf, startProject, titleOf, toggleSidebar, useSidebar, withOrder } from './sidebar';
+import { addIn, computerKey, firstSaid, movedProject, needRows, NO_PROJECT, openChannel, openChannels, quietWord, readSidebar, rememberAbout, rowTitle, rowWord, showAdded, showGrid, showNew, sidebarDrawn, sidebarGroups, stageNow, stageOf, startProject, titleOf, toggleSidebar, useSidebar, withOrder } from './sidebar';
 import { useWorkspaceStore } from './workspace-store';
 
 const channel = (id: string, patch: Partial<Session> = {}): Session => ({ id, title: id, config: { engine: 'shell' }, binding: { mode: 'workspace' }, status: 'exited', pid: null, runId: null, error: null, attention: null, createdAt: '', endedAt: null, exitCode: null, logFile: null, ...patch } as Session);
@@ -16,14 +16,14 @@ beforeEach(() => {
 
 describe('what the sidebar remembers', () => {
   it('reads each part by itself, so one that does not read loses only itself', () => {
-    expect(readSidebar('{"shown":false,"grid":true,"finished":["a",3],"about":{"a":"x","b":1},"order":"no"}')).toEqual({ shown: false, folded: [], tucked: [], order: [], finished: ['a'], grid: true, about: { a: 'x' }, named: {} });
+    expect(readSidebar('{"shown":false,"grid":true,"finished":["a",3],"about":{"a":"x","b":1},"order":"no"}')).toEqual({ shown: false, folded: [], tucked: [], order: [], finished: ['a'], grid: true, about: { a: 'x' }, named: {}, typed: [] });
     for (const saved of [null, 'nonsense', 'null', '3']) expect(readSidebar(saved)).toMatchObject({ shown: true, grid: false, finished: [] });
   });
   it('forgets a finished channel that starts again or is closed, but never before the saved workspace is in', () => {
-    useSidebar.setState({ finished: ['a', 'b'], about: { a: 'one', gone: 'x' }, named: { a: 'one', gone: 'x' } });
+    useSidebar.setState({ finished: ['a', 'b'], about: { a: 'one', gone: 'x' }, named: { a: 'one', gone: 'x' }, typed: ['a', 'gone'] });
     useWorkspaceStore.setState({ persistenceReady: false, sessions: [] }); expect(useSidebar.getState().finished).toEqual(['a', 'b']);
     useWorkspaceStore.setState({ persistenceReady: true, sessions: [channel('a'), channel('b', { status: 'running' })] });
-    expect(useSidebar.getState()).toEqual(expect.objectContaining({ finished: ['a'], about: { a: 'one' }, named: { a: 'one' } }));
+    expect(useSidebar.getState()).toEqual(expect.objectContaining({ finished: ['a'], about: { a: 'one' }, named: { a: 'one' }, typed: ['a'] }));
   });
 });
 
@@ -68,6 +68,14 @@ describe('the projects in the sidebar', () => {
   });
   it('puts channels with no folder under No project, last', () => { expect(sidebarGroups([card('p', [a])], [a, b], [], new Set(), []).at(-1)).toMatchObject({ key: NO_PROJECT, name: 'No project', directory: null, live: [b] }); });
   it('adds a new project at the end of the order, and keeps the same list when there is none', () => { const order = ['x']; expect(withOrder(order, ['y', 'x', ''])).toEqual(['x', 'y']); expect(withOrder(order, ['x'])).toBe(order); });
+  it('puts a project before another, or last, and keeps the place of one not listed now', () => {
+    const order = ['a', 'away', 'b', 'c']; const shown = ['a', 'b', 'c'];
+    expect(movedProject(order, shown, 'c', 'a')).toEqual(['c', 'a', 'away', 'b']); expect(movedProject(order, shown, 'a', 'c')).toEqual(['away', 'b', 'a', 'c']); expect(movedProject(order, shown, 'a', null)).toEqual(['away', 'b', 'c', 'a']);
+    // Where it is already, before itself, or not a listed one: nothing changes.
+    for (const [key, before] of [['a', 'b'], ['a', 'a'], ['c', null], ['gone', 'a'], ['a', 'gone']] as const) expect(movedProject(order, shown, key, before)).toBe(order);
+    // The order may not have a new project yet.
+    expect(movedProject(['a'], ['a', 'new'], 'new', 'a')).toEqual(['new', 'a']);
+  });
   it('offers a new channel for the project chosen, else the open channel’s own (a copy’s is the project it came from), else the open one', () => {
     const tree = { id: 'w', repository: '/beta', directory: '/trees/w', branch: 'w', createdAt: '' }; const inTree = channel('w', { binding: { mode: 'independent', cwd: '/trees/w' } });
     expect(startProject('/chosen', inTree, '/alpha', [tree])).toBe('/chosen'); expect(startProject(null, inTree, '/alpha', [tree])).toBe('/beta'); expect(startProject(null, null, '/alpha', [])).toBe('/alpha'); expect(startProject(null, null, null, [])).toBeNull();
