@@ -363,6 +363,17 @@ else if (args.startsWith('serve --bg --https=443')) {
     assert.equal(await phone.evaluate(() => document.activeElement?.id), 'add-channel', 'Escape closes it and puts the focus back on +');
     await phone.reload(); await phone.locator('#channel-list button').first().waitFor(); await phone.locator('#add-channel').click(); await request.waitFor();
     assert.equal(await request.inputValue(), 'started from the phone', 'what was written is kept when the app is opened again');
+    // Closed while a slow start is under way, then opened again: a newer request is kept, and the one that started is not offered again (stood in for; nothing starts).
+    for (const [next, left] of [['a newer request', 'a newer request'], ['', '']]) {
+      let begin; const held = new Promise((resolve) => { begin = resolve; }); const starting = (url) => url.pathname === '/api/channel-start';
+      await phone.route(starting, async (route) => { await held; await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sessionId: route.request().postDataJSON().id }) }); });
+      await request.fill('a slow request'); await adding.getByRole('button', { name: 'Start', exact: true }).click(); await adding.getByRole('button', { name: 'Starting…', exact: true }).waitFor();
+      await adding.getByRole('button', { name: 'Close', exact: true }).click(); await adding.waitFor({ state: 'detached' }); await phone.locator('#add-channel').click(); await request.waitFor(); if (next) await request.fill(next);
+      const answered = phone.waitForResponse((response) => response.url().endsWith('/api/channel-start')); begin(); await (await answered).finished(); await phone.waitForTimeout(300);
+      assert.equal(await adding.count(), 1, 'the sheet opened again stays open'); assert.equal(await request.inputValue(), left);
+      assert.deepEqual(await phone.evaluate(() => JSON.parse(localStorage.getItem('trace-remote-drafts') ?? '[]').map((item) => item.text)), left ? [left] : [], 'only a request not started yet is kept'); await phone.unroute(starting);
+    }
+    await request.fill('started from the phone');
     // Under it, the empty channels: a row each with Chat and Terminal, each button keeping its full name (audit A12).
     await adding.getByText('Add an empty channel instead', { exact: true }).click(); const ways = adding.locator('.add-way'); await shot('start');
     assert.deepEqual(await ways.evaluateAll((items) => items.map((item) => `${item.getAttribute('aria-label')}: ${item.textContent}`)), ['Plain terminal: Terminal', 'Claude Code chat: Chat', 'Claude Code terminal: Terminal', 'Codex chat: Chat', 'Codex terminal: Terminal', 'Gemini chat: Chat', 'Gemini terminal: Terminal'], 'the empty channels');

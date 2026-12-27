@@ -803,6 +803,9 @@ describe('linked computers', () => {
     on = true; pc.setSides(['pc-1'], { 'pc-1': { id: 'side-1', engine: 'claude', agent: 'Claude', runId: SIDE_RUN, status: 'running', error: null } });
     pc.onChat({ sessionId: 'side-1', runId: SIDE_RUN, event: { type: 'user', text: 'why?', images: 0 } });
     await until(() => mac.relayChatReplay('side-1')?.events.length === 1, 'the side question'); expect(here.channels('phone')[0]).toMatchObject({ aside: true, side: { id: 'side-1', runId: SIDE_RUN } });
+    // The link lost and back: the other computer sends the open side question's thread again, with its chats'.
+    const streams = () => [...(pc as unknown as { streams: Set<unknown> }).streams]; const first = streams(); mac.resumed();
+    await until(() => mac.status()[0].connected && streams().some((stream) => !first.includes(stream)) && mac.relayChatReplay('side-1')?.events.length === 1, 'the side question after the link came back');
     expect((await call('/api/aside', { sessionId: 'pc-1', open: true })).status).toBe(200); const question = { action: 'send', sessionId: 'side-1', runId: SIDE_RUN, text: 'and this?', images: [] };
     expect((await call('/api/chat', question)).status).toBe(200); expect(asked.splice(0)).toEqual([['aside', 'pc-1', true], question]);
     expect((await call('/api/chat', { action: 'permissions', sessionId: 'side-1', runId: SIDE_RUN, level: 'full' })).status).toBe(409);

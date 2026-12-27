@@ -7,6 +7,7 @@
 - **Undo last turn.** A channel's **Channel** sheet now has **Undo last turn**, and **Redo** after it, for agents working in a Git repository. It asks first, saying how many files change and which other agents work in that folder.
 - **Side questions.** **+** in a chat, or `/btw` and your question, asks the agent something without adding it to the conversation. The answer stays apart unless you press **Add to chat**. This works for Claude Code, Codex and Hermes Agent chats. Gemini CLI cannot copy a conversation, so it has none.
 - **Another computer's channels.** Start, stop, restart, close, duplicate and change the settings of a channel on a computer linked to the one your phone is paired with. **Can start and stop agents** on a phone now covers those channels too. Update Trace on both computers for undo and side questions there.
+- **A second request is kept.** Closing **+** while an agent was still starting, and writing another request, could erase it once the first had started.
 
 **Chats**
 

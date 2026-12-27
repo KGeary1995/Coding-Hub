@@ -1228,8 +1228,8 @@ export class RemoteServer {
       if (this.version && kind === 'phone') this.opening(stream, `event: version\ndata: ${eventJSON(this.version)}\n\n`);
       this.opening(stream, `event: channels\ndata: ${eventJSON(this.channels(kind, this.me(device).canRun))}\n\n`);
       if (kind === 'phone' && this.host.assistants && this.me(device).canRun) this.opening(stream, `event: assistants\ndata: ${eventJSON({ assistants: this.host.assistants.read() })}\n\n`);
-      // A chat's recent thread, ahead of its live events (written now, before any screen replay holds the stream back).
-      for (const replay of all ? this.chats.sessionIds().filter((id) => this.local(id)).map((id) => this.chats.take(id)) : sessionId ? [this.chatReplay(sessionId, kind)] : [])
+      // A chat's recent thread (an open side question's too), ahead of its live events (written now, before any screen replay holds the stream back).
+      for (const replay of all ? this.chats.sessionIds().filter((id) => this.local(id) || this.side(id)).map((id) => this.chats.take(id)) : sessionId ? [this.chatReplay(sessionId, kind)] : [])
         if (replay?.runId) this.opening(stream, `event: chat-replay\ndata: ${eventJSON(replay)}\n\n`);
       // Each channel's screen as it is now, then everything that came after it.
       const screens: { sessionId: string; take: (callback: (screen: { runId: string; cols: number; rows: number; data: string }) => void) => boolean }[] = all

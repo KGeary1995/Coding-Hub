@@ -534,11 +534,14 @@ function addSheet() {
     h('p', { className: 'dim' }, 'It starts on Allow edits, with the computer’s own settings for a new channel. Change them from its Channel button.'));
   work.onsubmit = async (event) => {
     event.preventDefault(); const chosen = agents.find(({ kind }) => agentKey(kind) === agent.value); if (!chosen || !text.value.trim() || go.disabled) return;
-    dictation.current?.(); const fields = [text, agent, folder, go]; for (const field of fields) field.disabled = true; go.textContent = 'Starting…'; problem.textContent = '';
+    dictation.current?.(); const words = text.value; const fields = [text, agent, folder, go]; for (const field of fields) field.disabled = true; go.textContent = 'Starting…'; problem.textContent = '';
     try {
       const directory = chosenFolder(places, folder.value);
-      await startWork({ sessionId: id, engine: chosen.kind.engine as RemoteStart['engine'], ...(chosen.kind.agent ? { agent: chosen.kind.agent } : {}), ...(directory ? { directory } : {}), text: text.value });
-      drafts.set(NEW_WORK, ''); localStorage.setItem(LAST_AGENT, agentKey(chosen.kind)); close(); openChannel(id);
+      await startWork({ sessionId: id, engine: chosen.kind.engine as RemoteStart['engine'], ...(chosen.kind.agent ? { agent: chosen.kind.agent } : {}), ...(directory ? { directory } : {}), text: words });
+      if (drafts.get(NEW_WORK) === words) drafts.set(NEW_WORK, ''); localStorage.setItem(LAST_AGENT, agentKey(chosen.kind));
+      if (work.isConnected) { close(); openChannel(id); return; }
+      // The sheet was closed while the agent started, so the phone stays where the person went. Opened again, it keeps a newer request, and drops this one: Start there would start it twice.
+      const newer = document.querySelector<HTMLTextAreaElement>('.start-work textarea'); if (newer?.value === words) { newer.value = ''; newer.dispatchEvent(new Event('input')); }
     } catch (e) {
       // No answer at all: it may have started there, and the same id makes a second press safe.
       problem.textContent = (e as { status?: number }).status || e instanceof Unpaired ? (e as Error).message : 'The computer did not answer. Your request is kept here: press Start again, and it will not start twice.';
