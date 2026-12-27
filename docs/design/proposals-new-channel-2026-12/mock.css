@@ -1,0 +1,52 @@
+/* Only what the mock-up adds to the app's own styles: its strip, its frame, and the parts that are proposed. */
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { display: flex; flex-direction: column; background: var(--tr-bg); color: var(--tr-fg); font: 400 14px/20px var(--tr-font-ui); }
+#bar { flex: none; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 24px; padding: 12px 20px; border-bottom: 1px solid var(--tr-line); background: var(--tr-surface); }
+#bar p { margin: 0; color: var(--tr-fg-muted); max-width: 95ch; }
+#bar p b { color: var(--tr-fg-strong); font-weight: 600; }
+#window { flex: 1; min-height: 0; display: flex; }
+#stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#said { position: fixed; right: 20px; bottom: 20px; z-index: 99; margin: 0; padding: 10px 14px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); color: var(--tr-fg-strong); }
+#said:empty { display: none; }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.tr-pick svg.i { width: 14px; height: 14px; }
+.ui-avatar.small svg.i { width: 12px; height: 12px; }
+.ui-avatar.claude { --tone: var(--tr-ch-claude); } .ui-avatar.codex { --tone: var(--tr-ch-codex); } .ui-avatar.gemini { --tone: var(--tr-ch-gemini); } .ui-avatar:is(.shell, .table, .chat) { --tone: var(--tr-fg-dim); }
+svg.claude { color: var(--tr-ch-claude); } svg.codex { color: var(--tr-ch-codex); } svg.gemini { color: var(--tr-ch-gemini); }
+
+/* A row of choices of which one is on: the strip's versions, and A's Chat, Terminal, Round Table. */
+.pickrow { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); }
+.pickrow button { height: 30px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-radius: var(--tr-r-small); background: none; color: var(--tr-fg-muted); font: 600 13px/16px var(--tr-font-ui); }
+.pickrow button:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.pickrow button[aria-pressed="true"], .pickrow button[aria-checked="true"] { background: var(--tr-raised); color: var(--tr-fg-strong); }
+
+/* A: the start screen says what kind of channel, where the menu used to. The choice stays put while what is under it changes. */
+.tr-new.steady { align-content: start; padding-top: max(24px, 22vh); }
+.kinds { margin-bottom: 16px; }
+.ways { display: flex; flex-direction: column; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-overlay); background: var(--tr-surface); overflow: hidden; }
+.ways > button { display: flex; align-items: center; gap: 14px; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--tr-line-faint); background: none; color: var(--tr-fg); font: 400 13px/18px var(--tr-font-ui); text-align: left; }
+.ways > button:hover, .ways > button:focus-visible { background: var(--tr-hover); outline-offset: -2px; }
+.ways > button > span:nth-child(2) { flex: 1; }
+.ways strong { display: block; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.ways small { color: var(--tr-fg-dim); font: 400 13px/18px var(--tr-font-ui); }
+.ways > button > svg:last-child { color: var(--tr-fg-faint); }
+.ways .tr-new-foot { padding: 8px; }
+
+/* C: the button and its arrow in one outline. */
+.joined { flex: 1; display: flex; height: 36px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); overflow: hidden; }
+.joined:hover { border-color: var(--tr-line-strong); }
+.joined .tr-side-start { height: auto; border: 0; border-radius: 0; }
+.joined .arrow { width: 36px; display: grid; place-items: center; border: 0; border-left: 1px solid var(--tr-line-control); background: none; color: var(--tr-fg-muted); }
+.joined .arrow:is(:hover, [aria-expanded="true"]) { background: var(--tr-hover); color: var(--tr-fg-strong); }
+
+.tr-side-new .tr-menu-list.over { width: 320px; right: auto; }
+.menu-head { padding: 8px 12px 6px; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); }
+.menu-line { height: 1px; margin: 4px 8px; background: var(--tr-line-faint); }
+.tr-menu-list [role="menuitem"].tall { height: auto; min-height: 44px; padding-block: 6px; }
+.tr-menu-list [role="menuitem"].tall small { display: block; }
+.tr-menu-list kbd, .tr-side-start kbd { color: var(--tr-fg-faint); font: 400 12px/16px var(--tr-font-ui); }
+
+.open { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 20px 28px; }
+.open h1 { margin: 0 0 4px; font: 600 16px/22px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.open p { margin: 0; color: var(--tr-fg-dim); }
+.open div { margin-top: 24px; max-width: 68ch; line-height: 22px; }
