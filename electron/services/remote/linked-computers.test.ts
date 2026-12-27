@@ -30,7 +30,7 @@ async function computer(id: string, name: string, sessionId: string, idle?: { se
     resize: (_reference, cols, rows) => { Object.assign(size, { cols, rows }); sizes.push(`${cols}x${rows}`); },
     write: (reference, data) => { writes.push({ reference, data }); },
     control: async (target, control) => { controls.push({ sessionId: target, control }); },
-    add: async (engine, _chat, like, agent) => { adds.push(`${agent ? `${engine}:${agent}` : engine}${like ? `@${like}` : ''}`); },
+    add: async (engine, chat, like, agent) => { adds.push(`${chat && agent ? 'chat ' : ''}${agent ? `${engine}:${agent}` : engine}${like ? `@${like}` : ''}`); },
     runContext: (runId) => runId === 'run-' + sessionId ? { used: 300000, lastReply: '2026-12-19T07:00:00.000Z' } : null,
     pasteImage: async (reference, image) => { images.push({ reference, image }); },
     ...(idle ? { idleSeconds: () => idle.seconds } : {}),
@@ -101,6 +101,15 @@ describe('linked computers', () => {
     await mac.add(PC, 'custom', false, 'aider'); expect(pc.adds).toEqual(['custom:aider']);
     // One not turned on there is refused by that computer.
     await expect(mac.add(PC, 'custom', false, 'goose')).rejects.toMatchObject({ message: expect.stringContaining('not turned on') });
+  });
+  it('adds a chat there for an agent that is a chat only (Strata)', async () => {
+    const strata = { id: 'strata', name: 'Strata', color: '#5fb3a1', initials: 'ST', chat: true as const, chatOnly: true as const };
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1', undefined, undefined, () => [strata]);
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop());
+    await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    expect(await mac.agents(PC)).toEqual([strata]);
+    await mac.add(PC, 'custom', true, 'strata'); expect(pc.adds).toEqual(['chat custom:strata']);
   });
   it('shows a custom agent’s channel there, with how its agent looks', async () => {
     const aider = { id: 'aider', name: 'Aider', color: '#7c9cff', initials: 'AI' };

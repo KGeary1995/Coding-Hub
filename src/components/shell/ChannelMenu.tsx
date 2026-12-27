@@ -86,8 +86,8 @@ export function LinkedChannelMenu({ computer }: { computer: LinkedComputer }): R
   const items: MenuItem[] = [channelItem('shell', () => void addLinkedChannel(computer.id, 'shell')),
     // Each agent as a terminal or a chat there, as on this computer; its chat is drawn on this page.
     ...BUILT_IN_ENGINES.map((engine) => channelRow(channelItem(engine, () => void addLinkedChannel(computer.id, engine)), agentChoices(CHANNEL_KINDS[engine].label, CHANNEL_KINDS[`${engine}Chat`].label, () => void addLinkedChannel(computer.id, engine), () => void addLinkedChannel(computer.id, engine, undefined, true)), AGENT_DETAIL[engine])),
-    // This page does not draw a custom agent's chat yet, so an agent that is a chat only is not offered here.
-    ...agents.filter((agent) => !agent.chatOnly).map((agent): MenuItem => ({ label: agent.name, icon: <span className="ui-avatar small custom" style={{ '--tone': agent.color } as CSSProperties} aria-hidden="true">{agent.initials}</span>, onSelect: () => void addLinkedChannel(computer.id, 'custom', agent.id) }))];
+    // An agent that is a chat only (Strata) is added as one: this page draws a custom agent's chat (1.86).
+    ...agents.map((agent): MenuItem => ({ label: agent.chatOnly ? `${agent.name} chat` : agent.name, icon: <span className="ui-avatar small custom" style={{ '--tone': agent.color } as CSSProperties} aria-hidden="true">{agent.initials}</span>, onSelect: () => void addLinkedChannel(computer.id, 'custom', agent.id, agent.chatOnly) }))];
   return <>
     {projects.length > 0 && <MenuButton className="tr-project" buttonClassName="quiet-button" ariaLabel={`Folder for new channels on ${computer.name}${chosen ? `: ${chosen.name}` : ''}`} title={chosen?.directory} disabled={!computer.connected}
       label={<><Folder className="tr-project-icon" size={16} aria-hidden="true" /><span className="tr-project-name">{chosen?.name ?? 'Folder'}</span></>}

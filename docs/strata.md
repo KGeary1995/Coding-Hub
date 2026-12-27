@@ -28,12 +28,17 @@ The agent carries on without a word when a plugin is missing or fails to load, a
 
 `<storage root>/strata` is the agent's home (its conversations and settings), apart from Strata's own. `runs/` in it holds each start's configuration and gate, private to the account and without secrets; those older than a day go at the next start.
 
+## From another computer or a phone
+
+The chat runs where Strata is. A linked computer's page offers **Strata chat** under **+ Channel** once Strata is turned on over there, and so does a paired phone; both need leave to start agents on that computer. The model, the files and the conversation stay there, and only what the chat shows travels, over your own Tailscale network. `STRATA_URL` still takes only the computer's own address: Trace never sends a chat to a model on another computer.
+
 ## Limits
 
 - **Strata must be open with a model loaded.** Trace does not start it or load a model.
 - **A key set in Strata is not supported.** The chat says so.
 - **Commands** you approve run as you and can use the internet.
 - **An earlier conversation** opens again (`session/resume`), but the agent does not send its old messages.
+- **Memory:** a 16 GB Mac could not load Qwen4 35B Compact, even with a 32K window and pictures off (Dec 26 2026): its files alone take about 15.8 GB of graphics memory.
 - **Small windows:** the agent's instructions and tools took about 8,500 tokens with the check's settings, a quarter of a 32K window.
 - **Windows:** the agent's place there (`%LOCALAPPDATA%\Programs\Strata\harness`) is from Strata's own code. Nothing has run on Windows.
 

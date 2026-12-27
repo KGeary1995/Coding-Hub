@@ -363,7 +363,7 @@ export type LinkedComputerRequest =
   | { action: 'linked-watch'; id: string }
   | { action: 'linked-unwatch'; id: string }
   /** Adds a channel on that computer, in its own workspace. */
-  | { action: 'linked-add'; id: string; engine: ChannelEngine; /** A chat channel (Claude Code, Codex or Gemini) rather than a terminal. */ chat?: boolean; /** A chat channel in the same folder as this channel of that computer (a Round Table's other agent). */ like?: string; /** With engine 'custom': which of that computer's agents. */ agent?: string; /** One of that computer's projects (RemoteProject.directory): the folder the channel works in. */ directory?: string }
+  | { action: 'linked-add'; id: string; engine: ChannelEngine; /** A chat channel rather than a terminal: Claude Code, Codex, Gemini, or a custom agent that has a chat. */ chat?: boolean; /** A chat channel in the same folder as this channel of that computer (a Round Table's other agent). */ like?: string; /** With engine 'custom': which of that computer's agents. */ agent?: string; /** One of that computer's projects (RemoteProject.directory): the folder the channel works in. */ directory?: string }
   /** The projects that computer lists for a new channel (RemoteProject[]); none from a Trace that has no such list. */
   | { action: 'linked-projects'; id: string }
   /** The custom agents turned on there (AgentLook[]), for + Channel on its tab. */

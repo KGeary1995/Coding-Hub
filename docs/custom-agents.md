@@ -169,7 +169,7 @@ Many agents speak the [Agent Client Protocol](https://agentclientprotocol.com): 
 **Not built in phase 2**
 
 - Usage and cost from a custom agent's own files or output. From 1.60 its runs are recorded (agent, start, end) and listed in **Usage → Sessions**; an ACP chat's tokens count when the prompt response carries `usage` (ACP's unstable `Usage`), and its cost when a `usage_update` carries `cost` in USD. Nothing else is counted, and a run that reports nothing says "not reported" (see reference.md, **Usage and prices**).
-- Linked computers: another computer's tab offers its custom agents' terminals, and from 1.86.0 draws a custom agent's chat as a chat, named by the agent (`LinkedChat`; before, its tile said the chat was on that computer). Adding a custom agent's chat channel is still done on that computer.
+- Linked computers: another computer's tab offers its custom agents' terminals, and from 1.86.0 draws a custom agent's chat as a chat, named by the agent (`LinkedChat`; before, its tile said the chat was on that computer). An agent that is a chat only (Strata) is added there as a chat (after 1.106.0); one with both is added as a terminal, and its chat is still added on that computer.
 - Tasks from Tasks and bot routines that run as a task (scheduled jobs before) still open a custom agent as a terminal; a custom chat takes a task sent to it, read from its thread like other chats.
 
 ## Phase 2 as built: from a list and sync between computers
