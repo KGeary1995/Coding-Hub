@@ -3,6 +3,7 @@ import type { Session } from '../../shared/types';
 import type { NeedsYouItem } from './needs-you';
 import type { ProjectCard } from './project-list';
 import { addIn, computerKey, firstSaid, movedProject, needRows, NO_PROJECT, openChannel, openChannels, quietWord, readSidebar, rememberAbout, rowTitle, rowWord, showAdded, showGrid, showNew, sidebarDrawn, sidebarGroups, stageNow, stageOf, startProject, titleOf, toggleSidebar, useSidebar, withOrder } from './sidebar';
+import { useWorktrees } from './projects';
 import { useWorkspaceStore } from './workspace-store';
 
 const channel = (id: string, patch: Partial<Session> = {}): Session => ({ id, title: id, config: { engine: 'shell' }, binding: { mode: 'workspace' }, status: 'exited', pid: null, runId: null, error: null, attention: null, createdAt: '', endedAt: null, exitCode: null, logFile: null, ...patch } as Session);
@@ -125,5 +126,22 @@ describe('a project’s bots and another computer in the sidebar', () => {
     expect(sidebarGroups(cards, [], [], new Set(), ['beta', 'alpha'], new Set(['beta'])).map((group) => group.key)).toEqual(['beta', 'alpha']);
   });
   it('starts a channel on this computer again when a project’s + is pressed', () => { useSidebar.setState({ elsewhere: 'mini' }); showNew(); expect(useSidebar.getState().elsewhere).toBe('mini'); showNew('/beta'); expect(useSidebar.getState()).toMatchObject({ elsewhere: null, project: '/beta' }); });
+  it('starts New channel in the project of the channel in view, not in the last one opened or chosen', () => {
+    const tree = { id: 'w', repository: '/beta', directory: '/trees/w', branch: 'w', createdAt: '' }; useWorktrees.setState({ list: [tree] });
+    const configs: Session['config'][] = [{ engine: 'claude' }, { engine: 'codex' }, { engine: 'gemini' }, { engine: 'shell' }] as Session['config'][];
+    for (const config of configs) {
+      useWorkspaceStore.setState({ rootDirectory: '/alpha', sessions: [channel('a', { config }), channel('b', { config, binding: { mode: 'independent', cwd: '/beta' } }), channel('w', { config, binding: { mode: 'independent', cwd: '/trees/w' } })] });
+      // The project's own folder, and a copy of it, whose project is the one it came from.
+      for (const id of ['b', 'w']) { useSidebar.setState({ project: '/gamma', elsewhere: 'mini' }); openChannel(id); showNew(); expect(useSidebar.getState()).toMatchObject({ project: '/beta', elsewhere: null }); expect(stageNow().kind).toBe('new'); }
+      // The open project stays unnamed, so the start screen follows it.
+      useSidebar.setState({ project: '/gamma' }); openChannel('a'); showNew(); expect(useSidebar.getState().project).toBeNull();
+    }
+    // Pressed again on the start screen, the project chosen there stays; from a page like Usage, it is the channel behind it.
+    useSidebar.setState({ project: '/gamma' }); showNew(); expect(useSidebar.getState().project).toBe('/gamma');
+    openChannel('b'); useWorkspaceStore.setState({ activeView: 'usage' }); showNew(); expect(useSidebar.getState().project).toBe('/beta');
+    // A linked computer's page shows none of this computer's channels.
+    openChannel('b'); useSidebar.setState({ project: null }); useWorkspaceStore.setState({ activeView: 'computer' }); showNew(); expect(useSidebar.getState().project).toBeNull();
+    useWorktrees.setState({ list: [] });
+  });
   it('remembers a computer’s list apart from its finished channels', () => { expect(computerKey('a')).not.toBe(computerKey('a', true)); });
 });

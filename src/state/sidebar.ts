@@ -7,7 +7,7 @@ import { STATE_WORDS, type ChannelState } from '../../shared/channel-state';
 import { channelDirectory, renameChannel } from './channel-names';
 import type { NeedsYouItem } from './needs-you';
 import type { ProjectCard } from './project-list';
-import { clean, within } from './projects';
+import { clean, useWorktrees, within } from './projects';
 import { channelsOf, leadOf, useWorkspaceStore } from './workspace-store';
 
 /**
@@ -71,8 +71,14 @@ export function openChannel(id: string) {
 }
 /** Every open channel at once. */
 export function showGrid() { useSidebar.setState({ grid: true }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace(); }
-/** The start of a new channel, in `project` when one is named: a project is this computer's. */
-export function showNew(project?: string | null) { useSidebar.setState({ grid: false, ...(project ? { project, elsewhere: null } : {}) }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace(); }
+/** The channel on screen, or the one the person comes back to from a page like Usage. None on a linked computer's page: what is shown there is that computer's. */
+export const channelInView = (): Session | null => { const { sessions, focusedSessionId, activeView } = useWorkspaceStore.getState(); return activeView === 'computer' ? null : channelsOf(sessions).find((session) => session.id === focusedSessionId) ?? null; };
+/** The start of a new channel, in `project` when one is named, else in the project of the channel in view: a project is this computer's. */
+export function showNew(project?: string | null) {
+  const { rootDirectory } = useWorkspaceStore.getState(); const session = project ? null : channelInView(); const at = project || (session && startProject(null, session, rootDirectory, useWorktrees.getState().list));
+  // The open project goes unnamed: opening another one then moves the start screen with it.
+  useSidebar.setState({ grid: false, ...(at ? { project: !project && isRoot(at, rootDirectory) ? null : at, elsewhere: null } : {}) }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace();
+}
 /** Runs what adds a channel and shows the new one: large, or in the grid when that is what the person looks at. Its id, or null when none was added. */
 export function showAdded(add: () => void): string | null {
   const before = new Set(useWorkspaceStore.getState().sessions.map((session) => session.id)); const grid = stageNow().kind === 'grid';

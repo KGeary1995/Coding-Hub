@@ -150,6 +150,8 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
   const { sessions, rootDirectory, activeView, setView, focused, computerId } = useWorkspaceStore(useShallow((state) => ({ sessions: state.sessions, rootDirectory: state.rootDirectory, activeView: state.activeView, setView: state.setView, focused: state.focusedSessionId, computerId: state.computerId })));
   const channels = useMemo(() => channelsOf(sessions), [sessions]); const { finished, order, grid, project } = useSidebar(useShallow((state) => ({ finished: state.finished, order: state.order, grid: state.grid, project: state.project })));
   const stage = stageOf(focused, channels, grid).kind; const here = activeView === 'workspace';
+  // As the button beside it (showNew): the channel in view says the project; one chosen on the start screen counts while no channel is.
+  const inView = activeView === 'computer' ? null : channels.find((session) => session.id === focused) ?? null;
   const worktrees = useWorktrees((state) => state.list); useEffect(() => { void refreshWorktrees(); }, [channels.length]); useEffect(() => { void refreshClaudeProfiles(); }, []);
   // The times ("6 min") stay current.
   const [, tick] = useState(0); useEffect(() => { const timer = setInterval(() => { if (!document.hidden) tick((count) => count + 1); }, 60000); return () => clearInterval(timer); }, []);
@@ -186,7 +188,7 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
     </div>
     <div className="tr-side-new">
       <button type="button" className="tr-side-start" aria-current={here && stage === 'new' ? 'page' : undefined} disabled={!room && !other} title={room ? undefined : full} onClick={() => showNew()}><Plus size={16} aria-hidden="true" /><span>New channel</span><kbd aria-hidden="true">{keyCap('N')}</kbd></button>
-      <ChannelMenu directory={startProject(project, here ? channels.find((session) => session.id === focused) ?? null : null, rootDirectory, worktrees)} />
+      <ChannelMenu directory={startProject(inView ? null : project, inView, rootDirectory, worktrees)} />
     </div>
     <nav className="tr-side-pages" aria-label="Pages">{PAGES.map(({ view, label, short, icon: Icon }) => <a key={view} href={`#${view}`} draggable={false} aria-label={short ? label : undefined} title={short ? label : undefined} aria-current={activeView === view ? 'page' : undefined} onClick={(event) => { event.preventDefault(); go(view); }}><Icon size={16} aria-hidden="true" /><span>{short ?? label}</span></a>)}</nav>
     <NeedsGroup rows={needs} sessions={sessions} names={names} />
