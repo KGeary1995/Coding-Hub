@@ -37,7 +37,7 @@ export interface SubagentActivity { steps: SubagentStep[]; first: number; ended:
  * `table`: the Round Table this chat leads, if any. `agents`: subagents' steps, by their Agent call's id. `suggestion`:
  * the person's predicted next message, until a turn starts or it is used.
  */
-export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; effort?: string; table?: RoundTableState | null; agents?: Record<string, SubagentActivity>; suggestion?: ChatSuggestion | null;
+export interface ChatThread { runId: string | null; items: ChatItem[]; results: Record<string, ToolResult>; busy: boolean; model: string | null; effort?: string; /** The model or effort shown begins with the next message: the reply under way goes on without it. */ later?: boolean; table?: RoundTableState | null; agents?: Record<string, SubagentActivity>; suggestion?: ChatSuggestion | null;
   /** The slash commands the agent listed (shared/chat-commands.ts), for the list under the message box; missing until it lists them. */
   commands?: ChatCommand[] }
 export type ChatSuggestion = Omit<Extract<ChatEvent, { type: 'suggestion' }>, 'type'>;
@@ -246,14 +246,14 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
       items.push({ kind: 'assistant', order: ++counter, id, blocks: [], streaming: '' }); return items.length - 1;
     };
     switch (event.type) {
-      case 'ready': return { ...current, model: event.model, effort: event.effort };
+      case 'ready': return { ...current, model: event.model, effort: event.effort, later: false };
       // Kept only while the chat rests: one that comes as a new turn starts is already out of date.
       case 'suggestion': return current.busy ? current : { ...current, suggestion: { text: event.text, ...(event.by ? { by: event.by } : {}) } };
       case 'table': return { ...current, table: event.table };
       // From another computer it may be a newer Trace's: only well-formed commands are kept.
       case 'commands': return { ...current, commands: knownCommands(event.commands) };
       // The channel's setting, not the thread (handled where chat events arrive).
-      case 'model': return { ...current, ...(event.model ? { model: event.model } : {}), ...(event.effort !== undefined ? { effort: effortLabel(event.effort) || undefined } : {}) };
+      case 'model': return { ...current, ...(event.model ? { model: event.model } : {}), ...(event.effort !== undefined ? { effort: effortLabel(event.effort) || undefined } : {}), ...(event.next !== undefined ? { later: event.next } : {}) };
       case 'permissions': case 'context-window': case 'agent-usage': return current;
       case 'assistant': {
         // Claude sends each block of a reply (thinking, text, a tool call) as its own message with the same id.
@@ -301,7 +301,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
         const open = new Set(event.open ?? []);
         const settled = items.map((item) => item.kind === 'assistant' && item.streaming ? { ...item, blocks: [...item.blocks, { type: 'text' as const, text: item.streaming }], streaming: '' } : item.kind === 'permission' && !item.answer && !open.has(item.id) ? { ...item, answer: 'closed' as const } : item);
         const stop = event.type === 'done' ? stopLine(event) : null;
-        return { ...current, busy: false, results: endTools(current), agents: endAgents(current), items: event.type === 'done' && event.isError && event.error ? [...settled, stop ? { kind: 'notice', order: ++counter, id: nextId(), text: stop, error: false } : { kind: 'notice', order: ++counter, id: nextId(), text: event.error, error: true }] : settled };
+        return { ...current, busy: false, later: false, results: endTools(current), agents: endAgents(current), items: event.type === 'done' && event.isError && event.error ? [...settled, stop ? { kind: 'notice', order: ++counter, id: nextId(), text: stop, error: false } : { kind: 'notice', order: ++counter, id: nextId(), text: event.error, error: true }] : settled };
       }
       // A newer Trace on a linked computer may send events this version does not know: they leave the thread as it is.
       default: return current;

@@ -5,6 +5,7 @@ import { STOPPED, TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage, type ModelC
 import type { ChatStream, StreamState } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
 import { effortLabel } from '../../../shared/model-name';
+import { ModelUse } from './model-use';
 import { basicLevel } from '../../../shared/schemas';
 import { Lines, readLines } from './lines';
 
@@ -99,9 +100,9 @@ export class CodexStream implements ChatStream {
    * The model and effort chosen since the last turn began: Codex takes both with a turn, for it and the ones after
    * (turn/start, checked with codex-cli 0.172, 2026-12-25). It cannot be told to go back to its own effort, so none is sent then.
    */
-  private choice: { model?: string; effort?: string } = {};
+  private choice: { model?: string; effort?: string } = {}; private use = new ModelUse();
   /** `effort: null` takes back one not sent yet: a turn has no way to say the default (chat-model.ts sends its level instead). */
-  setModel({ model, effort }: ModelChange) { this.choice = { ...this.choice, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }; if (effort === null) delete this.choice.effort; this.emit({ type: 'model', ...(model ? { model } : {}), ...(effort !== undefined ? { effort } : {}) }); }
+  setModel({ model, effort }: ModelChange) { this.choice = { ...this.choice, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }; if (effort === null) delete this.choice.effort; this.use.choose({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) }); this.emit({ type: 'model', ...(model ? { model } : {}), ...(effort !== undefined ? { effort } : {}), ...(this.turning ? { next: true } : {}) }); }
   awaiting() { return this.followUps.waiting || this.questions.waiting || this.approvals.size > 0; }
   setPermissions(next: PermissionLevel) {
     const level = basicLevel(next); if (level !== this.level) { this.level = level; this.policyChanged = true; }
@@ -148,7 +149,7 @@ export class CodexStream implements ChatStream {
           this.queued.splice(0); return;
         }
         this.threadId = text(thread.id);
-        const effort = effortLabel(this.choice.effort ?? result.reasoningEffort);
+        this.use.is({ model: text(result.model), effort: result.reasoningEffort }); const effort = effortLabel(this.choice.effort ?? result.reasoningEffort);
         this.emit({ type: 'ready', conversationId: this.threadId, model: this.choice.model ?? (text(result.model) || null), ...(effort ? { effort } : {}) });
         for (const run of this.queued.splice(0)) run();
       });
@@ -187,7 +188,11 @@ export class CodexStream implements ChatStream {
         }
         this.active = false; this.turning = false; this.end(true, text(record(response.error).message) || 'Codex did not accept the message.');
       }
-      else { if (sentLevel !== null) this.applied = sentLevel; if (text(turn.id)) this.started(text(turn.id)); }
+      else {
+        // The turn took them: said once, and the window no longer says they wait (unless another was chosen since).
+        const said = this.use.begins({ model: choice.model, ...(choice.effort ? { effort: effortLabel(choice.effort) } : {}) }); this.use.choose(this.choice);
+        if (choice.model || choice.effort) this.emit({ type: 'model', ...choice, ...this.choice, next: Object.keys(this.choice).length > 0 }); if (said) this.emit({ type: 'notice', text: said });
+        if (sentLevel !== null) this.applied = sentLevel; if (text(turn.id)) this.started(text(turn.id)); }
     });
   }
   /** Sends the messages waiting to join the running turn, once Codex has named it. */
@@ -255,9 +260,9 @@ export class CodexStream implements ChatStream {
   save(): StreamState | null {
     if (!this.threadId || this.failed || this.turning || this.turnId || this.calls.size || this.queued.length || this.steered.size || this.edits.size || this.awaiting()) return null;
     const { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, choice } = this;
-    return { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, choice };
+    return { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, choice, use: this.use.save() };
   }
-  restore(state: StreamState) { Object.assign(this, state); }
+  restore({ use, ...state }: StreamState) { Object.assign(this, state); this.use.restore(use); }
 
   push(data: string) {
     // Trace already has the transcript. Older servers may still send it and lose the opening RPC to the line cap.

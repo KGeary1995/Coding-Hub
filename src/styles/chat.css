@@ -254,6 +254,7 @@
 .chat-model { flex-shrink: 0; height: 40px; max-width: 220px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background: var(--tr-well); color: var(--tr-fg); font: var(--tr-t-control); }
 .chat-model > svg { flex: none; color: var(--tr-fg-dim); }
 .chat-model.asked .chat-model-words { opacity: .6; }
+.chat-model-when { flex: none; font: var(--tr-t-small); line-height: 40px; color: var(--tr-fg-dim); white-space: nowrap; }
 .chat-model:hover:not(:disabled) { background: var(--tr-hover); }
 .chat-model-words { min-width: 0; display: inline-flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; }
 .chat-model-words > span { overflow: hidden; text-overflow: ellipsis; }
@@ -264,6 +265,8 @@
 .chat-model-menu .tr-menu-choices { flex-wrap: wrap; }
 /* Beside the message box (a chat under 420 px tall) the model keeps only its icon under 760 px, so the box keeps its width; on the row under it, under 660 px. */
 @container ((max-width: 760px) and (not (min-height: 420px))) or (max-width: 660px) { .chat-model { width: 40px; justify-content: center; padding: 0; } .chat-model-words, .chat-model > svg:last-child { display: none; } }
+/* The words beside it only where they fit: narrower, they put Send on a line of its own or took the message box's width. The button's tip says it there. */
+@container ((max-width: 1000px) and (not (min-height: 420px))) or (max-width: 820px) { .chat-model-when { display: none; } }
 @container (max-width: 420px) { .chat-permissions-wrap > select.chat-permissions { width: 40px; padding: 0; background-image: none !important; color: transparent; } .chat-permissions option { color: var(--tr-fg); } .chat-permissions-wrap > svg { left: 13px; } }
 /* The message box takes a line of its own, with Stop and Send, under 560 px: beside every button (Side question makes five) it was
    left 32 to 80 px wide, with no room for its words (before 1.110.0 this began at 300 px). */

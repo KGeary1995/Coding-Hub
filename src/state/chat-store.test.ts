@@ -294,6 +294,14 @@ describe('Send again after a reply that ended in an error', () => {
 
 describe('the 1.72 audit fixes in the thread store', () => {
   beforeEach(() => { useChatStore.setState({ threads: {} }); chatStarted('s', 'r', false); });
+  it('shows a model or effort that waits for the next message as waiting, until the reply ends or a turn took it', () => {
+    event({ type: 'ready', conversationId: 'c', model: 'gpt-6-luna' }); event({ type: 'model', model: 'gpt-6.2-sol', effort: 'low', next: true });
+    expect(useChatStore.getState().threads.s).toMatchObject({ model: 'gpt-6.2-sol', effort: 'Low', later: true });
+    // Claude's model, answered after its effort, does not say that the effort has begun.
+    event({ type: 'model', model: 'gpt-6-sol' }); expect(useChatStore.getState().threads.s.later).toBe(true);
+    event({ type: 'done', isError: false, error: null }); expect(useChatStore.getState().threads.s.later).toBe(false);
+    event({ type: 'model', effort: 'high', next: true }); event({ type: 'model', effort: 'high', next: false }); expect(useChatStore.getState().threads.s.later).toBe(false);
+  });
   it('says a reply the person stopped plainly, not as an error, and offers no Send again for it (I3)', () => {
     chatSent('s', 'build it', []); event({ type: 'done', isError: true, error: STOPPED, stopped: 'you' });
     expect(items().at(-1)).toMatchObject({ kind: 'notice', text: 'Stopped by you.', error: false }); expect(retryMessage(items())).toBeNull();

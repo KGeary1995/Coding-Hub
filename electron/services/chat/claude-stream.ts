@@ -1,5 +1,6 @@
 import { claudeFile, type FileRequest } from './file-request';
 import { effortLabel } from '../../../shared/model-name';
+import { ModelUse } from './model-use';
 import { randomUUID } from 'node:crypto';
 import { cleanTopic, TOPIC_ID } from './topic';
 import { answersOf, cleanSuggestion, shortenText, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, toolSummary, type ChatBlock, type ChatEvent, type ChatImage, type ModelChange, type StopBy, type SubagentStep, STOPPED } from '../../../shared/chat';
@@ -169,10 +170,13 @@ export class ClaudeStream implements ChatStream {
   private initialize = '';
   /**
    * Changes of model and effort sent and not yet answered. Checked with 2.1.358 (2026-12-25): both apply to this process
-   * alone (the person's settings file is left as it was), `--effort` does not hold the second back, and one sent during a
-   * reply holds from the next request. A model it does not know is refused, and the one before it stays.
+   * alone (the person's settings file is left as it was) and `--effort` does not hold the second back. Sent during a reply,
+   * a model holds from the next request, an effort only from the next message (measured 2026-12-27: the reply's tokens stayed those of the old level). A model it does not know is refused, and the one before it stays.
    */
   private choices = new Map<string, ModelChange>();
+  private use = new ModelUse();
+  /** Said as the reply, or the step of it, that runs on another model or effort begins. */
+  private using(now: { model?: string; effort?: string }) { const said = this.use.begins(now.model === '<synthetic>' ? { ...now, model: '' } : now); if (said) this.emit({ type: 'notice', text: said }); }
   setModel({ model, effort }: ModelChange) {
     const ask = (request: Record<string, unknown>, change: ModelChange) => { const id = this.ids(); this.choices.set(id, change); this.line({ type: 'control_request', request_id: id, request }); };
     if (model) ask({ subtype: 'set_model', model }, { model });
@@ -293,9 +297,9 @@ export class ClaudeStream implements ChatStream {
   save(): StreamState | null {
     if (!this.initSeen || this.owed || this.waiting.size || this.pending.size || this.modeRequests.size || this.choices.size || this.settings || this.agents || this.held || this.timer || this.lost || this.ending) return null;
     const { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming } = this;
-    return { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, limitsSaid: [...this.limitsSaid], subagentSteps: [...this.subagentSteps] };
+    return { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, use: this.use.save(), limitsSaid: [...this.limitsSaid], subagentSteps: [...this.subagentSteps] };
   }
-  restore({ limitsSaid, subagentSteps, ...plain }: StreamState) { Object.assign(this, plain); this.limitsSaid = new Set(limitsSaid as string[]); this.subagentSteps = new Map(subagentSteps as [string, number][]); }
+  restore({ limitsSaid, subagentSteps, use, ...plain }: StreamState) { Object.assign(this, plain); this.use.is({ model: this.model }); this.use.restore(use); this.limitsSaid = new Set(limitsSaid as string[]); this.subagentSteps = new Map(subagentSteps as [string, number][]); }
 
   /** Output from Claude: complete lines are parsed, a partial line waits for the rest. */
   push(data: string) { readLines(this.lines, data, 'Claude Code', this.emit, (message) => this.read(message)); }
@@ -334,7 +338,7 @@ export class ClaudeStream implements ChatStream {
         if (response?.subtype === 'error') { this.emit({ type: 'notice', text: `Claude did not change its ${chosen.model ? 'model' : 'effort'}: ${text(response.error) || 'it refused'}.` }); return; }
         // An effort set with /effort is no longer the one in effect.
         if (chosen.effort !== undefined) this.sessionEffort = effortLabel(chosen.effort) || undefined;
-        this.emit({ type: 'model', ...chosen }); return;
+        this.use.choose(chosen); this.emit({ type: 'model', ...chosen, ...(chosen.effort !== undefined && this.owed > 0 ? { next: true } : {}) }); return;
       }
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
       if (response?.subtype !== 'error') return;
@@ -347,7 +351,7 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     // Started with the person's own settings (no mode flag): that mode is what Ask returns to.
-    if (type === 'system' && message.subtype === 'init') { this.initSeen = true; this.model = text(message.model); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
+    if (type === 'system' && message.subtype === 'init') { this.initSeen = true; this.model = text(message.model); this.using({ model: this.model, effort: this.sessionEffort ?? '' }); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
       // Started at Auto, Claude names the mode it took: its settings (or the model) can turn Auto off, and then it asks as usual.
       if (this.launchLevel === 'auto' && !this.modeChanged && !this.autoSaid && text(message.permissionMode)) { this.autoSaid = true; if (text(message.permissionMode) !== 'auto') this.emit({ type: 'notice', text: `Claude did not start in Auto mode (it is in ${text(message.permissionMode)} mode): Claude’s own settings or this model leave Auto off, so it asks as usual.` }); } this.ready(message); return; }
     // The whole list again once it changed (2.1.339: an MCP server's prompts arriving after the start).
@@ -376,12 +380,12 @@ export class ClaudeStream implements ChatStream {
     if (type === 'stream_event') {
       const event = message.event as { type?: string; delta?: { type?: string; text?: string } } | undefined;
       const id = text((message as { message_id?: unknown }).message_id) || text((message.event as { message?: { id?: unknown } } | undefined)?.message?.id);
-      if (event?.type === 'message_start') this.streaming = text((event as { message?: { id?: unknown } }).message?.id) || this.ids();
+      if (event?.type === 'message_start') { const begun = (event as { message?: { id?: unknown; model?: unknown } }).message; this.streaming = text(begun?.id) || this.ids(); this.using({ model: text(begun?.model) }); }
       if (event?.type === 'content_block_delta' && event.delta?.type === 'text_delta' && event.delta.text) this.emit({ type: 'delta', messageId: id || this.streaming || 'streaming', text: event.delta.text });
       return;
     }
     if (type === 'assistant') {
-      const body = message.message as { id?: unknown; content?: unknown[] } | undefined;
+      const body = message.message as { id?: unknown; model?: unknown; content?: unknown[] } | undefined; this.using({ model: text(body?.model) });
       const blocks: ChatBlock[] = [];
       for (const raw of body?.content ?? []) {
         const block = raw as { type?: string; text?: unknown; thinking?: unknown; id?: unknown; name?: unknown; input?: unknown };

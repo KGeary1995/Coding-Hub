@@ -385,6 +385,20 @@ describe('Claude chat protocol', () => {
     stream.setModel({ model: 'no-such-model' }); answer(3, { subtype: 'error', error: "Model 'no-such-model' not found" });
     expect(events.at(-1)).toEqual({ type: 'notice', text: "Claude did not change its model: Model 'no-such-model' not found." });
   });
+  it('says when a change begins: a model with the reply’s next step, an effort with the next message; nothing for one changed back', () => {
+    const events: ChatEvent[] = []; const written: { request_id: string }[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event));
+    const feed = (message: Record<string, unknown>) => stream.push(JSON.stringify(message) + '\n'); const said = () => events.flatMap((event) => event.type === 'notice' ? [event.text] : []);
+    const choose = (change: { model?: string; effort?: string }) => { const from = written.length; stream.setModel(change); for (const line of written.slice(from)) feed({ type: 'control_response', response: { request_id: line.request_id, subtype: 'success' } }); };
+    const init = (model: string) => feed({ type: 'system', subtype: 'init', session_id: 's', model }); const step = (id: string, model: string) => feed({ type: 'stream_event', event: { type: 'message_start', message: { id, model } } }); const end = () => feed({ type: 'result', subtype: 'success', is_error: false });
+    stream.send('one', []); init('claude-opus-5-6'); step('a', 'claude-opus-5-6'); expect(said()).toEqual([]);
+    choose({ model: 'claude-haiku-5-5' }); expect(events.at(-1)).toEqual({ type: 'model', model: 'claude-haiku-5-5' }); choose({ effort: 'low' }); expect(events.at(-1)).toEqual({ type: 'model', effort: 'low', next: true });
+    // A step asked for before the change came still runs on the old one.
+    step('b', 'claude-opus-5-6'); expect(said()).toEqual([]); step('c', 'claude-haiku-5-5'); expect(said()).toEqual(['Now using Haiku 5.5.']); step('d', 'claude-haiku-5-5'); end();
+    stream.send('two', []); init('claude-haiku-5-5'); expect(said().slice(1)).toEqual(['Now using Haiku 5.5, Low.']);
+    choose({ model: 'claude-opus-5-6' }); choose({ model: 'claude-haiku-5-5' }); step('e', 'claude-haiku-5-5'); end(); stream.send('three', []); init('claude-haiku-5-5'); expect(said()).toHaveLength(2);
+    // A subagent's own model is not the chat's.
+    feed({ type: 'stream_event', parent_tool_use_id: 't', event: { type: 'message_start', message: { id: 'f', model: 'claude-sonnet-5-6' } } }); expect(said()).toHaveLength(2);
+  });
   it('changes permission mode while running, keeps a Round Table reviewer in plan mode, and returns Ask to the person’s own mode', () => {
     const events: ChatEvent[] = []; const written: Record<string, unknown>[] = [];
     const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event));

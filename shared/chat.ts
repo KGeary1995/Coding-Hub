@@ -86,8 +86,8 @@ export type ChatEvent =
   | { type: 'notice'; text: string }
   /** The agent refused a permission change: the level still in effect, which the window shows again. */
   | { type: 'permissions'; level: PermissionLevel }
-  /** The agent took a change of model or effort (ModelChange) made while it runs: saved with the channel, and shown in its header. */
-  | ({ type: 'model' } & ModelChange)
+  /** The agent took a change of model or effort (ModelChange) made while it runs: saved with the channel, and shown in its header. `next`: a reply is under way that goes on without it, so it begins with the next message (false: it has begun now). */
+  | ({ type: 'model'; next?: boolean } & ModelChange)
   /**
    * The size of the context window Claude reported with a reply; the host keeps it with the run's usage (never sent on).
    * `used`: the tokens in it now, from an agent that reports both (an ACP `usage_update`: agy, from 1.47).

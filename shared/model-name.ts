@@ -11,7 +11,7 @@ export function effortFor(engine: string, models: readonly ModelChoice[], model:
   return effort && effortChoices(engine, models, model).includes(effort) ? effort : models.find((item) => item.id === model)?.defaultEffort ?? null;
 }
 /** When a chat that runs takes another model or effort, in the settings a phone or linked computer shows. */
-export const LIVE_NOTE: Record<string, string> = { claude: 'The model and effort change at once.', codex: 'The model and effort change with your next message.', gemini: 'The model changes with your next message.' };
+export const LIVE_NOTE: Record<string, string> = { claude: 'The model changes at once, the effort with your next message.', codex: 'The model and effort change with your next message.', gemini: 'The model changes with your next message.' };
 /** A channel's config with a model or effort chosen for it; Gemini's effort is part of its model's ID. */
 export function withModel<T extends import('./types').ChannelConfig>(config: T, { model, effort }: import('./chat').ModelChange): T {
   if (config.engine === 'shell') return config;

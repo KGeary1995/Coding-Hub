@@ -1,3 +1,4 @@
+import { ModelUse } from './model-use';
 import { formQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
 import { STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type ModelChange, type StopBy, type SubagentStep } from '../../../shared/chat';
@@ -187,7 +188,7 @@ export class AcpStream implements ChatStream {
   setPermissions(next: PermissionLevel) { const level = basicLevel(next); if (level === this.level) return; this.level = level; this.applyMode(); }
   permissions() { return this.level; }
   /** A model chosen for the session that runs, not yet asked for; and whether one is being set, which messages wait for. */
-  private wanted: string | null = null; private setting = false;
+  private wanted: string | null = null; private setting = false; private use = new ModelUse();
   /** From the next turn, as the mode is. The effort is part of agy's model ID. */
   setModel({ model }: ModelChange) {
     if (!model || this.failed) return;
@@ -203,7 +204,7 @@ export class AcpStream implements ChatStream {
       if (answer.error) this.emit({ type: 'notice', text: `${name} did not change its model: ${this.errorText(answer)}.` });
       else {
         this.model = wanted; this.parts = modelParts(wanted); if (!this.agent.agy) this.config.model = wanted;
-        this.emit({ type: 'model', model: wanted });
+        this.use.choose({ model: wanted }); this.emit({ type: 'model', model: wanted });
         if (!this.confirmed()) this.confirmTimer = late(`${name} did not confirm ${wanted} (it reports ${this.describe()}), so Trace does not use it. Restart the channel.`);
       }
       this.applyMode();
@@ -302,7 +303,7 @@ export class AcpStream implements ChatStream {
     if (this.failed || !this.sessionId || this.asked !== null || this.setting || !this.confirmed()) return;
     clearTimeout(this.confirmTimer);
     // agy names a model's effort apart (its thought level); another agent's model ID is whole (agy's own, seen with 1.5.16 driven as a custom agent, already ends in it).
-    if (!this.ready) { this.ready = true; this.emit({ type: 'ready', conversationId: this.sessionId, model: this.model || this.agent.model || (this.config.model ? (this.agent.agy ? [this.config.model, this.config.level].filter(Boolean).join('-') : this.config.model) : null) }); }
+    if (!this.ready) { this.ready = true; const model = this.model || this.agent.model || (this.config.model ? (this.agent.agy ? [this.config.model, this.config.level].filter(Boolean).join('-') : this.config.model) : null); this.use.is({ model }); this.emit({ type: 'ready', conversationId: this.sessionId, model }); }
     // Chosen while the session was still opening: set before the first message goes.
     if (this.wanted && !this.turn.busy) { this.applyMode(); return; }
     for (const task of this.queued.splice(0)) task();
@@ -335,7 +336,7 @@ export class AcpStream implements ChatStream {
     if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return false; } }
     const prompt = [...images.map((image) => ({ type: 'image', mimeType: image.mediaType, data: image.data })), ...(message ? [{ type: 'text', text: message }] : [])];
     this.stopBy = null; this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0, heard: false, joined: false }; this.prompting = true; this.said = { id: '', text: '' }; this.drifts = 0; this.answered = null;
-    const count = this.turn.count; const sessionId = this.sessionId!;
+    const count = this.turn.count; const sessionId = this.sessionId!; const said = this.use.begins({ model: this.model }); if (said) this.emit({ type: 'notice', text: said });
     this.request('session/prompt', { sessionId, prompt }, (response) => {
       if (count !== this.turn.count) { this.options.onTurn?.(sessionId, false); return; }
       this.prompting = false; this.ended(sessionId, response);
