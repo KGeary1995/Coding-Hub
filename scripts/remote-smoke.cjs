@@ -453,7 +453,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await page.locator('.session-tile').filter({ has: page.locator('[data-chat-session]') }).locator('.tr-tile-head .tr-tile-model').filter({ hasText: 'fixture-model | High' }).waitFor({ state: 'attached' });
     // The running chat's model and effort, changed from the phone's settings: the agent takes them, and the computer shows them. A default is not offered while it runs with a named model.
     await phone.getByRole('button', { name: /^Channel CH3:/ }).click(); await sheet.getByLabel('Model').waitFor(); assert.equal(await sheet.getByLabel('Model').isEnabled(), true, 'a running chat\u2019s model can change');
-    await sheet.getByLabel('Model').selectOption('claude-opus-fixture'); await sheet.getByLabel('Reasoning effort').selectOption('low'); await sheet.getByText('The model and effort change at once.').waitFor();
+    await sheet.getByLabel('Model').selectOption('claude-opus-fixture'); await sheet.getByLabel('Reasoning effort').selectOption('low'); await sheet.getByText('The model changes at once, the effort with your next message.').waitFor();
     await sheet.getByRole('button', { name: 'Save', exact: true }).click(); await sheet.waitFor({ state: 'detached' });
     await page.locator('.session-tile').filter({ has: page.locator('[data-chat-session]') }).locator('.tr-tile-head .tr-tile-model').filter({ hasText: 'claude-opus-fixture | Low' }).waitFor({ state: 'attached' });
     // A message being written on the computer outlives its view: maximising the tile, restoring it, another page.

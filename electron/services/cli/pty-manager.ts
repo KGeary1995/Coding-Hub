@@ -914,7 +914,9 @@ export class PtyManager {
     };
     // Claude's settings response may contain private configuration. Keep it out of runner journals.
     const showEffort = !kept && !run.side && !run.oneShot;
-    const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, safeCommands: this.dependencies.safeActions?.() !== false }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), ...(protocol.acp.forkOf ? { forkOf: protocol.acp.forkOf } : {}), ...(run.agentId === HERMES_ID ? { onTurn: (id: string, running: boolean) => this.hermesTurn(run, id, running) } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers, showEffort);
+    // So a kept chat, which is never asked, still knows the effort it started on. Not when taken back: another may have been chosen since, and its checkpoint says which.
+    const effort = !journal && run.config?.engine === 'claude' ? run.config.effort : undefined;
+    const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, safeCommands: this.dependencies.safeActions?.() !== false }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), ...(protocol.acp.forkOf ? { forkOf: protocol.acp.forkOf } : {}), ...(run.agentId === HERMES_ID ? { onTurn: (id: string, running: boolean) => this.hermesTurn(run, id, running) } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers, showEffort, effort);
     const stream = tape ? tape.wrap(inner) : inner;
     run.chat = stream;
     const listen = () => {

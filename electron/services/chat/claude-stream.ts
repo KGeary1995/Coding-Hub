@@ -132,7 +132,7 @@ export class ClaudeStream implements ChatStream {
   /** Whether a start at Auto has been checked against the mode Claude names in its first init. */
   private autoSaid = false;
   /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). `timers`: its timer for a held reply's end, which a replay fires where the first run did (chat-tape.ts). */
-  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID, private readonly timers: ChatTimers = realTimers, private readonly showEffort = false) {}
+  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID, private readonly timers: ChatTimers = realTimers, private readonly showEffort = false, effort?: string) { this.use.is({ effort }); }
   /** Ask means the person's own mode, or Claude's default mode while strictAsk holds. */
   private strict = false;
   private mode() { return this.level === 'ask' ? this.strict ? 'default' : this.ownMode : CLAUDE_MODE[this.level]; }
@@ -329,7 +329,8 @@ export class ClaudeStream implements ChatStream {
       if (this.settings && id === this.settings.id) {
         const { conversationId } = this.settings; this.settings = undefined;
         const effort = response?.subtype === 'success' ? effortLabel(response.response?.applied?.effort) : '';
-        if (effort) this.emit({ type: 'ready', conversationId, model: this.model || null, effort });
+        // What this reply runs on, so an effort changed and changed back to it is not said to begin.
+        if (effort) { this.use.is({ effort: response!.response!.applied!.effort }); this.emit({ type: 'ready', conversationId, model: this.model || null, effort }); }
         return;
       }
       const chosen = this.choices.get(id);
@@ -337,7 +338,7 @@ export class ClaudeStream implements ChatStream {
         this.choices.delete(id);
         if (response?.subtype === 'error') { this.emit({ type: 'notice', text: `Claude did not change its ${chosen.model ? 'model' : 'effort'}: ${text(response.error) || 'it refused'}.` }); return; }
         // An effort set with /effort is no longer the one in effect.
-        if (chosen.effort !== undefined) this.sessionEffort = effortLabel(chosen.effort) || undefined;
+        if (chosen.effort !== undefined) this.sessionEffort = effortLabel(chosen.effort);
         this.use.choose(chosen); this.emit({ type: 'model', ...chosen, ...(chosen.effort !== undefined && this.owed > 0 ? { next: true } : {}) }); return;
       }
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
@@ -351,7 +352,7 @@ export class ClaudeStream implements ChatStream {
       return;
     }
     // Started with the person's own settings (no mode flag): that mode is what Ask returns to.
-    if (type === 'system' && message.subtype === 'init') { this.initSeen = true; this.model = text(message.model); this.using({ model: this.model, effort: this.sessionEffort ?? '' }); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
+    if (type === 'system' && message.subtype === 'init') { this.initSeen = true; this.model = text(message.model); this.using({ model: this.model, effort: this.sessionEffort }); if (this.launchLevel === 'ask' && !this.modeChanged && text(message.permissionMode) && text(message.permissionMode) !== 'plan') this.ownMode = text(message.permissionMode);
       // Started at Auto, Claude names the mode it took: its settings (or the model) can turn Auto off, and then it asks as usual.
       if (this.launchLevel === 'auto' && !this.modeChanged && !this.autoSaid && text(message.permissionMode)) { this.autoSaid = true; if (text(message.permissionMode) !== 'auto') this.emit({ type: 'notice', text: `Claude did not start in Auto mode (it is in ${text(message.permissionMode)} mode): Claude’s own settings or this model leave Auto off, so it asks as usual.` }); } this.ready(message); return; }
     // The whole list again once it changed (2.1.339: an MCP server's prompts arriving after the start).

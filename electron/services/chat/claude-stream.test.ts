@@ -399,6 +399,15 @@ describe('Claude chat protocol', () => {
     // A subagent's own model is not the chat's.
     feed({ type: 'stream_event', parent_tool_use_id: 't', event: { type: 'message_start', message: { id: 'f', model: 'claude-sonnet-5-6' } } }); expect(said()).toHaveLength(2);
   });
+  it.each([['reported by Claude', true], ['known from the launch (a kept chat is never asked)', false]])('says nothing for an effort changed and changed back to the one it started on, %s', (_how, asked) => {
+    const events: ChatEvent[] = []; const written: { request_id: string; request?: { subtype?: string } }[] = []; const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), 'ask', 'ask', undefined, undefined, asked, asked ? undefined : 'high');
+    const feed = (message: Record<string, unknown>) => { const from = written.length; stream.push(JSON.stringify(message) + '\n'); for (const line of written.slice(from)) if (line.request?.subtype === 'get_settings') stream.push(JSON.stringify({ type: 'control_response', response: { request_id: line.request_id, subtype: 'success', response: { applied: { effort: now } } } }) + '\n'); };
+    let now = 'high'; const said = () => events.flatMap((event) => event.type === 'notice' ? [event.text] : []);
+    const choose = (effort: string) => { now = effort; const from = written.length; stream.setModel({ effort }); for (const line of written.slice(from)) feed({ type: 'control_response', response: { request_id: line.request_id, subtype: 'success' } }); };
+    const turn = (text: string, during: () => void = () => {}) => { stream.send(text, []); feed({ type: 'system', subtype: 'init', session_id: 's', model: 'claude-opus-5-6', per_turn_effort_active: true }); during(); feed({ type: 'result', subtype: 'success' }); };
+    turn('one', () => { choose('low'); choose('high'); }); turn('two'); expect(said()).toEqual([]);
+    turn('three', () => choose('low')); turn('four'); expect(said()).toEqual(['Now using Opus 5.6, Low.']);
+  });
   it('changes permission mode while running, keeps a Round Table reviewer in plan mode, and returns Ask to the person’s own mode', () => {
     const events: ChatEvent[] = []; const written: Record<string, unknown>[] = [];
     const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event));
