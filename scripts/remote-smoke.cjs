@@ -6,6 +6,7 @@ const { _electron } = require('playwright-core');
 const { openView, openSettings, startTable, tileControl, openProject } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { openPhoneWindow } = require('./lib/phone-window.cjs');
 const { chatBot } = require('./lib/bot-chat-fixture.cjs');
 /** Not Trace's own port (47821), so the test also runs while an installed Trace is open. */
 const PORT = 47831;
@@ -65,7 +66,7 @@ ${terminalFixture}
     // Trace keeps this computer awake while plugged in, only once something is paired with it.
     const held = () => app.evaluate(({ powerSaveBlocker }) => Array.from({ length: 20 }, (_, id) => powerSaveBlocker.isStarted(id)).includes(true)); assert.equal(await held(), false, 'Nothing is paired, so the computer may sleep');
     // The "phone": a separate window on the remote page, opened by the pairing link.
-    await app.evaluate(({ BrowserWindow }, url) => { const phone = new BrowserWindow({ width: 390, height: 844, show: true }); void phone.loadURL(url); }, `http://127.0.0.1:${PORT}/#pair=${code}`);
+    await openPhoneWindow(app, `http://127.0.0.1:${PORT}/#pair=${code}`);
     let phone; for (let i = 0; i < 50 && !phone; i++) { phone = app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`)); if (!phone) await new Promise((resolve) => setTimeout(resolve, 100)); }
     phone.setDefaultTimeout(20000); await phone.waitForLoadState();
     /** Stop from the phone: the Channel sheet's Stop, then Stop now, as a person must (it asks once more). */
@@ -141,7 +142,7 @@ ${terminalFixture}
     assert.equal(await page.locator('.tr-toast.waiting').count(), 0, 'A channel whose tile is on screen raises no desktop notice');
     // Needs you lists the approval with its exact request, on the computer and on the phone's channel list.
     const needing = page.getByRole('region', { name: 'Needs you', exact: true }).locator('.tr-side-row'); assert.match(await needing.getAttribute('title'), /^CH2 [^]*Approval requested: npm test$/);
-    await app.evaluate(({ BrowserWindow }, url) => { const list = new BrowserWindow({ width: 390, height: 844, show: true, title: 'phone-list' }); void list.loadURL(url); }, `http://127.0.0.1:${PORT}/#needs-you-check`);
+    await openPhoneWindow(app, `http://127.0.0.1:${PORT}/#needs-you-check`, 'phone-list');
     let listPage; for (let i = 0; i < 50 && !listPage; i++) { listPage = app.windows().find((item) => item.url().endsWith('#needs-you-check')); if (!listPage) await new Promise((resolve) => setTimeout(resolve, 100)); }
     listPage.setDefaultTimeout(20000); await listPage.locator('#needs-you').filter({ hasText: 'CH2 needs approval' }).filter({ hasText: 'Approval requested: npm test' }).waitFor(); await listPage.close();
     // On another page of the computer the channel's tile is not on screen: the sidebar names it, and one notice says so.
@@ -403,7 +404,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'hello from the phone' }).waitFor();
     // Its reply over, Claude is asked what the chat is about: the sidebar's line says it, and the phone's list of channels.
     await page.locator('.tr-side-group .tr-side-row[data-channel] .tr-side-title').filter({ hasText: 'Fixture topic' }).waitFor({ state: 'attached' });
-    await app.evaluate(({ BrowserWindow }, url) => { const list = new BrowserWindow({ width: 390, height: 844, show: true, title: 'phone-list' }); void list.loadURL(url); }, `http://127.0.0.1:${PORT}/#topic-check`);
+    await openPhoneWindow(app, `http://127.0.0.1:${PORT}/#topic-check`, 'phone-list');
     let topicPage; for (let i = 0; i < 50 && !topicPage; i++) { topicPage = app.windows().find((item) => item.url().endsWith('#topic-check')); if (!topicPage) await new Promise((resolve) => setTimeout(resolve, 100)); }
     topicPage.setDefaultTimeout(20000); await topicPage.locator('.topic').filter({ hasText: 'Fixture topic' }).waitFor(); await topicPage.close();
     // However long the conversation (made long here), only it scrolls: the message box stays at the foot of the screen.

@@ -13,6 +13,7 @@ const { addChannel, openSettings, openView, openProject } = require('./lib/navig
 const { botChatClis } = require('./lib/bot-chat-fixture.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { openPhoneWindow } = require('./lib/phone-window.cjs');
 const { acceptKey, frame, FrameReader } = require('../dist-electron/electron/services/remote/websocket.js');
 
 const PORT = 47835; const SHOTS = process.env.CONNECTOR_SMOKE_SHOTS; const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -90,7 +91,7 @@ async function standIn() {
 
     // The person's phone, once it may start and stop agents: it says yes there, and the window's card goes too.
     await openSettings(page, 'Phone and computers'); const access = page.locator('.phone-access'); await access.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).check(); await access.getByRole('button', { name: 'Pair a phone', exact: true }).click(); const pair = (await access.locator('p.phone-code').textContent()).replace(/\s/g, '');
-    await app.evaluate(({ BrowserWindow }, url) => { void new BrowserWindow({ width: 390, height: 844, show: true }).loadURL(url); }, `http://127.0.0.1:${PORT}/#pair=${pair}`); const phone = await until(() => app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`)), 'the phone opens'); phone.setDefaultTimeout(20000); phone.on('pageerror', (error) => errors.push(error.stack ?? String(error)));
+    await openPhoneWindow(app, `http://127.0.0.1:${PORT}/#pair=${pair}`); const phone = await until(() => app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`)), 'the phone opens'); phone.setDefaultTimeout(20000); phone.on('pageerror', (error) => errors.push(error.stack ?? String(error)));
     await phone.getByRole('button', { name: 'Pair', exact: true }).click(); await phone.locator('#channel-list button').first().waitFor(); const need = phone.locator('#needs-you .need'); const stop = await use('stop_channel', { channel: id }); await asks.waitFor(); await sleep(500); assert.equal(await need.count(), 0, 'A phone that may only watch is told nothing');
     await access.getByRole('switch', { name: 'Can start and stop agents' }).click(); await need.filter({ hasText: 'Claude wants to stop “CH3 ' }).click(); const sheet = phone.getByRole('dialog', { name: 'Assistants' }); await sheet.waitFor(); if (SHOTS) await phone.screenshot({ path: path.join(SHOTS, '6-phone.png') });
     await sheet.getByRole('button', { name: 'Stop it', exact: true }).click(); assert.equal(await state(stop.request, 20), 'done'); await asks.waitFor({ state: 'detached' }); await sheet.getByText('Nothing waits for you.').waitFor(); await sheet.getByRole('button', { name: 'Done', exact: true }).click(); if (SHOTS) await phone.screenshot({ path: path.join(SHOTS, '7-phone-list.png') });

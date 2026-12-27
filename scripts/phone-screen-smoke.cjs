@@ -7,6 +7,7 @@ const { _electron } = require('playwright-core');
 const { openSettings } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { openPhoneWindow } = require('./lib/phone-window.cjs');
 // A phone's Screen on a Windows computer, end to end: the phone app (a second window on the remote's page) opens Screen,
 // and Trace's screen service (started here on its own port, with this test's storage) shows this computer's real screen
 // in it; keys typed on the phone reach the service. Input goes to a log file instead of being pressed
@@ -35,7 +36,7 @@ const healthy = () => fetch(`http://127.0.0.1:${SERVICE_PORT}/health`).then((res
     await card.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).check();
     await card.getByRole('button', { name: 'Pair a phone', exact: true }).click();
     const code = (await card.locator('p.phone-code').textContent()).replace(/\s/g, '');
-    await app.evaluate(({ BrowserWindow }, url) => { const phone = new BrowserWindow({ width: 390, height: 844, show: true }); void phone.loadURL(url); }, `http://127.0.0.1:${PORT}/#pair=${code}`);
+    await openPhoneWindow(app, `http://127.0.0.1:${PORT}/#pair=${code}`);
     let phone; for (let i = 0; i < 50 && !phone; i++) { phone = app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`)); if (!phone) await new Promise((resolve) => setTimeout(resolve, 100)); }
     phone.setDefaultTimeout(30000); await phone.waitForLoadState();
     const problems = []; phone.on('console', (message) => { if (message.type() === 'error') problems.push(message.text()); }); phone.on('pageerror', (error) => problems.push(String(error)));

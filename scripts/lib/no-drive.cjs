@@ -8,7 +8,7 @@ const path = require('node:path');
  * are looked for in a folder that does not exist, so Session history never lists the person's own, and Gemini CLI itself
  * counts as not installed, so the person's own agy is never run (or asked for its sign-in or limits) by a test. The
  * getting started guide counts as hidden, so it never covers what a test clicks. And Trace's window stays hidden
- * (CODING_HUB_TEST_HIDDEN: loaded and driven, never shown or in the Dock), so a test on the person's computer does not
+ * (CODING_HUB_TEST_HIDDEN: loaded and driven, never shown or in the Dock or menu bar; a test's phone is phone-window.cjs), so a test on the person's computer does not
  * open Trace over their work; CODING_HUB_TEST_SHOW=1 shows it, to watch a test. A CI runner has no person's screen, so
  * there it shows as before: a never-shown window on Windows keeps a size the runner's screen would have trimmed, and the
  * desktop smoke's Needs you check failed with it (PR #147, 2026-11-25). Tailscale counts as not installed

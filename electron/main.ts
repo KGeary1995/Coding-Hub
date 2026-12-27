@@ -1456,7 +1456,7 @@ async function quitFromTrace(stopChannels = false) {
 }
 /**
  * Tests and checks run on the person's own computer (CODING_HUB_TEST_HIDDEN=1): the window loads and is driven as usual
- * but is never shown, brought forward or put in the Dock, so a smoke test does not open Trace over their work.
+ * but is never shown, brought forward or put in the Dock or the menu bar, so a smoke test does not open Trace over their work.
  */
 const TEST_HIDDEN = process.env.CODING_HUB_TEST_HIDDEN === '1';
 // As early as it can be: a background app from the start, with no Dock icon even for a moment, never made the active app.
@@ -1501,10 +1501,12 @@ function trayImage() {
   for (const file of [path.join(__dirname, '../../dist/phone/icon-192.png'), path.join(__dirname, '../../assets/icon.png')]) { const image = nativeImage.createFromPath(file); if (!image.isEmpty()) return image.resize({ width: 16, height: 16, quality: 'best' }); }
   return nativeImage.createEmpty();
 }
+/** A hidden test's: no icon in the person's menu bar or tray, and closing the window still hides it, as with one. */
+const unseenTray = () => ({ on() {}, setToolTip() {}, setContextMenu() {}, destroy() {} }) as unknown as Tray;
 /** The tray icon and its menu, which says how many channels run (kept current as they start and stop). */
 function updateTray() {
   if (!closeToTray()) { tray?.destroy(); tray = null; return; }
-  if (!tray) { try { tray = new Tray(trayImage()); } catch { hostHealth?.record('tray-unavailable'); return; } tray.on('click', showWindow); tray.on('double-click', showWindow); }
+  if (!tray) { try { tray = TEST_HIDDEN ? unseenTray() : new Tray(trayImage()); } catch { hostHealth?.record('tray-unavailable'); return; } tray.on('click', showWindow); tray.on('double-click', showWindow); }
   const running = manager.running().length;
   const words = running ? `${running} ${running === 1 ? 'channel' : 'channels'} running` : 'No channels running';
   tray.setToolTip(`Trace · ${words}`);
