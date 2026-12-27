@@ -141,6 +141,9 @@ export class ClaudeStream implements ChatStream {
   constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID, private readonly timers: ChatTimers = realTimers, private readonly showEffort = false, effort?: string) { this.use.is({ effort }); }
   /** Ask means the person's own mode, or Claude's default mode while strictAsk or realAsk holds. */
   private strict = false; private asking = false;
+  /** Claude refused to ask and has not agreed since: it is still in a mode that may act unasked, so each message asks it again first, and a turn begun meanwhile is stopped. */
+  private refused = false;
+  private mustAsk() { return !this.readOnly && (this.strict || this.asking && this.level === 'ask'); }
   private mode() { return this.level === 'ask' ? this.strict || this.asking ? 'default' : this.ownMode : CLAUDE_MODE[this.level]; }
   /** Any change sent while strictAsk holds (Ask's default mode, or a lowering to accept edits), and Ask's default mode under realAsk, is marked: refused, it stops the turn. */
   private setMode(mode: string, previous: PermissionLevel = this.level) { this.modeChanged = true; const id = this.ids(); this.modeRequests.set(id, { previous, seq: ++this.modeSeq, strict: this.strict || this.asking && mode === 'default' }); this.line({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } }); }
@@ -271,7 +274,7 @@ export class ClaudeStream implements ChatStream {
     if (level && !images.length) this.requestedEffort = level.toLowerCase();
     // Stop ended the reply itself just now: the stopped turn's result may still come, and say Stopped (stopNotice). A Stop
     // while nothing was owed stopped no reply of Trace's: it is not carried into the next one (1.72 review).
-    this.watch(null); this.ending = null; this.stopNotice ||= (this.stopped && this.owed > 0) || this.stopEnded; this.stopEnded = false; this.stopped = false; this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
+    this.watch(null); this.ending = null; this.stopNotice ||= (this.stopped && this.owed > 0) || this.stopEnded; this.stopEnded = false; this.stopped = false; if (this.refused && this.mustAsk()) this.setMode(this.mode()); this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
     const content = [...images.map((image) => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), ...(message ? [{ type: 'text', text: message }] : [])];
     this.line({ type: 'user', uuid, message: { role: 'user', content } });
   }
@@ -307,8 +310,8 @@ export class ClaudeStream implements ChatStream {
    */
   save(): StreamState | null {
     if (!this.initSeen || this.owed || this.waiting.size || this.pending.size || this.modeRequests.size || this.choices.size || this.settings || this.agents || this.held || this.timer || this.lost || this.ending) return null;
-    const { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, asking, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming } = this;
-    return { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, asking, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, use: this.use.save(), limitsSaid: [...this.limitsSaid], subagentSteps: [...this.subagentSteps] };
+    const { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, asking, refused, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming } = this;
+    return { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, asking, refused, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, use: this.use.save(), limitsSaid: [...this.limitsSaid], subagentSteps: [...this.subagentSteps] };
   }
   restore({ limitsSaid, subagentSteps, use, ...plain }: StreamState) { Object.assign(this, plain); this.use.is({ model: this.model }); this.use.restore(use); this.limitsSaid = new Set(limitsSaid as string[]); this.subagentSteps = new Map(subagentSteps as [string, number][]); }
 
@@ -325,10 +328,12 @@ export class ClaudeStream implements ChatStream {
     // With nothing owed, so does a Stop pressed before it: a turn Claude started itself decides by its result, and a real
     // error in it says its own words. With a reply owed, the turn beginning may be the one Stop was pressed for (its init
     // can come after Stop).
-    if (this.begins(message)) { this.stopNotice = false; this.stopEnded = false; if (this.owed === 0) this.stopped = false; }
+    const begun = this.begins(message); if (begun) { this.stopNotice = false; this.stopEnded = false; if (this.owed === 0) this.stopped = false; }
     // Stop's watch: a turn beginning gives way to it; a line of the turn under way waits on (STOP_QUIET_MS from it).
     if (this.lost && this.stopping) { if (this.begins(message)) this.watch(null); else if (this.working(message)) this.watch(this.stopEnd(), true, STOP_QUIET_MS); }
     else if (this.lost && this.working(message)) this.watch(null);
+    // A message already waiting when Claude refused to ask, or a turn Claude starts by itself: stopped too, unless Claude is being asked again (its answer decides).
+    if (begun && this.refused && this.mustAsk() && !this.modeRequests.size) { if (!this.stopped) this.emit({ type: 'notice', text: STRICT_REFUSED }); this.interrupt('trace'); }
     // A subagent's messages carry its Agent call's id (the main agent's carry null): not the agent's own words, but its
     // subagent's steps, shown under that call's card. The Agent call and its result are the main agent's.
     if ((type === 'assistant' || type === 'user' || type === 'stream_event') && text(message.parent_tool_use_id)) { this.subagent(text(message.parent_tool_use_id), message); return; }
@@ -353,9 +358,9 @@ export class ClaudeStream implements ChatStream {
         this.use.choose(chosen); this.emit({ type: 'model', ...chosen, ...(chosen.effort !== undefined && this.owed > 0 ? { next: true } : {}) }); return;
       }
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
-      if (response?.subtype !== 'error') return;
+      if (response?.subtype !== 'error') { if (sent.seq === this.modeSeq) this.refused = false; return; }
       // Refused while a turn from Discord, or a bot at Ask, needs it to ask: that turn does not go on at the person's own mode.
-      if (sent.strict && (this.strict || this.asking && this.level === 'ask')) { this.emit({ type: 'notice', text: STRICT_REFUSED }); this.interrupt('trace'); return; }
+      if (sent.strict && (this.strict || this.asking && this.level === 'ask')) { this.refused = true; this.emit({ type: 'notice', text: STRICT_REFUSED }); this.interrupt('trace'); return; }
       this.emit({ type: 'notice', text: `Claude did not change its permissions: ${text(response.error) || 'it refused'}.` });
       // Only a refused change of level (not a reviewer's plan mode) is undone, and only if it was the last one sent:
       // a later change, whether its answer came already or not, is what the person chose since.

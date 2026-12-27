@@ -768,6 +768,7 @@ describe('a turn from Discord: Ask as Claude’s default mode (docs/bots.md, sec
 });
 
 describe('a bot at Ask really asks, whatever the person’s own mode (docs/bots.md, section 7)', () => {
+  const init = (push: (message: unknown) => void) => push({ type: 'system', subtype: 'init', permissionMode: 'auto', session_id: 's' });
   const setup = (level: 'ask' | 'edits' | 'full' = 'ask', own: string | null = 'auto') => {
     const written: { request?: { subtype?: string; mode?: string }; request_id?: string }[] = []; const events: ChatEvent[] = [];
     const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), level);
@@ -792,6 +793,19 @@ describe('a bot at Ask really asks, whatever the person’s own mode (docs/bots.
     expect(events).toContainEqual({ type: 'permissions', level: 'ask' }); expect(events).not.toContainEqual({ type: 'notice', text: STRICT_REFUSED });
     const other = setup(); other.stream.send('go', []); other.stream.realAsk(true); other.push({ type: 'control_response', response: { subtype: 'error', request_id: other.requests().at(-1)!.request_id, error: 'no' } });
     expect(other.events).toContainEqual({ type: 'notice', text: STRICT_REFUSED }); expect(other.written.at(-1)).toMatchObject({ request: { subtype: 'interrupt' } }); expect(written.length).toBeGreaterThan(0);
+  });
+  it('once refused, no later message goes unasked: each asks Claude again first, and one already waiting is stopped as it starts', () => {
+    const { stream, push, requests, modes, events, written } = setup(); const answer = (subtype: string) => push({ type: 'control_response', response: { subtype, request_id: requests().at(-1)!.request_id, error: 'no' } });
+    const kinds = () => written.slice(-2).map((line) => line.request?.subtype ?? (line as { type?: string }).type); const interrupts = () => written.filter((line) => line.request?.subtype === 'interrupt').length;
+    stream.realAsk(true); stream.send('one', []); stream.send('two', []); answer('error'); expect(interrupts()).toBe(1);
+    // The second was sent before the refusal: Claude starts it next.
+    push({ type: 'result', subtype: 'error_during_execution', is_error: true }); init(push); expect(interrupts()).toBe(2); push({ type: 'result', subtype: 'error_during_execution', is_error: true });
+    // The manager holds Ask already, so nothing else asks again: the next message does, before it is sent.
+    stream.realAsk(true); stream.send('three', []); expect(modes()).toEqual(['default', 'default']); expect(kinds()).toEqual(['set_permission_mode', 'user']); answer('error'); expect(interrupts()).toBe(3);
+    // Claude agrees: that message goes on, and later ones ask no more.
+    stream.send('four', []); answer('success'); init(push); expect(interrupts()).toBe(3); stream.send('five', []); expect(modes()).toHaveLength(3); expect(events.filter((event) => event.type === 'notice' && event.text === STRICT_REFUSED).length).toBeGreaterThanOrEqual(2);
+    // Set to another level by the person, it no longer has to ask.
+    answer('success'); stream.setPermissions('edits'); answer('success'); init(push); expect(interrupts()).toBe(3);
   });
   it('leaves a lead its file reviews, which a turn from Discord does not', () => {
     const { stream, push } = setup('ask', 'default'); push({ type: 'control_request', request_id: 'read', request: { subtype: 'can_use_tool', tool_name: 'Read', input: { file_path: '/p/a.ts' } } });

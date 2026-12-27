@@ -480,7 +480,8 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
   messages too), in the channel its routine's task runs in (`BotService.ownsChannel`), and in every turn held at Ask for a
   routine, a team or a Round Table it leads, each seat included (`PtyManager.holdAsk`, before each message). Ask otherwise
   follows the person's own settings, which may ask for nothing. *Claude Code:* its `default` mode, whatever mode the person's
-  settings start it in; if Claude refuses that, the turn is stopped. *Codex:* read-only, asking for the rest (`untrusted`),
+  settings start it in; if Claude refuses that, the turn is stopped, each later message asks it again first, and none runs
+  until it agrees. *Codex:* read-only, asking for the rest (`untrusted`),
   instead of the person's `config.toml`; before, a chat at Allow edits with routines at Ask also edited the project unasked
   in a routine's turn. *Gemini CLI:* nothing to change, since at Ask it only reads. Other agents keep their own Ask. A lead
   may still answer a teammate's file requests, which a turn from Discord does not allow (`strictAsk`). What the person
