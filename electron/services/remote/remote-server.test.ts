@@ -1243,6 +1243,25 @@ describe('phone permissions and chat channels', () => {
     const refused = await post(server, token, '/api/channel-start', { ...work, engine: 'gemini' }); expect(refused.status).toBe(409); expect(await refused.json()).toEqual({ error: 'Sign in first.' }); expect(started).toHaveLength(1);
   });
 
+  it('lets an allowed phone ask a side question: opens and closes it, reads and writes it by its own id, and nothing else', async () => {
+    const { server, chats } = await chatRemote(); const token = await paired(server); const id = server.status().devices[0].id; const opened: unknown[] = [];
+    (server as unknown as { host: RemoteHost }).host.aside = async (sessionId, open) => { opened.push([sessionId, open]); };
+    const side = { id: 'side-1', engine: 'claude' as const, agent: 'Claude', runId: RUN, status: 'running' as const, error: null }; const of = () => (get(server, token, '/api/channels').then(({ body }) => (body as unknown as { sessionId: string }[]).find((item) => item.sessionId === 's1')));
+    server.setSides(['s1'], { s1: side }); server.onChat({ sessionId: 'side-1', runId: RUN, event: { type: 'user', text: 'why?', images: 0 } });
+    // A phone that may only watch is told of none, and opens none.
+    expect(await of()).not.toHaveProperty('side'); expect((await post(server, token, '/api/aside', { sessionId: 's1', open: true })).status).toBe(403);
+    server.setCanRun(id, true); expect(await of()).toMatchObject({ aside: true, side });
+    expect((await post(server, token, '/api/aside', { sessionId: 's1', open: true })).status).toBe(200); expect((await post(server, token, '/api/aside', { sessionId: 'nope', open: true })).status).toBe(400); expect((await post(server, token, '/api/aside', { sessionId: 's1', open: false })).status).toBe(200);
+    expect(opened).toEqual([['s1', true], ['s1', false]]);
+    const before = chats.length; const send = { action: 'send', sessionId: 'side-1', runId: RUN, text: 'and this?', images: [] };
+    expect((await post(server, token, '/api/chat', send)).status).toBe(200); expect(chats.slice(before)).toEqual([send]);
+    // Its level stays the read-only one it started with, and it is no channel to stop, change or close.
+    expect((await post(server, token, '/api/chat', { action: 'permissions', sessionId: 'side-1', runId: RUN, level: 'full' })).status).toBe(400); expect((await post(server, token, '/api/control', { sessionId: 'side-1', control: 'stop' })).status).toBe(400); expect(chats).toHaveLength(before + 1);
+    const replay = () => (server as unknown as { chatReplay(sessionId: string, kind: 'phone'): { events: unknown[] } | null }).chatReplay('side-1', 'phone'); expect(replay()?.events).toHaveLength(1);
+    // Closed: its thread goes, and its id is nobody's.
+    server.setSides(['s1'], {}); expect(replay()).toBeNull(); expect((await post(server, token, '/api/chat', send)).status).toBe(400); expect(await of()).not.toHaveProperty('side');
+  });
+
   it('lets an allowed phone start, stop and add channels (chat or terminal), and takes that back at once', async () => {
     const { server, controls, adds } = await chatRemote(); const token = await paired(server); const id = server.status().devices[0].id;
     const seen = await stream(server, token, '', 2, () => { server.setCanRun(id, true); });

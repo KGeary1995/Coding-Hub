@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowDown, History, Paperclip, MessagesSquare, Mic, Plus, Send, Square, Users, X } from 'lucide-react';
+import { ArrowDown, History, Paperclip, MessageCircleQuestion, MessagesSquare, Mic, Plus, Send, Square, Users, X } from 'lucide-react';
 import { listenInto, withSpoken } from '../../runtime/dictation';
 import { wireMenu } from '../../runtime/menu-keys';
-import type { ChatEnvelope, ChatImage, ChatRequest } from '../../../shared/chat';
+import { sideQuestion, type ChatEnvelope, type ChatImage, type ChatRequest } from '../../../shared/chat';
 import { joinFiles, joinMessages, MAX_FILES, splitFiles } from '../../../shared/attached-files';
 import { sendFile, takeFiles } from '../../runtime/attach-files';
 import type { ChannelTranscript, ChatReplay, RunContext } from '../../../shared/remote';
@@ -11,6 +11,8 @@ import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, chatSuggestionUsed, chatWaiting, chatWorking, holdMessage, retryRemote, useChatStore } from '../../state/chat-store';
 import { AGENT, ChainBar, ChannelHistory, WatchOnly, followsBottom, declinesWithMessage, EMPTY, FileChips, joinsReply, SendAgain, type SeatThread, SuggestionBox, TableBar, takesSuggestion, useHint, useMergedThread, useSeatAnswers, WaitingMessage, currentStep, waitsForAnswer, workingText } from './ChatParts';
 import { useCommandMenu } from './CommandMenu';
+import { SideQuestion } from './SideQuestion';
+import { useRemoteSides } from '../../state/remote-sides';
 import { chatCommands, commandStep } from './command-menu-model';
 import { TranscriptView } from './TranscriptView';
 import { IdleCompact } from './IdleCompact';
@@ -100,6 +102,8 @@ export interface RemoteChatProps {
   wake?: (text: string, images: ChatImage[]) => Promise<void>;
   /** Reads the channel's whole conversation from its CLI's transcript on its computer: offered as "Whole conversation" (none for a custom agent's chat, which has no transcript). */
   transcript?: () => Promise<ChannelTranscript>;
+  /** Opens and closes a side question on this chat (on its computer), for a device that may write to it; offered while useRemoteSides says it can be asked. */
+  aside?: (open: boolean) => Promise<void>;
   /** Reads how full a Claude Code chat's context is and when it last replied, for the offer to compact a long conversation left idle (IdleCompact). */
   context?: () => Promise<RunContext>;
 }
@@ -115,7 +119,7 @@ export function TableControls({ watchOnly, children }: { watchOnly?: string; chi
   if (!watchOnly) return <>{children}</>;
   return <fieldset className="table-locked" disabled aria-describedby="table-watch-only">{children}<p id="table-watch-only" className="chat-watch-only">{watchOnly}</p></fieldset>;
 }
-export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false, watchOnly, wake, transcript, context }: RemoteChatProps) {
+export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false, watchOnly, wake, transcript, context, aside }: RemoteChatProps) {
   const agent = (engine === 'custom' && agentName) || AGENT[engine];
   const [opening, setOpening] = useState(false); const [extras, setExtras] = useState(false);
   /** The phone's + menu (compact) works as every menu does: arrows, Escape back to +, a press outside closes it. */
@@ -147,6 +151,18 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const root = useRef<HTMLDivElement>(null); const { quote, note } = useQuoteInto(input, text, setText);
   // Every seat's events are followed while the table is open.
   useEffect(() => follow && hiddenIds.length ? followSeats(follow, hiddenIds) : undefined, [hiddenKey, follow]);
+  /** The side question open on this chat, its thread, and a question typed as `/btw …` that waits for the copy to run. */
+  const asks = useRemoteSides((state) => state.bySession[sessionId]); const side = aside ? asks?.side ?? null : null; const asideable = Boolean(aside && asks?.can && !table);
+  const sideThread = useChatStore((state) => side ? state.threads[keyOf(side.id)] ?? EMPTY : EMPTY); const [first, setFirst] = useState<{ question: string; /** The stopped side chat it was asked over, if one was still shown: not the one it is for. */ over?: string } | null>(null);
+  const pending = first && side && side.id !== first.over ? first.question : '';
+  useEffect(() => follow && side?.id ? follow(side.id) : undefined, [side?.id, follow === undefined]);
+  const openSide = async (question = '') => {
+    setError(''); setFirst(question ? { question, ...(side?.status === 'exited' ? { over: side.id } : {}) } : null); if (side && side.status !== 'exited' || !aside) return true;
+    try { await aside(true); return true; } catch (e) { setFirst(null); setError((e as Error).message); return false; }
+  };
+  // The copy could not start: its panel says why, and the question goes back in the box.
+  useEffect(() => { if (!pending || side?.status !== 'exited') return; setFirst(null); changeDraft(draftKey, (draft) => ({ ...draft, text: joinMessages(`/btw ${pending}`, draft.text) })); }, [pending, side?.status]);
+  const askSide = async (request: ChatRequest) => { try { await send(request); return null; } catch (e) { return (e as Error).message; } };
   const [listening, setListening] = useState(false); const stopListening = useRef<(() => void) | null>(null);
   useEffect(() => () => stopListening.current?.(), []);
   const listen = () => {
@@ -164,7 +180,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const declining = !table && declinesWithMessage(engine) && live ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
   /** Slash commands (command-menu-model.ts): listed in a chat of its own, not at a Round Table. /clear is greyed with why (the computer refuses it from here). */
   const commanding = live && !table;
-  const commands = useMemo(() => commanding ? chatCommands({ engine, agent, reported: chat.commands, aside: false, remote: true }) : [], [commanding, engine, agent, chat.commands]);
+  const commands = useMemo(() => commanding ? chatCommands({ engine, agent, reported: chat.commands, aside: asideable, remote: true }) : [], [commanding, engine, agent, chat.commands, asideable]);
   /** A line under the box about a command (one that works only on the computer, chosen); gone once the message changes. */
   const [commandNote, setCommandNote] = useState(''); useEffect(() => setCommandNote(''), [text]);
   const [sendingFile, setSendingFile] = useState(false);
@@ -180,6 +196,9 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
     const step = commanding ? commandStep(message, commands, chat.busy, attached.length > 0) : { kind: 'send' as const };
     if (step.kind === 'refuse') { setError(step.why); return false; }
     if (step.kind === 'compact') { setSending(true); pinned.current = true; const done = await act({ action: 'compact', sessionId, runId: runId! }); if (done) finish(); setSending(false); return done; }
+    // `/btw <question>` is asked on the side, beside a reply too, not in this conversation.
+    const btw = asideable && !attached.length ? sideQuestion(message) : null;
+    if (btw !== null) { setSending(true); const opened = await openSide(btw); if (opened) finish(); setSending(false); return opened; }
     // Gemini and other custom agents answer one message at a time: one written during a reply is held, joined with any held before it, and sent once the reply has ended (below).
     if (chat.busy && !table && !joinsReply(engine, agentId)) { hold(holdMessage(chatWaiting.get(draftKey) ?? null, message, attached)); setError(''); finish(); return true; }
     setSending(true); pinned.current = true;
@@ -250,6 +269,12 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
       {/* Scrolled up to read: one press back to the newest message, where new content follows again (1.31.2). */}
       {away && <button type="button" className="chat-latest quiet-button small" onClick={() => { const element = scroller.current; if (element) element.scrollTop = element.scrollHeight; pinned.current = true; setAway(false); }}><ArrowDown size={13} aria-hidden="true" />Latest</button>}
     </div>
+    {side && !whole && <SideQuestion key={side.id} side={side} agent={side.agent} thread={sideThread} touch={compact} first={pending} onFirst={() => setFirst(null)} onAdd={(message) => void submit({ text: message, images: [] })} actions={{
+      ask: (question) => side.runId ? askSide({ action: 'send', sessionId: side.id, runId: side.runId, text: question, images: [] }) : Promise.resolve('The side chat is still starting.'),
+      stop: () => { if (side.runId) void askSide({ action: 'interrupt', sessionId: side.id, runId: side.runId }); },
+      close: () => { setFirst(null); void aside?.(false).catch((e: Error) => setError(e.message)); },
+      answer: async (requestId, allow, answers) => { if (!side.runId) return null; const why = await askSide({ action: 'answer', sessionId: side.id, runId: side.runId, requestId, allow, ...(answers ? { answers } : {}) }); if (!why) chatAnswered(keyOf(side.id), requestId, allow); return why; },
+    }} />}
     {watchOnly ? <p className="chat-watch-only" role="note" style={whole ? HIDDEN : undefined}>{watchOnly}</p> : <form className="chat-composer" style={whole ? HIDDEN : undefined} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       {images.length > 0 && <ul className="chat-attachments" aria-label="Attached images">{images.map((image, index) => <li key={index}><img src={`data:${image.mediaType};base64,${image.data}`} alt={`Attached image ${index + 1}`} /><button type="button" aria-label={`Remove image ${index + 1}`} onClick={() => setImages((current) => current.filter((_, i) => i !== index))}><X size={11} /></button></li>)}</ul>}
       <FileChips files={files} onRemove={(path) => setFiles((current) => current.filter((item) => item !== path))} />
@@ -265,6 +290,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
         {!compact && tableButton}
         {compact && <span className="chat-extras"><button ref={extrasButton} type="button" className="chat-icon" aria-label="Attach or add an agent" aria-expanded={extras} aria-haspopup="menu" disabled={!writable} onClick={() => setExtras((open) => !open)}><Plus size={18} /></button>
           {extras && <span ref={extrasMenu} className="chat-extras-menu" role="menu" aria-label="Attach or add an agent"><button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); file.current?.click(); }}><Paperclip size={16} aria-hidden="true" />Attach files</button>
+            {asideable && !side && <button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); void openSide(); }}><MessageCircleQuestion size={16} aria-hidden="true" />Side question</button>}
             {tableButton && <button type="button" role="menuitem" className="quiet-button" disabled={opening} onClick={() => { setExtras(false); startTable(); }}><Users size={16} aria-hidden="true" />{`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`}</button>}</span>}</span>}
         <input ref={file} type="file" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         {dictation && <button type="button" className={`chat-icon mic${listening ? ' listening' : ''}`} aria-label="Speak a message" aria-pressed={listening} title={listening ? 'Listening… tap to stop' : 'Speak a message'} disabled={!live} onClick={listen}><Mic size={18} /></button>}

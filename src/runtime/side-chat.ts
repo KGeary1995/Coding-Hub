@@ -1,12 +1,13 @@
 import { SIDE_CHAT_PREFIX, isSideChat } from '../../shared/chat';
 import type { SessionEvent } from '../../shared/ipc';
+import type { RemoteSide } from '../../shared/remote';
 import type { ChatEngineConfig, CustomChannelConfig, Session } from '../../shared/types';
 import { isHermesChat } from '../../shared/hermes';
 import { lookOf, useAgentStore } from '../state/agent-store';
 import { chatBusy, chatEnded, chatFailed, chatSent, chatStarted, forgetChat, useChatStore } from '../state/chat-store';
 import { useHubStore } from '../state/hub-store';
 import { leadOfSide, setSide, sideOf, updateSide, useSideChats } from '../state/side-chats';
-import { useWorkspaceStore } from '../state/workspace-store';
+import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
 import { rulesApplied, rulesOfFailure } from '../state/rules-notice';
 
 /**
@@ -45,6 +46,22 @@ function sideConfig(config: ChatEngineConfig | CustomChannelConfig, conversation
   const memory = config.memoryKey ? { memoryKey: config.memoryKey } : {};
   if (config.engine === 'codex') return { engine: 'codex', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, reasoningEffort: config.reasoningEffort, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}), ...memory };
   return { engine: 'claude', chat: true, forkOf: conversation, permissions: 'ask', model: config.model, ...(config.effort ? { effort: config.effort } : {}), thinking: config.thinking, tokenLimits: config.tokenLimits, ...(config.accountProfileId ? { accountProfileId: config.accountProfileId } : {}), ...memory };
+}
+/** Whether its agent has replied, so there is a conversation to ask about (ChatView's own rule). */
+const replied = (session: Session) => Boolean(useChatStore.getState().threads[session.id]?.items.some((item) => item.kind === 'assistant')) || ((session.config.engine === 'claude' || session.config.engine === 'codex') && Boolean(session.config.resumeId));
+/** What phones and linked computers are told: the chats a side question can be asked of, and the side chats open. */
+export function remoteSides(sessions: Session[]): { asides: string[]; sides: Record<string, RemoteSide> } {
+  const { threads } = useChatStore.getState();
+  return { asides: channelsOf(sessions).filter((session) => session.status === 'running' && !threads[session.id]?.table && canAskAside(session, false) && replied(session)).map((session) => session.id),
+    sides: Object.fromEntries(Object.entries(useSideChats.getState().sides).map(([leadId, side]) => [leadId, { id: side.id, engine: side.engine, agent: sideAgent(side), runId: side.runId, status: side.status, error: side.error?.slice(0, 500) ?? null, ...(side.waiting ? { waiting: true } : {}) }])) };
+}
+/** A phone or linked computer opens or closes a chat's side chat; why it could not, or nothing. One that is starting is answered at once: the channel list says how it goes on. */
+export async function remoteAside(leadId: string, open: boolean): Promise<string | undefined> {
+  if (!open) { await closeAside(leadId); return undefined; }
+  const sessions = useWorkspaceStore.getState().sessions; const lead = sessions.find((session) => session.id === leadId);
+  if (!lead || !remoteSides(sessions).asides.includes(leadId)) return 'A side question cannot be asked of this chat now.';
+  const asked = askAside(leadId); if (sideOf(leadId)) { void asked.catch(() => {}); return undefined; }
+  return await asked ?? undefined;
 }
 /** The agent's name, as the panel and its thread say it. */
 export const sideAgent = (side: { engine: 'claude' | 'codex' | 'custom'; agent?: string; agentId?: string }) => side.engine === 'custom' ? side.agent ?? (side.agentId ? lookOf(useAgentStore.getState().agents, side.agentId).name : 'Agent') : side.engine === 'codex' ? 'Codex' : 'Claude';

@@ -189,6 +189,8 @@ export const changeChannel = async (change: RemoteChannelChange) => await (await
 export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string, directory?: string) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}), ...(directory ? { directory } : {}) }) }); };
 /** Undo last turn of a channel, as its tile does it (shared/undo.ts). A refusal's `code` is UNDO_STALE when the files changed after the question. */
 export const undoTurn = async <T extends UndoAnswer>(request: UndoRequest) => await (await api('/api/undo', { method: 'POST', body: JSON.stringify(request) })).json() as T;
+/** Opens or closes a side question on a chat; its messages then go by the side chat's own id (RemoteSide). */
+export const aside = async (sessionId: string, open: boolean) => { await api('/api/aside', { method: 'POST', body: JSON.stringify({ sessionId, open }) }); };
 /** Starts work in one step: a new channel for the agent in the project, given the request. */
 export const startWork = async ({ sessionId, ...work }: RemoteStart) => { await api('/api/channel-start', { method: 'POST', body: JSON.stringify({ id: sessionId, ...work }) }); };
 /** The projects the computer lists for a new channel (full folders), or with `sessionId` those of the computer that channel runs on; none from a Trace that has no such list (it answers 404), where a channel opens as it always did. */

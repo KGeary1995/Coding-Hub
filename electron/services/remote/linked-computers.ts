@@ -62,9 +62,12 @@ export function connectionError(error: unknown, name: string): string {
   return error instanceof HubError ? error.message : `${name} could not be reached.`;
 }
 const limitReached = () => new HubError('LINK_LIMIT', `Trace links at most ${LINK_LIMIT} computers. Unlink one in Settings → Other computers, then link again.`);
+export const sideSchema = z.object({ id: z.string().regex(/^side-[A-Za-z0-9-]{1,90}$/), engine: z.enum(['claude', 'codex', 'custom']), agent: z.string().min(1).max(120), runId: z.string().max(100).nullable(), status: z.enum(['starting', 'running', 'exited']), error: z.string().max(500).nullable(), waiting: z.boolean().optional() });
 const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.number().int(), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), runId: z.string().max(100).nullable(), running: z.boolean(), attention: z.string().max(2000).nullable(), cols: dimensions.cols.nullable().catch(null), rows: dimensions.rows.nullable().catch(null), topic: z.string().max(200).optional(), failed: z.string().max(300).optional(), done: z.literal(true).optional(), ready: z.literal(true).optional(), review: z.literal(true).optional(), finished: z.literal(true).optional(), coaching: z.object({ id: z.uuid(), tips: z.array(z.string().max(500)).max(4), review: z.object({ advice: z.string().max(2000), rewrite: z.string().max(8000) }).nullable() }).optional(), chat: z.literal(true).optional(), table: z.enum(['claude', 'codex', 'gemini']).optional(), account: z.object({ name: z.string().min(1).max(120), tone: z.number().int().min(0).max(20) }).optional(),
   // A custom agent's channel (1.40.0) and how it looks: without it, its channels were dropped here. `preview` (the app it serves) is kept for its own tab only: channels() leaves it out for this computer's phones, whose GET /api/preview is for this computer's own channels.
   preview: z.string().max(300).optional().catch(undefined),
+  // Side questions (after 1.109.0), for this computer's phones.
+  aside: z.literal(true).optional().catch(undefined), side: sideSchema.optional().catch(undefined),
   // The folder it works in, for the sidebar's row and to know a channel started there from here: this window's only, like `preview`.
   directory: z.string().max(1000).optional().catch(undefined),
   agent: z.object({ id: z.string().regex(AGENT_ID), name: z.string().min(1).max(120), color: z.string().regex(/^#[0-9a-fA-F]{6}$/), initials: z.string().min(1).max(4), chat: z.literal(true).optional(), chatOnly: z.literal(true).optional() }).optional() });
@@ -841,7 +844,7 @@ export class LinkedComputers implements RemoteRelay {
     return this.transcript(connection.link.id, sessionId);
   }
   async relayChat(request: ChatRequest) {
-    const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === request.sessionId));
+    const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === request.sessionId || channel.side?.id === request.sessionId));
     if (!connection) throw new HubError('LINK_CHANNEL', 'That channel’s computer is not connected.');
     return this.chat(connection.link.id, request);
   }
@@ -854,9 +857,15 @@ export class LinkedComputers implements RemoteRelay {
   manage(sessionId: string): ManagedChannel | null {
     const id = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId))?.link.id; if (!id) return null;
     return { control: (control) => this.control(id, sessionId, control), settings: () => this.settings(id, sessionId), change: (change) => this.changeSettings(id, change), projects: () => this.projects(id),
-      duplicate: (engine, chat, agent) => this.add(id, engine, chat, agent, undefined, sessionId), undo: (request) => this.undo(id, request) };
+      duplicate: (engine, chat, agent) => this.add(id, engine, chat, agent, undefined, sessionId), undo: (request) => this.undo(id, request), aside: (open) => this.aside(id, sessionId, open) };
   }
-  /** Undo last turn of a channel there (its POST /api/undo, from 1.110): its answer is checked for what was asked, and its UNDO_STALE is passed on, so the question is asked again. */
+  /** Opens or closes a side question on a chat there. */
+  async aside(id: string, sessionId: string, open: boolean) {
+    const link = this.linked(id);
+    try { await this.request(link, 'api/aside', { method: 'POST', body: JSON.stringify({ sessionId, open }), signal: AbortSignal.timeout(60000) }); }
+    catch (error) { throw isOldTrace(error) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to ask a side question there from here.`) : error; }
+  }
+  /** Undo last turn of a channel there (its POST /api/undo, after 1.109.0): its answer is checked for what was asked, and its UNDO_STALE is passed on, so the question is asked again. */
   async undo(id: string, request: UndoRequest): Promise<UndoAnswer> {
     const link = this.linked(id); let body: unknown;
     try { body = await (await this.request(link, 'api/undo', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(60000) })).json(); }
@@ -869,7 +878,7 @@ export class LinkedComputers implements RemoteRelay {
     return read.data;
   }
   relayChatReplay(sessionId: string): ChatReplay | null {
-    const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId));
+    const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId || channel.side?.id === sessionId));
     return connection ? connection.chats.take(sessionId) : null;
   }
   async write(sessionId: string, runId: string, data: string) {
@@ -975,7 +984,8 @@ export class LinkedComputers implements RemoteRelay {
             connection.channels = z.array(z.unknown()).max(64).parse(data).flatMap((item) => { const channel = channelSchema.safeParse(item); return channel.success ? [{ ...channel.data }] : []; });
       const current = new Map(connection.channels.map((channel) => [channel.sessionId, channel.runId]));
       for (const [sessionId, mirror] of connection.mirrors) if (current.get(sessionId) !== mirror.runId) { mirror.dispose(); connection.mirrors.delete(sessionId); }
-      for (const sessionId of connection.chats.sessionIds()) if (!current.has(sessionId) && !connection.botSessions.has(sessionId)) connection.chats.forget(sessionId);
+      const sides = new Set(connection.channels.flatMap((channel) => channel.side ? [channel.side.id] : []));
+      for (const sessionId of connection.chats.sessionIds()) if (!current.has(sessionId) && !sides.has(sessionId) && !connection.botSessions.has(sessionId)) connection.chats.forget(sessionId);
       this.notify(); this.sink.changed(); return;
     }
     if (type === 'chat') {

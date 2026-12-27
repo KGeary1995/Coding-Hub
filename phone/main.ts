@@ -22,7 +22,7 @@ import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
 import { PAIRING_PREFIX, START_TEXT, type RemoteStart, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
 import { defaultReasoningLabel, effortChoices, effortFor, effortLabel, LIVE_NOTE, modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, aside, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { draftStore } from './drafts';
 import { dismissedRuns, dismissRuns, restartLabel, restartWarning, updatedWords } from '../src/runtime/updated-agents';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
@@ -949,11 +949,12 @@ function showChannel(sessionId: string) {
     const container = h('main', { className: 'chat-host' });
     // Where Start, Stop and Restart say why they failed: a chat has no send-error line of its own here.
     frame(header(showList, h('h1', { className: 'title', id: 'channel-title' }), switcherButton(), controlsBox(channel)), offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
+    chatModule!.receiveSides(channels);
     unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
       ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
       // The whole conversation from inside the chat (a custom agent's chat has no transcript on the computer).
       ...(channel.engine !== 'custom' ? { transcript: () => readTranscript(sessionId) } : {}),
-      ...(channel.engine === 'claude' ? { context: () => readContext(sessionId) } : {}),
+      ...(channel.engine === 'claude' ? { context: () => readContext(sessionId) } : {}), ...(me?.canRun ? { aside: (open) => aside(sessionId, open) } : {}),
       follow: (id) => follow(id, (event) => { if (event.type === 'chat') chatModule?.receiveChat(event.data); else if (event.type === 'chat-replay') chatModule?.receiveReplay(event.data); }, () => {}, () => {}, false) });
     renderChannel(); listen(sessionId);
     return;
@@ -1300,7 +1301,7 @@ function onEvent(event: StreamEvent) {
   if (event.type === 'assistants') { assistants = event.data.assistants; renderNeeds(); renderAssistants(); asksOpen?.draw(); return; }
   if (event.type === 'version') { computerVersion(event.data); return; }
   if (event.type === 'channels') {
-    channels = event.data; pruneAnswered(answered, channels); renderList(); renderChannel();
+    channels = event.data; chatModule?.receiveSides(channels); pruneAnswered(answered, channels); renderList(); renderChannel();
     // A chat shown here that started, stopped or restarted is drawn again for its new run.
     const shown = channels.find((item) => item.sessionId === current);
     // Drawn again when the chat starts, stops or restarts, and when the channel turns out to be a chat (or not) after it

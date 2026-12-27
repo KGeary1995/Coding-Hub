@@ -8,7 +8,7 @@ import type { ChannelEngine, CLIEngine } from '../../../shared/types';
 import type { AgentLook } from '../../../shared/agent-look';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
-import { PAIRING_PREFIX, REMOTE_PORT, START_TEXT, type RemoteStart, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext } from '../../../shared/remote';
+import { PAIRING_PREFIX, REMOTE_PORT, START_TEXT, type RemoteStart, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext, type RemoteSide } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
 import { botSkillSchema, chatImage, chatRequestSchema, MAX_CHANNELS, modelValue, permissionLevelSchema } from '../../../shared/schemas';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
@@ -63,6 +63,8 @@ export interface RemoteHost {
   start?(request: RemoteStart): Promise<void>;
   /** Undo last turn of one of this computer's channels (POST /api/undo), as its tile asks for it. */
   undo?(request: UndoRequest): Promise<UndoAnswer>;
+  /** Opens or closes a chat's side question (POST /api/aside), through the desktop window that keeps it. */
+  aside?(sessionId: string, open: boolean): Promise<void>;
   /** The projects and folders a new channel here may work in, the open project first (bounded; GET /api/projects). A Trace without it lists none: a channel opens in the open project. */
   projects?(): RemoteProject[];
   /**
@@ -197,6 +199,7 @@ export interface ManagedChannel {
   projects(): Promise<RemoteProject[]>;
   duplicate(engine: ChannelEngine, chat: boolean, agent?: string): Promise<void>;
   undo(request: UndoRequest): Promise<UndoAnswer>;
+  aside(open: boolean): Promise<void>;
 }
 /** Channels running on linked computers, which this computer passes on to its phones. */
 export interface RemoteRelay {
@@ -359,6 +362,9 @@ export const phoneSettingsSchema = z.object({ useClaude: z.boolean().optional(),
   dailyTokens: z.number().int().min(1).max(1e12).nullable().optional(), dailyCost: z.number().finite().min(0.01).max(1e6).nullable().optional(), limitWarning: z.number().int().min(50).max(99).nullable().optional() }).strict()
   .refine((change) => Object.values(change).some((value) => value !== undefined));
 const controlSchema = z.object({ sessionId: z.string().min(1).max(100), control: z.enum(['start', 'stop', 'restart', 'close']) }).strict();
+const asideSchema = z.object({ sessionId: z.string().min(1).max(100), open: z.boolean() }).strict();
+/** What a chat request may do to a side chat (RemoteSide). */
+const SIDE_ACTIONS = new Set(['send', 'interrupt', 'answer']);
 const undoToken = z.string().regex(/^[0-9a-f]{64}$/); const undoSession = z.string().min(1).max(100);
 const undoSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('undo-status'), sessionId: undoSession }).strict(), z.object({ action: z.literal('undo-preview'), sessionId: undoSession, redo: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('undo-turn'), sessionId: undoSession, token: undoToken }).strict(), z.object({ action: z.literal('redo-turn'), sessionId: undoSession, token: undoToken }).strict()]);
@@ -472,6 +478,7 @@ export class RemoteServer {
    * Which of this computer's phones last asked for its size on a linked computer's channel. The linked computer sees all
    * of them as this one computer, so only that phone leaving gives the channel back; another phone leaving keeps it.
    */
+  private asides = new Set<string>(); private sides = new Map<string, RemoteSide>(); private sidesKey = '';
   private relaySizes = new Map<string, { device: string; at: number }>();
   /** When each linked computer last said its person was using this computer's channels (`/api/active`). */
   private sender: PushSender;
@@ -766,6 +773,14 @@ export class RemoteServer {
     if (ids.length === this.finished.size && ids.every((id) => this.finished.has(id))) return;
     this.finished = new Set(ids); this.broadcastChannels();
   }
+  /** The chats a side question can be asked of, and the side chats open in the window by their chat (the whole set each time). A closed one's thread is let go. */
+  setSides(asides: string[], sides: Record<string, RemoteSide>) {
+    const next = JSON.stringify([asides, sides]); if (next === this.sidesKey) return; this.sidesKey = next;
+    const kept = new Set(Object.values(sides).map((side) => side.id)); for (const side of this.sides.values()) if (!kept.has(side.id)) this.chats.forget(side.id);
+    this.asides = new Set(asides); this.sides = new Map(Object.entries(sides)); this.broadcastChannels();
+  }
+  /** Whether this id is a side chat open here: a chat to read and write, and nothing else a channel is. */
+  private side(sessionId: string) { return [...this.sides.values()].some((side) => side.id === sessionId); }
   /** Someone looked at one of this computer's channels elsewhere: its Done clears for every device, and in the window. */
   private seen(sessionId: string) { if (this.done.delete(sessionId)) this.broadcastChannels(); this.onSeen(sessionId); }
   /**
@@ -786,7 +801,7 @@ export class RemoteServer {
   }
   /** A chat's recent events, here or (for phones) on the linked computer that runs it. */
   private chatReplay(sessionId: string, kind: RemoteDeviceKind): ChatReplay | null {
-    if (this.local(sessionId)) return this.chats.take(sessionId);
+    if (this.local(sessionId) || this.side(sessionId)) return this.chats.take(sessionId);
     return kind === 'phone' ? this.relay?.relayChatReplay?.(sessionId) ?? null : null;
   }
   private output(sessionId: string, runId: string, data: string) {
@@ -928,10 +943,11 @@ export class RemoteServer {
       const seatRun = seat ? running.get(seat.id) : undefined; const seatWaiting = seat ? this.attention.get(seat.id) : undefined;
       const waiting = run && own?.runId === run.runId ? own : seat && seatRun && seatWaiting?.runId === seatRun.runId ? { runId: run?.runId ?? '', message: `${seat.engine === 'codex' ? 'Codex' : seat.engine === 'gemini' ? 'Gemini' : 'Claude'}: ${seatWaiting.message}` } : undefined;
       const topic = run?.title ? sessionTopic(run.title, session.engine, session.title) : null;
-      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && waiting === own && own?.kind ? { waitingFor: own.kind } : {}), ...(run && waiting === own && own ? { attentionId: own.id } : {}), ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...(!run && this.finished.has(session.id) ? { finished: true as const } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}), ...(session.directory ? { directory: session.directory } : {}), ...(session.model ? { model: session.model } : {}), ...(run?.missing?.length ? { missing: run.missing } : {}) };
+      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && waiting === own && own?.kind ? { waitingFor: own.kind } : {}), ...(run && waiting === own && own ? { attentionId: own.id } : {}), ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...(!run && this.finished.has(session.id) ? { finished: true as const } : {}), ...(run && this.asides.has(session.id) ? { aside: true as const } : {}), ...(run && this.sides.has(session.id) ? { side: this.sides.get(session.id)! } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}), ...(session.directory ? { directory: session.directory } : {}), ...(session.model ? { model: session.model } : {}), ...(run?.missing?.length ? { missing: run.missing } : {}) };
     });
     // A device that may only watch is told each channel's folder by its last part, as it is for tasks, not where on this computer it is.
-    const shown = (channels: RemoteChannel[]) => canRun ? channels : channels.map(({ directory, ...channel }) => directory ? { ...channel, folder: lastSegment(directory) } : channel);
+    // It is not told of side questions either: it cannot ask one, nor close one.
+    const shown = (channels: RemoteChannel[]) => canRun ? channels : channels.map(({ directory, aside: _aside, side: _side, ...channel }) => directory ? { ...channel, folder: lastSegment(directory) } : channel);
     if (kind !== 'phone') return shown(local);
     // Phones are told which computer each channel is on, so one app can switch between them.
     const own = this.identity ? local.map((channel) => ({ ...channel, computer: this.identity! })) : local;
@@ -1100,7 +1116,9 @@ export class RemoteServer {
     const now = this.current(device.id); if (!now) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
     // Its permission may have been taken away while the request arrived.
     if (!this.me(now).canRun) return this.send(response, 403, { error: WATCH_ONLY });
-    const chat = parsed.data; const local = this.local(chat.sessionId);
+    const chat = parsed.data; const side = this.side(chat.sessionId); const local = side || this.local(chat.sessionId);
+    // A side chat is asked, stopped and answered; its level, a table and the rest are not for it.
+    if (side && !SIDE_ACTIONS.has(chat.action)) return this.send(response, 400, { error: 'A side question takes only questions.' });
     // Seating agents joins more running agents to the conversation: that takes the same permission as starting one.
     const seating = chat.action === 'table-open' || chat.action === 'table-seats';
     if (seating && !this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
@@ -1514,6 +1532,18 @@ export class RemoteServer {
       try { return this.send(response, 200, far ? await far.undo(parsed.data) : await this.host.undo!(parsed.data)); }
       // The code tells the device to ask again when the files changed after its question (UNDO_STALE).
       catch (error) { return this.send(response, 409, error instanceof HubError ? { error: error.message, code: error.code } : { error: 'The files could not be put back.' }); }
+    }
+    // A chat's side question, opened or closed; its messages then go by its own id through /api/chat, and its events through /api/stream.
+    if (request.method === 'POST' && url.pathname === '/api/aside') {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: WATCH_ONLY }); }
+      const parsed = asideSchema.safeParse(await this.body(request)); const far = parsed.success ? this.managed(kind, parsed.data.sessionId) : null;
+      if (!parsed.success || !far && !this.local(parsed.data.sessionId)) return this.send(response, 400, { error: 'Unknown channel.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: WATCH_ONLY });
+      if (!far && !this.host.aside) return this.send(response, 409, { error: 'This computer cannot ask a side question from here.' });
+      try { if (far) await far.aside(parsed.data.open); else await this.host.aside!(parsed.data.sessionId, parsed.data.open); }
+      catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The side question could not be opened.' }); }
+      return this.send(response, 200, { ok: true });
     }
     // This computer's everyday settings, for its phones and linked computers (shared/phone-settings.ts): any paired device
     // reads them, and only one that may start and stop agents changes them (a linked computer always may). Settings from a

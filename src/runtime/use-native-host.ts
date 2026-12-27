@@ -10,7 +10,8 @@ import { promptFits } from '../../shared/agent-definition';
 import { refreshLinked, routeLinkedEvent } from './linked-terminals';
 import { linkedChatKey, receiveChat, receiveReplay } from '../components/chat/RemoteChat';
 import { archiveFindings, forgetTable, rememberTable, restoreTables } from './round-table';
-import { sideEvent, watchSideChats } from './side-chat';
+import { remoteAside, remoteSides, sideEvent, watchSideChats } from './side-chat';
+import { useSideChats } from '../state/side-chats';
 import { applyBotChats, botChatEvent, botChatReplied, loadBotChats, watchBotDrafts, watchBotTiles } from '../state/bot-chats';
 import { openBotPage } from '../state/bot-store';
 import { applyChatEvent, chatEnded, chatStarted } from '../state/chat-store';
@@ -232,9 +233,9 @@ export function useNativeHost() {
     // show the tiles' own state (1.72); a chat's turn is in the chat store, so its changes publish too. The channels marked
     // finished go as well (sidebar.ts): the host counts their places as free, and the other screens put them away too.
     let shownDone: string | null = null;
-    const publishDone = () => { const sessions = useWorkspaceStore.getState().sessions; const ids = doneChannels(sessions); const turns = remoteTurns(sessions); const finished = useSidebar.getState().finished.filter((id) => sessions.some((session) => session.id === id)); const key = JSON.stringify([ids, turns, finished]); if (key === shownDone) return; shownDone = key; void host.channelsDone({ sessionIds: ids, ...turns, finished }).catch(() => { shownDone = null; }); };
-    publishDone(); const unsubscribeWorkspaceDone = useWorkspaceStore.subscribe(publishDone); const unsubscribeChatDone = useChatStore.subscribe(publishDone); const unsubscribeFinished = useSidebar.subscribe(publishDone);
-    const unsubscribeDone = () => { unsubscribeWorkspaceDone(); unsubscribeChatDone(); unsubscribeFinished(); };
+    const publishDone = () => { const sessions = useWorkspaceStore.getState().sessions; const ids = doneChannels(sessions); const turns = remoteTurns(sessions); const finished = useSidebar.getState().finished.filter((id) => sessions.some((session) => session.id === id)); const asked = remoteSides(sessions); const key = JSON.stringify([ids, turns, finished, asked]); if (key === shownDone) return; shownDone = key; void host.channelsDone({ sessionIds: ids, ...turns, finished, ...asked }).catch(() => { shownDone = null; }); };
+    publishDone(); const unsubscribeWorkspaceDone = useWorkspaceStore.subscribe(publishDone); const unsubscribeChatDone = useChatStore.subscribe(publishDone); const unsubscribeFinished = useSidebar.subscribe(publishDone); const unsubscribeAsides = useSideChats.subscribe(publishDone);
+    const unsubscribeDone = () => { unsubscribeWorkspaceDone(); unsubscribeChatDone(); unsubscribeFinished(); unsubscribeAsides(); };
     const unsubscribeSeen = host.onChannelSeen((sessionId) => useWorkspaceStore.getState().markSeen(sessionId));
     const unsubscribeChecks = host.onAutoCheckEvent(receiveAutoCheck); const unsubscribeUndo = host.onUndoEvent(receiveUndo);
     // App preview (1.39.0): addresses channels printed, and the open preview's state; read once for a reloaded window.
@@ -255,7 +256,7 @@ export function useNativeHost() {
     const unsubscribeBots = host.onBotRun((request) => { void botRun(request).catch(() => ({ error: 'The bot’s chat could not be opened.' })).then((result) => host.finishRemoteControl({ requestId: request.requestId, ...result })).catch(() => {}); });
     const unsubscribeScheduled = host.onScheduledRun((request) => { void scheduledRun(request).catch(() => 'The channel could not be opened.').then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {}); });
     const unsubscribeControl = host.onRemoteControl((request) => {
-      void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'start' in request ? remoteStart(request.start).catch(() => 'The agent could not be started.') : 'add' in request ? Promise.resolve(remoteAdd(request.add, request.chat === true, request.like, request.agent, request.directory, request.account)) : remoteControl(request.sessionId, request.control))
+      void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'aside' in request ? remoteAside(request.aside.sessionId, request.aside.open).catch(() => 'The side question could not be opened.') : 'start' in request ? remoteStart(request.start).catch(() => 'The agent could not be started.') : 'add' in request ? Promise.resolve(remoteAdd(request.add, request.chat === true, request.like, request.agent, request.directory, request.account)) : remoteControl(request.sessionId, request.control))
         .then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {});
     });
     const unsubscribeFlush = host.onWorkspaceFlush((requestId) => {

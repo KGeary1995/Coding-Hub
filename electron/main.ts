@@ -112,7 +112,7 @@ import { folderKey, MAX_REMOTE_PROJECTS } from './services/remote/project-folder
 import { remoteGuard } from './services/remote/remote-guard';
 import { RemoteWork, parseWork } from './services/remote/remote-work';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
-import { INPUT_TIMEOUT, LinkedComputers, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
+import { INPUT_TIMEOUT, LinkedComputers, sideSchema, siblingOrigin, tailnetOf } from './services/remote/linked-computers';
 import { connectorAccount, connectorAccounts, connectorChannels } from './services/connector/channels';
 import { Connector, decideSchema } from './services/connector/connector';
 import { KeepAwake } from './services/awake';
@@ -1327,7 +1327,7 @@ async function resumeConversation(key: string): Promise<void> {
   const label = workflows?.labels().find((item) => item.key === conversation.key)?.name;
   return askWindow({ engine: conversation.engine, id: conversation.id, ...(conversation.profileId ? { profileId: conversation.profileId } : {}), directory, title: label || `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[conversation.engine]} · resumed` }, IPC_CHANNELS.remoteResume);
 }
-function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string; account?: string | null } | { settings: RemoteChannelChange } | { preferences: true } | { start: RemoteStart } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
+function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string; account?: string | null } | { settings: RemoteChannelChange } | { aside: { sessionId: string; open: boolean } } | { preferences: true } | { start: RemoteStart } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
   return askWindowFor(request, channel).then(() => undefined);
 }
 /** As askWindow; the window may answer `held` (a bot routine's message waits: docs/bots.md, section 4.3). */
@@ -2215,7 +2215,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     changeSettings: async (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); const { quietHours, ...preferences } = change;
       if (quietHours !== undefined) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); await bots.execute({ action: 'bot-quiet-hours', quiet: quietHours && { from: quietHours.from, to: quietHours.to, timezone: bots.extra.quiet()?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } }); }
       if (Object.values(preferences).some((value) => value !== undefined)) { hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), preferences) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); } },
-    start: (request) => startWork(request), undo: (request) => undoRequest(request),
+    start: (request) => startWork(request), undo: (request) => undoRequest(request), aside: (sessionId, open) => askWindow({ aside: { sessionId, open } }),
     add: (engine, chat, like, agent, directory) => { if (directory && !remoteProjects().some((project) => folderKey(project.directory) === folderKey(directory))) return Promise.reject(new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects. Open it as a project in Trace on the computer first.')); return addChannel(engine, chat, like, agent, directory); }, projects: () => remoteProjects(), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
     chat: async (request) => await turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on
@@ -2844,7 +2844,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   handle(IPC_CHANNELS.ackSession, (owner, payload) => { manager.ack(owner, payload); return null; });
   handle(IPC_CHANNELS.focusChannel, (_owner, payload) => { remote?.desktopFocus(z.object({ sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId); return null; });
   // The channels the window shows as Done, for phones and linked computers (a looked-at one is cleared there too), and those marked finished.
-  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { const ids = z.array(z.string().min(1).max(100)).max(MAX_CHANNELS); const told = z.object({ sessionIds: ids, ready: ids.optional(), review: ids.optional(), finished: ids.optional() }).strict().parse(payload); finishedChannels = told.finished ?? []; remote?.setDone(told.sessionIds); remote?.setTurns(told.ready ?? [], told.review ?? []); remote?.setFinished(finishedChannels); return null; });
+  handle(IPC_CHANNELS.channelsDone, (_owner, payload) => { const ids = z.array(z.string().min(1).max(100)).max(MAX_CHANNELS); const told = z.object({ sessionIds: ids, ready: ids.optional(), review: ids.optional(), finished: ids.optional(), asides: ids.optional(), sides: z.record(z.string().min(1).max(100), sideSchema).optional() }).strict().parse(payload); finishedChannels = told.finished ?? []; remote?.setDone(told.sessionIds); remote?.setTurns(told.ready ?? [], told.review ?? []); remote?.setFinished(finishedChannels); remote?.setSides(told.asides ?? [], told.sides ?? {}); return null; });
   // A message that starts a turn goes once Undo's snapshot is taken (turnGate).
   handle(IPC_CHANNELS.chat, async (owner, payload) => { const sessionId = (payload as { sessionId?: unknown } | null)?.sessionId; return (typeof sessionId === 'string' ? await turnGate.deliver(sessionId, startsTurn(payload), () => manager.chat(owner, payload)) : await manager.chat(owner, payload)) ?? null; });
   handle(IPC_CHANNELS.resizeSession, (owner, payload) => {

@@ -18,13 +18,15 @@ const WATCHDOG_MS = 8 * 60000;
 (async () => {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'hub-remote-'))); const bin = path.join(root, 'bin'); const project = path.join(root, 'project');
   await Promise.all([bin, project].map((folder) => fs.mkdir(folder)));
+  // A Git project, so Undo last turn keeps copies of its files.
+  require('node:child_process').execFileSync('git', ['init', '-q', project]);
   const terminalFixture = await fs.readFile(path.join(__dirname, 'fixtures/interactive-cli.cjs'), 'utf8');
   // Claude's stand-in is the structured (chat) fixture when started as a chat channel, else the terminal one.
   const chatFixture = await fs.readFile(path.join(__dirname, 'fixtures/claude-stream-fixture.cjs'), 'utf8');
   const claudeFixture = `if (process.argv.includes('--input-format')) {
 ${chatFixture}
 } else {
-${terminalFixture}
+${terminalFixture.replace('--resume <uuid>', '--resume <uuid> --fork-session')}
 }`;
   for (const engine of ['claude', 'codex']) {
     const fixture = engine === 'claude' ? claudeFixture : terminalFixture;
@@ -507,6 +509,28 @@ else if (args.startsWith('serve --bg --https=443')) {
     await box.fill('check these'); await phone.getByRole('button', { name: 'Send', exact: true }).click(); await phone.locator('.phone-chat .chat-message.user .chat-files').filter({ hasText: 'q3 totals.csv' }).waitFor();
     const named = (await phone.locator('.phone-chat .chat-message.user .chat-files li').last().getAttribute('title')); assert.equal(await fs.readFile(named, 'utf8'), 'a,b\n1,2\n', 'the computer kept the file'); assert.ok(named.includes('attachments'), named);
     await phone.locator('.phone-chat').filter({ hasText: 'You said: check these' }).waitFor();
+    // Undo last turn, from the Channel sheet: asked first with what would change, and the agent is told with the next message from the phone.
+    { const made = path.join(project, 'made-by-the-turn.txt'); await phone.locator('.phone-chat .chat-working').waitFor({ state: 'detached' }); await phone.waitForTimeout(1500); await fs.writeFile(made, 'x');
+      await phone.getByRole('button', { name: /^Channel CH3:/ }).click(); const last = sheet.locator('.undo-box'); await last.getByRole('button', { name: 'Undo last turn', exact: true }).click();
+      await last.getByText(/^Put the files back as they were .* 1 file changes\. CH2 also works in this folder; its changes go back too\.$/).waitFor(); await shot('undo'); await fs.access(made); await last.getByRole('button', { name: 'Undo last turn', exact: true }).click();
+      await last.getByText('Files restored. The agent is told with your next message.', { exact: true }).waitFor(); await assert.rejects(fs.access(made), 'the file is gone'); await last.getByRole('button', { name: 'Redo', exact: true }).waitFor();
+      await sheet.getByRole('button', { name: 'Close', exact: true }).click(); await sheet.waitFor({ state: 'detached' });
+      await box.fill('after the undo'); await phone.getByRole('button', { name: 'Send', exact: true }).click(); await phone.locator('.phone-chat').filter({ hasText: 'You said: Note from Trace: before this message, Undo last turn was used' }).waitFor();
+      assert.equal(await phone.locator('.phone-chat .chat-user-text').last().textContent(), 'after the undo', 'the thread shows what was written'); }
+    // A side question from the phone, as /btw: asked on a copy, answered in its panel on both screens, and added to the chat only when asked.
+    { await phone.locator('.phone-chat .chat-working').waitFor({ state: 'detached' });
+      // Not saved by its CLI yet (the stand-in saves none): the phone says so, and the question is back in the box.
+      await box.fill('/btw too soon?'); await phone.getByRole('button', { name: 'Send', exact: true }).click(); await phone.getByRole('region', { name: 'Side question' }).getByText('Claude has not saved this conversation yet.', { exact: false }).waitFor();
+      await phone.waitForFunction(() => document.querySelector('.phone-chat .chat-composer textarea')?.value === '/btw too soon?');
+      const lead = await phone.evaluate(async () => (await (await fetch('/api/channels', { headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token') } })).json()).find((item) => item.channel === 3));
+      const saved = path.join(root, 'claude', 'projects', 'project'); await fs.mkdir(saved, { recursive: true }); await fs.writeFile(path.join(saved, `${lead.runId}.jsonl`), JSON.stringify({ type: 'user', sessionId: lead.runId, cwd: project, uuid: 'u1', timestamp: new Date().toISOString(), message: { role: 'user', content: 'hello from the phone' } }) + '\n');
+      await box.fill('/btw what is this for?'); await phone.getByRole('button', { name: 'Send', exact: true }).click();
+      const aside = phone.getByRole('region', { name: 'Side question' }); await aside.getByText('You said: what is this for?', { exact: false }).waitFor(); await shot('side'); assert.equal(await box.inputValue(), '', 'the question left the box');
+      await page.getByRole('region', { name: 'Side question' }).getByText('You said: what is this for?', { exact: false }).waitFor(); assert.equal(await phone.locator('.phone-chat .chat-user-text').filter({ hasText: '/btw' }).count(), 0, 'the chat did not get it');
+      await aside.getByRole('textbox', { name: 'Side question' }).fill('and this?'); await aside.getByRole('button', { name: 'Ask', exact: true }).click(); await aside.getByText('You said: and this?', { exact: false }).waitFor();
+      await aside.getByRole('button', { name: 'Add to chat', exact: true }).click(); await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'From a side question: and this?' }).waitFor();
+      await aside.getByRole('button', { name: 'Close the side question', exact: true }).click(); await aside.waitFor({ state: 'detached' }); await page.getByRole('region', { name: 'Side question' }).waitFor({ state: 'detached' }); await phone.locator('.phone-chat .chat-working').waitFor({ state: 'detached' });
+      await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Side question', exact: true }).waitFor(); await phone.keyboard.press('Escape'); }
     // A Round Table from the phone: Codex joins this chat as a chat channel in the same folder, started, and seated.
     // On the phone the Round Table is under the message box's + (2026-12 critique: three icons squeezed the box).
     // The chat's + is a menu as + Channel is (audit A3): Escape closes it back on +.

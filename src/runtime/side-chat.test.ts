@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fromSideQuestion, sideQuestion } from '../../shared/chat';
 import type { SessionEvent } from '../../shared/ipc';
-import { applyChatEvent, chatEnded, chatSent, forgetChatsExcept, useChatStore } from '../state/chat-store';
+import { applyChatEvent, chatEnded, chatSent, chatStarted, forgetChatsExcept, useChatStore } from '../state/chat-store';
 import { latestAnswer, sideOf, useSideChats } from '../state/side-chats';
 import { useHubStore } from '../state/hub-store';
 import { createSession, useWorkspaceStore } from '../state/workspace-store';
-import { askAside, canAskAside, closeAside, sendAside, sideEvent, watchSideChats } from './side-chat';
+import { askAside, canAskAside, closeAside, remoteAside, remoteSides, sendAside, sideEvent, watchSideChats } from './side-chat';
 import { dismissRulesNotice, dismissRulesPending, useRulesNotice, useRulesPending } from '../state/rules-notice';
 
 const RUN = '11111111-1111-4111-8111-111111111111'; const CONVERSATION = '22222222-2222-4222-8222-222222222222';
@@ -50,6 +50,19 @@ describe('a side question', () => {
     expect(canAskAside({ ...lead, config: { engine: 'gemini', chat: true, model: '' } }, false)).toBe(false);
     useWorkspaceStore.setState({ engines: [{ engine: 'claude', available: true, executable: 'claude', version: '2.1.0', supportsFork: false, supportsModel: true, supportsConfig: false, supportsNoDaemon: false, error: null }] });
     expect(canAskAside(lead, false)).toBe(false);
+  });
+  it('is opened and closed for a phone once the agent has replied, and phones are told of it by its chat', async () => {
+    const lead = chat(); const { stops } = host(); const told = () => remoteSides(useWorkspaceStore.getState().sessions);
+    // Nothing to ask about before the first reply.
+    expect(told()).toEqual({ asides: [], sides: {} }); expect(await remoteAside(lead.id, true)).toMatch(/cannot be asked of this chat now/); expect(sideOf(lead.id)).toBeNull();
+    chatStarted(lead.id, RUN, false); applyChatEvent({ sessionId: lead.id, runId: RUN, event: { type: 'assistant', messageId: 'm1', blocks: [{ type: 'text', text: 'Done.' }] } } as never);
+    expect(told().asides).toEqual([lead.id]); expect(await remoteAside(lead.id, true)).toBeUndefined();
+    await vi.waitFor(() => expect(sideOf(lead.id)?.status).toBe('running')); const side = sideOf(lead.id)!;
+    expect(told().sides).toEqual({ [lead.id]: { id: side.id, engine: 'claude', agent: 'Claude', runId: side.runId, status: 'running', error: null } });
+    // Opened again from another device, it is the same one.
+    expect(await remoteAside(lead.id, true)).toBeUndefined(); expect(sideOf(lead.id)!.id).toBe(side.id);
+    expect(await remoteAside(lead.id, false)).toBeUndefined(); expect(stops).toEqual([side.id]); expect(told().sides).toEqual({});
+    expect(await remoteAside('nowhere', true)).toMatch(/cannot be asked/);
   });
   it('starts a copy of the chat\'s conversation on its account and model, asks there, and stops and lets go of it on Close', async () => {
     const lead = chat(); const { starts, stops, chats } = host();

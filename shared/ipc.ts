@@ -1,5 +1,5 @@
 import type { SettingsSectionId } from './settings-index';
-import type { LinkedChatEvent, LinkedComputerEvent, RemoteControlRequest, RemoteResumeRequest, ScheduledRunRequest } from './remote';
+import type { LinkedChatEvent, LinkedComputerEvent, RemoteControlRequest, RemoteResumeRequest, RemoteSide, ScheduledRunRequest } from './remote';
 import type { BotRunRequest } from './bots';
 import type { BotChatView } from './bot-chat';
 import type { PlanLimits } from './plan-limits';
@@ -171,7 +171,7 @@ export interface CodingHubHost {
    * The channels this window shows as Replied (all of them, each time they change), for phones and linked computers; with
    * them those its tiles show Ready (`ready`) and with a hierarchy plan at review (`review`), so those show the same (1.72).
    */
-  channelsDone(request: { sessionIds: string[]; ready?: string[]; review?: string[]; finished?: string[] }): Promise<HostResult<null>>;
+  channelsDone(request: { sessionIds: string[]; ready?: string[]; review?: string[]; finished?: string[]; /** Chats a side question can be asked of, and the side chats open, by their chat. */ asides?: string[]; sides?: Record<string, RemoteSide> }): Promise<HostResult<null>>;
   /** A phone or a linked computer looked at a channel: its Done clears here too. */
   onChannelSeen(listener: (sessionId: string) => void): () => void;
   stopSession(request: RunReference): Promise<HostResult<null>>;

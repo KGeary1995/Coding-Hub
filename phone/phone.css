@@ -492,7 +492,10 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
 .channel-actions { display: grid; gap: 8px; padding: 8px 0 16px; border-bottom: 1px solid var(--tr-line-faint); }
 .channel-actions:empty { display: none; }
 .channel-actions h2, .settings-form > h2 { margin: 0; font: var(--tr-t-section); color: var(--tr-fg-strong); }
-.channel-actions > .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.channel-actions .undo-box { display: grid; gap: 8px; }
+.channel-actions .undo-box:empty { display: none; }
+.channel-actions .undo-box p { margin: 0; }
+.channel-actions > .row, .undo-box > .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
 .guarded { display: grid; gap: 8px; }
 .guarded .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .guard-note { max-width: 36ch; font: var(--tr-t-control); color: var(--tr-fg); }
@@ -642,3 +645,7 @@ button.setting-result { border-color: var(--tr-line-control); background: var(--
 .assistants { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0; font: var(--tr-t-small); }
 .assistants[hidden] { display: none; }
 .assistants span { flex: 1; min-width: 160px; }
+/* What a side question's agent may do is said in full on a phone, under its heading, not cut at the first line. */
+.phone-chat .side-chat-head { flex-wrap: wrap; }
+.phone-chat .side-chat-head strong { flex: 1; }
+.phone-chat .side-chat-head span { order: 1; flex: 1 0 100%; white-space: normal; }

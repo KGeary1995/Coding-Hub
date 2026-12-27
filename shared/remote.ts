@@ -42,6 +42,10 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   coaching?: { id: string; tips: string[]; review: { advice: string; rewrite: string } | null };
   /** A chat channel: its events arrive on the stream as `chat` (with a `chat-replay` first) and it is answered through /api/chat. */
   chat?: true;
+  /** A side question can be asked of this chat now (canAskAside, and its agent has replied); only for a device that may start and stop agents. */
+  aside?: true;
+  /** The side chat open on it, here or on another device: its events and messages go by `side.id`, as a chat's do. */
+  side?: RemoteSide;
   /** A custom agent's channel: how its agent looks (1.40.0). */
   agent?: AgentLook;
   /** A Round Table: this chat leads one, and `table` is the other agent at it (from 1.16.3). */
@@ -52,6 +56,8 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   preview?: string;
   /** The full folder it works in (where it runs, else where it would start) and the model chosen for it (absent: the CLI's own); this computer's own channels. The full folder goes only to a device that may start and stop agents (a computer, or a phone with Can start and stop agents); a watch-only phone gets `folder`, its last part. */
   directory?: string; folder?: string; model?: string }
+/** A chat's side chat (src/runtime/side-chat.ts), as phones and linked computers see it: a run of its own on a copy of the conversation, never a channel. */
+export interface RemoteSide { id: string; engine: 'claude' | 'codex' | 'custom'; agent: string; runId: string | null; status: 'starting' | 'running' | 'exited'; error: string | null; /** Its agent copies a conversation only between turns, so it waits for the chat's reply. */ waiting?: boolean }
 /**
  * A channel's usage facts as its tile shows them (GET /api/channel-usage, by session id): the model of its current run, the
  * context in use (`limit` 0 when the agent reports no window, Claude's: never guess one, so only a `limit` above 0 is a share),
@@ -80,7 +86,7 @@ export type ChannelControl = 'start' | 'stop' | 'restart' | 'close';
 /** What a linked computer asks this window to do: start, stop or restart a channel, or add a new one. */
 /** `chat` asks for a chat channel (Claude Code or Codex) rather than a terminal one. */
 /** `settings` changes a channel's name, permissions, model or effort (a phone's channel settings). */
-export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string; /** The full folder the channel works in (a project this computer lists: RemoteProject). */ directory?: string; /** The named account it runs on; null for the CLI's own sign-in. */ account?: string | null } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true } | { requestId: string; start: RemoteStart };
+export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string; /** The full folder the channel works in (a project this computer lists: RemoteProject). */ directory?: string; /** The named account it runs on; null for the CLI's own sign-in. */ account?: string | null } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** Opens (or uses the open) side chat of a chat, or closes it. */ aside: { sessionId: string; open: boolean } } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true } | { requestId: string; start: RemoteStart };
 /**
  * Work started from a phone in one step (POST /api/channel-start, `sessionId` sent as `id`): a new channel for this agent
  * in this project, started and given `text`. The phone chooses the channel's id, so a request sent again because its
