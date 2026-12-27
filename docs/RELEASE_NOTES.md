@@ -1,5 +1,16 @@
 ## What's new
 
+1.109.0 makes the phone app better for working away from your desk.
+
+**Phone**
+
+- **Start work in one step.** **+** asks what you want done, in which project and with which agent. **Start** opens the chat, starts it and sends your request. If the agent cannot start, the phone says why and keeps what you wrote. New work starts on **Allow edits**. The phone needs **Can start and stop agents** on.
+- **Know when an agent finishes.** **Also when an agent finishes** is a new switch under **Alerts**, off until you turn it on for that phone. You get a notification once a finished reply has waited 15 seconds with nobody looking at it. It names the channel and never quotes the reply.
+- **What you type is kept.** Words you have not sent stay on the phone when the app closes, in chats, in a terminal channel's message box and in **+**. They are deleted once sent, when you unpair the phone, and after 14 days. Photos are not kept.
+- **Restart to get what's new** shows on the phone too, for channels that kept running through an update. It asks first, and leaves alone any channel that is working or waiting for you.
+
+**Not tested yet.** A finished alert arriving on a real phone, and starting work with the real agents: the checks used stand-ins.
+
 1.108.0 tells you when an open channel needs a restart to get something new from an update.
 
 **Channels**
