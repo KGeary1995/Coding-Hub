@@ -1,5 +1,19 @@
 ## What's new
 
+1.110.0 lets you undo a turn, ask a side question and change another computer's channels from your phone.
+
+**Phone**
+
+- **Undo last turn.** A channel's **Channel** sheet now has **Undo last turn**, and **Redo** after it, for agents working in a Git repository. It asks first, saying how many files change and which other agents work in that folder.
+- **Side questions.** **+** in a chat, or `/btw` and your question, asks the agent something without adding it to the conversation. The answer stays apart unless you press **Add to chat**. This works for Claude Code, Codex and Hermes Agent chats. Gemini CLI cannot copy a conversation, so it has none.
+- **Another computer's channels.** Start, stop, restart, close, duplicate and change the settings of a channel on a computer linked to the one your phone is paired with. **Can start and stop agents** on a phone now covers those channels too. Update Trace on both computers for undo and side questions there.
+
+**Chats**
+
+- **The agent is told about an undo from any device.** It used to be told only if your next message came from the computer, not from a phone or a linked computer.
+
+**Not tested yet.** These on a real phone, with real agents, or between two real computers: the checks used stand-ins.
+
 1.109.0 makes the phone app better for working away from your desk.
 
 **Phone**

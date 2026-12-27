@@ -66,7 +66,7 @@ export const sideSchema = z.object({ id: z.string().regex(/^side-[A-Za-z0-9-]{1,
 const channelSchema = z.object({ sessionId: z.string().max(100), channel: z.number().int(), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), runId: z.string().max(100).nullable(), running: z.boolean(), attention: z.string().max(2000).nullable(), cols: dimensions.cols.nullable().catch(null), rows: dimensions.rows.nullable().catch(null), topic: z.string().max(200).optional(), failed: z.string().max(300).optional(), done: z.literal(true).optional(), ready: z.literal(true).optional(), review: z.literal(true).optional(), finished: z.literal(true).optional(), coaching: z.object({ id: z.uuid(), tips: z.array(z.string().max(500)).max(4), review: z.object({ advice: z.string().max(2000), rewrite: z.string().max(8000) }).nullable() }).optional(), chat: z.literal(true).optional(), table: z.enum(['claude', 'codex', 'gemini']).optional(), account: z.object({ name: z.string().min(1).max(120), tone: z.number().int().min(0).max(20) }).optional(),
   // A custom agent's channel (1.40.0) and how it looks: without it, its channels were dropped here. `preview` (the app it serves) is kept for its own tab only: channels() leaves it out for this computer's phones, whose GET /api/preview is for this computer's own channels.
   preview: z.string().max(300).optional().catch(undefined),
-  // Side questions (after 1.109.0), for this computer's phones.
+  // Side questions (from 1.110.0), for this computer's phones.
   aside: z.literal(true).optional().catch(undefined), side: sideSchema.optional().catch(undefined),
   // The folder it works in, for the sidebar's row and to know a channel started there from here: this window's only, like `preview`.
   directory: z.string().max(1000).optional().catch(undefined),
@@ -865,7 +865,7 @@ export class LinkedComputers implements RemoteRelay {
     try { await this.request(link, 'api/aside', { method: 'POST', body: JSON.stringify({ sessionId, open }), signal: AbortSignal.timeout(60000) }); }
     catch (error) { throw isOldTrace(error) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to ask a side question there from here.`) : error; }
   }
-  /** Undo last turn of a channel there (its POST /api/undo, after 1.109.0): its answer is checked for what was asked, and its UNDO_STALE is passed on, so the question is asked again. */
+  /** Undo last turn of a channel there (its POST /api/undo, from 1.110.0): its answer is checked for what was asked, and its UNDO_STALE is passed on, so the question is asked again. */
   async undo(id: string, request: UndoRequest): Promise<UndoAnswer> {
     const link = this.linked(id); let body: unknown;
     try { body = await (await this.request(link, 'api/undo', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(60000) })).json(); }
