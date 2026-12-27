@@ -214,6 +214,8 @@ interface ManagedRun {
   restoreLevel?: PermissionLevel;
   /** A turn from Discord made its Ask Claude's default mode (strictAsk), until its cap ends. */
   strict?: boolean;
+  /** Its Ask really asks (realAsk): a bot's chat or task, or a turn held at Ask. */
+  asking?: boolean;
   /** How a bot's chat was set up when it started (BotService.launchStamp), so a turn from Discord can tell it is stale. */
   stamp?: string;
   /** Called once with that turn's `done` (Stop waits for it: terminate). */
@@ -312,7 +314,7 @@ export class PtyManager {
 
   constructor(
     private emit: (owner: number, event: SessionEvent) => void,
-    private dependencies: { onEventError?: () => void; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
+    private dependencies: { onEventError?: () => void; /** Whether this channel is a bot's chat or its routine's task: at Ask it really asks (realAsk). */ asks?: (sessionId: string) => boolean; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
       /**
        * Work an agent launch waits for before prepareLaunch (a project's shared memory brought up to date), started with
        * discovery. Its errors are ignored, and a launch waits at most `beforeLaunchMilliseconds` (default 3 s) for it.
@@ -970,9 +972,11 @@ export class PtyManager {
     const id = run.session.sessionId; const cap = this.caps.get(id);
     if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { this.rememberCap(id, { ...cap, prior: undefined }); if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
     if (!this.caps.has(id) || !text.includes(this.caps.get(id)!.marker)) { const late = [...this.lateCaps.get(id) ?? []].find(([marker]) => text.includes(marker)); if (late) this.capTurn(id, late[1].level, late[0], undefined, late[1].strict); }
-    const live = this.caps.get(id); if (!live || !run.chat) { if (!run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); } return; }
+    const live = this.caps.get(id); if (!live || !run.chat) { if (!run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); } else if (this.asksAlways(run)) this.holdAsk(run, true); return; }
     // A turn from Discord asks as Claude's default mode, whatever the person's own; a chat that cannot is not sent to.
     if (live.strict) { if (!run.chat.strictAsk) throw new HubError('STRICT_ASK', 'This chat cannot be made to ask before every edit and command, so the message from Discord was not sent.'); run.chat.strictAsk(true); run.strict = true; }
+    // A turn held at Ask really asks, in every chat that can (a table's Gemini seat only reads at Ask). Before the level is lowered, so the person's own mode is never sent.
+    this.holdAsk(run, live.level === 'ask' || this.asksAlways(run));
     if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; }
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
     run.restoreLevel ??= current; run.chat.setPermissions(live.level);
@@ -1013,8 +1017,11 @@ export class PtyManager {
     const id = run.session.sessionId; const cap = this.caps.get(id); if (cap?.sent && !cap.table) { this.rememberCap(id, cap.prior); this.caps.delete(id); }
     if (!this.caps.has(id)) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); }
   }
-  /** A Discord turn's cap is over: Ask is the person's own mode again. */
-  private unstrict(run: ManagedRun) { if (!run.strict) return; run.strict = false; if (run.chat && !run.finished) run.chat.strictAsk?.(false); }
+  /** A cap is over: Ask is the person's own mode again, except in a bot's own chat or task, where it always asks. */
+  private unstrict(run: ManagedRun) { if (run.strict) { run.strict = false; if (run.chat && !run.finished) run.chat.strictAsk?.(false); } this.holdAsk(run, this.asksAlways(run)); }
+  /** A bot's chat, or the channel its routine's task runs in: set to Ask, it asks (the owner's rule, 2026-12-27). */
+  private asksAlways(run: ManagedRun) { return Boolean(this.dependencies.asks?.(run.session.sessionId)); }
+  private holdAsk(run: ManagedRun, on: boolean) { if (!run.chat?.realAsk || run.finished || Boolean(run.asking) === on) return; run.asking = on; run.chat.realAsk(on); }
   private restoreLevel(run: ManagedRun) { const level = run.restoreLevel; run.restoreLevel = undefined; if (level !== undefined && run.chat && !run.finished) run.chat.setPermissions(level); }
   private tell(run: ManagedRun, text: string) { try { this.dependencies.onChat?.(run.owner, { sessionId: run.session.sessionId, runId: run.session.runId, event: { type: 'notice', text } }); } catch { this.dependencies.onEventError?.(); } }
 
@@ -1029,6 +1036,7 @@ export class PtyManager {
     else if (action.do === 'permissions') chat.setPermissions(action.level);
     else if (action.do === 'read-only') chat.setReadOnly(action.value);
     else if (action.do === 'strict') { chat.strictAsk?.(action.value); run.strict = action.value; }
+    else if (action.do === 'asks') { chat.realAsk?.(action.value); run.asking = action.value; }
     else if (action.do === 'title') chat.title?.(action.id, action.context);
     else if (action.do === 'model') chat.setModel?.({ ...(action.model ? { model: action.model } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}) });
   }
@@ -1054,7 +1062,7 @@ export class PtyManager {
     }
     this.runs.set(session.sessionId, run); if (replayed.ready) this.rememberReady(run, replayed.ready); if (replayed.open.size) run.open = new Map(replayed.open);
     // Its journal may end with a Discord turn's strict Ask on (strictAsk), but no cap outlives a restart: the person's mode comes back.
-    if (run.strict && !this.caps.has(session.sessionId)) { run.strict = false; run.chat?.strictAsk?.(false); }
+    if (!this.caps.has(session.sessionId)) this.unstrict(run);
     if (config.engine === 'codex') void this.codexShot(run);
     pty.onExit(({ exitCode, signal }) => this.finish(run, exitCode, signal));
     try { this.dependencies.onAdopted?.(session, meta, owner); } catch { this.dependencies.onEventError?.(); }

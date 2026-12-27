@@ -557,6 +557,8 @@ export class BotService {
   data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); const teams = this.teams.read(); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra, teams, saved.pausedAll)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), teams: teams.teams, ...(this.inboxViews(teams.teams)), ...(this.teams.unreadable() ? { teamsUnread: true as const } : {}), ...(this.trash.unreadable() ? { removedUnread: true as const } : {}), quiet: extra.quiet, ...(webhook ? { webhook } : {}), ...(this.store.plainSecrets() ? { plainSecrets: true } : {}), ...(this.host.discord ? { discord: this.host.discord.summary() } : {}) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
   botOfChat(sessionId: string): Bot | null { try { return this.store.bots().find((bot) => bot.chatSessionId === sessionId) ?? null; } catch { return null; } }
+  /** Whether this channel is a bot's: its chat, or the one its routine's last task runs in. At Ask it really asks (PtyManager.holdAsk). */
+  ownsChannel(sessionId: string): boolean { try { return this.store.bots().some((bot) => bot.chatSessionId === sessionId || bot.routines.some((routine) => routine.active?.sessionId === sessionId)); } catch { return false; } }
   /** The bot whose own folder this is (its chat, runs and side chats work there), if any. */
   botOfFolder(cwd: string): Bot | null {
     const same = (a: string, b: string) => { const norm = (value: string) => { const full = path.resolve(value); return process.platform === 'win32' ? full.toLowerCase() : full; }; return norm(a) === norm(b); };

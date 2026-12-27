@@ -519,6 +519,8 @@ describe('BotService', () => {
     expect(board.opened[0]).toMatchObject({ taskId: board.tasks[0].id, engine: 'codex', title: 'Update dependencies', permissions: 'ask', model: 'gpt-5.5' }); expect(board.opened[0].replace).toBeUndefined();
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', where: 'task', taskId: board.tasks[0].id, sessionId: board.opened[0].sessionId });
     expect(service.store.bot(bot.id).routines[0].active).toEqual({ taskId: board.tasks[0].id, sessionId: board.opened[0].sessionId });
+    // Both its task's channel and its chat are the bot's, where Ask really asks; a person's own channel is not.
+    expect([board.opened[0].sessionId, bot.chatSessionId, randomUUID()].map((id) => service.ownsChannel(id))).toEqual([true, true, false]);
     // Its task is still open in a running channel: the next day's run is skipped, and Run now says why.
     clock.now = new Date('2026-12-08T13:00:20Z'); await service.tick();
     expect(board.opened).toHaveLength(1); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: the last run was still going.' });

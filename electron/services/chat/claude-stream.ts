@@ -72,6 +72,12 @@ export interface ChatStream {
    * section 19). Claude refusing that change stops the turn, with STRICT_REFUSED as a notice. Only Claude chats have it.
    */
   strictAsk?(on: boolean): void;
+  /**
+   * Ask really asks, whatever the person's own settings start the agent in: a bot's chat or task, and any turn held at Ask
+   * for a routine (docs/bots.md section 7). Only what Ask means: unlike strictAsk, a lead may still answer file requests.
+   * Claude and Codex chats; Gemini only reads at Ask, and another agent has its own Ask.
+   */
+  realAsk?(on: boolean): void;
   /** Asks what the chat is about (topic.ts), under an id of the caller's that starts with TOPIC_ID; the answer is a `title`. Claude chats only. */
   title?(id: string, context: string): void;
   /** Its state as plain values, for a checkpoint (chat-tape.ts); null while anything is under way that only a replay can rebuild. A chat kept in the runner only (Claude Code, Codex). */
@@ -81,7 +87,7 @@ export interface ChatStream {
 }
 export type StreamState = Record<string, unknown>;
 /** The notice a chat gives when Claude refused a lowering sent during a turn from Discord (Ask's default mode, or accept edits): that turn is stopped. */
-export const STRICT_REFUSED = 'Claude did not lower its permissions for this turn from Discord, so Trace stopped the turn.';
+export const STRICT_REFUSED = 'Claude did not lower its permissions for this turn, so Trace stopped the turn.';
 
 /** Claude's limit windows (rate_limit_event's rateLimitType), as a person says them. */
 const LIMIT_NAME: Record<string, string> = { five_hour: '5-hour', seven_day: 'weekly', seven_day_opus: 'weekly Opus', seven_day_sonnet: 'weekly Sonnet' };
@@ -133,11 +139,11 @@ export class ClaudeStream implements ChatStream {
   private autoSaid = false;
   /** `ids`: where its request and message ids come from (random); a replay gives the same ones (runner step 2, docs/plans/runner-chat-channels.md). `timers`: its timer for a held reply's end, which a replay fires where the first run did (chat-tape.ts). */
   constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private level: PermissionLevel = 'ask', private readonly launchLevel: PermissionLevel = level, private readonly ids: () => string = randomUUID, private readonly timers: ChatTimers = realTimers, private readonly showEffort = false, effort?: string) { this.use.is({ effort }); }
-  /** Ask means the person's own mode, or Claude's default mode while strictAsk holds. */
-  private strict = false;
-  private mode() { return this.level === 'ask' ? this.strict ? 'default' : this.ownMode : CLAUDE_MODE[this.level]; }
-  /** Any change sent while strictAsk holds (Ask's default mode, or a lowering to accept edits) is marked: refused, it stops the turn. */
-  private setMode(mode: string, previous: PermissionLevel = this.level) { this.modeChanged = true; const id = this.ids(); this.modeRequests.set(id, { previous, seq: ++this.modeSeq, strict: this.strict }); this.line({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } }); }
+  /** Ask means the person's own mode, or Claude's default mode while strictAsk or realAsk holds. */
+  private strict = false; private asking = false;
+  private mode() { return this.level === 'ask' ? this.strict || this.asking ? 'default' : this.ownMode : CLAUDE_MODE[this.level]; }
+  /** Any change sent while strictAsk holds (Ask's default mode, or a lowering to accept edits), and Ask's default mode under realAsk, is marked: refused, it stops the turn. */
+  private setMode(mode: string, previous: PermissionLevel = this.level) { this.modeChanged = true; const id = this.ids(); this.modeRequests.set(id, { previous, seq: ++this.modeSeq, strict: this.strict || this.asking && mode === 'default' }); this.line({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } }); }
   /** Whether Claude's init has come: before it, the person's own mode is not known yet. */
   private initSeen = false;
   /**
@@ -146,7 +152,12 @@ export class ClaudeStream implements ChatStream {
    * person's own mode is then never learned for that chat (a mode was set before its init), so its Ask stays Claude's
    * default until the chat restarts: stricter, never looser.
    */
-  strictAsk(on: boolean) { if (on === this.strict) return; this.strict = on; if (this.level === 'ask' && !this.readOnly && (on && !this.initSeen || this.ownMode !== 'default')) this.setMode(this.mode()); }
+  strictAsk(on: boolean) { this.holdAsk(on, this.asking); }
+  realAsk(on: boolean) { this.holdAsk(this.strict, on); }
+  private holdAsk(strict: boolean, asking: boolean) {
+    const before = this.mode(); const held = this.strict || this.asking; this.strict = strict; this.asking = asking;
+    if (this.level === 'ask' && !this.readOnly && ((strict || asking) && !held && !this.initSeen || this.mode() !== before)) this.setMode(this.mode());
+  }
 
   /** A Round Table reviewer's plan mode wins over the channel's permissions until it drives again. */
   setReadOnly(readOnly: boolean) {
@@ -296,8 +307,8 @@ export class ClaudeStream implements ChatStream {
    */
   save(): StreamState | null {
     if (!this.initSeen || this.owed || this.waiting.size || this.pending.size || this.modeRequests.size || this.choices.size || this.settings || this.agents || this.held || this.timer || this.lost || this.ending) return null;
-    const { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming } = this;
-    return { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, use: this.use.save(), limitsSaid: [...this.limitsSaid], subagentSteps: [...this.subagentSteps] };
+    const { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, asking, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming } = this;
+    return { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, asking, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, use: this.use.save(), limitsSaid: [...this.limitsSaid], subagentSteps: [...this.subagentSteps] };
   }
   restore({ limitsSaid, subagentSteps, use, ...plain }: StreamState) { Object.assign(this, plain); this.use.is({ model: this.model }); this.use.restore(use); this.limitsSaid = new Set(limitsSaid as string[]); this.subagentSteps = new Map(subagentSteps as [string, number][]); }
 
@@ -343,8 +354,8 @@ export class ClaudeStream implements ChatStream {
       }
       const sent = this.modeRequests.get(id); if (!sent) return; this.modeRequests.delete(id);
       if (response?.subtype !== 'error') return;
-      // Refused while a turn from Discord needs it to ask: that turn does not go on at the person's own mode.
-      if (sent.strict && this.strict) { this.emit({ type: 'notice', text: STRICT_REFUSED }); this.interrupt('trace'); return; }
+      // Refused while a turn from Discord, or a bot at Ask, needs it to ask: that turn does not go on at the person's own mode.
+      if (sent.strict && (this.strict || this.asking && this.level === 'ask')) { this.emit({ type: 'notice', text: STRICT_REFUSED }); this.interrupt('trace'); return; }
       this.emit({ type: 'notice', text: `Claude did not change its permissions: ${text(response.error) || 'it refused'}.` });
       // Only a refused change of level (not a reviewer's plan mode) is undone, and only if it was the last one sent:
       // a later change, whether its answer came already or not, is what the person chose since.

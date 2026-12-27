@@ -121,8 +121,11 @@ export class CodexStream implements ChatStream {
   private strict = false;
   /** A capped review must not inherit a permissive Codex profile, even if the level already says Ask. */
   strictAsk(on: boolean) { this.strict = on; this.policyChanged = true; }
+  private asking = false;
+  /** At Ask only: read-only, asking for the rest, instead of the person's own settings (or, for a thread started at another level, editing the project unasked). */
+  realAsk(on: boolean) { if (on === this.asking) return; this.asking = on; if (this.level === 'ask') this.policyChanged = true; }
   private policy() {
-    if (this.strict) return { approvalPolicy: FORK_POLICY.approvalPolicy, sandboxPolicy: FORK_POLICY.sandbox };
+    if (this.strict || this.asking && this.level === 'ask') return { approvalPolicy: FORK_POLICY.approvalPolicy, sandboxPolicy: FORK_POLICY.sandbox };
     // A side chat's copy asks about anything not safe at every level (Trace declines it): none lets it act unasked.
     const approvalPolicy = this.level === 'ask' || this.options.forkOf ? this.own.approvalPolicy : APPROVAL[this.level];
     const sandboxPolicy = this.readOnly || this.options.forkOf ? { type: 'readOnly' } : this.level === 'ask' ? this.own.sandbox : SANDBOX_POLICY[this.level];
@@ -259,8 +262,8 @@ export class CodexStream implements ChatStream {
   /** As ClaudeStream.save: every field is here or must be empty (chat-tape.test.ts compares them all). */
   save(): StreamState | null {
     if (!this.threadId || this.failed || this.turning || this.turnId || this.calls.size || this.queued.length || this.steered.size || this.edits.size || this.awaiting()) return null;
-    const { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, choice } = this;
-    return { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, choice, use: this.use.save() };
+    const { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, asking, choice } = this;
+    return { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, asking, choice, use: this.use.save() };
   }
   restore({ use, ...state }: StreamState) { Object.assign(this, state); this.use.restore(use); }
 

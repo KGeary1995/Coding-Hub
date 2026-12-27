@@ -713,6 +713,24 @@ describe('Chat channels', () => {
     manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'thanks', images: [] }); expect(strict).toEqual([true, false]);
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
+  it('Ask really asks in a routine’s turn, and always in a bot’s own chat or task', async () => {
+    const run = async (id: string, permissions: 'ask' | 'full', bot: boolean) => {
+      const chats: ChatEnvelope[] = [];
+      const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), asks: (sessionId) => bot && sessionId === id });
+      managers.push(manager); const base = chatRequest(id); const session = await manager.start(1, { ...base, config: { ...base.config, permissions } });
+      const chat = (manager as unknown as { runs: Map<string, { chat: { realAsk?: (on: boolean) => void } }> }).runs.get(id)!.chat; const asks: boolean[] = []; const real = chat.realAsk!.bind(chat); chat.realAsk = (on) => { asks.push(on); real(on); };
+      const turn = async (text: string) => { chats.length = 0; manager.chat(1, { action: 'send', sessionId: id, runId: session.runId, text, images: [] }); for (let i = 0; i < 300 && !chats.some((item) => item.event.type === 'done'); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(chats.some((item) => item.event.type === 'done')).toBe(true); return [...asks]; };
+      return { manager, turn, stop: () => manager.stop(1, { sessionId: id, runId: session.runId }) };
+    };
+    const head = '[Routine "Check" · webhook]';
+    // A channel that is no bot's: only while the routine's turn is held at Ask.
+    const plain = await run('chat-asks-plain', 'full', false); expect(await plain.turn('mine')).toEqual([]);
+    plain.manager.capTurn('chat-asks-plain', 'ask', head); expect(await plain.turn(`${head}\n\nCheck.`)).toEqual([true, false]);
+    plain.manager.capTurn('chat-asks-plain', 'edits', head); expect(await plain.turn(`${head}\n\nCheck.`)).toEqual([true, false]); await plain.stop();
+    // A bot's: from its first message, the person's own too, and a routine's turn does not end it.
+    const own = await run('chat-asks-bot', 'ask', true); expect(await own.turn('mine')).toEqual([true]);
+    own.manager.capTurn('chat-asks-bot', 'ask', head); expect(await own.turn(`${head}\n\nCheck.`)).toEqual([true]); expect(await own.turn('mine again')).toEqual([true]); await own.stop();
+  });
   it('ends a bot routine’s cap with its run: a chat stopped mid-routine starts again at the person’s level', async () => {
     const chats: ChatEnvelope[] = []; const written: string[] = [];
     const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),

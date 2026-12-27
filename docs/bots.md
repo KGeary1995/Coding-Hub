@@ -476,6 +476,15 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
 ## 7. Safety
 
 - **The hold** (4.3): never into a chat the person is writing in.
+- **Ask asks** (the owner's rule of 2026-12-27, from 1.119.0): a bot set to Ask really asks, in its chat (the person's own
+  messages too), in the channel its routine's task runs in (`BotService.ownsChannel`), and in every turn held at Ask for a
+  routine, a team or a Round Table it leads, each seat included (`PtyManager.holdAsk`, before each message). Ask otherwise
+  follows the person's own settings, which may ask for nothing. *Claude Code:* its `default` mode, whatever mode the person's
+  settings start it in; if Claude refuses that, the turn is stopped. *Codex:* read-only, asking for the rest (`untrusted`),
+  instead of the person's `config.toml`; before, a chat at Allow edits with routines at Ask also edited the project unasked
+  in a routine's turn. *Gemini CLI:* nothing to change, since at Ask it only reads. Other agents keep their own Ask. A lead
+  may still answer a teammate's file requests, which a turn from Discord does not allow (`strictAsk`). What the person
+  allows by rule in Claude Code's own settings still runs. A run on its own has no one to ask, and declines (section 13).
 - **Unattended level:** a routine run never gets more than `routineLevel`, which is never more than the bot's level;
   Ask by default. A `chat` run included: before its message is sent, the host caps the chat (`PtyManager.capTurn`, from
   `deliver` in `main.ts`, where the chat runs, not the window), so every message sent there runs at no more than the
@@ -1630,8 +1639,8 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   mode. At **Allow edits** it edits files, and Claude Code's own accept-edits file commands inside its folder (mkdir, touch,
   rm, rmdir, mv, cp, sed) run without asking, as file edits; it asks before any other command, and read-only commands run
   without asking. The same words are in `DISCORD_LEVEL_WORDS` (shared/bot-discord.ts), which `help` and the bot's settings show.
-- **Ask is Claude's default mode.** Claude's Ask is otherwise the mode the person's own settings start it in (`ownMode`,
-  claude-stream.ts), which may be acceptEdits or bypassPermissions. A Discord turn's cap is strict (`capTurn(…, strict)`):
+- **Ask is Claude's default mode.** Outside a bot's channels Claude's Ask is the mode the person's own settings start it in
+  (`ownMode`, claude-stream.ts), which may be acceptEdits or bypassPermissions (from 1.119.0 a bot at Ask asks everywhere: section 7). A Discord turn's cap is strict (`capTurn(…, strict)`):
   while it holds, Ask sends `set_permission_mode` `default` explicitly (`ClaudeStream.strictAsk`; nothing is sent when the
   own mode is default already), and the person's mode comes back when the cap ends. A fresh chat's init comes only after
   its first message, so before any init has been seen, a strict Ask sends `default` whatever the own mode; the side effect:

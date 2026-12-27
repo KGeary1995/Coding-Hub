@@ -28,6 +28,24 @@ it('forces read-only and untrusted approvals for strict turns, then restores the
   expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' } });
 });
 
+describe('a bot at Ask really asks (docs/bots.md, section 7)', () => {
+  const asks = { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'untrusted' };
+  const turns = (options: import('./codex-stream').CodexThreadOptions, own: Record<string, unknown> = {}) => {
+    const { stream, sent, reply, notify } = codex(options); stream.start(); reply(1, {}); reply(2, { thread: { id: 't' }, ...own }); let n = 0;
+    const turn = () => { stream.send('go', []); const last = sent.at(-1)! as { id: number; params: Record<string, unknown> }; reply(last.id, { turn: { id: `u${++n}` } }); notify('turn/completed', { turn: { id: `u${n}`, status: 'completed' } }); return { sandboxPolicy: last.params.sandboxPolicy, approvalPolicy: last.params.approvalPolicy }; };
+    return { stream, turn };
+  };
+  it('at Ask, instead of the person’s own settings, which come back after', () => {
+    const { stream, turn } = turns({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'ask' }, { approvalPolicy: 'never', sandbox: { type: 'dangerFullAccess' } });
+    stream.realAsk(true); expect(turn()).toEqual(asks); stream.realAsk(false); expect(turn()).toEqual({ sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' });
+  });
+  it('a chat at Allow edits lowered to Ask for a routine does not edit the project unasked, and other levels are as they were', () => {
+    const { stream, turn } = turns({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'edits' });
+    stream.realAsk(true); stream.setPermissions('ask'); expect(turn()).toEqual(asks);
+    stream.setPermissions('edits'); expect(turn()).toEqual({ sandboxPolicy: { type: 'workspaceWrite' }, approvalPolicy: 'on-request' });
+  });
+});
+
 describe('Codex reports after a turn ended (T3 Code checklist: work outliving a turn)', () => {
   it('shows no text or items that arrive once the turn is over, so the chat is not left working', () => {
     const { stream, sent, events, reply, notify } = codex(); stream.start(); reply(1, {}); reply(2, { thread: { id: 't' } });

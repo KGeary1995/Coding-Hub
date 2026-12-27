@@ -767,6 +767,38 @@ describe('a turn from Discord: Ask as Claude’s default mode (docs/bots.md, sec
   });
 });
 
+describe('a bot at Ask really asks, whatever the person’s own mode (docs/bots.md, section 7)', () => {
+  const setup = (level: 'ask' | 'edits' | 'full' = 'ask', own: string | null = 'auto') => {
+    const written: { request?: { subtype?: string; mode?: string }; request_id?: string }[] = []; const events: ChatEvent[] = [];
+    const stream = new ClaudeStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), level);
+    const push = (message: unknown) => stream.push(JSON.stringify(message) + '\n'); const init = (mode: string) => push({ type: 'system', subtype: 'init', permissionMode: mode, session_id: 's' }); if (own) init(own);
+    const requests = () => written.filter((line) => line.request?.subtype === 'set_permission_mode'); const modes = () => requests().map((line) => line.request!.mode);
+    return { stream, written, events, push, init, requests, modes };
+  };
+  it('at Ask, from the first message on; the person’s own mode only comes back when it no longer has to ask', () => {
+    const { stream, modes } = setup(); stream.realAsk(true); stream.realAsk(true); expect(modes()).toEqual(['default']); stream.realAsk(false); expect(modes()).toEqual(['default', 'auto']);
+    const fresh = setup('ask', null); fresh.stream.realAsk(true); fresh.stream.send('hello', []); fresh.init('auto'); expect(fresh.modes()).toEqual(['default']);
+  });
+  it('another level is as it was, and going back to Ask asks', () => {
+    const { stream, modes } = setup(); stream.realAsk(true); stream.setPermissions('edits'); stream.setPermissions('ask'); expect(modes()).toEqual(['default', 'acceptEdits', 'default']);
+    const full = setup('full', 'bypassPermissions'); full.stream.realAsk(true); expect(full.modes()).toEqual([]); full.stream.setPermissions('ask'); expect(full.modes()).toEqual(['default']);
+  });
+  it('a turn from Discord in it changes nothing twice', () => {
+    const { stream, modes } = setup(); stream.realAsk(true); stream.strictAsk(true); stream.strictAsk(false); expect(modes()).toEqual(['default']);
+  });
+  it('Claude refusing to ask stops the turn; refusing a higher level the person picked does not, and Trace shows the level it kept', () => {
+    const { stream, push, requests, events, written } = setup(); const refuse = () => push({ type: 'control_response', response: { subtype: 'error', request_id: requests().at(-1)!.request_id, error: 'no' } });
+    stream.realAsk(true); push({ type: 'control_response', response: { subtype: 'success', request_id: requests().at(-1)!.request_id } }); stream.setPermissions('full'); refuse();
+    expect(events).toContainEqual({ type: 'permissions', level: 'ask' }); expect(events).not.toContainEqual({ type: 'notice', text: STRICT_REFUSED });
+    const other = setup(); other.stream.send('go', []); other.stream.realAsk(true); other.push({ type: 'control_response', response: { subtype: 'error', request_id: other.requests().at(-1)!.request_id, error: 'no' } });
+    expect(other.events).toContainEqual({ type: 'notice', text: STRICT_REFUSED }); expect(other.written.at(-1)).toMatchObject({ request: { subtype: 'interrupt' } }); expect(written.length).toBeGreaterThan(0);
+  });
+  it('leaves a lead its file reviews, which a turn from Discord does not', () => {
+    const { stream, push } = setup('ask', 'default'); push({ type: 'control_request', request_id: 'read', request: { subtype: 'can_use_tool', tool_name: 'Read', input: { file_path: '/p/a.ts' } } });
+    stream.realAsk(true); expect(stream.pendingFile('read')).toBeDefined(); stream.strictAsk(true); expect(stream.pendingFile('read')).toBeUndefined();
+  });
+});
+
 describe('who stopped a reply, and Stop flags that outlive their Stop (B1, B2)', () => {
   const setup = () => {
     const events: ChatEvent[] = []; const written: Record<string, unknown>[] = []; let id = 0;
