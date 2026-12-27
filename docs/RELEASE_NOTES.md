@@ -1,5 +1,19 @@
 ## What's new
 
+1.117.0 tells you on Discord when a bot's routine ends while Trace is closed.
+
+**Bots and Discord**
+
+- **A short notice while Trace is closed.** When a scheduled routine fails, the bot's Discord channel says so at once. When it finishes and its answer will be posted, the notice says that too. The answer, or the reason it failed, still comes when Trace opens.
+- **It follows Tell me.** With Every run, or when the bot posts whole answers, you hear of each run that ends. With Important things you hear only of failures, because Trace has to be open to read an answer. Never stays silent, and quiet hours make the notice silent.
+- **Your bot token stays in Trace.** The notice goes through an address that can post to that one channel only. Trace makes it by itself, and deletes it when it is no longer needed.
+- **Not sent twice on a doubt.** If Discord gives no clear answer, the notice is not sent again, and the run's record says so.
+- **For Claude Code and Codex bots.** Gemini and custom agent bots' routines wait until Trace is open, as before. Notices start once the background helper has been started anew: restart the computer after this update. They have not been tried on the real Discord yet.
+
+**Freezes**
+
+- **A better record.** When Trace stops responding for a moment, its record now says how much of that time it was working. A low number means it was waiting, for the disk or for memory.
+
 1.116.0 adds System health, a live view of what your computer is using, and makes New channel one button.
 
 **System health**
