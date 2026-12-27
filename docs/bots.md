@@ -135,7 +135,7 @@ the bot's agent, that does not fit):
   the chat's own level (section 7). Approvals show in the chat and in **Needs you**, as for any chat.
 - **`fresh`:** a one-shot run in the bot's folder, at `routineLevel`, with the bot's system prompt and no
   conversation: Claude Code as `claude -p <message> --output-format json --append-system-prompt <prompt>
-  [--permission-mode acceptEdits|bypassPermissions] [--model]` (and, unless the bot's switch is on, `--strict-mcp-config
+  --permission-mode dontAsk|acceptEdits|bypassPermissions [--model]` (and, unless the bot's switch is on, `--strict-mcp-config
   --disable-slash-commands` and the own-only keys in `--settings`; signed in as its account: section 15), Codex as `codex exec --json --skip-git-repo-check -s
   read-only|workspace-write|danger-full-access [-m] --config developer_instructions=… <message>` (with the own-only
   `--config` values of section 15.2 unless the switch is on). Its answer is the
@@ -788,7 +788,10 @@ comment unless the person asks in its chat. A routine whose place the agent lack
 (`templateTarget`): in the chat for a custom agent, as a task for Gemini CLI.
 
 **What a run on its own may do.** A fresh run at Ask declines whatever would ask (`claude -p` has no one to ask), so
-`gh` and npm would never run. Each template's routine therefore carries a fixed list of read-only commands (`allow`
+`gh` and npm would never run. Trace names the mode for it, `--permission-mode dontAsk` (from 1.113.1): with none, Claude
+Code starts in the person's own `permissions.defaultMode`, and with `auto` there a run at Ask made a file with no one
+asked (seen 2026-12-26, Claude Code 2.1.358). What the person allows by rule in Claude Code's own settings (`~/.claude/settings.json`,
+the project's `.claude/settings.json` and `settings.local.json`) still runs: a rule such as `Bash(gh pr *)` lets a bot at Ask merge or comment. Each template's routine therefore carries a fixed list of read-only commands (`allow`
 in `shared/bot-templates.ts`), given to Claude Code's fresh run as permission rules in `--settings` (`freshArgs`), at
 Ask and Allow edits (Full access needs none); everything else is still declined. The lists:
 

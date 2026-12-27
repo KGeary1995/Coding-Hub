@@ -34,8 +34,8 @@ export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotL
   const flags = effortArgs(engine, effort, info);
   const system = prompt.slice(0, MAX_PROMPT);
   if (engine === 'claude') {
-    // As a chat's levels (engine-adapter.ts permissionArgs): Ask keeps Claude's default mode, in which print mode declines what it would ask.
-    const levels = level === 'edits' ? ['--permission-mode', 'acceptEdits'] : level === 'full' ? ['--allow-dangerously-skip-permissions', '--permission-mode', 'bypassPermissions'] : [];
+    // Ask is named too: with no mode, Claude starts in the person's own (`permissions.defaultMode`), and one set to auto made a file with no one asked (seen with 2.1.358). dontAsk declines whatever no rule allows.
+    const levels = level === 'edits' ? ['--permission-mode', 'acceptEdits'] : level === 'full' ? ['--allow-dangerously-skip-permissions', '--permission-mode', 'bypassPermissions'] : info.supportsPermissions ? ['--permission-mode', 'dontAsk'] : [];
     const args = ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...flags, ...levels, ...(allow.length && level !== 'full' && info.supportsSettings ? ['--settings', JSON.stringify({ permissions: { allow } })] : []), ...(memory && info.supportsMcpConfig ? ['--mcp-config', memory] : [])];
     return own?.settings ? withClaudeOwn(args, own.settings, info, true) : args;
   }

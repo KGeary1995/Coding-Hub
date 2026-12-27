@@ -18,6 +18,8 @@ describe('a routine’s fresh run', () => {
     expect(freshArgs('claude', '', 'ask', 'You are Ops.', info)).toEqual(['-p', '--output-format', 'json', '--append-system-prompt', 'You are Ops.']);
     expect(freshArgs('claude', 'sonnet', 'edits', 'p', info)).toEqual(['-p', '--output-format', 'json', '--append-system-prompt', 'p', '--model', 'sonnet', '--permission-mode', 'acceptEdits']);
     expect(freshArgs('claude', '', 'full', 'p', info)).toContain('bypassPermissions');
+    // Ask names its mode: with none, Claude starts in the person's own default mode, and auto acts with no one asked.
+    expect(freshArgs('claude', '', 'ask', 'p', { ...info, supportsPermissions: true })).toEqual(['-p', '--output-format', 'json', '--append-system-prompt', 'p', '--permission-mode', 'dontAsk']);
     expect(freshArgs('codex', '', 'ask', 'p', info)).toEqual(['exec', '--json', '--skip-git-repo-check', '-s', 'read-only', '--config', 'developer_instructions="p"', '-']);
     expect(freshArgs('codex', 'gpt-6', 'edits', 'p', info)).toEqual(expect.arrayContaining(['-s', 'workspace-write', '-m', 'gpt-6']));
     expect(() => freshArgs('claude', '', 'ask', 'p', { ...info, available: false, error: 'Claude Code is not installed.' })).toThrow(/not installed/);
