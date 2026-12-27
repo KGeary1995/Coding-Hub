@@ -69,7 +69,7 @@ describe('the stall record', () => {
     expect(health.report().stalls).toHaveLength(0);
   });
   it('names the job that took most of a main-process stall, or the last one before it', () => {
-    let clock = 0; const stalls = new MainStalls(() => clock); const found: [number, string | null][] = []; const report = (ms: number, job: string | null) => found.push([ms, job]);
+    let clock = 0; const stalls = new MainStalls(() => clock, () => null); const found: [number, string | null][] = []; const report = (ms: number, job: string | null) => found.push([ms, job]);
     stalls.sample(1000, report); expect(found).toEqual([[1000, null]]);
     stalls.timed('workbench usage-today', () => { clock += 900; }); stalls.timed('hub-tick', () => { clock += 5; });
     stalls.sample(1200, report); expect(found.at(-1)).toEqual([1200, 'workbench usage-today 900 ms']);
@@ -80,6 +80,18 @@ describe('the stall record', () => {
     // A job that throws is still timed, and its error reaches the caller.
     expect(() => stalls.timed('start-session', () => { clock += 600; throw new Error('x'); })).toThrow('x');
     stalls.sample(700, report); expect(found.at(-1)).toEqual([700, 'start-session 600 ms']);
+  });
+  it('says how much of a main-process stall was work, so that waiting can be told apart', () => {
+    let clock = 0; let used = 0; const stalls = new MainStalls(() => clock, () => used); const found: (string | null)[] = []; const report = (_ms: number, job: string | null) => found.push(job);
+    // The first sample has nothing to compare with.
+    stalls.sample(1000, report); expect(found.at(-1)).toBeNull();
+    stalls.timed('hub-tick', () => { clock += 900; used += 40; }); stalls.sample(1000, report); expect(found.at(-1)).toBe('hub-tick 900 ms, worked 40 ms');
+    // Work between two stalls is not carried into the next, and never comes to more than the stall.
+    used += 100; stalls.sample(10, report); stalls.sample(500, report); expect(found.at(-1)).toBe('after hub-tick, worked 0 ms');
+    used += 5000; stalls.sample(500, report); expect(found.at(-1)).toBe('after hub-tick, worked 500 ms');
+    used += 5000; stalls.skip(); used += 20; stalls.sample(500, report); expect(found.at(-1)).toBe('after hub-tick, worked 20 ms');
+    // A long job's name gives way, so the line still fits the record.
+    stalls.timed('x'.repeat(90), () => { clock += 900; }); stalls.sample(1000, report); expect(found.at(-1)).toHaveLength(80); expect(found.at(-1)).toMatch(/^x+, worked 0 ms$/);
   });
   it('samples the event loop about once a second, and drops what was measured across a sleep', () => {
     vi.useFakeTimers(); const delays = [10, 300, 1500, 900]; let stopped = false;

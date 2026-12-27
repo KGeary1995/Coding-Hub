@@ -49,6 +49,8 @@ function loopDelay(): LoopDelay {
   const histogram = monitorEventLoopDelay({ resolution: 20 }); histogram.enable();
   return { read: () => { const ms = histogram.max / 1e6; histogram.reset(); return ms; }, stop: () => histogram.disable() };
 }
+/** The processor time this thread has had, in ms; null where Node does not say (before 22.19). */
+const threadTime = (): number | null => { const used = process.threadCpuUsage?.(); return used ? (used.user + used.system) / 1000 : null; };
 /**
  * Says which job the main process was running when it stalled. Jobs are labelled by name only (an IPC channel and
  * action, "hub-tick"), never with what they were given.
@@ -58,18 +60,23 @@ export class MainStalls {
   private longest: { label: string; ms: number } | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private delay: LoopDelay | null = null;
-  constructor(private now: () => number = () => performance.now()) {}
+  private had: number | null = null;
+  constructor(private now: () => number = () => performance.now(), private worked: () => number | null = threadTime) {}
   /** Runs `run` as `label`. Its synchronous part is timed; an async job's steps after its first await are not. */
   timed<T>(label: string, run: () => T): T {
     const started = this.now(); this.last = label;
     try { return run(); } finally { const ms = this.now() - started; if (ms > (this.longest?.ms ?? 0)) this.longest = { label, ms }; }
   }
-  /** One sample: the longest the loop was blocked since the last one. A stall names the job that took most of it, or the last one before it. */
+  /**
+   * One sample: the longest the loop was blocked since the last one. A stall names the job that took most of it, or the last
+   * one before it, and how much of it this thread worked: little means it waited, for a disk or a computer short of memory.
+   */
   sample(blocked: number, report: (ms: number, job: string | null) => void) {
-    const longest = this.longest; this.longest = null;
+    const longest = this.longest; this.longest = null; const had = this.had; this.had = this.worked();
     if (!(blocked >= STALL_MS) || blocked > SLEEP_MS) return;
     const job = longest && longest.ms >= blocked / 2 ? `${longest.label} ${Math.round(longest.ms)} ms` : this.last ? `after ${this.last}` : null;
-    report(Math.round(blocked), job && job.slice(0, 80));
+    const work = had === null || this.had === null ? '' : `worked ${Math.round(Math.min(blocked, Math.max(0, this.had - had)))} ms`;
+    report(Math.round(blocked), [job?.slice(0, 78 - work.length), work].filter(Boolean).join(', ') || null);
   }
   /** Samples about once a second until stop(). */
   start(report: (ms: number, job: string | null) => void, delay: LoopDelay = loopDelay(), every = 1000) {
@@ -77,7 +84,7 @@ export class MainStalls {
     this.timer = setInterval(() => this.sample(delay.read(), report), every); this.timer.unref?.();
   }
   /** Drops what was measured so far: the computer is going to sleep or just woke up. */
-  skip() { this.delay?.read(); this.longest = null; }
+  skip() { this.delay?.read(); this.longest = null; this.had = this.worked(); }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; this.delay?.stop(); this.delay = null; }
 }
 /** The main process's one stall sampler (started by main.ts). */
