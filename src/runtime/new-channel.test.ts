@@ -91,6 +91,15 @@ describe('Enter with another computer chosen', () => {
     // One is running in it now: the next channel gets a copy of its own.
     useNewChannel.setState({ text: 'Another job' }); say(there('old')); useSidebar.setState({ elsewhere: 'mini' }); await startChannelOn(MINI, engine, '/work/site', true); expect(asked().filter((request) => request.action === 'linked-copy').at(-1).request).not.toBe(copies[0].request);
   });
+  it.each(['claude', 'codex', 'gemini'] as const)('never gives a second %s chat the copy of one that may be running there, its start’s answer lost', async (engine) => {
+    const plain = remote.workbench.getMockImplementation()!; const lost = new Error('Mini did not answer.'); const requests = () => asked().filter((request) => request.action === 'linked-copy').map((request) => request.request); let closes = false;
+    remote.workbench.mockImplementation(async (request) => { if (request.action === 'linked-copy') return { directory: '/trees/t' }; if (request.control === 'start' || (request.control === 'close' && !closes)) throw lost; await plain(request); if (request.action === 'linked-add') say(there('old'), there('new', { engine, directory: '/trees/t' })); return null; });
+    expect(await startChannelOn(MINI, engine, '/work/site', true)).toBe(false); await Promise.resolve(); say(there('old')); await startChannelOn(MINI, engine, '/work/site', true); expect(requests()[1]).not.toBe(requests()[0]);
+    // Closed there for certain, its copy is free: the next try uses it.
+    closes = true; say(there('old')); await startChannelOn(MINI, engine, '/work/site', true); await Promise.resolve(); await Promise.resolve(); say(there('old')); await startChannelOn(MINI, engine, '/work/site', true); expect(requests()[3]).toBe(requests()[2]);
+    // One listed there in that copy, whatever became of its start: another copy is asked for.
+    say(there('old'), there('left', { directory: '/trees/t' })); const before = requests().length; await startChannelOn(MINI, engine, '/work/site', true); expect(new Set(requests().slice(before)).size).toBe(2);
+  });
   it('never starts one whose level could not be set, closes it there and keeps the message', async () => {
     answers({ 'linked-change': 'Update Trace on Mini.' }); expect(await startChannelOn(MINI, 'claude')).toBe(false);
     expect(asked().map((request) => request.control ?? request.action)).toEqual(['linked-add', 'linked-change', 'close']); expect(useNewChannel.getState()).toMatchObject({ text: 'Fix the login loop\nIt started today', error: 'Update Trace on Mini.', step: '' });

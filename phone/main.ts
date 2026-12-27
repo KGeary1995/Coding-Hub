@@ -537,7 +537,8 @@ function addSheet() {
   const where = async (target: Target, making: () => void, channel?: string): Promise<{ directory?: string; note?: string; copy?: AskedCopy }> => {
     const directory = chosenFolder(places, folder.value); if (placeHelp.hidden) return { directory };
     making(); const copy = copies.take(`${target.id ?? ''}|${folder.value}`, channel);
-    try { return { ...await makeCopy(copy.id, directory, target), copy }; } catch (error) { copies.keep(copy); throw error; }
+    // Named even when it is the open project: another one may be opened there while the copy is made.
+    try { return { ...await makeCopy(copy.id, folder.value, target), copy }; } catch (error) { copies.keep(copy); throw error; }
   };
   const text = h('textarea', { rows: 5, value: drafts.get(NEW_WORK), maxLength: START_TEXT, placeholder: 'What should the agent do?', aria: { label: 'What should the agent do?' } });
   const problem = h('p', { id: 'start-error', className: 'error', aria: { role: 'alert' } });

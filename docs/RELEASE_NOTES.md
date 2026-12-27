@@ -12,6 +12,10 @@
 
 Trace plugins and agents of your own are still added only on the computer itself, because both add programs that run there.
 
+**New channel**
+
+- **Starts where you are.** The New channel button, its shortcut and the menu beside it now start in the project of the channel you are looking at. They could start in the project you opened last, or one you had pressed **+** on earlier. On the start screen you can still choose another.
+
 1.114.0 shows when a model or effort you change during a reply begins to count, for Claude Code, Codex and Gemini.
 
 **Chats**

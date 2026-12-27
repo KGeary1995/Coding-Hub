@@ -103,7 +103,11 @@ export async function startNewChannel(directory: string, agentName?: string): Pr
     return true;
   } catch (error) { return fail(error instanceof Error ? error.message : 'The agent could not be started.'); }
 }
-/** The request for a copy on another computer, kept until a channel runs in it: that computer answers it with the same copy, so Start pressed again makes no second one. */
+/**
+ * The request for a copy on another computer, kept until a channel is made in it: that computer answers it with the same
+ * copy, so Start pressed again makes no second one. It is kept again once that channel is known to be closed there: one
+ * whose answer was lost may be running, and two channels never share a copy.
+ */
 let askedCopy: { key: string; request: string } | null = null;
 function copyRequest(key: string) { if (askedCopy?.key !== key) askedCopy = { key, request: crypto.randomUUID() }; return askedCopy.request; }
 /**
@@ -114,18 +118,19 @@ function copyRequest(key: string) { if (askedCopy?.key !== key) askedCopy = { ke
 export async function startChannelOn(computer: { id: string; name: string }, engine: 'claude' | 'codex' | 'gemini', project?: string, own = false): Promise<boolean> {
   const { text, images, choice, step } = useNewChannel.getState(); if (step || (!text.trim() && !images.length)) return false;
   const { id, name } = computer; const list = () => useLinkedStore.getState().computers.find((item) => item.id === id)?.channels ?? [];
-  const level = levelsFor(engine).includes(choice.level) ? choice.level : 'edits'; const title = saysNothing(text) ? '' : titleOf(text); let added = '';
+  const level = levelsFor(engine).includes(choice.level) ? choice.level : 'edits'; const title = saysNothing(text) ? '' : titleOf(text); let added = ''; let taken: typeof askedCopy = null;
   useNewChannel.setState({ step: own ? `Making a copy of the project on ${name}…` : `Starting on ${name}…`, error: '' });
   try {
-    const copy = own ? await workbench<RemoteCopy>({ action: 'linked-copy', id, request: copyRequest(`${id}|${project ?? ''}`), ...(project ? { directory: project } : {}) }) : null;
+    const ask = () => workbench<RemoteCopy>({ action: 'linked-copy', id, request: copyRequest(`${id}|${project ?? ''}`), ...(project ? { directory: project } : {}) }); const used = (made: RemoteCopy) => list().some((channel) => channel.directory && sameFolder(channel.directory, made.directory));
+    let copy = own ? await ask() : null; if (copy && used(copy)) { askedCopy = null; copy = await ask(); }
     const directory = copy?.directory ?? project; useNewChannel.setState({ step: `Starting on ${name}…` });
     const before = new Set(list().map((channel) => channel.sessionId));
     await workbench({ action: 'linked-add', id, engine, chat: true, ...(directory ? { directory } : {}) });
     const made = await channelWhere(() => list().find((channel) => !before.has(channel.sessionId) && channel.engine === engine && channel.chat && !channel.running && (!directory || !channel.directory || sameFolder(channel.directory, directory))), 15_000);
-    if (!made) return failed(`${name} did not show the new channel in time, so it was not started. Look for it on its page.`);
-    const sessionId = added = made.sessionId;
+    if (!made) { if (copy) askedCopy = null; return failed(`${name} did not show the new channel in time, so it was not started. Look for it on its page.`); }
+    const sessionId = added = made.sessionId; if (copy) { taken = askedCopy; askedCopy = null; }
     await workbench({ action: 'linked-change', id, change: { sessionId, permissions: level, ...(level === 'full' ? { confirmFull: true as const } : {}), ...(title ? { title } : {}) } });
-    await workbench({ action: 'linked-control', id, sessionId, control: 'start' }); added = ''; if (copy) askedCopy = null;
+    await workbench({ action: 'linked-control', id, sessionId, control: 'start' }); added = '';
     const run = await channelWhere(() => list().find((channel) => channel.sessionId === sessionId && channel.running && channel.runId), 60_000);
     if (!run?.runId) return failed(`${name} did not say in time that the channel runs. Look at it on its page: your message was not sent.`);
     const { body, files } = splitFiles(text.trim()); const paths: string[] = [];
@@ -140,7 +145,7 @@ export async function startChannelOn(computer: { id: string; name: string }, eng
     return true;
   } catch (error) {
     // Best effort: a channel left there stopped does no harm, and why it could not start is what matters here.
-    if (added) void workbench({ action: 'linked-control', id, sessionId: added, control: 'close' }).catch(() => {});
+    if (added) void workbench({ action: 'linked-control', id, sessionId: added, control: 'close' }).then(() => { askedCopy ??= taken; }).catch(() => {});
     return failed(error instanceof Error ? error.message : `The agent could not be started on ${name}.`);
   }
 }
