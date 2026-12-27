@@ -1,5 +1,18 @@
 ## What's new
 
+1.108.0 tells you when an open channel needs a restart to get something new from an update.
+
+**Channels**
+
+- **Restart to get what's new.** Channels can keep running while Trace updates, but their agents then miss anything new that Trace gives agents only as they start. A notice now names those channels and what they lack. **Restart** asks first, then starts each again on its own conversation. It leaves alone any channel that is working or waiting for you.
+- **It speaks up only when it matters.** An update that brought agents nothing new says nothing, and a notice you close does not come back for those channels.
+
+**Tools**
+
+- **Trace's own skill is listed.** **Settings → Tools** now shows `watch-and-listen`, the skill that lets agents watch and listen to videos, for Claude Code, Codex and Gemini CLI. Trace gives it to them as they start, so it is not in your own skill folders. One switch covers all of them: **Settings → Agents → Let agents watch and listen to videos**.
+
+**Not tested yet.** Restarting a real chat from the notice: the checks used a stand-in for Codex in a terminal.
+
 1.107.1 keeps past days' cost estimates right when a provider changes a price.
 
 **Usage**
