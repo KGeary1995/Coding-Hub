@@ -1,5 +1,32 @@
 ## What's new
 
+1.112.0 lets you put the projects in the sidebar in your own order, and fixes ten smaller faults.
+
+**Sidebar**
+
+- **Drag a project to where you want it.** Take it by its name; a line shows where it goes. **Move up** and **Move down** in its menu do the same. The order is kept on this computer.
+- **A project's Changes and Files show that project.** With the page already open on a channel's folder, it stayed there.
+- **New channel by the keyboard.** Cmd+N (Ctrl+N on Windows) now works while the sidebar is hidden.
+- **A name you type stays.** A chat's topic could replace one that read like one of your messages.
+- **A finished channel on another computer.** Opened from the sidebar, it is now shown on that computer's page.
+
+**Projects**
+
+- **New channel here with every place taken.** It now closes a finished channel to make room, as New channel does. Before, nothing happened.
+
+**Phone**
+
+- **A message waiting for a reply to end is kept.** Closing the app just as it was sent could lose it.
+- **The saved app opens with the phone's storage full.**
+- **A removed phone stops there.** It could still connect to another of your computers in the background.
+
+**Costs**
+
+- **Runs from your other computers** are priced by your own day, not the day in UTC. This matters only around the day a price changes.
+- **A corrected price** in a newer price list is used for the days before a price change too.
+
+**Not tested yet.** These on a real phone, or between two real computers: the checks used stand-ins.
+
 1.111.0 brings undo and side questions to a linked computer's channels, and gives each of Gemini CLI's skills its own switch.
 
 **Channels**
