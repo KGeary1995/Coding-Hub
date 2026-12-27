@@ -114,13 +114,15 @@ export class Delivery {
  /**
   * The branch a pull request goes into by default: the remote's default branch as Git last recorded it
   * (refs/remotes/<remote>/HEAD, set by clone or `git remote set-head`), read locally with no network; else a local
-  * main or master. Undefined when none is known, and Ship then asks for one.
+  * main or master. Undefined when none is known, and Ship then asks for one: also when the recorded one is gone from the
+  * remote (renamed there, and pruned here), as Git keeps the old name and a local branch of that name proves nothing.
   */
  private async defaultBranch(root: string, safe: string[], remotes: string[], preferred?: string): Promise<string | undefined> {
+  const gone = new Set<string>();
   for (const remote of [...new Set([preferred, 'origin', ...remotes].filter((name): name is string => Boolean(name) && remotes.includes(name!)))]) {
-   try { const ref = (await this.command(root, 'git', [...safe, 'symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`])).toString().trim(); if (ref.startsWith(`${remote}/`)) return ref.slice(remote.length + 1); } catch { /* This remote has no recorded default. */ }
+   try { const ref = (await this.command(root, 'git', [...safe, 'symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`])).toString().trim(); if (ref.startsWith(`${remote}/`)) { const name = ref.slice(remote.length + 1); if (await this.command(root, 'git', [...safe, 'rev-parse', '--verify', '--quiet', `refs/remotes/${ref}`]).then(() => true, () => false)) return name; gone.add(name); } } catch { /* This remote has no recorded default. */ }
   }
-  for (const name of ['main', 'master']) { try { await this.command(root, 'git', [...safe, 'rev-parse', '--verify', '--quiet', `refs/heads/${name}`]); return name; } catch { /* No such branch. */ } }
+  for (const name of ['main', 'master'].filter((item) => !gone.has(item))) { try { await this.command(root, 'git', [...safe, 'rev-parse', '--verify', '--quiet', `refs/heads/${name}`]); return name; } catch { /* No such branch. */ } }
   return undefined;
  }
  /** What a request would run and the words that say so, once the review it names (`revision`) still matches the repository; refuses what cannot be done. */

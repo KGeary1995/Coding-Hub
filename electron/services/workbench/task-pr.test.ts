@@ -47,6 +47,39 @@ async function setup(options: { remote?: boolean; knownHead?: boolean; signIn?: 
 }
 const remoteBranch = (remote: string, branch: string) => { try { return git(remote, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`); } catch { return null; } };
 
+describe('a repository whose main branch is not the one Git recorded here', () => {
+  const branch = 'trace/add-a-dark-mode-switch'; const point = (remote: string, name: string) => git(remote, 'symbolic-ref', 'HEAD', `refs/heads/${name}`);
+  // Git keeps origin/HEAD as it first heard it: a pull request into it would be refused, or go to the old branch.
+  it.each([
+    ['renamed, nothing fetched since', 'trunk', (remote: string) => { git(remote, 'branch', '-m', 'main', 'trunk'); point(remote, 'trunk'); }],
+    ['renamed, fetched and pruned', 'trunk', (remote: string, work: string) => { git(remote, 'branch', '-m', 'main', 'trunk'); point(remote, 'trunk'); git(work, 'fetch', '--prune', 'origin'); }],
+    ['changed to another branch, the old one still there', 'develop', (remote: string, work: string) => { git(remote, 'branch', 'develop', 'main'); point(remote, 'develop'); git(work, 'fetch', 'origin'); }],
+  ] as const)('%s: the pull request goes to the one GitHub has now', async (_name, base, moved) => {
+    const { work, remote, service, opened, task, id } = await setup(); moved(remote, work); expect(git(work, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD')).toBe('origin/main');
+    fs.writeFileSync(path.join(work, 'switch.ts'), 'x\n'); await service.ready(id);
+    expect(opened, task().notes).toHaveLength(1); expect(opened[0]).toMatchObject({ base, head: branch }); expect(opened[0].body).toContain('## Files changed\n- `switch.ts`\n\n'); expect(remoteBranch(remote, branch)).toBe(git(work, 'rev-parse', 'HEAD'));
+  });
+  it('a main branch never fetched here, and nothing to send: no empty branch is pushed', async () => {
+    const { work, remote, service, opened, task, id } = await setup({ knownHead: false }); git(work, 'update-ref', '-d', 'refs/remotes/origin/main');
+    await service.ready(id);
+    expect(remoteBranch(remote, branch)).toBeNull(); expect(git(work, 'branch', '--show-current')).toBe('main'); expect(opened).toEqual([]);
+    expect(task().notes).toContain('Trace: No pull request: there are no changes in this project to send. Move the task to Ready for review again once there are.');
+  });
+  it('GitHub does not answer: the recorded one is used, and the push says what is wrong', async () => {
+    const { work, remote, service, opened, task, id } = await setup(); fs.writeFileSync(path.join(work, 'switch.ts'), 'x\n'); fs.renameSync(remote, `${remote}-away`); roots.push(`${remote}-away`);
+    await service.ready(id);
+    expect(opened).toEqual([]); expect(git(work, 'branch', '--show-current')).toBe(branch); expect(task().notes).toContain(`Trace: No pull request: GitHub did not accept the push of branch ${branch}. Your changes are committed on it here.`);
+  });
+  it('a rule on GitHub refuses the push: nothing is forced, GitHub’s words are in the note, and the next try sends that commit', async () => {
+    const { work, remote, service, opened, task, id } = await setup(); const hook = path.join(remote, 'hooks', 'pre-receive'); const main = git(remote, 'rev-parse', 'main');
+    fs.writeFileSync(hook, '#!/bin/sh\necho "GH013: Repository rule violations found" >&2\nexit 1\n', { mode: 0o755 }); fs.writeFileSync(path.join(work, 'switch.ts'), 'x\n');
+    await service.ready(id); const commit = git(work, 'rev-parse', 'HEAD');
+    expect(remoteBranch(remote, branch)).toBeNull(); expect(opened).toEqual([]); expect(task().notes).toContain('GH013: Repository rule violations found');
+    fs.rmSync(hook); await service.ready(id);
+    expect(remoteBranch(remote, branch)).toBe(commit); expect(git(remote, 'rev-parse', 'main')).toBe(main); expect(opened).toHaveLength(1);
+  });
+});
+
 describe('a pull request for a task ready for review', () => {
   it('makes a branch off main, commits everything, pushes it and opens the pull request', async () => {
     const { work, remote, service, opened, task, id, changes } = await setup();

@@ -36,6 +36,13 @@ describe('reviewed Git delivery',{timeout:30000},()=>{
   expect((await service.inspect(cwd)).defaultBranch).toBe('trunk');
   const bare=root();git(bare,'init','-b','feature');fs.writeFileSync(path.join(bare,'b.txt'),'b');git(bare,'add','.');git(bare,'commit','-m','Only');expect((await service.inspect(bare)).defaultBranch).toBeUndefined();
  });
+ it('asks for the base when the recorded main branch is gone from the remote, though a local branch still has its name',async()=>{
+  const cwd=root();git(cwd,'init','-b','master');fs.writeFileSync(path.join(cwd,'a.txt'),'a');git(cwd,'add','.');git(cwd,'commit','-m','Baseline');
+  const remote=root();git(remote,'init','--bare','-b','master');git(cwd,'remote','add','origin',remote);git(cwd,'push','origin','master');git(cwd,'remote','set-head','origin','master');
+  const service=new Delivery(async()=>true,()=>{});expect((await service.inspect(cwd)).defaultBranch).toBe('master');
+  git(remote,'branch','-m','master','main');git(remote,'symbolic-ref','HEAD','refs/heads/main');git(cwd,'fetch','--prune','origin');expect((await service.inspect(cwd)).defaultBranch).toBeUndefined();
+  git(cwd,'remote','set-head','origin','--auto');expect((await service.inspect(cwd)).defaultBranch).toBe('main');
+ });
  it('preserves the index on cancellation and commits only explicitly staged literal paths',async()=>{
   const cwd=root();git(cwd,'init','-b','main');fs.writeFileSync(path.join(cwd,'--literal.txt'),'selected');fs.writeFileSync(path.join(cwd,'other.txt'),'leave alone');let approved=false;const service=new Delivery(async()=>approved,()=>{});
   let state=await service.inspect(cwd);expect(await service.execute({action:'flow-git-stage',directory:cwd,revision:state.revision,paths:['--literal.txt']})).toBeNull();expect(git(cwd,'diff','--cached','--name-only')).toBe('');approved=true;
