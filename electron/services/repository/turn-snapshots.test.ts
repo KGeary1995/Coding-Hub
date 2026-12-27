@@ -84,6 +84,16 @@ describe('Undo last turn', () => {
     await expect(snapshots.restore(agent, repo, true)).rejects.toMatchObject({ code: 'REDO_NOTHING' });
   });
 
+  it('asked as a turn ends, answers once that turn is snapshotted, and is not held up by one let go', async () => {
+    const { repo, write, snapshots } = fixture();
+    await snapshots.started(agent, repo); write('keep.txt', 'turn 1\n'); const ending = snapshots.turnEnded(agent, repo);
+    // A phone's Channel sheet asks once: told "nothing to undo" here, it would show none until opened again.
+    expect(await snapshots.status(agent, repo)).toMatchObject({ canUndo: true }); await ending;
+    // The next turn starts before that snapshot is due: it is let go, and the status is still answered.
+    const cut = snapshots.turnEnded(agent, repo); const asked = snapshots.status(agent, repo); await snapshots.started(agent, repo);
+    await Promise.all([cut, asked]); expect(await asked).toMatchObject({ available: true, canUndo: true });
+  });
+
   it('undoes turn by turn, and files changed after an undo end its Redo', async () => {
     const { repo, write, read, snapshots } = fixture();
     await snapshots.started(agent, repo);

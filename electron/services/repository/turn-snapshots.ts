@@ -259,6 +259,7 @@ interface Deps {
  */
 export class TurnSnapshots {
   private queues = new Map<string, Promise<unknown>>(); private timers = new Map<string, { timer: ReturnType<typeof setTimeout>; done(): void }>(); private active = 0;
+  /** By channel, a turn's end whose snapshot is not taken yet (or was let go): `status` waits for it. */ private landing = new Map<string, Promise<void>>();
   private lastOutput = new Map<string, number>(); private working = new Set<string>(); private open = new Set<string>();
   private openChecks = new Map<string, ReturnType<typeof setInterval>>();
   /** Per repository, when each channel's files were last snapshotted (a turn's start or end): turns that overlapped (turnChanged). */
@@ -322,7 +323,9 @@ export class TurnSnapshots {
     if (!snapshotsFor(channel)) return Promise.resolve();
     this.open.delete(channel.id); this.cancelSettle(channel.id);
     const turn = this.turns.get(channel.id); if (turn) { if (turn.end !== undefined) turn.unsure = true; turn.ending = true; turn.ended = Date.now(); }
-    return new Promise((resolve, reject) => { this.timers.set(channel.id, { done: resolve, timer: setTimeout(() => { this.timers.delete(channel.id); this.started(channel, folder, 'after').then(resolve, reject); }, this.deps.settleMs ?? SETTLE_MS) }); });
+    const landed = new Promise<void>((resolve, reject) => { this.timers.set(channel.id, { done: resolve, timer: setTimeout(() => { this.timers.delete(channel.id); this.started(channel, folder, 'after').then(resolve, reject); }, this.deps.settleMs ?? SETTLE_MS) }); });
+    const over = landed.then(() => {}, () => {}).then(() => { if (this.landing.get(channel.id) === over) this.landing.delete(channel.id); }); this.landing.set(channel.id, over);
+    return landed;
   }
   private async record(root: string, sessionId: string, kind: Kind) {
     const at = Date.now(); const repo = await open(root); const tree = await currentTree(repo); const read = Date.now(); const list = await entries(repo, sessionId); const last = list.at(-1);
@@ -368,6 +371,8 @@ export class TurnSnapshots {
   async status(channel: SnapshotChannel, folder: string): Promise<UndoStatus> {
     if (!snapshotsFor(channel)) return unavailable(channel.id, 'Undo last turn is for agent channels.');
     const root = await snapshotRoot(folder); if (!root) return unavailable(channel.id);
+    // A turn that just ended is snapshotted a moment later. A phone asks once, as its sheet opens: without this it was told there is nothing to undo.
+    for (let landing = this.landing.get(channel.id); landing; landing = this.landing.get(channel.id)) await landing;
     return this.serial(root, async () => this.statusOf(await open(root), channel.id));
   }
 

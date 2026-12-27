@@ -507,10 +507,12 @@ else if (args.startsWith('serve --bg --https=443')) {
     await phone.getByRole('button', { name: 'Remove q3 totals.csv', exact: true }).waitFor(); assert.equal(await box.inputValue(), '', 'the box holds the words only');
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-files.png') });
     await box.fill('check these'); await phone.getByRole('button', { name: 'Send', exact: true }).click(); await phone.locator('.phone-chat .chat-message.user .chat-files').filter({ hasText: 'q3 totals.csv' }).waitFor();
+    // This turn's own change to the project, for Undo below: written while it is under way, before the snapshot of its end.
+    const made = path.join(project, 'made-by-the-turn.txt'); await fs.writeFile(made, 'x');
     const named = (await phone.locator('.phone-chat .chat-message.user .chat-files li').last().getAttribute('title')); assert.equal(await fs.readFile(named, 'utf8'), 'a,b\n1,2\n', 'the computer kept the file'); assert.ok(named.includes('attachments'), named);
     await phone.locator('.phone-chat').filter({ hasText: 'You said: check these' }).waitFor();
-    // Undo last turn, from the Channel sheet: asked first with what would change, and the agent is told with the next message from the phone.
-    { const made = path.join(project, 'made-by-the-turn.txt'); await phone.locator('.phone-chat .chat-working').waitFor({ state: 'detached' }); await phone.waitForTimeout(1500); await fs.writeFile(made, 'x');
+    // Undo last turn, from the Channel sheet opened right after the reply (the computer finishes that turn's snapshot before it answers): asked first with what would change, and the agent is told with the next message from the phone.
+    { await phone.locator('.phone-chat .chat-working').waitFor({ state: 'detached' });
       await phone.getByRole('button', { name: /^Channel CH3:/ }).click(); const last = sheet.locator('.undo-box'); await last.getByRole('button', { name: 'Undo last turn', exact: true }).click();
       await last.getByText(/^Put the files back as they were .* 1 file changes\. CH2 also works in this folder; its changes go back too\.$/).waitFor(); await shot('undo'); await fs.access(made); await last.getByRole('button', { name: 'Undo last turn', exact: true }).click();
       await last.getByText('Files restored. The agent is told with your next message.', { exact: true }).waitFor(); await assert.rejects(fs.access(made), 'the file is gone'); await last.getByRole('button', { name: 'Redo', exact: true }).waitFor();
