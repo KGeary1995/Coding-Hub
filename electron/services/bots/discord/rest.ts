@@ -48,9 +48,10 @@ export class DiscordRest {
     const token = this.token(); if (!token) throw new DiscordError(0, null, 'Trace has no Discord bot token.');
     return { authorization: `Bot ${token}`, 'user-agent': `DiscordBot (https://github.com/KGeary1995/trace-releases, ${this.options.version ?? '1'})`, ...(json ? { 'content-type': 'application/json' } : {}) };
   }
-  request<T = unknown>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT', path: string, body?: unknown): Promise<T> {
+  /** `once`: not asked again when no clear answer came (no connection, a 5xx), for what must not be made twice; a 429 is still waited out. */
+  request<T = unknown>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT', path: string, body?: unknown, once = false): Promise<T> {
     const key = routeKey(method, path); const lane = this.lanes.get(key) ?? Promise.resolve();
-    const next = lane.then(() => this.send<T>(method, path, key, body), () => this.send<T>(method, path, key, body));
+    const next = lane.then(() => this.send<T>(method, path, key, body, once), () => this.send<T>(method, path, key, body, once));
     this.lanes.set(key, next.catch(() => {})); return next;
   }
   /** Waits out the global 50 a second (a sliding second) and a global 429's pause. */
@@ -61,7 +62,7 @@ export class DiscordRest {
       await this.sleep(1000 - (now - this.sent[0]) + 1);
     }
   }
-  private async send<T>(method: string, path: string, key: string, body: unknown): Promise<T> {
+  private async send<T>(method: string, path: string, key: string, body: unknown, once: boolean): Promise<T> {
     for (let attempt = 1; ; attempt++) {
       if (this.halted) throw new DiscordError(401, null, this.halted);
       if (this.forbidden.has(key)) throw new DiscordError(403, null, 'Discord refused this before (missing permission); Trace does not ask again until you choose Try again.');
@@ -71,7 +72,7 @@ export class DiscordRest {
       const form = body instanceof FormData;
       let response: Response;
       try { response = await this.fetchFn(`${this.base}${path}`, { method, headers: this.headers(!form && body !== undefined), body: form ? body : body === undefined ? undefined : JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(this.options.timeoutMs ?? 15_000) }); }
-      catch (error) { if (error instanceof DiscordError) throw error; if (attempt >= REST_TRIES) throw new DiscordError(0, null, 'Trace could not reach Discord.'); await this.sleep(1000 * attempt); continue; }
+      catch (error) { if (error instanceof DiscordError) throw error; if (once || attempt >= REST_TRIES) throw new DiscordError(0, null, 'Trace could not reach Discord.'); await this.sleep(1000 * attempt); continue; }
       const read = (name: string) => response.headers.get(name);
       const bucketHash = read('x-ratelimit-bucket'); const remaining = read('x-ratelimit-remaining'); const after = read('x-ratelimit-reset-after');
       if (bucketHash) { this.routes.set(key, bucketHash); if (remaining !== null && after !== null) this.buckets.set(`${bucketHash}:${majorOf(path)}`, { remaining: Number(remaining), resetAt: this.now() + Number(after) * 1000 }); }
@@ -88,7 +89,7 @@ export class DiscordRest {
       if (response.status === 401) { this.halted = 'Discord did not accept the bot token. Replace it in Settings → Discord (Reset Token in the Developer Portal, then Copy).'; throw new DiscordError(401, code, this.halted); }
       // A 403 stops that route, except an interaction's callback: one route for all of them, so one refused press must not stop the next.
       if (response.status === 403) { if (!key.startsWith('POST /interactions/')) this.forbidden.add(key); throw new DiscordError(403, code, `Discord refused it: ${data?.message ?? 'missing permission'}.`); }
-      if (response.status >= 500 && attempt < REST_TRIES) { await this.sleep(1000 * attempt); continue; }
+      if (response.status >= 500 && !once && attempt < REST_TRIES) { await this.sleep(1000 * attempt); continue; }
       throw new DiscordError(response.status, code, `Discord answered HTTP ${response.status}${data?.message ? `: ${data.message}` : ''}.`);
     }
   }

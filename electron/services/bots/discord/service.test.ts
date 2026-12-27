@@ -393,9 +393,19 @@ describe('Discord: notices while Trace is closed', () => {
     bots[0].away = true; service.botsChanged(); await until(() => fake.webhooks.length === 1); await service.execute({ action: 'discord-disconnect' });
     answer(); await service.settled(); expect(fake.webhooks).toHaveLength(0); expect(fs.existsSync(path.join(root, POSTS_FILE))).toBe(false);
   });
+  it('takes up its own already in the channel rather than making more, and leaves other people’s alone', async () => {
+    await paired(); const channel = fake.channels.find((item) => item.name === 'ops')!.id; const token = 'k'.repeat(60);
+    const theirs = { id: snowflake(), token: `a${token}`, channel_id: channel, name: 'Trace', user: PERSON.id }; const mine = [1, 2].map((n) => ({ id: snowflake(), token: `${n}${token}`, channel_id: channel, name: 'Trace' }));
+    fake.webhooks = [theirs, ...mine]; bots[0].away = true; service.botsChanged(); await service.settled();
+    expect(fake.webhooks.map((hook) => hook.id)).toEqual([theirs.id, mine[0].id]); expect(service.away(OPS, 'Board', true)!.url).toContain(mine[0].token);
+  });
+  it('leaves no spare behind when Discord’s answer to making one is lost', async () => {
+    await paired(); fake.loseHooks = 1; bots[0].away = true; service.botsChanged(); await service.settled();
+    expect(fake.requests.filter((item) => item.method === 'POST' && item.path.endsWith('/webhooks'))).toHaveLength(1); expect(fake.webhooks).toHaveLength(1); expect(service.away(OPS, 'Board', true)!.url).toContain(fake.webhooks[0].token);
+  });
   it('makes another when the runner found it deleted, and says which permission is missing', async () => {
     await paired(); bots[0].away = true; service.botsChanged(); await service.settled(); const [first] = fake.webhooks; fake.webhooks = [];
     service.awayGone(OPS); await service.settled(); expect(fake.webhooks).toHaveLength(1); expect(service.away(OPS, 'Board', true)!.url).toContain(fake.webhooks[0].id); expect(fake.webhooks[0].id).not.toBe(first.id);
-    fake.forbid.add('POST /channels/'); service.awayGone(OPS); await service.settled(); expect(service.view().warning).toContain('Manage Webhooks'); expect(service.away(OPS, 'Board', true)).toBeNull();
+    fake.webhooks = []; fake.forbid.add('POST /channels/'); service.awayGone(OPS); await service.settled(); expect(service.view().warning).toContain('Manage Webhooks'); expect(service.away(OPS, 'Board', true)).toBeNull();
   });
 });

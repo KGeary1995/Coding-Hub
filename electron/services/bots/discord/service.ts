@@ -50,6 +50,7 @@ export const IDENTIFY_PER_DAY = 100;
 /** Messages to one bot's channel in a clock hour, at most; past them one note, then nothing until the hour rolls. */
 export const POSTS_PER_HOUR = 30; export const TEST_GAP_MS = 5000;
 /** A webhook's token as Discord makes them (it goes into an address), and how long Trace waits for one to be deleted. */
+const HOOK_NAME = 'Trace'; type Hook = { id?: string; type?: number; name?: string | null; token?: string; user?: { id: string } };
 const POST_TOKEN = /^[\w-]{20,200}$/; const DROP_MS = 5000;
 /** Counted messages are written at most this often; owners are checked (still in the server, their names) this often. */
 export const FLUSH_MS = 30_000; export const OWNERS_MS = 60 * 60_000;
@@ -421,14 +422,29 @@ export class DiscordService {
     for (const [botId, channel] of needs) {
       if (this.posts()[botId]) continue;
       try {
-        const made = await this.rest.request<{ id?: string; token?: string }>('POST', `/channels/${channel}/webhooks`, { name: 'Trace' });
-        if (made.id && SNOWFLAKE.test(made.id) && made.token && POST_TOKEN.test(made.token)) {
-          const post = { channel, id: made.id, token: made.token };
+        const post = await this.makePost(channel);
+        if (post) {
           // Disconnected (or connected anew) while Discord answered: nothing is kept for it. One that cannot be kept is not left behind either.
           if (generation !== this.generation) { await this.dropPost(post); return; }
           try { this.setPost(botId, post); } catch { await this.dropPost(post); return; }
         }
       } catch (error) { this.refused(error); if (this.cannot(error, state.guild!.name, 'Manage Webhooks, to say that a run ended while Trace was closed')) return; }
+    }
+  }
+  /**
+   * A channel's webhook: one Trace's bot already has there (its creation was not heard of, or a disconnect could not delete
+   * it) is taken up and any others of its own are deleted; else one is made. Asked for once: when no clear answer came it
+   * may be there all the same, so the channel is looked at again before another is made.
+   */
+  private async makePost(channel: string): Promise<DiscordPost | null> {
+    const usable = (hook: Hook) => hook.id && SNOWFLAKE.test(hook.id) && hook.token && POST_TOKEN.test(hook.token) ? { channel, id: hook.id, token: hook.token } : null;
+    for (let again = false; ; again = true) {
+      const bot = this.state().bot?.id; const own = (await this.rest.request<Hook[]>('GET', `/channels/${channel}/webhooks`)).filter((hook) => hook.type === 1 && hook.name === HOOK_NAME && bot && hook.user?.id === bot);
+      const kept = own.map(usable).find(Boolean) ?? null;
+      for (const hook of own) if (hook.id && hook.id !== kept?.id) await this.rest.request('DELETE', `/webhooks/${hook.id}`).catch((error: unknown) => { if (!(error instanceof DiscordError && error.status === 404)) throw error; });
+      if (kept) return kept;
+      try { return usable(await this.rest.request<Hook>('POST', `/channels/${channel}/webhooks`, { name: HOOK_NAME }, true)); }
+      catch (error) { if (again || !(error instanceof DiscordError) || error.status > 0 && error.status < 500) throw error; }
     }
   }
   /** Deletes a webhook in Discord with its own token, so also after the bot token was replaced or refused. Whether it is gone. */

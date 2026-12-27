@@ -56,6 +56,8 @@ export class RunnerRoutines {
   private running = new Map<string, { pty: RunnerPty; exited: Promise<void>; record: FiredRun }>(); private queue: { id: string; at: Date }[] = [];
   /** Notices on their way to Discord: the runner stays until they are done. */
   private posting = 0;
+  /** How often a Trace took over: a notice begun before one did is never sent after it, though that Trace has left again. */
+  private takeovers = 0;
   private timer: ReturnType<typeof setInterval> | null = null; private connected: () => boolean = () => false;
   constructor(private deps: RoutineDependencies) {}
   private now() { return this.deps.now?.() ?? new Date(); }
@@ -89,7 +91,7 @@ export class RunnerRoutines {
    * A Trace connected: what waits here is dropped, never started beside Trace's runs. No record of it reached Trace, so
    * its store's checkedAt is still before that time, and Trace's own clock runs it (once: one run per bot, one clock).
    */
-  handOver() { this.queue = []; }
+  handOver() { this.queue = []; this.takeovers++; }
 
   /** Starts what waits, one run per bot, only while no Trace is connected; a routine paused or removed since it was queued does not run. */
   private pump() {
@@ -137,8 +139,8 @@ export class RunnerRoutines {
    */
   private tell(id: string, record: FiredRun, ok: boolean) {
     const notice = this.table.get(id)?.notice; if (!notice || record.stopped || this.connected() || ok && !notice.done) return;
-    this.posting++; record.notice = 'unsure';
-    void postNotice(notice, ok, this.now(), { now: () => this.now(), ...this.deps.notice, stop: () => this.connected() }).then((result) => { if (result) record.notice = result; else delete record.notice; }, () => {}).finally(() => { this.posting--; this.deps.ended?.(); });
+    this.posting++; record.notice = 'unsure'; const { takeovers } = this;
+    void postNotice(notice, ok, this.now(), { now: () => this.now(), ...this.deps.notice, stop: () => this.connected() || this.takeovers !== takeovers }).then((result) => { if (result) record.notice = result; else delete record.notice; }, () => {}).finally(() => { this.posting--; this.deps.ended?.(); });
   }
 
   /** On a day after the one Trace counted for, each of the bot's routines starts again from the bot's runs a day. */

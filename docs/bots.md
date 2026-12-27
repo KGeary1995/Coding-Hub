@@ -1578,13 +1578,16 @@ run made while Trace was closed only when Trace next opened. Now the background 
   channels, one that did not start, or one that ends with Trace connected (Trace tells it itself).
 - **The address:** a Discord webhook named Trace, made in the channel of each bot that posts to Discord and has a routine the
   runner may run (`runsAway`), with the Manage Webhooks permission the invite has always asked for. It can post to that one
-  channel and nothing else; the runner never gets the bot token. Kept in `discord-posts.json`, its token encrypted as the bot
+  channel and nothing else; the runner never gets the bot token. A webhook the
+  bot already has in the channel is taken up, and any more of its own are deleted, so an answer lost while one was made leaves no
+  spare. Kept in `discord-posts.json`, its token encrypted as the bot
   token is, in no backup, sync, view or log. Trace gives it to the runner with the routine table, in memory only, and only to a
   runner that says `notices` in its welcome. It is deleted in Discord, by its own token, when the bot no longer needs it, no
   owner is left, or Discord is disconnected; if Discord cannot be reached then, a disconnect leaves the webhook there (Server
   Settings → Integrations removes it).
 - **Never twice:** Discord offers no "once" for a webhook, so the runner sends again only when Discord was surely not reached
-  (no address, no route, no connection) or asked it to wait (429): after 5 and 30 seconds, then not at all. A lost connection, a
+  (no address, no route, no connection) or asked it to wait (429): after 5 and 30 seconds, then not at all, and never once a Trace
+  has connected since the run ended. A lost connection, a
   timeout or a 5xx may have arrived, so it is not sent again. The run's record says how it went: told, not told, or not sure. A
   webhook deleted in Discord (404, 401) is said there too, and Trace makes another.
 - **Limits:** a runner started by 1.116.0 or earlier posts no notice until it is started again (the computer restarts, or a minute

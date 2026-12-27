@@ -62,6 +62,15 @@ describe('the runner’s bot routines', () => {
     clock.set([row()]); next(); await clock.stopBots([{ botId: 'b1', note: 'Stopped: paused.' }]); await settle(); expect(posts).toHaveLength(count);
   });
 
+  it('never sends a waiting notice after a Trace took over, though that Trace has left again', async () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const pty = new FakePty(); let asked = 0; let wake!: () => void;
+    const offline = (async () => { asked++; throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } }); }) as unknown as typeof fetch;
+    const clock = new RunnerRoutines({ spawn: () => pty, stop: async () => {}, now: () => now.value, notice: { fetch: offline, sleep: () => new Promise<void>((resolve) => { wake = resolve; }) } });
+    clock.set([routine({ notice: { url: 'https://discord.test/hook', done: 'done', failed: 'failed' } })]); clock.tick(); pty.end(0); await new Promise((resolve) => setTimeout(resolve, 5)); expect(asked).toBe(1);
+    // A Trace connects, collects the run and leaves before the second try.
+    clock.handOver(); clock.forget([clock.fired()[0].id]); wake(); await new Promise((resolve) => setTimeout(resolve, 5)); expect(asked).toBe(1);
+  });
+
   it('runs one routine per bot at a time, queueing the next', () => {
     const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys } = routines(now);
     clock.set([routine(), routine({ id: 'r2' }), routine({ id: 'r3', botId: 'b2' })]); clock.tick();
