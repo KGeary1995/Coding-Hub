@@ -187,7 +187,7 @@ export const control = async (sessionId: string, value: ChannelControl) => { awa
 export const channelSettings = async (sessionId: string) => await (await api(`/api/channel-settings?sessionId=${encodeURIComponent(sessionId)}`)).json() as RemoteChannelSettings;
 export const changeChannel = async (change: RemoteChannelChange) => await (await api('/api/channel-settings', { method: 'POST', body: JSON.stringify(change) })).json() as RemoteChannelSettings;
 /** Adds a channel on this computer: a terminal channel, or Claude chat / Codex chat with `chat`. */
-export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string, directory?: string) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}), ...(directory ? { directory } : {}) }) }); };
+export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string, directory?: string, target: Target = active) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}), ...(directory ? { directory } : {}) }) }, target); };
 /** Undo last turn of a channel, as its tile does it (shared/undo.ts). A refusal's `code` is UNDO_STALE when the files changed after the question. */
 export const undoTurn = async <T extends UndoAnswer>(request: UndoRequest) => await (await api('/api/undo', { method: 'POST', body: JSON.stringify(request) })).json() as T;
 /** The Round Tables of the computer a chat runs on, and one opened there as chosen (shared/remote-tables.ts). */
@@ -196,14 +196,14 @@ export const openRoundTable = async (open: RemoteTableOpen) => { await api('/api
 /** Opens or closes a side question on a chat; its messages then go by the side chat's own id (RemoteSide). */
 export const aside = async (sessionId: string, open: boolean) => { await api('/api/aside', { method: 'POST', body: JSON.stringify({ sessionId, open }) }); };
 /** Starts work in one step: a new channel for the agent in the project, given the request. */
-export const startWork = async ({ sessionId, ...work }: RemoteStart) => { await api('/api/channel-start', { method: 'POST', body: JSON.stringify({ id: sessionId, ...work }) }); };
+export const startWork = async ({ sessionId, ...work }: RemoteStart, target: Target = active) => { await api('/api/channel-start', { method: 'POST', body: JSON.stringify({ id: sessionId, ...work }) }, target); };
 /**
  * A copy of a project for a new channel, made on the computer; without `directory`, of its open project. It can take
  * minutes, so the computer answers 202 while it works and is asked again with the same id, which never makes a second
- * one. A phone locked meanwhile loses its connection: it asks a few times more before saying so.
+ * one. A phone locked meanwhile loses its connection: it asks a few times more before saying so. Always the same `target`,
+ * though the phone may go over to another computer meanwhile: the channel is then started there too.
  */
-export async function makeCopy(id: string, directory?: string, pause = 2000): Promise<RemoteCopy> {
-  const target = active;
+export async function makeCopy(id: string, directory?: string, target: Target = active, pause = 2000): Promise<RemoteCopy> {
   for (let lost = 0; ;) {
     try { const answer = await api('/api/worktree', { method: 'POST', body: JSON.stringify({ id, ...(directory ? { directory } : {}) }) }, target); if (answer.status !== 202) return await answer.json() as RemoteCopy; lost = 0; }
     catch (error) { if (error instanceof Unpaired || (error as { status?: number }).status || ++lost > 5) throw error; }
