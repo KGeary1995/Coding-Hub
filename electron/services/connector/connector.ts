@@ -110,7 +110,7 @@ export interface ConnectorHost {
   changed(): void;
 }
 /** What an assistant wants to do, as it is looked at again when it is done. `level`: what the person was shown. */
-type Plan = { kind: 'message' | 'start' | 'stop'; sessionId: string; run: string | null; level?: PermissionLevel; text?: string } | { kind: 'open'; directory: string; engine: 'claude' | 'codex' | 'gemini'; account: string } | { kind: 'task'; directory: string; title: string; details?: string };
+type Plan = { kind: 'message' | 'start' | 'stop'; sessionId: string; run: string | null; level?: PermissionLevel; /** The project the person is asked about. */ place?: string; text?: string } | { kind: 'open'; directory: string; engine: 'claude' | 'codex' | 'gemini'; account: string } | { kind: 'task'; directory: string; title: string; details?: string };
 interface Place { directory: string; key: string; name: string; control: boolean; unasked: boolean; /** Without asking for Full access too. */ unaskedFull: boolean }
 
 /**
@@ -360,6 +360,7 @@ export class Connector {
     // A question it asks is the person's alone to answer.
     if (plan.kind === 'message' && state === 'waiting for the person') no('WAITING', 'That agent is waiting for the person to answer it, so it takes no message now. Tell the person: only they can answer, in Trace.');
     if (level === 'full' && plan.kind !== 'stop' && !assistant.full && !assistant.alone) no('FULL_ACCESS', 'That agent has Full access: it acts without asking anyone. The person has not let you act on such agents (Settings → Phone and computers → Assistants).');
+    if (plan.place && plan.place !== project.key) no('PROJECT', `That channel works in ${this.placeName(assistant, project)} now, not in the project the person was asked about. Ask again.`);
     if (plan.level && plan.level !== level) no('LEVEL', `The agent’s permission level changed to ${LEVELS[level]} since the person was asked. Ask again.`);
     return { project, found, level };
   }
@@ -367,7 +368,7 @@ export class Connector {
     if (plan.kind === 'message' && !plan.text || plan.kind === 'task' && !plan.title) return refuse('ARGUMENTS', 'There is nothing in it to send.');
     if ([plan.kind === 'message' && plan.text, plan.kind === 'task' && plan.title, plan.kind === 'task' && plan.details].some((words) => words && AT_FILE.test(words))) return refuse('AT_SIGN', 'Leave out every @ that is not inside an address such as name@example.com: an agent would open the file it names without asking the person. Write a file’s or package’s name without it.');
     let seen: ReturnType<Connector['look']>; try { seen = this.look(assistant, plan); } catch (error) { if (error instanceof Refusal) return refuse(error.code, error.message); throw error; }
-    const { project, found, level } = seen; if (level && plan.kind !== 'open' && plan.kind !== 'task') plan.level = level;
+    const { project, found, level } = seen; if (plan.kind !== 'open' && plan.kind !== 'task') { plan.place = project.key; if (level) plan.level = level; }
     // Asked again while it waits: the same request, not a second card.
     const same = JSON.stringify(plan); const open = this.asks.openOf(assistant.id); const before = open.find((ask) => ask.same === same); if (before) { about.result = 'asked'; return this.tell(before); }
     if (open.length >= MAX_ASKS) return refuse('BUSY', `${MAX_ASKS} requests wait for the person already. They have to answer those first.`);
@@ -395,7 +396,7 @@ export class Connector {
       }
       case 'start': case 'stop': await this.host.control(plan.sessionId, plan.kind); return plan.kind === 'start' ? 'The channel is running.' : 'The channel is stopped. Its conversation is kept, and starting it goes on from there.';
       case 'open': {
-        const sessionId = await this.host.open(plan.engine, project.directory, plan.account); ask.sessionId = sessionId;
+        const sessionId = await this.openInTurn(() => { this.allowed(id, plan, standing); return this.host.open(plan.engine, project.directory, plan.account); }); ask.sessionId = sessionId;
         // It took a moment: paused, disconnected or turned down meanwhile, it is not started. Then what it really has decides, not what a new channel usually has.
         this.allowed(id, plan, standing); const made = this.visible(assistant).find((item) => item.sessionId === sessionId); if (!made) throw new Refusal('OPEN', 'The channel was added, and Trace could not tell that it is in that project, so it was not started. The person can start it in Trace.');
         if (made.account?.id !== plan.account) throw new Refusal('OPEN', 'The channel was added, and is not on the account you asked for, so it was not started. The person can start it in Trace.');
@@ -405,6 +406,9 @@ export class Connector {
       case 'task': await this.host.addTask(project.directory, plan.title, plan.details, `Added by ${assistant.name} through the Trace connector.`); return 'The task is in To do. The person decides when an agent gets it.';
     }
   }
+  private opening: Promise<unknown> = Promise.resolve();
+  /** One new channel at a time: the host knows the one it added as the one that was not there before, so two at once were both given the same. */
+  private openInTurn(open: () => Promise<string>) { const made = this.opening.then(open); this.opening = made.catch(() => {}); return made; }
   private steer(plan: { sessionId: string; run: string | null }, id: string) {
     const current = new Set(this.host.channels().map((item) => `${item.sessionId}:${item.run}`)); for (const key of this.steered.keys()) if (!current.has(key)) this.steered.delete(key);
     const key = `${plan.sessionId}:${plan.run}`; this.steered.set(key, (this.steered.get(key) ?? new Set()).add(id));

@@ -295,6 +295,17 @@ describe('the Trace connector', () => {
     const asked = await use('open_channel', { project, agent: 'claude' }); expect(open()[0].account).toBe('Personal'); near.ask({ action: 'connector-accounts', id: grant, accounts: ['work'] }); const opened = world.open.mock.calls.length; await expect(decide(open()[0].id)).rejects.toThrow(/account/); expect(asked.request).toBeTruthy(); expect(world.open).toHaveBeenCalledTimes(opened);
   });
 
+  it('starts a channel only in the project its card named, and opens two asked for at once as two', async () => {
+    const { near, use, id, unasked, open, decide, set, share } = await control(); const { world } = near; world.projects.some((item) => item.directory === at('site')) || world.projects.push({ directory: at('site'), name: 'site', open: false }); share(at('site'), 'control');
+    // Moved to another project it also controls, while the person is asked: their yes was for the first.
+    set({ run: null }); await use('start_channel', { channel: await id() }); set({ run: null, directory: at('site') }); await expect(decide(open()[0].id)).rejects.toThrow(/works in site now/); expect(world.control).not.toHaveBeenCalled(); set({});
+    // The window adds each a moment after it is asked, as the host's own `open` finds it: the channel that was not there before.
+    unasked(); const { projects, accounts } = await use('list_channels') as unknown as { projects: { id: string; name: string }[]; accounts: { id: string; name: string }[] }; const project = projects.find((item) => item.name === 'app')!.id;
+    world.open.mockImplementation(async (_engine: string, _directory: string, account: string) => { const before = new Set(world.channels.map((item) => item.sessionId)); await new Promise((done) => setTimeout(done, 10)); world.channels.push(near.channel(`new-${world.channels.length}`, at('app'), { run: null, account: { id: account, name: account } })); await new Promise((done) => setTimeout(done, 20)); return world.channels.filter((item) => !before.has(item.sessionId)).at(-1)!.sessionId; });
+    const of = (name: string) => accounts.find((item) => item.name === name)!.id; const two = await Promise.all(['Work', 'Personal'].map((name) => use('open_channel', { project, agent: 'claude', account: of(name) }))); expect(two.map((item) => item.status)).toEqual(['done', 'done']);
+    const started = world.control.mock.calls.map(([sessionId]) => sessionId); expect(new Set(started).size).toBe(2);
+  });
+
   it('starts, stops and opens channels and adds a task, and says how each went', async () => {
     const { near, use, id, open, decide, set } = await control(); const { world } = near; const yes = async (asking: Promise<Asked>) => { const { request } = await asking; await decide(open()[0].id).catch(() => {}); return use('check_request', { request }); };
     world.control.mockImplementation(async (_sessionId, value) => set({ run: value === 'start' ? 'r2' : null })); const stopped = await yes(use('stop_channel', { channel: await id() })); expect(stopped).toMatchObject({ status: 'done', channel: await id() }); expect(world.control).toHaveBeenLastCalledWith('one', 'stop');

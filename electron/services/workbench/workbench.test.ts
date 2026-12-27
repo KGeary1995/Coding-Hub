@@ -127,7 +127,9 @@ describe('backup and restore integrity', () => {
     };
     const listed = (root: string) => new RemoteServer(root, host, 0).status().devices.map((item) => ({ id: item.id, canRun: item.canRun }));
     it('a phone removed during the confirmation stays removed, and a later start moves nothing again', async () => {
-      const { active, profile, remote } = setUp(); const { next, activation } = await restore(active, profile, () => remote.revoke(phone));
+      const { active, profile, remote } = setUp(); fs.writeFileSync(path.join(active, 'connector-preview'), ''); const { next, activation } = await restore(active, profile, () => remote.revoke(phone));
+      // What turns the Trace connector on for this computer goes with its settings (they alone would leave it stopped).
+      expect(fs.existsSync(path.join(next, 'connector-preview'))).toBe(true);
       expect(activation).toEqual({ left: [], retry: false }); expect(listed(next).map((item) => item.id)).toEqual([other, computer, passedOn]);
       // The old folder keeps no pairing to come back from, and a second start does not take one written there since.
       expect(fs.existsSync(path.join(active, 'remote-devices.json'))).toBe(false); expect(listed(active)).toEqual([]);

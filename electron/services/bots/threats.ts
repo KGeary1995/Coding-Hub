@@ -122,6 +122,7 @@ export function redactSecrets(text: string): { text: string; redacted: number } 
  */
 const OUTGOING: [RegExp, string][] = [
   [/(?<![\w+.-])([a-z][a-z0-9+.-]{1,20}:\/\/[^/\s:@]{0,200}):(?!\d{1,5}\/)[^\s@]{1,500}@/gi, '$1:[redacted]@'],
+  [/(\bAuthorization["'`]?\s{0,5}[:=]\s{0,5}["'`]?Basic)\s{1,5}[A-Za-z0-9+/_-]{4,}={0,2}/gi, '$1 [redacted]'],
   [/\b(Basic)\s+(?=[A-Za-z0-9+/]{0,200}[0-9=])[A-Za-z0-9+/]{8,}={0,2}/gi, '$1 [redacted]'], [/\bwhsec_[A-Za-z0-9+/=]{10,}/g, '[redacted]'],
   [/((?:api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|token|secret|passw(?:or)?d|passphrase|pwd|(?<![a-z])pass|credential)[\w-]{0,50}["'`*]{0,3}\s{0,5}[:=|]\s{0,5}\*{0,2}\s{0,3})(["'`])(?!\[redacted)[^"'`\n]{4,300}\2/gi, '$1$2[redacted]$2'],
   [/((?:api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|token|secret|credential)[\w-]{0,50}["'`*]{0,3}\s{0,5}[:=|]\s{0,5}\*{0,2}\s{0,3})(?=[^\s"'`,;|]{0,200}\d)[^\s"'`,;|]{8,}/gi, '$1[redacted]'],
