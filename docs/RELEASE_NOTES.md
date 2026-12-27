@@ -1,5 +1,17 @@
 ## What's new
 
+1.115.0 lets you start an agent in its own copy of a project from your phone or another computer.
+
+**Phone and other computers**
+
+- **Its own copy.** Tap **+** on the phone and choose **Where it works**: the project folder, or its own copy (a Git worktree), so it never touches the files another channel is changing. It works for Claude Code, Codex, Gemini and agents you added, and for an empty channel too. New channel on the computer offers the same when you start one on another computer. Both computers need this version.
+- **You need not wait with the phone open.** Making a copy can take minutes where a project's packages are installed. Lock the phone, or press **Start** again: it uses the same copy and never makes a second one.
+- **From the last commit.** Changes not committed yet are not in the copy. It is offered for projects in a Git repository, and one with no commit yet is told so in plain words.
+- **Look at a copy's work from the phone.** Its changes, files and **Ship** open under **Project**, also for a task's worktree. Until now the phone refused them, as copies are kept in Trace's own folder. The rest of that folder stays closed to phones and other computers.
+- **Copies have names.** They are listed as "site (copy 1a2b)" instead of a long ID.
+
+Trace plugins and agents of your own are still added only on the computer itself, because both add programs that run there.
+
 1.114.0 shows when a model or effort you change during a reply begins to count, for Claude Code, Codex and Gemini.
 
 **Chats**
