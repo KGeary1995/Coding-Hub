@@ -114,13 +114,18 @@ async function sidebar(page, shown) {
     await page.evaluate(() => (document.activeElement)?.blur());
     await page.keyboard.press('g'); await page.keyboard.press('u');
     await page.getByRole('heading', { name: 'Usage', exact: true }).waitFor();
+    // System health reads this computer: memory and the processor on every system, and the programs, with a share of the processor from their second list.
+    await page.keyboard.press('g'); await page.keyboard.press('y'); await page.getByRole('heading', { name: 'System health', exact: true }).waitFor();
+    const reading = (label) => page.locator('.tr-health-card').filter({ has: page.getByRole('heading', { name: label, exact: true }) }).locator('header strong');
+    await reading('Memory (RAM)').filter({ hasText: /^[\d.,]+ (GB|MB)$/ }).waitFor(); await reading('Processor').filter({ hasText: /^\d+%$/ }).waitFor();
+    if (process.platform !== 'linux') { await page.locator('[data-use="trace"] td').nth(1).filter({ hasText: /^[\d.]+ (GB|MB)$/ }).waitFor(); await page.locator('[data-use="trace"] td').nth(2).filter({ hasText: /^[\d.]+%$/ }).waitFor(); }
     await page.keyboard.press('g'); await page.keyboard.press('w');
     await page.locator('.session-tile').first().waitFor();
     // Simple mode (1.38.0): AI coaching and Verification join the pages in More (in the menu itself, 1.31.5) once Settings →
     // Show advanced tools is on. The button names the page it is on. Search is in no menu.
     const pages = async () => { await page.getByRole('button', { name: 'More', exact: true }).click(); return page.getByRole('menuitem').allTextContents(); };
     // The everyday pages are in sight, each a click away; Projects is the heading of its list.
-    assert.deepEqual(await page.locator('.tr-sidebar').getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('aria-label') ?? link.textContent)), ['Trace home', 'Tasks', 'Changes', 'Files', 'Bots', 'Usage', 'Session history', 'Projects']);
+    assert.deepEqual(await page.locator('.tr-sidebar').getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('aria-label') ?? link.textContent)), ['Trace home', 'Tasks', 'Changes', 'Files', 'Bots', 'Usage', 'Session history', 'System health', 'Projects']);
     assert.deepEqual(await pages(), ['Help and shortcuts']);
     await page.keyboard.press('Escape'); await showAdvanced(page);
     assert.deepEqual(await pages(), ['AI coaching', 'Verification profiles', 'Help and shortcuts']);

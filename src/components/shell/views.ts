@@ -1,4 +1,4 @@
-import { Bot, ChartColumn, ClipboardList, Files, FileDiff, GraduationCap, History, ListChecks, type LucideIcon } from 'lucide-react';
+import { Activity, Bot, ChartColumn, ClipboardList, Files, FileDiff, GraduationCap, History, ListChecks, type LucideIcon } from 'lucide-react';
 import { openProject } from '../../state/projects';
 import { showNew } from '../../state/sidebar';
 import { useWorkspaceStore, type NavigationView } from '../../state/workspace-store';
@@ -10,6 +10,7 @@ import { useWorkspaceStore, type NavigationView } from '../../state/workspace-st
 export const PAGES: PageView[] = [
   { view: 'tasks', label: 'Tasks', icon: ClipboardList }, { view: 'diff', label: 'Changes', icon: FileDiff }, { view: 'files', label: 'Files', icon: Files }, { view: 'bots', label: 'Bots', icon: Bot },
   { view: 'usage', label: 'Usage', icon: ChartColumn }, { view: 'history', label: 'Session history', short: 'History', icon: History },
+  { view: 'health', label: 'System health', icon: Activity },
 ];
 export interface PageView { view: NavigationView; label: string; short?: string; icon: LucideIcon }
 /**

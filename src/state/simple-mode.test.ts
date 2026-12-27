@@ -9,7 +9,7 @@ describe('simple mode', () => {
     expect(shownViews(MORE_VIEWS, true).map((item) => item.label)).toEqual(['AI coaching', 'Verification profiles']);
     expect(ADVANCED_VIEWS).not.toContain('settings');
     // The everyday ones are in sight, not in a menu.
-    expect(PAGES.map((item) => item.label)).toEqual(['Tasks', 'Changes', 'Files', 'Bots', 'Usage', 'Session history']); expect(shownViews(PAGES, false)).toEqual(PAGES);
+    expect(PAGES.map((item) => item.label)).toEqual(['Tasks', 'Changes', 'Files', 'Bots', 'Usage', 'Session history', 'System health']); expect(shownViews(PAGES, false)).toEqual(PAGES);
   });
   it('has the search in no menu: it is the command field’s', () => { expect(MORE_VIEWS.map((item) => item.view)).not.toContain('search'); expect(MORE_VIEWS.map((item) => item.view)).not.toContain('settings'); });
   it('keeps Agent setup\'s views as names that open their place in Settings', () => {

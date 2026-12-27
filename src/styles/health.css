@@ -1,0 +1,54 @@
+/* System health: four live charts of one hue, then what fills the memory. The agents' own colours only say whose it is. */
+.tr-health { --tr-page-max: 1120px; }
+.tr-health-verdict { display: flex; align-items: center; gap: 16px; }
+.tr-health-verdict > svg { flex: none; color: var(--tr-success); }
+.tr-health-verdict:is(.busy, .low) > svg { color: var(--tr-warning); }
+.tr-health-verdict > div { flex: 1; min-width: 0; }
+.tr-health-verdict strong { font: var(--tr-t-heading); color: var(--tr-fg-strong); }
+.tr-health-verdict p { margin: 0; color: var(--tr-fg-muted); }
+.tr-health-verdict > .button { flex: none; }
+.tr-health-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 24px 0 12px; }
+.tr-health-head small, .tr-health-disk { color: var(--tr-fg-dim); font: var(--tr-t-small); }
+.tr-health-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.tr-health-card > header { display: flex; align-items: center; gap: 8px; color: var(--tr-fg-dim); }
+.tr-health-card h3 { margin: 0; font: var(--tr-t-control); color: var(--tr-fg-muted); }
+.tr-health-card header strong { margin-left: auto; font: 600 20px/24px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.tr-health-card > p { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.tr-health-plot { position: relative; height: 72px; margin: 12px 0 8px; }
+.tr-health-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.tr-health-plot .grid { stroke: var(--tr-line-faint); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.tr-health-plot .line { fill: none; stroke: var(--tr-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.tr-health-plot .area { fill: var(--tr-accent); opacity: .1; }
+.tr-health-plot > i { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--tr-line-strong); pointer-events: none; }
+.tr-health-plot > span { position: absolute; top: -6px; padding: 4px 8px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-small); background: var(--tr-bg); color: var(--tr-fg-strong); font: var(--tr-t-small); white-space: nowrap; pointer-events: none; transform: translateX(8px); }
+.tr-health-plot > span.left { transform: translateX(calc(-100% - 8px)); }
+.tr-health-disk { margin: 12px 0 0; } .tr-health-disk b { color: var(--tr-fg-strong); font-weight: 600; }
+/* One whole split into parts: the gap between them is the page's own colour, and free memory is an empty part. */
+.tr-health-fill { display: flex; gap: 2px; height: 28px; }
+.tr-health-fill i { --tone: var(--tr-fg-faint); flex: 1 1 0; min-width: 3px; border-radius: 4px; background: var(--tone); }
+.tr-health-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 12px 0 16px; padding: 0; list-style: none; color: var(--tr-fg-muted); font: 400 13px/18px var(--tr-font-ui); }
+.tr-health-legend li { display: inline-flex; align-items: center; gap: 8px; }
+.tr-health-legend i { --tone: var(--tr-fg-faint); width: 10px; height: 10px; border-radius: 3px; background: var(--tone); }
+.tr-health-legend b { color: var(--tr-fg-strong); font-weight: 600; font-variant-numeric: tabular-nums; }
+:is(.tr-health-fill, .tr-health-legend) i.claude { --tone: var(--tr-ch-claude); }
+:is(.tr-health-fill, .tr-health-legend) i.codex { --tone: var(--tr-ch-codex); }
+:is(.tr-health-fill, .tr-health-legend) i.gemini { --tone: var(--tr-ch-gemini); }
+:is(.tr-health-fill, .tr-health-legend) i.custom { --tone: var(--tr-ch-custom); }
+:is(.tr-health-fill, .tr-health-legend) i.shell { --tone: var(--tr-ch-shell); }
+:is(.tr-health-fill, .tr-health-legend) i.model { --tone: var(--tr-ch-planner); }
+:is(.tr-health-fill, .tr-health-legend) i.trace { --tone: var(--tr-fg-muted); }
+:is(.tr-health-fill, .tr-health-legend) i.other { --tone: var(--tr-meter-off-line); }
+:is(.tr-health-fill, .tr-health-legend) i.free { background: none; box-shadow: inset 0 0 0 1px var(--tr-line); }
+.tr-health .ui-avatar.claude { --tone: var(--tr-ch-claude); } .tr-health .ui-avatar.codex { --tone: var(--tr-ch-codex); } .tr-health .ui-avatar.gemini { --tone: var(--tr-ch-gemini); }
+.tr-health .ui-avatar.custom { --tone: var(--tr-ch-custom); } .tr-health .ui-avatar.shell { --tone: var(--tr-ch-shell); } .tr-health .ui-avatar.model { --tone: var(--tr-ch-planner); } .tr-health .ui-avatar:is(.trace, .other) { --tone: var(--tr-fg-dim); }
+.tr-health-list { overflow-x: auto; }
+.tr-health-list td > div { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.tr-health-list td > div > span:last-child { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.tr-health-list :is(strong, .tr-health-name) { max-width: 60ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.tr-health-name { padding: 0; border: 0; background: none; text-align: left; } .tr-health-name:hover { text-decoration: underline; }
+.tr-health-list small { color: var(--tr-fg-dim); font: var(--tr-t-small); }
+.tr-health-list .num { white-space: nowrap; font-variant-numeric: tabular-nums; } .tr-health-list .act { width: 104px; text-align: right; }
+.tr-health-freezes { margin: 0; padding: 0; list-style: none; }
+.tr-health-freezes li { display: flex; gap: 16px; padding: 8px 0; border-top: 1px solid var(--tr-line-faint); color: var(--tr-fg-muted); font: 400 13px/18px var(--tr-font-ui); }
+.tr-health-freezes time { width: 96px; color: var(--tr-fg-dim); font-variant-numeric: tabular-nums; }
+@container shell (max-width: 860px) { .tr-health-charts { grid-template-columns: minmax(0, 1fr); } }

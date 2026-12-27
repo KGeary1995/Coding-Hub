@@ -25,7 +25,7 @@ Note the time of a freeze, then look for an entry within a few seconds of it:
 (Get-Content "$HOME\.coding-hub\host-health.json" | ConvertFrom-Json).stalls | Select-Object -Last 20
 ```
 
-A stall with no channel starting or ending around it, or many in a row, is worth reporting with those entries. **Settings → Running application → Application stability & crash diagnostics** shows the same record. A freeze with no entry at all, on either side, points outside Trace's processes: the GPU process (its deaths are recorded as `side: "gpu"`), the display driver, or the computer itself.
+A stall with no channel starting or ending around it, or many in a row, is worth reporting with those entries. **Settings → Running application → Application stability & crash diagnostics** shows the same record, and the **System health** page lists today's freezes with whether memory was short then. A freeze with no entry at all, on either side, points outside Trace's processes: the GPU process (its deaths are recorded as `side: "gpu"`), the display driver, or the computer itself.
 
 ### The phone keeps reconnecting
 

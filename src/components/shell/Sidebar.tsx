@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { BellRing, Bot, ChevronRight, CircleHelp, Coins, Ellipsis, FolderPlus, LayoutGrid, Monitor, PanelLeft, Plus, Settings2 } from 'lucide-react';
+import { BellRing, Bot, ChevronRight, CircleHelp, Coins, Ellipsis, FolderPlus, LayoutGrid, Monitor, PanelLeft, Plus, Settings2, TriangleAlert } from 'lucide-react';
 import { botTeams, teamDoing, teamKey, type BotTeam } from '../../../shared/bot-teams';
 import { isDefaultTitle } from '../../../shared/channel-name';
 import { remoteChannelState, STATE_WORDS } from '../../../shared/channel-state';
@@ -20,6 +20,7 @@ import { folderName, refreshWorktrees, useWorktrees } from '../../state/projects
 import { isSettingsView } from '../../state/settings-section';
 import { computerKey, movedProject, needRows, showGrid, showNew, sidebarGroups, stageOf, toggleFolded, toggleSidebar, toggleTucked, useSidebar, withOrder, type NeedRow, type SidebarGroup } from '../../state/sidebar';
 import { shownViews, useAdvanced } from '../../state/simple-mode';
+import { useHealthLevel, useHealthWatch } from '../../state/system-health';
 import { useStartScreen } from '../../state/start-screen';
 import { closable, useRoom } from '../../runtime/finish-channel';
 import { focusSoon } from '../focus-return';
@@ -171,6 +172,7 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
   const places = (key: string) => { const at = shown.indexOf(key); return { move: (before: string | null) => moveTo(key, before), ends: { ...(at > 0 ? { up: shown[at - 1] } : {}), ...(at >= 0 && at < shown.length - 1 ? { down: shown[at + 2] ?? null } : {}) }, drag: markOf(key), onDrag: () => setDrag({ key }) } as const; };
   const computers = useLinkedStore((state) => state.computers).filter((computer) => computer.linked);
   const go = (view: Parameters<typeof setView>[0]) => { useSidebar.setState({ drawer: false }); setView(view); };
+  useHealthWatch(); const level = useHealthLevel((state) => state.level);
   const views = shownViews(MORE_VIEWS, useAdvanced()); const page = views.find((item) => item.view === activeView);
   const more: MenuItem[] = [...views.map(({ view, label, icon: Icon }): MenuItem => ({ label, icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => go(view) })),
     ...(here && stage !== 'new' ? [{ label: 'Show explorer', icon: <PanelLeft size={16} aria-hidden="true" />, role: 'menuitemcheckbox' as const, checked: explorer, onSelect: onToggleExplorer }] : []),
@@ -186,7 +188,7 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
     <div className="tr-side-new">
       <button type="button" className="tr-side-start" aria-current={here && stage === 'new' ? 'page' : undefined} disabled={!room && !other} title={room ? undefined : full} onClick={() => showNew()}><Plus size={16} aria-hidden="true" /><span>New channel</span><kbd aria-hidden="true">{keyCap('N')}</kbd></button>
     </div>
-    <nav className="tr-side-pages" aria-label="Pages">{PAGES.map(({ view, label, short, icon: Icon }) => <a key={view} href={`#${view}`} draggable={false} aria-label={short ? label : undefined} title={short ? label : undefined} aria-current={activeView === view ? 'page' : undefined} onClick={(event) => { event.preventDefault(); go(view); }}><Icon size={16} aria-hidden="true" /><span>{short ?? label}</span></a>)}</nav>
+    <nav className="tr-side-pages" aria-label="Pages">{PAGES.map(({ view, label, short, icon: Icon }) => <a key={view} href={`#${view}`} draggable={false} aria-label={short || view === 'health' ? label : undefined} aria-description={view === 'health' && level === 'low' ? 'This computer is short of memory' : undefined} title={short ? label : undefined} aria-current={activeView === view ? 'page' : undefined} onClick={(event) => { event.preventDefault(); go(view); }}><Icon size={16} aria-hidden="true" /><span>{short ?? label}</span>{view === 'health' && level === 'low' && <span className="tr-side-low"><TriangleAlert size={12} aria-hidden="true" />Low memory</span>}</a>)}</nav>
     <NeedsGroup rows={needs} sessions={sessions} names={names} />
     <nav ref={list} className="tr-side-list" aria-label="Projects and channels" onDragOver={(event) => { if (!drag) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; const before = dropAt(event.clientY); if (before !== drag.before) setDrag({ ...drag, before }); }}
       onDragLeave={(event) => { if (drag && !event.currentTarget.contains(event.relatedTarget as Node | null)) setDrag({ key: drag.key }); }} onDrop={(event) => { if (!drag) return; event.preventDefault(); moveTo(drag.key, dropAt(event.clientY)); setDrag(null); }} onDragEnd={() => setDrag(null)}>

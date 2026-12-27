@@ -120,6 +120,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await startChat(page,'Fixture ACP','hello acp');const acpSession=await page.locator('.session-tile').filter({hasText:'Fixture ACP'}).getAttribute('data-session');const acpTile=page.locator(`.session-tile[data-session="${acpSession}"]`);
     const acpBox=acpTile.getByRole('textbox',{name:'Message to Fixture ACP',exact:true});await page.waitForFunction(()=>[...document.querySelectorAll('.session-tile textarea')].some((box)=>box.getAttribute('aria-label')==='Message to Fixture ACP'&&!box.disabled));
     await acpTile.locator('.chat-message.assistant').filter({hasText:/ACP edits fx-small got: hello acp \(mcp: coding-hub-memory/}).waitFor();
+    // System health lists a running channel under its own agent and opens it by its name. Programs are not listed on Linux.
+    if(process.platform!=='linux'){await openView(page,'System health');const use=page.locator('[data-use="custom"]');await use.locator('td').nth(1).filter({hasText:/^[\d.]+ (GB|MB)$/}).waitFor();await use.getByRole('button',{name:/^Stop /}).waitFor();await use.locator('.tr-health-name').click();await acpTile.waitFor();await openView(page,'Workspace');}
     await acpTile.getByRole('button',{name:'Round Table: add agents',exact:true}).click();const acpSetup=page.locator('dialog.table-setup');await acpSetup.waitFor();
     await acpSetup.getByLabel('Seat 2 agent',{exact:true}).selectOption('custom:fixture-acp');assert.equal(await acpSetup.getByLabel('Seat 2 name',{exact:true}).getAttribute('placeholder'),'Fixture ACP 2');
     await acpSetup.getByRole('button',{name:'Start Round Table',exact:true}).click();await acpSetup.waitFor({state:'detached',timeout:60000});

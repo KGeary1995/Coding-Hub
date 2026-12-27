@@ -129,6 +129,7 @@ export function CommandMenu() {
       { id: 'history', label: 'Open session history', run: go('history') },
       { id: 'files', label: 'Browse project files', run: go('files') },
       { id: 'usage', label: 'Review token usage', run: go('usage') },
+      { id: 'health', label: 'Open system health', run: go('health') },
       { id: 'memory', label: 'Open shared memory', run: go('memory') },
       { id: 'rules', label: 'Edit shared rules', run: go('rules') },
       { id: 'connectors', label: 'Manage MCP servers', run: go('connectors') },

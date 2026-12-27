@@ -99,6 +99,7 @@ import { EditorBridge, installVSCodeExtension, vscodeStatus } from './services/e
 import { Plugins, type PluginContext } from './services/plugins/plugins';
 import { PluginApi } from './services/plugins/plugin-api';
 import type { PluginEventName } from '../shared/plugins';
+import { SystemMonitor, type Tracked } from './services/workbench/system-health';
 import { gpuCrashWindows, HostHealth, mainStalls, pruneCrashDumps, timed } from './services/storage/host-health';
 import { warmProcessList } from './services/cli/windows-tree';
 import { clearAttachments, saveAttachment } from './services/chat/attachments';
@@ -179,6 +180,7 @@ const systemCipher: SecretCipher = { available: () => safeStorage.isEncryptionAv
 // Backups of configuration and instruction files Trace edits go here, never beside the file.
 setBackupRoot(storageRoot);
 let hostHealth: HostHealth | null = null;
+let systemHealth: SystemMonitor | null = null;
 process.on('uncaughtExceptionMonitor', (_error, origin) => hostHealth?.record('host-uncaught-exception', origin));
 app.on('child-process-gone', (_event, details) => {
   if (details.reason === 'clean-exit') return;
@@ -1937,6 +1939,10 @@ else app.whenReady().then(() => {
       return { ...run, name: bot?.name || run.engine + ' · PID ' + run.pid, bot: bot?.botId };
     });
   };
+  // The page names the window's own channels itself; the name here is for what has no channel there (a bot's chat).
+  const trackedPrograms = (): Tracked[] => [{ id: 'trace', kind: 'trace', pid: process.pid, name: 'Trace itself' }, ...(background?.pid ? [{ id: 'trace', kind: 'trace' as const, pid: background.pid, name: 'Trace itself' }] : []),
+    ...impacts().map((run): Tracked => ({ id: run.sessionId, kind: 'channel', pid: run.pid, name: run.bot ? run.name : '', engine: run.engine, sessionId: run.sessionId }))];
+  systemHealth = new SystemMonitor({ tracked: trackedPrograms, stalls: () => hostHealth?.report().stalls ?? [], folder: storageRoot }); systemHealth.start();
   const updateSummary = () => impacts().map(r => '\n' + r.name + ' — ' + r.update).join('');
   const objectiveAccounts = () => claudeProfiles.all().filter(p => !p.provider || p.provider === 'claude' || p.provider === 'codex')
     .map(p => ({ name: p.name, id: p.id, provider: p.provider ?? 'claude' }));
@@ -2483,6 +2489,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'claude-models') return claudeCatalog(payload);
     if (action === 'codex-models') return modelCatalog.execute(payload);
     if (action === 'gemini-models') return modelCatalog.gemini(payload);
+    if (action === 'system-health') { const { range } = z.object({ action: z.literal('system-health'), range: z.enum(['live', 'hour', 'day']).optional() }).strict().parse(payload); if (!systemHealth) throw new HubError('HOST_STARTING', 'Wait for Trace to finish starting.'); return range ? systemHealth.read(range) : { level: systemHealth.current }; }
     if (action === 'host-health') { z.object({ action: z.literal('host-health') }).strict().parse(payload); return hostHealth!.report(); }
     // Once: the window shows it as a notice (Toasts.tsx), also when it first opens long after a start in the tray.
     if (action === 'control-notice') { z.object({ action: z.literal('control-notice') }).strict().parse(payload); const text = controlNotice; const start = notStarted; controlNotice = null; notStarted = null; return text ? { message: text, ...(start ? { start } : {}) } : null; }
@@ -2994,7 +3001,7 @@ app.on('before-quit', (event) => {
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
-    try { mainStalls.stop(); bots?.close(); botChats?.stop(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); connector?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
+    try { mainStalls.stop(); systemHealth?.stop(); bots?.close(); botChats?.stop(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); connector?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
       // From here every quit passes before-quit: this one's own, Windows' updater's (updates.quitting) and Squirrel's on a Mac.
       quitReady = true;

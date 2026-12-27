@@ -23,6 +23,10 @@
 .tr-side-pages > a > svg { flex: none; color: var(--tr-fg-dim); }
 .tr-side-pages > a:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
 .tr-side-pages > a[aria-current="page"] { background: var(--tr-raised); color: var(--tr-fg-strong); }
+/* An odd one at the end has the whole line, and room for its word. */
+.tr-side-pages > a:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.tr-side-low { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--tr-warning); font: 600 12px/16px var(--tr-font-ui); }
+.tr-side-pages .tr-side-low > svg { color: inherit; }
 
 /* What needs the person stays in view while the projects scroll under it; many of them scroll by themselves. */
 .tr-side-needing { flex: none; max-height: 40%; padding: 8px 12px 0; overflow-y: auto; overscroll-behavior: contain; }

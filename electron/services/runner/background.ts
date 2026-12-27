@@ -19,6 +19,9 @@ export class BackgroundRunner implements HeldTerminals {
   private left = new Map<string, RunnerTerminal>(); private listed: Promise<void> | null = null;
   /** Those taken up, until given back (a start cancelled after take: giveBack). */
   private taken = new Map<string, RunnerTerminal>();
+  private running = 0;
+  /** The runner's own process while one answers, for System health. */
+  get pid(): number | null { return this.client ? this.running : null; }
   /** Extra details kept with each terminal (hook tokens), and given back when it is taken up. */
   meta?: (meta: HeldMeta) => Record<string, unknown>;
   onProblem?: (message: string) => void;
@@ -187,7 +190,7 @@ export class BackgroundRunner implements HeldTerminals {
     const { client, welcome } = found;
     // Its terminals ended with it: none is left to take up (a runner started later numbers its own from 1 again).
     client.onLost = () => { if (this.client === client) { this.client = null; this.left.clear(); this.taken.clear(); this.onProblem?.('The background runner stopped, and the channels it held ended with it.'); } };
-    this.client = client; if (welcome.home) this.home = welcome.home;
+    this.client = client; this.running = welcome.pid; if (welcome.home) this.home = welcome.home;
     this.program = welcome.program ?? null; if (!welcome.program && process.platform === 'darwin') void commandLine(welcome.pid).then((line) => { if (this.client === client && line) this.program = line; });
     if (this.newest && !unknown) try { removeOldKits(this.place, [...this.made, ...this.homes]); } catch { /* Tried again next time. */ }
     // The servers' copies are made now, in the answering runner's kit, not at the first channel's start: they are read

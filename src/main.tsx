@@ -20,6 +20,7 @@ import './styles/start.css';
 import './styles/projects.css';
 import './styles/changes.css';
 import './styles/usage.css';
+import './styles/health.css';
 import './styles/tasks.css';
 import './styles/setup.css';
 import './styles/settings.css';

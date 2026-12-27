@@ -1,5 +1,20 @@
 ## What's new
 
+1.116.0 adds System health, a live view of what your computer is using, and makes New channel one button.
+
+**System health**
+
+- **See what is using your computer.** System health, in the sidebar, shows memory, graphics memory, processor and graphics live, over 2 minutes, 1 hour or 24 hours, with the free disk space.
+- **By channel.** Below that is how much memory each Claude Code, Codex, Gemini and terminal channel uses, with programs that run models on your computer, Trace itself, and everything else. **Stop** beside a channel ends it and keeps its chat.
+- **When memory runs short,** "Low memory" shows in the sidebar, and one button stops the agents that have been idle for 10 minutes or more. It leaves those that are working or waiting for you, plain terminals and Round Tables.
+- **Freezes.** It also lists the times Trace stopped responding today, and whether memory was short then.
+- **Macs and PCs differ.** A Mac has no separate graphics memory, so it shows how much of the RAM graphics uses. On a PC with an NVIDIA card it shows the card's own memory and temperature. The graphics readings have not been tried on a real PC graphics card yet.
+
+**New channel**
+
+- **One button.** New channel now asks what kind you want: **Chat**, **Terminal** or **Round Table**. The arrow beside it is gone. It always opens on Chat, so a chat takes no more clicks than before.
+- **A chat starts with your first message.** The empty chat the old menu offered is gone.
+
 1.115.0 lets you start an agent in its own copy of a project from your phone or another computer.
 
 **Phone and other computers**

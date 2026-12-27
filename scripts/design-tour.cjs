@@ -47,7 +47,7 @@ const realUsage = flag('real-usage') !== undefined;
 const SETTINGS_SECTIONS = [['agents', 'Agents'], ['accounts', 'Accounts'], ['memory', 'Memory and rules'], ['tools', 'Tools'], ['tasks', 'Tasks and checks'], ['devices', 'Phone and computers'], ['alerts', 'Alerts and budget'], ['appearance', 'Appearance and keyboard'], ['starting', 'Starting and quitting'], ['about', 'Updates and support'], ['data', 'Backup and data']];
 /** The letters a long view's shots end in, top to bottom. */
 const PARTS = 'abcdefghij';
-const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history', 'Session history'], ['23-usage', 'Usage'], ['24-projects', 'Projects'], ['25-bots', 'Bots'],
+const VIEWS =[['20-files', 'Files'], ['21-tasks', 'Tasks'], ['22-session-history', 'Session history'], ['23-usage', 'Usage'], ['23-system-health', 'System health'], ['24-projects', 'Projects'], ['25-bots', 'Bots'],
   ['26-shared-memory', 'Shared memory'], ['30-settings', 'Settings'], ['35-ai-coaching', 'AI coaching'], ['36-verification-profiles', 'Verification profiles']];
 
 (async () => {
