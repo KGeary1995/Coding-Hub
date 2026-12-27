@@ -67,7 +67,7 @@ export interface RemoteDevice { id: string; name: string; createdAt: string; las
 /** `computer`: this computer's sync identity, so a phone can tell its channels from those passed on by linked computers. */
 /** `agents`: the custom agents turned on there, for + Channel (1.40.0; absent from older computers). */
 /** `engines`: the built-in engines used on that computer (Settings → Agents; absent from an older Trace, which offers all three). */
-export interface RemoteMe { id: string; name: string; kind: RemoteDeviceKind; canRun: boolean; computer: string | null; agents?: AgentLook[]; engines?: CLIEngine[]; /** That computer starts work in one step (POST /api/channel-start); absent from an older Trace. */ starts?: true }
+export interface RemoteMe { id: string; name: string; kind: RemoteDeviceKind; canRun: boolean; computer: string | null; agents?: AgentLook[]; engines?: CLIEngine[]; /** That computer starts work in one step (POST /api/channel-start); absent from an older Trace. */ starts?: true; /** That computer passes a phone's changes on to its linked computers' channels, and takes Undo last turn (POST /api/undo); absent from an older Trace. */ manages?: true }
 /**
  * A chat channel's recent events (the stream's `chat-replay` event): its current run's last
  * 300 events or 2 MB, streamed text folded into its finished message. `runId` is null when nothing was kept.

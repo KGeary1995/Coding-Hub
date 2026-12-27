@@ -1,3 +1,4 @@
+import type { UndoAnswer, UndoRequest } from '../shared/undo';
 import type { RemoteAssistants } from '../shared/connector';
 import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteMe, RemoteProject, RemoteStart } from '../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../shared/chat';
@@ -44,7 +45,7 @@ export const activeTarget = () => active;
 export async function api(path: string, init: RequestInit = {}, target: Target = active) {
   const response = await fetch(target.base + path, { ...init, headers: { ...init.headers, Authorization: `Bearer ${target.key() ?? ''}`, 'Content-Type': 'application/json' } });
   if (response.status === 401) { if (target.id) { siblings.remove(target.id); throw new Unpaired(false); } token.clear(); throw new Unpaired(); }
-  if (!response.ok) throw Object.assign(new Error((await response.json().catch(() => ({})) as { error?: string }).error ?? 'The computer did not accept the request.'), { status: response.status });
+  if (!response.ok) { const said = await response.json().catch(() => ({})) as { error?: string; code?: string }; throw Object.assign(new Error(said.error ?? 'The computer did not accept the request.'), { status: response.status, code: said.code }); }
   return response;
 }
 
@@ -186,10 +187,12 @@ export const channelSettings = async (sessionId: string) => await (await api(`/a
 export const changeChannel = async (change: RemoteChannelChange) => await (await api('/api/channel-settings', { method: 'POST', body: JSON.stringify(change) })).json() as RemoteChannelSettings;
 /** Adds a channel on this computer: a terminal channel, or Claude chat / Codex chat with `chat`. */
 export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string, directory?: string) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}), ...(directory ? { directory } : {}) }) }); };
+/** Undo last turn of a channel, as its tile does it (shared/undo.ts). A refusal's `code` is UNDO_STALE when the files changed after the question. */
+export const undoTurn = async <T extends UndoAnswer>(request: UndoRequest) => await (await api('/api/undo', { method: 'POST', body: JSON.stringify(request) })).json() as T;
 /** Starts work in one step: a new channel for the agent in the project, given the request. */
 export const startWork = async ({ sessionId, ...work }: RemoteStart) => { await api('/api/channel-start', { method: 'POST', body: JSON.stringify({ id: sessionId, ...work }) }); };
-/** The projects the computer lists for a new channel (full folders); none from a Trace that has no such list (it answers 404), where a channel opens as it always did. */
-export const projects = async (): Promise<RemoteProject[]> => { try { const body = await (await api('/api/projects')).json() as { projects?: RemoteProject[] }; return Array.isArray(body.projects) ? body.projects.filter((item) => typeof item?.directory === 'string' && typeof item.name === 'string') : []; } catch { return []; } };
+/** The projects the computer lists for a new channel (full folders), or with `sessionId` those of the computer that channel runs on; none from a Trace that has no such list (it answers 404), where a channel opens as it always did. */
+export const projects = async (sessionId?: string): Promise<RemoteProject[]> => { try { const body = await (await api(sessionId ? `/api/projects?sessionId=${encodeURIComponent(sessionId)}` : '/api/projects')).json() as { projects?: RemoteProject[] }; return Array.isArray(body.projects) ? body.projects.filter((item) => typeof item?.directory === 'string' && typeof item.name === 'string') : []; } catch { return []; } };
 
 /** An open event stream: when it last heard from its computer, which one that is, and how to replace it. */
 interface OpenStream { heard: number; restart: () => void; target: Target }

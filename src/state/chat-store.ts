@@ -4,7 +4,6 @@ import { joinMessages } from '../../shared/attached-files';
 import { answersOf, isSideChat, STOP_SAID, STOPPED, SUBAGENT_STEPS, thumbnailsOf, withImageCount, type StopBy, type ChatBlock, type ChatEnvelope, type ChatEvent, type ChatImage, type RoundTableState, type SubagentStep } from '../../shared/chat';
 import { leadAddressed } from '../../shared/table-seats';
 import { knownCommands, type ChatCommand } from '../../shared/chat-commands';
-import { undoNoteSent } from './undo-store';
 
 /** What a chat channel's thread holds, in order. `order` is when an item was added, counted across every thread, so a
  * Round Table can merge two agents' threads in time. Tool results are kept by tool call and shown on its card. */
@@ -121,8 +120,6 @@ export function flushChatDeltas(sessionId?: string) {
  * with no line about it, and a message of the person's shown while it started keeps its working state.
  */
 export function chatStarted(sessionId: string, runId: string, resumed: boolean, agent = 'The agent', quiet = false) {
-  // A new conversation has no last reply: an Undo or Redo its agent was never told of is not said to it (/clear, a fresh restart).
-  if (!resumed) undoNoteSent(sessionId);
   if (quiet) { update(sessionId, (current) => resumed ? { ...current, runId, model: null, effort: undefined, suggestion: null } : { ...EMPTY, runId }); return; }
   update(sessionId, (current) => resumed && current.items.length
     ? { ...current, runId, model: null, effort: undefined, busy: false, suggestion: null, items: [...current.items, { kind: 'notice', order: ++counter, id: nextId(), text: `Restarted. ${agent} continues this conversation.`, error: false }] }

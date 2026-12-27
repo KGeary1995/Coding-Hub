@@ -498,10 +498,10 @@ describe('Chat channels', () => {
   });
 
   it('runs Claude in structured mode: messages with images, streamed replies, approvals in the window, and the waiting state', async () => {
-    const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; let launched: string[] = []; let paused: string | null = null; const askedOf: string[] = [];
+    const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; let launched: string[] = []; let paused: string | null = null; let undone = false; const askedOf: string[] = [];
     const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
       nameAccount: (error, run) => `${error} [${run.engine}]`,
-      refuseSend: (sessionId) => { askedOf.push(sessionId); if (paused) throw Object.assign(new Error(paused), { code: 'BOT_PAUSED' }); },
+      undoNotes: { with: (_id, message) => undone ? 'fail please' : message, told: () => { undone = false; } }, refuseSend: (sessionId) => { askedOf.push(sessionId); if (paused) throw Object.assign(new Error(paused), { code: 'BOT_PAUSED' }); },
       prepareLaunch: (_session, _config, _info, launch) => { launch.args.push('--session-id', 'fixture'); },
       saveAttachment: async (name) => { if (name === 'full disk') throw new Error('ENOSPC'); return `/kept/${name}`; },
       spawnChat: (file, args, options) => { launched = args; return spawnChatProcess(file, args, options); } });
@@ -545,6 +545,11 @@ describe('Chat channels', () => {
     manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'fail please', images: [] });
     await until(() => kinds().includes('done'));
     expect(chats.at(-1)?.event).toEqual({ type: 'done', isError: true, error: 'Fixture failure. [claude]' });
+    // After Undo last turn the agent is told with the next message, from a phone as from the window; the thread shows what was written.
+    chats.length = 0; undone = true;
+    manager.chatRemote({ action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'and now?', images: [] });
+    await until(() => kinds().includes('done')); expect(chats.at(-1)?.event).toMatchObject({ type: 'done', isError: true }); expect(undone).toBe(false);
+    expect(chats.find((chat) => chat.event.type === 'user')?.event).toMatchObject({ text: 'and now?' });
     // A phone cannot type raw keys into a chat; another window cannot use it; an empty message is refused.
     expect(() => manager.writeRemote({ sessionId: session.sessionId, runId: session.runId }, 'y')).toThrow(/chat channel/);
     expect(() => manager.chat(2, { action: 'interrupt', sessionId: session.sessionId, runId: session.runId })).toThrow();

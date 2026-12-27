@@ -116,9 +116,12 @@ export const pastesPicture = (channel: Pick<RemoteChannel, 'engine' | 'chat' | '
 /** The most the computer takes of a pasted picture, and its types (remote-server.ts IMAGE_LIMIT). */
 export const PICTURE_LIMIT = 15 * 1024 * 1024;
 export const pictureProblem = (type: string, size: number) => type !== 'image/png' && type !== 'image/jpeg' ? 'Only PNG and JPEG pictures can be pasted.' : size > PICTURE_LIMIT ? 'That picture is larger than 15 MB.' : size === 0 ? 'That picture is empty.' : null;
-/** A channel may be duplicated when the computer can add a channel of its kind: a custom agent's by its id. */
-export const duplicates = (channel: Pick<RemoteChannel, 'engine' | 'agent' | 'computer'>, phone: { canRun?: boolean; computer?: string | null } | null) =>
-  Boolean(phone?.canRun && (!channel.computer || channel.computer.id === phone.computer) && (channel.engine !== 'custom' || channel.agent?.id));
+/** This phone may start, stop and change a channel: one of this computer's, or a linked computer's when this one passes that on (`manages`, absent from an older Trace). */
+export const changeable = (channel: Pick<RemoteChannel, 'computer'>, phone: { canRun?: boolean; computer?: string | null; manages?: true } | null) =>
+  Boolean(phone?.canRun && (!channel.computer || channel.computer.id === phone.computer || phone.manages));
+/** A channel may be duplicated when its computer can add a channel of its kind: a custom agent's by its id. */
+export const duplicates = (channel: Pick<RemoteChannel, 'engine' | 'agent' | 'computer'>, phone: Parameters<typeof changeable>[1]) =>
+  Boolean(changeable(channel, phone) && (channel.engine !== 'custom' || channel.agent?.id));
 
 /** The conversations whose title, folder or agent holds every word typed (any case); all of them for none. */
 export function filterHistory(items: readonly RemoteHistoryItem[], query: string): RemoteHistoryItem[] {

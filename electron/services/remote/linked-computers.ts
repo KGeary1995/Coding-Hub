@@ -11,7 +11,8 @@ import { dimensions, permissionLevelSchema } from '../../../shared/schemas';
 import { HubError } from '../cli/engine-adapter';
 import { ASK_MS } from '../hub/key-asks';
 import { load, save } from '../workbench/local-store';
-import type { RemoteRelay } from './remote-server';
+import type { ManagedChannel, RemoteRelay } from './remote-server';
+import type { UndoAnswer, UndoRequest } from '../../../shared/undo';
 import { ScreenMirror } from './screen-mirror';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import { agentLook, type AgentLook } from '../../../shared/agent-look';
@@ -49,7 +50,7 @@ type Link = z.infer<typeof linkSchema>;
 /** The most computers one Trace links. */
 export const LINK_LIMIT = 20;
 /** A request the computer answered with an error status: the status is kept, so "not found" is read from it, never from its words. */
-export class LinkFailed extends HubError { constructor(message: string, readonly status: number) { super('LINK_FAILED', message); } }
+export class LinkFailed extends HubError { constructor(message: string, readonly status: number, /** That computer's own code, when it sent one. */ readonly reason?: string) { super('LINK_FAILED', message); } }
 /** A request a computer answered with 404: its Trace is older than the request. Only the status counts, so an error whose own words say "not found" (a missing file, a channel) is not taken for an old Trace. */
 export const isOldTrace = (error: unknown) => error instanceof LinkFailed && error.status === 404;
 /**
@@ -99,6 +100,10 @@ const ROOM_MESSAGE_SCHEMA = z.discriminatedUnion('kind', [z.object({ kind: z.lit
   z.object({ kind: z.literal('work'), id: roomId, at: roomAt, botId: roomId, name: cut(120), request: roomId, state: z.enum(['waiting', 'working', 'done', 'failed', 'stopped']), text: roomText.optional(), routing: z.literal(true).optional().catch(undefined), review: roomId.optional().catch(undefined), from: z.object({ name: cut(120) }).optional().catch(undefined) })]);
 const ROOM_SCHEMA = z.object({ team: z.object({ key: z.string().regex(/^t[0-9a-f]{20}$/), name: cut(120), paused: z.boolean().catch(false), lead: roomId.nullable().catch(null) }), messages: z.array(z.unknown()).max(600), working: z.array(z.object({ botId: roomId, work: roomId, state: z.enum(['waiting', 'working']) })).max(200).catch([]),
   unreadable: z.literal(true).optional().catch(undefined), teamsUnread: z.literal(true).optional().catch(undefined), stopped: z.object({ running: z.boolean(), waiting: z.number().int().min(0).max(10000) }).optional().catch(undefined) });
+/** Another computer's answers about Undo last turn (shared/undo.ts), bounded: its words are shown on this computer's phones. */
+const UNDO_STATUS = z.object({ sessionId: z.string().min(1).max(100), available: z.boolean(), canUndo: z.boolean(), canRedo: z.boolean(), reason: z.string().max(500).optional() });
+const UNDO_PREVIEW = z.object({ files: z.number().int().min(0), others: z.array(z.string().max(20)).max(64), token: z.string().regex(/^[0-9a-f]{64}$/), between: z.boolean().optional() });
+const UNDO_RESULT = z.object({ files: z.number().int().min(0), status: UNDO_STATUS });
 /** Another computer's channel settings (its GET /api/channel-settings, from 1.27): fields it adds later are dropped, long lists cut. */
 const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean(), running: z.boolean(),
   permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(), live: z.boolean().optional().catch(undefined),
@@ -845,6 +850,24 @@ export class LinkedComputers implements RemoteRelay {
     if (!connection) throw new HubError('LINK_CHANNEL', 'That channel’s computer is not connected.');
     await this.seen(connection.link.id, sessionId);
   }
+  /** For a phone of this computer that may start and stop agents: a channel on whichever linked computer runs it, changed there as its tab here changes it. */
+  manage(sessionId: string): ManagedChannel | null {
+    const id = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId))?.link.id; if (!id) return null;
+    return { control: (control) => this.control(id, sessionId, control), settings: () => this.settings(id, sessionId), change: (change) => this.changeSettings(id, change), projects: () => this.projects(id),
+      duplicate: (engine, chat, agent) => this.add(id, engine, chat, agent, undefined, sessionId), undo: (request) => this.undo(id, request) };
+  }
+  /** Undo last turn of a channel there (its POST /api/undo, from 1.110): its answer is checked for what was asked, and its UNDO_STALE is passed on, so the question is asked again. */
+  async undo(id: string, request: UndoRequest): Promise<UndoAnswer> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, 'api/undo', { method: 'POST', body: JSON.stringify(request), signal: AbortSignal.timeout(60000) })).json(); }
+    catch (error) {
+      if (isOldTrace(error)) throw new HubError('LINK_OLD', `Update Trace on ${link.name} to undo a turn there from here.`);
+      if (error instanceof LinkFailed && error.reason === 'UNDO_STALE') throw new HubError('UNDO_STALE', error.message); throw error;
+    }
+    const read = (request.action === 'undo-status' ? UNDO_STATUS : request.action === 'undo-preview' ? UNDO_PREVIEW : UNDO_RESULT).safeParse(body);
+    if (!read.success) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
+    return read.data;
+  }
   relayChatReplay(sessionId: string): ChatReplay | null {
     const connection = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId));
     return connection ? connection.chats.take(sessionId) : null;
@@ -863,7 +886,7 @@ export class LinkedComputers implements RemoteRelay {
     try { response = await this.fetcher(new URL(path, link.url), { ...init, headers: { ...init.headers, Authorization: `Bearer ${link.token}`, 'Content-Type': 'application/json' } }); }
     catch (error) { if ((error as Error).name === 'AbortError') throw error; throw new HubError('LINK_UNREACHABLE', `${link.name} could not be reached.`); }
     if (response.status === 401) throw new HubError('LINK_REVOKED', `${link.name} no longer accepts this computer. Link it again in Settings → Other computers.`);
-    if (!response.ok) throw new LinkFailed((await cappedBody(response, ERROR_LIMIT, link.name).then((body) => body.json(), () => ({})).catch(() => ({})) as { error?: string }).error ?? `${link.name} did not accept the request (${response.status}).`, response.status);
+    if (!response.ok) { const said = await cappedBody(response, ERROR_LIMIT, link.name).then((body) => body.json(), () => ({})).catch(() => ({})) as { error?: string; code?: unknown }; throw new LinkFailed(said.error ?? `${link.name} did not accept the request (${response.status}).`, response.status, typeof said.code === 'string' ? said.code : undefined); }
     return limit === null ? response : cappedBody(response, limit, link.name);
   }
   /** Coalesces status updates for the desktop window. */

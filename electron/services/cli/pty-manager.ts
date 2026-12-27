@@ -343,6 +343,8 @@ export class PtyManager {
       launchConfig?: (sessionId: string, config: ChannelConfig) => ChannelConfig;
       /** Throws (a HubError the person can act on) when a message may not be sent to this chat now: a paused bot's (docs/bots.md, section 21). Approvals and Stop are not asked. */
       refuseSend?: (sessionId: string) => void;
+      /** What the agent is told with a chat's next message after Undo or Redo (undo-notes.ts); every thread shows the message without it. */
+      undoNotes?: { with(sessionId: string, message: string): string; told(sessionId: string): void };
       launchStamp?: (sessionId: string, config: ChannelConfig) => string | undefined;
       /** A sign-in error with the account it is about (shared/accounts.ts nameAccount); any other as it is. */
       nameAccount?: (error: string, run: { engine: string; accountProfileId?: string }) => string;
@@ -735,6 +737,8 @@ export class PtyManager {
       this.runs.set(request.sessionId, run); prepared = null; if (chat) run.config = request.config;
       if (isSideConfig(request.config)) run.side = true;
       if (oneShot) run.oneShot = oneShot;
+      // A new conversation has no last reply: an Undo its agent was never told of is not said to it.
+      if (chat && !resumeId) this.dependencies.undoNotes?.told(session.sessionId);
       if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, pty: held as unknown as NotedChat } : undefined);
       else this.watchTerminal(run);
       // A side question is asked in Claude's plan mode (Codex's read-only sandbox), whatever the channel's permissions: it must not change the files the conversation it came from is working on.
@@ -1249,7 +1253,7 @@ export class PtyManager {
       // A suggestion still being asked for is no longer wanted; this message and its reply are what the next one starts from.
       run.suggesting?.cancel(); run.suggesting = undefined; this.asked(run, request.text);
       this.capSend(run, request.text);
-      run.turnOpen = true; run.stopped = false; run.chat.send(request.text, request.images);
+      run.turnOpen = true; run.stopped = false; run.chat.send(this.dependencies.undoNotes?.with(request.sessionId, request.text) ?? request.text, request.images); this.dependencies.undoNotes?.told(request.sessionId);
       this.said(owner, request, request.text, request.images, remote);
       // Remembered for a Round Table opened later: its newcomers get the latest messages, the person's too (a table's own
       // messages are remembered by the table, so not from `said`).

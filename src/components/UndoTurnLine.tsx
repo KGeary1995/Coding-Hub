@@ -1,18 +1,11 @@
 import { useEffect, useState } from 'react';
 import { LoaderCircle, Redo2, Undo2, X } from 'lucide-react';
-import type { UndoPreview, UndoResult, UndoStatus } from '../../shared/undo';
+import { undoQuestion, undoSaid, type UndoPreview, type UndoResult, type UndoStatus } from '../../shared/undo';
 import { workbench, workbenchAsk } from '../runtime/workbench';
-import { noteUndo, receiveUndo, setUndoNotice, useUndoStore } from '../state/undo-store';
+import { receiveUndo, setUndoNotice, useUndoStore } from '../state/undo-store';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { isChatRun } from '../../shared/types';
 import { ConfirmStep } from './ConfirmStep';
-
-/** The question before Undo or Redo: what happens, how many files change, and who else works in that folder; `changed`: asked again as the files changed after the last one. */
-export function undoQuestion(channel: number, redo: boolean, preview: Omit<UndoPreview, 'token'>, changed = false) {
-  const others = preview.others.length ? ` ${preview.others.join(' and ')} also ${preview.others.length === 1 ? 'works' : 'work'} in this folder; ${preview.others.length === 1 ? 'its' : 'their'} changes go back too.` : '';
-  const question = redo ? 'Put the files back as they were before the undo?' : preview.between ? `Put the files back as they were when CH${channel}'s last turn ended? They were changed since, by you, another channel or a pull, not by that turn.` : `Put the files back as they were before CH${channel}'s last turn?`;
-  return `${changed ? 'The files changed since you were asked, so nothing was changed yet. ' : ''}${question} ${preview.files} ${preview.files === 1 ? 'file changes' : 'files change'}.${others}`;
-}
 
 /** Undo last turn (1.39.0) on an agent's tile: Undo, or Redo after an undo, each asking first with what it changes. */
 export function UndoTurnLine({ sessionId, channel, folder }: { sessionId: string; channel: number; folder: string | null }) {
@@ -36,10 +29,8 @@ export function UndoTurnLine({ sessionId, channel, folder }: { sessionId: string
       const answer = await workbenchAsk<UndoResult>({ action: redo ? 'redo-turn' : 'undo-turn', sessionId, token });
       if (!answer.ok) { if (answer.error.code === 'UNDO_STALE') { setWorking(false); await ask(redo, true); return; } throw new Error(answer.error.message); }
       const result = answer.value; receiveUndo(result.status);
-      // A chat's agent is told with the next message (withUndoNote); a terminal's is told by the person.
-      const session = useWorkspaceStore.getState().sessions.find((item) => item.id === sessionId); const chat = session ? isChatRun(session.config) : false;
-      if (chat) noteUndo(sessionId, redo);
-      setUndoNotice(sessionId, { text: redo ? `Files put back as they were before the undo.${chat ? ' The agent is told with your next message.' : ''}` : chat ? 'Files restored. The agent is told with your next message.' : 'Files restored. Tell the agent if it should try again.', failed: false });
+      const session = useWorkspaceStore.getState().sessions.find((item) => item.id === sessionId);
+      setUndoNotice(sessionId, { text: undoSaid(redo, session ? isChatRun(session.config) : false), failed: false });
     } catch (error) { failed(error); } finally { setWorking(false); }
   }
   if (!status?.available || (!status.canUndo && !status.canRedo && !notice)) return null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { undoQuestion } from './UndoTurnLine';
+import { undoQuestion } from '../../shared/undo';
 
 describe('Undo last turn on a tile', () => {
   it('asks in plain words with the number of files and the other agents in the folder', () => {

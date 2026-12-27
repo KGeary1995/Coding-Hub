@@ -91,6 +91,7 @@ import { EventHooks } from './services/workbench/event-hooks';
 import { AutoChecks } from './services/workbench/auto-checks';
 import { claudeLookOnlyRules, claudeMemoryRules, claudeSafeRules, geminiSafeSettings, LOOK_ONLY_TOOLS } from '../shared/safe-actions';
 import { talksFromDiscord } from '../shared/bot-discord';
+import { UndoNotes } from './services/chat/undo-notes';
 import { heldInput as heldFailure, TurnGate, TurnSnapshots } from './services/repository/turn-snapshots';
 import { PreviewOffers } from './services/workbench/preview-offers';
 import { AppPreview } from './services/workbench/app-preview';
@@ -409,6 +410,8 @@ const turnGate = new TurnGate({
   notStarted: (sessionId) => turnSnapshots.turnNotStarted(sessionId),
   problem: (kind) => hostHealth?.record(kind === 'slow' ? 'turn-snapshot-slow' : 'turn-snapshot-failed'),
 });
+/** What a chat's agent is told with the next message after Undo or Redo, whichever device it comes from. */
+const undoNotes = new UndoNotes();
 /** heldInput (turn-snapshots.ts), its failure kept in the health record. */
 const heldInput = (held: void | Promise<void>) => heldFailure(held, () => { hostHealth?.record('held-input-failed'); });
 /** Chat requests that start a turn. */
@@ -652,6 +655,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   refuseStart: (engine) => agentUpdates?.refuse(engine),
   launchConfig: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchConfig(bot, config) : config; },
   // A paused bot's chat takes no message, nor one just removed (docs/bots.md, section 21); approvals and Stop still reach it.
+  undoNotes,
   refuseSend: (sessionId) => { let why: string | null = null; try { why = bots?.chatRefusal(sessionId) ?? null; } catch { /* Unreadable bots: sent as to any chat. */ } if (why) throw new HubError('BOT_PAUSED', why); },
   nameAccount: accountError,
   launchStamp: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchStamp(bot) : undefined; },
@@ -888,9 +892,9 @@ function channelFolder(sessionId: string) { const saved = storage?.load(); const
 async function forgetUndo(payload: unknown) {
   const request = z.object({ action: z.literal('undo-forget'), sessionId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), directory: z.string().min(1).max(4096).nullable() }).strict().parse(payload);
   if (manager.running().some((run) => run.sessionId === request.sessionId)) throw new HubError('UNDO_BUSY', 'This channel is still running.');
-  await turnSnapshots.forget(request.sessionId, request.directory); return null;
+  undoNotes.told(request.sessionId); await turnSnapshots.forget(request.sessionId, request.directory); return null;
 }
-/** Undo last turn's requests from a tile: its state, what it would change, and Undo or Redo itself (refused while that agent works). */
+/** Undo last turn's requests from a tile or a phone: its state, what it would change, and Undo or Redo itself (refused while that agent works). */
 async function undoRequest(payload: unknown) {
   const request = z.object({ action: z.enum(['undo-status', 'undo-preview', 'undo-turn', 'redo-turn']), sessionId: z.string().min(1).max(100), redo: z.boolean().optional(), token: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict().parse(payload);
   const channel = workspaceChannels().find((item) => item.id === request.sessionId); const folder = channelFolder(request.sessionId);
@@ -905,7 +909,9 @@ async function undoRequest(payload: unknown) {
   if (!request.token) throw new HubError('UNDO_STALE', 'Trace changes files only after showing what Undo or Redo would change. Choose it again to see the question.');
   if (turnSnapshots.busy(request.sessionId)) throw new HubError('UNDO_BUSY', `${channelLabel(request.sessionId).split(' · ')[0]} is still working. Wait until its turn ends, then try again.`);
   if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');
-  return turnSnapshots.restore(channel, folder, request.action === 'redo-turn', request.token);
+  const redo = request.action === 'redo-turn'; const result = await turnSnapshots.restore(channel, folder, redo, request.token);
+  if (channel.chat) undoNotes.add(channel.id, redo);
+  return result;
 }
 /** The memory project (projectMemoryKey) of each of this computer's channels' folders, in tile order, each once. */
 function channelProjects(): { project: string; directory: string }[] {
@@ -2209,7 +2215,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     changeSettings: async (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); const { quietHours, ...preferences } = change;
       if (quietHours !== undefined) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); await bots.execute({ action: 'bot-quiet-hours', quiet: quietHours && { from: quietHours.from, to: quietHours.to, timezone: bots.extra.quiet()?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } }); }
       if (Object.values(preferences).some((value) => value !== undefined)) { hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), preferences) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); } },
-    start: (request) => startWork(request),
+    start: (request) => startWork(request), undo: (request) => undoRequest(request),
     add: (engine, chat, like, agent, directory) => { if (directory && !remoteProjects().some((project) => folderKey(project.directory) === folderKey(directory))) return Promise.reject(new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects. Open it as a project in Trace on the computer first.')); return addChannel(engine, chat, like, agent, directory); }, projects: () => remoteProjects(), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
     chat: async (request) => await turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on

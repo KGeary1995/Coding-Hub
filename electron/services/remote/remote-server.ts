@@ -37,6 +37,7 @@ import { taskSendable } from '../../../shared/task-send';
 import { FROM_PHONE, lastSegment, remoteHistory, remoteMemory, remoteTasks, remoteUsage } from './phone-data';
 import { validQuietHours, type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
 import { CLOCK_TIME } from '../../../shared/bot-notify';
+import type { UndoAnswer, UndoRequest } from '../../../shared/undo';
 import { OTHER_COMPUTERS_PLACE, PHONE_ACCESS_PLACE, WATCH_ONLY } from '../../../shared/settings-index';
 
 /** What the remote needs from the rest of the app: the saved channels, the running CLIs, and a way to type into one. */
@@ -60,6 +61,8 @@ export interface RemoteHost {
   add?(engine: ChannelEngine, chat?: boolean, like?: string, agent?: string, directory?: string): Promise<void>;
   /** Starts work in one step (POST /api/channel-start): the folder and agent are checked before it is asked. */
   start?(request: RemoteStart): Promise<void>;
+  /** Undo last turn of one of this computer's channels (POST /api/undo), as its tile asks for it. */
+  undo?(request: UndoRequest): Promise<UndoAnswer>;
   /** The projects and folders a new channel here may work in, the open project first (bounded; GET /api/projects). A Trace without it lists none: a channel opens in the open project. */
   projects?(): RemoteProject[];
   /**
@@ -182,6 +185,19 @@ export interface RemoteHost {
 const SCREEN_TICKET_MS = 30000; const MAX_SCREENS = 2;
 /** A linked computer that has not asked for this clipboard for this long has closed the screen: its next ask starts afresh. */
 export const CLIPBOARD_PAUSE_MS = 5000;
+/**
+ * What a phone that may start and stop agents does with a linked computer's channel, passed on by this one. That computer
+ * takes each as from this window: it checks the channel, the folder and the confirmation of Full access itself.
+ */
+export interface ManagedChannel {
+  control(control: ChannelControl): Promise<void>;
+  settings(): Promise<RemoteChannelSettings>;
+  change(change: RemoteChannelChange): Promise<RemoteChannelSettings>;
+  /** The projects that computer lists, for the channel's folder. */
+  projects(): Promise<RemoteProject[]>;
+  duplicate(engine: ChannelEngine, chat: boolean, agent?: string): Promise<void>;
+  undo(request: UndoRequest): Promise<UndoAnswer>;
+}
 /** Channels running on linked computers, which this computer passes on to its phones. */
 export interface RemoteRelay {
   /** Each with `computer` set. */
@@ -203,6 +219,8 @@ export interface RemoteRelay {
   relayChat?(request: ChatRequest): Promise<{ path: string } | null | void>;
   /** A linked computer's chat's recent events, as this computer received them; null when none of them runs it. */
   relayChatReplay?(sessionId: string): ChatReplay | null;
+  /** A linked computer's channel, to change it for one of this computer's phones; null when none of them runs it. */
+  manage?(sessionId: string): ManagedChannel | null;
   /** One of this computer's phones looked at a linked computer's channel: its Done clears there. */
   relaySeen?(sessionId: string): Promise<void>;
 }
@@ -341,6 +359,9 @@ export const phoneSettingsSchema = z.object({ useClaude: z.boolean().optional(),
   dailyTokens: z.number().int().min(1).max(1e12).nullable().optional(), dailyCost: z.number().finite().min(0.01).max(1e6).nullable().optional(), limitWarning: z.number().int().min(50).max(99).nullable().optional() }).strict()
   .refine((change) => Object.values(change).some((value) => value !== undefined));
 const controlSchema = z.object({ sessionId: z.string().min(1).max(100), control: z.enum(['start', 'stop', 'restart', 'close']) }).strict();
+const undoToken = z.string().regex(/^[0-9a-f]{64}$/); const undoSession = z.string().min(1).max(100);
+const undoSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('undo-status'), sessionId: undoSession }).strict(), z.object({ action: z.literal('undo-preview'), sessionId: undoSession, redo: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal('undo-turn'), sessionId: undoSession, token: undoToken }).strict(), z.object({ action: z.literal('redo-turn'), sessionId: undoSession, token: undoToken }).strict()]);
 /** A pasted image (PNG or JPEG, base64), at most 15 MB. */
 const IMAGE_LIMIT = 15 * 1024 * 1024;
 const pasteSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), image: z.string().min(8).max(Math.ceil(IMAGE_LIMIT / 3) * 4).regex(/^[A-Za-z0-9+/]+=*$/) }).strict();
@@ -680,7 +701,9 @@ export class RemoteServer {
     if (canRun) this.assistantsChanged();
     return this.status();
   }
-  private me(device: Device): RemoteMe { const kind = device.kind ?? 'phone'; return { id: device.id, name: device.name, kind, canRun: kind === 'computer' || device.canRun === true, computer: this.identity?.id ?? null, ...(this.host.agents ? { agents: this.host.agents() } : {}), ...(this.host.engines ? { engines: this.host.engines() } : {}), ...(this.host.start ? { starts: true as const } : {}) }; }
+  private me(device: Device): RemoteMe { const kind = device.kind ?? 'phone'; return { id: device.id, name: device.name, kind, canRun: kind === 'computer' || device.canRun === true, computer: this.identity?.id ?? null, ...(this.host.agents ? { agents: this.host.agents() } : {}), ...(this.host.engines ? { engines: this.host.engines() } : {}), ...(this.host.start ? { starts: true as const } : {}), ...(this.host.undo ? { manages: true as const } : {}) }; }
+  /** A linked computer's channel a phone changes through this one; null for this computer's own, one nobody runs, and a linked computer's request (it is never given channels this one passes on). */
+  private managed(kind: RemoteDeviceKind, sessionId: string) { return kind === 'phone' && !this.local(sessionId) ? this.relay?.manage?.(sessionId) ?? null : null; }
   /** The device as stored now: a request whose body took a while is judged on the latest permission, or refused if removed. */
   private current(id: string) { return this.devices().find((item) => item.id === id) ?? null; }
   status(): RemoteStatus {
@@ -1355,6 +1378,9 @@ export class RemoteServer {
     // same wherever it is made, so a phone and a linked computer are told them); only a device that may start agents, as for adding.
     if (request.method === 'GET' && url.pathname === '/api/projects') {
       if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      // For another computer's channel: the projects that computer lists.
+      const of = url.searchParams.get('sessionId'); const far = of ? this.managed(kind, of) : null;
+      if (far) try { return this.send(response, 200, { projects: await far.projects() }); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Its projects could not be read.' }); }
       return this.send(response, 200, { projects: this.host.projects?.() ?? [] });
     }
     // A project's repository, its checks and the backups (remote-work.ts): reading and writing both take Can start and stop agents (a folder is named by its full path, as /api/projects lists them); a write that the computer confirms in a pop-up is asked on the device first, and refused here (403) for a watch-only phone whatever it shows.
@@ -1376,6 +1402,12 @@ export class RemoteServer {
       const parsed = addSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid channel.' });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
       if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      // Duplicate of another computer's channel: added there, in its folder, never in one named here.
+      const far = parsed.data.like && !parsed.data.directory ? this.managed(kind, parsed.data.like) : null;
+      if (far) {
+        try { await far.duplicate(parsed.data.engine, parsed.data.chat === true, parsed.data.agent); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The channel could not be added.' }); }
+        return this.send(response, 200, { ok: true });
+      }
       if (!this.host.add) return this.send(response, 409, { error: 'This computer cannot add channels right now.' });
       if (parsed.data.like && !this.local(parsed.data.like)) return this.send(response, 400, { error: 'Unknown channel.' });
       const agent = parsed.data.agent ? this.host.agents?.().find((item) => item.id === parsed.data.agent) : undefined;
@@ -1439,33 +1471,49 @@ export class RemoteServer {
     }
     if (request.method === 'POST' && url.pathname === '/api/control') {
       if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
-      const parsed = controlSchema.safeParse(await this.body(request)); if (!parsed.success || !this.local(parsed.data.sessionId)) return this.send(response, 400, { error: 'Unknown channel.' });
+      const parsed = controlSchema.safeParse(await this.body(request)); const far = parsed.success ? this.managed(kind, parsed.data.sessionId) : null; if (!parsed.success || !far && !this.local(parsed.data.sessionId)) return this.send(response, 400, { error: 'Unknown channel.' });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
       if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
-      if (!this.host.control) return this.send(response, 409, { error: 'This computer cannot start or stop channels right now.' });
-      try { await this.host.control(parsed.data.sessionId, parsed.data.control); }
+      if (!far && !this.host.control) return this.send(response, 409, { error: 'This computer cannot start or stop channels right now.' });
+      try { if (far) await far.control(parsed.data.control); else await this.host.control!(parsed.data.sessionId, parsed.data.control); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The channel could not be changed.' }); }
       return this.send(response, 200, { ok: true });
     }
     // A channel's settings (name, permissions, model, effort), for a phone that may start and stop agents: the same
-    // permission, since they decide how an agent runs. This computer's own channels only.
+    // permission, since they decide how an agent runs. Another computer's channel is read and changed there (managed).
     if (url.pathname === '/api/channel-settings' && (request.method === 'GET' || request.method === 'POST')) {
       if (!this.me(device).canRun) return this.send(response, 403, { error: SETTINGS_REFUSED });
       if (!this.host.channelSettings || !this.host.changeChannel) return this.send(response, 409, { error: 'This computer cannot change channel settings right now.' });
       if (request.method === 'GET') {
-        const sessionId = url.searchParams.get('sessionId') ?? ''; if (!this.local(sessionId)) return this.send(response, 400, { error: 'Unknown channel.' });
+        const sessionId = url.searchParams.get('sessionId') ?? ''; const far = this.managed(kind, sessionId);
+        if (far) try { return this.send(response, 200, await far.settings()); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Its settings could not be read.' }); }
+        if (!this.local(sessionId)) return this.send(response, 400, { error: 'Unknown channel.' });
         const settings = await this.host.channelSettings(sessionId); return settings ? this.send(response, 200, settings) : this.send(response, 400, { error: 'Unknown channel.' });
       }
-      const parsed = channelChangeSchema.safeParse(await this.body(request)); if (!parsed.success || !this.local(parsed.data.sessionId)) return this.send(response, 400, { error: 'Those settings could not be read.' });
+      const parsed = channelChangeSchema.safeParse(await this.body(request)); const far = parsed.success ? this.managed(kind, parsed.data.sessionId) : null; if (!parsed.success || !far && !this.local(parsed.data.sessionId)) return this.send(response, 400, { error: 'Those settings could not be read.' });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
       if (!this.me(now).canRun) return this.send(response, 403, { error: SETTINGS_REFUSED });
       // Full access never asks the agent again: the device asks the person first and says so (an older app that does not is told to update).
       if (parsed.data.permissions === 'full' && parsed.data.confirmFull !== true) return this.send(response, 400, { error: 'Full access has to be confirmed on this device first. Update Trace on it to turn Full access on from here.' });
+      // That computer checks the folder and the confirmation again, so both go with it.
+      if (far) try { return this.send(response, 200, await far.change(parsed.data as RemoteChannelChange)); } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The settings could not be changed.' }); }
       const { confirmFull: _confirmed, ...asked } = parsed.data; let change = asked;
       if (change.directory) { const listed = listedFolder(change.directory, this.host.projects?.() ?? []); if ('refusal' in listed) return this.send(response, 400, { error: listed.refusal }); change = { ...change, directory: listed.directory }; }
       try { await this.host.changeChannel(change); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The settings could not be changed.' }); }
       return this.send(response, 200, (await this.host.channelSettings(parsed.data.sessionId)) ?? { ok: true });
+    }
+    // Undo last turn (shared/undo.ts), as the tile does it: what would change is read first, and Undo and Redo do only that.
+    if (request.method === 'POST' && url.pathname === '/api/undo') {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: WATCH_ONLY }); }
+      const parsed = undoSchema.safeParse(await this.body(request)); const far = parsed.success ? this.managed(kind, parsed.data.sessionId) : null;
+      if (!parsed.success || !far && !this.local(parsed.data.sessionId)) return this.send(response, 400, { error: 'Unknown channel.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: WATCH_ONLY });
+      if (!far && !this.host.undo) return this.send(response, 409, { error: 'This computer cannot undo a turn from here.' });
+      try { return this.send(response, 200, far ? await far.undo(parsed.data) : await this.host.undo!(parsed.data)); }
+      // The code tells the device to ask again when the files changed after its question (UNDO_STALE).
+      catch (error) { return this.send(response, 409, error instanceof HubError ? { error: error.message, code: error.code } : { error: 'The files could not be put back.' }); }
     }
     // This computer's everyday settings, for its phones and linked computers (shared/phone-settings.ts): any paired device
     // reads them, and only one that may start and stop agents changes them (a linked computer always may). Settings from a

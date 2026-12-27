@@ -772,6 +772,39 @@ describe('linked computers', () => {
     await mac.chat(PC, { action: 'interrupt', sessionId: 'pc-chat', runId: RUN }); expect(chats.at(-1)).toEqual({ action: 'interrupt', sessionId: 'pc-chat', runId: RUN });
   });
 
+  it('lets this computer’s phone start, stop, change, duplicate and undo a linked computer’s channel, which checks each itself', async () => {
+    const TURN = 'a'.repeat(64); const asked: unknown[] = []; let stale = true;
+    const settings = { sessionId: 'pc-1', title: 'Backend', engine: 'claude' as const, chat: true, running: false, directory: '/pc/app', models: [] };
+    const host: RemoteHost = { sessions: () => [{ id: 'pc-1', title: 'Backend', engine: 'claude', chat: true }], running: () => [], write: () => {}, projects: () => [{ directory: '/pc/app', name: 'app', open: true }],
+      control: async (sessionId, control) => { asked.push([sessionId, control]); }, channelSettings: async () => settings, changeChannel: async (change) => { asked.push(change); }, add: async (...args) => { asked.push(args); },
+      undo: async (request) => { asked.push(request); if (request.action === 'undo-status') return { sessionId: 'pc-1', available: true, canUndo: true, canRedo: false }; if (request.action === 'undo-preview') return { files: 2, others: [], token: TURN }; if (stale) { stale = false; throw new HubError('UNDO_STALE', 'The files changed.'); } return { files: 2, status: { sessionId: 'pc-1', available: true, canUndo: false, canRedo: true } }; } };
+    const pc = new RemoteServer(temporary(), host, 0, '', async () => 'sent'); cleanup.push(() => pc.stop()); pc.identity = { id: PC, name: 'Obsidian-Halo' }; await pc.setEnabled(true);
+    const here = new RemoteServer(temporary(), { sessions: () => [], running: () => [], write: () => {}, projects: () => [{ directory: '/mac/site', name: 'site', open: true }], channelSettings: async () => null, changeChannel: async () => {}, undo: async () => { throw new Error('unused'); } }, 0, '', async () => 'sent'); cleanup.push(() => here.stop()); await here.setEnabled(true);
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: `http://127.0.0.1:${pc.address}/` }], () => {}, { output: () => {}, resize: () => {}, changed: () => here.relayChanged() });
+    cleanup.push(() => mac.stop()); here.setRelay(mac); await mac.link(PC, pc.pair('computer').pairing!.code);
+    await until(() => here.channels('phone').some((channel) => channel.sessionId === 'pc-1'), 'the linked channel');
+    const token = await runningPhone(here); const call = async (pathname: string, body?: unknown) => { const response = await fetch(`http://127.0.0.1:${here.address}${pathname}`, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }); return { status: response.status, body: await response.json() as Record<string, unknown> }; };
+    expect((await call('/api/me')).body.manages).toBe(true);
+    expect((await call('/api/control', { sessionId: 'pc-1', control: 'start' })).status).toBe(200); expect(asked.splice(0)).toEqual([['pc-1', 'start']]);
+    expect((await call('/api/channel-settings?sessionId=pc-1')).body).toMatchObject({ title: 'Backend', directory: '/pc/app' });
+    // Its folder is chosen from that computer's projects, and refused there when it is not one of them.
+    expect((await call('/api/projects?sessionId=pc-1')).body).toEqual({ projects: [{ directory: '/pc/app', name: 'app', open: true }] }); expect((await call('/api/projects')).body).toEqual({ projects: [{ directory: '/mac/site', name: 'site', open: true }] });
+    expect((await call('/api/channel-settings', { sessionId: 'pc-1', title: 'API' })).status).toBe(200); expect((await call('/api/channel-settings', { sessionId: 'pc-1', directory: '/mac/site' })).status).toBe(409);
+    // Full access has to be confirmed on the phone, and that computer sees that it was.
+    expect((await call('/api/channel-settings', { sessionId: 'pc-1', permissions: 'full' })).status).toBe(400); expect((await call('/api/channel-settings', { sessionId: 'pc-1', permissions: 'full', confirmFull: true })).status).toBe(200);
+    expect(asked.splice(0)).toEqual([{ sessionId: 'pc-1', title: 'API' }, { sessionId: 'pc-1', permissions: 'full' }]);
+    expect((await call('/api/channel-add', { engine: 'claude', chat: true, like: 'pc-1' })).status).toBe(200); expect(asked.splice(0)).toEqual([['claude', true, 'pc-1', undefined, undefined]]);
+    // Undo: what would change, then only that; files changed since are asked about again (the code reaches the phone).
+    expect((await call('/api/undo', { action: 'undo-status', sessionId: 'pc-1' })).body).toMatchObject({ canUndo: true }); expect((await call('/api/undo', { action: 'undo-preview', sessionId: 'pc-1' })).body).toEqual({ files: 2, others: [], token: TURN });
+    expect(await call('/api/undo', { action: 'undo-turn', sessionId: 'pc-1', token: TURN })).toEqual({ status: 409, body: { error: 'The files changed.', code: 'UNDO_STALE' } });
+    expect((await call('/api/undo', { action: 'undo-turn', sessionId: 'pc-1', token: TURN })).body).toMatchObject({ files: 2, status: { canRedo: true } });
+    expect((await call('/api/undo', { action: 'undo-turn', sessionId: 'pc-1' })).status).toBe(400); expect((await call('/api/undo', { action: 'undo-status', sessionId: 'nowhere' })).status).toBe(400); asked.length = 0;
+    // A phone that may only watch changes nothing there.
+    here.setCanRun(here.status().devices[0].id, false);
+    for (const [pathname, body] of [['/api/control', { sessionId: 'pc-1', control: 'stop' }], ['/api/channel-settings', { sessionId: 'pc-1', title: 'X' }], ['/api/channel-add', { engine: 'claude', like: 'pc-1' }], ['/api/undo', { action: 'undo-status', sessionId: 'pc-1' }]] as const) expect((await call(pathname, body)).status, pathname).toBe(403);
+    expect(asked).toEqual([]);
+  });
+
   const TOKEN = 'a'.repeat(43); const quiet = { output: () => {}, resize: () => {}, changed: () => {} };
   const keep = (root: string, url: string) => save(root, 'linked-computers.json', [{ id: PC, name: 'Obsidian-Halo', url, token: TOKEN, linkedAt: new Date().toISOString() }]);
 

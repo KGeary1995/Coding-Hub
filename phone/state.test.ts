@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelState, chosenFolder, contextOf, duplicates, factWords, filterHistory, folderOptions, fullAccessWords, needsFullAccessConfirm, pastesPicture, PICTURE_LIMIT, pictureProblem, pruneAnswered, REVIEW_NOTE, taskForm, taskMoves, taskRequest, resetText, STATE_WORD, stateTone, tabOutdated, taskFlag, waitingAnswer, watchesOnly } from './state';
+import { changeable, channelState, chosenFolder, contextOf, duplicates, factWords, filterHistory, folderOptions, fullAccessWords, needsFullAccessConfirm, pastesPicture, PICTURE_LIMIT, pictureProblem, pruneAnswered, REVIEW_NOTE, taskForm, taskMoves, taskRequest, resetText, STATE_WORD, stateTone, tabOutdated, taskFlag, waitingAnswer, watchesOnly } from './state';
 import { approvalKeys } from '../shared/terminal-approval';
 import { sessionTopic } from '../shared/channel-name';
 import { PHONE_ACCESS_PLACE, OTHER_COMPUTERS_PLACE, SETTINGS_SECTIONS, settingsPlace, WATCH_ONLY } from '../shared/settings-index';
@@ -186,6 +186,11 @@ describe('what the phone offers for a picture and a duplicate', () => {
   it('duplicates a channel of this computer, a custom agent\'s only when its agent is known', () => {
     expect(duplicates({ engine: 'claude' }, here)).toBe(true); expect(duplicates({ engine: 'custom', agent: { id: 'aider' } as never }, here)).toBe(true); expect(duplicates({ engine: 'custom' }, here)).toBe(false);
     expect(duplicates({ engine: 'claude' }, { canRun: false, computer: 'me' })).toBe(false); expect(duplicates({ engine: 'claude', computer: { id: 'other', name: 'O' } }, here)).toBe(false);
+  });
+  it('changes another computer\'s channel only through a Trace that passes it on, and never from a watch-only phone', () => {
+    const far = { engine: 'claude' as const, computer: { id: 'other', name: 'O' } };
+    expect(changeable({}, here)).toBe(true); expect(changeable(far, here)).toBe(false); expect(changeable(far, { ...here, manages: true })).toBe(true); expect(duplicates(far, { ...here, manages: true })).toBe(true);
+    expect(changeable(far, { ...here, canRun: false, manages: true })).toBe(false); expect(changeable({}, null)).toBe(false);
   });
 });
 describe('finding a conversation in History', () => {

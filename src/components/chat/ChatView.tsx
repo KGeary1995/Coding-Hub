@@ -23,7 +23,6 @@ import { newConversation } from '../../runtime/new-conversation';
 import { reviveChat } from '../../runtime/revive-chat';
 import { HERMES_COMMANDS_NOTE, isHermesChat } from '../../../shared/hermes';
 import { agentsToSeatChecked, archiveFindings, forgetTable, hierarchyDetached, leadAnswers, reopenTable, seatAgents, TABLE_FULL, tableClosedFor, tableRequest } from '../../runtime/round-table';
-import { undoNoteSent, withUndoNote } from '../../state/undo-store';
 import { PERMISSION_LABEL, levelsFor, permissionHelp, setPermissions } from '../../runtime/permissions';
 import type { PermissionLevel } from '../../../shared/types';
 import { permissionLevel } from '../../../shared/schemas';
@@ -174,8 +173,8 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   const addToChat = async (message: string) => {
     if (!running || !window.codingHub) return;
     const settles = !chatBusy(session.id); const sent = chatSent(session.id, message, []); pinned.current = true;
-    const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId: session.runId!, text: withUndoNote(session.id, message), images: [] }).catch(() => null);
-    if (!result?.ok) chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.', settles, sent); else undoNoteSent(session.id);
+    const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId: session.runId!, text: message, images: [] }).catch(() => null);
+    if (!result?.ok) chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.', settles, sent);
   };
   /** Requests Claude is waiting on in this chat (not at a table): a message written now declines them, saying why. */
   const declining = !table && declinesWithMessage(engine) && running ? chat.items.filter((item) => item.kind === 'permission' && !item.answer).map((item) => item.id) : [];
@@ -268,9 +267,8 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
     const restore = () => { const kept = chatDrafts.get(session.id); chatDrafts.set(session.id, { text: both(kept?.text), images: [...attached.filter((image) => !kept?.images.includes(image)), ...(kept?.images ?? [])] }); setFull(both); setImages((current) => [...attached.filter((image) => !current.includes(image)), ...current]); };
     if (seating.length) { const why = await seatAgents(session.id, seating); if (why) { chatFailed(session.id, why, settles, sent); restore(); return; } }
     if (table || seating.length) { const failure = await tableRequest(session.id, { action: 'table-send', text: message, images: attached }); if (failure) { chatFailed(session.id, failure, settles, sent); restore(); } return; }
-    // After Undo or Redo the agent is told first, with this message (withUndoNote); the thread shows what was written.
-    const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId: session.runId!, text: withUndoNote(session.id, message), images: attached }).catch(() => null);
-    if (!result?.ok) { chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.', settles, sent); restore(); } else undoNoteSent(session.id);
+    const result = await window.codingHub.chat({ action: 'send', sessionId: session.id, runId: session.runId!, text: message, images: attached }).catch(() => null);
+    if (!result?.ok) { chatFailed(session.id, result?.error.message ?? 'The message could not be delivered.', settles, sent); restore(); }
   };
   /** The held message goes once the reply has ended, whatever ended it (Stop too, as Claude's goes on); a chat no longer running gives it back to the box. */
   useEffect(() => {

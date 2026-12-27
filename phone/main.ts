@@ -3,6 +3,7 @@ import '../src/fonts/fonts.css';
 import '@xterm/xterm/css/xterm.css';
 import '../src/tokens.css';
 import './phone.css';
+import { undoQuestion, undoSaid, type UndoPreview, type UndoResult, type UndoStatus } from '../shared/undo';
 import { ENGINE_ICON, iconSvg } from './icons';
 import type { PhoneScreen, ScreenLinks } from './screens';
 import { closeSheets, openSheet } from './sheets';
@@ -21,14 +22,14 @@ import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
 import { PAIRING_PREFIX, START_TEXT, type RemoteStart, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
 import { defaultReasoningLabel, effortChoices, effortFor, effortLabel, LIVE_NOTE, modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { draftStore } from './drafts';
 import { dismissedRuns, dismissRuns, restartLabel, restartWarning, updatedWords } from '../src/runtime/updated-agents';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
-import { BOT_CHATS_EVENT, chosenFolder, folderOptions, channelState, pruneAnswered, repliesSeen, waitingAnswer, needsFullAccessConfirm, fullAccessWords, contextOf, duplicates, factWords, pastesPicture, pictureProblem, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
+import { BOT_CHATS_EVENT, chosenFolder, folderOptions, channelState, pruneAnswered, repliesSeen, waitingAnswer, needsFullAccessConfirm, fullAccessWords, contextOf, changeable, duplicates, factWords, pastesPicture, pictureProblem, stateTone, STATE_WORD, tabOutdated, taskFlag, watchesOnly } from './state';
 import { dictationSupported, listenInto, withSpoken } from '../src/runtime/dictation';
 import { openSimpleTable } from '../src/runtime/remote-table';
 
@@ -306,7 +307,7 @@ function listen(sessionId: string | null) {
  * may do becomes known (before 1.31.4 they stayed as first drawn: Start on a channel already running). The box takes
  * no room of its own (phone.css), so the header's layout is the buttons'.
  */
-const controlsKey = (channel: RemoteChannel) => `${channel.running}|${me?.canRun ?? ''}|${me?.computer ?? ''}|${channel.preview ?? ''}`;
+const controlsKey = (channel: RemoteChannel) => `${channel.running}|${me?.canRun ?? ''}|${me?.computer ?? ''}|${me?.manages ?? ''}|${channel.preview ?? ''}`;
 function controlsBox(channel: RemoteChannel) { return h('span', { className: 'channel-controls', id: 'channel-controls', dataset: { key: controlsKey(channel) } }, ...previewButton(channel), ...channelControls(channel)); }
 /** Preview (1.39.0), on a channel of the computer this phone talks to that printed its app's address. Fixed markup: lucide's AppWindow. */
 function previewButton(channel: RemoteChannel): Node[] {
@@ -345,8 +346,7 @@ function showPreview(channel: RemoteChannel) {
  * the header, acting at once, so one stray tap stopped an agent mid-task). Start is safe and stays one tap.
  */
 function channelControls(channel: RemoteChannel): Node[] {
-  // Only this computer's own channels: the server does not start or stop another computer's.
-  if (!me?.canRun || (channel.computer && channel.computer.id !== me.computer)) return [];
+  if (!changeable(channel, me)) return [];
   const start = async (event: Event) => {
     const button = event.currentTarget as HTMLButtonElement; button.disabled = true;
     try { await control(channel.sessionId, 'start'); } catch (e) { alertText((e as Error).message); } finally { button.disabled = false; }
@@ -368,7 +368,7 @@ function guardedControl(channel: RemoteChannel, value: 'restart' | 'stop' | 'clo
       go.disabled = true; try { await control(channel.sessionId, value); done(); } catch (e) { line.textContent = (e as Error).message; go.disabled = false; }
     } }, value === 'stop' ? 'Stop now' : value === 'close' ? 'Close now' : 'Restart now');
     const line = h('p', { className: 'error', aria: { role: 'alert' } });
-    box.replaceChildren(h('p', { className: 'guard-note' }, value === 'stop' ? `Stop CH${channel.channel}? Its agent stops at once, and whatever it is doing is cut off.` : value === 'close' ? `Close CH${channel.channel}? It stops if it is running, and it is removed from the computer. The computer keeps at least one channel.` : `Restart CH${channel.channel}? Its agent stops what it is doing and starts again.`),
+    box.replaceChildren(h('p', { className: 'guard-note' }, value === 'stop' ? `Stop CH${channel.channel}? Its agent stops at once, and whatever it is doing is cut off.` : value === 'close' ? `Close CH${channel.channel}? It stops if it is running, and it is removed from ${channel.computer && channel.computer.id !== me?.computer ? channel.computer.name : 'the computer'}. The computer keeps at least one channel.` : `Restart CH${channel.channel}? Its agent stops what it is doing and starts again.`),
       h('div', { className: 'row' }, go, h('button', { type: 'button', onclick: idle }, value === 'close' ? 'Keep it' : 'Keep running')), line);
     go.focus();
   };
@@ -376,6 +376,35 @@ function guardedControl(channel: RemoteChannel, value: 'restart' | 'stop' | 'clo
   idle(); return box;
 }
 
+/**
+ * Undo last turn, or Redo after one, as on the channel's tile: empty until there is something to put back. It asks first
+ * with what would change, does only that, and asks again when the files changed meanwhile (UNDO_STALE).
+ */
+function undoBox(channel: RemoteChannel) {
+  const box = h('div', { className: 'undo-box' }); const sessionId = channel.sessionId;
+  const line = h('p', { className: 'dim', aria: { role: 'status' } });
+  const fail = (error: unknown) => { line.className = 'error'; line.textContent = (error as Error).message; };
+  const show = (status: UndoStatus, said = '') => {
+    if (!status.available || !status.canUndo && !status.canRedo && !said) { box.replaceChildren(); return; }
+    line.className = 'dim'; line.textContent = said || (status.canUndo ? 'The last turn changed files.' : 'Files restored.');
+    const button = (redo: boolean) => h('button', { type: 'button', onclick: () => void ask(redo, status) }, redo ? 'Redo' : 'Undo last turn');
+    box.replaceChildren(h('h2', {}, 'Last turn'), line, h('div', { className: 'row' }, ...(status.canUndo ? [button(false)] : []), ...(status.canRedo ? [button(true)] : [])));
+  };
+  const ask = async (redo: boolean, status: UndoStatus, changed = false) => {
+    line.className = 'dim'; line.textContent = 'Reading the files…';
+    try {
+      const preview = await undoTurn<UndoPreview>({ action: 'undo-preview', sessionId, ...(redo ? { redo } : {}) });
+      const go = h('button', { className: 'stop', type: 'button', onclick: async () => {
+        go.disabled = true;
+        try { const result = await undoTurn<UndoResult>({ action: redo ? 'redo-turn' : 'undo-turn', sessionId, token: preview.token }); show(result.status, undoSaid(redo, Boolean(channel.chat))); }
+        catch (error) { show(status); if ((error as { code?: string }).code === 'UNDO_STALE') void ask(redo, status, true); else fail(error); }
+      } }, redo ? 'Redo' : 'Undo last turn');
+      box.replaceChildren(h('h2', {}, 'Last turn'), h('p', { className: 'guard-note' }, undoQuestion(channel.channel, redo, preview, changed)), h('div', { className: 'row' }, go, h('button', { type: 'button', onclick: () => show(status) }, 'Cancel')));
+    } catch (error) { show(status); fail(error); }
+  };
+  void undoTurn<UndoStatus>({ action: 'undo-status', sessionId }).then((status) => show(status), () => { /* A channel with no folder yet, or a computer on an older Trace: nothing to offer. */ });
+  return box;
+}
 const PERMISSIONS = [['ask', 'Ask'], ['edits', 'Allow edits'], ['auto', 'Auto'], ['full', 'Full access']] as const;
 /** What a permission level lets the agent do, in a line (the computer's settings say more). */
 const PERMISSION_NOTE = { ask: 'The agent asks before edits and commands.', edits: 'The agent edits files in the project without asking.', auto: 'Claude decides: routine work without asking, and it asks about anything risky.', full: 'The agent never asks: any command, any file. Use it only for work you trust.' } as const;
@@ -390,14 +419,14 @@ async function showSettings(channel: RemoteChannel) {
   /** What would be saved: nothing until the settings are read. Closing with something changed asks before dropping it. */
   let pending = () => 0;
   const leave = () => { const count = pending(); if (count && !confirm(`Discard your ${count === 1 ? 'change' : 'changes'} to CH${channel.channel}?`)) return; close(); };
-  const actions = h('div', { className: 'channel-actions' });
+  const actions = h('div', { className: 'channel-actions' }); const far = Boolean(channel.computer && channel.computer.id !== me?.computer);
   const sheet = h('div', { className: 'copy-sheet settings-sheet', aria: { role: 'dialog', modal: 'true', label: 'Channel settings' } },
-    h('div', { className: 'copy-bar' }, h('strong', {}, `CH${channel.channel} · ${channel.title}`), status, h('button', { className: 'icon small', type: 'button', onclick: leave }, 'Close')), actions, body);
+    h('div', { className: 'copy-bar' }, h('strong', {}, `CH${channel.channel} · ${channel.title}${far ? ` · ${channel.computer!.name}` : ''}`), status, h('button', { className: 'icon small', type: 'button', onclick: leave }, 'Close')), actions, body);
   close = openSheet(sheet, undefined, leave);
   // Duplicate: a new channel of the same kind in the same folder (the computer's `like`), its name, model and permissions the defaults. Close asks once more.
   const duplicate = async (button: HTMLButtonElement) => { button.disabled = true; try { await addChannel(channel.engine, channel.chat === true, channel.sessionId, channel.agent?.id); alertText(`CH${channel.channel} duplicated. Start the new channel from its page.`); close(); } catch (e) { status.textContent = (e as Error).message; button.disabled = false; } };
   const more = h('div', { className: 'row' }, ...(duplicates(channel, me) ? [h('button', { type: 'button', title: 'A new channel of the same kind, in the same folder', onclick: (event: Event) => void duplicate(event.currentTarget as HTMLButtonElement) }, 'Duplicate')] : []), guardedControl(channel, 'close', () => close()));
-  actions.replaceChildren(...(channel.running ? [h('h2', {}, 'Run'), h('div', { className: 'row' }, guardedControl(channel, 'restart', () => close()), guardedControl(channel, 'stop', () => close()))] : []), h('h2', {}, 'Channel'), more);
+  actions.replaceChildren(...(channel.running ? [h('h2', {}, 'Run'), h('div', { className: 'row' }, guardedControl(channel, 'restart', () => close()), guardedControl(channel, 'stop', () => close()))] : []), ...(me?.manages && channel.engine !== 'shell' ? [undoBox(channel)] : []), h('h2', {}, 'Channel'), more);
   try {
     const now = await channelSettings(channel.sessionId); status.textContent = '';
     const name = h('input', { value: now.title, maxLength: 100, autocomplete: 'off', aria: { label: 'Channel name' } });
@@ -428,7 +457,7 @@ async function showSettings(channel: RemoteChannel) {
       if (now.running && (levels || takesModel)) fields.push(h('p', { className: 'dim' }, `${takesNow ? LIVE_NOTE[now.engine] : `The model${canSetEffort ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.`}${now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}`));
     }
     // The folder it works in, changed only while it is stopped and only to a project the computer lists (a Trace that lists none shows it, unchanged).
-    const places = now.directory ? await projects() : []; const folder = h('select', { aria: { label: 'Folder' }, disabled: now.running },
+    const places = now.directory ? await projects(far ? channel.sessionId : undefined) : []; const folder = h('select', { aria: { label: 'Folder' }, disabled: now.running },
       ...folderOptions(places).map((item) => h('option', { value: item.value, selected: item.value === now.directory }, item.label)), places.some((item) => item.directory === now.directory) ? null : h('option', { value: now.directory ?? '', selected: true }, now.directory ?? ''));
     if (now.directory) fields.push(places.length ? h('label', { className: 'field' }, 'Folder', folder, now.running ? h('small', { className: 'dim' }, 'The folder changes only while the channel is stopped.') : null) : h('p', { className: 'dim' }, `Folder: ${now.directory}`));
     const problem = h('p', { className: 'error', aria: { role: 'alert' } }); const save = h('button', { className: 'primary', type: 'submit' }, 'Save');

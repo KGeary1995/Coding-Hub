@@ -1,7 +1,6 @@
 import { isChatRun, type Session } from '../../shared/types';
 import type { ChatImage } from '../../shared/chat';
 import { chatBusy, chatFailed, chatSent, useChatStore } from '../state/chat-store';
-import { undoNoteSent, withUndoNote } from '../state/undo-store';
 import { submitTerminal } from './terminals';
 import { leadAnswers } from '../state/table-address';
 
@@ -18,7 +17,7 @@ export async function sendToChannel(session: Session, text: string, images: Chat
   // A hierarchy's lead is marked busy by its chain, not by this message; nor is a table's lead by a message for other seats only.
   const answering = leadAnswers(session.id, text); const settles = answering && !chatBusy(session.id);
   chatSent(session.id, text, images, answering);
-  const result = await window.codingHub.chat(table ? { action: 'table-send', sessionId: session.id, runId, text, images } : { action: 'send', sessionId: session.id, runId, text: withUndoNote(session.id, text), images }).catch(() => null);
-  if (!result?.ok) chatFailed(session.id, result && !result.ok ? result.error.message : 'The message could not be sent.', settles); else if (!table) undoNoteSent(session.id);
+  const result = await window.codingHub.chat(table ? { action: 'table-send', sessionId: session.id, runId, text, images } : { action: 'send', sessionId: session.id, runId, text, images }).catch(() => null);
+  if (!result?.ok) chatFailed(session.id, result && !result.ok ? result.error.message : 'The message could not be sent.', settles);
   return Boolean(result?.ok);
 }
