@@ -24,6 +24,7 @@ import { defaultReasoningLabel, effortChoices, effortFor, effortLabel, LIVE_NOTE
 import { previewLabel } from '../shared/app-preview';
 import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, aside, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { draftStore } from './drafts';
+import { betweenTurns } from '../shared/channel-state';
 import { dismissedRuns, dismissRuns, restartLabel, restartWarning, updatedWords } from '../src/runtime/updated-agents';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
@@ -701,7 +702,7 @@ let restartNotice: 'idle' | 'asking' | 'restarting' = 'idle'; let restartProblem
 function renderUpdated() {
   const box = document.getElementById('updated'); if (!box) return;
   const gone = dismissedRuns(); const old = !me?.canRun ? [] : channels.filter((channel) => channel.running && channel.runId && channel.missing?.length && (!channel.computer || channel.computer.id === me?.computer) && !gone.includes(channel.runId));
-  const free = (channel: RemoteChannel) => ['ready', 'done'].includes(channelState(channel)); const name = (channel: RemoteChannel) => `CH${channel.channel} · ${channel.title}`;
+  const free = betweenTurns; const name = (channel: RemoteChannel) => `CH${channel.channel} · ${channel.title}`;
   box.hidden = !old.length; if (!old.length) { box.replaceChildren(); box.dataset.look = ''; restartNotice = 'idle'; restartProblem = ''; return; }
   const ready = old.filter(free).length; const words = updatedWords(old.map(name), old.filter((channel) => !free(channel)).map(name), [...new Set(old.flatMap((channel) => channel.missing!))]);
   const look = JSON.stringify([words, ready, restartNotice, restartProblem]); if (box.dataset.look === look) return; box.dataset.look = look;

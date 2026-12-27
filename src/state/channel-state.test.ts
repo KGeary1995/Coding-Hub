@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Session } from '../../shared/types';
 import { localDay, type UsageRecord } from '../../shared/hub';
-import { CHANNEL_STATES, channelAlerts, channelState, chatTurnOf, channelToday, channelTokensToday, remoteTurns, todayTotals } from './channel-state';
+import { CHANNEL_STATES, channelAlerts, channelBusy, channelState, chatTurnOf, channelToday, channelTokensToday, remoteTurns, todayTotals } from './channel-state';
 import { useChatStore, type ChatThread } from './chat-store';
-import { remoteChannelState } from '../../shared/channel-state';
+import { betweenTurns, remoteChannelState } from '../../shared/channel-state';
 import { ACTIVITY_WINDOW, activitySamples, forgetActivity, isPersonInput, recordActivity, tickActivity, useActivityStore } from './activity-store';
 import { withoutTerminalReplies } from '../../shared/terminal-input';
 import { arrangeTiles, createSession, savedWorkspace, useWorkspaceStore } from './workspace-store';
@@ -53,10 +53,17 @@ describe('channel state', () => {
     try {
       const turns = remoteTurns(sessions);
       // A discussion Round Table at "Your turn" is Ready; a hierarchy plan at review is Needs you, with no approval.
-      expect(turns).toEqual({ ready: ['idle-cli', 'your-turn'], review: ['plan'] });
+      expect(turns).toEqual({ ready: ['idle-cli', 'replied', 'your-turn'], review: ['plan'] });
       const remote = (item: Session) => remoteChannelState({ running: true, attention: item.attention?.message ?? null, ...(item.unseen ? { done: true as const } : {}), ...(turns.ready.includes(item.id) ? { ready: true as const } : {}), ...(turns.review.includes(item.id) ? { review: true as const } : {}) });
       for (const item of sessions) expect(remote(item)).toBe(channelState(item));
     } finally { useWorkspaceStore.setState({ sessions: [] }); useChatStore.setState({ threads: {} }); }
+  });
+  it('never takes a channel at work for one that can be restarted, though its last reply is unread', () => {
+    const again = session({ id: 'again', unseen: true, turnOpen: true }); const read = session({ id: 'read', unseen: true });
+    expect(channelState(again)).toBe('done'); expect(channelBusy(again)).toBe(true); expect(channelBusy(read)).toBe(false); expect(channelBusy(session({ attention: { message: 'Approve?', at: '' } }))).toBe(true);
+    // What a phone is told says the same: Ready beside an unread reply only between turns.
+    expect(remoteTurns([again, read]).ready).toEqual(['read']);
+    expect(betweenTurns({ running: true, attention: null, done: true })).toBe(false); expect(betweenTurns({ running: true, attention: null, done: true, ready: true })).toBe(true); expect(betweenTurns({ running: false, attention: null, ready: true })).toBe(false);
   });
   it('names each state in plain words, in sentence case', () => {
     expect(Object.values(CHANNEL_STATES).map((state) => state.word)).toEqual(['Idle', 'Starting', 'Working', 'Ready', 'Needs you', 'Replied', 'Finished', 'Failed', 'Near limit']);

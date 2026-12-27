@@ -77,14 +77,17 @@ export function channelState(session: Session, usage?: UsageRecord, chat?: ChatT
   return working ? 'working' : 'ready';
 }
 
+/** Whether a restart would cut a channel off: working, waiting or starting. An unread reply (Replied) says nothing of the turn after it, so it is left out. */
+export const channelBusy = (session: Session) => ['working', 'waiting', 'starting'].includes(channelState({ ...session, unseen: false }));
+
 /**
  * What phones and linked computers are told of each channel's turn (RemoteChannel `ready` and `review`), read from
- * channelState itself so they show what its tile shows: Ready, and a hierarchy plan waiting at review (Needs you with no
- * approval). Read without usage, so near a limit stays the tile's own: such a channel between turns is Ready there.
+ * channelState itself so they show what its tile shows: Ready (between turns, also under an unread reply, which they
+ * show first), and a hierarchy plan waiting at review (Needs you with no approval). Read without usage, so near a limit stays the tile's own: such a channel between turns is Ready there.
  */
 export function remoteTurns(sessions: Session[]) {
   const ready: string[] = []; const review: string[] = [];
-  for (const session of channelsOf(sessions)) { const state = channelState(session); if (state === 'ready') ready.push(session.id); else if (state === 'waiting' && !session.attention) review.push(session.id); }
+  for (const session of channelsOf(sessions)) { const state = channelState({ ...session, unseen: false }); if (state === 'ready') ready.push(session.id); else if (state === 'waiting' && !session.attention) review.push(session.id); }
   return { ready, review };
 }
 

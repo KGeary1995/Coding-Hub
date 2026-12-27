@@ -591,13 +591,13 @@ describe('Done, seen on any screen', () => {
 });
 
 describe('Ready and a plan at review, as the window shows them', () => {
-  it('marks a running channel Ready, or at review, as the window says, never while it waits, and Ready never while it is Replied', async () => {
+  it('marks a running channel Ready, or at review, as the window says, never while it waits; Ready stays beside Replied, so a phone can tell it from a turn begun since', async () => {
     const { server } = await remote();
     // Nothing said yet (no window, or a computer before 1.72): no Ready, so the phone keeps showing Working as before.
     expect(server.channels()[0].ready).toBeUndefined();
     // Only a running channel is Ready: s2 has no run.
     server.setTurns(['s1', 's2'], []); expect(server.channels().map((channel) => channel.ready)).toEqual([true, undefined]);
-    server.setDone(['s1']); expect(server.channels()[0].ready).toBeUndefined();
+    server.setDone(['s1']); expect(server.channels()[0]).toMatchObject({ done: true, ready: true }); server.setTurns([], []); expect(server.channels()[0]).toMatchObject({ done: true }); expect(server.channels()[0].ready).toBeUndefined(); server.setTurns(['s1'], []);
     server.setDone([]); server.onSessionEvent({ type: 'attention', sessionId: 's1', runId: 'r1', message: 'Claude needs your permission to use Bash' } as never);
     expect(server.channels()[0].ready).toBeUndefined();
     server.onSessionEvent({ type: 'answered', sessionId: 's1', runId: 'r1', at: new Date().toISOString() } as never);

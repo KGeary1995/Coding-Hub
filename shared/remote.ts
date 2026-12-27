@@ -30,6 +30,7 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
    * Running, with its agent between turns: nothing it was asked is under way and it waits for nobody (the phone's Ready,
    * the tile's own word; Working is only for a turn under way). Absent while a turn runs, and from computers up to 1.71.2.
    * The computer's window decides it with its tiles' own state (remoteTurns), so every screen shows what the tile shows.
+   * Beside `done` it says that no turn began since that reply (betweenTurns); a Trace before 1.111.0 left it out there.
    */
   ready?: true;
   /** A hierarchy Round Table's plan waits for the person's approval: Needs you, as on the tile, with no approval to answer (from 1.72). */

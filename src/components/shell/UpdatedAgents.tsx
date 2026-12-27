@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
-import type { Session } from '../../../shared/types';
 import { dismissedRuns, dismissRuns, restartLabel, restartWarning, updatedWords } from '../../runtime/updated-agents';
 import { remoteControl } from '../../runtime/use-native-host';
 import { channelNameNow } from '../../state/channel-names';
-import { channelState } from '../../state/channel-state';
+import { channelBusy } from '../../state/channel-state';
 import { useChatStore } from '../../state/chat-store';
 import { channelsOf, useWorkspaceStore } from '../../state/workspace-store';
 
@@ -21,7 +20,6 @@ export function UpdatedAgentsCard({ names, working, missing, restarting, error, 
   </article>;
 }
 
-const busy = (session: Session) => ['working', 'waiting', 'starting'].includes(channelState(session));
 /**
  * Channels the background runner kept running through an update of Trace, whose agents were started before it and so lack
  * something it brought (Session.missing, shared/new-at-start.ts). Restarted only when the person says so, and never one
@@ -35,8 +33,8 @@ export function UpdatedAgents() {
   const restart = async () => {
     setRestarting(true); setError(null);
     // One at a time, as Settings → Tools does; each asked again as its turn comes, since the person may have written to it meanwhile.
-    try { const failed: string[] = []; for (const { id, runId } of old) { const now = useWorkspaceStore.getState().sessions.find((session) => session.id === id); if (!now || now.runId !== runId || busy(now)) continue; const why = await remoteControl(id, 'restart'); if (why) failed.push(why); } if (failed.length) setError([...new Set(failed)].join(' ')); }
+    try { const failed: string[] = []; for (const { id, runId } of old) { const now = useWorkspaceStore.getState().sessions.find((session) => session.id === id); if (!now || now.runId !== runId || channelBusy(now)) continue; const why = await remoteControl(id, 'restart'); if (why) failed.push(why); } if (failed.length) setError([...new Set(failed)].join(' ')); }
     finally { setRestarting(false); }
   };
-  return <UpdatedAgentsCard names={old.map(channelNameNow)} working={old.filter(busy).map(channelNameNow)} missing={[...new Set(old.flatMap((session) => session.missing!))]} restarting={restarting} error={error} onRestart={() => void restart()} onDismiss={() => setDismissed(dismissRuns(old.map((session) => session.runId!)))} />;
+  return <UpdatedAgentsCard names={old.map(channelNameNow)} working={old.filter(channelBusy).map(channelNameNow)} missing={[...new Set(old.flatMap((session) => session.missing!))]} restarting={restarting} error={error} onRestart={() => void restart()} onDismiss={() => setDismissed(dismissRuns(old.map((session) => session.runId!)))} />;
 }

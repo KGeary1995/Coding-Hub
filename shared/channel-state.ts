@@ -23,3 +23,5 @@ export function remoteChannelState(channel: Pick<RemoteChannel, 'attention' | 'r
   if (!channel.running) return channel.finished ? 'finished' : channel.failed ? 'failed' : 'idle';
   return channel.attention || channel.review ? 'waiting' : channel.done ? 'done' : channel.ready ? 'ready' : 'working';
 }
+/** Whether a running channel is between turns, so a restart cuts nothing off. An unread reply does not say so by itself: another turn may have begun since. */
+export const betweenTurns = (channel: Parameters<typeof remoteChannelState>[0]) => remoteChannelState({ ...channel, done: undefined }) === 'ready';
