@@ -36,6 +36,8 @@ export interface RemoteChannel { sessionId: string; channel: number; title: stri
   review?: true;
   /** Marked finished in that computer's sidebar: put away, and its place is free for a new channel. Absent from computers before the sidebar. */
   finished?: true;
+  /** Started before Trace was updated, so without these things the update brought (shared/new-at-start.ts): a restart brings them. This computer's own channels only. */
+  missing?: string[];
   /** Live coaching on the prompt last sent there: local tips, and the AI review once asked for (from 1.15). */
   coaching?: { id: string; tips: string[]; review: { advice: string; rewrite: string } | null };
   /** A chat channel: its events arrive on the stream as `chat` (with a `chat-replay` first) and it is answered through /api/chat. */
@@ -65,7 +67,7 @@ export interface RemoteDevice { id: string; name: string; createdAt: string; las
 /** `computer`: this computer's sync identity, so a phone can tell its channels from those passed on by linked computers. */
 /** `agents`: the custom agents turned on there, for + Channel (1.40.0; absent from older computers). */
 /** `engines`: the built-in engines used on that computer (Settings → Agents; absent from an older Trace, which offers all three). */
-export interface RemoteMe { id: string; name: string; kind: RemoteDeviceKind; canRun: boolean; computer: string | null; agents?: AgentLook[]; engines?: CLIEngine[] }
+export interface RemoteMe { id: string; name: string; kind: RemoteDeviceKind; canRun: boolean; computer: string | null; agents?: AgentLook[]; engines?: CLIEngine[]; /** That computer starts work in one step (POST /api/channel-start); absent from an older Trace. */ starts?: true }
 /**
  * A chat channel's recent events (the stream's `chat-replay` event): its current run's last
  * 300 events or 2 MB, streamed text folded into its finished message. `runId` is null when nothing was kept.
@@ -78,7 +80,15 @@ export type ChannelControl = 'start' | 'stop' | 'restart' | 'close';
 /** What a linked computer asks this window to do: start, stop or restart a channel, or add a new one. */
 /** `chat` asks for a chat channel (Claude Code or Codex) rather than a terminal one. */
 /** `settings` changes a channel's name, permissions, model or effort (a phone's channel settings). */
-export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string; /** The full folder the channel works in (a project this computer lists: RemoteProject). */ directory?: string; /** The named account it runs on; null for the CLI's own sign-in. */ account?: string | null } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true };
+export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string; /** The full folder the channel works in (a project this computer lists: RemoteProject). */ directory?: string; /** The named account it runs on; null for the CLI's own sign-in. */ account?: string | null } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true } | { requestId: string; start: RemoteStart };
+/**
+ * Work started from a phone in one step (POST /api/channel-start, `sessionId` sent as `id`): a new channel for this agent
+ * in this project, started and given `text`. The phone chooses the channel's id, so a request sent again because its
+ * answer was lost starts nothing twice.
+ */
+export interface RemoteStart { sessionId: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; /** A custom agent's id, with engine 'custom'. */ agent?: string; /** A project this computer lists (RemoteProject); the open one without it. */ directory?: string; text: string }
+/** The longest request a phone may start work with. */
+export const START_TEXT = 20_000;
 /**
  * One of this computer's channels' settings, as a phone that may start and stop agents sees them (GET
  * /api/channel-settings): its name and, for an agent, what it may do without asking, its model and (Codex) its

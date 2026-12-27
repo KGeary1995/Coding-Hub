@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { dismissedRuns, dismissRuns, namesOf, UpdatedAgentsCard, updatedWords } from './UpdatedAgents';
+import { dismissedRuns, dismissRuns, namesOf, updatedWords } from '../../runtime/updated-agents';
+import { UpdatedAgentsCard } from './UpdatedAgents';
 
 const WHAT = ['watching and listening to videos'];
 const card = (names: string[], working: string[], more = {}) => renderToStaticMarkup(<UpdatedAgentsCard names={names} working={working} missing={WHAT} restarting={false} error={null} onRestart={() => {}} onDismiss={() => {}} {...more} />);

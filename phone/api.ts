@@ -1,5 +1,5 @@
 import type { RemoteAssistants } from '../shared/connector';
-import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteMe, RemoteProject } from '../shared/remote';
+import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteMe, RemoteProject, RemoteStart } from '../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../shared/chat';
 import type { ChannelEngine } from '../shared/types';
 
@@ -129,7 +129,10 @@ export async function collectKeys() {
 /** Whether this browser can receive alerts here; on iPhone and iPad that needs Trace added to the Home Screen first. */
 export function alertsSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
 // Alerts come from the computer that served this app: a browser takes push messages from one computer's key here.
-export async function alertsOn() { return ((await (await api('/api/alerts', {}, home)).json()) as { on: boolean }).on; }
+/** Whether this phone gets them, and whether finished replies are among them (`replies` absent: that computer's Trace cannot tell of them). */
+export async function alertsNow() { return (await (await api('/api/alerts', {}, home)).json()) as { on: boolean; replies?: boolean }; }
+/** Whether this phone is also told when an agent finishes; what the computer kept. */
+export async function alertReplies(on: boolean) { return ((await (await api('/api/alert-replies', { method: 'POST', body: JSON.stringify({ on }) }, home)).json()) as { replies: boolean }).replies; }
 /** Asks for permission, subscribes with the computer's key and hands the subscription to the computer. */
 export async function enableAlerts() {
   if (await Notification.requestPermission() !== 'granted') throw new Error('Alerts are blocked for Trace in this browser’s settings.');
@@ -183,6 +186,8 @@ export const channelSettings = async (sessionId: string) => await (await api(`/a
 export const changeChannel = async (change: RemoteChannelChange) => await (await api('/api/channel-settings', { method: 'POST', body: JSON.stringify(change) })).json() as RemoteChannelSettings;
 /** Adds a channel on this computer: a terminal channel, or Claude chat / Codex chat with `chat`. */
 export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string, directory?: string) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}), ...(directory ? { directory } : {}) }) }); };
+/** Starts work in one step: a new channel for the agent in the project, given the request. */
+export const startWork = async ({ sessionId, ...work }: RemoteStart) => { await api('/api/channel-start', { method: 'POST', body: JSON.stringify({ id: sessionId, ...work }) }); };
 /** The projects the computer lists for a new channel (full folders); none from a Trace that has no such list (it answers 404), where a channel opens as it always did. */
 export const projects = async (): Promise<RemoteProject[]> => { try { const body = await (await api('/api/projects')).json() as { projects?: RemoteProject[] }; return Array.isArray(body.projects) ? body.projects.filter((item) => typeof item?.directory === 'string' && typeof item.name === 'string') : []; } catch { return []; } };
 

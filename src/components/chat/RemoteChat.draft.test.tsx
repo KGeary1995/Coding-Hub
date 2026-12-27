@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { ChatImage } from '../../../shared/chat';
 // Server rendering reads a store's initial state, so the threads come from this stand-in.
 vi.mock('../../state/chat-store', async (actual) => ({ ...(await actual<typeof import('../../state/chat-store')>()), useChatStore: (select: (state: { threads: Record<string, unknown> }) => unknown) => select({ threads: {} }), chatAnswered: () => {}, chatSuggestionUsed: () => {} }));
-const { RemoteChat, changeDraft, chatDraft, draftSent, hasChatDrafts, linkedChatKey } = await import('./RemoteChat');
+const { RemoteChat, changeDraft, chatDraft, draftSent, hasChatDrafts, keepDrafts, linkedChatKey } = await import('./RemoteChat');
 
 const image = (data: string): ChatImage => ({ mediaType: 'image/png', data });
 
@@ -38,5 +38,13 @@ describe('a message being written in a chat on the phone or another computer’s
     expect(other).not.toContain('for A');
     expect(renderToStaticMarkup(<RemoteChat sessionId="chat" runId="r" engine="codex" running keyOf={linkedChatKey('pc-a')} send={async () => {}} />)).toMatch(/<textarea[^>]*>for A<\/textarea>/);
     changeDraft(linkedChatKey('pc-a')('chat'), () => ({ text: '', images: [] }));
+  });
+  // Last: it stays on for the rest of the file.
+  it('has its words kept by the phone, not its pictures, which a reload would still lose', () => {
+    const kept = new Map<string, string>(); keepDrafts([['reopened', 'written before the app closed']], (key, text) => { kept.set(key, text); });
+    expect(chatDraft('reopened')).toEqual({ text: 'written before the app closed', images: [] }); expect(hasChatDrafts()).toBe(false);
+    changeDraft('phone', () => ({ text: 'half a tho', images: [] })); expect(kept.get('phone')).toBe('half a tho'); expect(hasChatDrafts()).toBe(false);
+    changeDraft('phone', (draft) => ({ ...draft, images: [image('cGlj')] })); expect(hasChatDrafts()).toBe(true);
+    draftSent('phone', chatDraft('phone')); expect(kept.get('phone')).toBe(''); expect(hasChatDrafts()).toBe(false);
   });
 });

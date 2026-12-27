@@ -8,7 +8,7 @@ import type { ChannelEngine, CLIEngine } from '../../../shared/types';
 import type { AgentLook } from '../../../shared/agent-look';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
-import { PAIRING_PREFIX, REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext } from '../../../shared/remote';
+import { PAIRING_PREFIX, REMOTE_PORT, START_TEXT, type RemoteStart, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
 import { botSkillSchema, chatImage, chatRequestSchema, MAX_CHANNELS, modelValue, permissionLevelSchema } from '../../../shared/schemas';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
@@ -58,6 +58,8 @@ export interface RemoteHost {
   /** `like`: a channel on this computer whose folder the new one works in (a Round Table's partner). */
   /** `directory`: one of `projects()` (checked before the call); the channel works there. */
   add?(engine: ChannelEngine, chat?: boolean, like?: string, agent?: string, directory?: string): Promise<void>;
+  /** Starts work in one step (POST /api/channel-start): the folder and agent are checked before it is asked. */
+  start?(request: RemoteStart): Promise<void>;
   /** The projects and folders a new channel here may work in, the open project first (bounded; GET /api/projects). A Trace without it lists none: a channel opens in the open project. */
   projects?(): RemoteProject[];
   /**
@@ -223,13 +225,18 @@ const deviceSchema = z.object({ id: z.uuid(), name: z.string().min(1).max(60), t
   /** A phone key a linked computer asked for on behalf of its phone (`<computer id>:<its key>`): asking again replaces it. */
   relayKey: z.string().max(36 + 1 + 100).optional(),
   /** A phone the person let start, stop, restart and add channels; absent (off) on every phone until then. */
-  canRun: z.boolean().optional() }).strict();
+  canRun: z.boolean().optional(),
+  /** This phone also wants to know when an agent finishes (its Alerts card); absent (off) until it is turned on there. */
+  replies: z.boolean().optional() }).strict();
 const devicesSchema = z.array(deviceSchema).max(20);
 const vapidSchema = z.object({ publicKey: z.string().regex(/^[A-Za-z0-9_-]{87}$/), privateKey: z.string().min(40).max(400) }).strict();
 /** What a browser's `PushSubscription.toJSON()` gives (`expirationTime` is usually null and is not needed to send). */
 const subscribeSchema = z.object({ endpoint: z.string().max(2048), expirationTime: z.number().nullable().optional(), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }).strict() }).strict();
 /** At most one alert per channel and kind in this window, so a CLI that keeps asking does not flood the phone. */
 const ALERT_INTERVAL = 20000;
+/** How long a finished reply waits to be looked at, here or on any device, before the phones that asked are told of it. */
+export const REPLY_ALERT_AFTER = 15000;
+const repliesSchema = z.object({ on: z.boolean() }).strict();
 type Device = z.infer<typeof deviceSchema>;
 /** `autoLink`: the switch of Link my computers automatically, removed on 2026-12-06: kept only so an older remote.json still reads. */
 const settingsSchema = z.object({ enabled: z.boolean(), autoLink: z.boolean().optional() }).strict();
@@ -263,6 +270,9 @@ export const eventJSON = (value: unknown) => JSON.stringify(value).replace(/\u20
 const sizeSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), cols: z.number().int().min(20).max(300), rows: z.number().int().min(6).max(200), force: z.boolean().optional() }).strict();
 const releaseSchema = z.object({ sessionId: z.string().min(1).max(100) }).strict();
 const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), like: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => !(value.directory && value.like), 'A channel takes its folder from one choice.').refine((value) => !(value.chat && value.engine === 'shell'), 'A terminal can’t be a chat.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.');
+/** Work started in one step (RemoteStart): the text read whole, up to 6 bytes a character once JSON-escaped. */
+const startSchema = z.object({ id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom']), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional(), text: z.string().trim().min(1).max(START_TEXT) }).strict().refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent is named.');
+const START_BODY = START_TEXT * 6 + 4096;
 /** A chat message may carry 10 images of up to 14 MB of base64 each (chatRequestSchema). */
 const CHAT_BODY = 10 * 14 * 1024 * 1024 + 256 * 1024;
 /**
@@ -456,12 +466,13 @@ export class RemoteServer {
     if (push) device.push = push; else delete device.push; this.saveDevices(devices); return true;
   }
   /** Sends an alert to every phone that turned alerts on; a subscription the push service reports gone is forgotten. Whether a push service took it for some phone. */
-  private async alert(sessionId: string, kind: 'waiting' | 'failed' | 'test' | 'bot', title: string, body: string, only?: string, data?: { view: 'bots'; botId: string | null } | { view: 'assistants' }): Promise<boolean> {
+  private async alert(sessionId: string, kind: 'waiting' | 'failed' | 'replied' | 'test' | 'bot', title: string, body: string, only?: string, data?: { view: 'bots'; botId: string | null } | { view: 'assistants' }): Promise<boolean> {
     // A bot's alert is keyed `bot:<id>` (its sessionId here), and its pace is the bots' own (bots/notify.ts: dedupe and hourly caps).
     const key = kind === 'bot' ? sessionId : `${sessionId}:${kind}`; const now = Date.now();
-    if (kind !== 'test' && kind !== 'bot') { if (now - (this.alerted.get(key) ?? 0) < ALERT_INTERVAL) return false; this.alerted.set(key, now); }
+    // A finished reply is told of once, after its own wait (replied).
+    if (kind !== 'test' && kind !== 'bot' && kind !== 'replied') { if (now - (this.alerted.get(key) ?? 0) < ALERT_INTERVAL) return false; this.alerted.set(key, now); }
     // Only a phone that may answer is told what an assistant asks.
-    const targets = this.devices().filter((device) => device.push && (!only || device.id === only) && (data?.view !== 'assistants' || this.me(device).canRun));
+    const targets = this.devices().filter((device) => device.push && (!only || device.id === only) && (kind !== 'replied' || device.replies) && (data?.view !== 'assistants' || this.me(device).canRun));
     const sent = await Promise.all(targets.map(async (device) => {
       // A newer alert replaces one still queued for the phone only for the same channel and kind (RFC 8030 topics, at
       // most 32 URL-safe characters), so a phone that was offline still hears about every channel.
@@ -533,7 +544,7 @@ export class RemoteServer {
   }
   private async close() {
     await this.starting?.catch(() => {});
-    if (this.heartbeat) clearInterval(this.heartbeat); this.heartbeat = null; if (this.channelsTimer) clearTimeout(this.channelsTimer); this.channelsTimer = null;
+    for (const timer of this.unread.values()) clearTimeout(timer); this.unread.clear(); if (this.heartbeat) clearInterval(this.heartbeat); this.heartbeat = null; if (this.channelsTimer) clearTimeout(this.channelsTimer); this.channelsTimer = null;
     for (const stream of this.streams) stream.response.end(); this.streams.clear();
     for (const socket of this.screens) socket.destroy(); this.screens.clear(); this.screenOwners.clear(); this.screenTickets.clear();
     for (const id of [...this.replay.keys()]) this.forget(id);
@@ -669,7 +680,7 @@ export class RemoteServer {
     if (canRun) this.assistantsChanged();
     return this.status();
   }
-  private me(device: Device): RemoteMe { const kind = device.kind ?? 'phone'; return { id: device.id, name: device.name, kind, canRun: kind === 'computer' || device.canRun === true, computer: this.identity?.id ?? null, ...(this.host.agents ? { agents: this.host.agents() } : {}), ...(this.host.engines ? { engines: this.host.engines() } : {}) }; }
+  private me(device: Device): RemoteMe { const kind = device.kind ?? 'phone'; return { id: device.id, name: device.name, kind, canRun: kind === 'computer' || device.canRun === true, computer: this.identity?.id ?? null, ...(this.host.agents ? { agents: this.host.agents() } : {}), ...(this.host.engines ? { engines: this.host.engines() } : {}), ...(this.host.start ? { starts: true as const } : {}) }; }
   /** The device as stored now: a request whose body took a while is judged on the latest permission, or refused if removed. */
   private current(id: string) { return this.devices().find((item) => item.id === id) ?? null; }
   status(): RemoteStatus {
@@ -710,7 +721,16 @@ export class RemoteServer {
   /** The channels the window shows as Done now (the whole set each time); phones and linked computers are told of a change. */
   setDone(sessionIds: string[]) {
     const next = new Set(sessionIds); if (next.size === this.done.size && [...next].every((id) => this.done.has(id))) return;
-    this.done = next; this.broadcastChannels();
+    const finished = sessionIds.filter((id) => !this.done.has(id)); this.done = next; this.broadcastChannels();
+    if (this.server) for (const id of finished) this.replied(id);
+  }
+  /** Channels whose finished reply waits to be looked at before phones are told of it. */
+  private unread = new Map<string, NodeJS.Timeout>();
+  /** An agent finished with nobody looking: phones that asked for it are told, unless someone looks at the reply first. */
+  private replied(sessionId: string) {
+    clearTimeout(this.unread.get(sessionId));
+    const timer = setTimeout(() => { this.unread.delete(sessionId); if (this.server && this.done.has(sessionId) && !this.attention.has(sessionId)) void this.alert(sessionId, 'replied', `${this.channelLabel(sessionId)} finished`, 'Its reply is ready to read.').catch(() => {}); }, REPLY_ALERT_AFTER);
+    timer.unref(); this.unread.set(sessionId, timer);
   }
   /** The channels the window shows Ready, and with a plan at review, now (the whole sets each time); phones and linked computers are told of a change. */
   setTurns(ready: string[], review: string[]) {
@@ -885,7 +905,7 @@ export class RemoteServer {
       const seatRun = seat ? running.get(seat.id) : undefined; const seatWaiting = seat ? this.attention.get(seat.id) : undefined;
       const waiting = run && own?.runId === run.runId ? own : seat && seatRun && seatWaiting?.runId === seatRun.runId ? { runId: run?.runId ?? '', message: `${seat.engine === 'codex' ? 'Codex' : seat.engine === 'gemini' ? 'Gemini' : 'Claude'}: ${seatWaiting.message}` } : undefined;
       const topic = run?.title ? sessionTopic(run.title, session.engine, session.title) : null;
-      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && waiting === own && own?.kind ? { waitingFor: own.kind } : {}), ...(run && waiting === own && own ? { attentionId: own.id } : {}), ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...(!run && this.finished.has(session.id) ? { finished: true as const } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}), ...(session.directory ? { directory: session.directory } : {}), ...(session.model ? { model: session.model } : {}) };
+      return { sessionId: session.id, channel: index + 1, title: session.title, engine: session.engine, runId: run?.runId ?? null, running: Boolean(run), attention: run && waiting?.runId === run.runId ? waiting.message : null, ...(run && waiting === own && own?.kind ? { waitingFor: own.kind } : {}), ...(run && waiting === own && own ? { attentionId: own.id } : {}), ...(run && this.done.has(session.id) ? { done: true as const } : {}), ...(run && !waiting && !this.done.has(session.id) && this.ready.has(session.id) ? { ready: true as const } : {}), ...(run && !waiting && this.review.has(session.id) ? { review: true as const } : {}), ...(!run && this.failures.has(session.id) ? { failed: this.failures.get(session.id)! } : {}), ...(!run && this.finished.has(session.id) ? { finished: true as const } : {}), ...coached(this.host.coaching?.(session.id) ?? null), cols: run?.cols ?? null, rows: run?.rows ?? null, ...(topic ? { topic } : {}), ...(session.chat ? { chat: true as const } : {}), ...(session.chat && seats[0] && seats[0].engine !== 'shell' && seats[0].engine !== 'custom' ? { table: seats[0].engine } : {}), ...(session.account ? { account: session.account } : {}), ...(session.agent ? { agent: session.agent } : {}), ...(run && this.host.preview?.(session.id) ? { preview: this.host.preview(session.id)! } : {}), ...(session.directory ? { directory: session.directory } : {}), ...(session.model ? { model: session.model } : {}), ...(run?.missing?.length ? { missing: run.missing } : {}) };
     });
     // A device that may only watch is told each channel's folder by its last part, as it is for tasks, not where on this computer it is.
     const shown = (channels: RemoteChannel[]) => canRun ? channels : channels.map(({ directory, ...channel }) => directory ? { ...channel, folder: lastSegment(directory) } : channel);
@@ -1369,6 +1389,21 @@ export class RemoteServer {
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The channel could not be added.' }); }
       return this.send(response, 200, { ok: true });
     }
+    // Work in one step: a new channel in a project this computer lists, started and given the request. The same rights and checks as adding one.
+    if (request.method === 'POST' && url.pathname === '/api/channel-start') {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      const parsed = startSchema.safeParse(await this.body(request, START_BODY)); if (!parsed.success) return this.send(response, 400, { error: `Write what the agent should do, in at most ${START_TEXT.toLocaleString('en-US')} characters.` });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.start) return this.send(response, 409, { error: 'This computer cannot start agents for a phone right now.' });
+      const { id, directory: wanted, ...work } = parsed.data;
+      if (work.agent && !this.host.agents?.().some((item) => item.id === work.agent)) return this.send(response, 400, { error: 'That agent is not turned on on this computer.' });
+      let directory: string | undefined;
+      if (wanted) { const listed = listedFolder(wanted, this.host.projects?.() ?? []); if ('refusal' in listed) return this.send(response, 400, { error: listed.refusal }); directory = listed.directory; }
+      try { await this.host.start({ sessionId: id, ...work, ...(directory ? { directory } : {}) }); }
+      catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The agent could not be started.' }); }
+      return this.send(response, 200, { sessionId: id });
+    }
     // A picture for a terminal channel (Claude Code or Codex): put on THIS computer's clipboard, replacing what is there, then pasted with
     // the CLI's image key. From a linked computer, or a phone that may start and stop agents (the phone says so before it sends), and
     // only for this computer's own terminal channels. A phone's request holds a place for chat requests while it is read (CHAT_AT_ONCE).
@@ -1689,7 +1724,7 @@ export class RemoteServer {
       } catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Trace could not be updated there.' }); }
     }
     if (request.method === 'POST' && url.pathname === '/api/unpair') { this.revoke(device.id); return this.send(response, 200, { ok: true }); }
-    if (request.method === 'GET' && url.pathname === '/api/alerts') return this.send(response, 200, { publicKey: this.vapid().publicKey, on: Boolean(device.push) });
+    if (request.method === 'GET' && url.pathname === '/api/alerts') return this.send(response, 200, { publicKey: this.vapid().publicKey, on: Boolean(device.push), replies: device.replies === true });
     if (request.method === 'POST' && url.pathname === '/api/alerts') {
       const parsed = subscribeSchema.safeParse(await this.body(request));
       const push = parsed.success ? subscriptionSchema.safeParse({ endpoint: parsed.data.endpoint, p256dh: parsed.data.keys.p256dh, auth: parsed.data.keys.auth }) : null;
@@ -1698,6 +1733,13 @@ export class RemoteServer {
       return this.send(response, 200, { on: true });
     }
     if (request.method === 'DELETE' && url.pathname === '/api/alerts') { this.setPush(device.id, undefined); return this.send(response, 200, { on: false }); }
+    // The phone's own choice, so a watch-only phone may make it too.
+    if (request.method === 'POST' && url.pathname === '/api/alert-replies') {
+      const parsed = repliesSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid request.' });
+      const devices = this.devices(); const own = devices.find((item) => item.id === device.id); if (!own) return this.send(response, 401, { error: 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (parsed.data.on) own.replies = true; else delete own.replies; this.saveDevices(devices);
+      return this.send(response, 200, { replies: parsed.data.on });
+    }
     return this.send(response, 404, { error: 'Not found.' });
   }
 }

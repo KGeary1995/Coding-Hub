@@ -57,16 +57,21 @@ export const lastSent = new Map<string, ChatDraft>();
 /**
  * Unsent messages by chat (its `keyOf` key: by computer and channel), kept outside the view (audit #10): the phone draws a
  * chat again for each run (a bot's idle stop, a routine starting it) and each time it is opened, and a send's answer can
- * come after that. In memory only, as the phone's terminal drafts are (phone/main.ts).
+ * come after that. The phone also keeps their words on itself (`keepDrafts`), so reopening the app loses none.
  */
 const drafts = new Map<string, ChatDraft>(); const draftWatchers = new Set<() => void>();
 const watchDrafts = (watch: () => void) => { draftWatchers.add(watch); return () => { draftWatchers.delete(watch); }; };
 export const chatDraft = (key: string) => drafts.get(key) ?? NO_DRAFT;
-/** Whether any chat has an unsent message (the phone does not reload itself over one). */
-/** Something written here that is not sent yet: a draft in a box, or a message held until a reply ends (the phone does not reload itself over either). */
-export const hasChatDrafts = () => drafts.size > 0 || chatWaiting.size > 0;
+/** Where the phone keeps a chat's unsent words (phone/drafts.ts); none in a linked computer's tab. */
+let keepWords: ((key: string, text: string) => void) | null = null;
+/** The words not sent yet by chat, as the phone kept them, and where to keep them from now on. */
+export function keepDrafts(saved: readonly (readonly [string, string])[], keep: (key: string, text: string) => void) { for (const [key, text] of saved) if (!drafts.has(key)) drafts.set(key, { text, images: [] }); keepWords = keep; }
+/** A message held until a reply ends is kept too, before what is written since: reopened, both are in the box. */
+const keepNow = (key: string) => keepWords?.(key, joinMessages(chatWaiting.get(key)?.text ?? '', chatDraft(key).text));
+/** Something written here that reloading would lose, so the phone does not reload itself over it: pictures, a message held until a reply ends, and any words when they are not kept. */
+export const hasChatDrafts = () => chatWaiting.size > 0 || [...drafts.values()].some((draft) => !keepWords || draft.images.length > 0);
 export function changeDraft(key: string, change: (draft: ChatDraft) => ChatDraft) {
-  const next = change(chatDraft(key)); if (next.text || next.images.length) drafts.set(key, next); else drafts.delete(key);
+  const next = change(chatDraft(key)); if (next.text || next.images.length) drafts.set(key, next); else drafts.delete(key); keepNow(key);
   draftWatchers.forEach((watch) => watch());
 }
 /**
@@ -132,7 +137,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   const [error, setError] = useState(''); const [sending, setSending] = useState(false);
   /** A message written during the reply of an agent that answers one message at a time (Gemini, a custom agent): held on this device and sent once that reply has ended, as on the computer (chatWaiting). */
   const [waiting, setWaiting] = useState(() => chatWaiting.get(draftKey) ?? null);
-  const hold = (next: ChatDraft | null) => { if (next) chatWaiting.set(draftKey, next); else chatWaiting.delete(draftKey); setWaiting(next); };
+  const hold = (next: ChatDraft | null) => { if (next) chatWaiting.set(draftKey, next); else chatWaiting.delete(draftKey); keepNow(draftKey); setWaiting(next); };
   const [viewing, setViewing] = useState<string | null>(null); const [whole, setWhole] = useState(false);
   /** A long Claude chat left idle is offered a compact first: its size and last reply are read from the computer whenever it comes to rest. */
   const [reading, setReading] = useState<RunContext>(null); const resting = running && runId !== null && !chat.busy && !table && engine === 'claude';

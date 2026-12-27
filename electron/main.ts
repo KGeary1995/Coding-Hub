@@ -43,7 +43,7 @@ import { HandoffImport } from './services/design/handoff';
 import { nameAccount, type AccountLabel, type AccountLabels } from '../shared/accounts';
 import type { ChannelConfig, ChannelEngine, CustomChannelConfig } from '../shared/types';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
-import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteProject, type RemoteResumeRequest, type ScheduledRunRequest } from '../shared/remote';
+import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteProject, type RemoteResumeRequest, type RemoteStart, type ScheduledRunRequest } from '../shared/remote';
 import type { BotChatRequest, BotData } from '../shared/bots';
 import { CLAUDE_MODELS, modelChoices } from '../shared/model-name';
 import type { NativeResume, Task, TaskDetail, TaskSent } from '../shared/workbench';
@@ -1304,6 +1304,11 @@ function addChannel(engine: ChannelEngine, chat = false, like?: string, agent?: 
   // A phone, a linked computer or a plugin can't add a channel of an engine switched off here (Settings → Agents).
   const off = engineOffRefusal(engineUse(), engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
   return askWindow({ add: engine, ...(chat && engine !== 'shell' ? { chat: true as const } : {}), ...(like ? { like } : {}), ...(engine === 'custom' && agent ? { agent } : {}), ...(directory ? { directory } : {}), ...(account !== undefined ? { account } : {}) }); }
+/** Work started from a phone in one step: the window opens the channel, starts it and gives it the request (src/runtime/remote-start.ts). */
+function startWork(start: RemoteStart): Promise<void> {
+  const off = engineOffRefusal(engineUse(), start.engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
+  return askWindow({ start });
+}
 /**
  * A phone resumes a conversation from Session history here: the window adds the channel, as Resume there does. The key
  * must be one the history lists, and the conversation's own folder is used (a phone cannot choose another).
@@ -1316,7 +1321,7 @@ async function resumeConversation(key: string): Promise<void> {
   const label = workflows?.labels().find((item) => item.key === conversation.key)?.name;
   return askWindow({ engine: conversation.engine, id: conversation.id, ...(conversation.profileId ? { profileId: conversation.profileId } : {}), directory, title: label || `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[conversation.engine]} · resumed` }, IPC_CHANNELS.remoteResume);
 }
-function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string; account?: string | null } | { settings: RemoteChannelChange } | { preferences: true } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
+function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string; account?: string | null } | { settings: RemoteChannelChange } | { preferences: true } | { start: RemoteStart } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
   return askWindowFor(request, channel).then(() => undefined);
 }
 /** As askWindow; the window may answer `held` (a bot routine's message waits: docs/bots.md, section 4.3). */
@@ -2204,6 +2209,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     changeSettings: async (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); const { quietHours, ...preferences } = change;
       if (quietHours !== undefined) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); await bots.execute({ action: 'bot-quiet-hours', quiet: quietHours && { from: quietHours.from, to: quietHours.to, timezone: bots.extra.quiet()?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } }); }
       if (Object.values(preferences).some((value) => value !== undefined)) { hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), preferences) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); } },
+    start: (request) => startWork(request),
     add: (engine, chat, like, agent, directory) => { if (directory && !remoteProjects().some((project) => folderKey(project.directory) === folderKey(directory))) return Promise.reject(new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects. Open it as a project in Trace on the computer first.')); return addChannel(engine, chat, like, agent, directory); }, projects: () => remoteProjects(), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
     chat: async (request) => await turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on

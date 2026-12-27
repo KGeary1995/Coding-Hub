@@ -9,7 +9,6 @@ import { closeSheets, openSheet } from './sheets';
 import { drawKeyed } from './keyed';
 import { answerAsk, askFacts, askWords, assistantsLine, pauseAssistants } from './assistants';
 import { askLength, CONNECTOR_ARM_MS, type RemoteAssistants } from '../shared/connector';
-import { wireMenu } from '../src/runtime/menu-keys';
 import { followTextScale } from './text-scale';
 import type { Terminal } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
@@ -19,10 +18,12 @@ import { unlockKeys, type KeyStroke } from '../src/runtime/screen-channel';
 import type RFB from '@novnc/novnc';
 import type { ChannelEngine, SeatEngine } from '../shared/types';
 import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
-import { PAIRING_PREFIX, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
+import { PAIRING_PREFIX, START_TEXT, type RemoteStart, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
 import { defaultReasoningLabel, effortChoices, effortFor, effortLabel, LIVE_NOTE, modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertsOn, alertsSupported, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { draftStore } from './drafts';
+import { dismissedRuns, dismissRuns, restartLabel, restartWarning, updatedWords } from '../src/runtime/updated-agents';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
 import { switcherOrder } from './switcher';
 import { ANSWERED, approvalKeys } from '../shared/terminal-approval';
@@ -86,7 +87,7 @@ let channels: RemoteChannel[] = []; let current: string | null = null; let run: 
  */
 type ChatModule = typeof import('./chat'); type XtermModule = { Terminal: typeof import('@xterm/xterm').Terminal; FitAddon: typeof import('@xterm/addon-fit').FitAddon };
 let chatModule: ChatModule | null = null; let xtermModule: XtermModule | null = null;
-const loadChat = () => import('./chat').then((module) => { chatModule = module; return module; });
+const loadChat = () => import('./chat').then((module) => { if (!chatModule) module.keepDrafts(drafts.under('chat:'), (key, text) => drafts.set(`chat:${key}`, text)); chatModule = module; return module; });
 const loadXterm = () => Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]).then(([xterm, fit]) => { xtermModule = { Terminal: xterm.Terminal, FitAddon: fit.FitAddon }; return xtermModule; });
 /** Usage, Tasks, History and More (React) load when a tab first opens them, not with the channel list (audit A6: React was a third of the first file). */
 type ScreensModule = typeof import('./screens'); let screensModule: ScreensModule | null = null;
@@ -96,8 +97,8 @@ function preloadChannels() { if (preloaded) return; preloaded = true; setTimeout
 let stop: (() => void) | null = null; let terminal: Terminal | null = null; let fit: FitAddon | null = null; let connected = false;
 /** The other computer the phone is talking to directly while this app's own computer is off, if any. */
 let via: string | null = null;
-/** Unsent messages, by channel. */
-const drafts = new Map<string, string>();
+/** Unsent messages, kept on this phone until they are sent: a terminal's by its channel, a chat's after `chat:` (loadChat), and work not started yet (NEW_WORK). */
+const drafts = draftStore(() => localStorage); const NEW_WORK = 'new';
 /** A channel an alert asked to open that the phone has not heard of yet: opened when the next channel list has it. */
 let opening: string | null = null;
 /** Who this phone is to the computer: whether it may start and stop agents (null until asked). */
@@ -238,7 +239,7 @@ const RELOADED_KEY = 'trace-remote-reloaded';
 /**
  * The computer that served this app runs another version of Trace than the app was built with: after an update there,
  * the phone still runs the app it had saved, until reloaded (every release said "reload the phone app"). It reloads
- * itself once nothing is open (a channel, the screen, a sheet, an unsent message), and once per version, so a phone
+ * itself once nothing is open (a channel, the screen, a sheet, something unsent that is not kept), and once per version, so a phone
  * that cannot get the new app is not reloaded over and over.
  */
 let newer: string | null = null;
@@ -247,14 +248,14 @@ function computerVersion(version: string) {
   newer = version; reloadWhenIdle();
 }
 function reloadWhenIdle() {
-  if (!newer || current || viewer || drafts.size || chatModule?.hasChatDrafts() || document.querySelector('.copy-sheet')) return false;
+  if (!newer || current || viewer || drafts.atRisk() || chatModule?.hasChatDrafts() || document.querySelector('.copy-sheet')) return false;
   sessionStorage.setItem(RELOADED_KEY, newer); newer = null; location.reload(); return true;
 }
 /** A link's encoded part; a mistyped or cut-off link gives '' rather than a blank page. */
 function decoded(value: string) { try { return decodeURIComponent(value); } catch { return ''; } }
 
 function showPair(error = '') {
-  closeSheets(); leaveScreen(); stop?.(); stop = null; disposeTerminal(); current = null;
+  closeSheets(); leaveScreen(); stop?.(); stop = null; disposeTerminal(); current = null; drafts.clear();
   const code = location.hash.startsWith(PAIRING_PREFIX) ? decoded(location.hash.slice(PAIRING_PREFIX.length)) : '';
   const agent = navigator.userAgent; const name = /iPhone/.test(agent) ? 'iPhone' : /iPad/.test(agent) ? 'iPad' : /Android/.test(agent) ? 'Android phone' : 'Phone';
   const codeInput = h('input', { id: 'code', value: code, autocomplete: 'one-time-code', autocapitalize: 'characters', spellcheck: false, required: true, aria: { describedby: 'pair-error' } });
@@ -472,12 +473,14 @@ function alertText(text: string) {
   setTimeout(() => { if (line.textContent === text) { line.textContent = ''; if (line.id === 'control-error') line.hidden = true; } }, 6000);
 }
 
+/** The agent last started from this phone, chosen again the next time. */
+const LAST_AGENT = 'trace-remote-agent';
 /**
- * + Channel on the phone: the same kinds as the computer's, in its order (Round Tables open on the computer), added
- * there. Since 1.43.0 each agent is one row with CLI and Chat; each button keeps the full name ("Codex chat"). Shown
- * when this phone may start agents.
+ * + on the phone: work in one step (what to do, which project, which agent, then Start), and under it the same kinds of
+ * empty channel as the computer's, in its order (Round Tables open on the computer). A computer whose Trace does not
+ * start work in one step offers the empty ones alone. Shown when this phone may start agents.
  */
-function addMenu() {
+function addSheet() {
   type Kind = { label: string; engine: ChannelEngine; chat: boolean; agent?: string };
   // Then the custom agents turned on there (1.40.0), each by its name; one that speaks ACP as a chat too (phase 2).
   const rows: { label: string; ways: Kind[] }[] = [
@@ -485,27 +488,50 @@ function addMenu() {
     // Only the engines used on the computer (Settings → Agents); an older Trace says none, and all three are offered.
     ...([['Claude Code', 'claude'], ['Codex', 'codex'], ['Gemini', 'gemini']] as const).filter(([, engine]) => !me?.engines || me.engines.includes(engine)).map(([label, engine]) => ({ label, ways: [{ label: `${label} chat`, engine, chat: true }, { label, engine, chat: false }] })),
     ...(me?.agents ?? []).map((agent) => ({ label: agent.chatOnly ? `${agent.name} chat` : agent.name, ways: [...(agent.chat ? [{ label: `${agent.name} chat`, engine: 'custom' as const, chat: true, agent: agent.id }] : []), ...(agent.chatOnly ? [] : [{ label: agent.name, engine: 'custom' as const, chat: false, agent: agent.id }])] }))];
-  let unwire: (() => void) | null = null;
-  const hide = () => { menu.hidden = true; button.setAttribute('aria-expanded', 'false'); unwire?.(); unwire = null; };
-  // The folder the new channel works in, listed from the computer's own projects (its full folders); hidden when that Trace lists none, or only the open project.
-  let places: RemoteProject[] = [];
-  const add = (kind: Kind) => async () => { const directory = chosenFolder(places, folder.value); hide(); try { await addChannel(kind.engine, kind.chat, undefined, kind.agent, directory); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { alertText((e as Error).message); } };
+  /** The project it works in, listed from the computer's own projects (its full folders); hidden when that Trace lists none, or only the open project. */
+  let places: RemoteProject[] = []; const folder = h('select', { aria: { label: 'Project' } }); const folderField = h('label', { className: 'field', hidden: true }, 'Project', folder);
+  const agents = rows.slice(1).map((row) => ({ label: row.label, kind: row.ways[0] })); const agentKey = (kind: Kind) => kind.agent ?? kind.engine;
+  const agent = h('select', { aria: { label: 'Agent' } }, ...agents.map(({ label, kind }) => h('option', { value: agentKey(kind) }, label)));
+  const last = localStorage.getItem(LAST_AGENT); if (last && agents.some(({ kind }) => agentKey(kind) === last)) agent.value = last;
+  const text = h('textarea', { rows: 5, value: drafts.get(NEW_WORK), maxLength: START_TEXT, placeholder: 'What should the agent do?', aria: { label: 'What should the agent do?' } });
+  const problem = h('p', { id: 'start-error', className: 'error', aria: { role: 'alert' } });
+  const go = h('button', { className: 'primary', type: 'submit' }, 'Start'); let close = () => {};
+  /** The channel's id, chosen here and kept while the same request is tried again: one whose answer was lost starts nothing twice. */
+  let id = crypto.randomUUID(); const again = () => { id = crypto.randomUUID(); };
+  const ready = () => { go.disabled = !text.value.trim(); }; ready();
+  const written = () => { drafts.set(NEW_WORK, text.value); again(); ready(); }; text.addEventListener('input', written); agent.addEventListener('change', again); folder.addEventListener('change', again);
+  const work = h('form', { className: 'start-work' }, text,
+    folderField, h('label', { className: 'field' }, 'Agent', agent), problem, h('div', { className: 'row' }, ...(dictationSupported() ? [micButton(text, { problem: 'start-error', here: () => text.isConnected, keep: written })] : []), go),
+    h('p', { className: 'dim' }, 'It starts on Allow edits, with the computer’s own settings for a new channel. Change them from its Channel button.'));
+  work.onsubmit = async (event) => {
+    event.preventDefault(); const chosen = agents.find(({ kind }) => agentKey(kind) === agent.value); if (!chosen || !text.value.trim() || go.disabled) return;
+    dictation.current?.(); const fields = [text, agent, folder, go]; for (const field of fields) field.disabled = true; go.textContent = 'Starting…'; problem.textContent = '';
+    try {
+      const directory = chosenFolder(places, folder.value);
+      await startWork({ sessionId: id, engine: chosen.kind.engine as RemoteStart['engine'], ...(chosen.kind.agent ? { agent: chosen.kind.agent } : {}), ...(directory ? { directory } : {}), text: text.value });
+      drafts.set(NEW_WORK, ''); localStorage.setItem(LAST_AGENT, agentKey(chosen.kind)); close(); openChannel(id);
+    } catch (e) {
+      // No answer at all: it may have started there, and the same id makes a second press safe.
+      problem.textContent = (e as { status?: number }).status || e instanceof Unpaired ? (e as Error).message : 'The computer did not answer. Your request is kept here: press Start again, and it will not start twice.';
+      for (const field of fields) field.disabled = false; go.textContent = 'Start';
+    }
+  };
   // Plain words first (2026-12 critique: "CLI" meant nothing to someone who does not use one): Chat, then Terminal, with a line on each.
-  const folder = h('select', { aria: { label: 'Folder' } }); const folderField = h('label', { className: 'field add-folder', hidden: true }, 'Folder', folder);
-  const menu = h('div', { className: 'add-menu', hidden: true, aria: { role: 'menu', label: 'New channel' } },
-    h('p', { className: 'add-hint' }, 'Chat: messages and approval cards. Terminal: the agent’s own screen.'), folderField,
+  const said = h('p', { className: 'error', aria: { role: 'alert' } });
+  const add = (kind: Kind) => async (event: Event) => { const button = event.currentTarget as HTMLButtonElement; button.disabled = true; said.textContent = ''; try { await addChannel(kind.engine, kind.chat, undefined, kind.agent, chosenFolder(places, folder.value)); close(); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { said.textContent = (e as Error).message; button.disabled = false; } };
+  const empty = [h('p', { className: 'dim' }, 'Chat: messages and approval cards. Terminal: the agent’s own screen.'), said,
     // Every row is its name and its ways as outlined buttons, the plain terminal too (it was a bare word that did not
     // look pressable). Each button's name holds its word (Claude Code chat, Claude Code terminal), as WCAG 2.5.3 asks.
     ...rows.map((row) => h('div', { className: 'add-row', aria: { role: 'group', label: row.label } }, h('span', {}, row.label),
-      ...row.ways.map((kind) => h('button', { type: 'button', className: 'add-way', aria: { role: 'menuitem', label: kind.chat ? kind.label : kind.engine === 'shell' ? kind.label : `${kind.label} terminal` }, onclick: add(kind) }, kind.chat ? 'Chat' : 'Terminal')))));
-  const button = h('button', { id: 'add-channel', className: 'fab', type: 'button', aria: { label: 'New channel', haspopup: 'menu', expanded: 'false' }, onclick: () => {
-    if (!menu.hidden) { hide(); return; }
-    // As every menu: focus on its first choice, the arrow keys, Escape back to +, a press outside closes it (audit A3).
-    menu.hidden = false; button.setAttribute('aria-expanded', 'true'); unwire = wireMenu(menu, button, hide);
-    void projects().then((listed) => { places = listed; const kept = folder.value; folder.replaceChildren(...folderOptions(listed).map((item) => h('option', { value: item.value }, item.label))); folder.value = listed.some((item) => item.directory === kept) ? kept : listed.find((item) => item.open)?.directory ?? listed[0]?.directory ?? ''; folderField.hidden = listed.length < 2; });
-  } }, '+');
-  return h('div', { id: 'add-wrap', className: 'add-wrap', hidden: !me?.canRun }, menu, button);
+      ...row.ways.map((kind) => h('button', { type: 'button', className: 'add-way', aria: { label: kind.chat ? kind.label : kind.engine === 'shell' ? kind.label : `${kind.label} terminal` }, onclick: add(kind) }, kind.chat ? 'Chat' : 'Terminal'))))];
+  const starts = Boolean(me?.starts) && agents.length > 0;
+  const body = h('div', { className: 'add-body' }, ...(starts ? [work, h('details', { className: 'add-empty' }, h('summary', {}, 'Add an empty channel instead'), ...empty)] : [folderField, ...empty]));
+  const sheet = h('div', { className: 'copy-sheet add-sheet', aria: { role: 'dialog', modal: 'true', label: 'New channel' } }, h('div', { className: 'copy-bar' }, h('strong', {}, starts ? 'Start work' : 'New channel'), h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Close')), body);
+  close = openSheet(sheet, () => dictation.current?.());
+  void projects().then((listed) => { places = listed; folder.replaceChildren(...folderOptions(listed).map((item) => h('option', { value: item.value }, item.label))); folder.value = listed.find((item) => item.open)?.directory ?? listed[0]?.directory ?? ''; folderField.hidden = listed.length < 2; });
 }
+/** The + itself, at the thumb. */
+function addButton() { return h('div', { id: 'add-wrap', className: 'add-wrap', hidden: !me?.canRun }, h('button', { id: 'add-channel', className: 'fab', type: 'button', aria: { label: 'New channel', haspopup: 'dialog' }, onclick: () => addSheet() }, '+')); }
 
 /** No channels: the list keeps its place, with an empty state in it. The SVG is fixed markup, not data. */
 function emptyList() {
@@ -537,7 +563,7 @@ function showList() {
   // Marked finished in the computer's sidebar: put away here too, a tap away.
   const finished = h('details', { id: 'finished', className: 'finished', hidden: true }, h('summary', {}), h('ul', { id: 'finished-list', className: 'channels' }));
   const remove = h('button', { className: 'quiet', onclick: async () => { if (!confirm('Remove this device from all your computers? You will need a new pairing code to use it again.')) return; await unpair().catch(() => {}); showPair(); } }, 'Remove this device');
-  app.replaceChildren(header(undefined, undefined, screenButton()), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, finished, emptyList(), h('p', { id: 'assistants', className: 'assistants dim', hidden: true }), alertsPanel(), addMenu()), h('footer', {}, remove));
+  app.replaceChildren(header(undefined, undefined, screenButton()), h('main', { className: 'list' }, h('h1', {}, 'Channels'), h('p', { id: 'phone-alert', className: 'phone-alert', aria: { live: 'polite' } }), h('section', { id: 'needs-you', className: 'needs-you', aria: { label: 'Needs you' } }), h('section', { id: 'updated', className: 'updated', hidden: true, aria: { label: 'Restart to get what’s new' } }), directNotice(), h('nav', { id: 'computer-switcher', className: 'switcher', hidden: true, aria: { label: 'Computer' } }), list, finished, emptyList(), h('p', { id: 'assistants', className: 'assistants dim', hidden: true }), alertsPanel(), addButton()), h('footer', {}, remove));
   // + Channel sits in the page's main landmark (it is fixed at the thumb wherever it is in the page), so all of it is in a landmark (audit A12).
   app.append(tabBar('channels'));
   renderList(); listen(null);
@@ -616,21 +642,50 @@ async function showScreen() {
   } catch (error) { status.textContent = (error as Error).message; }
 }
 
-/** Alerts: a switch that subscribes this phone to the computer's Web Push alerts, or why it cannot. */
+/** Alerts: a switch that subscribes this phone to the computer's Web Push alerts, or why it cannot, and whether it is told of finished replies too. */
 function alertsPanel() {
   const panel = h('section', { className: 'alerts', aria: { labelledby: 'alerts-title' } });
-  const render = (on: boolean | null, note = '') => {
-    const ios = /iPhone|iPad/.test(navigator.userAgent) && !(navigator as Navigator & { standalone?: boolean }).standalone;
+  const render = (now: { on: boolean; replies?: boolean } | null, note = '') => {
+    const on = now?.on ?? null; const ios = /iPhone|iPad/.test(navigator.userAgent) && !(navigator as Navigator & { standalone?: boolean }).standalone;
     const button = h('button', { id: 'alerts-switch', type: 'button', className: on ? '' : 'primary', disabled: on === null || !alertsSupported(), aria: { pressed: String(Boolean(on)) },
-      onclick: async () => { render(null, ''); try { if (on) await disableAlerts(); else await enableAlerts(); render(await alertsOn()); } catch (e) { render(on, (e as Error).message); } } }, on ? 'Turn off alerts' : 'Turn on alerts');
+      onclick: async () => { render(null, ''); try { if (on) await disableAlerts(); else await enableAlerts(); render(await alertsNow()); } catch (e) { render(now, (e as Error).message); } } }, on ? 'Turn off alerts' : 'Turn on alerts');
+    const replies = h('input', { id: 'alerts-replies', type: 'checkbox', checked: now?.replies === true, aria: { role: 'switch' }, onchange: async () => { replies.disabled = true; try { render({ ...now!, replies: await alertReplies(replies.checked) }); document.getElementById('alerts-replies')?.focus(); } catch (e) { render(now, (e as Error).message); } } });
     panel.replaceChildren(h('h2', { id: 'alerts-title' }, 'Alerts'),
       h('p', { className: 'dim' }, on ? 'This phone is told when a channel needs you or stops with an error.' : 'Get a notification when a channel needs you or stops with an error, even with Trace closed.'),
       !alertsSupported() ? h('p', { className: 'dim' }, ios ? 'On iPhone and iPad, alerts need Trace on the Home Screen (Share → Add to Home Screen).' : 'This browser cannot receive alerts.') : button,
+      // A computer that cannot tell of replies says nothing about them.
+      ...(on && now?.replies !== undefined ? [h('label', { className: 'setting-row' }, h('span', {}, h('strong', {}, 'Also when an agent finishes'), h('small', {}, 'Sent once a reply has waited 15 seconds with nobody looking at it, here or on the computer.')), replies)] : []),
       h('p', { className: 'error', aria: { role: 'alert' } }, note));
   };
-  render(null); if (alertsSupported()) void alertsOn().then((on) => render(on)).catch(() => render(false)); else render(false);
+  render(null); if (alertsSupported()) void alertsNow().then((now) => render(now)).catch(() => render({ on: false })); else render({ on: false });
   return panel;
 }
+/** What restarting is asked about now: the notice's own state, kept while the list is drawn again around it. */
+let restartNotice: 'idle' | 'asking' | 'restarting' = 'idle'; let restartProblem = '';
+/**
+ * Restart to get what's new, as on the computer (UpdatedAgents.tsx): this computer's channels whose agents were started
+ * before Trace was updated. For a phone that may restart them; one working or waiting for the person is left alone.
+ */
+function renderUpdated() {
+  const box = document.getElementById('updated'); if (!box) return;
+  const gone = dismissedRuns(); const old = !me?.canRun ? [] : channels.filter((channel) => channel.running && channel.runId && channel.missing?.length && (!channel.computer || channel.computer.id === me?.computer) && !gone.includes(channel.runId));
+  const free = (channel: RemoteChannel) => ['ready', 'done'].includes(channelState(channel)); const name = (channel: RemoteChannel) => `CH${channel.channel} · ${channel.title}`;
+  box.hidden = !old.length; if (!old.length) { box.replaceChildren(); box.dataset.look = ''; restartNotice = 'idle'; restartProblem = ''; return; }
+  const ready = old.filter(free).length; const words = updatedWords(old.map(name), old.filter((channel) => !free(channel)).map(name), [...new Set(old.flatMap((channel) => channel.missing!))]);
+  const look = JSON.stringify([words, ready, restartNotice, restartProblem]); if (box.dataset.look === look) return; box.dataset.look = look;
+  const to = (next: typeof restartNotice, why = '') => { restartNotice = next; restartProblem = why; renderUpdated(); };
+  const restart = async () => {
+    to('restarting'); const failed = new Set<string>();
+    // One at a time, each looked at again as its turn comes: it may have been written to meanwhile.
+    for (const { sessionId, runId } of old) { const now = channels.find((channel) => channel.sessionId === sessionId); if (!now || now.runId !== runId || !free(now)) continue; try { await control(sessionId, 'restart'); } catch (e) { failed.add((e as Error).message); } }
+    to('idle', [...failed].join(' '));
+  };
+  const asking = restartNotice === 'asking' && ready > 0;
+  box.replaceChildren(h('h2', {}, 'Restart to get what’s new'), h('p', { className: 'dim' }, words), ...(asking ? [h('p', { className: 'dim' }, restartWarning(ready))] : []), h('p', { className: 'error', aria: { role: 'alert' } }, restartProblem),
+    h('div', { className: 'row' }, ...(asking ? [h('button', { type: 'button', className: 'primary', onclick: () => void restart() }, restartLabel(ready, old.length)), h('button', { type: 'button', onclick: () => to('idle') }, 'Not now')]
+      : [h('button', { type: 'button', disabled: !ready || restartNotice === 'restarting', onclick: () => to('asking') }, restartNotice === 'restarting' ? 'Restarting…' : ready ? restartLabel(ready, old.length) : 'Busy now'), h('button', { type: 'button', className: 'quiet', onclick: () => { dismissRuns(old.map((channel) => channel.runId!)); renderUpdated(); } }, 'Dismiss')])));
+}
+
 
 /** Which computer's channels the list shows (`''` for every computer); remembered on the phone. */
 const COMPUTER_KEY = 'trace-remote-computer';
@@ -727,7 +782,7 @@ const meta = (channel: RemoteChannel, several: boolean) => [channel.engine === '
 function showEmpty() { const empty = document.getElementById('empty'); if (empty) empty.hidden = channels.length > 0 || !connected; }
 function renderList() {
   const list = document.getElementById('channel-list'); if (!list) return;
-  renderNeeds(); renderAssistants(); readTasks(); readFacts();
+  renderNeeds(); renderUpdated(); renderAssistants(); readTasks(); readFacts();
   computerSwitcher();
   const shown = channels.filter((channel) => !shownComputer || channel.computer?.id === shownComputer);
   const several = new Set(channels.map((channel) => channel.computer?.id)).size > 1;
@@ -746,9 +801,7 @@ function renderList() {
   const box = document.getElementById('finished'); const finished = shown.filter((channel) => channel.finished);
   if (box) { box.hidden = !finished.length; const words = `${finished.length} finished`; const summary = box.querySelector('summary')!; if (summary.textContent !== words) summary.textContent = words; drawKeyed(document.getElementById('finished-list')!, finished.map(card)); }
   showEmpty();
-  // Built again when who this phone is (its custom agents and the engines used there among it) is known or changes.
-  const offered = JSON.stringify([me?.agents ?? [], me?.engines ?? null]);
-  const add = document.getElementById('add-wrap'); if (add && add.dataset.agents !== offered) { const fresh = addMenu(); fresh.dataset.agents = offered; add.replaceWith(fresh); } else if (add) add.hidden = !me?.canRun;
+  const add = document.getElementById('add-wrap'); if (add) add.hidden = !me?.canRun;
 }
 
 function disposeTerminal() { terminal?.dispose(); terminal = null; fit = null; }
@@ -884,17 +937,17 @@ function showChannel(sessionId: string) {
   const problem = h('p', { id: 'send-error', className: 'error', aria: { role: 'alert' } });
   const sendingLine = h('p', { id: 'sending', className: 'dim sending', hidden: true, aria: { role: 'status' } }, 'Sending…');
   const text = h('input', { id: 'text', autocomplete: 'off', placeholder: 'Type here, then Send', enterKeyHint: 'send', aria: { label: 'Message' } });
-  const form = h('form', { className: 'compose' }, text, ...(dictationSupported() ? [micButton(text, sessionId)] : []), h('button', { className: 'primary', type: 'submit' }, 'Send'));
+  const form = h('form', { className: 'compose' }, text, ...(dictationSupported() ? [micButton(text, { problem: 'send-error', here: () => current === sessionId, keep: (value) => drafts.set(sessionId, value) })] : []), h('button', { className: 'primary', type: 'submit' }, 'Send'));
   // The draft stays in the field until it has been delivered, and is cleared only if nothing new was typed meanwhile.
   // Drafts are kept per channel, so going back to the list and returning finds the message still there.
-  text.value = drafts.get(sessionId) ?? ''; text.addEventListener('input', () => { if (text.value) drafts.set(sessionId, text.value); else drafts.delete(sessionId); });
+  text.value = drafts.get(sessionId); text.addEventListener('input', () => drafts.set(sessionId, text.value));
   form.onsubmit = async (event) => {
     event.preventDefault(); const value = text.value; if (!value) return;
     if (!await type(value + '\r')) return;
     // The channel may have been left and reopened while sending: clear only what still holds this message.
     const field = document.getElementById('text') as HTMLInputElement | null;
     if (field && current === sessionId && field.value === value) field.value = '';
-    if (drafts.get(sessionId) === value) drafts.delete(sessionId);
+    if (drafts.get(sessionId) === value) drafts.set(sessionId, '');
   };
   const keyButton = (key: Key) => h('button', { type: 'button', onclick: () => void type(key.data), ...(key.name ? { aria: { label: key.name } } : {}) }, key.label);
   const more = h('button', { type: 'button', className: 'more', aria: { label: 'More keys and tools', expanded: String(localStorage.getItem(MORE_KEY) === 'open') } }, 'More');
@@ -1191,16 +1244,17 @@ function pictureButton(sessionId: string) {
 const dictation: { current: (() => void) | null } = { current: null };
 const MIC = '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>';
 /** Speak instead of typing: the words fill the message box (after what is there), and Send still sends them. */
-function micButton(field: HTMLInputElement, sessionId: string) {
+function micButton(field: HTMLInputElement | HTMLTextAreaElement, box: { /** The id of the line that says what went wrong. */ problem: string; /** Whether the box is still on the screen. */ here: () => boolean; keep: (value: string) => void }) {
+  const hint = field.placeholder;
   const button = h('button', { type: 'button', className: 'mic icon-only', title: 'Speak a message', aria: { label: 'Speak a message', pressed: 'false' } }); button.innerHTML = iconSvg(MIC);
-  const listening = (on: boolean) => { button.classList.toggle('listening', on); button.setAttribute('aria-pressed', String(on)); field.placeholder = on ? 'Listening… tap the microphone to stop' : 'Type here, then Send'; };
+  const listening = (on: boolean) => { button.classList.toggle('listening', on); button.setAttribute('aria-pressed', String(on)); field.placeholder = on ? 'Listening… tap the microphone to stop' : hint; };
   button.onclick = () => {
     if (dictation.current) { dictation.current(); return; }
-    const problem = document.getElementById('send-error'); if (problem) problem.textContent = '';
+    const problem = document.getElementById(box.problem); if (problem) problem.textContent = '';
     const before = field.value; listening(true);
     // A start that failed at once is not kept (listenInto): its stop does nothing, and every later tap only "stopped" it.
-    listenInto(dictation, (spoken) => { if (current !== sessionId) return; field.value = withSpoken(before, spoken); drafts.set(sessionId, field.value); },
-      (error) => { listening(false); const line = document.getElementById('send-error'); if (error && line && current === sessionId) line.textContent = error; });
+    listenInto(dictation, (spoken) => { if (!box.here()) return; field.value = withSpoken(before, spoken); box.keep(field.value); },
+      (error) => { listening(false); const line = document.getElementById(box.problem); if (error && line && box.here()) line.textContent = error; });
   };
   return button;
 }

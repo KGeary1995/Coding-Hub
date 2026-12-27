@@ -352,20 +352,45 @@ else if (args.startsWith('serve --bg --https=443')) {
         assert.ok(shown.body.image.startsWith('data:image/jpeg;base64,') && shown.body.image.length > 1000, 'a JPEG picture of the app'); assert.equal(shown.body.url, `http://127.0.0.1:${appPort}/`);
         const none = await picture(claudeId); assert.equal(none.status, 409, 'a channel that printed no address has no picture');
       } finally { appServer.close(); } }
-    // The phone's + Channel offers each agent as a terminal and, from 1.39.1, as a chat, as the computer's does: from 1.43.0
-    // one row each with Chat and Terminal (CLI until the 2026-12 critique), each keeping its full name. The chat checks below add theirs through the same request
-    // the menu sends.
-    await phone.locator('#add-channel').click(); await phone.getByRole('menuitem', { name: 'Claude Code terminal', exact: true }).waitFor();
-    // Every row is a name and its ways as buttons, the plain terminal too; each button's name holds its word (audit A12).
-    assert.deepEqual(await phone.getByRole('menuitem').allTextContents(), ['Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal'], 'the phone\'s + Channel rows');
-    assert.deepEqual(await phone.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.textContent)), ['Plain terminal', 'Claude Code chat', 'Claude Code terminal', 'Codex chat', 'Codex terminal', 'Gemini chat', 'Gemini terminal'], 'the phone\'s + Channel names');
-    // As every menu (audit A3): its first choice has the focus, the arrows move, Escape closes it back on +, and a press outside closes it.
-    assert.equal(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Plain terminal', 'the menu opens on its first choice');
-    await phone.keyboard.press('ArrowDown'); assert.equal(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Claude Code chat');
-    await phone.keyboard.press('Escape'); assert.equal(await phone.locator('.add-menu').isVisible(), false, 'Escape closes + Channel');
-    assert.equal(await phone.evaluate(() => document.activeElement?.id), 'add-channel', 'and puts the focus back on +');
-    await phone.locator('#add-channel').click(); await phone.locator('.add-menu').waitFor(); await phone.locator('main.list h1').click();
-    assert.equal(await phone.locator('.add-menu').isVisible(), false, 'a press outside closes + Channel');
+    // + on the phone starts work in one step: what to do, then Start. What is written is kept through closing the sheet and the app.
+    const shot = async (name) => { if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, `-${name}.png`) }); };
+    const adding = phone.getByRole('dialog', { name: 'New channel' }); const request = adding.getByRole('textbox', { name: 'What should the agent do?' });
+    await phone.locator('#add-channel').click(); await request.waitFor(); assert.equal(await adding.getByRole('button', { name: 'Start', exact: true }).isDisabled(), true, 'nothing to start without a request');
+    assert.deepEqual(await adding.getByLabel('Agent').locator('option').allTextContents(), ['Claude Code', 'Codex', 'Gemini']);
+    await request.fill('started from the phone'); await phone.keyboard.press('Escape'); await adding.waitFor({ state: 'detached' });
+    assert.equal(await phone.evaluate(() => document.activeElement?.id), 'add-channel', 'Escape closes it and puts the focus back on +');
+    await phone.reload(); await phone.locator('#channel-list button').first().waitFor(); await phone.locator('#add-channel').click(); await request.waitFor();
+    assert.equal(await request.inputValue(), 'started from the phone', 'what was written is kept when the app is opened again');
+    // Under it, the empty channels: a row each with Chat and Terminal, each button keeping its full name (audit A12).
+    await adding.getByText('Add an empty channel instead', { exact: true }).click(); const ways = adding.locator('.add-way'); await shot('start');
+    assert.deepEqual(await ways.evaluateAll((items) => items.map((item) => `${item.getAttribute('aria-label')}: ${item.textContent}`)), ['Plain terminal: Terminal', 'Claude Code chat: Chat', 'Claude Code terminal: Terminal', 'Codex chat: Chat', 'Codex terminal: Terminal', 'Gemini chat: Chat', 'Gemini terminal: Terminal'], 'the empty channels');
+    await adding.getByText('Add an empty channel instead', { exact: true }).click(); await adding.getByRole('button', { name: 'Start', exact: true }).click();
+    { let why = ''; for (let i = 0; i < 240 && !why && await adding.count(); i++) { why = await phone.locator('#start-error').textContent({ timeout: 1000 }).catch(() => ''); await phone.waitForTimeout(250); }
+      assert.equal(why, '', 'the work starts'); assert.equal(await adding.count(), 0, 'the sheet closes once it has started'); }
+    await phone.locator('.phone-chat').filter({ hasText: 'You said: started from the phone' }).waitFor();
+    assert.match(await phone.locator('#channel-title').textContent(), /started from the phone/, 'it opens on the new channel, named after the request');
+    // A message half written there is kept too; sent work is not.
+    await phone.locator('.phone-chat textarea').fill('half a message'); const kept = await phone.evaluate(() => JSON.parse(localStorage.getItem('trace-remote-drafts') ?? '[]').map((item) => item.text)); assert.deepEqual(kept, ['half a message']);
+    await phone.reload(); await phone.locator('#channel-list button').filter({ hasText: 'started from the phone' }).click(); await phone.waitForFunction(() => document.querySelector('.phone-chat textarea')?.value === 'half a message');
+    await phone.locator('.phone-chat textarea').fill(''); assert.equal(await phone.evaluate(() => localStorage.getItem('trace-remote-drafts')), null, 'nothing unsent is left on the phone');
+    // The same request sent again starts nothing twice; then the channel goes, so the checks below keep their numbers.
+    { const again = await phone.evaluate(async () => { const headers = { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }; const list = async () => (await fetch('/api/channels', { headers })).json(); const before = await list(); const own = before.find((item) => item.title === 'started from the phone');
+        const status = (await fetch('/api/channel-start', { method: 'POST', headers, body: JSON.stringify({ id: own.sessionId, engine: 'claude', text: 'started from the phone' }) })).status; const after = (await list()).length;
+        return { status, before: before.length, after, closed: (await fetch('/api/control', { method: 'POST', headers, body: JSON.stringify({ sessionId: own.sessionId, control: 'close' }) })).status }; });
+      assert.equal(again.status, 200); assert.equal(again.after, again.before, 'the same request again starts nothing twice'); assert.equal(again.closed, 200); }
+    await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').filter({ hasText: 'started from the phone' }).waitFor({ state: 'detached' });
+    // Told when an agent finishes: the phone's own switch, there once its alerts are on (said here, as no push service is reachable).
+    { await phone.route('**/api/alerts', async (route) => { const real = await route.fetch(); await route.fulfill({ json: { ...await real.json(), on: true } }); }); await phone.reload(); const replies = phone.getByRole('switch', { name: /Also when an agent finishes/ }); await replies.waitFor(); assert.equal(await replies.isChecked(), false, 'off until it is asked for');
+      await replies.scrollIntoViewIfNeeded(); await replies.click(); await phone.waitForFunction(() => { const box = document.getElementById('alerts-replies'); return box?.checked && !box.disabled; }); await shot('alerts');
+      await phone.reload(); await replies.waitFor(); assert.equal(await replies.isChecked(), true, 'the computer keeps the choice'); await phone.unroute('**/api/alerts'); }
+    // Channels from before an update of Trace: the notice, asked once more, restarts those that are free (the update is said here).
+    { const list = await phone.evaluate(async () => (await fetch('/api/channels', { headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token') } })).json()); const controls = [];
+      const told = list.map((channel) => channel.channel === 2 ? { ...channel, running: true, runId: 'old-run', ready: true, attention: null, missing: ['watching and listening to videos'] } : channel);
+      await phone.route('**/api/stream*', (route) => route.fulfill({ contentType: 'text/event-stream', body: `event: channels\ndata: ${JSON.stringify(told)}\n\n` })); await phone.route('**/api/control', (route) => { controls.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); });
+      await phone.reload(); const notice = phone.locator('#updated'); await notice.getByText(/^CH2 · .* started before Trace was updated and does not have what the update brought: watching and listening to videos\.$/).waitFor();
+      await notice.getByRole('button', { name: 'Restart it', exact: true }).click(); await notice.getByText('It stops and starts again on its conversation.', { exact: false }).waitFor(); await shot('restart'); assert.deepEqual(controls, [], 'nothing restarts before the second press');
+      await notice.getByRole('button', { name: 'Restart it', exact: true }).click(); for (let i = 0; i < 50 && !controls.length; i++) await phone.waitForTimeout(100); assert.deepEqual(controls, [{ sessionId: codexId, control: 'restart' }]);
+      await notice.getByRole('button', { name: 'Dismiss', exact: true }).click(); await notice.waitFor({ state: 'hidden' }); await phone.unroute('**/api/stream*'); await phone.unroute('**/api/control'); await phone.reload(); await phone.locator('#channel-list button').first().waitFor(); }
     assert.equal(await phone.evaluate(async () => (await fetch('/api/channel-add', { method: 'POST', headers: { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }, body: JSON.stringify({ engine: 'claude', chat: true }) })).status), 200);
     // The computer lists its projects with full folders for the folder choice, and refuses a folder it does not list.
     const projectList = await phone.evaluate(async () => { const headers = { Authorization: 'Bearer ' + localStorage.getItem('trace-remote-token'), 'Content-Type': 'application/json' }; const projects = await fetch('/api/projects', { headers }); const refused = await fetch('/api/channel-add', { method: 'POST', headers, body: JSON.stringify({ engine: 'shell', directory: 'not/a/full/path' }) }); return { status: projects.status, projects: (await projects.json()).projects, refused: refused.status }; });

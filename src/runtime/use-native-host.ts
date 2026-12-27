@@ -101,6 +101,7 @@ import { receiveAutoCheck } from '../state/auto-check-store';
 import { guideTurnEnded } from '../state/guide-store';
 import { receiveUndo } from '../state/undo-store';
 import { scheduledRun } from './scheduled-run';
+import { remoteStart } from './remote-start';
 import { botRun } from './bot-run';
 import { CONTINUE_REQUEST } from '../../shared/bot-chat';
 import { sendToChannel } from './send-to-channel';
@@ -254,7 +255,7 @@ export function useNativeHost() {
     const unsubscribeBots = host.onBotRun((request) => { void botRun(request).catch(() => ({ error: 'The bot’s chat could not be opened.' })).then((result) => host.finishRemoteControl({ requestId: request.requestId, ...result })).catch(() => {}); });
     const unsubscribeScheduled = host.onScheduledRun((request) => { void scheduledRun(request).catch(() => 'The channel could not be opened.').then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {}); });
     const unsubscribeControl = host.onRemoteControl((request) => {
-      void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'add' in request ? Promise.resolve(remoteAdd(request.add, request.chat === true, request.like, request.agent, request.directory, request.account)) : remoteControl(request.sessionId, request.control))
+      void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'start' in request ? remoteStart(request.start).catch(() => 'The agent could not be started.') : 'add' in request ? Promise.resolve(remoteAdd(request.add, request.chat === true, request.like, request.agent, request.directory, request.account)) : remoteControl(request.sessionId, request.control))
         .then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {});
     });
     const unsubscribeFlush = host.onWorkspaceFlush((requestId) => {

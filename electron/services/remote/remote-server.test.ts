@@ -9,7 +9,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { Duplex } from 'node:stream';
 import type { RunReference, RunningSession } from '../../../shared/ipc';
-import { eventJSON, RemoteServer, STREAMS_PER_DEVICE, type RemoteHost } from './remote-server';
+import { eventJSON, RemoteServer, REPLY_ALERT_AFTER, STREAMS_PER_DEVICE, type RemoteHost } from './remote-server';
 import { MAX_SEATS } from '../../../shared/table-seats';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import { HubError } from '../cli/engine-adapter';
@@ -988,6 +988,25 @@ describe('phone alerts', () => {
     gone(); await server.testAlert(server.status().devices[0].id); expect(server.status().devices[0].notifications).toBe(false);
     await expect(server.testAlert(server.status().devices[0].id)).rejects.toThrow(/not on/);
   });
+  it('tells a phone that asked for it that an agent finished, once nobody has looked at the reply for 15 seconds', async () => {
+    const { server, alerts } = await remote(); await server.setEnabled(true); const token = await paired(server); await alertsApi(server, token, 'POST', subscription);
+    const call = (pathname: string, body: unknown) => fetch(base(server) + pathname, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const replies = async () => (await (await alertsApi(server, token, 'GET')).json() as { replies: boolean }).replies;
+    /** What the phones get while the window says these channels show an unread reply, then `after` ms pass. */
+    const pass = async (ids: string[], after = REPLY_ALERT_AFTER) => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); try { server.setDone(ids); await vi.advanceTimersByTimeAsync(after); } finally { vi.useRealTimers(); } };
+    // Off until this phone turns it on, which a watch-only phone may.
+    expect(await replies()).toBe(false); await pass(['s1']); expect(alerts).toEqual([]); server.setDone([]);
+    expect((await call('/api/alert-replies', { on: 'yes' })).status).toBe(400); expect((await call('/api/alert-replies', { on: true })).status).toBe(200); expect(await replies()).toBe(true);
+    // Not before the 15 seconds, and not at all once it was looked at in them.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try { server.setDone(['s1']); await vi.advanceTimersByTimeAsync(REPLY_ALERT_AFTER - 1); expect(alerts).toEqual([]); server.setDone([]); await vi.advanceTimersByTimeAsync(REPLY_ALERT_AFTER); expect(alerts).toEqual([]); } finally { vi.useRealTimers(); }
+    await pass(['s1']); expect(alerts.map((item) => item.message)).toEqual([expect.objectContaining({ title: 'CH1 · Claude Code finished', body: 'Its reply is ready to read.', sessionId: 's1' })]);
+    // Still unread: told once. Another channel's is its own.
+    await pass(['s1']); expect(alerts).toHaveLength(1); await pass(['s1', 's2']); expect(alerts[1].message).toMatchObject({ title: 'CH2 · Codex finished', sessionId: 's2' }); expect(alerts[1].topic).not.toBe(alerts[0].topic);
+    // The choice outlasts turning alerts off, and off is off.
+    await alertsApi(server, token, 'DELETE'); expect(await replies()).toBe(true); await alertsApi(server, token, 'POST', subscription); await call('/api/alert-replies', { on: false }); expect(await replies()).toBe(false);
+    server.setDone([]); await pass(['s2']); expect(alerts).toHaveLength(2);
+  });
   it('shortens a very long approval, so the alert fits one push message and linked computers still list the channel', async () => {
     const { server, alerts } = await remote(); await server.setEnabled(true); const token = await paired(server);
     await alertsApi(server, token, 'POST', subscription);
@@ -1208,6 +1227,20 @@ describe('phone permissions and chat channels', () => {
     const refused = await post(server, token, '/api/channel-add', { engine: 'codex', chat: true });
     expect(refused.status).toBe(409); expect((await refused.json() as { error: string }).error).toMatch(/Codex is switched off/);
     expect((await post(server, token, '/api/channel-add', { engine: 'claude' })).status).toBe(200); expect(adds).toEqual([{ engine: 'claude', chat: false }]);
+  });
+
+  it('says which channels run without what an update of Trace brought', async () => {
+    const { server, running } = await remote(); expect(server.channels()[0]).not.toHaveProperty('missing'); running[0] = { ...running[0], missing: ['watching and listening to videos'] }; expect(server.channels()[0].missing).toEqual(['watching and listening to videos']);
+  });
+  it('starts work in one step for a phone that may start agents: a listed project, an agent used here, and a request', async () => {
+    const id = '44444444-4444-4444-8444-444444444444'; const started: unknown[] = []; const work = { id, engine: 'codex', directory: '/repos/app', text: '  Fix the login loop  ' };
+    const { server } = await chatRemote({ projects: () => [{ directory: '/repos/app', name: 'app', open: false }], start: async (request) => { if (request.engine === 'gemini') throw new HubError('REMOTE_CONTROL', 'Sign in first.'); started.push(request); } });
+    const token = await paired(server); expect((await post(server, token, '/api/channel-start', work)).status).toBe(403);
+    server.setCanRun(server.status().devices[0].id, true); expect((await get(server, token, '/api/me')).body.starts).toBe(true);
+    const answer = await post(server, token, '/api/channel-start', work); expect(answer.status).toBe(200); expect(await answer.json()).toEqual({ sessionId: id });
+    expect(started).toEqual([{ sessionId: id, engine: 'codex', directory: '/repos/app', text: 'Fix the login loop' }]);
+    for (const bad of [{ text: '   ' }, { text: 'x'.repeat(20_001) }, { engine: 'shell' }, { engine: 'custom' }, { id: 's1' }, { directory: '/etc' }, { engine: 'custom', agent: 'not-here' }, { permissions: 'full' }]) expect((await post(server, token, '/api/channel-start', { ...work, ...bad })).status, JSON.stringify(bad).slice(0, 60)).toBe(400);
+    const refused = await post(server, token, '/api/channel-start', { ...work, engine: 'gemini' }); expect(refused.status).toBe(409); expect(await refused.json()).toEqual({ error: 'Sign in first.' }); expect(started).toHaveLength(1);
   });
 
   it('lets an allowed phone start, stop and add channels (chat or terminal), and takes that back at once', async () => {

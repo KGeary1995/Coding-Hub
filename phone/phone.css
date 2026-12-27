@@ -100,7 +100,7 @@ details[open] > summary:where(:not(:has(> svg:first-child), .note > summary))::b
 
 /* ---------- Shared forms: card, badge, count, avatar, banner, meter, empty state ---------- */
 /* Flat, as on the computer: a card is its fill, with no frame or shadow; a badge, a banner and a well have no frame. */
-.phone-card, .alerts, .pair-card, .needs-you { margin: 0 0 16px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
+.phone-card, .alerts, .pair-card, .needs-you, .updated { margin: 0 0 16px; padding: 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card); }
 .badge, .account, .count { --tone: var(--tr-fg-dim); flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 20px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--tr-r-small); background: color-mix(in srgb, var(--tone) 14%, transparent); color: color-mix(in srgb, var(--tone) 80%, var(--tr-fg-strong)); font: var(--tr-t-micro); white-space: nowrap; }
 .badge::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
 .count { min-width: 24px; padding: 0 6px; border-radius: var(--tr-r-chip); font-variant-numeric: tabular-nums; }
@@ -230,25 +230,31 @@ main.list { flex: 1; min-width: 0; padding: 16px 16px 24px; }
 .alerts h2 { margin-bottom: 4px; }
 .alerts p { font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
 .alerts button { width: 100%; margin-top: 12px; }
+.alerts > .setting-row { margin-top: 12px; }
+.updated[hidden] { display: none; }
+.updated h2 { margin-bottom: 4px; } .updated > .dim { font: var(--tr-t-small); } .updated > .row { margin-top: 12px; }
 footer { padding: 0 16px 16px; text-align: center; }
 
 /* + Channel, when this phone may start agents: the page's one primary action, at the thumb. */
 .add-wrap { position: fixed; right: calc(16px + env(safe-area-inset-right)); bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 10; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .add-wrap[hidden] { display: none; }
 .fab { width: 56px; height: 56px; padding: 0; border-radius: 50%; border-color: var(--tr-accent-solid); background: var(--tr-accent-solid); color: var(--tr-on-accent); box-shadow: var(--tr-shadow-overlay); font: 400 calc(28 * var(--u))/1 var(--tr-font-ui); }
-.add-menu { display: flex; flex-direction: column; gap: 4px; min-width: 200px; padding: 4px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); box-shadow: var(--tr-shadow-overlay); }
-.add-menu[hidden] { display: none; }
-.add-menu button { justify-content: flex-start; border-color: transparent; background: none; color: var(--tr-fg); font-weight: 500; }
 /* An agent in two ways (1.43.0): its name, then CLI and Chat. */
-.add-row { display: flex; align-items: center; gap: 6px; padding-left: 12px; color: var(--tr-fg); font-weight: 500; }
+.add-row { display: flex; align-items: center; gap: 8px; min-height: 52px; color: var(--tr-fg); font-weight: 500; }
 .add-row > span { flex: 1; }
-.add-menu .add-row .add-way { flex: none; justify-content: center; min-width: 56px; border-color: var(--tr-line); }
+.add-row .add-way { flex: none; justify-content: center; min-width: 56px; }
+/* + opens a sheet: what to do first, at a size to write in, then where and who; the empty channels under it. */
+.add-body { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.start-work { display: flex; flex-direction: column; }
+.start-work > textarea { width: 100%; min-height: 132px; margin: 0 0 16px; resize: vertical; }
+.add-body .field > select { width: 100%; min-height: 44px; }
+.start-work .row, .updated .row { display: flex; align-items: center; gap: 8px; }
+.start-work .row > .primary { flex: 1; }
+.start-work > .dim, .add-empty > .dim { margin: 12px 0; font: var(--tr-t-small); }
+.add-empty { margin-top: 8px; border-top: 1px solid var(--tr-line-faint); }
+.add-empty > summary { min-height: 44px; color: var(--tr-fg-dim); }
 /* Room under the list for + Channel, so it never covers the last channel's state or the Alerts button. */
 #app:has(.add-wrap:not([hidden])) > footer { padding-bottom: 88px; }
-.add-folder { margin: 0; padding: 4px 12px; }
-.add-folder[hidden] { display: none; }
-.add-folder > select { width: 100%; min-height: 44px; }
-.add-hint { margin: 0; padding: 8px 12px 4px; color: var(--tr-fg-dim); font: var(--tr-t-small); }
 /* What the page has to say (a channel added, a control that failed): a notice in the page, under its title, so it covers
    nothing (fixed over the list, it hid the Alerts button and the last channel). */
 .phone-alert { margin: 0 0 16px; padding: 12px; border: 1px solid var(--tr-line); border-radius: var(--tr-r-panel); background: var(--tr-surface); box-shadow: inset 3px 0 0 var(--tr-accent); color: var(--tr-fg); font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
