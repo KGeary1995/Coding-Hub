@@ -1,5 +1,14 @@
 ## What's new
 
+1.118.0 opens a task's pull request into the right branch when a project's main branch has changed on GitHub.
+
+**Pull requests for finished tasks**
+
+- **The main branch GitHub has now.** When a project's main branch was renamed or changed on GitHub, Trace went on using the old one: the pull request was refused, or went into the old branch. Trace now asks GitHub each time.
+- **No empty branches.** A task with nothing to send could still push a branch, when the project's main branch had never been downloaded to this computer. It now says there is nothing to send.
+- **Ship asks when it cannot tell.** When the main branch it knew is gone from GitHub, **Into branch** starts empty for you to fill in, instead of with the old name.
+- These were tried with real Git and a stand-in for GitHub, not on GitHub itself.
+
 1.117.0 tells you on Discord when a bot's routine ends while Trace is closed.
 
 **Bots and Discord**
