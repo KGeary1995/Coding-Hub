@@ -75,10 +75,10 @@ describe('Strata as an agent (docs/strata.md)', () => {
 /** A `strict` agent's messages, played by hand. */
 function strict(permissions: 'ask' | 'edits' | 'full', ready = true) {
   const events: ChatEvent[] = []; const written: Record<string, unknown>[] = [];
-  const agent: AcpAgent = { name: 'Strata', prefix: 'acp', modes: {}, allowEdits: true, kinds: KINDS, strict: { reads: READS, ready: () => ready } };
+  const agent: AcpAgent = { name: 'Strata', prefix: 'acp', modes: {}, allowEdits: true, kinds: KINDS, model: 'qwen4-35b-a3b', strict: { reads: READS, ready: () => ready } };
   const stream = new AcpStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/p', permissions }, agent);
   const push = (message: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n'); const update = (body: Record<string, unknown>) => push({ method: 'session/update', params: { sessionId: 's', update: body } });
-  stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } }); push({ id: 2, result: { sessionId: 's' } }); stream.send('go', []);
+  stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } }); push({ id: 2, result: { sessionId: 's', configOptions: [{ id: 'model', currentValue: '["strata-local","qwen4-35b-a3b"]', options: [] }] } }); stream.send('go', []);
   const tool = (id: string, title: string, rawInput: Record<string, unknown>) => update({ sessionUpdate: 'tool_call', toolCallId: id, title, kind: 'other', status: 'in_progress', rawInput });
   const asks = (id: string, request: number) => { push({ id: request, method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: id }, options: [{ optionId: 'allow-once', kind: 'allow_once' }, { optionId: 'reject-once', kind: 'reject_once' }] } }); return written.find((line) => line.id === request)?.result; };
   return { events, written, tool, asks, done: (id: string) => update({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' }), notices: () => events.flatMap((event) => event.type === 'notice' ? [event.text] : []) };
@@ -92,6 +92,9 @@ describe('Strata’s requests in a chat', () => {
   it('at Allow edits lets a file change through and still asks before a command; at Full access neither asks', () => {
     const edits = strict('edits'); edits.tool('t1', 'edit', { file_path: '/p/a.txt' }); expect(edits.asks('t1', 50)).toEqual(chose('allow-once')); edits.tool('t2', 'bash', { command: 'ls' }); expect(edits.asks('t2', 51)).toBeUndefined();
     const full = strict('full'); full.tool('t1', 'bash', { command: 'ls' }); expect(full.asks('t1', 50)).toEqual(chose('allow-once')); full.done('t1'); expect(full.notices()).toEqual([]);
+  });
+  it('names the model as Strata does, not by the agent’s own id for it', () => {
+    expect(strict('edits').events.find((event) => event.type === 'ready')).toMatchObject({ model: 'qwen4-35b-a3b' });
   });
   it('sends no message to an agent whose gate does not run', () => {
     const chat = strict('edits', false); expect(chat.written.some((line) => line.method === 'session/prompt')).toBe(false); expect(chat.events.find((event) => event.type === 'done')).toMatchObject({ isError: true, error: expect.stringContaining('asks before each change') });

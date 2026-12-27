@@ -67,10 +67,11 @@ export interface AcpMcpServer { name: string; command: string; args: string[]; e
  * - `steer`: a message sent during a turn joins it as a prompt of `/<command> <text>`, which the agent answers with the
  *   line `taken` when it took it in (Hermes Agent, shared/hermes.ts HERMES_STEER); otherwise it goes as the next turn.
  * - `kinds`: what a tool does, by its name, for an agent that calls every tool `other` (Strata's).
+ * - `model`: the model's name to show, for an agent whose own id for it is not one a person reads (Strata's: a route and a name as JSON).
  * - `strict`: the agent asks before every tool but `reads` only while Trace's own part runs in it (agents/strata.ts): no
  *   message goes before `ready` says it does, and a tool that finished without asking stops the chat.
  */
-export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; cumulativeUsage?: boolean; steer?: { command: string; taken: string }; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean; kinds?: Readonly<Record<string, string>>; strict?: { reads: ReadonlySet<string>; ready: () => boolean } }
+export interface AcpAgent { name: string; prefix: string; modes: Partial<Record<BasicLevel, string>>; agy?: boolean; allowEdits?: boolean; compactCommand?: string; cumulativeUsage?: boolean; steer?: { command: string; taken: string }; mcpServers?: AcpMcpServer[]; allows?: (call: Record<string, unknown>, safeCommands: boolean) => boolean; kinds?: Readonly<Record<string, string>>; model?: string; strict?: { reads: ReadonlySet<string>; ready: () => boolean } }
 type Counters = { input: number; output: number; cached: number; cacheWrite: number; reasoning: number | null };
 /** What a turn used, from the session's counters now and at the last report: their gain, or all of them when they went down (Hermes built its agent again: a restart, a model switch). */
 export function turnGain(now: Counters, before: Counters | null): Counters {
@@ -301,7 +302,7 @@ export class AcpStream implements ChatStream {
     if (this.failed || !this.sessionId || this.asked !== null || this.setting || !this.confirmed()) return;
     clearTimeout(this.confirmTimer);
     // agy names a model's effort apart (its thought level); another agent's model ID is whole (agy's own, seen with 1.5.16 driven as a custom agent, already ends in it).
-    if (!this.ready) { this.ready = true; this.emit({ type: 'ready', conversationId: this.sessionId, model: this.model || (this.config.model ? (this.agent.agy ? [this.config.model, this.config.level].filter(Boolean).join('-') : this.config.model) : null) }); }
+    if (!this.ready) { this.ready = true; this.emit({ type: 'ready', conversationId: this.sessionId, model: this.model || this.agent.model || (this.config.model ? (this.agent.agy ? [this.config.model, this.config.level].filter(Boolean).join('-') : this.config.model) : null) }); }
     // Chosen while the session was still opening: set before the first message goes.
     if (this.wanted && !this.turn.busy) { this.applyMode(); return; }
     for (const task of this.queued.splice(0)) task();

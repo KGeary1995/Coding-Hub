@@ -15,6 +15,8 @@ Checked 2026-12-26 with Strata 0.2.34 (Harness 0.2.1-alpha.3). Started as it shi
 
 It gets no shared notes and no channel tools: both would carry its words to agents that work online. Trace also makes no topic name or suggested reply for it.
 
+**A Round Table is different:** when you add other agents to a Strata chat, or give Strata a seat, they read the conversation, and Claude Code, Codex and Gemini work online. A Strata seat starts as any Strata chat does, with the same configuration and gate.
+
 ## The gate
 
 `GATE` is a small plugin that asks Trace before every tool but those that only read (`READS`); a tool added later asks too. `AcpStream` then answers by the channel's level.

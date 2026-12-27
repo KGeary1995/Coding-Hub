@@ -100,7 +100,7 @@ export function strataNode(entry: string, found: Executable, platform: NodeJS.Pl
   return found;
 }
 
-export interface StrataLaunch { file: string; args: string[]; env: Record<string, string>; agent: Pick<AcpAgent, 'kinds' | 'strict'> }
+export interface StrataLaunch { file: string; args: string[]; env: Record<string, string>; agent: Pick<AcpAgent, 'kinds' | 'model' | 'strict'> }
 /** How long a run's files stay: they are read only as it starts, and hold no secret. */
 const KEEP_MS = 86_400_000;
 /** Writes this run's configuration and gate under Trace's storage, and gives the launch. Those of earlier runs go. */
@@ -114,6 +114,6 @@ export function prepareStrata(input: { root: string; runId: string; entry: strin
     file: node.file, args: [...node.prefixArgs, '--profile', 'acp', '--patch', config],
     // The key is a word the agent insists on having; Strata checks none for this computer.
     env: { ...node.extraEnv, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', DSH_PERMISSION_MODE: 'workspace-write', [KEY]: 'trace' },
-    agent: { kinds: KINDS, strict: { reads: READS, ready: () => { try { return fs.readFileSync(file, 'utf8') === word; } catch { return false; } } } },
+    agent: { kinds: KINDS, model: input.model.id, strict: { reads: READS, ready: () => { try { return fs.readFileSync(file, 'utf8') === word; } catch { return false; } } } },
   };
 }

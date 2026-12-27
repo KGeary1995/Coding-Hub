@@ -731,7 +731,7 @@ A CLI installed while Trace runs is found without a restart: channel starts, cus
 
 Where the [Strata](https://github.com/Niko1221/Strata) app is installed, Settings → **Agents** → Add an agent → **Ready-made** also offers **Strata**. **Add** shows the usual system dialog; then **+ Channel** has **Strata chat**. Load a model in Strata first: the chat uses the one that is loaded, and says so when none is.
 
-- **It works on this computer only.** The chat talks to the model Strata serves here, with no web tools, no shared memory notes and no channel tools. A command you approve can still use the internet, and a connected assistant can read the chat if you share that project with it.
+- **It works on this computer only.** The chat talks to the model Strata serves here, with no web tools, no shared memory notes and no channel tools. A command you approve can still use the internet, a Round Table shows the conversation to the agents you add to it, and a connected assistant can read the chat if you share that project with it.
 - **Levels:** at Ask it reads files, Trace refuses its file changes, and it asks before every command. Allow edits lets file changes through and still asks before commands. Full access asks about neither, but Strata keeps changes to the channel's folder.
 - **How it works, its limits and what was checked:** [strata.md](strata.md).
 

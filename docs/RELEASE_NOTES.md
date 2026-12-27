@@ -5,7 +5,7 @@
 **Strata (local models)**
 
 - **Strata chat** talks to the model that the Strata app has loaded on that computer. Add it in **Settings → Agents → Add an agent → Ready-made**, then start one from the menu beside **New channel**. Trace offers it only where Strata is installed, so nothing changes for anyone else.
-- **It works on that computer.** The chat has no web search, no shared notes and no channel tools. A command you approve can still use the internet.
+- **It works on that computer.** The chat has no web search, no shared notes and no channel tools. A command you approve can still use the internet, and a Round Table shows the conversation to the agents you add.
 - **It follows the permission level you choose.** By itself, Strata's agent changes files without asking. Trace makes it ask, sends nothing until that check is running, and stops the chat if a tool gets past it.
 - **Use it from your other computer or phone.** **Strata chat** is under **+ Channel** on a linked computer's page and on a paired phone. The model, your files and the conversation stay on the computer that has Strata. Update Trace on both computers.
 - **You need enough memory for the model.** A Mac with 16 GB could not load Qwen4 35B Compact.
