@@ -3,6 +3,7 @@ import type { ChatImage } from '../../shared/chat';
 import { fileName, joinFiles, joinMessages, splitFiles } from '../../shared/attached-files';
 import { sendFile } from './attach-files';
 import { setupNote, type ManagedWorktree } from '../../shared/project-tools';
+import type { RemoteCopy } from '../../shared/remote';
 import { MAX_CHANNELS } from '../../shared/schemas';
 import { sameFolder, saysNothing } from '../../shared/channel-name';
 import { isAgentConfig, type PermissionLevel, type SeatEngine, type Session } from '../../shared/types';
@@ -102,31 +103,36 @@ export async function startNewChannel(directory: string, agentName?: string): Pr
     return true;
   } catch (error) { return fail(error instanceof Error ? error.message : 'The agent could not be started.'); }
 }
+/** The request for a copy on another computer, kept until a channel runs in it: that computer answers it with the same copy, so Start pressed again makes no second one. */
+let askedCopy: { key: string; request: string } | null = null;
+function copyRequest(key: string) { if (askedCopy?.key !== key) askedCopy = { key, request: crypto.randomUUID() }; return askedCopy.request; }
 /**
- * The same on another of the person's computers: a chat added there in one of its projects, named and at the level chosen
- * before it starts, then sent the message. It runs on the account a new channel there would take, in the project's own
- * folder: that computer offers neither to others. One that could not start is closed again there.
+ * The same on another of the person's computers: a chat added there in one of its projects, or in a copy of it made there
+ * (`own`), named and at the level chosen before it starts, then sent the message. It runs on the account a new channel
+ * there would take: that computer does not offer its accounts to others. One that could not start is closed again there.
  */
-export async function startChannelOn(computer: { id: string; name: string }, engine: 'claude' | 'codex' | 'gemini', directory?: string): Promise<boolean> {
+export async function startChannelOn(computer: { id: string; name: string }, engine: 'claude' | 'codex' | 'gemini', project?: string, own = false): Promise<boolean> {
   const { text, images, choice, step } = useNewChannel.getState(); if (step || (!text.trim() && !images.length)) return false;
   const { id, name } = computer; const list = () => useLinkedStore.getState().computers.find((item) => item.id === id)?.channels ?? [];
   const level = levelsFor(engine).includes(choice.level) ? choice.level : 'edits'; const title = saysNothing(text) ? '' : titleOf(text); let added = '';
-  useNewChannel.setState({ step: `Starting on ${name}…`, error: '' });
+  useNewChannel.setState({ step: own ? `Making a copy of the project on ${name}…` : `Starting on ${name}…`, error: '' });
   try {
+    const copy = own ? await workbench<RemoteCopy>({ action: 'linked-copy', id, request: copyRequest(`${id}|${project ?? ''}`), ...(project ? { directory: project } : {}) }) : null;
+    const directory = copy?.directory ?? project; useNewChannel.setState({ step: `Starting on ${name}…` });
     const before = new Set(list().map((channel) => channel.sessionId));
     await workbench({ action: 'linked-add', id, engine, chat: true, ...(directory ? { directory } : {}) });
     const made = await channelWhere(() => list().find((channel) => !before.has(channel.sessionId) && channel.engine === engine && channel.chat && !channel.running && (!directory || !channel.directory || sameFolder(channel.directory, directory))), 15_000);
     if (!made) return failed(`${name} did not show the new channel in time, so it was not started. Look for it on its page.`);
     const sessionId = added = made.sessionId;
     await workbench({ action: 'linked-change', id, change: { sessionId, permissions: level, ...(level === 'full' ? { confirmFull: true as const } : {}), ...(title ? { title } : {}) } });
-    await workbench({ action: 'linked-control', id, sessionId, control: 'start' }); added = '';
+    await workbench({ action: 'linked-control', id, sessionId, control: 'start' }); added = ''; if (copy) askedCopy = null;
     const run = await channelWhere(() => list().find((channel) => channel.sessionId === sessionId && channel.running && channel.runId), 60_000);
     if (!run?.runId) return failed(`${name} did not say in time that the channel runs. Look at it on its page: your message was not sent.`);
     const { body, files } = splitFiles(text.trim()); const paths: string[] = [];
     try {
       // The files are on this computer: each is sent there first, and the message names where it was kept.
       for (const path of files) { const file = chosenFiles.get(path); if (!file) throw new Error(`Attach ${fileName(path)} again: it is no longer at hand.`); paths.push(await sendFile(file, (name, data) => workbench<{ path?: string } | null>({ action: 'linked-chat', id, request: { action: 'attach', sessionId, runId: run.runId!, name, data } }))); }
-      await workbench({ action: 'linked-chat', id, request: { action: 'send', sessionId, runId: run.runId, text: joinFiles(body, paths), images } });
+      await workbench({ action: 'linked-chat', id, request: { action: 'send', sessionId, runId: run.runId, text: joinMessages(joinFiles(body, paths), copy?.note), images } });
     }
     catch (error) { return failed(`The channel is open on ${name}, but your message did not reach it. Send it from its page. ${(error as Error).message}`); }
     const shown = waiting(); sent(text, images); useSidebar.setState({ elsewhere: null });

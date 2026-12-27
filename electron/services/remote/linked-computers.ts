@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBotChatOpen, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedPreview, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteBotAction, RemoteBotAsk, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteTask, RemoteTaskStatus, RemoteUsage, RunContext } from '../../../shared/remote';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBotChatOpen, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedPreview, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteCopy, RemoteBotAction, RemoteBotAsk, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteTask, RemoteTaskStatus, RemoteUsage, RunContext } from '../../../shared/remote';
 import type { ChatImage } from '../../../shared/chat';
 import type { PhoneSettings, PhoneSettingsChange } from '../../../shared/phone-settings';
 import { isThumbnail, MAX_THUMBNAILS, type ChatEnvelope, type ChatEvent, type ChatRequest } from '../../../shared/chat';
@@ -116,7 +116,11 @@ const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title:
   models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), defaultEffort: z.string().max(40).optional(), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500),
   agent: z.object({ name: z.string().max(40), models: z.boolean(), permissions: z.boolean() }).optional(), directory: z.string().max(1000).optional() });
 /** Another computer's project list (GET /api/projects): a bounded list of full folders with names. */
-const PROJECTS_SCHEMA = z.array(z.object({ directory: z.string().min(1).max(1000), name: z.string().max(200), open: z.boolean() })).max(100);
+const PROJECTS_SCHEMA = z.array(z.object({ directory: z.string().min(1).max(1000), name: z.string().max(200), open: z.boolean(), copy: z.literal(true).optional().catch(undefined) })).max(100);
+/** Its answer once a copy of a project is made there (POST /api/worktree). */
+const COPY_SCHEMA = z.object({ directory: z.string().min(1).max(1000), note: z.string().max(4000).optional() });
+/** The longest a copy is waited for: a checkout (5 minutes) and its setup (15), with room to spare. */
+const COPY_WAIT = 30 * 60_000;
 /** Another computer's Trace and update (its GET /api/trace-status): fields it adds later are dropped, text cut. */
 const TRACE_STATUS_SCHEMA = z.object({ version: z.string().max(40), platform: z.string().max(20), running: z.number().int().min(0).max(1000), kept: z.number().int().min(0).max(1000), keptStop: z.boolean().optional(),
   update: z.object({ phase: z.enum(['disabled', 'idle', 'checking', 'available', 'current', 'downloading', 'ready', 'installing', 'error']), availableVersion: z.string().max(40).nullable(), progress: z.number().min(0).max(100).nullable(),
@@ -472,6 +476,21 @@ export class LinkedComputers implements RemoteRelay {
     const link = this.linked(id); let body: { projects?: unknown };
     try { body = await (await this.request(link, 'api/projects', { signal: AbortSignal.timeout(5000) })).json() as { projects?: unknown }; } catch { return []; }
     const listed = PROJECTS_SCHEMA.safeParse(body.projects); return listed.success ? listed.data : [];
+  }
+  /**
+   * A copy of one of its projects, made there for a new channel (its POST /api/worktree). It answers 202 while it works,
+   * so this asks again with the same id until the copy is there; the same id never makes a second one.
+   */
+  async copy(id: string, request: string, directory?: string): Promise<RemoteCopy> {
+    for (const until = Date.now() + COPY_WAIT; Date.now() < until; await new Promise((resolve) => setTimeout(resolve, 1000))) {
+      const link = this.linked(id); let response: Response;
+      try { response = await this.request(link, 'api/worktree', { method: 'POST', body: JSON.stringify({ id: request, ...(directory ? { directory } : {}) }), signal: AbortSignal.timeout(60000) }); }
+      catch (error) { throw isOldTrace(error) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to give a channel its own copy there from here.`) : error; }
+      if (response.status === 202) continue;
+      const read = COPY_SCHEMA.safeParse(await response.json().catch(() => null)); if (!read.success) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
+      return read.data;
+    }
+    throw new HubError('LINK_FAILED', 'The copy was not ready in time. Press Start again to go on waiting for it.');
   }
   /**
    * The custom agents turned on there (docs/custom-agents.md), for + Channel on its tab: its /api/me, as its phones read

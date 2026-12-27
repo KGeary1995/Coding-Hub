@@ -1,7 +1,7 @@
 import type { UndoAnswer, UndoRequest } from '../shared/undo';
 import type { RemoteTableOpen, RemoteTables } from '../shared/remote-tables';
 import type { RemoteAssistants } from '../shared/connector';
-import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteMe, RemoteProject, RemoteStart } from '../shared/remote';
+import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteCopy, RemoteMe, RemoteProject, RemoteStart } from '../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../shared/chat';
 import type { ChannelEngine } from '../shared/types';
 
@@ -197,6 +197,19 @@ export const openRoundTable = async (open: RemoteTableOpen) => { await api('/api
 export const aside = async (sessionId: string, open: boolean) => { await api('/api/aside', { method: 'POST', body: JSON.stringify({ sessionId, open }) }); };
 /** Starts work in one step: a new channel for the agent in the project, given the request. */
 export const startWork = async ({ sessionId, ...work }: RemoteStart) => { await api('/api/channel-start', { method: 'POST', body: JSON.stringify({ id: sessionId, ...work }) }); };
+/**
+ * A copy of a project for a new channel, made on the computer; without `directory`, of its open project. It can take
+ * minutes, so the computer answers 202 while it works and is asked again with the same id, which never makes a second
+ * one. A phone locked meanwhile loses its connection: it asks a few times more before saying so.
+ */
+export async function makeCopy(id: string, directory?: string, pause = 2000): Promise<RemoteCopy> {
+  const target = active;
+  for (let lost = 0; ;) {
+    try { const answer = await api('/api/worktree', { method: 'POST', body: JSON.stringify({ id, ...(directory ? { directory } : {}) }) }, target); if (answer.status !== 202) return await answer.json() as RemoteCopy; lost = 0; }
+    catch (error) { if (error instanceof Unpaired || (error as { status?: number }).status || ++lost > 5) throw error; }
+    await new Promise((resolve) => setTimeout(resolve, pause));
+  }
+}
 /** The projects the computer lists for a new channel (full folders), or with `sessionId` those of the computer that channel runs on; none from a Trace that has no such list (it answers 404), where a channel opens as it always did. */
 export const projects = async (sessionId?: string): Promise<RemoteProject[]> => { try { const body = await (await api(sessionId ? `/api/projects?sessionId=${encodeURIComponent(sessionId)}` : '/api/projects')).json() as { projects?: RemoteProject[] }; return Array.isArray(body.projects) ? body.projects.filter((item) => typeof item?.directory === 'string' && typeof item.name === 'string') : []; } catch { return []; } };
 

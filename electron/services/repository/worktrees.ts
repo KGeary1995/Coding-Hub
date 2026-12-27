@@ -147,8 +147,10 @@ export class WorktreeService {
       if (request.action === 'worktree-create') {
         if (records.length >= 100) throw new HubError('WORKTREE_LIMIT', 'Remove unused worktrees before creating more.');
         const selected = fs.realpathSync(request.directory);
-        const repository = await git(selected, ['rev-parse', '--show-toplevel']);
-        await git(repository, ['rev-parse', '--verify', 'HEAD']);
+        // Said as what is wrong, not as the general failure: from a phone there is no terminal to look in.
+        const because = (message: string) => (error: unknown): never => { throw (error as HubError).code === 'WORKTREE_GIT_FAILED' ? new HubError('WORKTREE_GIT_FAILED', message) : error; };
+        const repository = await git(selected, ['rev-parse', '--show-toplevel']).catch(because('Git found no repository it can read in this folder, so it cannot have a copy of its own.'));
+        await git(repository, ['rev-parse', '--verify', 'HEAD']).catch(because('This repository has no commit yet, so there is nothing to copy. Commit once, then try again.'));
         fs.mkdirSync(this.root, { recursive: true });
         const id = randomUUID(); const directory = path.join(fs.realpathSync(this.root), id); const branch = `coding-hub/${id}`;
         const record = { id, repository, directory, branch, createdAt: new Date().toISOString() };

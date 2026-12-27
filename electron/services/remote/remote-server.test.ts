@@ -1243,6 +1243,16 @@ describe('phone permissions and chat channels', () => {
     const refused = await post(server, token, '/api/channel-start', { ...work, engine: 'gemini' }); expect(refused.status).toBe(409); expect(await refused.json()).toEqual({ error: 'Sign in first.' }); expect(started).toHaveLength(1);
   });
 
+  it('makes a channel its own copy of a listed project for a phone that may start agents, and says 202 while it works', async () => {
+    const id = '44444444-4444-4444-8444-444444444444'; const asked: unknown[] = []; let answer: { directory: string; note?: string } | null = null;
+    const { server } = await chatRemote({ projects: () => [{ directory: '/repos/app', name: 'app', open: true }, { directory: '/repos/plain', name: 'plain', open: false }], copy: async (device, request, directory) => { asked.push([device, request, directory]); if (directory === '/repos/plain') throw new HubError('WORKTREE_GIT_FAILED', 'Git found no repository.'); return answer; } });
+    const token = await paired(server); const device = server.status().devices[0].id; expect((await post(server, token, '/api/worktree', { id })).status).toBe(403); expect(asked).toEqual([]);
+    server.setCanRun(device, true); const working = await post(server, token, '/api/worktree', { id, directory: '/repos/app' }); expect(working.status).toBe(202); expect(await working.json()).toEqual({ working: true });
+    answer = { directory: '/trees/t', note: 'Not installed.' }; const made = await post(server, token, '/api/worktree', { id }); expect(made.status).toBe(200); expect(await made.json()).toEqual(answer); expect(asked).toEqual([[device, id, '/repos/app'], [device, id, '/repos/app']]);
+    for (const bad of [{ id: 'one' }, { id, directory: '/etc' }, { id, directory: '/repos/app/../../etc' }, { id, branch: 'main' }]) expect((await post(server, token, '/api/worktree', bad)).status, JSON.stringify(bad)).toBe(400);
+    const refused = await post(server, token, '/api/worktree', { id, directory: '/repos/plain' }); expect(refused.status).toBe(409); expect(await refused.json()).toEqual({ error: 'Git found no repository.' });
+  });
+
   it('lists this computer’s Round Tables for an allowed phone and opens the one it chose, and nothing it cannot read', async () => {
     const opened: unknown[] = []; const tables = { tables: [{ id: 'discussion', name: 'Claude Code and Codex', kind: 'discussion' as const, rounds: 2, driver: 0, seats: [{ engine: 'claude' as const, model: '' }, { engine: 'codex' as const, model: '' }] }], agents: [{ engine: 'codex' as const, name: 'Codex', models: [] }] };
     const { server } = await chatRemote({ tables: async (sessionId) => sessionId === 's1' ? tables : null, openTable: async (open) => { if (open.rounds === 5) throw new HubError('REMOTE_CONTROL', 'Codex could not be started.'); opened.push(open); } });

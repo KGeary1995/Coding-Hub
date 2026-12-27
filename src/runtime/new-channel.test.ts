@@ -82,6 +82,15 @@ describe('Enter with another computer chosen', () => {
       { action: 'linked-control', id: 'mini', sessionId: 'new', control: 'start' }, { action: 'linked-chat', id: 'mini', request: { action: 'send', sessionId: 'new', runId: 'r1', text: 'Fix the login loop\nIt started today', images: [] } }]);
     expect(useNewChannel.getState()).toMatchObject({ text: '', step: '', error: '' }); expect(useSidebar.getState().elsewhere).toBeNull(); expect(useLinkedStore.getState().wanted).toEqual({ id: 'mini', sessionId: 'new' }); expect(useWorkspaceStore.getState()).toMatchObject({ activeView: 'computer', computerId: 'mini', sessions: [] });
   });
+  it.each(['claude', 'codex', 'gemini'] as const)('gives a %s chat its own copy there, tells it of a setup that failed, and asks for the same copy after a start that did', async (engine) => {
+    const plain = remote.workbench.getMockImplementation()!; let refuse = true;
+    remote.workbench.mockImplementation(async (request) => { if (request.action === 'linked-copy') return { directory: '/trees/t', note: 'Not installed.' }; if (request.action === 'linked-add' && refuse) throw new Error('No room.'); await plain(request); if (request.action === 'linked-add') say(there('old'), there('new', { engine, directory: '/trees/t' })); if (request.control === 'start') say(there('old'), there('new', { engine, directory: '/trees/t', running: true, runId: 'r1' })); return null; });
+    expect(await startChannelOn(MINI, engine, '/work/site', true)).toBe(false); refuse = false; expect(await startChannelOn(MINI, engine, '/work/site', true)).toBe(true);
+    const copies = asked().filter((request) => request.action === 'linked-copy'); expect(copies).toHaveLength(2); expect(copies[0]).toEqual({ action: 'linked-copy', id: 'mini', request: expect.any(String), directory: '/work/site' }); expect(copies[1]).toEqual(copies[0]);
+    expect(asked().filter((request) => request.action === 'linked-add').at(-1)).toMatchObject({ engine, directory: '/trees/t' }); expect(asked().at(-1).request.text).toBe('Fix the login loop\nIt started today\n\nNot installed.');
+    // One is running in it now: the next channel gets a copy of its own.
+    useNewChannel.setState({ text: 'Another job' }); say(there('old')); useSidebar.setState({ elsewhere: 'mini' }); await startChannelOn(MINI, engine, '/work/site', true); expect(asked().filter((request) => request.action === 'linked-copy').at(-1).request).not.toBe(copies[0].request);
+  });
   it('never starts one whose level could not be set, closes it there and keeps the message', async () => {
     answers({ 'linked-change': 'Update Trace on Mini.' }); expect(await startChannelOn(MINI, 'claude')).toBe(false);
     expect(asked().map((request) => request.control ?? request.action)).toEqual(['linked-add', 'linked-change', 'close']); expect(useNewChannel.getState()).toMatchObject({ text: 'Fix the login loop\nIt started today', error: 'Update Trace on Mini.', step: '' });

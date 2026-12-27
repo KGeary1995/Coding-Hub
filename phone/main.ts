@@ -22,8 +22,9 @@ import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
 import { PAIRING_PREFIX, START_TEXT, type RemoteStart, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
 import { defaultReasoningLabel, effortChoices, effortFor, effortLabel, LIVE_NOTE, modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, aside, openRoundTable, roundTables, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, makeCopy, aside, openRoundTable, roundTables, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { draftStore } from './drafts';
+import { joinMessages } from '../shared/attached-files';
 import { betweenTurns } from '../shared/channel-state';
 import { dismissedRuns, dismissRuns, restartLabel, restartWarning, updatedWords } from '../src/runtime/updated-agents';
 import { atPhoneSize, FIT_KEY, replayAsks, takenBack } from './size';
@@ -505,6 +506,10 @@ function alertText(text: string) {
 
 /** The agent last started from this phone, chosen again the next time. */
 const LAST_AGENT = 'trace-remote-agent';
+/** Where work last started from this phone ran: `copy` for a copy of its own, else the project's folder. */
+const LAST_PLACE = 'trace-remote-place';
+/** The request for a copy, kept until a channel uses it: the computer answers it with the same copy, so Start pressed again makes no second one. */
+let askedCopy: { key: string; id: string } | null = null;
 /**
  * + on the phone: work in one step (what to do, which project, which agent, then Start), and under it the same kinds of
  * empty channel as the computer's, in its order (Round Tables open on the computer). A computer whose Trace does not
@@ -523,22 +528,36 @@ function addSheet() {
   const agents = rows.slice(1).map((row) => ({ label: row.label, kind: row.ways[0] })); const agentKey = (kind: Kind) => kind.agent ?? kind.engine;
   const agent = h('select', { aria: { label: 'Agent' } }, ...agents.map(({ label, kind }) => h('option', { value: agentKey(kind) }, label)));
   const last = localStorage.getItem(LAST_AGENT); if (last && agents.some(({ kind }) => agentKey(kind) === last)) agent.value = last;
+  /** In the project's folder or a copy of its own (a worktree): offered for a project in a Git repository, by a Trace that makes one. */
+  const place = h('select', { aria: { label: 'Where it works' } }, h('option', { value: 'here' }, 'Project folder'), h('option', { value: 'copy' }, 'Its own copy')); if (localStorage.getItem(LAST_PLACE) === 'copy') place.value = 'copy';
+  const placeField = h('label', { className: 'field', hidden: true }, 'Where it works', place);
+  const placeHelp = h('p', { className: 'dim', hidden: true }, 'A copy (a Git worktree) never touches the files another channel is changing. It starts from the last commit, without changes not committed yet, and can take a few minutes to make.');
+  const showPlace = () => { placeField.hidden = !places.find((item) => item.directory === folder.value)?.copy; placeHelp.hidden = placeField.hidden || place.value !== 'copy'; };
+  /** The folder the channel works in, its copy made first when that was chosen; `making` hears that it will take a while. */
+  const where = async (making: () => void): Promise<{ directory?: string; note?: string; own?: true }> => {
+    const directory = chosenFolder(places, folder.value); if (placeHelp.hidden) return { directory };
+    making(); const key = `${activeTarget().id ?? ''}|${folder.value}`; if (askedCopy?.key !== key) askedCopy = { key, id: crypto.randomUUID() };
+    return { ...await makeCopy(askedCopy.id, directory), own: true };
+  };
   const text = h('textarea', { rows: 5, value: drafts.get(NEW_WORK), maxLength: START_TEXT, placeholder: 'What should the agent do?', aria: { label: 'What should the agent do?' } });
   const problem = h('p', { id: 'start-error', className: 'error', aria: { role: 'alert' } });
   const go = h('button', { className: 'primary', type: 'submit' }, 'Start'); let close = () => {};
   /** The channel's id, chosen here and kept while the same request is tried again: one whose answer was lost starts nothing twice. */
   let id = crypto.randomUUID(); const again = () => { id = crypto.randomUUID(); };
   const ready = () => { go.disabled = !text.value.trim(); }; ready();
-  const written = () => { drafts.set(NEW_WORK, text.value); again(); ready(); }; text.addEventListener('input', written); agent.addEventListener('change', again); folder.addEventListener('change', again);
+  const written = () => { drafts.set(NEW_WORK, text.value); again(); ready(); }; text.addEventListener('input', written); agent.addEventListener('change', again); folder.addEventListener('change', () => { again(); showPlace(); }); place.addEventListener('change', () => { again(); showPlace(); });
   const work = h('form', { className: 'start-work' }, text,
-    folderField, h('label', { className: 'field' }, 'Agent', agent), problem, h('div', { className: 'row' }, ...(dictationSupported() ? [micButton(text, { problem: 'start-error', here: () => text.isConnected, keep: written })] : []), go),
+    folderField, placeField, placeHelp, h('label', { className: 'field' }, 'Agent', agent), problem, h('div', { className: 'row' }, ...(dictationSupported() ? [micButton(text, { problem: 'start-error', here: () => text.isConnected, keep: written })] : []), go),
     h('p', { className: 'dim' }, 'It starts on Allow edits, with the computer’s own settings for a new channel. Change them from its Channel button.'));
   work.onsubmit = async (event) => {
     event.preventDefault(); const chosen = agents.find(({ kind }) => agentKey(kind) === agent.value); if (!chosen || !text.value.trim() || go.disabled) return;
-    dictation.current?.(); const words = text.value; const fields = [text, agent, folder, go]; for (const field of fields) field.disabled = true; go.textContent = 'Starting…'; problem.textContent = '';
+    dictation.current?.(); const words = text.value; const fields = [text, agent, folder, place, go]; for (const field of fields) field.disabled = true; go.textContent = 'Starting…'; problem.textContent = '';
     try {
-      const directory = chosenFolder(places, folder.value);
-      await startWork({ sessionId: id, engine: chosen.kind.engine as RemoteStart['engine'], ...(chosen.kind.agent ? { agent: chosen.kind.agent } : {}), ...(directory ? { directory } : {}), text: words });
+      const { directory, note, own } = await where(() => { go.textContent = 'Making its copy…'; }); go.textContent = 'Starting…';
+      // The agent is told of a setup that did not finish, unless the request leaves no room for it.
+      const told = note ? joinMessages(words, note) : words;
+      await startWork({ sessionId: id, engine: chosen.kind.engine as RemoteStart['engine'], ...(chosen.kind.agent ? { agent: chosen.kind.agent } : {}), ...(directory ? { directory } : {}), text: told.length > START_TEXT ? words : told });
+      if (own) askedCopy = null; if (!placeField.hidden) localStorage.setItem(LAST_PLACE, place.value);
       if (drafts.get(NEW_WORK) === words) drafts.set(NEW_WORK, ''); localStorage.setItem(LAST_AGENT, agentKey(chosen.kind));
       if (work.isConnected) { close(); openChannel(id); return; }
       // The sheet was closed while the agent started, so the phone stays where the person went. Opened again, it keeps a newer request, and drops this one: Start there would start it twice.
@@ -551,7 +570,7 @@ function addSheet() {
   };
   // Plain words first (2026-12 critique: "CLI" meant nothing to someone who does not use one): Chat, then Terminal, with a line on each.
   const said = h('p', { className: 'error', aria: { role: 'alert' } });
-  const add = (kind: Kind) => async (event: Event) => { const button = event.currentTarget as HTMLButtonElement; button.disabled = true; said.textContent = ''; try { await addChannel(kind.engine, kind.chat, undefined, kind.agent, chosenFolder(places, folder.value)); close(); alertText(`${kind.label} added. Start it from its channel.`); } catch (e) { said.textContent = (e as Error).message; button.disabled = false; } };
+  const add = (kind: Kind) => async (event: Event) => { const button = event.currentTarget as HTMLButtonElement; button.disabled = true; said.textContent = ''; const word = button.textContent; try { const { directory, note, own } = await where(() => { button.textContent = 'Making its copy…'; }); await addChannel(kind.engine, kind.chat, undefined, kind.agent, directory); if (own) askedCopy = null; close(); alertText(`${kind.label} added. Start it from its channel.${note ? ` ${note.replace(/^\[Trace setup\] /, '')}` : ''}`); } catch (e) { said.textContent = (e as Error).message; button.disabled = false; button.textContent = word; } };
   const empty = [h('p', { className: 'dim' }, 'Chat: messages and approval cards. Terminal: the agent’s own screen.'), said,
     // Every row is its name and its ways as outlined buttons, the plain terminal too (it was a bare word that did not
     // look pressable). Each button's name holds its word (Claude Code chat, Claude Code terminal), as WCAG 2.5.3 asks.
@@ -561,7 +580,7 @@ function addSheet() {
   const body = h('div', { className: 'add-body' }, ...(starts ? [work, h('details', { className: 'add-empty' }, h('summary', {}, 'Add an empty channel instead'), ...empty)] : [folderField, ...empty]));
   const sheet = h('div', { className: 'copy-sheet add-sheet', aria: { role: 'dialog', modal: 'true', label: 'New channel' } }, h('div', { className: 'copy-bar' }, h('strong', {}, starts ? 'Start work' : 'New channel'), h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Close')), body);
   close = openSheet(sheet, () => dictation.current?.());
-  void projects().then((listed) => { places = listed; folder.replaceChildren(...folderOptions(listed).map((item) => h('option', { value: item.value }, item.label))); folder.value = listed.find((item) => item.open)?.directory ?? listed[0]?.directory ?? ''; folderField.hidden = listed.length < 2; });
+  void projects().then((listed) => { places = listed; folder.replaceChildren(...folderOptions(listed).map((item) => h('option', { value: item.value }, item.label))); folder.value = listed.find((item) => item.open)?.directory ?? listed[0]?.directory ?? ''; folderField.hidden = listed.length < 2; showPlace(); });
 }
 /** The + itself, at the thumb. */
 function addButton() { return h('div', { id: 'add-wrap', className: 'add-wrap', hidden: !me?.canRun }, h('button', { id: 'add-channel', className: 'fab', type: 'button', aria: { label: 'New channel', haspopup: 'dialog' }, onclick: () => addSheet() }, '+')); }

@@ -639,6 +639,17 @@ describe('linked computers', () => {
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ projects: [{ directory: 5 }] }), { status: 200 });
     expect(await mac.projects(PC)).toEqual([]);
   });
+  it('waits for a copy the other computer makes of its project, asking with the same id, and says so when that Trace makes none', async () => {
+    const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host; const request = '55555555-5555-4555-8555-555555555555';
+    const app = path.resolve(os.tmpdir(), 'trace-app'); const asked: unknown[] = []; host.projects = () => [{ directory: app, name: 'trace-app', open: true, copy: true }];
+    host.copy = async (_device, id, directory) => { asked.push([id, directory]); return asked.length < 2 ? null : { directory: path.join(app, 'tree'), note: 'Not installed.' }; };
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
+    cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code); expect(await mac.projects(PC)).toEqual(host.projects());
+    expect(await mac.copy(PC, request, app)).toEqual({ directory: path.join(app, 'tree'), note: 'Not installed.' }); expect(asked).toEqual([[request, app], [request, app]]);
+    host.copy = async () => { throw new HubError('WORKTREE_GIT_FAILED', 'This repository has no commit yet.'); }; await expect(mac.copy(PC, request)).rejects.toMatchObject({ message: 'This repository has no commit yet.' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 }); await expect(mac.copy(PC, request)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to give a channel its own copy there from here.' });
+    (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ directory: 5 }), { status: 200 }); await expect(mac.copy(PC, request)).rejects.toMatchObject({ code: 'LINK_FAILED' });
+  });
   it('passes a repository, checks or backups request to the other computer as it is, and says to update a Trace that has none of the routes', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1'); const host = (pc.server as unknown as { host: RemoteHost }).host; const seen: unknown[] = [];
     host.work = async (family, who, body) => { seen.push({ family, who: who.canRun, body }); if ((body as { action: string }).action === 'refused') throw new HubError('FOLDER_REFUSED', 'That folder is not one of this computer’s projects.'); if (family === 'backups') return { backups: [], restartRequired: false }; if (family === 'checks') return { profiles: [], results: [], running: false, fresh: {}, failure: null }; return { token: 'a'.repeat(64), title: 'Review Git delivery', detail: 'Push main', confirm: 'Push', expiresAt: '2026-12-19T10:00:00.000Z' }; };

@@ -61,6 +61,8 @@ export function NewChannel() {
   const agentName = shown?.choice.engine === 'custom' ? shown.label : shown ? AGENT_NAME[shown.choice.engine as 'claude' | 'codex' | 'gemini'] : ''; const Icon = shown ? ENGINE_ICONS[shown.choice.engine] : Bot;
 
   const folders = useLinkedStore((state) => there ? state.projects[there.id] : undefined) ?? []; const folder = useLinkedStore((state) => there ? state.folder[there.id] : undefined); const at = folders.find((item) => item.directory === folder) ?? folders.find((item) => item.open);
+  // Another computer says which of its projects a copy can be made of; an older Trace there says none.
+  const copies = !there || at?.copy === true; const apart = choice.copy && copies;
   useEffect(() => { if (there?.connected) void refreshLinkedProjects(there.id); }, [there?.id, there?.connected]);
 
   const box = useRef<HTMLTextAreaElement>(null); const file = useRef<HTMLInputElement>(null);
@@ -74,7 +76,7 @@ export function NewChannel() {
   const onPaste = (event: ClipboardEvent) => { const pasted = [...event.clipboardData.files]; if (pasted.length) { event.preventDefault(); void attach(pasted); } };
   const onDrop = (event: DragEvent) => { const dropped = [...event.dataTransfer.files]; if (dropped.length) { event.preventDefault(); void attach(dropped); } };
   const ready = Boolean((there ? there.connected : directory) && shown && !step && !confirming && (text.trim() || images.length));
-  const start = () => { if (!ready || !shown) return; if (there) { void startChannelOn(there, shown.choice.engine as (typeof BUILT_IN_ENGINES)[number], at?.directory); return; } if (shown !== picked) choose({ agentId: undefined, profileId: undefined, ...shown.choice }); void startNewChannel(directory!, agentName); };
+  const start = () => { if (!ready || !shown) return; if (there) { void startChannelOn(there, shown.choice.engine as (typeof BUILT_IN_ENGINES)[number], at?.directory, apart); return; } if (shown !== picked) choose({ agentId: undefined, profileId: undefined, ...shown.choice }); void startNewChannel(directory!, agentName); };
   const onKey = (event: KeyboardEvent) => { if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return; event.preventDefault(); start(); };
   const pickProject = async (value: string) => {
     if (value) { useSidebar.setState({ project: value }); return; }
@@ -105,7 +107,7 @@ export function NewChannel() {
           {groups.map((group) => <optgroup key={group} label={group}>{options.filter((option) => option.group === group).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}</select></label>
         <label className={`tr-pick ${choice.level}`} title={shown ? permissionHelp(shown.choice.engine, choice.level, true, agentName) : undefined}><ShieldCheck size={14} aria-hidden="true" /><select aria-label="What it may do" value={choice.level} disabled={Boolean(step)} onChange={level}>
           {levelsFor(shown?.choice.engine ?? 'claude').map((item) => <option key={item} value={item}>{PERMISSION_LABEL[item]}</option>)}</select></label>
-        {!there && <label className="tr-pick" title={choice.copy ? 'A separate copy of the project (a Git worktree), so it never touches the files another channel is changing' : 'The project’s own files'}><Copy size={14} aria-hidden="true" /><select aria-label="Where it works" value={choice.copy ? 'copy' : 'here'} disabled={Boolean(step)} onChange={(event) => choose({ copy: event.target.value === 'copy' })}>
+        {copies && <label className="tr-pick" title={choice.copy ? 'A separate copy of the project (a Git worktree), so it never touches the files another channel is changing' : 'The project’s own files'}><Copy size={14} aria-hidden="true" /><select aria-label="Where it works" value={choice.copy ? 'copy' : 'here'} disabled={Boolean(step)} onChange={(event) => choose({ copy: event.target.value === 'copy' })}>
           <option value="here">Project folder</option><option value="copy">Its own copy</option></select></label>}</div>
         <button type="button" className="icon-button" aria-label="Attach files" title="Attach files or images (or paste or drop them)" disabled={Boolean(step)} onClick={() => file.current?.click()}><Paperclip size={16} /></button>
         <input ref={file} type="file" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
@@ -117,7 +119,7 @@ export function NewChannel() {
     {step && <p className="tr-new-step" role="status"><LoaderCircle size={14} className="spin" aria-hidden="true" />{step}{settingUp && <button type="button" className="quiet-button small" onClick={skipSetup}>Skip setup</button>}</p>}
     {there && !there.connected && !step && <p className="tr-new-step" role="status">{there.name} is not connected. Your message stays here; choose this computer, or wait for it.</p>}
     {loaded && !options.length && <p className="tr-new-step">No agent is switched on. <button type="button" className="quiet-button small" onClick={() => useWorkspaceStore.getState().setView('settings')}>Open Settings</button></p>}
-    <div className="tr-new-hint"><span id="tr-new-keys">Enter starts it. Shift+Enter adds a line.</span>{there ? <span>Runs on {there.name}, in the project’s folder, on the account new channels there use.</span> : <button type="button" className="quiet-button" onClick={() => void openTerminal(directory)}>Open a plain terminal instead</button>}</div>
+    <div className="tr-new-hint"><span id="tr-new-keys">Enter starts it. Shift+Enter adds a line.</span>{there ? <span>Runs on {there.name}, in {apart ? 'its own copy of the project' : 'the project’s folder'}, on the account new channels there use.</span> : <button type="button" className="quiet-button" onClick={() => void openTerminal(directory)}>Open a plain terminal instead</button>}</div>
     {!there && again.length > 0 && <section className="tr-new-again" aria-labelledby="tr-new-again"><h2 id="tr-new-again">Pick up again in {card?.name}</h2>{again.map((session) => <ChannelRow key={session.id} session={session} />)}</section>}
   </div></section>;
 }

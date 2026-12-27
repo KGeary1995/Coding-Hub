@@ -8,7 +8,7 @@ import type { ChannelEngine, CLIEngine } from '../../../shared/types';
 import type { AgentLook } from '../../../shared/agent-look';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
-import { PAIRING_PREFIX, REMOTE_PORT, START_TEXT, type RemoteStart, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext, type RemoteSide } from '../../../shared/remote';
+import { PAIRING_PREFIX, REMOTE_PORT, START_TEXT, type RemoteCopy, type RemoteStart, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext, type RemoteSide } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
 import { botSkillSchema, chatImage, chatRequestSchema, MAX_CHANNELS, modelValue, permissionLevelSchema } from '../../../shared/schemas';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
@@ -63,6 +63,8 @@ export interface RemoteHost {
   add?(engine: ChannelEngine, chat?: boolean, like?: string, agent?: string, directory?: string): Promise<void>;
   /** Starts work in one step (POST /api/channel-start): the folder and agent are checked before it is asked. */
   start?(request: RemoteStart): Promise<void>;
+  /** Makes a channel its own copy of a listed project (POST /api/worktree; remote-copies.ts); null while it is still being made. */
+  copy?(device: string, id: string, directory: string): Promise<RemoteCopy | null>;
   /** Undo last turn of one of this computer's channels (POST /api/undo), as its tile asks for it. */
   undo?(request: UndoRequest): Promise<UndoAnswer>;
   /** The Round Tables of this computer and the agents their seats can have (GET /api/tables), and one opened as chosen (POST /api/table-open). */
@@ -301,6 +303,7 @@ const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custo
 /** Work started in one step (RemoteStart): the text read whole, up to 6 bytes a character once JSON-escaped. */
 const startSchema = z.object({ id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom']), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional(), text: z.string().trim().min(1).max(START_TEXT) }).strict().refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent is named.');
 const START_BODY = START_TEXT * 6 + 4096;
+const copySchema = z.object({ id: z.uuid(), directory: z.string().min(1).max(1000).optional() }).strict();
 /** A chat message may carry 10 images of up to 14 MB of base64 each (chatRequestSchema). */
 const CHAT_BODY = 10 * 14 * 1024 * 1024 + 256 * 1024;
 /**
@@ -1445,6 +1448,19 @@ export class RemoteServer {
       try { await this.host.add(parsed.data.engine, parsed.data.chat === true, parsed.data.like, parsed.data.agent, directory); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The channel could not be added.' }); }
       return this.send(response, 200, { ok: true });
+    }
+    // A copy of a listed project for a new channel (a worktree): the same rights and folders as adding one. 202 while it is being made: the device asks again with the same id.
+    if (request.method === 'POST' && url.pathname === '/api/worktree') {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      const parsed = copySchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'Invalid copy.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      if (!this.host.copy) return this.send(response, 409, { error: 'This computer cannot make a copy of a project right now.' });
+      const projects = this.host.projects?.() ?? []; let directory = projects.find((project) => project.open)?.directory;
+      if (parsed.data.directory) { const listed = listedFolder(parsed.data.directory, projects); if ('refusal' in listed) return this.send(response, 400, { error: listed.refusal }); directory = listed.directory; }
+      if (!directory) return this.send(response, 409, { error: 'No project is open on this computer.' });
+      try { const copy = await this.host.copy(device.id, parsed.data.id, directory); return this.send(response, copy ? 200 : 202, copy ?? { working: true }); }
+      catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The copy could not be made.' }); }
     }
     // Work in one step: a new channel in a project this computer lists, started and given the request. The same rights and checks as adding one.
     if (request.method === 'POST' && url.pathname === '/api/channel-start') {

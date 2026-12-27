@@ -3,6 +3,7 @@ import { agentLook } from '../../shared/agent-look';
 import { MAX_CHANNELS, permissionLevel } from '../../shared/schemas';
 import type { Session } from '../../shared/types';
 import { useAgentStore } from '../state/agent-store';
+import { useWorktrees } from '../state/projects';
 import { useSidebar } from '../state/sidebar';
 import { createSession, useWorkspaceStore } from '../state/workspace-store';
 
@@ -27,6 +28,11 @@ describe('work started from a phone in one step', () => {
     expect(await remoteStart({ sessionId: ID, engine, directory: '/beta', text: TEXT })).toBeUndefined();
     expect(sessions()).toHaveLength(1); expect(sessions()[0]).toMatchObject({ id: ID, title: 'Fix the login loop', status: 'running', binding: { mode: 'independent', cwd: '/beta' }, config: { engine, chat: true } }); expect(permissionLevel(sessions()[0].config as { engine: string })).toBe('edits'); expect(sessions()[0].config).not.toHaveProperty('permissions');
     expect(send.sendToChannel).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: ID }), TEXT); expect(useWorkspaceStore.getState().tiles.map((tile) => tile.sessionId)).toEqual([ID]);
+  });
+  it.each(['claude', 'codex', 'gemini'] as const)('knows the copy made for a %s chat before the channel is there, so it is listed under its project', async (engine) => {
+    const tree = { id: 't', repository: '/alpha', directory: '/trees/t', branch: 'b', createdAt: '' }; vi.stubGlobal('window', { codingHub: { projectTools: vi.fn(async () => { expect(sessions()).toEqual([]); return { ok: true, value: [tree] }; }) } });
+    try { expect(await remoteStart({ sessionId: ID, engine, directory: '/trees/t', text: TEXT })).toBeUndefined(); } finally { vi.unstubAllGlobals(); }
+    expect(useWorktrees.getState().list).toEqual([tree]); expect(sessions()[0]).toMatchObject({ binding: { mode: 'independent', cwd: '/trees/t' }, config: { engine } });
   });
   it('is in the open project when none is named, and says so when none is open', async () => {
     await remoteStart({ sessionId: ID, engine: 'claude', text: TEXT }); expect(sessions()[0].binding).toEqual({ mode: 'workspace' });

@@ -111,7 +111,8 @@ import { BUILT_IN_PRESETS } from '../shared/table-seats';
 import { remoteTableOpenSchema } from '../shared/remote-tables-schema';
 import { listTable, startedSeats, type RemoteTableAgent, type RemoteTableOpen, type RemoteTables } from '../shared/remote-tables';
 import { asideSchema, botActionSchema, channelChangeSchema, phoneSettingsSchema, RemoteServer, undoSchema } from './services/remote/remote-server';
-import { folderKey, MAX_REMOTE_PROJECTS } from './services/remote/project-folders';
+import { folderKey, inRepository, MAX_REMOTE_PROJECTS, projectName } from './services/remote/project-folders';
+import { RemoteCopies } from './services/remote/remote-copies';
 import { remoteGuard } from './services/remote/remote-guard';
 import { RemoteWork, parseWork } from './services/remote/remote-work';
 import { serveFailure, serveRemote, stopServing, tailnetAddresses, tailscalePeers, tailscaleRunner, tailscaleState, type TailscaleError } from './services/remote/tailscale';
@@ -194,7 +195,7 @@ let taskPullRequests: TaskPullRequests | null = null;
 let verification: Verification | null = null;
 let backups: Backups | null = null;
 let worktrees: WorktreeService | null = null;
-let worktreeSetup: WorktreeSetup | null = null; let tableCopies: TableCopies | null = null;
+let worktreeSetup: WorktreeSetup | null = null; let tableCopies: TableCopies | null = null; let remoteCopies: RemoteCopies | null = null;
 const production = process.argv.includes('--production') || app.isPackaged;
 let window: BrowserWindow | null = null;
 let quitting = false;
@@ -996,6 +997,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-add'), id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), like: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => !(value.chat && value.engine === 'shell'), 'A terminal can’t be a chat.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.'),
   z.object({ action: z.literal('linked-agents'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('linked-projects'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-copy'), id: z.uuid(), request: z.uuid(), directory: z.string().min(1).max(1000).optional() }).strict(),
   z.object({ action: z.literal('linked-chat'), id: z.uuid(), request: chatRequestSchema }).strict(),
   z.object({ action: z.literal('linked-chat-history'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('linked-history'), id: z.uuid() }).strict(),
@@ -1223,6 +1225,7 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-add') { await linked.add(request.id, request.engine, request.chat === true, request.agent, request.directory, request.like); return null; }
   if (request.action === 'linked-agents') return linked.agents(request.id);
   if (request.action === 'linked-projects') return linked.projects(request.id);
+  if (request.action === 'linked-copy') return linked.copy(request.id, request.request, request.directory);
   if (request.action === 'linked-chat') return linked.chat(request.id, request.request);
   if (request.action === 'linked-chat-history') return linked.chatHistory(request.id, request.sessionId);
   if (request.action === 'linked-history') return linked.history(request.id);
@@ -2195,7 +2198,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   try { for (const { id } of claudeProfiles.forProvider('hermes').list()) { const left = hermesTurns(id).list(); if (left.length) cancelHermes(left, id); } } catch { hostHealth?.record('hermes-cancel-failed'); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
-  const longJobs = () => sandboxBusy() || autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(tableCopies?.running) || Boolean(worktreeSetup?.running) || Boolean(agentUpdates?.running) || Boolean(hub?.drive.converting);
+  const longJobs = () => sandboxBusy() || autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(tableCopies?.running) || Boolean(worktreeSetup?.running) || Boolean(remoteCopies?.running) || Boolean(agentUpdates?.running) || Boolean(hub?.drive.converting);
   // A bot's chat on the Bots page is a running agent too (docs/bots.md, section 22): said by name, as it has no tile to stop.
   const readyForBackup = async () => { const chatting = botChats?.list().filter((chat) => chat.status !== 'stopped') ?? []; if (chatting.length && manager.hasSessions && manager.running().every((run) => chatting.some((chat) => chat.sessionId === run.sessionId)) && !longJobs()) throw new HubError('BACKUP_BUSY', `${chatting.length === 1 ? `${chatting[0].name || 'A bot'}’s chat is` : `${chatting.length} bots’ chats are`} running on the Bots page. Each stops by itself a few minutes after its reply ends and nothing waits for your answer; back up then.`);
     if (hub?.drive.converting) throw new HubError('BACKUP_BUSY', 'Trace is changing how the notes on Google Drive are kept. Try again once the Memory page says it is done.');
@@ -2250,7 +2253,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     changeSettings: async (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); const { quietHours, ...preferences } = change;
       if (quietHours !== undefined) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); await bots.execute({ action: 'bot-quiet-hours', quiet: quietHours && { from: quietHours.from, to: quietHours.to, timezone: bots.extra.quiet()?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } }); }
       if (Object.values(preferences).some((value) => value !== undefined)) { hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), preferences) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); } },
-    start: (request) => startWork(request), undo: (request) => undoRequest(request), aside: (sessionId, open) => askWindow({ aside: { sessionId, open } }), tables: (sessionId) => remoteTables(sessionId), openTable: (open) => openRemoteTable(open),
+    start: (request) => startWork(request), copy: (device, id, directory) => remoteCopies ? remoteCopies.ask(device, id, directory) : Promise.reject(new HubError('WORKTREE_STORAGE', 'Trace was still opening on this computer.')), undo: (request) => undoRequest(request), aside: (sessionId, open) => askWindow({ aside: { sessionId, open } }), tables: (sessionId) => remoteTables(sessionId), openTable: (open) => openRemoteTable(open),
     add: (engine, chat, like, agent, directory) => { if (directory && !remoteProjects().some((project) => folderKey(project.directory) === folderKey(directory))) return Promise.reject(new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects. Open it as a project in Trace on the computer first.')); return addChannel(engine, chat, like, agent, directory); }, projects: () => remoteProjects(), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
     chat: async (request) => await turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on
@@ -2562,10 +2565,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
    * worktree or its repository, a task's folder, or one this computer's recorded runs worked in: the Projects page lists
    * only these, so the window may have Git read or the file manager show no other folder. Run records are read last.
    */
-  /** The folders known without reading the run history: the open project first, then recent projects, channels' folders, managed worktrees and tasks'. */
+  /** The folders known without reading the run history: the open project first, then recent projects, channels' folders, managed worktrees (the newest first, so one just made is on a phone's list) and tasks'. */
   const cheapFolders = () => {
     const saved = storage?.load(); let recent: string[] = []; try { recent = hub?.preferences().recentProjects ?? []; } catch { /* Unreadable preferences: the other places still count. */ }
-    let trees: string[] = []; try { trees = (worktrees?.list() ?? []).flatMap((tree) => [tree.repository, tree.directory]); } catch { /* Unreadable worktree records. */ }
+    let trees: string[] = []; try { trees = (worktrees?.list() ?? []).reverse().flatMap((tree) => [tree.directory, tree.repository]); } catch { /* Unreadable worktree records. */ }
     return [saved?.rootDirectory ?? '', ...recent, ...(saved?.sessions ?? []).map((session) => session.binding.mode === 'independent' ? session.binding.cwd : ''), ...manager.running().map((run) => run.cwd), ...trees, ...tasks.list().map((task) => task.directory)];
   };
   const knownProject = (directory: string) => { const key = folderKey(directory); return cheapFolders().some((item) => item && folderKey(item) === key) || ranIn(key); };
@@ -2580,11 +2583,12 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   const remoteProjects = (): RemoteProject[] => {
     if (listedProjects && Date.now() - listedProjects.at < 5000) return listedProjects.list;
     const open = storage?.load()?.rootDirectory ?? null; const seen = new Set<string>(); const found: RemoteProject[] = [];
+    let trees: import('../shared/project-tools').ManagedWorktree[] = []; try { trees = worktrees?.list() ?? []; } catch { /* Unreadable worktree records: each goes by its folder's name. */ }
     for (const directory of cheapFolders()) {
       if (!directory || !path.isAbsolute(directory) || found.length >= MAX_REMOTE_PROJECTS) continue;
       const key = folderKey(directory); if (seen.has(key)) continue; seen.add(key);
       try { if (!fs.statSync(directory).isDirectory()) continue; } catch { continue; }
-      found.push({ directory, name: path.basename(directory) || directory, open: Boolean(open) && key === folderKey(open!) });
+      found.push({ directory, name: projectName(directory, trees), open: Boolean(open) && key === folderKey(open!), ...(inRepository(directory) ? { copy: true as const } : {}) });
     }
     listedProjects = { at: Date.now(), list: found }; return found;
   };
@@ -2666,6 +2670,20 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   worktreeSetup = new WorktreeSetup({ enabled: () => { try { return hub?.preferences().worktreeSetup !== false; } catch { return false; } }, worktrees: () => worktrees!.list(), removing: (id) => worktrees?.removing(id) ?? false, root: storageRoot, known: knownProject,
     // A project's own setup command runs in each new worktree without asking again, so saving one asks here, with the exact command.
     confirm: async (setup) => (await dialog.showMessageBox(window!, { type: 'question', buttons: ['Save setup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Run a command in new worktrees', message: `In each new worktree of ${setup.directory}, after its dependencies are installed, Trace will run:`, detail: `${setup.command}\n\nIt runs as you, through ${process.platform === 'win32' ? 'cmd' : 'sh'}, in the new worktree, without asking again, before its agent starts. Save it only if you trust this command.` })).response === 0 });
+  /** A worktree request, from the window or for another device. A new one: plugins hear it (worktree.created), with its folder and branch. */
+  const worktreeRequest = async (payload: unknown) => {
+    const result = await worktrees!.execute(payload);
+    const made = result as { directory?: string; branch?: string } | null; if ((payload as { action?: string })?.action === 'worktree-create' && made?.directory) plugins?.fire('worktree.created', made.directory, { project: storage?.load()?.rootDirectory ?? null, folder: made.directory, branch: made.branch ?? null });
+    return result;
+  };
+  // "Its own copy" for a phone or a linked computer: what the start screen's own does (src/runtime/new-channel.ts ownCopy), on the host, as it can take longer than the window is waited for.
+  remoteCopies = new RemoteCopies({
+    hold: () => { if (updateRestart || quitting) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.'); },
+    // Listed at once, so the channel can start in it.
+    create: async (directory) => { try { return await worktreeRequest({ action: 'worktree-create', directory }) as import('../shared/project-tools').ManagedWorktree; } finally { listedProjects = null; } },
+    rules: (directory) => { hub?.rules.launchRules(directory, true); },
+    setup: async (id) => await worktreeSetup!.execute({ action: 'worktree-setup', id }) as import('../shared/project-tools').WorktreeSetupResult,
+  });
   /**
    * Watching task pull requests (pr-watch.ts): a short read-only look every 2 minutes, so it does not hold updates or
    * backups back (AGENTS.md rule 9); it waits for them instead (held). Its worktree removal goes through worktrees, whose
@@ -2688,10 +2706,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate();
     if (['worktree-setup', 'worktree-project-setup', 'worktree-project-setup-save'].includes((payload as { action?: string })?.action ?? '')) return worktreeSetup!.execute(payload);
     if ((payload as { action?: string })?.action === 'table-copy') { const asked = tableCopySchema.safeParse(payload); if (!asked.success) throw new HubError('INVALID_WORKTREE_REQUEST', 'Invalid worktree request.'); return tableCopies!.create(asked.data.directory); }
-    const result = await worktrees!.execute(payload);
-    // A new worktree: plugins hear it (worktree.created), with its folder and branch.
-    const made = result as { directory?: string; branch?: string } | null; if ((payload as { action?: string })?.action === 'worktree-create' && made?.directory) plugins?.fire('worktree.created', made.directory, { project: storage?.load()?.rootDirectory ?? null, folder: made.directory, branch: made.branch ?? null });
-    return result;
+    return worktreeRequest(payload);
   });
   // An update leaves the background runner's channels running, so they do not hold one back: on Windows it runs outside
   // the install folder, and a Mac's keeps running the program of the app an update replaced (runnerOutlivesUpdate; not

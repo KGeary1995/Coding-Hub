@@ -119,7 +119,10 @@ export interface RemoteChannelChange { sessionId: string; /** Sent with `permiss
  * (a person picks by it, and sends it back as `directory`), the folder's name, and whether it is the project open there.
  * Its channel's shared memory follows the folder, as for a channel added on the computer itself.
  */
-export interface RemoteProject { directory: string; name: string; open: boolean }
+/** `copy`: it is in a Git repository and that Trace makes a channel its own copy of it (POST /api/worktree); absent from an older Trace. */
+export interface RemoteProject { directory: string; name: string; open: boolean; copy?: true }
+/** A copy of a project (a worktree) made for a channel started from another device. `note`: what its agent is told when the copy's setup did not finish. */
+export interface RemoteCopy { directory: string; note?: string }
 export interface TailscaleState {
   /** The tailscale CLI was found. */
   installed: boolean;
@@ -383,6 +386,8 @@ export type LinkedComputerRequest =
   | { action: 'linked-add'; id: string; engine: ChannelEngine; /** A chat channel rather than a terminal: Claude Code, Codex, Gemini, or a custom agent that has a chat. */ chat?: boolean; /** A chat channel in the same folder as this channel of that computer (a Round Table's other agent). */ like?: string; /** With engine 'custom': which of that computer's agents. */ agent?: string; /** One of that computer's projects (RemoteProject.directory): the folder the channel works in. */ directory?: string }
   /** The projects that computer lists for a new channel (RemoteProject[]); none from a Trace that has no such list. */
   | { action: 'linked-projects'; id: string }
+  /** A copy of one of its projects (the open one without `directory`), made there for a new channel. The same `request` never makes two. Answers RemoteCopy. */
+  | { action: 'linked-copy'; id: string; request: string; directory?: string }
   /** The custom agents turned on there (AgentLook[]), for + Channel on its tab. */
   | { action: 'linked-agents'; id: string }
   /** Its project's repository, checks or backups (remote-repository.ts): the request of that family, the answer it gives; a write asks first and acts with the token of the ask. */

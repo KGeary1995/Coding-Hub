@@ -112,6 +112,7 @@ import { lookOf, useAgentStore } from '../state/agent-store';
 import { validResumeId } from '../../shared/agent-definition';
 import { channelDirectory, renameChannel } from '../state/channel-names';
 import { rememberProjects } from './recent-projects';
+import { refreshWorktrees } from '../state/projects';
 import { channelTopic } from './channel-topic';
 import { announceSyncedRules, rulesApplied, rulesOfFailure } from '../state/rules-notice';
 import { askAboutSync } from '../state/sync-ask';
@@ -257,7 +258,7 @@ export function useNativeHost() {
     const unsubscribeBots = host.onBotRun((request) => { void botRun(request).catch(() => ({ error: 'The bot’s chat could not be opened.' })).then((result) => host.finishRemoteControl({ requestId: request.requestId, ...result })).catch(() => {}); });
     const unsubscribeScheduled = host.onScheduledRun((request) => { void scheduledRun(request).catch(() => 'The channel could not be opened.').then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {}); });
     const unsubscribeControl = host.onRemoteControl((request) => {
-      void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'aside' in request ? remoteAside(request.aside.sessionId, request.aside.open).catch(() => 'The side question could not be opened.') : 'table' in request ? openChosenTable(request.table).catch(() => 'The Round Table could not be opened.') : 'start' in request ? remoteStart(request.start).catch(() => 'The agent could not be started.') : 'add' in request ? Promise.resolve(remoteAdd(request.add, request.chat === true, request.like, request.agent, request.directory, request.account)) : remoteControl(request.sessionId, request.control))
+      void ('preferences' in request ? refreshSynced().then(() => undefined) : 'settings' in request ? remoteSettings(request.settings) : 'aside' in request ? remoteAside(request.aside.sessionId, request.aside.open).catch(() => 'The side question could not be opened.') : 'table' in request ? openChosenTable(request.table).catch(() => 'The Round Table could not be opened.') : 'start' in request ? remoteStart(request.start).catch(() => 'The agent could not be started.') : 'add' in request ? (request.directory ? refreshWorktrees().catch(() => {}) : Promise.resolve()).then(() => remoteAdd(request.add, request.chat === true, request.like, request.agent, request.directory, request.account)) : remoteControl(request.sessionId, request.control))
         .then((error) => host.finishRemoteControl({ requestId: request.requestId, ...(error ? { error } : {}) })).catch(() => {});
     });
     const unsubscribeFlush = host.onWorkspaceFlush((requestId) => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { activeTarget, connectionProblem, follow, HEAD_START, INPUT_TIMEOUT, meOn, revive, send, type Target } from './api';
+import { activeTarget, connectionProblem, follow, HEAD_START, INPUT_TIMEOUT, makeCopy, meOn, revive, send, type Target } from './api';
 
 describe('why the phone app cannot connect', () => {
   const host = 'macbook.tail0000.ts.net';
@@ -21,6 +21,13 @@ describe('the phone talking to its computer', () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
   const until = async (check: () => boolean, what: string, tries = 100) => { for (let i = 0; i < tries && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); if (!check()) throw new Error('Timed out waiting for ' + what); };
 
+  it('asks for a copy with the same id until it is made, through a connection lost on the way, and says what the computer refused', async () => {
+    const asked: unknown[] = []; const answers = [() => new Response('{"working":true}', { status: 202 }), () => { throw new TypeError('Failed to fetch'); }, () => new Response('{"directory":"/trees/t"}')];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => { asked.push([url, JSON.parse(String(init.body))]); return answers.shift()!(); });
+    expect(await makeCopy('one', '/site', 1)).toEqual({ directory: '/trees/t' }); expect(asked).toEqual(Array.from({ length: 3 }, () => ['/api/worktree', { id: 'one', directory: '/site' }]));
+    vi.stubGlobal('fetch', async () => new Response('{"error":"No commit yet."}', { status: 409 })); await expect(makeCopy('one', undefined, 1)).rejects.toMatchObject({ message: 'No commit yet.', status: 409 });
+    let tries = 0; vi.stubGlobal('fetch', async () => { tries++; throw new TypeError('Failed to fetch'); }); await expect(makeCopy('one', undefined, 1)).rejects.toThrow('Failed to fetch'); expect(tries).toBe(6);
+  });
   it('gives up on a key the computer does not take in time, and does not send the keys typed behind it late', async () => {
     const sent: string[] = [];
     vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {

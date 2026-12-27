@@ -1,5 +1,6 @@
 import type { RemoteStart } from '../../shared/remote';
 import { useAgentStore } from '../state/agent-store';
+import { refreshWorktrees } from '../state/projects';
 import { titleOf } from '../state/sidebar';
 import { arrangeTiles, useWorkspaceStore } from '../state/workspace-store';
 import { roomNote } from './finish-channel';
@@ -29,6 +30,8 @@ async function deliver(id: string, text: string): Promise<string | undefined> {
 async function begin(start: RemoteStart): Promise<string | undefined> {
   if (!useWorkspaceStore.getState().persistenceReady) return 'Trace was still opening its workspace.';
   if (sessionOf(start.sessionId)) return unsent.has(start.sessionId) ? deliver(start.sessionId, start.text) : undefined;
+  // A copy the host just made for the phone is known first, so the channel is listed under the project it came from.
+  if (start.directory) await refreshWorktrees().catch(() => {});
   const full = roomNote(); if (full) return full;
   const agent = start.engine === 'custom' ? useAgentStore.getState().agents.find((item) => item.id === start.agent) : undefined;
   if (start.engine === 'custom' && !agent) return 'That agent is not turned on on this computer.';

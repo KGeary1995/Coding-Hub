@@ -226,3 +226,9 @@ it('hashes copied files a file at a time within a limit, and leaves out an item 
   try { await recordCopied(root, root, ['.env', 'data']); } finally { HASH_LIMIT.bytes = bytes; }
   expect(Object.keys(JSON.parse(readFileSync(path.join(root, 'gitdir', 'trace-setup-copies.json'), 'utf8')).files)).toEqual(['.env']);
 });
+it('says in words that a folder is in no repository, or that its repository has no commit, and makes nothing', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'hub-worktrees-')); roots.push(root); const repository = path.join(root, 'repo'); mkdirSync(repository); const service = new WorktreeService(path.join(root, 'storage'), () => false);
+  const make = () => service.execute({ action: 'worktree-create', directory: repository });
+  await expect(make()).rejects.toMatchObject({ code: 'WORKTREE_GIT_FAILED', message: expect.stringContaining('no repository it can read') });
+  execFileSync('git', ['init', '-q'], { cwd: repository }); await expect(make()).rejects.toMatchObject({ code: 'WORKTREE_GIT_FAILED', message: expect.stringContaining('no commit yet') }); expect(service.list()).toEqual([]);
+});
