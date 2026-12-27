@@ -155,13 +155,21 @@ test('the Windows release candidate runs every check, each on one of its machine
     if (step.run) { assert.ok(!step.if || step.if === `matrix.part == '${named[0]}'`, `${step.run}: ${step.if}`); ran.set(step.run, [...(ran.get(step.run) ?? []), named[0] ?? 'all']); }
   }
   const smokes = ['desktop', 'design', 'profiles', 'workbench', 'enterprise', 'productivity', 'models-stability', 'table-seats', 'paste', 'remote', 'linked-bots', 'connector', 'screen', 'screen-service', 'phone-screen', 'runner', 'runner-desktop', 'close-window'];
-  const once = [...smokes.map((name) => `node scripts/${name}-smoke.cjs`), 'npm run test:release', 'python skills/watch-and-listen/tests/test_watch.py', 'npm run dist:win', 'npx vitest run electron/services/remote/trace-input.test.ts', 'node scripts/build-windows.cjs --output release/baseline --version 1.2.0', 'npm run test:install'];
+  const once = [...smokes.map((name) => name === 'desktop' ? 'node scripts/watched-smoke.cjs desktop' : `node scripts/${name}-smoke.cjs`), 'npm run test:release', 'python skills/watch-and-listen/tests/test_watch.py', 'npm run dist:win', 'npx vitest run electron/services/remote/trace-input.test.ts', 'node scripts/build-windows.cjs --output release/baseline --version 1.2.0', 'npm run test:install'];
   // The unit tests in as many parts as are run: every part of them has a machine.
   const shards = [...ran.keys()].filter((run) => run.includes('--shard=')).sort(); assert.deepEqual(shards, shards.map((_, index) => `npx vitest run --shard=${index + 1}/${shards.length}`)); assert.ok(shards.length);
   for (const run of [...once, ...shards]) assert.equal(ran.get(run)?.length === 1 && ran.get(run)[0] !== 'all', true, `${run} runs on ${ran.get(run) ?? 'no machine'}`);
   assert.deepEqual([...ran.keys()].filter((run) => !once.includes(run) && !shards.includes(run) && !run.includes('choco install ffmpeg')), ['npm ci', 'npm run build']);
   // The installer's checks are in their order on one machine: the install test needs both packages.
   const order = [...ran.keys()]; const at = once.slice(-4).map((run) => order.indexOf(run)); assert.deepEqual(at, [...at].sort((a, b) => a - b)); assert.deepEqual(new Set(once.slice(-4).map((run) => ran.get(run)[0])).size, 1);
+});
+test('a watched smoke says its last whole action and the memory left, in the words GitHub takes', () => {
+  const { lastLine, progress, LIMIT } = require('./watched-smoke.cjs'); const fs = require('node:fs'); const folder = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'watched-')); const file = require('node:path').join(folder, 'a.log');
+  try {
+    assert.equal(lastLine(file), ''); fs.writeFileSync(file, 'one\n\ntwo\nhalf a li'); assert.equal(lastLine(file), 'two'); fs.writeFileSync(file, 'x'.repeat(9000) + '\nlast\n'); assert.equal(lastLine(file), 'last');
+    assert.equal(progress({ seconds: 40, freeMb: 512, action: '2026-12-27T21:00:00.000Z pw:api => page.click started' }), '40 s, 512 MB free: => page.click started'); assert.equal(progress({ seconds: 0, freeMb: 1, action: '' }), '0 s, 1 MB free: starting');
+    assert.equal(progress({ seconds: 1, freeMb: 1, action: 'y'.repeat(500) }).length, LIMIT);
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
 });
 test('auto-release skips publishing only for a published version, and waits for a Release run still going on the commit', () => {
   const { releaseStep } = require('./release-guard.cjs'); const { execFileSync } = require('node:child_process');

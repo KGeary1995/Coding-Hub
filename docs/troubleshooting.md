@@ -192,6 +192,12 @@ Heavy tests are close to their limits on slow machines and Windows runners. Exam
 
 **Check:** rerun the single file (`npx vitest run <file>`). If it passes alone, or a CI rerun of the failed job passes, it's timing. If it keeps failing, investigate.
 
+### The Windows desktop smoke never ends, and its job has no log
+
+Three times on December 26 and 27, 2026 GitHub's Windows machine stopped answering during `scripts/desktop-smoke.cjs`: the smoke's own 8-minute limit never came, a cancel was ignored, and the log, which stays on that machine until its job ends, was lost. The cause is not known. The candidate therefore runs that smoke through `scripts/watched-smoke.cjs`, which posts the last action and the free memory to the commit every 20 seconds. That needs `statuses: write` for the Windows job; the token is given to that step only, and neither the test nor the app it starts gets it.
+
+**Check:** `gh api repos/KGeary1995/Coding-Hub/commits/<sha>/statuses --jq '.[]|"\(.created_at) \(.description)"'`, newest first. The first line is where it stopped. Then cancel by force (`gh api -X POST repos/KGeary1995/Coding-Hub/actions/runs/<id>/force-cancel`) and rerun the failed job once.
+
 ### Release's publish job fails: "No successful Windows release candidate run on what <sha> holds"
 
 Publish checks that **Windows release candidate** passed on exactly the files being released (`release.yml`, step "Check the Windows release candidate passed on these contents"; `scripts/candidate-passed.cjs`), because Release itself never starts the Windows installer. A run by hand on the release's branch counts while the merge commit holds the same files; one a pull request started does not, nor does one from before anything else was merged. Start it on main (`gh workflow run windows-release.yml --ref main`), wait for it to pass on that commit, then rerun only the failed job: `gh run rerun <release run id> --failed`. If main has moved on since the tag, the candidate must be run on the tagged commit itself, for example from a branch that points at it.
