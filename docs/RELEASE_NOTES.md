@@ -1,5 +1,22 @@
 ## What's new
 
+1.113.0 lets you choose a Round Table's agents from your phone, and fixes pull requests from a fork.
+
+**Phone and other computers**
+
+- **Choose who sits at a Round Table.** Tap **+** in a chat's message box, then **Round Table: add agents**. Pick one of the computer's tables, then each agent and model, who edits files and how many rounds. A discussion can have seats added and removed.
+- **Any chat can start one**, a Gemini chat or an agent you added too, and any table: planner, builder and reviewer, or one of your own.
+- **The same in another computer's tab**, and from your phone for a chat on another computer. Both computers need this version.
+
+The table opens as it does on the computer: the other agents stay behind the chat, and all are taken away again if one does not start. Saving a table, and changing the seats of an open one, is still done on the computer.
+
+**Pull requests**
+
+- **From a fork, they now open.** With both your fork and the original project set up as remotes, GitHub's tool looked for your branch in the original and failed. **Ship** now gives it the right one, and its confirmation names the repository the pull request goes to.
+- **A finished task's own pull request** stays in the repository its branch was pushed to. It is never opened in someone else's project.
+
+**Not tested yet.** Round Tables from a real phone or between two real computers, and a real pull request from a fork: the checks used stand-ins.
+
 1.112.0 lets you put the projects in the sidebar in your own order, and fixes ten smaller faults.
 
 **Sidebar**
