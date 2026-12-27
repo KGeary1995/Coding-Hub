@@ -1,0 +1,62 @@
+{
+ "gemini": "1.6.4",
+ "launch": [
+  "acp"
+ ],
+ "level": "full",
+ "model": "gemini-4-hydrogen-low",
+ "entries": [
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{\"elicitation\":{\"form\":{}},\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false}}}"
+  },
+  {
+   "act": "send",
+   "text": "Reply with exactly the word PONG and nothing else."
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":\"<project>\",\"mcpServers\":[]}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"2a3a5115-34eb-42a6-a1f3-44df663f2247\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-neon\"},{\"id\":\"thought_level\",\"currentValue\":\"high\"},{\"id\":\"mode\",\"currentValue\":\"default\"}],\"models\":{\"availableModels\":[{\"modelId\":\"gemini-4-neon-high\"},{\"modelId\":\"gemini-4-neon-xhigh\"},{\"modelId\":\"gemini-4-neon-medium\"},{\"modelId\":\"gemini-4-neon-low\"},{\"modelId\":\"gemini-4-carbon-medium\"},{\"modelId\":\"gemini-4-carbon-high\"},{\"modelId\":\"gemini-4-carbon-low\"},{\"modelId\":\"gemini-helium-high\"},{\"modelId\":\"gemini-helium-xhigh\"},{\"modelId\":\"gemini-helium-medium\"},{\"modelId\":\"gemini-helium-low\"},{\"modelId\":\"gemini-4-hydrogen-high\"},{\"modelId\":\"gemini-4-hydrogen-xhigh\"},{\"modelId\":\"gemini-4-hydrogen-medium\"},{\"modelId\":\"gemini-4-hydrogen-low\"},{\"modelId\":\"gemini-pro-orchestrator-neon\"},{\"modelId\":\"gemini-pro-orchestrator\"},{\"modelId\":\"claude-opus-5-5-low\"},{\"modelId\":\"claude-opus-5-5-medium\"},{\"modelId\":\"claude-opus-5-5-high\"},{\"modelId\":\"claude-sonnet-5-5-low\"},{\"modelId\":\"claude-sonnet-5-5-medium\"},{\"modelId\":\"claude-sonnet-5-5-high\"}]}}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/set_model\",\"params\":{\"sessionId\":\"2a3a5115-34eb-42a6-a1f3-44df663f2247\",\"modelId\":\"gemini-4-hydrogen-low\"}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/set_mode\",\"params\":{\"sessionId\":\"2a3a5115-34eb-42a6-a1f3-44df663f2247\",\"modeId\":\"auto\"}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"2a3a5115-34eb-42a6-a1f3-44df663f2247\",\"update\":{\"sessionUpdate\":\"config_option_update\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-hydrogen\"},{\"id\":\"thought_level\",\"currentValue\":\"low\"},{\"id\":\"mode\",\"currentValue\":\"default\"}]}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"2a3a5115-34eb-42a6-a1f3-44df663f2247\",\"update\":{\"sessionUpdate\":\"current_mode_update\",\"currentModeId\":\"auto\"}}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"2a3a5115-34eb-42a6-a1f3-44df663f2247\",\"prompt\":[{\"type\":\"text\",\"text\":\"Reply with exactly the word PONG and nothing else.\"}]}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"2a3a5115-34eb-42a6-a1f3-44df663f2247\",\"update\":{\"sessionUpdate\":\"config_option_update\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-hydrogen\"},{\"id\":\"thought_level\",\"currentValue\":\"low\"},{\"id\":\"mode\",\"currentValue\":\"auto\"}]}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"2a3a5115-34eb-42a6-a1f3-44df663f2247\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":0,\"size\":1048576}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"2a3a5115-34eb-42a6-a1f3-44df663f2247\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"PONG\"},\"messageId\":\"step-1\"}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"2a3a5115-34eb-42a6-a1f3-44df663f2247\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":23439,\"size\":1048576,\"_meta\":{\"antigravity\":{\"turnUsage\":{\"inputTokens\":23406,\"outputTokens\":33,\"cachedReadTokens\":0,\"cachedWriteTokens\":0,\"thoughtTokens\":30,\"totalTokens\":23439}}}}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"stopReason\":\"end_turn\"}}"
+  }
+ ]
+}

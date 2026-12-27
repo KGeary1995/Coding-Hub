@@ -1,0 +1,100 @@
+{
+ "codex": "codex-cli 0.172.0",
+ "launch": [
+  "app-server"
+ ],
+ "level": "full",
+ "model": "gpt-6-luna",
+ "effort": "low",
+ "entries": [
+  {
+   "in": "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"trace\",\"title\":\"Trace\",\"version\":\"1\"},\"capabilities\":null}}"
+  },
+  {
+   "act": "send",
+   "text": "Run the shell command `sleep 4` and then reply with the word ALPHA."
+  },
+  {
+   "out": "{\"id\":1,\"result\":{}}"
+  },
+  {
+   "in": "{\"method\":\"initialized\"}"
+  },
+  {
+   "in": "{\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":\"<project>\",\"model\":\"gpt-6-luna\",\"config\":{\"model_reasoning_effort\":\"low\"},\"approvalPolicy\":\"never\",\"sandbox\":\"danger-full-access\"}}"
+  },
+  {
+   "out": "{\"id\":2,\"result\":{\"thread\":{\"id\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\"},\"model\":\"gpt-6-luna\",\"reasoningEffort\":\"low\",\"approvalPolicy\":\"never\",\"sandbox\":{\"type\":\"dangerFullAccess\"}}}"
+  },
+  {
+   "in": "{\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"input\":[{\"type\":\"text\",\"text\":\"Run the shell command `sleep 4` and then reply with the word ALPHA.\",\"text_elements\":[]}]}}"
+  },
+  {
+   "out": "{\"id\":3,\"result\":{\"turn\":{\"id\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"rootTurnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"items\":[],\"itemsView\":\"notLoaded\",\"status\":\"inProgress\",\"error\":null,\"startedAt\":null,\"completedAt\":null,\"durationMs\":null}}}"
+  },
+  {
+   "out": "{\"method\":\"turn/started\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turn\":{\"id\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"rootTurnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"items\":[],\"itemsView\":\"notLoaded\",\"status\":\"inProgress\",\"error\":null,\"startedAt\":1798392300,\"completedAt\":null,\"durationMs\":null}},\"emittedAtMs\":1798392300617}"
+  },
+  {
+   "out": "{\"method\":\"item/started\",\"params\":{\"item\":{\"type\":\"userMessage\",\"id\":\"01a2b888-d77f-7511-b102-1091fe404420\",\"clientId\":null,\"content\":[{\"type\":\"text\",\"text\":\"Run the shell command `sleep 4` and then reply with the word ALPHA.\",\"text_elements\":[]}],\"startedAtMs\":1798392305538,\"completedAtMs\":null},\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"startedAtMs\":1798392305538},\"emittedAtMs\":1798392305539}"
+  },
+  {
+   "out": "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"userMessage\",\"id\":\"01a2b888-d77f-7511-b102-1091fe404420\",\"clientId\":null,\"content\":[{\"type\":\"text\",\"text\":\"Run the shell command `sleep 4` and then reply with the word ALPHA.\",\"text_elements\":[]}],\"startedAtMs\":1798392305538,\"completedAtMs\":1798392305538},\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"contentTokenCount\":null,\"completedAtMs\":1798392305538},\"emittedAtMs\":1798392305546}"
+  },
+  {
+   "out": "{\"method\":\"item/started\",\"params\":{\"item\":{\"type\":\"commandExecution\",\"id\":\"exec-002debd5-2df3-42cf-b144-303c511b963a\",\"pluginId\":null,\"scriptPath\":null,\"command\":\"/bin/zsh -lc 'sleep 4'\",\"cwd\":\"<project>\",\"processId\":\"24945\",\"source\":\"unifiedExecStartup\",\"status\":\"inProgress\",\"commandActions\":[{\"type\":\"unknown\",\"command\":\"sleep 4\"}],\"aggregatedOutput\":null,\"exitCode\":null,\"durationMs\":null,\"startedAtMs\":1798392307387,\"completedAtMs\":null},\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"startedAtMs\":1798392307387},\"emittedAtMs\":1798392307390}"
+  },
+  {
+   "act": "send",
+   "text": "Also, after ALPHA, write the word BETA on its own line."
+  },
+  {
+   "in": "{\"id\":4,\"method\":\"turn/steer\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"expectedTurnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"clientUserMessageId\":\"00000000-0000-4000-8000-000000000001\",\"input\":[{\"type\":\"text\",\"text\":\"Also, after ALPHA, write the word BETA on its own line.\",\"text_elements\":[]}]}}"
+  },
+  {
+   "out": "{\"id\":4,\"result\":{\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\"}}"
+  },
+  {
+   "out": "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"tokenUsage\":{\"total\":{\"totalTokens\":20695,\"inputTokens\":20660,\"cachedInputTokens\":13568,\"cacheWriteInputTokens\":0,\"outputTokens\":35,\"reasoningOutputTokens\":0},\"last\":{\"totalTokens\":20695,\"inputTokens\":20660,\"cachedInputTokens\":13568,\"cacheWriteInputTokens\":0,\"outputTokens\":35,\"reasoningOutputTokens\":0},\"modelContextWindow\":258400}},\"emittedAtMs\":1798392307407}"
+  },
+  {
+   "out": "{\"method\":\"item/started\",\"params\":{\"item\":{\"type\":\"userMessage\",\"id\":\"01a2b888-ded1-7992-bbfa-bb5a32c41eae\",\"clientId\":\"00000000-0000-4000-8000-000000000001\",\"content\":[{\"type\":\"text\",\"text\":\"Also, after ALPHA, write the word BETA on its own line.\",\"text_elements\":[]}],\"startedAtMs\":1798392307410,\"completedAtMs\":null},\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"startedAtMs\":1798392307410},\"emittedAtMs\":1798392307411}"
+  },
+  {
+   "out": "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"userMessage\",\"id\":\"01a2b888-ded1-7992-bbfa-bb5a32c41eae\",\"clientId\":\"00000000-0000-4000-8000-000000000001\",\"content\":[{\"type\":\"text\",\"text\":\"Also, after ALPHA, write the word BETA on its own line.\",\"text_elements\":[]}],\"startedAtMs\":1798392307410,\"completedAtMs\":1798392307410},\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"contentTokenCount\":null,\"completedAtMs\":1798392307410},\"emittedAtMs\":1798392307415}"
+  },
+  {
+   "out": "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"commandExecution\",\"id\":\"exec-002debd5-2df3-42cf-b144-303c511b963a\",\"pluginId\":null,\"scriptPath\":null,\"command\":\"/bin/zsh -lc 'sleep 4'\",\"cwd\":\"<project>\",\"processId\":\"24945\",\"source\":\"unifiedExecStartup\",\"status\":\"completed\",\"commandActions\":[{\"type\":\"unknown\",\"command\":\"sleep 4\"}],\"aggregatedOutput\":null,\"exitCode\":0,\"durationMs\":3867,\"startedAtMs\":1798392307387,\"completedAtMs\":1798392311256},\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"contentTokenCount\":null,\"completedAtMs\":1798392311256},\"emittedAtMs\":1798392311260}"
+  },
+  {
+   "out": "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"tokenUsage\":{\"total\":{\"totalTokens\":41463,\"inputTokens\":41403,\"cachedInputTokens\":34225,\"cacheWriteInputTokens\":0,\"outputTokens\":60,\"reasoningOutputTokens\":0},\"last\":{\"totalTokens\":20768,\"inputTokens\":20743,\"cachedInputTokens\":20657,\"cacheWriteInputTokens\":0,\"outputTokens\":25,\"reasoningOutputTokens\":0},\"modelContextWindow\":258400}},\"emittedAtMs\":1798392311265}"
+  },
+  {
+   "out": "{\"method\":\"item/started\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"moderation\":null,\"id\":\"msg_012a4aaf677e07e5016b3149f89bd087d0889450bf9d20e02a\",\"text\":\"\",\"phase\":\"final_answer\",\"memoryCitation\":null,\"delivery\":null,\"questions\":null,\"startedAtMs\":1798392312645,\"completedAtMs\":null},\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"startedAtMs\":1798392312645},\"emittedAtMs\":1798392312647}"
+  },
+  {
+   "out": "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"itemId\":\"msg_012a4aaf677e07e5016b3149f89bd087d0889450bf9d20e02a\",\"delta\":\"AL\"},\"emittedAtMs\":1798392312647}"
+  },
+  {
+   "out": "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"itemId\":\"msg_012a4aaf677e07e5016b3149f89bd087d0889450bf9d20e02a\",\"delta\":\"PHA\"},\"emittedAtMs\":1798392312707}"
+  },
+  {
+   "out": "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"itemId\":\"msg_012a4aaf677e07e5016b3149f89bd087d0889450bf9d20e02a\",\"delta\":\"\\n\"},\"emittedAtMs\":1798392312707}"
+  },
+  {
+   "out": "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"itemId\":\"msg_012a4aaf677e07e5016b3149f89bd087d0889450bf9d20e02a\",\"delta\":\"B\"},\"emittedAtMs\":1798392312707}"
+  },
+  {
+   "out": "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"itemId\":\"msg_012a4aaf677e07e5016b3149f89bd087d0889450bf9d20e02a\",\"delta\":\"ETA\"},\"emittedAtMs\":1798392312707}"
+  },
+  {
+   "out": "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"moderation\":null,\"id\":\"msg_012a4aaf677e07e5016b3149f89bd087d0889450bf9d20e02a\",\"text\":\"ALPHA\\nBETA\",\"phase\":\"final_answer\",\"memoryCitation\":null,\"delivery\":null,\"questions\":null,\"startedAtMs\":1798392312645,\"completedAtMs\":1798392312745},\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"contentTokenCount\":6,\"completedAtMs\":1798392312745},\"emittedAtMs\":1798392312749}"
+  },
+  {
+   "out": "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"tokenUsage\":{\"total\":{\"totalTokens\":62263,\"inputTokens\":62194,\"cachedInputTokens\":54965,\"cacheWriteInputTokens\":0,\"outputTokens\":69,\"reasoningOutputTokens\":0},\"last\":{\"totalTokens\":20800,\"inputTokens\":20791,\"cachedInputTokens\":20740,\"cacheWriteInputTokens\":0,\"outputTokens\":9,\"reasoningOutputTokens\":0},\"modelContextWindow\":258400}},\"emittedAtMs\":1798392312771}"
+  },
+  {
+   "out": "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"01a2b888-c1d6-7a80-8473-bafeb1caeeca\",\"turn\":{\"id\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"rootTurnId\":\"01a2b888-c2fd-74b3-908a-2714dacf646c\",\"items\":[{\"type\":\"agentMessage\",\"moderation\":null,\"id\":\"msg_012a4aaf677e07e5016b3149f89bd087d0889450bf9d20e02a\",\"text\":\"ALPHA\\nBETA\",\"phase\":\"final_answer\",\"memoryCitation\":null,\"delivery\":null,\"questions\":null,\"startedAtMs\":1798392312645,\"completedAtMs\":1798392312745}],\"itemsView\":\"summary\",\"status\":\"completed\",\"error\":null,\"startedAt\":1798392300,\"completedAt\":1798392312,\"durationMs\":12497}},\"emittedAtMs\":1798392312797}"
+  }
+ ]
+}

@@ -1,0 +1,88 @@
+{
+ "gemini": "1.6.4",
+ "launch": [
+  "acp"
+ ],
+ "level": "edits",
+ "model": "gemini-4-hydrogen-low",
+ "entries": [
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{\"elicitation\":{\"form\":{}},\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false}}}"
+  },
+  {
+   "act": "send",
+   "text": "Run the shell command `touch a.txt`. Then reply DONE."
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":\"<project>\",\"mcpServers\":[]}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-neon\"},{\"id\":\"thought_level\",\"currentValue\":\"high\"},{\"id\":\"mode\",\"currentValue\":\"default\"}],\"models\":{\"availableModels\":[{\"modelId\":\"gemini-4-neon-high\"},{\"modelId\":\"gemini-4-neon-xhigh\"},{\"modelId\":\"gemini-4-neon-medium\"},{\"modelId\":\"gemini-4-neon-low\"},{\"modelId\":\"gemini-4-carbon-medium\"},{\"modelId\":\"gemini-4-carbon-high\"},{\"modelId\":\"gemini-4-carbon-low\"},{\"modelId\":\"gemini-helium-high\"},{\"modelId\":\"gemini-helium-xhigh\"},{\"modelId\":\"gemini-helium-medium\"},{\"modelId\":\"gemini-helium-low\"},{\"modelId\":\"gemini-4-hydrogen-high\"},{\"modelId\":\"gemini-4-hydrogen-xhigh\"},{\"modelId\":\"gemini-4-hydrogen-medium\"},{\"modelId\":\"gemini-4-hydrogen-low\"},{\"modelId\":\"gemini-pro-orchestrator-neon\"},{\"modelId\":\"gemini-pro-orchestrator\"},{\"modelId\":\"claude-opus-5-5-low\"},{\"modelId\":\"claude-opus-5-5-medium\"},{\"modelId\":\"claude-opus-5-5-high\"},{\"modelId\":\"claude-sonnet-5-5-low\"},{\"modelId\":\"claude-sonnet-5-5-medium\"},{\"modelId\":\"claude-sonnet-5-5-high\"}]}}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/set_model\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"modelId\":\"gemini-4-hydrogen-low\"}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/set_mode\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"modeId\":\"accept-edits\"}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"current_mode_update\",\"currentModeId\":\"accept-edits\"}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"config_option_update\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-hydrogen\"},{\"id\":\"thought_level\",\"currentValue\":\"low\"},{\"id\":\"mode\",\"currentValue\":\"accept-edits\"}]}}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"prompt\":[{\"type\":\"text\",\"text\":\"Run the shell command `touch a.txt`. Then reply DONE.\"}]}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"config_option_update\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-hydrogen\"},{\"id\":\"thought_level\",\"currentValue\":\"low\"},{\"id\":\"mode\",\"currentValue\":\"accept-edits\"}]}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":0,\"size\":1048576}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":22746,\"size\":1048576,\"_meta\":{\"antigravity\":{\"turnUsage\":{\"inputTokens\":22663,\"outputTokens\":83,\"cachedReadTokens\":0,\"cachedWriteTokens\":0,\"thoughtTokens\":39,\"totalTokens\":22746}}}}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"call_17930252696404307645\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"touch a.txt\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Create a.txt file\"},\"status\":\"in_progress\",\"kind\":\"execute\",\"title\":\"touch a.txt\",\"rawInput\":{\"CommandLine\":\"touch a.txt\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Create a.txt file\"}}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"call_17930252696404307645\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"touch a.txt\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Create a.txt file\"},\"status\":\"pending\",\"kind\":\"execute\",\"title\":\"touch a.txt\",\"rawInput\":{\"CommandLine\":\"touch a.txt\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Create a.txt file\"},\"_meta\":{\"antigravity\":{\"autoReview\":{\"decision\":\"escalated\",\"mode\":\"accept-edits\",\"trigger\":{\"type\":\"default_fallback\"}}}}}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"toolCall\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"call_17930252696404307645\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"touch a.txt\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Create a.txt file\"},\"status\":\"pending\",\"kind\":\"execute\",\"title\":\"touch a.txt\",\"rawInput\":{\"CommandLine\":\"touch a.txt\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Create a.txt file\"}},\"options\":[{\"optionId\":\"allow\",\"name\":\"Allow\",\"kind\":\"allow_once\"},{\"optionId\":\"deny\",\"name\":\"Deny\",\"kind\":\"reject_once\"}],\"_meta\":{\"antigravity\":{\"autoReview\":{\"decision\":\"escalated\",\"mode\":\"accept-edits\",\"trigger\":{\"type\":\"default_fallback\"}}}}},\"id\":\"1\"}"
+  },
+  {
+   "act": "answer",
+   "requestId": "gemini-1",
+   "allow": true
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":\"allow\"}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"call_17930252696404307645\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"touch a.txt\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Create a.txt file\"},\"status\":\"in_progress\",\"kind\":\"execute\",\"title\":\"touch a.txt\",\"rawInput\":{\"CommandLine\":\"touch a.txt\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Create a.txt file\"}}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"call_17930252696404307645\",\"name\":\"run_command\",\"args\":{\"CommandLine\":\"touch a.txt\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Create a.txt file\"},\"status\":\"completed\",\"kind\":\"execute\",\"title\":\"touch a.txt\",\"rawInput\":{\"CommandLine\":\"touch a.txt\",\"WaitMsBeforeAsync\":5000,\"toolSummary\":\"Create a.txt file\"},\"rawOutput\":{\"output\":\"Command exited with code 0.\\n\\nNo output from the command.\",\"exit_code\":0},\"content\":[{\"type\":\"content\",\"content\":{\"type\":\"text\",\"text\":\"Command exited with code 0.\\n\\nNo output from the command.\"}}]}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"DONE\"},\"messageId\":\"step-3\"}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"64199114-fcdf-4f48-9c87-68cf93b6d82a\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":22786,\"size\":1048576,\"_meta\":{\"antigravity\":{\"turnUsage\":{\"inputTokens\":24983,\"outputTokens\":89,\"cachedReadTokens\":20460,\"cachedWriteTokens\":0,\"thoughtTokens\":43,\"totalTokens\":45532}}}}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"stopReason\":\"end_turn\"}}"
+  }
+ ]
+}

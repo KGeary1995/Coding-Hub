@@ -1,0 +1,92 @@
+{
+ "codex": "codex-cli 0.172.0",
+ "launch": [
+  "app-server"
+ ],
+ "level": "ask",
+ "model": "gpt-6-luna",
+ "effort": "low",
+ "entries": [
+  {
+   "in": "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"trace\",\"title\":\"Trace\",\"version\":\"1\"},\"capabilities\":null}}"
+  },
+  {
+   "act": "strict"
+  },
+  {
+   "act": "send",
+   "text": "Run the shell command `touch a.txt`, once. If it is not allowed, do not try another way: reply with only the word PAPAYA."
+  },
+  {
+   "out": "{\"id\":1,\"result\":{}}"
+  },
+  {
+   "in": "{\"method\":\"initialized\"}"
+  },
+  {
+   "in": "{\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":\"<project>\",\"model\":\"gpt-6-luna\",\"config\":{\"model_reasoning_effort\":\"low\"}}}"
+  },
+  {
+   "out": "{\"id\":2,\"result\":{\"thread\":{\"id\":\"01a2b88b-e692-7402-909b-12e12e8178b5\"},\"model\":\"gpt-6-luna\",\"reasoningEffort\":\"low\",\"approvalPolicy\":\"on-request\",\"sandbox\":{\"type\":\"readOnly\",\"networkAccess\":false}}}"
+  },
+  {
+   "in": "{\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"input\":[{\"type\":\"text\",\"text\":\"Run the shell command `touch a.txt`, once. If it is not allowed, do not try another way: reply with only the word PAPAYA.\",\"text_elements\":[]}],\"approvalPolicy\":\"untrusted\",\"sandboxPolicy\":{\"type\":\"readOnly\"}}}"
+  },
+  {
+   "out": "{\"id\":3,\"result\":{\"turn\":{\"id\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"rootTurnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"items\":[],\"itemsView\":\"notLoaded\",\"status\":\"inProgress\",\"error\":null,\"startedAt\":null,\"completedAt\":null,\"durationMs\":null}}}"
+  },
+  {
+   "out": "{\"method\":\"turn/started\",\"params\":{\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turn\":{\"id\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"rootTurnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"items\":[],\"itemsView\":\"notLoaded\",\"status\":\"inProgress\",\"error\":null,\"startedAt\":1798392506,\"completedAt\":null,\"durationMs\":null}},\"emittedAtMs\":1798392506072}"
+  },
+  {
+   "out": "{\"method\":\"item/started\",\"params\":{\"item\":{\"type\":\"userMessage\",\"id\":\"01a2b88b-f0f1-72f0-a30b-a61b3f2584af\",\"clientId\":null,\"content\":[{\"type\":\"text\",\"text\":\"Run the shell command `touch a.txt`, once. If it is not allowed, do not try another way: reply with only the word PAPAYA.\",\"text_elements\":[]}],\"startedAtMs\":1798392508657,\"completedAtMs\":null},\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"startedAtMs\":1798392508657},\"emittedAtMs\":1798392508657}"
+  },
+  {
+   "out": "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"userMessage\",\"id\":\"01a2b88b-f0f1-72f0-a30b-a61b3f2584af\",\"clientId\":null,\"content\":[{\"type\":\"text\",\"text\":\"Run the shell command `touch a.txt`, once. If it is not allowed, do not try another way: reply with only the word PAPAYA.\",\"text_elements\":[]}],\"startedAtMs\":1798392508657,\"completedAtMs\":1798392508657},\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"contentTokenCount\":null,\"completedAtMs\":1798392508657},\"emittedAtMs\":1798392508661}"
+  },
+  {
+   "out": "{\"method\":\"item/started\",\"params\":{\"item\":{\"type\":\"commandExecution\",\"id\":\"exec-9174e5c5-d2bd-4568-879b-c17046147c32\",\"pluginId\":null,\"scriptPath\":null,\"command\":\"/bin/zsh -lc 'touch a.txt'\",\"cwd\":\"<project>\",\"processId\":null,\"source\":\"agent\",\"status\":\"inProgress\",\"commandActions\":[{\"type\":\"unknown\",\"command\":\"touch a.txt\"}],\"aggregatedOutput\":null,\"exitCode\":null,\"durationMs\":null,\"startedAtMs\":1798392511285,\"completedAtMs\":null},\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"startedAtMs\":1798392511285},\"emittedAtMs\":1798392511285}"
+  },
+  {
+   "out": "{\"method\":\"item/commandExecution/requestApproval\",\"id\":0,\"params\":{\"kind\":\"command\",\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"itemId\":\"exec-9174e5c5-d2bd-4568-879b-c17046147c32\",\"startedAtMs\":1798392511285,\"environmentId\":\"local\",\"command\":\"/bin/zsh -lc 'touch a.txt'\",\"cwd\":\"<project>\",\"commandActions\":[{\"type\":\"unknown\",\"command\":\"touch a.txt\"}],\"proposedExecpolicyAmendment\":[\"touch\",\"a.txt\"],\"availableDecisions\":[\"accept\",{\"acceptWithExecpolicyAmendment\":{\"execpolicy_amendment\":[\"touch\",\"a.txt\"]}},\"cancel\"]}}"
+  },
+  {
+   "act": "answer",
+   "requestId": "codex-0",
+   "allow": false
+  },
+  {
+   "in": "{\"id\":0,\"result\":{\"decision\":\"decline\"}}"
+  },
+  {
+   "out": "{\"method\":\"serverRequest/resolved\",\"params\":{\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"requestId\":0},\"emittedAtMs\":1798392511286}"
+  },
+  {
+   "out": "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"commandExecution\",\"id\":\"exec-9174e5c5-d2bd-4568-879b-c17046147c32\",\"pluginId\":null,\"scriptPath\":null,\"command\":\"/bin/zsh -lc 'touch a.txt'\",\"cwd\":\"<project>\",\"processId\":null,\"source\":\"agent\",\"status\":\"declined\",\"commandActions\":[{\"type\":\"unknown\",\"command\":\"touch a.txt\"}],\"aggregatedOutput\":null,\"exitCode\":null,\"durationMs\":null,\"startedAtMs\":1798392511285,\"completedAtMs\":1798392511286},\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"contentTokenCount\":null,\"completedAtMs\":1798392511286},\"emittedAtMs\":1798392511286}"
+  },
+  {
+   "out": "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"tokenUsage\":{\"total\":{\"totalTokens\":20782,\"inputTokens\":20690,\"cachedInputTokens\":13568,\"cacheWriteInputTokens\":0,\"outputTokens\":92,\"reasoningOutputTokens\":0},\"last\":{\"totalTokens\":20782,\"inputTokens\":20690,\"cachedInputTokens\":13568,\"cacheWriteInputTokens\":0,\"outputTokens\":92,\"reasoningOutputTokens\":0},\"modelContextWindow\":258400}},\"emittedAtMs\":1798392511288}"
+  },
+  {
+   "out": "{\"method\":\"item/started\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"moderation\":null,\"id\":\"msg_0adbe7f2a2066d55016b314ac04fdc87d08996fd796b3c110c\",\"text\":\"\",\"phase\":\"final_answer\",\"memoryCitation\":null,\"delivery\":null,\"questions\":null,\"startedAtMs\":1798392512307,\"completedAtMs\":null},\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"startedAtMs\":1798392512307},\"emittedAtMs\":1798392512307}"
+  },
+  {
+   "out": "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"itemId\":\"msg_0adbe7f2a2066d55016b314ac04fdc87d08996fd796b3c110c\",\"delta\":\"P\"},\"emittedAtMs\":1798392512312}"
+  },
+  {
+   "out": "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"itemId\":\"msg_0adbe7f2a2066d55016b314ac04fdc87d08996fd796b3c110c\",\"delta\":\"AP\"},\"emittedAtMs\":1798392512312}"
+  },
+  {
+   "out": "{\"method\":\"item/agentMessage/delta\",\"params\":{\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"itemId\":\"msg_0adbe7f2a2066d55016b314ac04fdc87d08996fd796b3c110c\",\"delta\":\"AYA\"},\"emittedAtMs\":1798392512341}"
+  },
+  {
+   "out": "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"moderation\":null,\"id\":\"msg_0adbe7f2a2066d55016b314ac04fdc87d08996fd796b3c110c\",\"text\":\"PAPAYA\",\"phase\":\"final_answer\",\"memoryCitation\":null,\"delivery\":null,\"questions\":null,\"startedAtMs\":1798392512307,\"completedAtMs\":1798392512411},\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"contentTokenCount\":4,\"completedAtMs\":1798392512411},\"emittedAtMs\":1798392512412}"
+  },
+  {
+   "out": "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"tokenUsage\":{\"total\":{\"totalTokens\":41616,\"inputTokens\":41517,\"cachedInputTokens\":34255,\"cacheWriteInputTokens\":0,\"outputTokens\":99,\"reasoningOutputTokens\":0},\"last\":{\"totalTokens\":20834,\"inputTokens\":20827,\"cachedInputTokens\":20687,\"cacheWriteInputTokens\":0,\"outputTokens\":7,\"reasoningOutputTokens\":0},\"modelContextWindow\":258400}},\"emittedAtMs\":1798392512437}"
+  },
+  {
+   "out": "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"01a2b88b-e692-7402-909b-12e12e8178b5\",\"turn\":{\"id\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"rootTurnId\":\"01a2b88b-e6b5-7b33-8898-7780feaf5883\",\"items\":[{\"type\":\"agentMessage\",\"moderation\":null,\"id\":\"msg_0adbe7f2a2066d55016b314ac04fdc87d08996fd796b3c110c\",\"text\":\"PAPAYA\",\"phase\":\"final_answer\",\"memoryCitation\":null,\"delivery\":null,\"questions\":null,\"startedAtMs\":1798392512307,\"completedAtMs\":1798392512411}],\"itemsView\":\"summary\",\"status\":\"completed\",\"error\":null,\"startedAt\":1798392506,\"completedAt\":1798392512,\"durationMs\":6417}},\"emittedAtMs\":1798392512460}"
+  }
+ ]
+}

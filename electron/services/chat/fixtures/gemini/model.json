@@ -1,0 +1,124 @@
+{
+ "gemini": "1.6.4",
+ "launch": [
+  "acp"
+ ],
+ "level": "full",
+ "model": "gemini-4-hydrogen-low",
+ "entries": [
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{\"elicitation\":{\"form\":{}},\"fs\":{\"readTextFile\":false,\"writeTextFile\":false},\"terminal\":false}}}"
+  },
+  {
+   "act": "send",
+   "text": "Say OK."
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":\"<project>\",\"mcpServers\":[]}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-neon\"},{\"id\":\"thought_level\",\"currentValue\":\"high\"},{\"id\":\"mode\",\"currentValue\":\"default\"}],\"models\":{\"availableModels\":[{\"modelId\":\"gemini-4-neon-high\"},{\"modelId\":\"gemini-4-neon-xhigh\"},{\"modelId\":\"gemini-4-neon-medium\"},{\"modelId\":\"gemini-4-neon-low\"},{\"modelId\":\"gemini-4-carbon-medium\"},{\"modelId\":\"gemini-4-carbon-high\"},{\"modelId\":\"gemini-4-carbon-low\"},{\"modelId\":\"gemini-helium-high\"},{\"modelId\":\"gemini-helium-xhigh\"},{\"modelId\":\"gemini-helium-medium\"},{\"modelId\":\"gemini-helium-low\"},{\"modelId\":\"gemini-4-hydrogen-high\"},{\"modelId\":\"gemini-4-hydrogen-xhigh\"},{\"modelId\":\"gemini-4-hydrogen-medium\"},{\"modelId\":\"gemini-4-hydrogen-low\"},{\"modelId\":\"gemini-pro-orchestrator-neon\"},{\"modelId\":\"gemini-pro-orchestrator\"},{\"modelId\":\"claude-opus-5-5-low\"},{\"modelId\":\"claude-opus-5-5-medium\"},{\"modelId\":\"claude-opus-5-5-high\"},{\"modelId\":\"claude-sonnet-5-5-low\"},{\"modelId\":\"claude-sonnet-5-5-medium\"},{\"modelId\":\"claude-sonnet-5-5-high\"}]}}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/set_model\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"modelId\":\"gemini-4-hydrogen-low\"}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/set_mode\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"modeId\":\"auto\"}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"current_mode_update\",\"currentModeId\":\"auto\"}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"config_option_update\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-hydrogen\"},{\"id\":\"thought_level\",\"currentValue\":\"low\"},{\"id\":\"mode\",\"currentValue\":\"auto\"}]}}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"prompt\":[{\"type\":\"text\",\"text\":\"Say OK.\"}]}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"config_option_update\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-hydrogen\"},{\"id\":\"thought_level\",\"currentValue\":\"low\"},{\"id\":\"mode\",\"currentValue\":\"auto\"}]}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":0,\"size\":1048576}}}"
+  },
+  {
+   "act": "model",
+   "model": "gemini-4-carbon-medium"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"OK.\"},\"messageId\":\"step-1\"}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":23409,\"size\":1048576,\"_meta\":{\"antigravity\":{\"turnUsage\":{\"inputTokens\":23389,\"outputTokens\":20,\"cachedReadTokens\":0,\"cachedWriteTokens\":0,\"thoughtTokens\":17,\"totalTokens\":23409}}}}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"stopReason\":\"end_turn\"}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"session/set_model\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"modelId\":\"gemini-4-carbon-medium\"}}"
+  },
+  {
+   "act": "send",
+   "text": "Say OK."
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"config_option_update\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-carbon\"},{\"id\":\"thought_level\",\"currentValue\":\"medium\"},{\"id\":\"mode\",\"currentValue\":\"auto\"}]}}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"prompt\":[{\"type\":\"text\",\"text\":\"Say OK.\"}]}}"
+  },
+  {
+   "act": "model",
+   "model": "gemini-4-hydrogen-low"
+  },
+  {
+   "act": "model",
+   "model": "gemini-4-carbon-medium"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"OK.\"},\"messageId\":\"step-3\"}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":22911,\"size\":1048576,\"_meta\":{\"antigravity\":{\"turnUsage\":{\"inputTokens\":22846,\"outputTokens\":65,\"cachedReadTokens\":0,\"cachedWriteTokens\":0,\"thoughtTokens\":62,\"totalTokens\":22911}}}}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"stopReason\":\"end_turn\"}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"session/set_model\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"modelId\":\"gemini-4-carbon-medium\"}}"
+  },
+  {
+   "act": "send",
+   "text": "Say OK."
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{}}"
+  },
+  {
+   "in": "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"prompt\":[{\"type\":\"text\",\"text\":\"Say OK.\"}]}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"config_option_update\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gemini-4-carbon\"},{\"id\":\"thought_level\",\"currentValue\":\"medium\"},{\"id\":\"mode\",\"currentValue\":\"auto\"}]}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"OK.\"},\"messageId\":\"step-5\"}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"d3de3ed5-0434-49b7-b981-464b0ce28aad\",\"update\":{\"sessionUpdate\":\"usage_update\",\"used\":23002,\"size\":1048576,\"_meta\":{\"antigravity\":{\"turnUsage\":{\"inputTokens\":2186,\"outputTokens\":17,\"cachedReadTokens\":20799,\"cachedWriteTokens\":0,\"thoughtTokens\":14,\"totalTokens\":23002}}}}}}"
+  },
+  {
+   "out": "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"stopReason\":\"end_turn\"}}"
+  }
+ ]
+}
