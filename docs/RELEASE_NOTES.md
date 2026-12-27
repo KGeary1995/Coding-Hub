@@ -1,5 +1,12 @@
 ## What's new
 
+1.107.1 keeps past days' cost estimates right when a provider changes a price.
+
+**Usage**
+
+- **Each day keeps the price it had.** Trace used to work out past days again at the current price. Google doubles the price of Gemini 3.8 Flash and 3.6 Flash on January 1, 2027, so December's use of them would have shown at twice its cost.
+- **The new price starts on its day** without a restart. A price you entered yourself is still used for every day.
+
 1.107.0 adds chats with a local model, for people who use the Strata app.
 
 **Strata (local models)**
