@@ -1,0 +1,54 @@
+/* Only what the mock-up adds to the app's own styles: its strip, its frame, and the parts that are proposed. */
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body { display: flex; flex-direction: column; background: var(--tr-bg); color: var(--tr-fg); font: 400 14px/20px var(--tr-font-ui); }
+#bar { flex: none; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 24px; padding: 12px 20px; border-bottom: 1px solid var(--tr-line); background: var(--tr-surface); }
+#bar p { margin: 0; color: var(--tr-fg-muted); max-width: 95ch; }
+#bar p b { color: var(--tr-fg-strong); font-weight: 600; }
+#window { flex: 1; min-height: 0; display: flex; }
+#stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#said { position: fixed; right: 20px; bottom: 20px; z-index: 99; margin: 0; padding: 10px 14px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-overlay); background: var(--tr-surface); color: var(--tr-fg-strong); }
+#said:empty { display: none; }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.tr-pick svg.i { width: 14px; height: 14px; }
+.ui-avatar.small svg.i { width: 12px; height: 12px; }
+.ui-avatar.claude { --tone: var(--tr-ch-claude); } .ui-avatar.codex { --tone: var(--tr-ch-codex); } .ui-avatar.gemini { --tone: var(--tr-ch-gemini); } .ui-avatar:is(.shell, .table, .chat) { --tone: var(--tr-fg-dim); }
+svg.claude { color: var(--tr-ch-claude); } svg.codex { color: var(--tr-ch-codex); } svg.gemini { color: var(--tr-ch-gemini); }
+
+/* A row of choices of which one is on: the strip's versions, and A's Chat, Terminal, Round Table. */
+.pickrow { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); }
+#bar .rows { display: flex; flex-wrap: wrap; gap: 8px; }
+.pickrow button { height: 30px; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-radius: var(--tr-r-small); background: none; color: var(--tr-fg-muted); font: 600 13px/16px var(--tr-font-ui); }
+.pickrow button:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.pickrow button[aria-pressed="true"], .pickrow button[aria-checked="true"] { background: var(--tr-raised); color: var(--tr-fg-strong); }
+
+/* The page: Trace's own page head and cards, with charts. One hue for every line; the agents' own colours only say who uses the memory. */
+#stage { overflow-y: auto; }
+.page { width: 100%; max-width: 1120px; margin: 0 auto; padding: 24px 28px 40px; }
+.page h2 { margin: 0; font: 600 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.sideword { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--tr-warning); font: 600 12px/16px var(--tr-font-ui); }
+.sideword svg.i { width: 12px; height: 12px; }
+.tr-side-pages > a.wide { grid-column: 1 / -1; }
+.verdict { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; padding: 14px 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); }
+.verdict > svg.i { width: 20px; height: 20px; color: var(--tr-success); } .verdict.tight > svg.i { color: var(--tr-warning); }
+.verdict div { flex: 1; min-width: 0; } .verdict strong { display: block; font: 600 15px/22px var(--tr-font-ui); color: var(--tr-fg-strong); } .verdict p { margin: 0; color: var(--tr-fg-muted); font-size: 13px; }
+.verdict.big { border: 0; background: none; padding: 0; margin: 4px 0 20px; } .verdict.big strong { font: 600 22px/30px var(--tr-font-ui); text-wrap: balance; } .verdict.big p { font-size: 14px; }
+.charts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.box { min-width: 0; padding: 14px 16px; border: 1px solid var(--tr-card-line); border-radius: var(--tr-r-panel); background: var(--tr-card); }
+.box-top { display: flex; align-items: center; gap: 8px; color: var(--tr-fg-muted); font: 500 13px/18px var(--tr-font-ui); } .box-top svg.i { color: var(--tr-fg-dim); }
+.box-top b { margin-left: auto; font: 600 20px/24px var(--tr-font-ui); color: var(--tr-fg-strong); }
+.box > small, .note { display: block; color: var(--tr-fg-dim); font: 400 12px/18px var(--tr-font-ui); }
+.plot { position: relative; height: 72px; margin: 10px 0 8px; } .plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.plot .grid { stroke: var(--tr-line-faint); stroke-width: 1; vector-effect: non-scaling-stroke; } .plot .line { fill: none; stroke: var(--tr-accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; } .plot .area { fill: var(--tr-accent); opacity: .1; }
+.plot .hair { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--tr-line-strong); pointer-events: none; } .plot .tip { position: absolute; top: -6px; transform: translateX(8px); padding: 3px 8px; border: 1px solid var(--tr-line-strong); border-radius: var(--tr-r-small); background: var(--tr-bg); color: var(--tr-fg-strong); font: 500 12px/16px var(--tr-font-ui); white-space: nowrap; pointer-events: none; } .plot .tip.left { transform: translateX(calc(-100% - 8px)); }
+.block { margin-top: 24px; } .block-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; } .block-head small { color: var(--tr-fg-dim); }
+.fill { display: flex; gap: 2px; height: 28px; } .fill > i { border-radius: 4px; background: var(--c); min-width: 3px; transition: flex-grow .6s linear; }
+.fill > i.free { background: var(--tr-well); box-shadow: inset 0 0 0 1px var(--tr-line); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; padding: 0; list-style: none; color: var(--tr-fg-muted); font: 400 13px/18px var(--tr-font-ui); } .legend li { display: inline-flex; align-items: center; gap: 7px; } .legend i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); } .legend i.free { box-shadow: inset 0 0 0 1px var(--tr-line-strong); } .legend b { color: var(--tr-fg-strong); font-weight: 600; }
+.who { width: 100%; border-collapse: collapse; } .who th { padding: 0 12px 6px; text-align: left; color: var(--tr-fg-dim); font: 500 12px/16px var(--tr-font-ui); } .who td { padding: 8px 12px; border-top: 1px solid var(--tr-line-faint); vertical-align: middle; } .who :is(th, td).n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.who td:first-child > span { display: flex; align-items: center; gap: 10px; min-width: 0; } .who td strong { display: block; font: 500 14px/20px var(--tr-font-ui); color: var(--tr-fg-strong); } .who td small { color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); } .who td.act { width: 88px; text-align: right; }
+.ui-avatar.model { --tone: var(--tr-ch-planner); } .ui-avatar:is(.health, .grid) { --tone: var(--tr-fg-dim); }
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin-top: 24px; border-block: 1px solid var(--tr-line); } .facts > div { padding: 12px 16px; border-left: 1px solid var(--tr-line-faint); } .facts > div:first-child { border-left: 0; padding-left: 0; }
+.facts span { display: block; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); } .facts b { font: 600 18px/26px var(--tr-font-ui); color: var(--tr-fg-strong); } .facts small { display: block; color: var(--tr-fg-dim); font: 400 12px/16px var(--tr-font-ui); }
+.freezes { margin: 0; padding: 0; list-style: none; } .freezes li { display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid var(--tr-line-faint); font-size: 13px; } .freezes time { width: 96px; color: var(--tr-fg-dim); }
+.range { margin: 24px 0 10px; display: flex; align-items: center; gap: 12px; }
+@media (max-width: 900px) { .charts { grid-template-columns: 1fr; } .facts { grid-template-columns: 1fr 1fr; } .facts > div:nth-child(3) { border-left: 0; padding-left: 0; } #bar { grid-template-columns: 1fr; } }
