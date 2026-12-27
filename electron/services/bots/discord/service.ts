@@ -414,9 +414,9 @@ export class DiscordService {
    * its notices there, and never gets the bot token. One no longer needed is deleted in Discord, then forgotten.
    */
   private async syncPosts() {
-    const state = this.state(); if (this.unreadable) return; const bots = this.host.bots();
+    const state = this.state(); if (this.unreadable) return; const bots = this.host.bots(); const generation = this.generation;
     const needs = new Map(state.guild && state.owners.length ? bots.filter((bot) => bot.discord && bot.away && state.channels[bot.id]).map((bot) => [bot.id, state.channels[bot.id].id]) : []);
-    for (const [botId, post] of Object.entries(this.posts())) if (!post) this.setPost(botId, null); else if (needs.get(botId) !== post.channel && await this.dropPost(post)) this.setPost(botId, null);
+    for (const [botId, post] of Object.entries(this.posts())) if (!post) this.setPost(botId, null); else if (needs.get(botId) !== post.channel && await this.dropPost(post)) { if (generation !== this.generation) return; this.setPost(botId, null); }
     if (!this.token || this.rest.halted || !this.store.canEncrypt) return;
     for (const [botId, channel] of needs) {
       if (this.posts()[botId]) continue;
@@ -424,7 +424,8 @@ export class DiscordService {
         const made = await this.rest.request<{ id?: string; token?: string }>('POST', `/channels/${channel}/webhooks`, { name: 'Trace' });
         if (made.id && SNOWFLAKE.test(made.id) && made.token && POST_TOKEN.test(made.token)) {
           const post = { channel, id: made.id, token: made.token };
-          // One that cannot be kept is not left behind in Discord.
+          // Disconnected (or connected anew) while Discord answered: nothing is kept for it. One that cannot be kept is not left behind either.
+          if (generation !== this.generation) { await this.dropPost(post); return; }
           try { this.setPost(botId, post); } catch { await this.dropPost(post); return; }
         }
       } catch (error) { this.refused(error); if (this.cannot(error, state.guild!.name, 'Manage Webhooks, to say that a run ended while Trace was closed')) return; }
@@ -555,10 +556,11 @@ export class DiscordService {
     // Disconnect: the connection ends, and the token and everything else Trace kept of Discord go (the day's count of
     // connections stays: Discord's own does). The bot stays in the server until it is removed there; connecting again takes
     // up the same server and its channels.
-    // Its webhooks too, while their addresses are still known; not waited for longer than DROP_MS.
-    try { await Promise.all(Object.values(this.posts()).map((post) => post && this.dropPost(post))); } catch { /* Unreadable: they stay in Discord. */ }
+    let posts: (DiscordPost | null)[] = []; try { posts = Object.values(this.posts()); } catch { /* Unreadable: its webhooks stay in Discord. */ }
     this.close(); this.kept = null; this.counted = { ignored: 0, owner: 0 }; this.token = null; this.pairing = null; this.phase = 'off'; this.problem = null; this.warning = null; this.gatewayUrl = null; this.candidates = []; this.expected = null; this.told.clear(); this.rest.reset();
-    this.store.clear(); this.unreadable = false; this.host.changed(); return this.view();
+    this.store.clear(); this.unreadable = false; this.host.changed();
+    // Its webhooks are deleted last, by their own tokens: nothing more is made or kept meanwhile. Not waited for longer than DROP_MS.
+    await Promise.all(posts.map((post) => post && this.dropPost(post))); return this.view();
   }
   /**
    * A new token: its shape, then Discord's answer (GET /users/@me, a bot; GET /applications/@me, Public Bot off). Only then

@@ -66,6 +66,8 @@ export class FakeDiscord {
   said: FakeMessage[] = []; typing: string[] = []; callbacks: { id: string; token: string; body: { type: number; data?: Record<string, unknown> } }[] = [];
   /** Webhooks made (Create Webhook), and what was posted through them; both by their own token, with no bot token. */
   webhooks: { id: string; token: string; channel_id: string; name: string }[] = []; hooked: { id: string; body: unknown; authorization?: string }[] = [];
+  /** Holds the answer to Create Webhook, made already, until it resolves. */
+  holdHook: Promise<void> | null = null;
   sessionStart = { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 };
   /** Routes answered 403 (by "METHOD /path-prefix"). */
   forbid = new Set<string>();
@@ -145,7 +147,7 @@ export class FakeDiscord {
       // Newest first, as Discord answers; with `after`, the oldest `limit` after it.
       const sorted = all.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1)); const page = after ? sorted.slice(0, limit) : sorted.slice(-limit); return reply(200, page.reverse());
     }
-    if ((match = /^\/channels\/(\d+)\/webhooks$/.exec(path)) && method === 'POST') { const made = { id: snowflake(), token: `hook-${'t'.repeat(40)}${this.webhooks.length}`, channel_id: match[1], name: (body as { name: string }).name }; this.webhooks.push(made); return reply(200, { type: 1, ...made }); }
+    if ((match = /^\/channels\/(\d+)\/webhooks$/.exec(path)) && method === 'POST') { const made = { id: snowflake(), token: `hook-${'t'.repeat(40)}${this.webhooks.length}`, channel_id: match[1], name: (body as { name: string }).name }; this.webhooks.push(made); await this.holdHook; return reply(200, { type: 1, ...made }); }
     if ((match = /^\/channels\/(\d+)\/typing$/.exec(path)) && method === 'POST') { this.typing.push(match[1]); return reply(204); }
     if ((match = /^\/interactions\/(\d+)\/([^/]+)\/callback$/.exec(path)) && method === 'POST') { this.callbacks.push({ id: match[1], token: match[2], body: body as { type: number } }); return reply(204); }
     if ((match = /^\/channels\/(\d+)\/permissions\/(\d+)$/.exec(path))) {

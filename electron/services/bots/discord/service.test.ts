@@ -388,6 +388,11 @@ describe('Discord: notices while Trace is closed', () => {
     await paired(); bots[0].away = true; service.botsChanged(); await service.settled(); await service.execute({ action: 'discord-disconnect' });
     expect(fake.webhooks).toHaveLength(0); expect(fs.existsSync(path.join(root, POSTS_FILE))).toBe(false); expect(service.away(OPS, 'Board', true)).toBeNull();
   });
+  it('keeps none that Discord made while Trace disconnected, and leaves it nowhere', async () => {
+    await paired(); let answer!: () => void; fake.holdHook = new Promise<void>((resolve) => { answer = resolve; });
+    bots[0].away = true; service.botsChanged(); await until(() => fake.webhooks.length === 1); await service.execute({ action: 'discord-disconnect' });
+    answer(); await service.settled(); expect(fake.webhooks).toHaveLength(0); expect(fs.existsSync(path.join(root, POSTS_FILE))).toBe(false);
+  });
   it('makes another when the runner found it deleted, and says which permission is missing', async () => {
     await paired(); bots[0].away = true; service.botsChanged(); await service.settled(); const [first] = fake.webhooks; fake.webhooks = [];
     service.awayGone(OPS); await service.settled(); expect(fake.webhooks).toHaveLength(1); expect(service.away(OPS, 'Board', true)!.url).toContain(fake.webhooks[0].id); expect(fake.webhooks[0].id).not.toBe(first.id);
