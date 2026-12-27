@@ -264,8 +264,10 @@
 .chat-model-menu .tr-menu-choices { flex-wrap: wrap; }
 /* Beside the message box (a chat under 420 px tall) the model keeps only its icon under 760 px, so the box keeps its width; on the row under it, under 660 px. */
 @container ((max-width: 760px) and (not (min-height: 420px))) or (max-width: 660px) { .chat-model { width: 40px; justify-content: center; padding: 0; } .chat-model-words, .chat-model > svg:last-child { display: none; } }
-@container (max-width: 420px) { .chat-permissions-wrap > select.chat-permissions { width: 40px; padding: 0; color: transparent; } .chat-permissions option { color: var(--tr-fg); } .chat-permissions-wrap > svg { left: 13px; } }
-@container (max-width: 300px) { .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions-wrap) .chat-input-box { flex-basis: calc(100% - 48px); } }
+@container (max-width: 420px) { .chat-permissions-wrap > select.chat-permissions { width: 40px; padding: 0; background-image: none; color: transparent; } .chat-permissions option { color: var(--tr-fg); } .chat-permissions-wrap > svg { left: 13px; } }
+/* The message box takes a line of its own, with Stop and Send, under 560 px: beside every button (Side question makes five) it was
+   left 32 to 80 px wide, with no room for its words (before 1.110.0 this began at 300 px). */
+@container (max-width: 560px) { .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; } .chat-input-row:has(> .chat-permissions-wrap) .chat-input-box { flex-basis: calc(100% - 96px); } }
 /* A chat with the height for it: the box takes a row of its own, two lines tall, and its buttons stand under it with Stop and
    Send at the right, as in Claude's and ChatGPT's apps (after 1.101.0; one row left it half the width). A shorter chat, a
    bot's chat (two buttons) and the phone keep one row. */

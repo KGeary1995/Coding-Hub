@@ -454,10 +454,22 @@ else if (args.startsWith('serve --bg --https=443')) {
     await draft.fill('suggest-fixture'); await draft.press('Enter');
     const suggested = async (where, field) => {
       await where.locator('.chat-suggestion-text').filter({ hasText: 'Now add a test for it.' }).waitFor();
-      const at = await field.evaluate((area) => { const box = area.getBoundingClientRect(); const words = area.parentElement.querySelector('.chat-suggestion-text').getBoundingClientRect(); const middle = document.elementFromPoint(words.left + 20, words.top + words.height / 2); return { inside: words.left >= box.left && words.right <= box.right && words.top >= box.top && words.bottom <= box.bottom, clicks: middle === area, value: area.value, hint: area.placeholder }; });
+      const at = await field.evaluate((area) => { const box = area.getBoundingClientRect(); const words = area.parentElement.querySelector('.chat-suggestion-text').getBoundingClientRect(); const middle = document.elementFromPoint(words.left + 20, words.top + words.height / 2); return { inside: words.left >= box.left && words.right <= box.right && words.top >= box.top && words.bottom <= box.bottom, clicks: middle === area || `${middle?.tagName}.${middle?.className?.baseVal ?? middle?.className} is over it`, value: area.value, hint: area.placeholder }; });
       assert.deepEqual(at, { inside: true, clicks: true, value: '', hint: '' }, 'the suggestion stands inside the empty box, and a click on it reaches the box');
     };
     await suggested(page, draft); await suggested(phone, box);
+    // In narrow, short tiles too (a small window, as on the Windows runner): the box is not squeezed between its buttons.
+    const small = await page.context().newCDPSession(page);
+    for (const [width, height] of [[1100, 720], [1008, 680], [960, 680], [900, 640]]) {
+      await small.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await page.waitForFunction((wide) => innerWidth === wide, width);
+      // The tiles are laid out again after the window: measured once the box stands still inside it.
+      await draft.evaluate(async (area) => { let last = ''; for (let i = 0, still = 0; i < 100 && still < 5; i++) { await new Promise((done) => setTimeout(done, 50)); const box = area.getBoundingClientRect(); const now = [box.left, box.top, box.width, box.height].join(); still = now === last && box.bottom <= innerHeight ? still + 1 : 0; last = now; } });
+      if (process.env.CODING_HUB_SUGGESTION_SHOTS) { const tile = await page.locator('.session-tile').filter({ has: draft }).boundingBox(); const shot = await small.send('Page.captureScreenshot', { format: 'png', clip: { ...tile, scale: 2 } }); await fs.writeFile(path.join(process.env.CODING_HUB_SUGGESTION_SHOTS, `narrow-${width}.png`), Buffer.from(shot.data, 'base64')); }
+      await suggested(page, draft); const wide = await draft.evaluate((area) => Math.round(area.getBoundingClientRect().width)); assert.ok(wide >= 150, `the message box is ${wide} px wide in a ${width} x ${height} window`);
+      // Stop stands beside Send while the agent works and something is written: both keep the box's line (a stand-in Stop, for the measure only).
+      assert.equal(await draft.evaluate((area) => { const send = area.closest('.chat-input-row').querySelector('.send'); const stop = send.cloneNode(true); send.before(stop); const middle = (item) => { const box = item.getBoundingClientRect(); return Math.round(box.top + box.height / 2); }; try { return Math.abs(middle(stop) - middle(send)) <= 1 && Math.abs(middle(area) - middle(send)) <= 1; } finally { stop.remove(); } }), true, `Stop and Send stand beside the box in a ${width} x ${height} window`);
+    }
+    await small.send('Emulation.clearDeviceMetricsOverride'); await small.detach();
     if (process.env.CODING_HUB_SUGGESTION_SHOTS) for (const [name, view, title] of [['computer', page, 'Trace'], ['phone', phone, 'phone']]) await view.screenshot({ path: path.join(process.env.CODING_HUB_SUGGESTION_SHOTS, `${name}.png`) }).catch(() => console.log(`no picture of ${title}`));
     await draft.click(); assert.equal(await draft.inputValue(), '', 'a click in the box does not take the suggestion');
     await draft.press('Tab'); assert.equal(await draft.inputValue(), 'Now add a test for it.'); assert.equal(await draft.evaluate((area) => area === document.activeElement), true, 'the cursor stays in the box');

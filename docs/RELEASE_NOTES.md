@@ -11,6 +11,7 @@
 **Chats**
 
 - **The agent is told about an undo from any device.** It used to be told only if your next message came from the computer, not from a phone or a linked computer.
+- **Room to write in a narrow channel.** In a small tile, the message box now has its own line. Before, the buttons beside it could squeeze it until its words no longer showed.
 
 **Not tested yet.** These on a real phone, with real agents, or between two real computers: the checks used stand-ins.
 
