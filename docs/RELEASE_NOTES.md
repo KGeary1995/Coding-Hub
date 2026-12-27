@@ -1,5 +1,19 @@
 ## What's new
 
+1.119.0 makes a bot set to Ask really ask before it acts.
+
+**Bots**
+
+- **Ask means ask.** A bot set to Ask followed your own Claude Code or Codex settings, and those may allow edits or commands without asking. Now it asks before it changes a file or runs a command that needs approval, in its chat, in the tasks it starts and in its routines. What you allowed by rule in Claude Code's own settings still runs without asking.
+- **A routine that runs on its own says no.** Nobody is there to answer, so what needs approval is declined, as before.
+- **A routine set to Ask no longer edits by itself in a Codex bot's chat.** When the chat was at Allow edits and the routine at Ask, Codex could still change the project during the routine.
+- **If Claude Code will not switch to asking, the turn is stopped** and you are told why, instead of going on without asking.
+- **Gemini bots only read at Ask,** as before, because Gemini has no way to ask Trace. Agents you added keep their own way of asking.
+
+**Backups**
+
+- **The backup card says what is left out.** Backups have never held your bots or the agents you added. The card now says so.
+
 1.118.0 opens a task's pull request into the right branch when a project's main branch has changed on GitHub.
 
 **Pull requests for finished tasks**
