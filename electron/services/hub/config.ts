@@ -102,7 +102,7 @@ function publicPlugin(text: string): string {
   return JSON.stringify({ ...value, mcpServers: servers }, null, 2);
 }
 /** The group a CLI's own entry is listed in (shared/tool-sources.ts). */
-const placeOf = (engine: CLIEngine, scope: 'user' | 'project'): ToolOrigin => `${engine === 'codex' ? 'codex' : 'claude'}-${scope === 'project' ? 'project' : 'computer'}`;
+const placeOf = (engine: CLIEngine, scope: 'user' | 'project'): ToolOrigin => `${engine}-${scope === 'project' ? 'project' : 'computer'}`;
 /** A plugin.json's or SKILL.md's description, on one line, at most 300 characters. */
 function describe(kind: string, preview: string): string | undefined {
   let text = ''; if (kind === 'skill') text = readSkillFile(preview).description; else if (kind === 'plugin') { try { const value = JSON.parse(preview) as { description?: unknown }; text = typeof value.description === 'string' ? value.description : ''; } catch { /* Not JSON. */ } }
@@ -113,6 +113,8 @@ function describe(kind: string, preview: string): string | undefined {
 const KEPT_INVENTORIES = 4;
 /** agy's global customization folder. With CODING_HUB_GEMINI_HOME (tests and smoke runs), a folder inside that one. */
 export const geminiConfigRoot = () => process.env.CODING_HUB_GEMINI_HOME ? path.join(process.env.CODING_HUB_GEMINI_HOME, 'config') : path.join(homedir(), '.gemini', 'config');
+/** A project's folders agy reads skills from (its own guide; `.gemini/skills` is not one). */
+const AGY_PROJECT_ROOTS = ['.agents', '.agent', '_agents', '_agent'];
 /** Trace's own agy plugin (gemini-plugin.ts GEMINI_PLUGIN; not imported here, as that module imports this one). */
 const GEMINI_PLUGIN_NAME = 'trace';
 
@@ -225,17 +227,18 @@ export class ConfigService {
     if (directory) { inspect(path.join(directory, 'CLAUDE.md'), 'claude', 'project', 'memory', 'CLAUDE.md'); inspect(path.join(directory, 'CLAUDE.local.md'), 'claude', 'project', 'memory', 'CLAUDE.local.md'); inspect(path.join(directory, 'AGENTS.md'), 'codex', 'project', 'memory', 'AGENTS.md'); }
     this.geminiTools(directory, inspect, result);
     for (const engine of own?.engines ?? []) { const id = inspect(own!.file, engine, 'user', 'skill', undefined, { origin: 'trace' }); const listed = id && result.extensions.find((item) => item.id === id); if (listed) { listed.setting = 'watchVideos'; listed.enabled = own!.on; this.handles.delete(listed.id); } }
-    result.notes = this.notes(directory);
+    // ~/.agents/skills is read for Codex and for Gemini CLI: what is wrong with a file there is said once.
+    result.warnings = [...new Set(result.warnings)]; result.notes = this.notes(directory);
     if (fs.existsSync(path.join(this.claudeHome, 'mcp.json'))) result.warnings.push('A legacy ~/.claude/mcp.json was found. Current Claude Code uses .claude.json / project .mcp.json; the legacy file is not automatically activated.');
     return result;
   }
   /**
-   * Gemini CLI's (agy's) own servers and plugins, all for every project (agy 1.5.18, checked 2026-12-12): servers in
+   * Gemini CLI's (agy's) own servers, plugins and skills. Servers and plugins are for every project (agy 1.5.18, checked 2026-12-12): servers in
    * ~/.gemini/config/mcp_config.json (`mcpServers`, each `command`/`args`/`env` or `serverUrl`/`headers`, and `disabled`),
    * plugins as folders in plugins/ with a plugin.json, switched in config.json (`plugins.<name>.enabled`). Trace's own
    * plugin, `trace` (gemini-plugin.ts), is listed as Trace's.
    */
-  private geminiTools(directory: string | null, inspect: (file: string, engine: CLIEngine, scope: 'user' | 'project', kind: 'plugin', name: string, at: { origin?: ToolOrigin; note?: string }) => string | null, result: ConfigInventory) {
+  private geminiTools(directory: string | null, inspect: (file: string, engine: CLIEngine, scope: 'user' | 'project', kind: 'plugin' | 'skill', name: string, at?: { origin?: ToolOrigin; parent?: string; note?: string }) => string | null, result: ConfigInventory) {
     const root = geminiConfigRoot(); const file = path.join(root, 'mcp_config.json');
     try {
       const { data, hash } = readConfig(file);
@@ -245,12 +248,23 @@ export class ConfigService {
         result.servers.push({ id, name, engine: 'gemini', enabled: raw.disabled !== true, transport, source: { path: file, scope: 'user', format: 'json' }, status: 'unknown', origin: 'gemini-computer' });
       }
     } catch (error) { result.warnings.push(error instanceof HubError ? error.message : `Cannot inspect ${file}.`); }
+    // Skills, one level deep; of two with one name, the first of these folders is listed. A project's skills.json can
+    // leave out some by name (`exclude`), also of the computer's own (checked with `agy -p /skills`, agy 1.6.4, 2026-12-26).
+    const folders = [...(directory ? AGY_PROJECT_ROOTS.map((name) => ({ scope: 'project' as const, folder: path.join(directory, name, 'skills') })) : []),
+      ...[path.join(root, 'skills'), path.join(root, '..', 'antigravity-cli', 'skills'), path.join(this.home, '.agents', 'skills')].map((folder) => ({ scope: 'user' as const, folder }))];
+    const left = new Set<string>(); if (directory) for (const name of AGY_PROJECT_ROOTS) try { const { exclude } = readConfig(path.join(directory, name, 'skills.json')).data; if (Array.isArray(exclude)) for (const skill of exclude) if (typeof skill === 'string') left.add(skill); } catch { /* Not readable: agy reads nothing from it either. */ }
+    for (const { scope, folder } of folders) try {
+      for (const entry of fs.readdirSync(folder, { withFileTypes: true }).slice(0, 200)) if (entry.isDirectory() && !left.has(entry.name) && inspect(path.join(folder, entry.name, 'SKILL.md'), 'gemini', scope, 'skill', entry.name)) left.add(entry.name);
+    } catch { /* No skills there. */ }
     const switches = path.join(root, 'config.json'); let state: ReturnType<typeof readConfig> | null = null; try { state = readConfig(switches); } catch (error) { result.warnings.push(error instanceof HubError ? error.message : `Cannot inspect ${switches}.`); }
-    let folders: fs.Dirent[] = []; try { folders = fs.readdirSync(path.join(root, 'plugins'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).slice(0, 100); } catch { /* No plugins. */ }
-    for (const folder of folders) {
+    let plugins: fs.Dirent[] = []; try { plugins = fs.readdirSync(path.join(root, 'plugins'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).slice(0, 100); } catch { /* No plugins. */ }
+    for (const folder of plugins) {
       let servers: string[] = []; try { servers = Object.keys(object(readConfig(path.join(root, 'plugins', folder.name, 'mcp_config.json')).data.mcpServers)).slice(0, 20); } catch { /* No servers of its own. */ }
       const id = inspect(path.join(root, 'plugins', folder.name, 'plugin.json'), 'gemini', 'user', 'plugin', folder.name, { origin: folder.name === GEMINI_PLUGIN_NAME ? 'trace' : 'gemini-computer', ...(servers.length ? { note: `Its MCP servers: ${servers.join(', ')}` } : {}) });
-      const listed = id && result.extensions.find((e) => e.id === id); if (!listed || !state) continue;
+      const listed = id && result.extensions.find((e) => e.id === id); if (!listed) continue;
+      // Trace's own skill is listed once, as Trace's (`own`).
+      if (folder.name !== GEMINI_PLUGIN_NAME) try { for (const child of fs.readdirSync(path.join(root, 'plugins', folder.name, 'skills'), { withFileTypes: true }).slice(0, 100)) if (child.isDirectory()) inspect(path.join(root, 'plugins', folder.name, 'skills', child.name, 'SKILL.md'), 'gemini', 'user', 'skill', child.name, { parent: id }); } catch { /* No skills. */ }
+      if (!state) continue;
       listed.enabled = object(object(state.data.plugins)[folder.name]).enabled !== false; this.handles.set(id, { file: switches, engine: 'gemini', scope: 'user', directory, hash: state.hash, slot: folder.name, kind: 'plugin' });
     }
   }

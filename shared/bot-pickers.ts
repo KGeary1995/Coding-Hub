@@ -65,7 +65,9 @@ export function skillPlace(extension: Pick<LocalExtension, 'engine' | 'scope' | 
  */
 export function skillChoices(extensions: readonly (LocalExtension & { preview: string })[], have: readonly BotSkill[]): Choice<BotSkill>[] {
   const names = new Set(have.map((skill) => skill.name.trim().toLowerCase()));
-  return ordered(extensions.filter((item) => item.kind === 'skill' && !item.setting).map((item): Choice<BotSkill> => {
+  // One in ~/.agents/skills is listed for Codex and for Gemini CLI: it is one file, offered once.
+  const files = new Set<string>(); const skills = extensions.filter((item) => item.kind === 'skill' && !item.setting && !files.has(item.path) && Boolean(files.add(item.path)));
+  return ordered(skills.map((item): Choice<BotSkill> => {
     const file = readSkillFile(item.preview); const name = cut((file.name || item.name).trim(), MAX_SKILL_NAME); const description = cut(file.description.replace(/\s+/g, ' ').trim(), MAX_SKILL_USE);
     const plugin = item.parent ? extensions.find((other) => other.id === item.parent)?.name : undefined;
     const base = { key: item.id, name, detail: description, where: plugin ? `${ENGINE[item.engine]}, plugin ${plugin}` : item.note ? `${skillPlace(item)} · ${item.note}` : skillPlace(item), ...(item.origin ? { origin: item.origin } : {}) };

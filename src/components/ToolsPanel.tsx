@@ -20,7 +20,7 @@ import { OriginBadge } from './ToolGroups';
 type Extension = ConfigInventory['extensions'][number];
 type Engine = 'claude' | 'codex' | 'gemini';
 type Kind = 'mcp' | Extension['kind'];
-/** The agents Trace reads tools for, as the grid's columns (Gemini CLI's own servers and plugins from ~/.gemini/config). */
+/** The agents Trace reads tools for, as the grid's columns. */
 const ENGINES: readonly Engine[] = ['claude', 'codex', 'gemini'];
 const ENGINE_NAMES: Record<Engine, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI' };
 const KINDS: readonly { kind: Kind; title: string; one: string; icon: typeof Cable }[] = [
@@ -46,7 +46,7 @@ interface Cell { id: string; enabled: boolean | null; origin: ToolOrigin; path: 
 interface Row { key: string; kind: Kind; name: string; meta: string; cells: Partial<Record<Engine, Cell>>; children: Extension[] }
 
 const originOf = (item: { engine: string; origin?: ToolOrigin; scope?: 'user' | 'project'; source?: { scope: 'user' | 'project' } }): ToolOrigin =>
-  item.origin ?? (item.engine === 'gemini' ? 'gemini-computer' : `${item.engine === 'codex' ? 'codex' : 'claude'}-${(item.scope ?? item.source?.scope) === 'project' ? 'project' : 'computer'}` as ToolOrigin);
+  item.origin ?? (`${item.engine === 'codex' || item.engine === 'gemini' ? item.engine : 'claude'}-${(item.scope ?? item.source?.scope) === 'project' ? 'project' : 'computer'}` as ToolOrigin);
 const command = (server: MCPConfig) => server.transport.type === 'stdio' ? [server.transport.command, ...server.transport.args].join(' ') : server.transport.url;
 /** Where a new server is saved, said before it is: the person sees which file, and that a project's is shared. */
 const SAVED_IN: Record<Engine, Record<'user' | 'project', string>> = { claude: { user: '~/.claude.json', project: '.mcp.json' }, codex: { user: '~/.codex/config.toml', project: '.codex/config.toml' }, gemini: { user: '~/.gemini/config/mcp_config.json', project: '~/.gemini/config/mcp_config.json' } };
@@ -164,7 +164,7 @@ export function ToolsPanel() {
   };
   const accounts = notes.length > 0 && (chip === 'all' || isEngine(chip)) && <tbody><tr className="tools-section"><th colSpan={COLUMNS} scope="colgroup"><h3><Cloud aria-hidden="true" />From your accounts</h3></th></tr>{notes.filter((n) => chip === 'all' || TOOL_SOURCES[n.origin].engine === chip).map((n) => <AccountRow key={n.text} note={n} />)}</tbody>;
 
-  const status = load.state === 'loading' ? <div className="ui-empty" role="status"><RefreshCw className="spin" aria-hidden="true" /><h3>Reading your tools…</h3><p>Looking through Claude Code’s and Codex’s settings and folders, yours and the project’s.</p></div>
+  const status = load.state === 'loading' ? <div className="ui-empty" role="status"><RefreshCw className="spin" aria-hidden="true" /><h3>Reading your tools…</h3><p>Looking through Claude Code’s, Codex’s and Gemini CLI’s settings and folders, yours and the project’s.</p></div>
     : load.state === 'failed' ? <div className="ui-empty danger" role="alert"><CircleAlert aria-hidden="true" /><h3>Your tools could not be read</h3><p>{load.error}</p><button type="button" className="button secondary small" onClick={() => void op.run(refresh)}><RefreshCw aria-hidden="true" />Try again</button></div> : null;
   return <section className="feature-panel tools-panel" aria-label="What your agents get">
     <div className="tools-bar">

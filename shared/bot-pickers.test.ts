@@ -19,6 +19,9 @@ describe('the bot editor’s skill picker', () => {
     const list = skillChoices([plugin, skill('animate', '---\nname: animate\n---\nBody', { parent: plugin.id, origin: 'claude-account' }), skill('morning', '---\nname: morning\n---\nBody', { engine: 'codex', path: '/home/me/.agents/skills/synced/a/morning/SKILL.md', origin: 'codex-computer', note: 'Copied from your Claude.ai account' })], []);
     expect(list.map((choice) => [choice.name, choice.origin, choice.where])).toEqual([['animate', 'claude-account', 'Claude Code, plugin codesign'], ['morning', 'codex-computer', 'Your .agents folder (~/.agents) · Copied from your Claude.ai account']]);
     expect(appChoices([server('memory', http('https://m.example/mcp'), { origin: 'trace' })], [])[0].origin).toBe('trace');
+    // ~/.agents/skills is listed for Codex and for Gemini CLI: one file, offered once.
+    const shared = { path: '/home/me/.agents/skills/deploy/SKILL.md' }; const text = '---\nname: deploy\n---\nBody';
+    expect(skillChoices([skill('deploy', text, { ...shared, engine: 'codex' }), skill('deploy', text, { ...shared, engine: 'gemini' })], []).map((choice) => choice.where)).toEqual(['Your .agents folder (~/.agents)']);
   });
 
   it('copies a skill in, and says why one cannot be: too long, empty or added already', () => {

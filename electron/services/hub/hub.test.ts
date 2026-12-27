@@ -157,6 +157,29 @@ describe('Gemini CLI tools (agy 1.5.18)', () => {
   });
 });
 
+describe('Gemini CLI skills (agy 1.6.4)', () => {
+  it('lists the project’s, its own and the shared ones once each, less those the project’s skills.json leaves out, and a plugin’s under it', () => {
+    const { root, project } = setup(); const before = process.env.CODING_HUB_GEMINI_HOME; const gemini = path.join(root, 'gemini'); process.env.CODING_HUB_GEMINI_HOME = gemini;
+    const skill = (...at: string[]) => { const folder = path.join(...at); fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'SKILL.md'), `---\nname: ${path.basename(folder)}\ndescription: From ${path.basename(path.dirname(path.dirname(folder)))}\n---\nDo it.`); };
+    try {
+      skill(project, '.agents', 'skills', 'deploy'); skill(project, '_agents', 'skills', 'lint'); skill(project, '.gemini', 'skills', 'not-read');
+      skill(gemini, 'config', 'skills', 'deploy'); skill(gemini, 'config', 'skills', 'notes'); skill(gemini, 'antigravity-cli', 'skills', 'cli-only');
+      skill(root, '.agents', 'skills', 'shared'); skill(root, '.agents', 'skills', 'left-out'); skill(gemini, 'config', 'plugins', 'deck', 'skills', 'slides'); skill(gemini, 'config', 'plugins', 'trace', 'skills', 'watch-and-listen');
+      for (const name of ['deck', 'trace']) fs.writeFileSync(path.join(gemini, 'config', 'plugins', name, 'plugin.json'), JSON.stringify({ name }));
+      fs.writeFileSync(path.join(project, '.agents', 'skills.json'), JSON.stringify({ exclude: ['left-out', 7], entries: [] }));
+      const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project);
+      const listed = inventory.extensions.filter((e) => e.engine === 'gemini' && e.kind === 'skill'); const deck = inventory.extensions.find((e) => e.name === 'deck')!;
+      expect(listed.map((e) => [e.name, e.enabled, e.origin, e.parent === deck.id]).sort()).toEqual([['cli-only', null, 'gemini-computer', false], ['deploy', null, 'gemini-project', false], ['lint', null, 'gemini-project', false], ['notes', null, 'gemini-computer', false], ['shared', null, 'gemini-computer', false], ['slides', null, 'gemini-computer', true]]);
+      // Codex reads ~/.agents too, and has its own switch: what the project leaves out for Gemini CLI stays for Codex.
+      expect(inventory.extensions.filter((e) => e.engine === 'codex' && e.kind === 'skill').map((e) => [e.name, e.enabled]).sort()).toEqual([['deploy', true], ['left-out', true], ['shared', true]]);
+      // agy has no switch for one skill, so there is nothing to change by its id.
+      expect(() => service.mutate({ action: 'toggle-extension', id: listed[0].id, enabled: false })).toThrow(/Refresh/);
+      // Without a project, only the computer's: nothing is left out.
+      expect(service.inventory(null).extensions.filter((e) => e.engine === 'gemini' && e.kind === 'skill' && !e.parent).map((e) => e.name).sort()).toEqual(['cli-only', 'deploy', 'left-out', 'notes', 'shared']);
+    } finally { if (before === undefined) delete process.env.CODING_HUB_GEMINI_HOME; else process.env.CODING_HUB_GEMINI_HOME = before; }
+  });
+});
+
 /** A Drive folder where someone has said yes to these projects (drive.ts choose). */
 function chosen(folder: string, ...projects: string[]) { for (const project of projects.length ? projects : ['shared']) fs.mkdirSync(path.join(folder, 'AI-Coding-Hub-Memory', project), { recursive: true }); }
 describe('shared handoff memory and Drive mirror', () => {
