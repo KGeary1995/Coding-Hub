@@ -9,7 +9,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
-const { addChannel, openSettings, openView, openProject } = require('./lib/navigate.cjs');
+const { startChat, openSettings, openView, openProject } = require('./lib/navigate.cjs');
 const { botChatClis } = require('./lib/bot-chat-fixture.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
@@ -50,9 +50,9 @@ async function standIn() {
     await app.evaluate(({ dialog, safeStorage }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); safeStorage.isEncryptionAvailable = () => true; safeStorage.encryptString = (text) => Buffer.from(text).reverse(); safeStorage.decryptString = (data) => Buffer.from(data).reverse().toString(); }, project);
     // As small as a Windows runner's screen on every computer: the cards are cut short there, and scroll.
     await app.evaluate(({ BrowserWindow }) => { const [window] = BrowserWindow.getAllWindows(); window.unmaximize(); window.setBounds({ x: 0, y: 0, width: 1024, height: 728 }); });
-    await openProject(page); await page.waitForSelector('.session-tile'); await addChannel(page, 'Claude Code chat');
-    const tile = page.locator('.session-tile').last(); const named = (await tile.locator('.tr-tile-name').textContent()).trim(); await tile.getByRole('button', { name: 'Start channel', exact: true }).click(); const box = tile.getByRole('textbox', { name: /^Message/ }); const send = async (text) => { await until(async () => await box.count() && await box.isEnabled(), 'the message box is ready'); await box.fill(text); await box.press('Enter'); };
-    await send('Say hello'); await page.getByText('Reply 1 to: Say hello', { exact: false }).first().waitFor({ timeout: 60000 });
+    await openProject(page); await page.waitForSelector('.session-tile'); await startChat(page, 'Claude Code', 'Say hello');
+    const tile = page.locator('.session-tile').last(); const named = (await tile.locator('.tr-tile-name').textContent()).trim(); const box = tile.getByRole('textbox', { name: /^Message/ }); const send = async (text) => { await until(async () => await box.count() && await box.isEnabled(), 'the message box is ready'); await box.fill(text); await box.press('Enter'); };
+    await page.getByText('Reply 1 to: Say hello', { exact: false }).first().waitFor({ timeout: 60000 });
     const saved = await page.evaluate((directory) => window.codingHub.workbench({ action: 'task-save', title: 'Fix the login', directory, sessionId: null, scope: ['**'], status: 'queued', notes: '', verificationId: null }), project); assert.ok(saved.ok, JSON.stringify(saved));
 
     await openSettings(page, 'Phone and computers', false); const card = page.locator('article[aria-labelledby="assistants-title"]'); const press = (name) => card.getByRole('button', { name, exact: true }).click();

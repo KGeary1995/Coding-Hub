@@ -5,7 +5,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
-const { openView, openSettings, addChannel, tileControl, openProject, channelMenu } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, tileControl, openProject, newChannel, startChat, showGrid, wayRow } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async () => {
@@ -87,7 +87,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForTimeout(500);assert.equal(await page.getByRole('option').filter({hasText:'Sample plugin:'}).count(),0,'a plugin turned off has no actions');await page.keyboard.press('Escape');
     await page.getByLabel('Sample plugin on',{exact:true}).check();await openView(page,'Workspace');
     // A plugin tile (+ Channel): a channel running the plugin's tile program, found by Trace in the installed manifest.
-    await channelMenu(page);await page.getByRole('menuitem',{name:'Sample board (Sample plugin)',exact:true}).click();
+    await newChannel(page,'Terminal');await wayRow(page,'Sample board').click();await page.locator('.focused-session').waitFor();await showGrid(page);
     const board=page.locator('.session-tile').filter({hasText:'Sample board'});await board.getByRole('button',{name:'Start channel',exact:true}).click();
     await board.locator('.xterm-rows').filter({hasText:'TILE READY fixture.sample'}).waitFor();await board.locator('.xterm-helper-textarea').focus();await page.keyboard.type('hi board');await page.keyboard.press('Enter');await board.locator('.xterm-rows').filter({hasText:'TILE GOT hi board'}).waitFor();
     await (await tileControl(board,'Stop')).click();await page.waitForFunction(()=>![...document.querySelectorAll('.session-tile')].some((tile)=>tile.textContent.includes('Sample board')&&tile.getAttribute('data-status')==='running'));
@@ -113,13 +113,12 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     await page.waitForFunction((id)=>window.events.some((event)=>event.sessionId===id&&event.type==='attention'&&event.message.includes('(Y)es/(N)o')),agentSession);
     await (await tileControl(agentTile,'Stop')).click();await page.waitForFunction((id)=>!document.querySelector(`.session-tile[data-session="${id}"][data-status="running"]`),agentSession);
     await (await tileControl(agentTile,'Close channel 3')).click();await agentTile.waitFor({state:'detached'});
-    // Phase 2: a custom agent that speaks ACP (scripts/fixtures/acp-agent.cjs) as a chat from + Channel, given Trace's MCP
+    // Phase 2: a custom agent that speaks ACP (scripts/fixtures/acp-agent.cjs) as a chat from New channel, given Trace's MCP
     // servers in its protocol and run in its definition's mode for Allow edits; then a Round Table of two of its chats.
     await wb(page,{action:'agent-save',definition:{schema:1,id:'fixture-acp',name:'Fixture ACP',program:{command:path.resolve(__dirname,'fixtures/acp-agent.cjs')},version:{args:['--version']},acp:{args:[],modes:{ask:'read-only',edits:'edits',full:'yolo'}}}});
     await openView(page,'Agents');await page.locator('.tr-agent-card').filter({hasText:'Fixture ACP'}).locator('.ui-badge').filter({hasText:/^On$/}).waitFor();await openView(page,'Workspace');
-    await addChannel(page,'Fixture ACP chat');const acpSession=await page.locator('.session-tile').filter({hasText:'Fixture ACP chat'}).getAttribute('data-session');const acpTile=page.locator(`.session-tile[data-session="${acpSession}"]`);await acpTile.getByRole('button',{name:'Start channel',exact:true}).click();
+    await startChat(page,'Fixture ACP','hello acp');const acpSession=await page.locator('.session-tile').filter({hasText:'Fixture ACP'}).getAttribute('data-session');const acpTile=page.locator(`.session-tile[data-session="${acpSession}"]`);
     const acpBox=acpTile.getByRole('textbox',{name:'Message to Fixture ACP',exact:true});await page.waitForFunction(()=>[...document.querySelectorAll('.session-tile textarea')].some((box)=>box.getAttribute('aria-label')==='Message to Fixture ACP'&&!box.disabled));
-    await acpBox.fill('hello acp');await acpBox.press('Enter');
     await acpTile.locator('.chat-message.assistant').filter({hasText:/ACP edits fx-small got: hello acp \(mcp: coding-hub-memory/}).waitFor();
     await acpTile.getByRole('button',{name:'Round Table: add agents',exact:true}).click();const acpSetup=page.locator('dialog.table-setup');await acpSetup.waitFor();
     await acpSetup.getByLabel('Seat 2 agent',{exact:true}).selectOption('custom:fixture-acp');assert.equal(await acpSetup.getByLabel('Seat 2 name',{exact:true}).getAttribute('placeholder'),'Fixture ACP 2');

@@ -69,31 +69,40 @@ async function openSettings(page, section, advanced = true) {
   await page.locator('#settings-section-title').filter({ hasText: new RegExp(`^${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }).waitFor();
 }
 
-/**
- * The item for a kind in the menu beside New channel: an agent's terminal choice is named with the word it shows ("Claude Code terminal", the
- * 1.72 audit's label-in-name fix), and a Round Table's two ways the same ("Round Table: discuss").
- */
-const MENU_NAMES = { 'Claude Code': 'Claude Code terminal', Codex: 'Codex terminal', Gemini: 'Gemini terminal', 'Round Table': 'Round Table: discuss', 'Round Table (hierarchy)': 'Round Table: plan and build' };
-const menuName = (kind) => MENU_NAMES[kind] ?? kind;
-/** Opens the other ways to start a channel, with the grid showing, so every channel's tile stays drawn as one is added. */
-async function channelMenu(page) { await showGrid(page); await page.getByRole('button', { name: 'Other ways to start a channel', exact: true }).click(); }
-/** Adds a channel (session tile) for an engine. */
+/** Opens the start of a new channel at a kind: 'Chat', 'Terminal' or 'Round Table' (one New channel button since 1.116.0; the other two were in a menu beside it). */
+async function newChannel(page, kind = 'Chat') {
+  await page.locator('.tr-sidebar').getByRole('button', { name: 'New channel', exact: true }).click();
+  await page.getByRole('group', { name: 'Kind of channel', exact: true }).getByRole('button', { name: kind, exact: true }).click();
+}
+/** A row of the start screen's Terminal or Round Table, by the name it shows. */
+const wayRow = (page, name) => page.locator('.tr-new-ways > button').filter({ has: page.locator('strong').filter({ hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) });
+/** Adds a terminal channel: 'Terminal' (a shell, which starts at once) or an agent in its own screen, not started. The grid shows after it, so every channel's tile is drawn. */
 async function addChannel(page, engine = 'Claude Code') {
-  await channelMenu(page);
-  await page.getByRole('menuitem', { name: menuName(engine), exact: true }).click();
+  await newChannel(page, 'Terminal');
+  await wayRow(page, engine === 'Terminal' ? 'Plain terminal' : engine).click(); await page.locator('.focused-session').waitFor(); await showGrid(page);
+}
+/** Starts a chat as a person does: what it should do is its first message. `agent`: the choice under the box ("Claude Code"). `level`: what it may do, else as it stands (Allow edits). The grid shows after it. */
+async function startChat(page, agent, text, level) {
+  await newChannel(page); const pick = page.getByLabel('Agent and account', { exact: true });
+  await pick.selectOption(await pick.locator('option').filter({ hasText: new RegExp(`^${agent}`) }).first().getAttribute('value'));
+  if (level) await page.getByLabel('What it may do', { exact: true }).selectOption(level);
+  await page.locator('.tr-new textarea').fill(text); await page.locator('.tr-new textarea').press('Enter'); await page.locator('.focused-session').waitFor(); await showGrid(page);
 }
 
 /**
- * Starts a Round Table through the same menu: the item opens the setup panel (seats, models, presets) with that kind's
+ * Starts a Round Table from the same screen: the row opens the setup panel (seats, models, presets) with that kind's
  * table chosen, and Start Round Table starts it as it is. `setup`: changes made in the panel first.
  */
 async function startTable(page, item = 'Round Table', setup) {
-  await channelMenu(page);
-  await page.getByRole('menuitem', { name: menuName(item), exact: true }).click();
-  const panel = page.locator('dialog.table-setup'); await panel.waitFor();
+  const panel = await tableSetup(page, item);
   if (setup) await setup(panel);
   await panel.getByRole('button', { name: 'Start Round Table', exact: true }).click();
-  await panel.waitFor({ state: 'detached' });
+  await panel.waitFor({ state: 'detached' }); await page.locator('.focused-session').waitFor(); await showGrid(page);
+}
+/** The setup panel of a new Round Table: 'Round Table' (a discussion) or 'Round Table (hierarchy)'. */
+async function tableSetup(page, item = 'Round Table') {
+  await newChannel(page, 'Round Table'); await wayRow(page, item === 'Round Table (hierarchy)' ? 'Plan and build' : 'Discuss').click();
+  const panel = page.locator('dialog.table-setup'); await panel.waitFor(); return panel;
 }
 
 /**
@@ -121,4 +130,4 @@ async function setCodexModel(tile, model) {
   if (await field.locator(`option[value="${model}"]`).count()) { await field.selectOption(model); return; }
   await field.selectOption('other'); await tile.getByLabel('codex model ID', { exact: true }).fill(model);
 }
-module.exports = { setCodexModel, openView, openSettings, showAdvanced, addChannel, startTable, tileControl, runCommand, arrange, toggleExplorer, showGrid, channelMenu, openProject };
+module.exports = { setCodexModel, openView, openSettings, showAdvanced, addChannel, startTable, tileControl, runCommand, arrange, toggleExplorer, showGrid, newChannel, startChat, tableSetup, wayRow, openProject };

@@ -143,5 +143,8 @@ describe('a project’s bots and another computer in the sidebar', () => {
     openChannel('b'); useSidebar.setState({ project: null }); useWorkspaceStore.setState({ activeView: 'computer' }); showNew(); expect(useSidebar.getState().project).toBeNull();
     useWorktrees.setState({ list: [] });
   });
+  it('opens New channel on a chat each time, whichever kind was looked at last', () => {
+    for (const kind of ['terminal', 'table'] as const) { useSidebar.setState({ kind }); showNew(); expect(useSidebar.getState().kind).toBe('chat'); useSidebar.setState({ kind }); showNew('/beta'); expect(useSidebar.getState().kind).toBe('chat'); }
+  });
   it('remembers a computer’s list apart from its finished channels', () => { expect(computerKey('a')).not.toBe(computerKey('a', true)); });
 });

@@ -24,9 +24,12 @@ interface Remembered {
   /** The names Trace gave channels by what they are about, so the next one may take its place and a name the person typed never is. */ named: Record<string, string>;
   /** Channels whose name the person typed. */ typed: string[];
 }
+/** What a new channel is: a chat that begins with what you write, a terminal, or agents at a Round Table. */
+export type ChannelKind = 'chat' | 'terminal' | 'table';
 interface SidebarState extends Remembered {
   /** The project a new channel starts in, chosen on the start screen or by a project's +. Null: the one in use. */ project: string | null;
   /** The other computer a new channel starts on, chosen on the start screen. Null: this one. */ elsewhere: string | null;
+  /** What the start screen starts: a chat each time it is opened. */ kind: ChannelKind;
   /** In a narrow window the sidebar lies over the page while it is open. */ drawer: boolean;
   /** The window is too narrow for the sidebar to stand beside the page (App measures it). */ narrow: boolean;
   /** What the page shows is worth the whole window (another computer's screen): the sidebar lies over it too, as in a narrow one. */ whole: boolean;
@@ -45,7 +48,7 @@ export function readSidebar(saved: string | null): Remembered {
   return { shown: value.shown !== false, folded: texts(value.folded), tucked: texts(value.tucked), order: texts(value.order), finished: texts(value.finished), grid: value.grid === true, about: named(value.about), named: named(value.named), typed: texts(value.typed) };
 }
 const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
-export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, elsewhere: null, drawer: false, narrow: false, whole: false, changes: false }));
+export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, elsewhere: null, kind: 'chat', drawer: false, narrow: false, whole: false, changes: false }));
 useSidebar.subscribe((state) => {
   const { shown, folded, tucked, order, finished, grid, about, named, typed } = state; const next = JSON.stringify({ shown, folded, tucked, order, finished, grid, about, named, typed });
   try { if (localStorage.getItem(KEY) !== next) localStorage.setItem(KEY, next); } catch { /* It lasts for this window. */ }
@@ -77,7 +80,7 @@ export const channelInView = (): Session | null => { const { sessions, focusedSe
 export function showNew(project?: string | null) {
   const { rootDirectory } = useWorkspaceStore.getState(); const session = project ? null : channelInView(); const at = project || (session && startProject(null, session, rootDirectory, useWorktrees.getState().list));
   // The open project goes unnamed: opening another one then moves the start screen with it.
-  useSidebar.setState({ grid: false, ...(at ? { project: !project && isRoot(at, rootDirectory) ? null : at, elsewhere: null } : {}) }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace();
+  useSidebar.setState({ grid: false, kind: 'chat', ...(at ? { project: !project && isRoot(at, rootDirectory) ? null : at, elsewhere: null } : {}) }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace();
 }
 /** Runs what adds a channel and shows the new one: large, or in the grid when that is what the person looks at. Its id, or null when none was added. */
 export function showAdded(add: () => void): string | null {

@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require('playwright-core');
-const { addChannel, startTable, tileControl, openProject, channelMenu } = require('./lib/navigate.cjs');
+const { addChannel, startTable, tileControl, openProject, showGrid, tableSetup } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 
@@ -148,8 +148,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await roles(tile).filter({ hasText: 'Tests' }).waitFor({ state: 'attached' }); assert.match((await roles(tile).textContent()).trim(), /^Claude Code edits files · Codex Reviewer and Tests review$/);
 
     // 4. Save as preset: a three-seat table kept as "Smoke trio", offered under "Yours", then deleted.
-    await channelMenu(page); await page.getByRole('menuitem', { name: 'Round Table: discuss', exact: true }).click();
-    panel = page.locator('dialog.table-setup'); await panel.waitFor();
+    panel = await tableSetup(page);
     assert.equal(await panel.locator('optgroup[label="Yours"]').count(), 0, 'no saved table yet');
     await panel.getByRole('button', { name: 'Add seat', exact: true }).click();
     // Saving is folded until wanted (1.72 audit): closed on a built-in table, opened by its summary.
@@ -163,8 +162,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await panel.getByLabel('Name for a saved table', { exact: true }).fill('Smoke trio');
     await panel.getByRole('button', { name: 'Save as preset', exact: true }).click(); await panel.getByRole('status').filter({ hasText: 'Saved as one of your tables.' }).waitFor();
     await panel.getByRole('button', { name: 'Close', exact: true }).click(); await panel.waitFor({ state: 'detached' });
-    await channelMenu(page); await page.getByRole('menuitem', { name: 'Round Table: discuss', exact: true }).click();
-    panel = page.locator('dialog.table-setup'); await panel.waitFor();
+    panel = await tableSetup(page);
     assert.deepEqual(await panel.locator('optgroup[label="Yours"] option').allTextContents(), ['Smoke trio · discussion'], 'the saved table is offered under Yours');
     await panel.getByLabel('Table', { exact: true }).selectOption({ label: 'Smoke trio · discussion' });
     assert.equal(await panel.getByRole('list', { name: 'Seats' }).getByRole('listitem').count(), 3, 'the saved table brings its three seats');
@@ -174,7 +172,7 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     await panel.getByRole('button', { name: 'Delete preset', exact: true }).click(); await panel.getByRole('button', { name: 'Delete preset', exact: true }).click();
     await panel.getByRole('status').filter({ hasText: 'Deleted.' }).waitFor(); assert.equal(await panel.locator('optgroup[label="Yours"]').count(), 0, 'the deleted table is no longer offered');
     await panel.getByRole('button', { name: 'Close', exact: true }).click(); await panel.waitFor({ state: 'detached' });
-    assert.equal(await page.locator('.session-tile').count(), base, 'a panel that is only closed starts nothing');
+    await showGrid(page); assert.equal(await page.locator('.session-tile').count(), base, 'a panel that is only closed starts nothing');
 
     // 5. A hierarchy with a second reviewer (Claude Code, reviews only) and no final review.
     await startTable(page, 'Round Table (hierarchy)', async (setup) => {
@@ -212,7 +210,9 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
     const size = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
     // In a window just tall enough for the whole bar, a seat's line under it does not fold it, which hid Show, the way back
     // (GitHub's Linux opens Trace at such a height).
-    const isFolded = async (height) => { await app.evaluate(({ BrowserWindow }, tall) => BrowserWindow.getAllWindows()[0].setSize(1280, tall), height); await sleep(200); return (await bar.getAttribute('class')).includes('folded'); };
+    // Read until it says the same three times: on a busy computer a resize reaches the bar later than any fixed wait.
+    const settled = async () => { let last = null; for (let same = 0; same < 3; await sleep(100)) { const now = `${await page.evaluate(() => innerHeight)} ${(await bar.getAttribute('class')).includes('folded')}`; same = now === last ? same + 1 : 1; last = now; } return last.endsWith('true'); };
+    const isFolded = async (height) => { await app.evaluate(({ BrowserWindow }, tall) => BrowserWindow.getAllWindows()[0].setSize(1280, tall), height); await sleep(200); return settled(); };
     let short = 640; let tall = 1200; if (await isFolded(short) && !await isFolded(tall)) {
       while (tall - short > 4) { const middle = Math.round((short + tall) / 2); if (await isFolded(middle)) short = middle; else tall = middle; }
       assert.equal(await isFolded(tall), false); await showSeat.selectOption({ index: 1 }); await chain.locator('.table-seated').waitFor(); await sleep(300);

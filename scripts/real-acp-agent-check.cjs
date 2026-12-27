@@ -10,7 +10,7 @@ const repo = path.resolve(__dirname, '..');
 const { _electron } = require(path.join(repo, 'node_modules/playwright-core'));
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
-const { openView, addChannel, tileControl, openProject } = require('./lib/navigate.cjs');
+const { openView, startChat, tileControl, openProject } = require('./lib/navigate.cjs');
 const out = path.resolve(process.argv[2] ?? 'real-acp-agent'); fs.mkdirSync(out, { recursive: true });
 const shared = process.argv[3] ?? 'KGeary1995/trace-agent-test';
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace-acp-agent-'))); const project = path.join(root, 'project'); fs.mkdirSync(project);
@@ -32,9 +32,7 @@ const checks = []; const check = (name, ok, detail) => { checks.push({ name, ok:
     page.setDefaultTimeout(60000); page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
     await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
   };
-  let session = null; const tileOf = async () => { session ??= await page.locator('.session-tile').filter({ hasText: 'Claude ACP chat' }).first().getAttribute('data-session'); return page.locator(`.session-tile[data-session="${session}"]`); };
-  // The getting-started card can cover a tile's header controls; the tile's own Start in its middle is used instead.
-  const start = async (tile) => { await page.getByRole('button', { name: 'Hide the guide', exact: true }).click({ timeout: 3000 }).catch(() => {}); await tile.getByRole('button', { name: 'Start channel', exact: true }).click(); };
+  let session = null; const tileOf = async () => { session ??= await page.locator('.session-tile').filter({ hasText: 'Claude ACP' }).first().getAttribute('data-session'); return page.locator(`.session-tile[data-session="${session}"]`); };
   const box = (tile) => tile.getByRole('textbox', { name: 'Message to Claude ACP', exact: true });
   const ready = () => page.waitForFunction(() => [...document.querySelectorAll('.session-tile textarea')].some((b) => b.getAttribute('aria-label') === 'Message to Claude ACP' && !b.disabled), null, { timeout: 120000 });
   const turn = async (tile, text, minutes = 4, answer = null) => {
@@ -71,9 +69,9 @@ const checks = []; const check = (name, ok, detail) => { checks.push({ name, ok:
     await form.getByRole('button', { name: 'Save agent', exact: true }).click();
     await page.locator('.tr-agent-card').filter({ hasText: 'Claude ACP' }).locator('.ui-badge').filter({ hasText: /^On$/ }).waitFor({ timeout: 30000 }); await shot(page, '02-saved');
     check('saved-on', true, null);
-    // 2. A chat from + Channel, with Trace's shared memory over ACP.
-    await openView(page, 'Workspace'); await addChannel(page, 'Claude ACP chat');
-    let tile = await tileOf(); await start(tile); await ready();
+    // 2. A chat from New channel, with Trace's shared memory over ACP.
+    await openView(page, 'Workspace'); await page.getByRole('button', { name: 'Hide the guide', exact: true }).click({ timeout: 3000 }).catch(() => {}); await startChat(page, 'Claude ACP', 'Reply with the one word READY.');
+    let tile = await tileOf(); await tile.locator('.chat-message.assistant').filter({ hasText: 'READY' }).waitFor({ timeout: 240000 }); await tile.locator('.chat-working').waitFor({ state: 'detached' });
     note('default-permissions', { level: await tile.getByLabel('Permissions', { exact: true }).inputValue().catch(() => null) });
     let t = await turn(tile, 'Do not change any file. Reply on one line: the word PONG, then "memory: yes" if you have a tool from an MCP server named coding-hub-memory (for example read_memory), else "memory: no".');
     await shot(page, '03-first'); check('first-reply', /PONG/.test(t.reply), t.reply); check('memory-over-acp', /memory:\s*yes/i.test(t.reply), t.reply);

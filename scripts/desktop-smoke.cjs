@@ -8,7 +8,7 @@ const { _electron } = require('playwright-core');
 const { waitForPage } = require('./lib/wait.cjs');
 /** Run in the main process: a stand-in for the system's encryption. */
 const keychain = ({ safeStorage }) => { safeStorage.isEncryptionAvailable = () => true; safeStorage.encryptString = (text) => Buffer.from(text).reverse(); safeStorage.decryptString = (data) => Buffer.from(data).reverse().toString(); };
-const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced, arrange, toggleExplorer, openProject, showGrid, channelMenu } = require('./lib/navigate.cjs');
+const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced, arrange, toggleExplorer, openProject, showGrid, newChannel } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 const { botChatSmoke } = require('./lib/bot-chat-smoke.cjs');
@@ -583,13 +583,12 @@ const WATCHDOG_MS = 8 * 60000;
     const invalidLog = await page.evaluate(() => window.codingHub.readRunLog({ runId: '../../other' }));
     assert.equal(invalidLog.ok, false);
     await openView(page, 'Workspace');
-    // The menu beside New channel (1.43.0): Terminal, one row each for Claude Code, Codex and Gemini with Terminal and Chat (CLI and Chat until
-    // 1.72), then Round Table with Discuss and Plan and build (two channels are open, so a table fits). Each choice keeps its full name.
-    await channelMenu(page);
-    assert.deepEqual(await page.locator('.tr-channel-menu [role="group"]').evaluateAll((rows) => rows.map((row) => row.getAttribute('aria-label'))), ['Claude Code', 'Codex', 'Gemini', 'Round Table']);
-    assert.deepEqual(await page.getByRole('menuitem').allTextContents(), ['TerminalYour own shell, no agent', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Terminal', 'Chat', 'Discuss', 'Plan and build']);
-    assert.deepEqual(await page.getByRole('menuitem').evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? item.querySelector(':scope > span:not([aria-hidden])')?.textContent ?? item.textContent)), ['Terminal', 'Claude Code terminal', 'Claude Code chat', 'Codex terminal', 'Codex chat', 'Gemini terminal', 'Gemini chat', 'Round Table: discuss', 'Round Table: plan and build']);
-    await page.keyboard.press('Escape');
+    // One New channel button (1.116.0; until then a menu beside it held the rest): Chat, Terminal with a row for a shell and each agent, and
+    // Round Table with Discuss and Plan and build (two channels are open, so a table fits). It opens on Chat each time.
+    assert.equal(await page.getByRole('button', { name: 'Other ways to start a channel' }).count(), 0); const ways = () => page.locator('.tr-new-ways strong').allTextContents();
+    await newChannel(page, 'Terminal'); assert.deepEqual(await ways(), ['Plain terminal', 'Claude Code', 'Codex', 'Gemini']);
+    await newChannel(page, 'Round Table'); assert.deepEqual(await ways(), ['Discuss', 'Plan and build']); assert.equal(await page.locator('.tr-new-ways > button:disabled').count(), 0);
+    await page.locator('.tr-sidebar').getByRole('button', { name: 'New channel', exact: true }).click(); assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true'); assert.equal(await page.locator('.tr-new textarea').evaluate((box) => box === document.activeElement), true, 'the box takes what is typed'); await showGrid(page);
     // Deliberately close immediately after a layout change; the host requests a final snapshot.
     await arrange(page, 'Rows');
     assert.deepEqual(errors, []);

@@ -3,7 +3,7 @@ const fs=require('node:fs/promises');
 const os=require('node:os');
 const path=require('node:path');
 const {_electron}=require('playwright-core');
-const { openSettings, addChannel, tileControl, setCodexModel, openView, openProject } = require('./lib/navigate.cjs');
+const { openSettings, startChat, tileControl, setCodexModel, openView, openProject } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 (async()=>{
@@ -81,7 +81,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   const result=await app.evaluate(async({BrowserWindow})=>BrowserWindow.getAllWindows().find(window=>window.getTitle()==='Trace').webContents.executeJavaScript('window.codingHub.workbench({action:\"host-health\"})'));assert.equal(result.ok,true);const health=result.value;assert.ok(health.events.some(event=>event.event==='renderer-process-gone'&&['crashed','killed'].includes(event.reason)));assert.ok(!JSON.stringify(health).includes('MODEL_OVERRIDE'));
   await app.close();app=null;page=await launch();assert.equal((await wb(page,{action:'host-health'})).previousShutdown,'clean');assert.equal((await native(page,'loadWorkspace')).workspace.sessions[1].config.model,'fixture-hidden-model');assert.equal((await native(page,'loadWorkspace')).workspace.sessions[0].config.effort,'max');
   // A Claude chat's model and effort, changed from the menu beside its message box: while it runs, as the agent takes them, then kept with the channel.
-  await addChannel(page,'Claude Code chat');const talk=page.locator('.session-tile').nth(2);const box=talk.getByLabel('Message to Claude',{exact:true});await box.fill('hello');await box.press('Enter');
+  await startChat(page,'Claude Code','hello','ask');const talk=page.locator('.session-tile').nth(2);
   const menu=()=>talk.locator('.chat-model');await talk.locator('.chat-model-words').filter({hasText:'fixture-model'}).waitFor({state:'attached'});await menu().filter({hasText:'High'}).waitFor();
   const saved=async()=>(await native(page,'loadWorkspace')).workspace.sessions[2].config;const settles=async(check)=>{for(let i=0;i<100;i++){if(check(await saved()))return;await new Promise(resolve=>setTimeout(resolve,100));}throw Error('The chat kept '+JSON.stringify(await saved()));};
   await menu().click();const list=page.getByRole('menu',{name:'Model and effort'});await list.getByRole('menuitemradio',{name:'Fixture Opus',exact:true}).click();await menu().filter({hasText:'claude-opus-fixture'}).waitFor();

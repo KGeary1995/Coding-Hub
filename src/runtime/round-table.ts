@@ -374,7 +374,7 @@ export function restoreTables() {
 }
 
 /**
- * New channel's menu → Round Table: a chat channel of the lead seat's agent and model in the project, started, with the preset's
+ * New channel → Round Table: a chat channel of the lead seat's agent and model in the project, started, with the preset's
  * other seats seated at it in the background (openTable), all in one tile. The error message, or null.
  */
 export async function startTable(preset: TablePreset, directory?: string | null): Promise<string | null> {
