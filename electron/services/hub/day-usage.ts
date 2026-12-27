@@ -103,7 +103,7 @@ export class DayUsage {
       // `input` is input outside the cache: Codex counts cached input inside its input, Claude reports it separately.
       total.input += engine === 'codex' ? Math.max(0, used.input - used.cached) : used.input; total.output += used.output; total.cached += used.cached; total.cacheWrite += used.cacheWrite;
       // Hermes' rows a provider billed cost what it billed (docs/hermes.md, Cost); unknown when that was not kept.
-      const cost = engine === 'hermes' && model.endsWith('#actual') ? this.hermesPaid.get(`${day}\n${model}`) ?? null : usageCost({ engine, model, ...used } as UsageRecord, rates); if (cost !== null) total.cost = (total.cost ?? 0) + cost;
+      const cost = engine === 'hermes' && model.endsWith('#actual') ? this.hermesPaid.get(`${day}\n${model}`) ?? null : usageCost({ engine, model, ...used } as UsageRecord, rates, day); if (cost !== null) total.cost = (total.cost ?? 0) + cost;
       // Hermes' turns on the Claude subscription: $0 here, and Usage says they draw on the Claude plan's limits.
       if (engine === 'hermes' && CLAUDE_SUBSCRIPTION_PROVIDER.test(model)) total.claudePlan = (total.claudePlan ?? 0) + used.input + used.cacheWrite + used.output;
     }

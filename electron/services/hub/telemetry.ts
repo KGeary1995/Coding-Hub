@@ -122,19 +122,20 @@ function subagentSizes(file: string) {
  * IDs), else the provider's published price (shared/model-prices.ts). A rate entered for a context-size variant such as
  * `[1m]` prices only that variant.
  */
-export function rateFor(model: string, rates: PriceRate[]): PriceRate | undefined {
+export function rateFor(model: string, rates: PriceRate[], day?: string): PriceRate | undefined {
   const base = baseModel(model);
-  return rates.find((r) => r.model === model) ?? (base ? rates.find((r) => baseModel(r.model) === base) : undefined) ?? builtInRate(model);
+  return rates.find((r) => r.model === model) ?? (base ? rates.find((r) => baseModel(r.model) === base) : undefined) ?? builtInRate(model, day);
 }
 /**
  * What tokens cost at the model's rate. A Hermes model a subscription includes (hermesIncluded: the Claude subscription
  * through Hermes, OpenAI Codex, or a row Hermes marked included) costs nothing: it is not billed by the token, and its
  * API price would be spend that never happened (docs/hermes.md, Cost). Cache writes kept for 5 minutes cost less than the
- * 1-hour rate of the published list; a rate the person entered is theirs for every cache write.
+ * 1-hour rate of the published list; a rate the person entered is theirs for every cache write. `day`: when they were
+ * used (YYYY-MM-DD), since a published price can change; today when not given.
  */
-export function usageCost(usage: UsageRecord, rates: PriceRate[]): number | null {
+export function usageCost(usage: UsageRecord, rates: PriceRate[], day?: string): number | null {
   if (usage.engine === 'hermes' && hermesIncluded(usage.model)) return 0;
-  const rate = rateFor(usage.model, rates); if (!rate) return null;
+  const rate = rateFor(usage.model, rates, day); if (!rate) return null;
   const input = usage.engine === 'codex' ? Math.max(0, usage.input - usage.cached) : usage.input;
   const short = rates.includes(rate) ? 0 : Math.min(usage.cacheWrite, usage.cacheWrite5m ?? 0);
   // A Gemini cache write is input Trace set apart (billedGemini): a rate entered with none for it prices it as input, never as free.
@@ -152,7 +153,9 @@ export function repriced(usage: UsageRecord, rates: PriceRate[]): UsageRecord {
   if ((usage.incomplete || usage.unreported) && !usage.eventCount && !(usage.input + usage.output + usage.cached + (usage.cacheWrite ?? 0))) return { ...usage, cost: null, costBasis: 'unpriced' };
   // A Hermes run's `:free` model other than its own is its suggested replies' (runUsage prices them so): nothing.
   const free = (model: string) => usage.engine === 'hermes' && model !== usage.model && /:free$/i.test(model);
-  const parts = usage.models?.length ? usage.models.map((part) => free(part.model) ? 0 : usageCost({ ...usage, ...part, cacheWrite5m: part.cacheWrite5m }, rates)) : [usageCost(usage, rates)];
+  // Its tokens come without their days: priced as of the day it started.
+  const day = usage.timestamp?.slice(0, 10) || undefined;
+  const parts = usage.models?.length ? usage.models.map((part) => free(part.model) ? 0 : usageCost({ ...usage, ...part, cacheWrite5m: part.cacheWrite5m }, rates, day)) : [usageCost(usage, rates, day)];
   const cost = parts.some((part) => part === null) ? null : parts.reduce<number>((sum, part) => sum + part!, 0);
   return { ...usage, cost, costBasis: cost === null ? 'unpriced' : 'configured-model-rates' };
 }
@@ -635,7 +638,7 @@ export class TelemetryService {
     for (const group of totals.groups.values()) {
       // A suggested reply on a model its provider gives free (`:free`; Hermes' is on one, HERMES_SUGGEST_MODEL) costs nothing:
       // one such unpriced group made the whole run's cost unknown. A turn's own `:free` model stays unpriced (docs/hermes.md).
-      const event = { ...usage, ...group }; const eventCost = group.extra && /:free$/i.test(group.model) ? 0 : usageCost(event, rates); if (eventCost === null) priced = false; else cost += eventCost;
+      const event = { ...usage, ...group }; const eventCost = group.extra && /:free$/i.test(group.model) ? 0 : usageCost(event, rates, group.day); if (eventCost === null) priced = false; else cost += eventCost;
       const day = days[group.day] ??= { tokens: 0, cost: 0 }; day.tokens += newTokens(event); day.cost = eventCost === null || day.cost === null ? null : day.cost + eventCost;
       const model = models.get(group.model) ?? { model: group.model, input: 0, output: 0, cached: 0, cacheWrite: 0 }; models.set(group.model, model);
       for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) { usage[key] += group[key]; model[key] += group[key]; }

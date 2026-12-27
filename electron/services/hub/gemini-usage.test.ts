@@ -5,8 +5,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { localDay, newTokens, type PriceRate, type UsageRecord } from '../../../shared/hub';
 import { DayUsage } from './day-usage';
-import { TelemetryService, usageCost } from './telemetry';
-import { billedGemini } from '../../../shared/model-prices';
+import { repriced, TelemetryService, usageCost } from './telemetry';
+import { billedGemini, pricesOn } from '../../../shared/model-prices';
 import { dayTotal } from '../../../src/state/day-usage-store';
 import { geminiUsageFiles, parseGeminiRequest, parseGeminiStepTime, readGeminiRequests } from './gemini-usage';
 
@@ -293,5 +293,28 @@ describe('a Gemini CLI run’s own usage', () => {
     const before = geminiUsageFiles(root, 0)[0].mtime; const later = new Date(Date.now() + 60_000);
     fs.writeFileSync(file + '-wal', ''); fs.utimesSync(file + '-wal', later, later);
     expect(geminiUsageFiles(root, 0)[0].mtime).toBeGreaterThan(before); expect(geminiUsageFiles(root, before + 30_000)).toHaveLength(1);
+  });
+});
+
+describe('a price that changes on a day (Gemini Flash, 2027-01-01)', () => {
+  const flash = { engine: 'gemini', model: 'gemini-3.8-flash-high', timestamp: '2026-12-31T20:00:00.000Z', input: 1_000_000, output: 1_000_000, cached: 1_000_000, cacheWrite: 0 } as UsageRecord;
+  it('prices use by the day it was used on, and a rate the person entered on every day', () => {
+    expect(usageCost(flash, [], '2026-12-31')).toBeCloseTo(4.575); expect(usageCost(flash, [], '2027-01-01')).toBeCloseTo(9.15);
+    expect(usageCost({ ...flash, model: 'gemini-3.6-flash' }, [], '2026-12-31')).toBeCloseTo(4.575); expect(usageCost({ ...flash, model: 'gemini-4-neon' }, [], '2026-12-31')).toBe(usageCost({ ...flash, model: 'gemini-4-neon' }, [], '2027-01-01'));
+    const own = [{ model: 'gemini-3.8-flash-high', input: 1, output: 1, cacheRead: 1, cacheWrite: 0 }]; expect(usageCost(flash, own, '2026-12-31')).toBe(3); expect(usageCost(flash, own, '2027-01-01')).toBe(3);
+    // Another computer's run, by the day it started.
+    expect(repriced(flash, []).cost).toBeCloseTo(4.575); expect(repriced({ ...flash, timestamp: '2027-01-02T20:00:00.000Z' }, []).cost).toBeCloseTo(9.15);
+  });
+  it('publishes the list as it stands on the day', () => {
+    const input = (day: string) => pricesOn(day).find((rate) => rate.model === 'gemini-3.8-flash')!.input; expect(input('2026-12-31')).toBe(0.75); expect(input('2027-01-01')).toBe(1.5);
+  });
+  it('keeps December’s cost in January, in the days’ totals and in a run over the New Year', async () => {
+    const root = home(); const at = (month: number, date: number) => Math.floor(new Date(month ? 2027 : 2026, month ? 0 : 11, date, 12).getTime() / 1000); const now = new Date(2027, 0, 2, 15);
+    const rows = [{ data: request({ input: 5000, output: 100 }, 'gemini-3.8-flash', 0), step: 0, at: at(0, 31) }, { data: request({ input: 5000, output: 100 }, 'gemini-3.8-flash', 2), step: 2, at: at(1, 1) }];
+    const telemetry = new TelemetryService(path.join(root, 'telemetry'), () => [], () => {}, () => {}); telemetry.geminiHome = () => root;
+    telemetry.startGemini({ runId: 'r1', sessionId: 's1', engine: 'gemini', cwd: 'C:/project', pid: 1, startedAt: now.toISOString() } as never, { engine: 'gemini', chat: true, model: '' } as never); telemetry.setGeminiConversation('r1', ID);
+    conversation(root, ID, rows); const usage = new DayUsage(() => [], () => [], () => now, null, () => root); await usage.refresh(); const old = (5000 * 0.75 + 100 * 3.75) / 1e6;
+    const days = usage.days().days; expect(days['2026-12-31'].gemini!.cost).toBeCloseTo(old, 10); expect(days['2027-01-01'].gemini!.cost).toBeCloseTo(old * 2, 10);
+    await telemetry.end('r1'); expect(telemetry.runUsage('r1')!.cost).toBeCloseTo(old * 3, 10); telemetry.close();
   });
 });

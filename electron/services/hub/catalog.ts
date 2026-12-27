@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { PublishedCatalog } from '../../../shared/hub';
 import { DOWNLOADS_URL } from '../../../shared/updates';
 import { CLAUDE_MODELS } from '../../../shared/model-name';
-import { BUILT_IN_PRICES, PRICES_AS_OF, setPublishedPrices } from '../../../shared/model-prices';
+import { pricesOn, PRICES_AS_OF, setPublishedPrices } from '../../../shared/model-prices';
 import { load, save } from '../workbench/local-store';
 import { preferencesSchema } from './preferences';
 
@@ -21,7 +21,7 @@ export const catalogSchema = z.object({
 }).strict();
 const savedSchema = z.object({ checkedAt: z.iso.datetime(), catalog: catalogSchema.nullable() }).strict();
 
-const builtIn = (): PublishedCatalog => ({ asOf: PRICES_AS_OF, prices: [...BUILT_IN_PRICES], claudeModels: [...CLAUDE_MODELS] });
+const builtIn = (): PublishedCatalog => ({ asOf: PRICES_AS_OF, prices: pricesOn(), claudeModels: [...CLAUDE_MODELS] });
 
 export class PublishedCatalogService {
   private catalog: PublishedCatalog = builtIn(); private checkedAt = 0; private reading: Promise<void> | null = null;

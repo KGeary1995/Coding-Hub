@@ -25,12 +25,6 @@ export const SHORT_CACHE_WRITE = 1.25 / 2;
 const gemini = (model: string, input: number, output: number, cacheRead: number): PriceRate => ({ model, input, output, cacheRead, cacheWrite: 0 });
 /** Gemini 4: what is written to the cache costs 1.25x the input price from GEMINI_WRITES_BILLED (billedGemini). */
 const gemini4 = (model: string, input: number, output: number, cacheRead: number): PriceRate => ({ ...gemini(model, input, output, cacheRead), cacheWrite: input * 1.25 });
-/**
- * A price Google has announced to change on a date (YYYY-MM-DD): the one in effect when Trace starts. catalog.json
- * (scripts/make-catalog.cjs) holds the one in effect when it was built: a copy edited by hand on or after the date
- * needs the new price typed in. Once the date has passed, write the new price here plainly.
- */
-const from = (date: string, before: [number, number, number], after: [number, number, number]) => new Date().toISOString().slice(0, 10) >= date ? after : before;
 /** OpenAI: cached input at its own rate (at the input rate where none is listed); Codex reports no cache writes. */
 const openai = (model: string, input: number, cacheRead: number | null, output: number): PriceRate => ({ model, input, output, cacheRead: cacheRead ?? input, cacheWrite: 0 });
 
@@ -51,11 +45,22 @@ export const BUILT_IN_PRICES: readonly PriceRate[] = [
   openai('gpt-5.3-codex', 1.75, 0.175, 14), openai('gpt-5.2', 1.75, 0.175, 14), openai('gpt-5.2-pro', 21, null, 168), openai('gpt-5.1', 1.25, 0.125, 10),
   openai('gpt-5', 1.25, 0.125, 10), openai('gpt-5-mini', 0.25, 0.025, 2), openai('gpt-5-nano', 0.05, 0.005, 0.4), openai('gpt-5-pro', 15, null, 120),
   gemini4('gemini-4-neon', 3, 15, 0.15), gemini4('gemini-4-hydrogen', 1.5, 7.5, 0.075), gemini4('gemini-helium', 1.5, 7.5, 0.075),
-  // Argon and Carbon doubled on 2026-12-01, and Google runs a request for Argon on Carbon since 2026-12-15; the Flash models double on 2027-01-01 (as the price page announces).
+  // Argon and Carbon doubled on 2026-12-01, and Google runs a request for Argon on Carbon since 2026-12-15; the Flash models double on 2027-01-01 (as the price page announces; read again 2026-12-26): EARLIER has their price until then.
   gemini4('gemini-4-argon', 4, 20, 0.2), gemini4('gemini-4-carbon', 4, 20, 0.2),
-  gemini('gemini-3.8-flash', ...from('2027-01-01', [0.75, 3.75, 0.075], [1.5, 7.5, 0.15])), gemini('gemini-3.6-flash', ...from('2027-01-01', [0.75, 3.75, 0.075], [1.5, 7.5, 0.15])),
+  gemini('gemini-3.8-flash', 1.5, 7.5, 0.15), gemini('gemini-3.6-flash', 1.5, 7.5, 0.15),
   gemini('gemini-3.5-flash-lite', 0.3, 2.5, 0.03),
 ];
+/**
+ * What a model cost before a change its provider dated (`until`: the new price's first day, YYYY-MM-DD). Costs are worked
+ * out again each time they are shown, so a day keeps the price it had: without this, a new price would change past days too.
+ */
+const EARLIER: readonly { until: string; rate: PriceRate }[] = [
+  { until: '2027-01-01', rate: gemini('gemini-3.8-flash', 0.75, 3.75, 0.075) }, { until: '2027-01-01', rate: gemini('gemini-3.6-flash', 0.75, 3.75, 0.075) },
+];
+const today = () => new Date().toISOString().slice(0, 10);
+const onDay = (rate: PriceRate, day: string) => EARLIER.find((item) => day < item.until && item.rate.model === rate.model)?.rate ?? rate;
+/** The built-in list as it stands on a day: what catalog.json holds (scripts/make-catalog.cjs) is the one of the day it was built. */
+export const pricesOn = (day = today()): PriceRate[] => BUILT_IN_PRICES.map((rate) => onDay(rate, day));
 
 /**
  * A model name reduced to what identifies its price: case, spaces and dots for dashes, and a release date
@@ -121,5 +126,8 @@ export const hermesIncluded = (model: string) => CLAUDE_SUBSCRIPTION_PROVIDER.te
 /** A Hermes model as a person reads it: the Claude subscription provider's turns as "Claude subscription via Hermes". */
 export const hermesModelName = (model: string) => { const plain = model.replace(/#(included|actual)$/, ''); return CLAUDE_SUBSCRIPTION_PROVIDER.test(plain) ? `Claude subscription via Hermes · ${plain.replace(CLAUDE_SUBSCRIPTION_PROVIDER, '')}` : plain; };
 const lookup = (base: string) => published.get(base) ?? published.get(base.replace(/-1m$/, '')) ?? published.get(geminiModel(base));
-/** The published price of a model, also when it is named the way Hermes names it (modelCore). */
-export function builtInRate(model: string): PriceRate | undefined { const rate = lookup(baseModel(model)); if (rate) return rate; const core = modelCore(model); return core !== model.trim() ? lookup(baseModel(core)) : undefined; }
+/** The published price of a model on a day (today's when none is given), also when it is named the way Hermes names it (modelCore). */
+export function builtInRate(model: string, day = today()): PriceRate | undefined {
+  const core = modelCore(model); const rate = lookup(baseModel(model)) ?? (core !== model.trim() ? lookup(baseModel(core)) : undefined);
+  return rate && onDay(rate, day);
+}
