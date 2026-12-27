@@ -6,6 +6,7 @@
  * taken up by a new Trace. With nothing left, the runner leaves by itself.
  */
 const fs = require('node:fs');
+const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -220,12 +221,17 @@ async function earlierRunner() {
   // Bot routines while Trace is away (docs/bots.md, section 4.4): Trace gives a table with a sealed spawn and leaves; the
   // runner's own clock (30 s) runs it with its message on stdin, keeps its output, and gives the record to the next Trace.
   const owner = await connect(); const hello = JSON.parse(text(await owner.next(Kind.welcome)));
-  if (!hello.routines) throw new Error('The runner does not say routines in its welcome.');
+  if (!hello.routines || !hello.notices) throw new Error('The runner does not say routines and notices in its welcome.');
+  // A stand-in for the bot channel's Discord webhook: the runner posts there that the run ended (section 18.13).
+  const posts = []; const hook = http.createServer((request, response) => { let body = ''; request.on('data', (chunk) => { body += chunk; }); request.on('end', () => { posts.push({ url: request.url, ...JSON.parse(body) }); response.writeHead(200, { 'content-type': 'application/json' }); response.end('{}'); }); });
+  await new Promise((resolve) => hook.listen(0, '127.0.0.1', resolve));
   const answer = "let d='';process.stdin.setEncoding('utf8');process.stdin.on('data',(c)=>{d+=c});process.stdin.on('end',()=>{process.stdout.write(JSON.stringify({type:'result',is_error:false,result:'heard: '+d.trim()})+'\\n')})";
-  owner.send(Kind.routines, 0, { routines: [{ id: 'smoke-routine', botId: 'smoke-bot', cron: '* * * * *', timezone: 'UTC', checkedAt: new Date(Date.now() - 120000).toISOString(), runsLeft: 5, minutesPerRun: 1,
+  owner.send(Kind.routines, 0, { routines: [{ id: 'smoke-routine', botId: 'smoke-bot', cron: '* * * * *', timezone: 'UTC', checkedAt: new Date(Date.now() - 120000).toISOString(), runsLeft: 5, minutesPerRun: 1, notice: { url: `http://127.0.0.1:${hook.address().port}/hook`, done: 'Smoke finished **smoke**.', failed: 'Smoke did not finish **smoke**.' },
     spawn: { id: 'smoke-routine', file: process.execPath, args: ['-e', answer], cwd: root, env: { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '' }, cols: 80, rows: 24, pipe: true, stdin: '[Routine "smoke"] check the board' } }] });
   owner.send(Kind.fired, 0); if (JSON.parse(text(await owner.next(Kind.fired))).length) throw new Error('The runner ran a routine while Trace was connected.');
   owner.socket.destroy();
+  // Waited for with no Trace connected: one that is would tell the run itself.
+  await retry(async () => { if (!posts.length) throw new Error('The runner posted no notice of the routine it ran.'); }, 45000);
   let fired = [];
   for (const end = Date.now() + 45000; Date.now() < end && !fired.some((run) => run.endedAt);) {
     await new Promise((wake) => setTimeout(wake, 2000));
@@ -233,10 +239,12 @@ async function earlierRunner() {
   }
   const ran = fired.find((run) => run.endedAt);
   if (!ran || ran.exitCode !== 0 || !String(ran.output).includes('heard: [Routine \\"smoke\\"] check the board')) throw new Error(`The routine did not run as sealed: ${JSON.stringify(fired)}`);
+  if (posts.length !== 1 || posts[0].url !== '/hook?wait=true' || !/^Smoke finished \*\*smoke\*\*\. \(while Trace was closed, \d\d:\d\d\)$/.test(posts[0].content) || ran.notice !== 'sent') throw new Error(`The notice is not as it should be: ${JSON.stringify({ posts, notice: ran.notice })}`);
+  hook.close(); hook.closeAllConnections();
   const last = await connect(); await last.next(Kind.welcome); last.send(Kind.fired, 0, { forget: [ran.id] }); last.send(Kind.routines, 0, { routines: [] }); last.send(Kind.fired, 0);
   if (JSON.parse(text(await last.next(Kind.fired))).length) throw new Error('A collected routine run was not forgotten.');
   last.socket.destroy();
-  console.log('a bot routine ran in the runner while no Trace was connected, its message on stdin, and the next Trace collected it');
+  console.log('a bot routine ran in the runner while no Trace was connected, its message on stdin, told Discord’s stand-in once that it ended, and the next Trace collected it');
   await pauseOneTeam(hello);
   const until = Date.now() + 75000; while (alive(runner.pid) && Date.now() < until) await new Promise((wake) => setTimeout(wake, 500));
   if (alive(runner.pid)) throw new Error('The runner did not leave when idle.');

@@ -71,7 +71,7 @@ export class Runner {
           // A Trace on another protocol may only drain this runner (an update): it runs its own runner beside this one.
           // Routine runs waiting here are Trace's now (RunnerRoutines.handOver): one clock, one run per bot.
           if (current) { const previous = this.client; this.client = socket; previous?.destroy(); this.routines.handOver(); this.busy(); }
-          this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, routines: true, cancel: true, checkpoints: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}), ...(this.dependencies.program ? { program: this.dependencies.program } : {}) }));
+          this.send(socket, encode(Kind.welcome, 0, { version: RUNNER_PROTOCOL, pid: process.pid, draining: this.draining, pipes: true, notes: true, routines: true, cancel: true, checkpoints: true, notices: true, ...(this.dependencies.home ? { home: this.dependencies.home } : {}), ...(this.dependencies.program ? { program: this.dependencies.program } : {}) }));
           continue;
         }
         if (!current) { if (frame.kind === Kind.drain) this.drain(); else this.send(socket, encode(Kind.error, 0, { message: `This runner speaks protocol ${RUNNER_PROTOCOL}.` })); continue; }
@@ -194,6 +194,7 @@ function routineShape(value: unknown): value is RunnerRoutine {
   if (!spawn || typeof spawn !== 'object') return false;
   return typeof item.id === 'string' && typeof item.botId === 'string' && typeof item.cron === 'string' && typeof item.timezone === 'string' && typeof item.checkedAt === 'string' && Number.isFinite(item.runsLeft) && Number.isFinite(item.minutesPerRun) && item.minutesPerRun > 0
     && (item.runsPerDay === undefined || Number.isFinite(item.runsPerDay)) && (item.day === undefined || typeof item.day === 'string')
+    && (item.notice === undefined || Boolean(item.notice) && typeof item.notice === 'object' && typeof item.notice.url === 'string' && typeof item.notice.failed === 'string')
     && typeof spawn.file === 'string' && Array.isArray(spawn.args) && spawn.args.every((arg) => typeof arg === 'string') && typeof spawn.cwd === 'string' && Boolean(spawn.env) && typeof spawn.env === 'object' && (spawn.stdin === undefined || typeof spawn.stdin === 'string');
 }
 function safeJson<T>(frame: Frame): T | null { try { const value = json<T>(frame); return value && typeof value === 'object' ? value : null; } catch { return null; } }

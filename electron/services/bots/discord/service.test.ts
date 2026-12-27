@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { DiscordBotSettings } from '../../../../shared/bot-discord';
 import { allowed } from '../../workbench/backups';
 import { FakeDiscord, snowflake } from './discord.fixture';
+import { postNotice } from '../../runner/notice';
 import { DiscordService, IDENTIFY_PER_DAY, POSTS_PER_HOUR, type DiscordHost } from './service';
-import { IDENTIFY_FILE, SECRET_FILE, STATE_FILE } from './store';
+import { IDENTIFY_FILE, POSTS_FILE, SECRET_FILE, STATE_FILE } from './store';
 
 const TOKEN = 'MTA5ODc2NTQzMjEwOTg3NjU0MzIx' + '.GaBcDe.' + 'abcdefghijklmnopqrstuvwxyz0123456789AB';
 const OPS = '11111111-1111-4111-8111-111111111111'; const REVIEWER = '22222222-2222-4222-8222-222222222222';
@@ -16,7 +17,7 @@ const cipher = { available: () => true, encrypt: (text: string) => `sealed:${Buf
 const until = async (check: () => boolean, ms = 5000) => { const end = Date.now() + ms; while (!check()) { if (Date.now() > end) throw new Error('timed out'); await new Promise((resolve) => setTimeout(resolve, 10)); } };
 
 let root = ''; let fake: FakeDiscord; let service: DiscordService; let now = new Date('2026-12-09T10:00:00Z');
-let bots: { id: string; name: string; discord: DiscordBotSettings | null }[]; let notes: { title: string; body: string }[]; let switchedOff: string[]; let opened: string[];
+let bots: { id: string; name: string; discord: DiscordBotSettings | null; away?: boolean }[]; let notes: { title: string; body: string }[]; let switchedOff: string[]; let opened: string[];
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-discord-')); fake = new FakeDiscord(TOKEN); const { api } = await fake.listen(); fake.heartbeatInterval = 60_000;
   bots = [{ id: OPS, name: 'Ops', discord: {} }, { id: REVIEWER, name: 'Reviewer', discord: null }]; notes = []; switchedOff = []; opened = []; now = new Date('2026-12-09T10:00:00Z');
@@ -353,5 +354,43 @@ describe('Discord: the review’s fixes', () => {
     fake.gatewayUrl = 'wss://gateway.evil.example'; await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().state === 'stopped');
     expect(service.view().problem).toMatch(/not on discord.gg/); expect(fake.connections).toHaveLength(0);
     await expect(service.execute({ action: 'discord-pair' })).rejects.toMatchObject({ code: 'DISCORD_STOPPED' });
+  });
+});
+
+describe('Discord: notices while Trace is closed', () => {
+  const file = () => fs.readFileSync(path.join(root, POSTS_FILE), 'utf8');
+  it('gives a bot whose routines run while Trace is closed an address of its own channel, kept encrypted', async () => {
+    await paired(); expect(fake.webhooks).toHaveLength(0); expect(service.away(OPS, 'Board', true)).toBeNull();
+    bots[0].away = true; service.botsChanged(); await service.settled();
+    expect(fake.webhooks).toHaveLength(1); const [hook] = fake.webhooks; expect(hook).toMatchObject({ name: 'Trace', channel_id: fake.channels.find((channel) => channel.name === 'ops')!.id });
+    expect(file()).not.toContain(hook.token); expect(file()).toContain('sealed:'); expect(allowed(POSTS_FILE, true)).toBe(false); expect(JSON.stringify(service.view())).not.toContain(hook.token);
+    const notice = service.away(OPS, 'The *Board*', true)!; expect(notice.url.endsWith(`/webhooks/${hook.id}/${hook.token}`)).toBe(true);
+    expect(notice.done).toBe('Ops finished **The \\*Board\\***. Its answer comes when Trace opens.'); expect(notice.failed).toBe('Ops did not finish **The \\*Board\\***. Trace says why when it opens.');
+    // Only what Trace will say more of: Important things says nothing of a run that ended well, unless whole answers are posted.
+    expect(service.away(OPS, 'Board', false)!.done).toBeUndefined(); bots[0].discord = { full: true }; expect(service.away(OPS, 'Board', false)!.done).toBeDefined();
+    // Once each, and read back after a restart.
+    service.botsChanged(); await service.settled(); expect(fake.webhooks).toHaveLength(1);
+    // The runner's post needs no bot token.
+    expect(await postNotice(notice, true, now)).toBe('sent'); expect(fake.hooked).toHaveLength(1); expect(fake.hooked[0].authorization).toBeUndefined();
+  });
+  it('deletes the address in Discord when the bot no longer needs it, its last owner leaves, or Discord is disconnected', async () => {
+    await paired(); const on = async () => { bots[0].away = true; service.botsChanged(); await service.settled(); expect(fake.webhooks).toHaveLength(1); };
+    await on(); bots[0].away = false; service.botsChanged(); await service.settled(); expect(fake.webhooks).toHaveLength(0); expect(JSON.parse(file())).toEqual({ hooks: {} });
+    await on(); bots = [{ ...bots[0], discord: null }]; service.botsChanged(); await service.settled(); expect(fake.webhooks).toHaveLength(0); expect(service.away(OPS, 'Board', true)).toBeNull();
+    bots[0].discord = {}; await on(); await service.execute({ action: 'discord-owner-remove', id: PERSON.id }); expect(service.away(OPS, 'Board', true)).toBeNull(); await service.settled(); expect(fake.webhooks).toHaveLength(0);
+  });
+  it('leaves none in Discord that it could not keep', async () => {
+    await paired(); fs.mkdirSync(path.join(root, POSTS_FILE)); bots[0].away = true; service.botsChanged(); await service.settled(); expect(fake.webhooks).toHaveLength(0); expect(service.away(OPS, 'Board', true)).toBeNull();
+    fs.rmdirSync(path.join(root, POSTS_FILE)); const setPost = service.store.setPost.bind(service.store); service.store.setPost = () => { throw new Error('disk full'); };
+    service.botsChanged(); await service.settled(); expect(fake.requests.some((item) => item.path.endsWith('/webhooks'))).toBe(true); expect(fake.webhooks).toHaveLength(0); service.store.setPost = setPost;
+  });
+  it('disconnects without leaving an address behind', async () => {
+    await paired(); bots[0].away = true; service.botsChanged(); await service.settled(); await service.execute({ action: 'discord-disconnect' });
+    expect(fake.webhooks).toHaveLength(0); expect(fs.existsSync(path.join(root, POSTS_FILE))).toBe(false); expect(service.away(OPS, 'Board', true)).toBeNull();
+  });
+  it('makes another when the runner found it deleted, and says which permission is missing', async () => {
+    await paired(); bots[0].away = true; service.botsChanged(); await service.settled(); const [first] = fake.webhooks; fake.webhooks = [];
+    service.awayGone(OPS); await service.settled(); expect(fake.webhooks).toHaveLength(1); expect(service.away(OPS, 'Board', true)!.url).toContain(fake.webhooks[0].id); expect(fake.webhooks[0].id).not.toBe(first.id);
+    fake.forbid.add('POST /channels/'); service.awayGone(OPS); await service.settled(); expect(service.view().warning).toContain('Manage Webhooks'); expect(service.away(OPS, 'Board', true)).toBeNull();
   });
 });

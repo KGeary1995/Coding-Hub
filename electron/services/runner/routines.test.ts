@@ -38,6 +38,30 @@ describe('the runner’s bot routines', () => {
     clock.forget([record.id]); expect(clock.fired()).toEqual([]);
   });
 
+  it('tells Discord once that a run ended while no Trace is connected, and never what it said', async () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; const posts: { url: string; content: string }[] = []; const ptys: FakePty[] = []; let here = false; let ended = 0; let status = 200;
+    const answer = (async (url: string, init: RequestInit) => { posts.push({ url, content: (JSON.parse(String(init.body)) as { content: string }).content }); return new Response('{}', { status }); }) as unknown as typeof fetch;
+    const clock = new RunnerRoutines({ spawn: () => { const pty = new FakePty(); ptys.push(pty); return pty; }, stop: async (pty) => { pty.kill(); }, now: () => now.value, ended: () => { ended++; }, notice: { fetch: answer } });
+    clock.start(() => here); clock.stop();
+    const notice = { url: 'https://discord.test/hook', done: 'Ops finished **Board**.', failed: 'Ops did not finish **Board**.' }; const row = (change: Partial<RunnerRoutine> = {}) => routine({ cron: '*/5 * * * *', notice, ...change });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5)); const next = () => { now.value = new Date(now.value.getTime() + 300_000); clock.tick(); return ptys.at(-1)!; };
+    clock.set([row()]); clock.tick(); ptys[0].emit('the secret answer'); ptys[0].end(0);
+    // Discord was asked: a record read before its answer says it is not sure, and the runner stays.
+    expect(clock.fired()[0].notice).toBe('unsure'); expect(clock.armed()).toBe(true); await settle();
+    expect(posts).toHaveLength(1); expect(posts[0].content).toMatch(/^Ops finished \*\*Board\*\*\. \(while Trace was closed, \d\d:\d\d\)$/); expect(clock.fired()[0].notice).toBe('sent'); expect(ended).toBe(2);
+    // The address is in no record.
+    expect(JSON.stringify(clock.fired())).not.toContain('discord.test');
+    next().end(1); await settle(); expect(posts.at(-1)!.content).toMatch(/^Ops did not finish/);
+    status = 404; next().end(0); await settle(); expect(clock.fired().at(-1)!.notice).toBe('gone'); status = 200;
+    // Trace is back when it ends: Trace tells it.
+    const count = posts.length; const late = next(); here = true; late.end(0); await settle(); expect(posts).toHaveLength(count); expect(clock.fired().at(-1)!.notice).toBeUndefined(); here = false;
+    // No words for a run that ended well (Tell me: Important things), no notice any more, or all stopped: nothing.
+    clock.set([row({ notice: { url: notice.url, failed: notice.failed } })]); next().end(0); const going = next(); clock.set([row({ notice: undefined })]); going.end(1);
+    clock.set([row()]); next(); await clock.stopAll(); await settle(); expect(posts).toHaveLength(count);
+    // Stopped by a pause: nothing either.
+    clock.set([row()]); next(); await clock.stopBots([{ botId: 'b1', note: 'Stopped: paused.' }]); await settle(); expect(posts).toHaveLength(count);
+  });
+
   it('runs one routine per bot at a time, queueing the next', () => {
     const now = { value: new Date('2026-12-06T08:00:20Z') }; const { clock, ptys } = routines(now);
     clock.set([routine(), routine({ id: 'r2' }), routine({ id: 'r3', botId: 'b2' })]); clock.tick();

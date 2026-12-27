@@ -64,6 +64,8 @@ export class FakeDiscord {
   guilds: FakeGuild[] = []; channels: FakeChannel[] = []; messages: FakeMessage[] = []; left: string[] = [];
   /** People's messages (say), which Get Channel Messages returns with the bot's own; typing indicators and interaction callbacks asked for. */
   said: FakeMessage[] = []; typing: string[] = []; callbacks: { id: string; token: string; body: { type: number; data?: Record<string, unknown> } }[] = [];
+  /** Webhooks made (Create Webhook), and what was posted through them; both by their own token, with no bot token. */
+  webhooks: { id: string; token: string; channel_id: string; name: string }[] = []; hooked: { id: string; body: unknown; authorization?: string }[] = [];
   sessionStart = { total: 1000, remaining: 1000, reset_after: 0, max_concurrency: 1 };
   /** Routes answered 403 (by "METHOD /path-prefix"). */
   forbid = new Set<string>();
@@ -110,6 +112,12 @@ export class FakeDiscord {
     else if (type.startsWith('multipart/form-data')) { const text = raw.toString('utf8'); const json = /name="payload_json"\r\n\r\n([\s\S]*?)\r\n--/.exec(text)?.[1]; const file = /name="files\[0\]"; filename="[^"]*"\r\nContent-Type: [^\r]*\r\n\r\n([\s\S]*?)\r\n--/.exec(text)?.[1]; body = { ...(json ? JSON.parse(json) as object : {}), file }; }
     const path = (request.url ?? '').replace(/^\/api\/v10/, ''); const method = request.method ?? 'GET'; this.requests.push({ method, path, body });
     const reply = (status: number, value?: unknown) => { response.writeHead(status, { 'content-type': 'application/json', 'x-ratelimit-bucket': 'fake', 'x-ratelimit-remaining': '5', 'x-ratelimit-reset-after': '1' }); response.end(status === 204 ? undefined : JSON.stringify(value ?? {})); };
+    const hook = /^\/webhooks\/(\d+)\/([\w-]+)(?:\?.*)?$/.exec(path);
+    if (hook) {
+      const found = this.webhooks.find((item) => item.id === hook[1] && item.token === hook[2]); if (!found) return reply(404, { message: 'Unknown Webhook', code: 10015 });
+      if (method === 'DELETE') { this.webhooks = this.webhooks.filter((item) => item !== found); return reply(204); }
+      if (method === 'POST') { this.hooked.push({ id: found.id, body, ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}) }); return reply(200, { id: snowflake() }); }
+    }
     if (request.headers.authorization !== `Bot ${this.token}`) return reply(401, { message: '401: Unauthorized', code: 0 });
     if ([...this.forbid].some((rule) => `${method} ${path}`.startsWith(rule))) return reply(403, { message: 'Missing Permissions', code: 50013 });
     let match: RegExpExecArray | null;
@@ -137,6 +145,7 @@ export class FakeDiscord {
       // Newest first, as Discord answers; with `after`, the oldest `limit` after it.
       const sorted = all.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1)); const page = after ? sorted.slice(0, limit) : sorted.slice(-limit); return reply(200, page.reverse());
     }
+    if ((match = /^\/channels\/(\d+)\/webhooks$/.exec(path)) && method === 'POST') { const made = { id: snowflake(), token: `hook-${'t'.repeat(40)}${this.webhooks.length}`, channel_id: match[1], name: (body as { name: string }).name }; this.webhooks.push(made); return reply(200, { type: 1, ...made }); }
     if ((match = /^\/channels\/(\d+)\/typing$/.exec(path)) && method === 'POST') { this.typing.push(match[1]); return reply(204); }
     if ((match = /^\/interactions\/(\d+)\/([^/]+)\/callback$/.exec(path)) && method === 'POST') { this.callbacks.push({ id: match[1], token: match[2], body: body as { type: number } }); return reply(204); }
     if ((match = /^\/channels\/(\d+)\/permissions\/(\d+)$/.exec(path))) {

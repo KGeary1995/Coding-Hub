@@ -20,6 +20,7 @@ import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Task } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
 import type { SpawnRequest } from '../runner/protocol';
+import type { NoticeResult, RunnerNotice } from '../runner/notice';
 import type { FiredRun, RoutineStop, RunnerRoutine } from '../runner/routines';
 import { checkInstruction, projectRequest, LeadFileReviews, type Reference, type ReviewContext } from './lead-files';
 import type { FileRequest } from '../chat/file-request';
@@ -136,6 +137,9 @@ export interface DiscordLink {
   summary(): { state: DiscordState; server: string | null };
   /** The bots changed: their channels follow (made, renamed, forgotten). */
   botsChanged(): void;
+  /** The runner's Discord notice for a routine's runs while Trace is closed (section 18.13), and that its address no longer works. */
+  away?(botId: string, routine: string, every: boolean): Omit<RunnerNotice, 'quiet'> | null;
+  awayGone?(botId: string): void;
 }
 /** What a task routine needs of Trace: the Tasks board and the window that opens the run's channel. */
 export interface TaskHost {
@@ -222,6 +226,8 @@ export const TEST_GAP_MS = 5_000; export const TESTS_PER_HOUR = 20; const TEST_H
 const shownHook = (hook: WebhookDestination): WebhookView => ({ shown: hook.url ? maskedUrl(hook.url) : hook.shown, send: hook.send, local: hook.local });
 const SEEN_FILE = 'bot-webhooks-seen.json'; const seenSchema = z.record(z.string().max(200), z.number());
 
+/** How the runner's Discord notice went, as the run's record says it (docs/bots.md, section 18.13). */
+const NOTICE_NOTES: Record<NoticeResult, string> = { sent: 'Discord was told when it ended.', unsure: 'Discord may not have been told when it ended: no clear answer came, so it was not sent again.', failed: 'Discord was not told when it ended: it could not be reached or refused the message.', gone: 'Discord was not told when it ended: the channel’s webhook was deleted. Trace makes a new one.' };
 /**
  * Whether the runner may run a routine while Trace is away: a schedule routine of a Claude Code or Codex bot, not a task
  * routine (its channel opens in the window, so it waits for Trace). The runner makes each a fresh run; a Codex one is
@@ -480,6 +486,8 @@ export class BotService {
     if (!this.host.runner()) return false; let data; try { data = this.store.data(); } catch { return false; } const teams = this.teams.read();
     return !data.pausedAll && (data.bots as Bot[]).some((bot) => !this.pausedBot(bot, teams) && bot.routines.some((routine) => !routine.paused && runnerEligible(bot, routine)));
   }
+  /** Whether the runner may run a routine of the bot while Trace is closed that is told of: its Discord channel then gets a posting address (section 18.13). */
+  runsAway(bot: Bot): boolean { return Boolean(this.host.runner()) && bot.routines.some((routine) => runnerEligible(bot, routine) && this.extra.notify(routine.id) !== 'never'); }
   /**
    * The tray's Stop all channels and quit (docs/bots.md, section 4.4): the clock stops, the runs the runner made are
    * saved, one still going is recorded as stopped, and the runner drops its table and stops its runs. The store keeps
@@ -2506,10 +2514,17 @@ export class BotService {
       const used = this.usedToday(bot, today);
       for (const routine of bot.routines) {
         const spawn = this.spawns.get(routine.id); if (!spawn || routine.trigger.kind !== 'schedule' || this.staleBots.has(bot.id)) continue;
-        table.push({ id: routine.id, botId: bot.id, cron: routine.trigger.cron, timezone: routine.trigger.timezone, checkedAt: routine.checkedAt, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}), paused: routine.paused || this.pausedBot(bot, teams) || data.pausedAll || unknown && bot.folder.kind === 'project', runsLeft: Math.max(0, bot.budgets.runsPerDay - used), runsPerDay: bot.budgets.runsPerDay, day: today.toDateString(), minutesPerRun: bot.budgets.minutesPerRun, spawn });
+        table.push({ id: routine.id, botId: bot.id, cron: routine.trigger.cron, timezone: routine.trigger.timezone, checkedAt: routine.checkedAt, ...(routine.pausedUntil ? { pausedUntil: routine.pausedUntil } : {}), paused: routine.paused || this.pausedBot(bot, teams) || data.pausedAll || unknown && bot.folder.kind === 'project', runsLeft: Math.max(0, bot.budgets.runsPerDay - used), runsPerDay: bot.budgets.runsPerDay, day: today.toDateString(), minutesPerRun: bot.budgets.minutesPerRun, spawn, ...this.noticeOf(bot, routine) });
       }
     }
     return table;
+  }
+  /** What the runner tells Discord of this routine's runs while Trace is closed (section 18.13), by its Tell me; `{}`: nothing. */
+  private noticeOf(bot: Bot, routine: Routine): { notice?: RunnerNotice } {
+    try {
+      const policy = this.extra.notify(routine.id); const notice = policy === 'never' ? null : this.host.discord?.away?.(bot.id, routine.name, policy === 'always');
+      return notice ? { notice: { ...notice, quiet: this.extra.quiet() } } : {};
+    } catch { return {}; }
   }
   /** Saves runs the runner made; the ids saved, for it to forget. */
   collect(runs: FiredRun[]): string[] {
@@ -2533,6 +2548,8 @@ export class BotService {
       // What it tells is marked as made while Trace was closed, at the time it ended (section 14).
       this.fresh(bot, routine, item, readFresh(engine, fired.output, fired.error ?? '', fired.exitCode ?? 1), Boolean(fired.timedOut), fired.endedAt);
       const kept = this.store.runs(bot.id).find((run) => run.id === fired.id); if (kept) this.record(item, { ...kept, where: 'runner', startedAt: fired.startedAt, endedAt: fired.endedAt });
+      if (fired.notice && Object.hasOwn(NOTICE_NOTES, fired.notice)) this.appendNote(bot.id, fired.id, NOTICE_NOTES[fired.notice]);
+      if (fired.notice === 'gone') this.host.discord?.awayGone?.(bot.id);
       saved.push(fired.id);
     }
     if (runs.length) this.host.changed();

@@ -73,6 +73,8 @@ export class RunnerClient {
   checkpoints = false;
   /** Whether it runs bot routines while Trace is away (Kind.routines, docs/bots.md section 4.4). */
   routines = false;
+  /** Whether it posts a routine's Discord notice while Trace is away (notice.ts): the posting address goes to no other. */
+  notices = false;
   /** Whether it stops one bot's routine runs on request (Kind.cancel, a pause); an older one stops them only all at once. */
   cancel = false;
   private fireds: ((runs: FiredRun[] | null) => void)[] = []; private cancels = new Map<number, (runs: FiredRun[] | null) => void>(); private cancelId = 0;
@@ -84,7 +86,7 @@ export class RunnerClient {
   get connected() { return Boolean(this.socket && !this.socket.destroyed); }
 
   /** Connects and says hello; resolves with the runner's welcome. Rejects when nothing answers, or on another protocol. */
-  connect(timeoutMs = 3000): Promise<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean; cancel?: boolean; checkpoints?: boolean }> {
+  connect(timeoutMs = 3000): Promise<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean; cancel?: boolean; checkpoints?: boolean; notices?: boolean }> {
     return new Promise((resolve, reject) => {
       const socket = net.connect(this.address); const reader = new FrameReader(); let welcomed = false;
       const timer = setTimeout(() => { socket.destroy(); reject(new Error('The background runner did not answer.')); }, timeoutMs);
@@ -95,9 +97,9 @@ export class RunnerClient {
         for (const frame of frames) {
           if (!welcomed) {
             if (frame.kind !== Kind.welcome) { socket.destroy(); return; }
-            welcomed = true; clearTimeout(timer); const welcome = json<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean; cancel?: boolean; checkpoints?: boolean }>(frame);
+            welcomed = true; clearTimeout(timer); const welcome = json<{ version: number; pid: number; draining: boolean; home?: string; program?: string; pipes?: boolean; notes?: boolean; routines?: boolean; cancel?: boolean; checkpoints?: boolean; notices?: boolean }>(frame);
             if (welcome.version !== RUNNER_PROTOCOL || welcome.draining) { socket.destroy(); reject(Object.assign(new Error(`The background runner speaks protocol ${welcome.version}.`), { welcome })); return; }
-            this.socket = socket; this.pipes = welcome.pipes === true; this.notes = welcome.notes === true; this.routines = welcome.routines === true; this.cancel = welcome.cancel === true; this.checkpoints = welcome.checkpoints === true; resolve(welcome); continue;
+            this.socket = socket; this.pipes = welcome.pipes === true; this.notes = welcome.notes === true; this.routines = welcome.routines === true; this.cancel = welcome.cancel === true; this.checkpoints = welcome.checkpoints === true; this.notices = welcome.notices === true; resolve(welcome); continue;
           }
           this.receive(frame);
         }
@@ -138,7 +140,7 @@ export class RunnerClient {
     return new Promise((resolve) => { const waiting = this.journals.get(term) ?? []; waiting.push(resolve); this.journals.set(term, waiting); this.late(() => resolve(null)); this.send(Kind.journal, term); });
   }
   /** The bot routines the runner may run while Trace is away (replaces the last table); false when it does not run them. */
-  setRoutines(table: RunnerRoutine[], stop = false) { if (!this.connected || !this.routines) return false; this.send(Kind.routines, 0, { routines: table, ...(stop ? { stop: true } : {}) }); return true; }
+  setRoutines(table: RunnerRoutine[], stop = false) { if (!this.connected || !this.routines) return false; this.send(Kind.routines, 0, { routines: this.notices ? table : table.map(({ notice: _notice, ...routine }) => routine), ...(stop ? { stop: true } : {}) }); return true; }
   /** The routine runs it made while Trace was away; null when it does not run them, went away or did not answer. */
   fired(): Promise<FiredRun[] | null> {
     if (!this.connected || !this.routines) return Promise.resolve(null);

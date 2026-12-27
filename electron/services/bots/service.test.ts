@@ -978,6 +978,24 @@ describe('Discord (section 18)', () => {
   };
   const fresh = (text: string) => ({ exitCode: 0, output: JSON.stringify({ type: 'result', result: text, is_error: false }), stderr: '', timedOut: false });
 
+  it.each(['claude', 'codex'] as const)('gives the runner a %s bot’s notice by the routine’s Tell me, and its run says how the notice went (section 18.13)', async (engine) => {
+    const env = withDiscord('2026-12-07T12:00:00Z'); env.runnerOn(); const asked: boolean[] = []; const gone: string[] = [];
+    Object.assign(env.host.discord!, { away: (_id: string, routine: string, every: boolean) => { asked.push(every); return { url: 'https://discord.test/hook', ...(every ? { done: `finished ${routine}` } : {}), failed: `failed ${routine}` }; }, awayGone: (id: string) => { gone.push(id); } });
+    const input = botInput(); const bot = (await env.service.execute({ action: 'bot-save', bot: { ...input, engine: { ...input.engine, engine } }, discord: {} }) as BotData).bots[0];
+    const save = async (notify: string, id?: string) => (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...routineInput({ target: 'fresh' }), ...(id ? { id } : {}) }, notify }) as BotData).bots[0].routines[0];
+    const kept = () => env.service.store.bot(bot.id); const routine = await save('always'); await env.service.execute({ action: 'bot-quiet-hours', quiet: { from: '22:00', to: '07:00', timezone: 'UTC' } });
+    await env.service.tick(); expect(env.runner.table![0].notice).toEqual({ url: 'https://discord.test/hook', done: `finished ${routine.name}`, failed: `failed ${routine.name}`, quiet: { from: '22:00', to: '07:00', timezone: 'UTC' } }); expect(env.service.runsAway(kept())).toBe(true);
+    await save('important', routine.id); await env.service.tick(); expect(asked.at(-1)).toBe(false); expect(env.runner.table![0].notice!.done).toBeUndefined();
+    await save('never', routine.id); await env.service.tick(); expect(env.runner.table![0].notice).toBeUndefined(); expect(env.service.runsAway(kept())).toBe(false);
+    // The address is nowhere in what the window reads.
+    await save('always', routine.id); expect(JSON.stringify(env.service.data())).not.toContain('discord.test');
+    const ids = ['sent', 'unsure', 'failed', 'gone'].map((_, index) => `1111111${index}-1111-4111-8111-111111111111`);
+    const run = { routineId: routine.id, botId: bot.id, at: '2026-12-07T13:00:00.000Z', checkedAt: '2026-12-07T13:00:10.000Z', startedAt: '2026-12-07T13:00:10.000Z', endedAt: '2026-12-07T13:01:00.000Z', exitCode: 1, output: '' };
+    env.runner.fired.push(...(['sent', 'unsure', 'failed', 'gone'] as const).map((notice, index) => ({ ...run, id: ids[index], notice }))); await env.service.tick();
+    const note = (id: string) => env.service.store.runs(bot.id).find((item) => item.id === id)!.note;
+    expect(note(ids[0])).toContain('Discord was told when it ended.'); expect(note(ids[1])).toContain('it was not sent again'); expect(note(ids[2])).toContain('Discord was not told when it ended'); expect(note(ids[3])).toContain('webhook was deleted'); expect(gone).toEqual([bot.id]);
+  });
+
   it('keeps Post to Discord in bots-extra.json, shows the channel, and tells Discord the bots changed', async () => {
     const env = withDiscord(); const saved = await env.service.execute({ action: 'bot-save', bot: botInput(), discord: { full: true } }) as BotData;
     expect(saved.bots[0].discord).toEqual({ on: true, full: true, handoffs: false, channel: 'ops', note: null, talk: true, level: 'ask', minutes: 15 }); expect(saved.discord).toEqual({ state: 'connected', server: 'Kim’s server' });

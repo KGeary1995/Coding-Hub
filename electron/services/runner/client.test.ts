@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { RunnerRoutine } from './routines';
 import { RunnerClient } from './client';
 import { Runner, type RunnerPty as HeldPty } from './runner';
 import { encode, FrameReader, Kind, RUNNER_PROTOCOL, type Frame } from './protocol';
@@ -84,6 +85,13 @@ describe('RunnerClient', () => {
     expect(exit).toEqual({ exitCode: 3 });
     // Dealt with: the runner forgets it.
     expect(await second.list()).toEqual([]);
+  });
+
+  it('gives a routine’s Discord address only to a runner that says it posts notices', async () => {
+    const { client } = await start(); const trace = await client(); expect(trace.notices).toBe(true);
+    const sent: RunnerRoutine[][] = []; Object.assign(trace, { send: (_kind: number, _term: number, value: { routines: RunnerRoutine[] }) => { sent.push(value.routines); } });
+    const row = { id: 'r', botId: 'b', notice: { url: 'https://discord.test/hook', failed: 'x' } } as RunnerRoutine; trace.setRoutines([row]); expect(sent[0][0].notice).toEqual(row.notice);
+    trace.notices = false; trace.setRoutines([row]); expect(sent[1]).toEqual([{ id: 'r', botId: 'b' }]);
   });
 
   it('lets go of a terminal taken up and not used, still running, to be taken up again', async () => {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { dueRun, RATE_LIMIT_PAUSE_MS, rateLimited, ROUTINE_TICK_MS } from '../../../shared/routine-clock';
+import { postNotice, type NoticeOptions, type NoticeResult, type RunnerNotice } from './notice';
 import type { SpawnRequest } from './protocol';
 import type { RunnerPty } from './runner';
 
@@ -8,7 +9,7 @@ import type { RunnerPty } from './runner';
  * the runner a table of routines it may run while Trace is away, each with a sealed spawn Trace prepared (the one-shot
  * run's program, arguments, environment and folder). The runner builds no launch: it only finds what is due with the
  * rule Trace uses (routine-clock.ts), runs it as a pipe run, keeps its output, and gives Trace the records when it
- * connects again. Copied into the runner kit with routine-clock.ts and cron.ts, so it imports nothing else of Trace.
+ * connects again. Copied into the runner kit with notice.ts, routine-clock.ts, quiet-hours.ts and cron.ts, so it imports nothing else of Trace.
  */
 export interface RunnerRoutine {
   id: string; botId: string; cron: string; timezone: string; checkedAt: string; paused?: boolean; pausedUntil?: string;
@@ -20,6 +21,8 @@ export interface RunnerRoutine {
    * neither, and its count is kept as it was.
    */
   runsPerDay?: number; day?: string;
+  /** The Discord notice of its runs while Trace is away (notice.ts); none: Discord hears of them when Trace collects them. */
+  notice?: RunnerNotice;
 }
 /** A run the runner started while Trace was away. `checkedAt`: the routine's, for Trace's records. `missed`: from a runner before runs always caught up. */
 export interface FiredRun {
@@ -27,6 +30,8 @@ export interface FiredRun {
   exitCode?: number; output?: string; error?: string; timedOut?: true; limited?: true; pausedUntil?: string;
   /** Stopped because Trace paused its bot or team (`stopBots`): the note its record ends with. Nothing is read from its output. */
   stopped?: string;
+  /** How its Discord notice went. `unsure` from the moment Discord is asked, so a record read meanwhile never says less than may be so. */
+  notice?: NoticeResult;
 }
 /** A bot whose runs Trace asks the runner to stop (a pause, docs/bots.md section 21.5), with the note its run ends with. */
 export interface RoutineStop { botId: string; note: string }
@@ -40,7 +45,7 @@ export const OUTPUT_BYTES = 256 * 1024; const ERROR_BYTES = 16 * 1024;
  */
 export const FIRED_PAGE_BYTES = 4 * 1024 * 1024;
 /** `ended`: a routine run ended (the runner may now be idle). */
-export interface RoutineDependencies { spawn(request: SpawnRequest): RunnerPty; stop(pty: RunnerPty, exited: Promise<void>): Promise<unknown>; now?: () => Date; ended?: () => void }
+export interface RoutineDependencies { spawn(request: SpawnRequest): RunnerPty; stop(pty: RunnerPty, exited: Promise<void>): Promise<unknown>; now?: () => Date; ended?: () => void; notice?: NoticeOptions }
 
 const keep = (text: string, add: string, limit: number) => { const all = text + add; return all.length > limit ? all.slice(all.length - limit) : all; };
 
@@ -49,6 +54,8 @@ export class RunnerRoutines {
   /** Bots with a run going, and the due runs waiting for it (one run per bot at a time). */
   /** What waits is kept by routine id: when it starts, the routine is read from the table as it is then (its spawn, its pauses). */
   private running = new Map<string, { pty: RunnerPty; exited: Promise<void>; record: FiredRun }>(); private queue: { id: string; at: Date }[] = [];
+  /** Notices on their way to Discord: the runner stays until they are done. */
+  private posting = 0;
   private timer: ReturnType<typeof setInterval> | null = null; private connected: () => boolean = () => false;
   constructor(private deps: RoutineDependencies) {}
   private now() { return this.deps.now?.() ?? new Date(); }
@@ -63,7 +70,7 @@ export class RunnerRoutines {
     this.queue = this.queue.filter((item) => this.table.has(item.id));
   }
   /** Something to run later or now: the runner stays while this is so, even with no Trace and no terminal. */
-  armed() { return this.running.size > 0 || this.queue.length > 0 || [...this.table.values()].some((routine) => !routine.paused); }
+  armed() { return this.running.size > 0 || this.posting > 0 || this.queue.length > 0 || [...this.table.values()].some((routine) => !routine.paused); }
   start(connected: () => boolean) { this.connected = connected; if (!this.timer) { this.timer = setInterval(() => { if (!connected()) this.tick(); }, ROUTINE_TICK_MS); this.timer.unref?.(); } }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
 
@@ -121,8 +128,17 @@ export class RunnerRoutines {
         const until = new Date(this.now().getTime() + RATE_LIMIT_PAUSE_MS).toISOString(); record.limited = true; record.pausedUntil = until;
         const current = this.table.get(routine.id); if (current) current.pausedUntil = until;
       }
-      this.pump(); this.deps.ended?.();
+      this.tell(routine.id, record, exitCode === 0 && !record.timedOut); this.pump(); this.deps.ended?.();
     });
+  }
+  /**
+   * Discord hears that a run ended while no Trace is there to say so. The routine is read from the table as it is now: one
+   * stopped, removed or no longer posting since the run began says nothing, and a connected Trace tells the run itself.
+   */
+  private tell(id: string, record: FiredRun, ok: boolean) {
+    const notice = this.table.get(id)?.notice; if (!notice || record.stopped || this.connected() || ok && !notice.done) return;
+    this.posting++; record.notice = 'unsure';
+    void postNotice(notice, ok, this.now(), { now: () => this.now(), ...this.deps.notice, stop: () => this.connected() }).then((result) => { if (result) record.notice = result; else delete record.notice; }, () => {}).finally(() => { this.posting--; this.deps.ended?.(); });
   }
 
   /** On a day after the one Trace counted for, each of the bot's routines starts again from the bot's runs a day. */

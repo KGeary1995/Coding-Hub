@@ -17,7 +17,7 @@ import type { DiscordRest } from './rest';
  */
 /** A bot by its name and, in brackets, its team's: "Vera (Coding-Hub)". Its name alone when it has a folder of its own. */
 export const teamed = (bot: Pick<TalkBot, 'name' | 'team'>) => bot.team?.name ? `${plain(bot.name)} (${plain(bot.team.name)})` : plain(bot.name);
-export interface TalkBot { id: string; name: string; /** Its team (docs/bots.md, section 24): a key, and only the LAST part of its project folder, which its channel's name and what Trace says of it may carry. None for a bot with a folder of its own. */ team?: { key: string; name: string }; discord: DiscordBotSettings | null; engine?: 'claude' | 'codex' | 'gemini' | 'custom'; permissions?: 'ask' | 'edits' | 'full'; chatSessionId?: string; routines?: string[]; minutesPerRun?: number }
+export interface TalkBot { id: string; name: string; /** A routine of its may run in the background runner while Trace is closed, and is told of (section 18.13). */ away?: boolean; /** Its team (docs/bots.md, section 24): a key, and only the LAST part of its project folder, which its channel's name and what Trace says of it may carry. None for a bot with a folder of its own. */ team?: { key: string; name: string }; discord: DiscordBotSettings | null; engine?: 'claude' | 'codex' | 'gemini' | 'custom'; permissions?: 'ask' | 'edits' | 'full'; chatSessionId?: string; routines?: string[]; minutesPerRun?: number }
 /** What talking needs of the bots (BotService) and the chats (PtyManager); main.ts gives it. */
 export interface TalkHost {
   /**

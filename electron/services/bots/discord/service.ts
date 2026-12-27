@@ -1,11 +1,11 @@
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { APP_FLAGS, laterId, takenType, CATEGORY_NAME, channelForms, channelNames, CHANNEL_TYPES, codesIn, DEVELOPER_PORTAL, DISCORD_INTENTS, discordMessages, gatewayAllowed, inviteUrl, MAX_OWNERS, MEMBER_ALLOW, MESSAGE_FLAGS, PAIRING_MS, PAIRING_TRIES, PERMISSIONS, SNOWFLAKE, TOKEN_SHAPE, type DiscordView } from '../../../../shared/bot-discord';
+import { APP_FLAGS, DISCORD_API, laterId, takenType, CATEGORY_NAME, channelForms, channelNames, CHANNEL_TYPES, codesIn, DEVELOPER_PORTAL, DISCORD_INTENTS, discordMessages, gatewayAllowed, inviteUrl, MAX_OWNERS, MEMBER_ALLOW, MESSAGE_FLAGS, PAIRING_MS, PAIRING_TRIES, PERMISSIONS, SNOWFLAKE, TOKEN_SHAPE, type DiscordView } from '../../../../shared/bot-discord';
 import { HubError } from '../../cli/engine-adapter';
 import type { SecretCipher } from '../../remote/screen-sharing';
 import { DiscordGateway, type GatewayOptions } from './gateway';
 import { DiscordError, DiscordRest } from './rest';
-import { DiscordStore, EMPTY_STATE, type DiscordState } from './store';
+import { DiscordStore, EMPTY_STATE, type DiscordPost, type DiscordState } from './store';
 import { DiscordTalk, teamed, type Attachment, type TalkBot, type TalkHost } from './talk';
 import { OWN_TEAM } from '../../../../shared/bot-teams';
 import type { ChatEvent } from '../../../../shared/chat';
@@ -49,6 +49,8 @@ export const requestSchema = z.discriminatedUnion('action', [
 export const IDENTIFY_PER_DAY = 100;
 /** Messages to one bot's channel in a clock hour, at most; past them one note, then nothing until the hour rolls. */
 export const POSTS_PER_HOUR = 30; export const TEST_GAP_MS = 5000;
+/** A webhook's token as Discord makes them (it goes into an address), and how long Trace waits for one to be deleted. */
+const POST_TOKEN = /^[\w-]{20,200}$/; const DROP_MS = 5000;
 /** Counted messages are written at most this often; owners are checked (still in the server, their names) this often. */
 export const FLUSH_MS = 30_000; export const OWNERS_MS = 60 * 60_000;
 type Guild = { id: string; name: string; joined_at?: string; unavailable?: boolean };
@@ -83,6 +85,8 @@ export class DiscordService {
    */
   private expected: Set<string> | null = null; private candidates: Guild[] = []; private leaving = new Set<string>();
   private syncing: Promise<void> | null = null; private syncAgain = false;
+  /** Posting addresses, read (and decrypted) once; null until then. */
+  private kept: Record<string, DiscordPost | null> | null = null;
   private lanes = new Map<string, Promise<unknown>>(); private hour = { start: -1, counts: new Map<string, number>(), over: new Set<string>() }; private tests = new Map<string, number>();
   /** Messages counted since the last write (written on a timer, not at each message). */
   private counted = { ignored: 0, owner: 0 }; private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -325,7 +329,7 @@ export class DiscordService {
   /** One sync at a time; one asked for meanwhile runs after it. */
   private sync() {
     if (this.syncing) { this.syncAgain = true; return; }
-    this.syncing = this.syncChannels().catch(() => {}).finally(() => { this.syncing = null; if (this.syncAgain) { this.syncAgain = false; this.sync(); } });
+    this.syncing = this.syncChannels().catch(() => {}).then(() => this.syncPosts()).catch(() => {}).finally(() => { this.syncing = null; if (this.syncAgain) { this.syncAgain = false; this.sync(); } });
   }
   /** Waits for the channels to be in step (tests). */
   async settled() { while (this.syncing) await this.syncing; }
@@ -400,6 +404,49 @@ export class DiscordService {
     this.warning = this.refusal = `Trace can’t make or change the bots’ channels in ${server}: check the bot’s permissions there (it needs ${what}). Invite it again with the link in Settings → Discord, then choose Try again.`;
     this.tell(`sync:${what}`, 'Trace can’t change its Discord channels', this.warning); return true;
   }
+
+  // ---- Notices while Trace is closed (docs/bots.md, section 18.13) ----
+  private posts(): Record<string, DiscordPost | null> { if (!this.kept) this.kept = this.store.posts(); return this.kept; }
+  private setPost(botId: string, post: DiscordPost | null) { this.store.setPost(botId, post); this.kept = null; }
+  private postUrl(post: DiscordPost) { return `${this.host.api ?? DISCORD_API}/webhooks/${post.id}/${post.token}`; }
+  /**
+   * One webhook in the channel of each bot with a routine that may run while Trace is closed: the background runner posts
+   * its notices there, and never gets the bot token. One no longer needed is deleted in Discord, then forgotten.
+   */
+  private async syncPosts() {
+    const state = this.state(); if (this.unreadable) return; const bots = this.host.bots();
+    const needs = new Map(state.guild && state.owners.length ? bots.filter((bot) => bot.discord && bot.away && state.channels[bot.id]).map((bot) => [bot.id, state.channels[bot.id].id]) : []);
+    for (const [botId, post] of Object.entries(this.posts())) if (!post) this.setPost(botId, null); else if (needs.get(botId) !== post.channel && await this.dropPost(post)) this.setPost(botId, null);
+    if (!this.token || this.rest.halted || !this.store.canEncrypt) return;
+    for (const [botId, channel] of needs) {
+      if (this.posts()[botId]) continue;
+      try {
+        const made = await this.rest.request<{ id?: string; token?: string }>('POST', `/channels/${channel}/webhooks`, { name: 'Trace' });
+        if (made.id && SNOWFLAKE.test(made.id) && made.token && POST_TOKEN.test(made.token)) {
+          const post = { channel, id: made.id, token: made.token };
+          // One that cannot be kept is not left behind in Discord.
+          try { this.setPost(botId, post); } catch { await this.dropPost(post); return; }
+        }
+      } catch (error) { this.refused(error); if (this.cannot(error, state.guild!.name, 'Manage Webhooks, to say that a run ended while Trace was closed')) return; }
+    }
+  }
+  /** Deletes a webhook in Discord with its own token, so also after the bot token was replaced or refused. Whether it is gone. */
+  private async dropPost(post: DiscordPost): Promise<boolean> {
+    try { const { status } = await (this.host.fetch ?? fetch)(this.postUrl(post), { method: 'DELETE', redirect: 'manual', signal: AbortSignal.timeout(DROP_MS) }); return status < 300 || status === 401 || status === 404; } catch { return false; }
+  }
+  /**
+   * What the background runner may post of a routine's runs while Trace is closed, or null: Post to Discord off, no owner
+   * paired, no address yet. Fixed words, never the answer. A run that ended well is told only when Trace will post its
+   * answer (`every`: the routine's Tell me is Every run; or the bot posts whole answers).
+   */
+  away(botId: string, routine: string, every: boolean): { url: string; done?: string; failed: string } | null {
+    const bot = this.host.bots().find((item) => item.id === botId); const state = this.state(); if (!this.token || !bot?.discord || !state.owners.length) return null;
+    let post: DiscordPost | null | undefined; try { post = this.posts()[botId]; } catch { return null; } if (!post || post.channel !== state.channels[botId]?.id) return null;
+    const what = `**${plain(routine)}**`; const who = plain(bot.name);
+    return { url: this.postUrl(post), ...(every || bot.discord.full ? { done: `${who} finished ${what}. Its answer comes when Trace opens.` } : {}), failed: `${who} did not finish ${what}. Trace says why when it opens.` };
+  }
+  /** The runner was told a bot's posting address no longer works (its webhook was deleted in Discord): another is made. */
+  awayGone(botId: string) { try { this.setPost(botId, null); } catch { return; } this.sync(); }
 
   // ---- Posting ----
   /** One post to a channel: its messages in order (split at 2,000 characters; past three parts, a file), pinging no one, with no link previews. */
@@ -508,7 +555,9 @@ export class DiscordService {
     // Disconnect: the connection ends, and the token and everything else Trace kept of Discord go (the day's count of
     // connections stays: Discord's own does). The bot stays in the server until it is removed there; connecting again takes
     // up the same server and its channels.
-    this.close(); this.counted = { ignored: 0, owner: 0 }; this.token = null; this.pairing = null; this.phase = 'off'; this.problem = null; this.warning = null; this.gatewayUrl = null; this.candidates = []; this.expected = null; this.told.clear(); this.rest.reset();
+    // Its webhooks too, while their addresses are still known; not waited for longer than DROP_MS.
+    try { await Promise.all(Object.values(this.posts()).map((post) => post && this.dropPost(post))); } catch { /* Unreadable: they stay in Discord. */ }
+    this.close(); this.kept = null; this.counted = { ignored: 0, owner: 0 }; this.token = null; this.pairing = null; this.phase = 'off'; this.problem = null; this.warning = null; this.gatewayUrl = null; this.candidates = []; this.expected = null; this.told.clear(); this.rest.reset();
     this.store.clear(); this.unreadable = false; this.host.changed(); return this.view();
   }
   /**

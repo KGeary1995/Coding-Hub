@@ -1,6 +1,5 @@
 import { closingBlock, HANDOFF_LINE, LESSON_LINE, NOTIFY_LINE } from './bot-learning';
 import type { BotRunResult } from './bots';
-import { validZone, zoneOffset } from './cron';
 import { taskSignal } from './task-signal';
 
 /**
@@ -14,9 +13,7 @@ export type NotifyPolicy = 'important' | 'always' | 'never';
 export const NOTIFY_POLICIES: readonly NotifyPolicy[] = ['important', 'always', 'never'];
 export const DEFAULT_NOTIFY: NotifyPolicy = 'important';
 export const NOTIFY_WORDS: Record<NotifyPolicy, string> = { important: 'Important things', always: 'Every run', never: 'Never' };
-/** One quiet time a day, in a time zone (`HH:MM`; `from` after `to` runs past midnight; equal times mean none). */
-export interface QuietHours { from: string; to: string; timezone: string }
-export const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+export { CLOCK_TIME, inQuietHours, type QuietHours } from './quiet-hours';
 
 /** The closing instruction a routine's message carries, beside the lesson one (a task's goes before its signal line). */
 export function notifyInstruction(task = false): string {
@@ -62,18 +59,6 @@ export function notifyMessage(policy: NotifyPolicy, end: RunEnd): NotifyMessage 
 }
 /** The two parts as one text: the rule as a sentence, then the run's words. */
 export const sentence = (text: string) => /[.!?…]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
-
-const minutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
-/**
- * Whether `at` falls in quiet hours, on the wall clock of their time zone (zoneOffset, shared/cron.ts), so a
- * daylight-saving change moves them with the clock. Past midnight when `from` is after `to`; none when they are equal.
- */
-export function inQuietHours(quiet: QuietHours | null | undefined, at: Date): boolean {
-  if (!quiet || !CLOCK_TIME.test(quiet.from) || !CLOCK_TIME.test(quiet.to) || !validZone(quiet.timezone)) return false;
-  const wall = new Date(at.getTime() + zoneOffset(at.getTime(), quiet.timezone)); const now = wall.getUTCHours() * 60 + wall.getUTCMinutes();
-  const from = minutes(quiet.from); const to = minutes(quiet.to);
-  return from === to ? false : from < to ? now >= from && now < to : now >= from || now < to;
-}
 
 /**
  * Top-level domains a bare `label.tld` is taken as a link for: the common generic ones and country codes, so `co.uk` and

@@ -234,7 +234,8 @@ runner's part (`runner/routines.ts`, with `shared/cron.ts` added to the kit) onl
    (collected as `running`, within its minutes and one more), so a bot runs once at a time across both;
 3. spawns the sealed spawn as a pipe run (no PTY), keeps its output (at most 256 KB) and exit, stops it after
    `minutesPerRun`, and pauses the routine for an hour when the output says rate limit;
-4. keeps the records until Trace collects them.
+4. keeps the records until Trace collects them;
+5. posts a short notice to the bot's Discord channel when such a run ends, if Trace gave it the words and an address (18.13).
 
 Protocol: still **1**. New frame kinds, announced in the welcome as `routines: true`; Trace sends routines only to a
 runner that says so:
@@ -258,7 +259,8 @@ runner keeps its records in memory only, so a run collected as `running` that th
 minutes and two more (the runner went away while it ran: a restart, a crash), is ended as failed with "Interrupted: the
 background runner stopped while it ran." (`closeLost`); one the runner reports after all is saved as it really went.
 
-**What the runner holds:** the sealed spawns are in its memory only, never on disk. Their environment is the one Trace
+**What the runner holds:** the sealed spawns, and the Discord posting address of a routine told of there (18.13), are in
+its memory only, never on disk. Their environment is the one Trace
 gives any channel (which the runner already holds for every channel it runs), without Trace's per-run secrets: an
 unattended run gets no hooks, channel tools or shared-memory server (it gets its memory note titles in the prompt).
 
@@ -1382,7 +1384,7 @@ against a BigInt OR). Manage Roles is for the private channels (18.7): Create Gu
 with Manage Channels alone ("only permissions your bot has in the guild can be allowed/denied"), but Edit and Delete Channel
 Permission, which an owner added or removed needs, "require the MANAGE_ROLES permission"
 (`https://docs.discord.com/developers/resources/channel`); so Manage Channels is not enough to keep them in step. Manage
-Webhooks is asked for now so release 4 does not need a second invite; nothing uses it yet.
+Webhooks is asked for so a later release does not need a second invite; the notices of 18.13 use it.
 
 **One server.** A server is chosen once (`discord.json` `guild`). When the bot is in one server and none is chosen, that
 one is. When it is in several (already when Trace first connects, or added to a second before an owner paired), none is
@@ -1482,8 +1484,8 @@ Through `BotNotifier` (section 14): Discord is one more sink, `quiet: 'silent'`.
   that fails part of the way says how far it went ("was cut short: 1 of its 2 messages went"), in Settings, and on the
   desktop once until a post to that bot's channel goes through again; a 403 says "Trace can't post in #x: check the bot's
   permissions there (View Channel and Send Messages), then choose Try again.", once. Nothing is posted while no owner is paired.
-- **When:** only while Trace runs (the Gateway and the posts are Trace's; the runner does not post). A run the runner made
-  while Trace was closed is posted when Trace collects it, marked with when it ran.
+- **When:** only while Trace runs (the Gateway and these posts are Trace's). A run the runner made while Trace was closed
+  is posted when Trace collects it, marked with when it ran; until then Discord has at most the runner's short notice (18.13).
 
 ### 18.9 Where it shows
 
@@ -1502,7 +1504,7 @@ Through `BotNotifier` (section 14): Discord is one more sink, `quiet: 'silent'`.
 `discord-secret.json` (`{ token }`, encrypted), `discord.json` (the app and bot ids and name, the locked server, the
 category, each bot's channel id, name and the name it was made for, Trace's notes, owners, which owners each private channel
 lets in, the counts of messages not acted on; nested objects drop keys a later Trace adds) and `discord-identify.json` (the
-day's IDENTIFY count, kept through Disconnect), all through `local-store.ts` (temp file and rename, mode 0600, links refused). Not in
+day's IDENTIFY count, kept through Disconnect) and `discord-posts.json` (18.13: each bot's webhook, its token encrypted), all through `local-store.ts` (temp file and rename, mode 0600, links refused). Not in
 backups, sync or the phone's data. An unreadable `discord.json` is not written over: Settings says so (Disconnect and
 connect again to start afresh). `CODING_HUB_TEST_DISCORD` points Trace at a stand-in Discord on `http://127.0.0.1`, and only
 in a copy run from source (`app.isPackaged` false): an installed Trace never sends the token anywhere but Discord.
@@ -1559,6 +1561,40 @@ in `bots.json`, the phone's `{ linked, channel }`, alerts, whole answers, quiet 
 
 Not tried against the real Discord: every test and screenshot used the stand-in. The owner's first live setup is the
 first real check of the token, the invite, the Gateway (heartbeat, resume, 4014), pairing, channels and posts.
+
+### 18.13 A short notice while Trace is closed
+
+After 1.116.0 (issue #318; the owner chose a short notice over the whole answer on 2026-12-27). Until then Discord heard of a
+run made while Trace was closed only when Trace next opened. Now the background runner says that it ended. Code:
+`electron/services/runner/notice.ts` (in the runner's kit), `syncPosts`, `dropPost`, `away` and `awayGone` in
+`discord/service.ts`, `noticeOf` and `runsAway` in `bots/service.ts`.
+
+- **What it says:** `Ops finished **Board**. Its answer comes when Trace opens. (while Trace was closed, 08:05)`, or `Ops did
+  not finish **Board**. Trace says why when it opens. (…)`. Trace writes the words; the runner adds the time. The runner reads
+  no answer, so none can leave through it. No one is pinged, there are no previews, and in quiet hours it is silent.
+- **When:** by the routine's Tell me. A run that failed or was stopped at its minutes: with Important things or Every run. One
+  that ended well: only when Trace will post its answer (Every run, or the bot posts whole answers), since the runner cannot
+  know whether an answer has a `Notify:` line. Never: nothing. Nothing either for a run stopped by a pause or by Stop all
+  channels, one that did not start, or one that ends with Trace connected (Trace tells it itself).
+- **The address:** a Discord webhook named Trace, made in the channel of each bot that posts to Discord and has a routine the
+  runner may run (`runsAway`), with the Manage Webhooks permission the invite has always asked for. It can post to that one
+  channel and nothing else; the runner never gets the bot token. Kept in `discord-posts.json`, its token encrypted as the bot
+  token is, in no backup, sync, view or log. Trace gives it to the runner with the routine table, in memory only, and only to a
+  runner that says `notices` in its welcome. It is deleted in Discord, by its own token, when the bot no longer needs it, no
+  owner is left, or Discord is disconnected; if Discord cannot be reached then, a disconnect leaves the webhook there (Server
+  Settings → Integrations removes it).
+- **Never twice:** Discord offers no "once" for a webhook, so the runner sends again only when Discord was surely not reached
+  (no address, no route, no connection) or asked it to wait (429): after 5 and 30 seconds, then not at all. A lost connection, a
+  timeout or a 5xx may have arrived, so it is not sent again. The run's record says how it went: told, not told, or not sure. A
+  webhook deleted in Discord (404, 401) is said there too, and Trace makes another.
+- **Limits:** a runner started by 1.116.0 or earlier posts no notice until it is started again (the computer restarts, or a minute
+  after **Stop all channels and quit** with Trace left closed). When the computer restarts before Trace collects a run, the runner's records are gone (4.4), so Trace runs that
+  routine again, and Discord may hear of it twice. Gemini CLI and custom agent bots' routines never run while Trace is closed (4.4), so
+  they have no notice; Claude Code's and Codex's are alike.
+- **Checked** with a stand-in Discord only: `notice.test.ts`, `routines.test.ts`, `client.test.ts`, `discord/service.test.ts`,
+  `bots/service.test.ts`, and `npm run test:runner`, where the real runner posts to a server on 127.0.0.1. Not tried against the
+  real Discord. The API as read on 2026-12-27 (Create, Execute and Delete Webhook; the flags one may set; no nonce named):
+  `https://docs.discord.com/developers/resources/webhook`.
 
 ## 19. Discord, two way
 
