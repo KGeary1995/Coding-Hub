@@ -774,9 +774,10 @@ describe('linked computers', () => {
 
   it('lets this computer’s phone start, stop, change, duplicate and undo a linked computer’s channel, which checks each itself', async () => {
     const TURN = 'a'.repeat(64); const SIDE_RUN = '66666666-6666-4666-8666-666666666666'; const asked: unknown[] = []; let stale = true; let on = false;
+    const TABLES = { tables: [{ id: 'mine', name: 'Mine', kind: 'discussion' as const, rounds: 1, seats: [{ engine: 'claude' as const, model: '' }, { engine: 'gemini' as const, model: '' }] }], agents: [{ engine: 'gemini' as const, name: 'Gemini', models: [] }] };
     const settings = { sessionId: 'pc-1', title: 'Backend', engine: 'claude' as const, chat: true, running: false, directory: '/pc/app', models: [] };
     const host: RemoteHost = { sessions: () => [{ id: 'pc-1', title: 'Backend', engine: 'claude', chat: true }], running: () => on ? [{ sessionId: 'pc-1', runId: SIDE_RUN, pid: 1, cwd: '/pc/app', engine: 'claude' }] : [], write: () => {}, projects: () => [{ directory: '/pc/app', name: 'app', open: true }],
-      control: async (sessionId, control) => { asked.push([sessionId, control]); }, channelSettings: async () => settings, changeChannel: async (change) => { asked.push(change); }, add: async (...args) => { asked.push(args); }, aside: async (...args) => { asked.push(['aside', ...args]); }, chat: async (request) => { asked.push(request); },
+      control: async (sessionId, control) => { asked.push([sessionId, control]); }, channelSettings: async () => settings, changeChannel: async (change) => { asked.push(change); }, add: async (...args) => { asked.push(args); }, aside: async (...args) => { asked.push(['aside', ...args]); }, chat: async (request) => { asked.push(request); }, tables: async () => TABLES, openTable: async (open) => { asked.push(open); },
       undo: async (request) => { asked.push(request); if (request.action === 'undo-status') return { sessionId: 'pc-1', available: true, canUndo: true, canRedo: false }; if (request.action === 'undo-preview') return { files: 2, others: [], token: TURN }; if (stale) { stale = false; throw new HubError('UNDO_STALE', 'The files changed.'); } return { files: 2, status: { sessionId: 'pc-1', available: true, canUndo: false, canRedo: true } }; } };
     const pc = new RemoteServer(temporary(), host, 0, '', async () => 'sent'); cleanup.push(() => pc.stop()); pc.identity = { id: PC, name: 'Obsidian-Halo' }; await pc.setEnabled(true);
     const here = new RemoteServer(temporary(), { sessions: () => [], running: () => [], write: () => {}, projects: () => [{ directory: '/mac/site', name: 'site', open: true }], channelSettings: async () => null, changeChannel: async () => {}, undo: async () => { throw new Error('unused'); } }, 0, '', async () => 'sent'); cleanup.push(() => here.stop()); await here.setEnabled(true);
@@ -794,6 +795,9 @@ describe('linked computers', () => {
     expect((await call('/api/channel-settings', { sessionId: 'pc-1', permissions: 'full' })).status).toBe(400); expect((await call('/api/channel-settings', { sessionId: 'pc-1', permissions: 'full', confirmFull: true })).status).toBe(200);
     expect(asked.splice(0)).toEqual([{ sessionId: 'pc-1', title: 'API' }, { sessionId: 'pc-1', permissions: 'full' }]);
     expect((await call('/api/channel-add', { engine: 'claude', chat: true, like: 'pc-1' })).status).toBe(200); expect(asked.splice(0)).toEqual([['claude', true, 'pc-1', undefined, undefined]]);
+    // A Round Table there: that computer's own tables, opened on it as chosen here.
+    expect((await call('/api/tables?sessionId=pc-1')).body).toEqual(TABLES); const table = { sessionId: 'pc-1', table: 'mine', rounds: 1, driver: 0, seats: [{ from: 0, engine: 'claude', model: '' }, { from: 1, engine: 'gemini', model: '' }] };
+    expect((await call('/api/table-open', table)).status).toBe(200); expect(asked.splice(0)).toEqual([table]);
     // Undo: what would change, then only that; files changed since are asked about again (the code reaches the phone).
     expect((await call('/api/undo', { action: 'undo-status', sessionId: 'pc-1' })).body).toMatchObject({ canUndo: true }); expect((await call('/api/undo', { action: 'undo-preview', sessionId: 'pc-1' })).body).toEqual({ files: 2, others: [], token: TURN });
     expect(await call('/api/undo', { action: 'undo-turn', sessionId: 'pc-1', token: TURN })).toEqual({ status: 409, body: { error: 'The files changed.', code: 'UNDO_STALE' } });
@@ -812,7 +816,7 @@ describe('linked computers', () => {
     pc.setSides(['pc-1'], {}); await until(() => mac.relayChatReplay('side-1') === null, 'the closed side question');
     // A phone that may only watch changes nothing there.
     here.setCanRun(here.status().devices[0].id, false);
-    for (const [pathname, body] of [['/api/control', { sessionId: 'pc-1', control: 'stop' }], ['/api/channel-settings', { sessionId: 'pc-1', title: 'X' }], ['/api/channel-add', { engine: 'claude', like: 'pc-1' }], ['/api/undo', { action: 'undo-status', sessionId: 'pc-1' }]] as const) expect((await call(pathname, body)).status, pathname).toBe(403);
+    for (const [pathname, body] of [['/api/control', { sessionId: 'pc-1', control: 'stop' }], ['/api/channel-settings', { sessionId: 'pc-1', title: 'X' }], ['/api/channel-add', { engine: 'claude', like: 'pc-1' }], ['/api/undo', { action: 'undo-status', sessionId: 'pc-1' }], ['/api/table-open', table]] as const) expect((await call(pathname, body)).status, pathname).toBe(403);
     expect(asked).toEqual([]);
   });
 

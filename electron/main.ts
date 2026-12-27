@@ -107,6 +107,9 @@ import { DOWNLOADS_URL } from '../shared/updates';
 import { RepositoryFiles } from './services/repository/filesystem';
 import { RepositoryGit } from './services/repository/git';
 import { HubService } from './services/hub/service';
+import { BUILT_IN_PRESETS } from '../shared/table-seats';
+import { remoteTableOpenSchema } from '../shared/remote-tables-schema';
+import { listTable, type RemoteTableAgent, type RemoteTableOpen, type RemoteTables } from '../shared/remote-tables';
 import { asideSchema, botActionSchema, channelChangeSchema, phoneSettingsSchema, RemoteServer, undoSchema } from './services/remote/remote-server';
 import { folderKey, MAX_REMOTE_PROJECTS } from './services/remote/project-folders';
 import { remoteGuard } from './services/remote/remote-guard';
@@ -1030,6 +1033,8 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-change'), id: z.uuid(), change: channelChangeSchema }).strict(),
   z.object({ action: z.literal('linked-undo'), id: z.uuid(), request: undoSchema }).strict(),
   asideSchema.extend({ action: z.literal('linked-aside'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-tables'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
+  z.object({ action: z.literal('linked-table-open'), id: z.uuid(), open: remoteTableOpenSchema }).strict(),
   z.object({ action: z.literal('linked-fit'), id: z.uuid(), sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), cols: z.number().int().min(20).max(300).optional(), rows: z.number().int().min(6).max(200).optional() }).strict(),
   z.object({ action: z.literal('linked-seen'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
 ]);
@@ -1253,6 +1258,8 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-settings') return linked.settings(request.id, request.sessionId);
   if (request.action === 'linked-change') return linked.changeSettings(request.id, request.change);
   if (request.action === 'linked-undo') return linked.undo(request.id, request.request);
+  if (request.action === 'linked-tables') return linked.tables(request.id, request.sessionId);
+  if (request.action === 'linked-table-open') { await linked.openTable(request.id, request.open); return null; }
   if (request.action === 'linked-aside') { await linked.aside(request.id, request.sessionId, request.open); return null; }
   if (request.action === 'linked-watch') { linked.watch(request.id); return null; }
   if (request.action === 'linked-unwatch') { linked.unwatch(request.id); return null; }
@@ -1319,6 +1326,29 @@ function startWork(start: RemoteStart): Promise<void> {
   const off = engineOffRefusal(engineUse(), start.engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
   return askWindow({ start });
 }
+/** The Round Tables a phone or linked computer can open on a chat here, and the agents turned on for their seats with the models each lists (none from one that does not answer in time). */
+async function remoteTables(sessionId: string): Promise<RemoteTables | null> {
+  const saved = storage?.load(); const config = saved?.sessions.find((item) => item.id === sessionId)?.config; if (!saved || !config || !isAgentConfig(config)) return null;
+  const use = engineUse(); const profile = (engine: string) => config.engine === engine && 'accountProfileId' in config ? config.accountProfileId : undefined;
+  const within = <T>(work: () => Promise<T>): Promise<T | null> => Promise.race([Promise.resolve().then(work).catch(() => null), new Promise<null>((resolve) => { setTimeout(() => resolve(null), 8000).unref(); })]);
+  const cwd = manager.running().find((run) => run.sessionId === sessionId)?.cwd ?? saved.rootDirectory;
+  const built = await Promise.all([
+    use.claude && within(() => claudeCatalog({ action: 'claude-models', profileId: profile('claude') })).then((catalog): RemoteTableAgent => ({ engine: 'claude', name: 'Claude Code', models: catalog?.models ?? [] })),
+    use.codex && within(() => modelCatalog.execute({ action: 'codex-models', directory: cwd, profileId: profile('codex') })).then((catalog): RemoteTableAgent => ({ engine: 'codex', name: 'Codex', models: modelChoices({ engine: 'codex', models: catalog?.models ?? [] }) })),
+    use.gemini && within(() => modelCatalog.gemini({ action: 'gemini-models', profileId: profile('gemini') })).then((catalog): RemoteTableAgent => ({ engine: 'gemini', name: 'Gemini', models: modelChoices({ engine: 'gemini', models: catalog?.models ?? [] }) })),
+  ]);
+  const own = (customAgents?.looks() ?? []).filter((look) => look.chat).map((look): RemoteTableAgent => ({ engine: 'custom', agent: look.id, name: look.name, models: modelChoices({ engine: 'custom', ids: customAgents?.choices(look.id) ?? [] }) }));
+  const agents = [...built.filter((agent): agent is RemoteTableAgent => Boolean(agent)), ...own].map((agent) => ({ ...agent, models: agent.models.map(({ id, name }) => ({ id, name })) }));
+  return { tables: [...BUILT_IN_PRESETS, ...preference((preferences) => preferences.tablePresets ?? [], [])].map(listTable), agents };
+}
+/** A Round Table chosen on another device: every agent in it must be turned on here; the window then opens it as its own panel does (src/runtime/remote-table-open.ts). */
+function openRemoteTable(open: RemoteTableOpen): Promise<void> {
+  for (const seat of open.seats) {
+    const off = engineOffRefusal(engineUse(), seat.engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
+    if (seat.engine === 'custom' && !customAgents?.looks().some((look) => look.id === seat.agent && look.chat)) return Promise.reject(new HubError('CUSTOM_AGENTS', 'That agent is not turned on on this computer, or has no chat.'));
+  }
+  return askWindow({ table: open });
+}
 /**
  * A phone resumes a conversation from Session history here: the window adds the channel, as Resume there does. The key
  * must be one the history lists, and the conversation's own folder is used (a phone cannot choose another).
@@ -1331,7 +1361,7 @@ async function resumeConversation(key: string): Promise<void> {
   const label = workflows?.labels().find((item) => item.key === conversation.key)?.name;
   return askWindow({ engine: conversation.engine, id: conversation.id, ...(conversation.profileId ? { profileId: conversation.profileId } : {}), directory, title: label || `${({ claude: 'Claude', codex: 'Codex', gemini: 'Gemini' } as const)[conversation.engine]} · resumed` }, IPC_CHANNELS.remoteResume);
 }
-function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string; account?: string | null } | { settings: RemoteChannelChange } | { aside: { sessionId: string; open: boolean } } | { preferences: true } | { start: RemoteStart } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
+function askWindow(request: { sessionId: string; control: ChannelControl } | { add: ChannelEngine; chat?: true; agent?: string; directory?: string; account?: string | null } | { settings: RemoteChannelChange } | { aside: { sessionId: string; open: boolean } } | { preferences: true } | { start: RemoteStart } | { table: RemoteTableOpen } | Omit<RemoteResumeRequest, 'requestId'> | Omit<ScheduledRunRequest, 'requestId'>, channel: string = IPC_CHANNELS.remoteControl): Promise<void> {
   return askWindowFor(request, channel).then(() => undefined);
 }
 /** As askWindow; the window may answer `held` (a bot routine's message waits: docs/bots.md, section 4.3). */
@@ -2219,7 +2249,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     changeSettings: async (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); const { quietHours, ...preferences } = change;
       if (quietHours !== undefined) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); await bots.execute({ action: 'bot-quiet-hours', quiet: quietHours && { from: quietHours.from, to: quietHours.to, timezone: bots.extra.quiet()?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } }); }
       if (Object.values(preferences).some((value) => value !== undefined)) { hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), preferences) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); } },
-    start: (request) => startWork(request), undo: (request) => undoRequest(request), aside: (sessionId, open) => askWindow({ aside: { sessionId, open } }),
+    start: (request) => startWork(request), undo: (request) => undoRequest(request), aside: (sessionId, open) => askWindow({ aside: { sessionId, open } }), tables: (sessionId) => remoteTables(sessionId), openTable: (open) => openRemoteTable(open),
     add: (engine, chat, like, agent, directory) => { if (directory && !remoteProjects().some((project) => folderKey(project.directory) === folderKey(directory))) return Promise.reject(new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects. Open it as a project in Trace on the computer first.')); return addChannel(engine, chat, like, agent, directory); }, projects: () => remoteProjects(), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
     chat: async (request) => await turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on

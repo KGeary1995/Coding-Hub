@@ -1,4 +1,5 @@
 import type { UndoAnswer, UndoRequest } from '../shared/undo';
+import type { RemoteTableOpen, RemoteTables } from '../shared/remote-tables';
 import type { RemoteAssistants } from '../shared/connector';
 import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteMe, RemoteProject, RemoteStart } from '../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../shared/chat';
@@ -189,6 +190,9 @@ export const changeChannel = async (change: RemoteChannelChange) => await (await
 export const addChannel = async (engine: ChannelEngine, chatChannel = false, like?: string, agent?: string, directory?: string) => { await api('/api/channel-add', { method: 'POST', body: JSON.stringify({ engine, ...(chatChannel ? { chat: true } : {}), ...(like ? { like } : {}), ...(agent ? { agent } : {}), ...(directory ? { directory } : {}) }) }); };
 /** Undo last turn of a channel, as its tile does it (shared/undo.ts). A refusal's `code` is UNDO_STALE when the files changed after the question. */
 export const undoTurn = async <T extends UndoAnswer>(request: UndoRequest) => await (await api('/api/undo', { method: 'POST', body: JSON.stringify(request) })).json() as T;
+/** The Round Tables of the computer a chat runs on, and one opened there as chosen (shared/remote-tables.ts). */
+export const roundTables = async (sessionId: string) => await (await api(`/api/tables?sessionId=${encodeURIComponent(sessionId)}`)).json() as RemoteTables;
+export const openRoundTable = async (open: RemoteTableOpen) => { await api('/api/table-open', { method: 'POST', body: JSON.stringify(open) }); };
 /** Opens or closes a side question on a chat; its messages then go by the side chat's own id (RemoteSide). */
 export const aside = async (sessionId: string, open: boolean) => { await api('/api/aside', { method: 'POST', body: JSON.stringify({ sessionId, open }) }); };
 /** Starts work in one step: a new channel for the agent in the project, given the request. */

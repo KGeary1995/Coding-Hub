@@ -38,6 +38,8 @@ import { FROM_PHONE, lastSegment, remoteHistory, remoteMemory, remoteTasks, remo
 import { validQuietHours, type PhoneSettings, type PhoneSettingsChange } from '../../../shared/phone-settings';
 import { CLOCK_TIME } from '../../../shared/bot-notify';
 import type { UndoAnswer, UndoRequest } from '../../../shared/undo';
+import type { RemoteTableOpen, RemoteTables } from '../../../shared/remote-tables';
+import { remoteTableOpenSchema } from '../../../shared/remote-tables-schema';
 import { OTHER_COMPUTERS_PLACE, PHONE_ACCESS_PLACE, WATCH_ONLY } from '../../../shared/settings-index';
 
 /** What the remote needs from the rest of the app: the saved channels, the running CLIs, and a way to type into one. */
@@ -63,6 +65,9 @@ export interface RemoteHost {
   start?(request: RemoteStart): Promise<void>;
   /** Undo last turn of one of this computer's channels (POST /api/undo), as its tile asks for it. */
   undo?(request: UndoRequest): Promise<UndoAnswer>;
+  /** The Round Tables of this computer and the agents their seats can have (GET /api/tables), and one opened as chosen (POST /api/table-open). */
+  tables?(sessionId: string): Promise<RemoteTables | null>;
+  openTable?(open: RemoteTableOpen): Promise<void>;
   /** Opens or closes a chat's side question (POST /api/aside), through the desktop window that keeps it. */
   aside?(sessionId: string, open: boolean): Promise<void>;
   /** The projects and folders a new channel here may work in, the open project first (bounded; GET /api/projects). A Trace without it lists none: a channel opens in the open project. */
@@ -200,6 +205,8 @@ export interface ManagedChannel {
   duplicate(engine: ChannelEngine, chat: boolean, agent?: string): Promise<void>;
   undo(request: UndoRequest): Promise<UndoAnswer>;
   aside(open: boolean): Promise<void>;
+  tables(): Promise<RemoteTables>;
+  openTable(open: RemoteTableOpen): Promise<void>;
 }
 /** Channels running on linked computers, which this computer passes on to its phones. */
 export interface RemoteRelay {
@@ -708,7 +715,7 @@ export class RemoteServer {
     if (canRun) this.assistantsChanged();
     return this.status();
   }
-  private me(device: Device): RemoteMe { const kind = device.kind ?? 'phone'; return { id: device.id, name: device.name, kind, canRun: kind === 'computer' || device.canRun === true, computer: this.identity?.id ?? null, ...(this.host.agents ? { agents: this.host.agents() } : {}), ...(this.host.engines ? { engines: this.host.engines() } : {}), ...(this.host.start ? { starts: true as const } : {}), ...(this.host.undo ? { manages: true as const } : {}) }; }
+  private me(device: Device): RemoteMe { const kind = device.kind ?? 'phone'; return { id: device.id, name: device.name, kind, canRun: kind === 'computer' || device.canRun === true, computer: this.identity?.id ?? null, ...(this.host.agents ? { agents: this.host.agents() } : {}), ...(this.host.engines ? { engines: this.host.engines() } : {}), ...(this.host.start ? { starts: true as const } : {}), ...(this.host.openTable ? { tables: true as const } : {}), ...(this.host.undo ? { manages: true as const } : {}) }; }
   /** A linked computer's channel a phone changes through this one; null for this computer's own, one nobody runs, and a linked computer's request (it is never given channels this one passes on). */
   private managed(kind: RemoteDeviceKind, sessionId: string) { return kind === 'phone' && !this.local(sessionId) ? this.relay?.manage?.(sessionId) ?? null : null; }
   /** The device as stored now: a request whose body took a while is judged on the latest permission, or refused if removed. */
@@ -1543,6 +1550,26 @@ export class RemoteServer {
       if (!far && !this.host.aside) return this.send(response, 409, { error: 'This computer cannot ask a side question from here.' });
       try { if (far) await far.aside(parsed.data.open); else await this.host.aside!(parsed.data.sessionId, parsed.data.open); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The side question could not be opened.' }); }
+      return this.send(response, 200, { ok: true });
+    }
+    // Round Tables (shared/remote-tables.ts): what this computer has, and one opened on a chat as chosen. Seating agents starts them, so it takes that permission.
+    if (url.pathname === '/api/tables' && request.method === 'GET') {
+      if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      const sessionId = url.searchParams.get('sessionId') ?? ''; const far = this.managed(kind, sessionId);
+      if (!far && !this.local(sessionId)) return this.send(response, 400, { error: 'Unknown channel.' });
+      if (!far && !this.host.tables) return this.send(response, 409, { error: 'This computer cannot list its Round Tables right now.' });
+      try { const tables = far ? await far.tables() : await this.host.tables!(sessionId); return tables ? this.send(response, 200, tables) : this.send(response, 400, { error: 'Unknown channel.' }); }
+      catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'Its Round Tables could not be read.' }); }
+    }
+    if (url.pathname === '/api/table-open' && request.method === 'POST') {
+      if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
+      const parsed = remoteTableOpenSchema.safeParse(await this.body(request)); if (!parsed.success) return this.send(response, 400, { error: 'That Round Table could not be read. Choose its agents again.' });
+      const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
+      if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      const far = this.managed(kind, parsed.data.sessionId); if (!far && !this.local(parsed.data.sessionId)) return this.send(response, 400, { error: 'Unknown channel.' });
+      if (!far && !this.host.openTable) return this.send(response, 409, { error: 'This computer cannot open a Round Table from here.' });
+      try { if (far) await far.openTable(parsed.data); else await this.host.openTable!(parsed.data); }
+      catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The Round Table could not be opened.' }); }
       return this.send(response, 200, { ok: true });
     }
     // This computer's everyday settings, for its phones and linked computers (shared/phone-settings.ts): any paired device

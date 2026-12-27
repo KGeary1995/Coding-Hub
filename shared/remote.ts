@@ -74,7 +74,7 @@ export interface RemoteDevice { id: string; name: string; createdAt: string; las
 /** `computer`: this computer's sync identity, so a phone can tell its channels from those passed on by linked computers. */
 /** `agents`: the custom agents turned on there, for + Channel (1.40.0; absent from older computers). */
 /** `engines`: the built-in engines used on that computer (Settings → Agents; absent from an older Trace, which offers all three). */
-export interface RemoteMe { id: string; name: string; kind: RemoteDeviceKind; canRun: boolean; computer: string | null; agents?: AgentLook[]; engines?: CLIEngine[]; /** That computer starts work in one step (POST /api/channel-start); absent from an older Trace. */ starts?: true; /** That computer passes a phone's changes on to its linked computers' channels, and takes Undo last turn (POST /api/undo); absent from an older Trace. */ manages?: true }
+export interface RemoteMe { id: string; name: string; kind: RemoteDeviceKind; canRun: boolean; computer: string | null; agents?: AgentLook[]; engines?: CLIEngine[]; /** That computer starts work in one step (POST /api/channel-start); absent from an older Trace. */ starts?: true; /** That computer passes a phone's changes on to its linked computers' channels, and takes Undo last turn (POST /api/undo); absent from an older Trace. */ manages?: true; /** That computer lists its Round Tables and opens one as chosen (GET /api/tables, POST /api/table-open); absent from an older Trace. */ tables?: true }
 /**
  * A chat channel's recent events (the stream's `chat-replay` event): its current run's last
  * 300 events or 2 MB, streamed text folded into its finished message. `runId` is null when nothing was kept.
@@ -87,7 +87,7 @@ export type ChannelControl = 'start' | 'stop' | 'restart' | 'close';
 /** What a linked computer asks this window to do: start, stop or restart a channel, or add a new one. */
 /** `chat` asks for a chat channel (Claude Code or Codex) rather than a terminal one. */
 /** `settings` changes a channel's name, permissions, model or effort (a phone's channel settings). */
-export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string; /** The full folder the channel works in (a project this computer lists: RemoteProject). */ directory?: string; /** The named account it runs on; null for the CLI's own sign-in. */ account?: string | null } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** Opens (or uses the open) side chat of a chat, or closes it. */ aside: { sessionId: string; open: boolean } } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true } | { requestId: string; start: RemoteStart };
+export type RemoteControlRequest = { requestId: string; sessionId: string; control: ChannelControl } | { requestId: string; add: ChannelEngine; chat?: true; like?: string; /** A custom agent's id, with `add: 'custom'`. */ agent?: string; /** The full folder the channel works in (a project this computer lists: RemoteProject). */ directory?: string; /** The named account it runs on; null for the CLI's own sign-in. */ account?: string | null } | { requestId: string; settings: RemoteChannelChange } | { requestId: string; /** Opens (or uses the open) side chat of a chat, or closes it. */ aside: { sessionId: string; open: boolean } } | { requestId: string; /** A phone changed this computer's everyday settings (POST /api/settings): the window reads its preferences again. */ preferences: true } | { requestId: string; start: RemoteStart } | { requestId: string; /** Opens a Round Table on a running chat, as chosen on another device. */ table: import('./remote-tables').RemoteTableOpen };
 /**
  * Work started from a phone in one step (POST /api/channel-start, `sessionId` sent as `id`): a new channel for this agent
  * in this project, started and given `text`. The phone chooses the channel's id, so a request sent again because its
@@ -453,6 +453,9 @@ export type LinkedComputerRequest =
   | { action: 'linked-undo'; id: string; request: import('./undo').UndoRequest }
   /** Opens or closes a side question on a chat there; its messages then go by its own id (linked-chat). */
   | { action: 'linked-aside'; id: string; sessionId: string; open: boolean }
+  /** The Round Tables that computer has, for a chat there (RemoteTables), and one opened there as chosen. */
+  | { action: 'linked-tables'; id: string; sessionId: string }
+  | { action: 'linked-table-open'; id: string; open: import('./remote-tables').RemoteTableOpen }
   /** The person looked at that channel's tile here: its Done clears there, and on every device. */
   | { action: 'linked-seen'; id: string; sessionId: string };
 /** Live updates about linked computers for the desktop window. */

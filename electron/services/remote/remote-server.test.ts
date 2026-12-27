@@ -1243,6 +1243,19 @@ describe('phone permissions and chat channels', () => {
     const refused = await post(server, token, '/api/channel-start', { ...work, engine: 'gemini' }); expect(refused.status).toBe(409); expect(await refused.json()).toEqual({ error: 'Sign in first.' }); expect(started).toHaveLength(1);
   });
 
+  it('lists this computer’s Round Tables for an allowed phone and opens the one it chose, and nothing it cannot read', async () => {
+    const opened: unknown[] = []; const tables = { tables: [{ id: 'discussion', name: 'Claude Code and Codex', kind: 'discussion' as const, rounds: 2, driver: 0, seats: [{ engine: 'claude' as const, model: '' }, { engine: 'codex' as const, model: '' }] }], agents: [{ engine: 'codex' as const, name: 'Codex', models: [] }] };
+    const { server } = await chatRemote({ tables: async (sessionId) => sessionId === 's1' ? tables : null, openTable: async (open) => { if (open.rounds === 5) throw new HubError('REMOTE_CONTROL', 'Codex could not be started.'); opened.push(open); } });
+    const token = await paired(server); const open = { sessionId: 's1', table: 'discussion', rounds: 1, driver: 1, seats: [{ from: 0, engine: 'claude', model: '' }, { from: 1, engine: 'codex', model: 'gpt-5.6' }, { engine: 'custom', agent: 'hermes', model: '' }] };
+    expect((await get(server, token, '/api/tables?sessionId=s1')).status).toBe(403); expect((await post(server, token, '/api/table-open', open)).status).toBe(403);
+    server.setCanRun(server.status().devices[0].id, true); expect((await get(server, token, '/api/me')).body.tables).toBe(true);
+    expect((await get(server, token, '/api/tables?sessionId=s1')).body).toEqual(tables); expect((await get(server, token, '/api/tables?sessionId=nope')).status).toBe(400);
+    expect((await post(server, token, '/api/table-open', open)).status).toBe(200); expect(opened).toEqual([open]);
+    const seat = open.seats[1];
+    for (const bad of [{ sessionId: 'nope' }, { rounds: 6 }, { seats: [seat] }, { seats: Array.from({ length: 9 }, () => seat) }, { seats: [seat, { engine: 'shell', model: '' }] }, { seats: [seat, { engine: 'custom', model: '' }] }, { seats: [seat, { ...seat, instructions: 'Edit files' }] }, { permissions: 'full' }]) expect((await post(server, token, '/api/table-open', { ...open, ...bad })).status, JSON.stringify(bad).slice(0, 60)).toBe(400);
+    const refused = await post(server, token, '/api/table-open', { ...open, rounds: 5 }); expect(refused.status).toBe(409); expect(await refused.json()).toEqual({ error: 'Codex could not be started.' }); expect(opened).toHaveLength(1);
+  });
+
   it('lets an allowed phone ask a side question: opens and closes it, reads and writes it by its own id, and nothing else', async () => {
     const { server, chats } = await chatRemote(); const token = await paired(server); const id = server.status().devices[0].id; const opened: unknown[] = [];
     (server as unknown as { host: RemoteHost }).host.aside = async (sessionId, open) => { opened.push([sessionId, open]); };

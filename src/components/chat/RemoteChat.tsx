@@ -11,6 +11,8 @@ import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, chatSuggestionUsed, chatWaiting, chatWorking, holdMessage, retryRemote, useChatStore } from '../../state/chat-store';
 import { AGENT, ChainBar, ChannelHistory, WatchOnly, followsBottom, declinesWithMessage, EMPTY, FileChips, joinsReply, SendAgain, type SeatThread, SuggestionBox, TableBar, takesSuggestion, useHint, useMergedThread, useSeatAnswers, WaitingMessage, currentStep, waitsForAnswer, workingText } from './ChatParts';
 import { useCommandMenu } from './CommandMenu';
+import { RemoteTableSetup, type RemoteTableAccess } from './RemoteTableSetup';
+import type { RemoteTables } from '../../../shared/remote-tables';
 import { SideQuestion } from './SideQuestion';
 import { useRemoteSides } from '../../state/remote-sides';
 import { chatCommands, commandStep } from './command-menu-model';
@@ -98,6 +100,8 @@ export interface RemoteChatProps {
   className?: string;
   /** Opens a Round Table on this chat (the phone, when it may start agents); the error message, or null. */
   openTable?: () => Promise<string | null>;
+  /** The tables of the computer this chat runs on, to choose one and its agents; without it (or from an older Trace there) `openTable` adds the other agent. */
+  tables?: RemoteTableAccess;
   /** Offers the microphone (the phone, where the browser takes dictation); the words fill the box and are sent with Send. */
   dictation?: boolean;
   /** One + button for attaching images and the Round Table, so a phone's narrow message box keeps its room (the phone). */
@@ -127,7 +131,7 @@ export function TableControls({ watchOnly, children }: { watchOnly?: string; chi
   if (!watchOnly) return <>{children}</>;
   return <fieldset className="table-locked" disabled aria-describedby="table-watch-only">{children}<p id="table-watch-only" className="chat-watch-only">{watchOnly}</p></fieldset>;
 }
-export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false, watchOnly, wake, transcript, context, aside, sides }: RemoteChatProps) {
+export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, tables, dictation = false, compact = false, watchOnly, wake, transcript, context, aside, sides }: RemoteChatProps) {
   const agent = (engine === 'custom' && agentName) || AGENT[engine];
   const [opening, setOpening] = useState(false); const [extras, setExtras] = useState(false);
   /** The phone's + menu (compact) works as every menu does: arrows, Escape back to +, a press outside closes it. */
@@ -257,9 +261,17 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
 
   /** A reply that ended in an error, in a chat of its own with an empty box: Send again sends what this device last sent, once more. */
   const retry = live && !busy && !table && !full && !images.length ? retryRemote(chat.items, lastSent.get(draftKey)) : null;
-  const startTable = () => { if (!openTable) return; setOpening(true); setError(''); void openTable().then((failure) => { setOpening(false); if (failure) setError(failure); }); };
+  const [choosing, setChoosing] = useState<RemoteTables | null>(null);
+  const startTable = async () => {
+    setOpening(true); setError('');
+    try {
+      const listed = tables ? await tables.read() : null; if (listed?.tables.length) { setChoosing(listed); return; }
+      const failure = openTable ? await openTable() : 'That computer’s Round Tables could not be read.'; if (failure) setError(failure);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'That computer’s Round Tables could not be read.'); } finally { setOpening(false); }
+  };
+  const tableWords = tables ? 'Round Table: add agents' : `Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`;
   const attachButton = <button type="button" className="chat-icon" aria-label="Attach files or take a photo" disabled={!writable} onClick={() => file.current?.click()}><Paperclip size={18} /></button>;
-  const tableButton = openTable && !table && live ? <button type="button" className="chat-icon" aria-label={`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`} title={opening ? 'Adding the other agent…' : `Round Table: bring ${engine === 'claude' ? 'Codex' : 'Claude Code'} into this conversation`} disabled={opening} onClick={startTable}><Users size={18} /></button> : null;
+  const tableButton = (openTable || tables) && !table && live ? <button type="button" className="chat-icon" aria-label={tableWords} title={opening ? 'Opening…' : tables ? tableWords : `Round Table: bring ${engine === 'claude' ? 'Codex' : 'Claude Code'} into this conversation`} disabled={opening} onClick={() => void startTable()}><Users size={18} /></button> : null;
   return <WatchOnly.Provider value={watchOnly ?? null}><div ref={root} className={`chat-view remote-chat ${className} ${table ? 'at-table' : ''}${watchOnly ? ' watch-only' : ''}`}>
     {table && runId && <TableControls watchOnly={watchOnly}>
       {hierarchy ? <ChainBar table={table} busy={busy} plannerName="The planner" builderName="The builder" onRequest={(request) => void act({ ...request, sessionId, runId })} />
@@ -299,7 +311,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
         {compact && <span className="chat-extras"><button ref={extrasButton} type="button" className="chat-icon" aria-label="Attach or add an agent" aria-expanded={extras} aria-haspopup="menu" disabled={!writable} onClick={() => setExtras((open) => !open)}><Plus size={18} /></button>
           {extras && <span ref={extrasMenu} className="chat-extras-menu" role="menu" aria-label="Attach or add an agent"><button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); file.current?.click(); }}><Paperclip size={16} aria-hidden="true" />Attach files</button>
             {asideable && !side && <button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); void openSide(); }}><MessageCircleQuestion size={16} aria-hidden="true" />Side question</button>}
-            {tableButton && <button type="button" role="menuitem" className="quiet-button" disabled={opening} onClick={() => { setExtras(false); startTable(); }}><Users size={16} aria-hidden="true" />{`Round Table: add ${engine === 'claude' ? 'Codex' : 'Claude'}`}</button>}</span>}</span>}
+            {tableButton && <button type="button" role="menuitem" className="quiet-button" disabled={opening} onClick={() => { setExtras(false); void startTable(); }}><Users size={16} aria-hidden="true" />{tableWords}</button>}</span>}</span>}
         <input ref={file} type="file" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         {dictation && <button type="button" className={`chat-icon mic${listening ? ' listening' : ''}`} aria-label="Speak a message" aria-pressed={listening} title={listening ? 'Listening… tap to stop' : 'Speak a message'} disabled={!live} onClick={listen}><Mic size={18} /></button>}
         <SuggestionBox suggestion={suggestion} onUse={takeSuggestion}><textarea ref={input} rows={1} value={text} disabled={!writable} placeholder={listening ? 'Listening… tap the microphone to stop' : suggestion ? '' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...command.combo} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(keyOf(sessionId)); }} onKeyDown={onKey} /></SuggestionBox>
@@ -310,6 +322,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
         {(!busy || table || full.trim() || images.length > 0) && <button type="submit" className="chat-icon send" aria-label="Send" disabled={!writable || sending || sendingFile || (!full.trim() && !images.length)}><Send size={18} /></button>}
       </div>
     </form>}
+    {choosing && tables && <RemoteTableSetup sessionId={sessionId} tables={choosing} lead={{ engine, ...(agentId ? { agent: agentId } : {}) }} leadName={agent} onOpen={tables.open} onClose={() => setChoosing(null)} />}
     {!watchOnly && <QuoteButton root={root} onQuote={quote} disabled={!live} />}
     {viewing && <div className="phone-image" role="dialog" aria-label="Image"><button type="button" className="button secondary" onClick={() => setViewing(null)}>Close</button><img src={viewing} alt="The attached image, full size" /></div>}
   </div></WatchOnly.Provider>;

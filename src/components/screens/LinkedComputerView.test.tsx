@@ -31,10 +31,10 @@ describe('a channel on another computer’s tab', () => {
     // Out of reach, there is nobody to ask.
     expect(renderToStaticMarkup(<LinkedTile computer={{ ...computer([]), connected: false }} channel={channel({ chat: true, aside: true })} />)).not.toContain('aria-label="Side question"');
   });
-  it('offers the whole conversation and a Round Table inside a Claude Code or Codex chat, and the conversation inside a Gemini chat', () => {
-    const claude = tile(channel({ chat: true })); expect(claude).toContain('Whole conversation'); expect(claude).toContain('aria-label="Round Table: add Codex"');
-    expect(tile(channel({ chat: true, engine: 'codex' }))).toContain('aria-label="Round Table: add Claude"');
-    const gemini = tile(channel({ chat: true, engine: 'gemini' })); expect(gemini).toContain('Whole conversation'); expect(gemini).not.toContain('Round Table: add');
+  it('offers the whole conversation and a Round Table inside a Claude Code, Codex or Gemini chat', () => {
+    const claude = tile(channel({ chat: true })); expect(claude).toContain('Whole conversation'); expect(claude).toContain('aria-label="Round Table: add agents"');
+    expect(tile(channel({ chat: true, engine: 'codex' }))).toContain('aria-label="Round Table: add agents"');
+    const gemini = tile(channel({ chat: true, engine: 'gemini' })); expect(gemini).toContain('Whole conversation'); expect(gemini).toContain('aria-label="Round Table: add agents"');
     // Not while the computer is out of reach: the table needs it to add and start the other agent.
     expect(renderToStaticMarkup(<LinkedTile computer={{ ...computer([channel({ chat: true })]), connected: false }} channel={channel({ chat: true })} />)).not.toContain('Round Table: add');
   });

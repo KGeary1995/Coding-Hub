@@ -374,6 +374,15 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .phone-chat .chat-idle-compact .ui-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 8px; }
 .phone-chat .chat-idle-compact .button.small { min-height: 44px; }
 .phone-chat .chat-idle-compact .button.small::after { content: none; }
+/* Round Table setup (RemoteTableSetup): the panel is chat.css's; its fields and buttons are ui.css's, which the phone does not load. */
+.phone-chat .remote-table-setup { width: 100%; max-width: none; margin: auto 0 0; }
+.phone-chat .remote-table-setup .ui-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font: 500 12px/16px var(--tr-font-ui); color: var(--tr-fg-dim); }
+.phone-chat .remote-table-setup select { width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-control); background-color: var(--tr-well); color: var(--tr-fg); font: 400 16px/24px var(--tr-font-ui); }
+.phone-chat .remote-table-setup .ui-hint { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.phone-chat .remote-table-setup .error-message { color: var(--tr-danger); }
+.phone-chat .remote-table-setup button { min-height: 44px; }
+.phone-chat .remote-table-setup .icon-button { min-width: 44px; border: 0; background: none; }
+.phone-chat .remote-table-setup footer { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
 /* 16 px, off the size list on purpose: below 16 px, iPhone Safari zooms the page into a field when it is tapped. The
    composer's zoom grows it with the phone's text size. */
 .phone-chat .chat-input-row textarea { font-size: 16px; }

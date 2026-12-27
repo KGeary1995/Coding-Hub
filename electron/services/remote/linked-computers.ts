@@ -13,6 +13,8 @@ import { ASK_MS } from '../hub/key-asks';
 import { load, save } from '../workbench/local-store';
 import type { ManagedChannel, RemoteRelay } from './remote-server';
 import type { UndoAnswer, UndoRequest } from '../../../shared/undo';
+import type { RemoteTableOpen, RemoteTables } from '../../../shared/remote-tables';
+import { remoteTablesSchema } from '../../../shared/remote-tables-schema';
 import { ScreenMirror } from './screen-mirror';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import { agentLook, type AgentLook } from '../../../shared/agent-look';
@@ -857,13 +859,27 @@ export class LinkedComputers implements RemoteRelay {
   manage(sessionId: string): ManagedChannel | null {
     const id = [...this.connections.values()].find((item) => item.channels.some((channel) => channel.sessionId === sessionId))?.link.id; if (!id) return null;
     return { control: (control) => this.control(id, sessionId, control), settings: () => this.settings(id, sessionId), change: (change) => this.changeSettings(id, change), projects: () => this.projects(id),
-      duplicate: (engine, chat, agent) => this.add(id, engine, chat, agent, undefined, sessionId), undo: (request) => this.undo(id, request), aside: (open) => this.aside(id, sessionId, open) };
+      duplicate: (engine, chat, agent) => this.add(id, engine, chat, agent, undefined, sessionId), undo: (request) => this.undo(id, request), aside: (open) => this.aside(id, sessionId, open), tables: () => this.tables(id, sessionId), openTable: (open) => this.openTable(id, open) };
   }
   /** Opens or closes a side question on a chat there. */
   async aside(id: string, sessionId: string, open: boolean) {
     const link = this.linked(id);
     try { await this.request(link, 'api/aside', { method: 'POST', body: JSON.stringify({ sessionId, open }), signal: AbortSignal.timeout(60000) }); }
     catch (error) { throw isOldTrace(error) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to ask a side question there from here.`) : error; }
+  }
+  /** The Round Tables that computer has, for a chat there (its GET /api/tables, from 1.113.0). */
+  async tables(id: string, sessionId: string): Promise<RemoteTables> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, `api/tables?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(30000) })).json(); }
+    catch (error) { throw isOldTrace(error) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to choose a Round Table's agents from here.`) : error; }
+    const read = remoteTablesSchema.safeParse(body); if (!read.success) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
+    return read.data;
+  }
+  /** Opens one there, as chosen here; that computer checks it and starts its agents. */
+  async openTable(id: string, open: RemoteTableOpen) {
+    const link = this.linked(id);
+    try { await this.request(link, 'api/table-open', { method: 'POST', body: JSON.stringify(open), signal: AbortSignal.timeout(60000) }); }
+    catch (error) { throw isOldTrace(error) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to choose a Round Table's agents from here.`) : error; }
   }
   /** Undo last turn of a channel there (its POST /api/undo, from 1.110.0): its answer is checked for what was asked, and its UNDO_STALE is passed on, so the question is asked again. */
   async undo(id: string, request: UndoRequest): Promise<UndoAnswer> {

@@ -556,13 +556,18 @@ else if (args.startsWith('serve --bg --https=443')) {
       await aside.getByRole('button', { name: 'Add to chat', exact: true }).click(); await phone.locator('.phone-chat .chat-user-text').filter({ hasText: 'From a side question: and this?' }).waitFor();
       await aside.getByRole('button', { name: 'Close the side question', exact: true }).click(); await aside.waitFor({ state: 'detached' }); await page.getByRole('region', { name: 'Side question' }).waitFor({ state: 'detached' }); await phone.locator('.phone-chat .chat-working').waitFor({ state: 'detached' });
       await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Side question', exact: true }).waitFor(); await phone.keyboard.press('Escape'); }
-    // A Round Table from the phone: Codex joins this chat as a chat channel in the same folder, started, and seated.
+    // A Round Table from the phone: this computer's tables, one chosen with its agents, which the computer opens as its own panel does.
     // On the phone the Round Table is under the message box's + (2026-12 critique: three icons squeezed the box).
     // The chat's + is a menu as + Channel is (audit A3): Escape closes it back on +.
     await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Attach files', exact: true }).waitFor();
     await phone.keyboard.press('Escape'); assert.equal(await phone.getByRole('menuitem', { name: 'Attach files', exact: true }).count(), 0, 'Escape closes the chat\'s +');
     assert.equal(await phone.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Attach or add an agent');
-    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Round Table: add Codex', exact: true }).click();
+    await phone.getByRole('button', { name: 'Attach or add an agent', exact: true }).click(); await phone.getByRole('menuitem', { name: 'Round Table: add agents', exact: true }).click();
+    const seats = phone.getByRole('dialog', { name: 'Round Table' }); await seats.getByLabel('Seat 2 agent', { exact: true }).waitFor(); assert.equal(await seats.getByLabel('Seat 2 agent', { exact: true }).inputValue(), 'codex');
+    await seats.getByRole('button', { name: 'Add seat', exact: true }).click(); assert.equal(await seats.getByLabel(/^Seat \d agent$/).count(), 2); await seats.getByRole('button', { name: 'Remove seat 3', exact: true }).click();
+    assert.ok(await seats.evaluate((element) => element.scrollWidth <= element.clientWidth + 1 && element.getBoundingClientRect().right <= innerWidth + 1), 'the Round Table panel fits the phone');
+    await seats.getByLabel('Rounds', { exact: true }).selectOption('1'); if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-seats.png') });
+    await seats.getByRole('button', { name: 'Start Round Table', exact: true }).click(); await seats.waitFor({ state: 'detached', timeout: 60000 });
     await phone.locator('.phone-chat .table-bar').filter({ hasText: 'Claude Code edits files' }).waitFor({ timeout: 90000 });
     await phone.locator('#channel-list, .phone-chat').first().waitFor();
     if (process.env.CODING_HUB_REMOTE_SCREENSHOT) await phone.screenshot({ path: process.env.CODING_HUB_REMOTE_SCREENSHOT.replace(/\.png$/, '-table.png') });

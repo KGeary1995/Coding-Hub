@@ -22,7 +22,7 @@ import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
 import { PAIRING_PREFIX, START_TEXT, type RemoteStart, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
 import { defaultReasoningLabel, effortChoices, effortFor, effortLabel, LIVE_NOTE, modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, aside, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { addChannel, changeChannel, channelSettings, projects, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, aside, openRoundTable, roundTables, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { draftStore } from './drafts';
 import { betweenTurns } from '../shared/channel-state';
 import { dismissedRuns, dismissRuns, restartLabel, restartWarning, updatedWords } from '../src/runtime/updated-agents';
@@ -946,8 +946,8 @@ function showChannel(sessionId: string) {
   // Set again below if this one is a chat, so a terminal shown after a chat is not taken for that chat.
   closeChat(); shownChat = null;
   // A chat channel: the conversation itself, as on the computer (phone/chat.tsx), with its approvals and Round Table.
-  // A Gemini chat too (one that leads a Round Table, from 1.39), and a custom agent's ACP chat (phase 2); only Claude Code
-  // and Codex chats open a table from here.
+  // A Gemini chat too (one that leads a Round Table, from 1.39), and a custom agent's ACP chat (phase 2). Each opens a table with
+  // agents chosen here; on a Trace before 1.113.0 only Claude Code and Codex chats open one, the other joining.
   if (channel?.chat && channel.engine !== 'shell') {
     holding = false; shownChat = chatKey(channel);
     const container = h('main', { className: 'chat-host' });
@@ -955,7 +955,7 @@ function showChannel(sessionId: string) {
     frame(header(showList, h('h1', { className: 'title', id: 'channel-title' }), switcherButton(), controlsBox(channel)), offlineNote(), h('p', { id: 'control-error', className: 'error control-error', hidden: true, aria: { role: 'alert' } }), container);
     chatModule!.receiveSides(channels);
     unmountChat = chatModule!.mountChat(container, { sessionId, runId: channel.runId, engine: channel.engine, running: channel.running, send: chat, ...(watchesOnly(me) ? { watchOnly: WATCH_ONLY } : {}), ...(channel.agent ? { agentName: channel.agent.name, agentId: channel.agent.id } : {}),
-      ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}),
+      ...(me?.canRun && channel.engine !== 'gemini' && channel.engine !== 'custom' && (!channel.computer || channel.computer.id === me.computer) ? { openTable: () => openTableHere(channel) } : {}), ...(me?.canRun && me.tables ? { tables: { read: () => roundTables(sessionId), open: openRoundTable } } : {}),
       // The whole conversation from inside the chat (a custom agent's chat has no transcript on the computer).
       ...(channel.engine !== 'custom' ? { transcript: () => readTranscript(sessionId) } : {}),
       ...(channel.engine === 'claude' ? { context: () => readContext(sessionId) } : {}), ...(me?.canRun ? { aside: (open) => aside(sessionId, open) } : {}),

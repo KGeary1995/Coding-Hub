@@ -8,7 +8,8 @@ import { TranscriptView } from '../chat/TranscriptView';
 import { linkedChatKey, RemoteChat, receiveReplay } from '../chat/RemoteChat';
 import { openSimpleTable } from '../../runtime/remote-table';
 import { linkedTerminal } from '../../runtime/linked-terminals';
-import { workbench } from '../../runtime/workbench';
+import { workbench, workbenchAsk } from '../../runtime/workbench';
+import type { RemoteTableOpen, RemoteTables } from '../../../shared/remote-tables';
 import { useLinkedStore } from '../../state/linked-store';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { useSidebar } from '../../state/sidebar';
@@ -58,6 +59,8 @@ function LinkedChat({ computer, channel, engine }: { computer: LinkedComputer; c
   const send = (request: ChatRequest) => workbench<{ path?: string } | null>({ action: 'linked-chat', id: computer.id, request });
   /** Round Table from here, as the phone's (a simple Claude Code and Codex table; the seats and duties editor stays on that computer). */
   const openTable = () => openSimpleTable(channel, { channels: () => useLinkedStore.getState().computers.find((item) => item.id === computer.id)?.channels ?? [], add: async (other, like) => { await workbench({ action: 'linked-add', id: computer.id, engine: other, chat: true, like }); }, start: async (sessionId) => { await workbench({ action: 'linked-control', id: computer.id, sessionId, control: 'start' }); }, open: send });
+  /** Its own tables, to choose from; an older Trace there still gets the simple table. */
+  const tables = { read: async () => { const answer = await workbenchAsk<RemoteTables>({ action: 'linked-tables', id: computer.id, sessionId: channel.sessionId }); if (answer.ok) return answer.value; if (answer.error.code === 'LINK_OLD' && (engine === 'claude' || engine === 'codex')) return null; throw new Error(answer.error.message); }, open: async (open: RemoteTableOpen) => { await workbench({ action: 'linked-table-open', id: computer.id, open }); } };
   useEffect(() => { void workbench<ChatReplay>({ action: 'linked-chat-history', id: computer.id, sessionId: channel.sessionId }).then((replay) => receiveReplay(replay, keyOf)).catch(() => {}); }, [computer.id, channel.sessionId, channel.runId]);
   // A side chat's events come as any chat's there; what it had when this tab opened is read once.
   const side = channel.side ?? null;
@@ -67,7 +70,7 @@ function LinkedChat({ computer, channel, engine }: { computer: LinkedComputer; c
     {...(computer.connected ? { aside: async (open: boolean) => { await workbench({ action: 'linked-aside', id: computer.id, sessionId: channel.sessionId, open }); } } : {})} sides={{ can: channel.aside === true, side }}
     {...(engine === 'custom' ? { agentName: channel.agent?.name, agentId: channel.agent?.id } : { transcript: () => workbench<ChannelTranscript>({ action: 'linked-transcript', id: computer.id, sessionId: channel.sessionId }) })}
     {...(engine === 'claude' ? { context: () => workbench<RunContext>({ action: 'linked-run-context', id: computer.id, sessionId: channel.sessionId }) } : {})}
-    {...((engine === 'claude' || engine === 'codex') && computer.connected ? { openTable } : {})} />;
+    {...((engine === 'claude' || engine === 'codex') && computer.connected ? { openTable } : {})} {...(computer.connected ? { tables } : {})} />;
 }
 /**
  * A picture of the app a channel there serves (a dev server it printed), as its phones show it. Taken by that computer when
