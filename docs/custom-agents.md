@@ -131,7 +131,7 @@ Everything above is built, with these differences. Each was chosen to keep the p
   - The prompt goes to `claude -p --output-format text` on stdin, with up to 40,000 characters of help.
   - `--tools ""`, `--no-session-persistence` and `--strict-mcp-config` are added when that Claude Code advertises them.
   - The answer may be at most 256 KB. The draft's `program.command` is always the one the person typed.
-- **Not in backups.** Definitions are not in backups, like bots and the scheduled jobs before them.
+- **Backups.** Definitions are in backups from 1.120.0 (before, they were not). Their confirmations are not, so a restored agent is Off until the person turns it on and confirms its program. A definition's `env` goes as it is written: it is not for secrets.
 - **Images.** Pasting an image into a custom channel is refused, as for Gemini.
 - **Linked computers.** Another computer's **+ Channel** (its tab here) did not offer its custom agents in phase 1; the phone did. Phase 2 adds them (below).
 

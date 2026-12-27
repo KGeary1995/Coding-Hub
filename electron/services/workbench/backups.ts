@@ -5,6 +5,7 @@ import { gzip, gunzip } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { APPROVED_FILE, UNAPPROVED_RECORD } from '../hub/rules';
 import { z } from 'zod';
+import { AGENT_ID } from '../../../shared/agent-definition';
 import type { BackupRecord, BackupResult } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
 import { load, save } from './local-store';
@@ -28,8 +29,26 @@ const entrySchema = z.object({ path: z.string().min(1).max(500), hash: z.string(
 const manifestSchema = z.object({ version: z.literal(1), sourceRoot: z.string().max(4096).optional(), record: recordSchema, entries: z.array(entrySchema).max(10000) }).strict();
 /** design-annotations.json and designs/ belong to the removed Design workspace. They stay in backups so existing copies are kept and restore as before; nothing reads them now. */
 const profileRegistries = ['claude', 'codex', 'gemini', 'hermes'].map((provider) => provider + '-profiles/profiles.json');
-const exact = ['storage.db', 'telemetry/usage.db', 'preferences.json', 'shared-rules.json', APPROVED_FILE, 'updates.json', 'worktrees.json', ...profileRegistries, 'tasks.json', 'experiments.json', 'verification.json', 'design-annotations.json', 'conversation-labels.json', 'project-templates.json'];
-export function allowed(name: string, logs: boolean) { return !name.includes('\\') && !name.startsWith('/') && !name.split('/').some((p) => !p || p === '.' || p === '..') && !name.includes(':') && (exact.includes(name) || ['memory/', 'designs/', 'coaching/', ...(logs ? ['logs/'] : [])].some((prefix) => name.startsWith(prefix))) && !name.endsWith('.credentials.json') && !name.endsWith('-wal') && !name.endsWith('-shm') && !name.endsWith('.tmp'); }
+const exact = ['storage.db', 'telemetry/usage.db', 'preferences.json', 'shared-rules.json', APPROVED_FILE, 'updates.json', 'worktrees.json', ...profileRegistries, 'tasks.json', 'experiments.json', 'verification.json', 'design-annotations.json', 'conversation-labels.json', 'project-templates.json', 'bots.json', 'bot-teams.json', 'bots-extra.json'];
+/**
+ * Bots and the agents a person added (the owner's rule of 2026-12-27, from 1.120.0): what they are, never a secret. Discord's
+ * token and state, the routines' webhook secrets and the web addresses results go to stay out, and so does what a bot did (its
+ * runs, its Team room, its conversation). An agent's confirmation (agents-confirmed.json) stays out too, so a restored one is
+ * Off until the person turns it on: a backup from elsewhere never starts a program.
+ */
+const agentFile = (name: string) => name.startsWith('agents/') && name.endsWith('.json') && AGENT_ID.test(name.slice('agents/'.length, -'.json'.length));
+/** `bots-extra.json` without the web addresses results go to: an earlier Trace kept them there in plain text. Null when it cannot be read, so it is left out. */
+export function withoutAddresses(bytes: Buffer): Buffer | null {
+  try { const value = JSON.parse(bytes.toString('utf8')) as Record<string, unknown> | null; if (!value || typeof value !== 'object' || Array.isArray(value)) return null; const { webhooks: _webhooks, ...rest } = value; return Buffer.from(JSON.stringify(rest, null, 2)); } catch { return null; }
+}
+/** Restored bots start paused (every bot's switch) with no run going on: what they were doing belongs to the moment of the backup. */
+function pausedBots(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || !Array.isArray((value as { bots?: unknown }).bots)) return value;
+  const bots = (value as { bots: unknown[] }).bots.map((bot) => bot && typeof bot === 'object' && Array.isArray((bot as { routines?: unknown }).routines)
+    ? { ...bot, routines: (bot as { routines: unknown[] }).routines.map((routine) => { if (!routine || typeof routine !== 'object') return routine; const { active: _active, ...rest } = routine as Record<string, unknown>; return rest; }) } : bot);
+  return { ...value, pausedAll: true, bots };
+}
+export function allowed(name: string, logs: boolean) { return !name.includes('\\') && !name.startsWith('/') && !name.split('/').some((p) => !p || p === '.' || p === '..') && !name.includes(':') && (exact.includes(name) || agentFile(name) || ['memory/', 'designs/', 'coaching/', ...(logs ? ['logs/'] : [])].some((prefix) => name.startsWith(prefix))) && !name.endsWith('.credentials.json') && !name.endsWith('-wal') && !name.endsWith('-shm') && !name.endsWith('.tmp'); }
 /** A restored data folder: `restores/<uuid>` right under `base`, a real folder. */
 function restoreFolder(base: string, directory: unknown): directory is string {
   try { return typeof directory === 'string' && directory.startsWith(path.join(base, 'restores') + path.sep) && directory === path.join(base, 'restores', path.basename(directory)) && z.uuid().safeParse(path.basename(directory)).success && !fs.lstatSync(directory).isSymbolicLink() && fs.statSync(directory).isDirectory(); } catch { return false; }
@@ -94,7 +113,7 @@ function withoutProfileResumes(workspace: unknown): unknown {
   return { ...(workspace as object), sessions };
 }
 /** The words of the questions before a restore and a delete: the computer's pop-up, and what a phone shows before it asks to go ahead. */
-export const RESTORE_DETAIL = 'The backup was checked and copied into a new local restore folder. Current data and project files remain intact. Credentials are excluded, so named profiles may need login again. This computer’s identity, paired phones and linked computers are kept as they are now. After the restart, sync between computers compares rules and settings with your other computers and asks you to choose where both sides changed. Restart to activate the restored copy.';
+export const RESTORE_DETAIL = 'The backup was checked and copied into a new local restore folder. Current data and project files remain intact. Credentials are excluded, so named profiles may need login again. Your bots come back paused, and agents you added come back off, until you turn them on; Discord, webhook secrets and web addresses for results are set up again. A backup made before 1.120.0 has no bots or added agents. This computer’s identity, paired phones and linked computers are kept as they are now. After the restart, sync between computers compares rules and settings with your other computers and asks you to choose where both sides changed. Restart to activate the restored copy.';
 export const DELETE_DETAIL = 'The backup file is removed from this computer. Exported copies are not affected.';
 export class Backups {
   restartRequired = false;
@@ -121,6 +140,8 @@ export class Backups {
       return value;
     };
     for (const file of ['shared-rules.json', 'tasks.json', 'verification.json', 'worktrees.json', 'project-templates.json']) { const target = path.join(restored, file); if (fs.existsSync(target)) save(restored, file, walk(JSON.parse(fs.readFileSync(target, 'utf8')))); }
+    // One that cannot be read stays as it is: Trace says so on the Bots page, and runs nothing from it.
+    for (const file of ['bots.json', 'bot-teams.json']) { const target = path.join(restored, file); if (!fs.existsSync(target)) continue; let value: unknown; try { value = JSON.parse(fs.readFileSync(target, 'utf8')); } catch { continue; } save(restored, file, walk(value)); }
     for (const file of ['storage.db', 'telemetry/usage.db']) {
       const target = path.join(restored, file); if (!fs.existsSync(target)) continue; const db = new DatabaseSync(target);
       try {
@@ -130,6 +151,11 @@ export class Backups {
         if (file.endsWith('usage.db') && tables.has('metadata')) for (const row of db.prepare('SELECT run,value FROM metadata').all()) db.prepare('UPDATE metadata SET value=? WHERE run=?').run(JSON.stringify(walk(JSON.parse(String(row.value)))), String(row.run));
       } finally { db.close(); }
     }
+  }
+  /** Restored bots wait for the person: paused, with no web address (also when the file imported still names one). */
+  private settleBots(restored: string) {
+    const bots = path.join(restored, 'bots.json'); if (fs.existsSync(bots)) { let value: unknown; try { value = JSON.parse(fs.readFileSync(bots, 'utf8')); } catch { value = undefined; } if (value !== undefined) save(restored, 'bots.json', pausedBots(value)); }
+    const extra = path.join(restored, 'bots-extra.json'); if (fs.existsSync(extra)) { const kept = withoutAddresses(fs.readFileSync(extra)); if (kept) save(restored, 'bots-extra.json', JSON.parse(kept.toString('utf8'))); else fs.rmSync(extra, { force: true }); }
   }
   /** `confirmed`: a restore or delete the person already confirmed on the device they use (a phone or a linked computer), so this computer does not ask again. */
   async execute(input: unknown, confirmed = false): Promise<BackupRecord[] | BackupResult | null> {
@@ -151,7 +177,8 @@ export class Backups {
       const add = async (relative: string, file: string) => {
         let source = file; if (relative.endsWith('.db')) { source = path.join(temporary, randomUUID() + '.db'); const db = new DatabaseSync(file, { readOnly: true }); try { db.prepare('VACUUM INTO ?').run(source); } finally { db.close(); } }
         if ((await fs.promises.stat(source)).size > (relative.endsWith('.db') ? MAX : FILE_MAX)) throw tooLarge(relative);
-        const bytes = await fs.promises.readFile(source); if (bytes.length > (relative.endsWith('.db') ? MAX : FILE_MAX)) throw tooLarge(relative);
+        let bytes: Buffer = await fs.promises.readFile(source); if (relative === 'bots-extra.json') { const kept = withoutAddresses(bytes); if (!kept) return; bytes = kept; }
+        if (bytes.length > (relative.endsWith('.db') ? MAX : FILE_MAX)) throw tooLarge(relative);
         total += bytes.length; if (total > MAX || entries.length >= 10000) throw new HubError('BACKUP_SIZE', `The backup would exceed 64 MiB or 10,000 files at ${relative}.${request.includeLogs ? ' Try again without session output logs.' : ''}`);
         added.add(relative); entries.push({ path: relative, hash: createHash('sha256').update(bytes).digest('hex'), content: bytes.toString('base64') });
       };
@@ -172,7 +199,7 @@ export class Backups {
         if (depth > 12) throw new HubError('BACKUP_LIMIT', 'Backup folder nesting exceeds the supported limit.');
         for (const entry of await fs.promises.readdir(folder, { withFileTypes: true })) {
           if (entry.isSymbolicLink()) continue; const relative = prefix ? prefix + '/' + entry.name : entry.name; const file = path.join(folder, entry.name);
-          if (entry.isDirectory()) { if (['memory', 'designs', 'coaching', ...(request.includeLogs ? ['logs'] : [])].includes(relative) || ['memory/', 'designs/', 'coaching/', ...(request.includeLogs ? ['logs/'] : [])].some((p) => relative.startsWith(p))) await scan(file, relative, depth + 1); continue; }
+          if (entry.isDirectory()) { if (['agents', 'memory', 'designs', 'coaching', ...(request.includeLogs ? ['logs'] : [])].includes(relative) || ['memory/', 'designs/', 'coaching/', ...(request.includeLogs ? ['logs/'] : [])].some((p) => relative.startsWith(p))) await scan(file, relative, depth + 1); continue; }
           if (!entry.isFile() || !allowed(relative, request.includeLogs)) continue;
           if (!added.has(relative)) await addLive(relative, file);
         }
@@ -210,6 +237,7 @@ export class Backups {
       // Verify copied bytes before offering activation. Current storage is untouched.
       for (const entry of manifest.entries) if (createHash('sha256').update(await fs.promises.readFile(path.join(restored, entry.path))).digest('hex') !== entry.hash) throw new HubError('BACKUP_HASH', 'Restored bytes failed verification.');
       if (manifest.sourceRoot) this.rebase(restored, manifest.sourceRoot);
+      this.settleBots(restored);
       // Rules from a backup made before the approval record (rules.ts): nothing says where they came from, so they wait for
       // one approval (fails closed) rather than counting as made here, as an update's own rules do.
       if (fs.existsSync(path.join(restored, 'shared-rules.json')) && !fs.existsSync(path.join(restored, APPROVED_FILE))) save(restored, APPROVED_FILE, UNAPPROVED_RECORD);

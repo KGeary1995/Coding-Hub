@@ -35,8 +35,8 @@ export function LocalBackupCard({ state: { backups, loaded, includeLogs, setIncl
   return <article className="storage-card ui-card settings-card"><div className="ui-card-head"><ArchiveRestore aria-hidden="true" /><h3>Local backup and recovery</h3></div>
     {/* What the unencrypted file contains is shown, not kept behind a help button. The two hints share a box: the card's
         12 px gap would otherwise add to the 4 px that two hints in a row keep (ui.css). */}
-    <div><p className="ui-hint">Holds settings, history, usage, rules, memory, experiments, tasks and verification profiles.</p>
-    <p className="ui-hint">Never bots, custom agents, CLI credentials or project files. Restore makes a new copy; current data stays.</p></div>
+    <div><p className="ui-hint">Holds settings, history, usage, rules, memory, experiments, tasks, verification profiles, bots and agents you added.</p>
+    <p className="ui-hint">Never CLI credentials, Discord’s token, webhook secrets or project files. Restore makes a new copy with bots paused and added agents off; current data stays.</p></div>
     <p className="ui-banner warning"><TriangleAlert aria-hidden="true" /><span>Stop channels and verification first. Backups are unencrypted, up to 64 MiB and 10,000 files, 50 kept. Named accounts sign in again after a restore; project files are not restored.</span></p>
     <SwitchField label="Include session output in backup" checked={includeLogs} onChange={(on) => setIncludeLogs(on)}>Include session output logs</SwitchField>
     <div className="ui-actions"><button className="button secondary" disabled={busy} onClick={() => void run('backup-create')}>Create local backup</button><button className="button secondary" disabled={busy} onClick={() => void run('backup-import')}>Import and restore backup</button>{runtime?.restartRequired && <button className="button primary" disabled={busy} onClick={() => void run('restart')}>Restart with restored data</button>}</div>

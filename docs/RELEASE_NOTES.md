@@ -1,5 +1,15 @@
 ## What's new
 
+1.120.0 puts your bots and the agents you added in backups.
+
+**Backups**
+
+- **Your bots are in them.** A backup now holds your bots, their routines, teams, instructions and alert choices, for Claude Code, Codex, Gemini and agents you added.
+- **So are the agents you added.** After a restore each one is off until you turn it on and confirm the program it runs.
+- **Restored bots are paused.** Nothing runs until you turn bots back on.
+- **Secrets are not.** Discord's token, webhook secrets and the web addresses results go to are left out. After a restore, set those up again. A bot's past runs, its Team room and its own folder are left out too.
+- A backup made before this version has no bots or added agents in it.
+
 1.119.0 makes a bot set to Ask really ask before it acts.
 
 **Bots**

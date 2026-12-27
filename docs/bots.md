@@ -598,7 +598,14 @@ clock starts):
 
 **Older Traces, phones and linked computers.** Jobs were never synced, sent to a phone or offered to a linked computer
 (section 8), so nothing else reads them. An older Trace started on this computer after the move finds no jobs file and
-shows no jobs; bots are not in backups, and neither were jobs.
+shows no jobs.
+
+**Backups** (the owner's decision of 2026-12-27, from 1.120.0; before, bots were not in them): `bots.json`, `bot-teams.json` and
+`bots-extra.json` are, for bots of every agent. Left out (`allowed`, `workbench/backups.ts`): Discord's token and state, the
+routines' webhook secrets, the web addresses results go to (`withoutAddresses` also takes out one an earlier Trace kept in
+`bots-extra.json`), and what a bot did or made: its runs, its Team room, its conversation and its own folder. Its memory is
+with the other notes. After a restore every bot is paused (`pausedAll`) with no run going on (`settleBots`), until the person
+turns bots back on; Discord is connected again, and a webhook routine gets **New secret**.
 
 **Removed:** `electron/services/workbench/scheduled-jobs.ts`, `src/components/ScheduledJobsCard.tsx`, the `job-*`
 requests and their types. **Kept:** the window's side of a run (`scheduled-run`, `scheduledRun`, `sendPreparedTask`;
@@ -2284,8 +2291,7 @@ A Gemini CLI bot still has no chat and works through its `task` routines.
   next message starts it on the new ones; mid-reply it stops when the reply ends, and routines are held until then. **A
   lowered level is set on the running chat at once** (`setLevel`), so it is never ignored for the person's own messages.
 - **The conversation to resume** is kept per bot in `bot-chats.json` in Trace's storage folder
-  (`{ chats: { <bot id>: { conversation, engine, profile?, cwd? } } }`): per computer, never synced, not in backups (as
-  `bots.json` is not). It is taken from the chat's own `ready` event, whichever way the chat runs (a tile's too), with
+  (`{ chats: { <bot id>: { conversation, engine, profile?, cwd? } } }`): per computer, never synced, not in backups. It is taken from the chat's own `ready` event, whichever way the chat runs (a tile's too), with
   **the folder it was made in** (`cwd`). A chat resumes it only while the bot still uses that agent, that Claude account
   and **that folder** (Claude Code finds a conversation only from the folder it was made in), and the CLI still has the
   conversation (`nativeSessions.source`); otherwise it starts a new one. A bot removed for good loses its entry at the

@@ -9,7 +9,7 @@ import { maskedUrl } from '../../../shared/bot-webhook';
 import { webhookShape } from '../../../shared/bot-webhook';
 import { addressKind, bodyFor, checkUrl, resolveAddresses, sendWebhook, WebhookSecrets } from './send';
 import { signatureMatches } from './webhook';
-import { allowed } from '../workbench/backups';
+import { allowed, withoutAddresses } from '../workbench/backups';
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const item of cleanup.splice(0).reverse()) await item(); });
@@ -157,7 +157,7 @@ describe('signing secrets', () => {
     const secrets = new WebhookSecrets(root, cipher); const id = '11111111-1111-4111-8111-111111111111';
     const secret = secrets.create(id); expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/); expect(secrets.secret(id)).toBe(secret); expect(secrets.has(id)).toBe(true);
     const file = fs.readFileSync(path.join(root, 'bot-send-secrets.json'), 'utf8'); expect(file).not.toContain(secret);
-    expect(allowed('bot-send-secrets.json', true)).toBe(false); expect(allowed('bots-extra.json', true)).toBe(false);
+    expect(allowed('bot-send-secrets.json', true)).toBe(false); expect(allowed('bots-extra.json', true)).toBe(true); expect(JSON.parse(withoutAddresses(Buffer.from(JSON.stringify({ quiet: null, webhooks: { bots: { x: { url: 'https://example.com/hook' } } } })))!.toString())).toEqual({ quiet: null });
     // The address too: encrypted beside the secret.
     secrets.setUrl(id, 'https://hooks.slack.com/services/T1/B2/SECRETPART'); expect(secrets.url(id)).toBe('https://hooks.slack.com/services/T1/B2/SECRETPART'); expect(fs.readFileSync(path.join(root, 'bot-send-secrets.json'), 'utf8')).not.toContain('SECRETPART');
     expect(secrets.create(id)).not.toBe(secret); secrets.drop([id]); expect(secrets.secret(id)).toBeNull(); expect(secrets.url(id)).toBeNull();
