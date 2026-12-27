@@ -1,5 +1,14 @@
 ## What's new
 
+1.113.1 makes a Claude Code bot set to Ask keep to it when it runs on its own.
+
+**Bots**
+
+- **Ask now means Ask.** A Claude Code bot's routine that runs on its own started in the mode set in Claude Code's own settings. With Auto set there, it could change files with nobody asked. It is now refused anything that needs approval, whatever that setting is. Routines from the ready-made bots keep the reading commands they need.
+- **Your own rules still count.** A command you always allow in Claude Code's settings also runs for a bot. A rule such as `Bash(gh pr *)` lets one merge or comment, so check them before you give a bot work.
+
+Codex bots already ran read-only at Ask, and Gemini CLI bots have no runs of this kind. A routine that runs in a bot's chat, or in a new channel, still follows Claude Code's own mode at Ask.
+
 1.113.0 lets you choose a Round Table's agents from your phone, and fixes pull requests from a fork.
 
 **Phone and other computers**
