@@ -12,7 +12,9 @@ export interface DeliveryStatus { directory: string; branch: string | null; head
   /** The upstream branch and the commits ahead of and behind it, when the branch has one (1.31.3). */
   upstream?: string; ahead?: number; behind?: number;
   /** The branch a pull request goes into by default: the remote's recorded default branch, else a local main or master. */
-  defaultBranch?: string }
+  defaultBranch?: string;
+  /** Where a pull request from this branch goes on GitHub (owner/repository), and the branch as GitHub is told it: owner:branch when it was pushed to another repository, a fork. */
+  pullRequest?: { repository: string; head: string } }
 export interface DeliveryResult { output: string; url: string | null }
 export type WorkflowRequest =
  | { action: 'flow-conversations' } | { action: 'flow-conversation-save'; key: string; name: string; pinned: boolean }

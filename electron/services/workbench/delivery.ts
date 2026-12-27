@@ -35,10 +35,34 @@ export async function deliveryCommand(cwd: string, file: string, args: string[],
 }
 /** The pull request `gh pr create` printed on its last line, or null. */
 export function pullRequestUrl(output: string) { const candidate = output.trim().split('\n').at(-1) ?? ''; return /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/.test(candidate) ? candidate : null; }
-/** Opens a pull request with gh, its body from a private temp file (no command-line length or quoting limits); what gh printed. */
-export async function createPullRequest(cwd: string, request: { head: string; base: string; title: string; body: string; draft: boolean }) {
+/** owner/repository, as written, from a github.com pull request or remote URL (https, with or without a sign-in in it, ssh or scp form); null for anything else. */
+const gitHubName = (url: string) => { const match = /^(?:https:\/\/(?:[^\s/@]+@)?|ssh:\/\/git@|git@)github\.com[/:]([^/\s]+)\/([^/\s]+?)(?:\.git)?(?:\/pull\/\d+)?\/?$/i.exec(url.trim()); return match ? `${match[1]}/${match[2]}` : null; };
+/** The same in lowercase, to compare: GitHub takes no notice of case. */
+export const gitHubRepository = (url: string) => gitHubName(url)?.toLowerCase() ?? null;
+/**
+ * Where a pull request from `branch` goes and whose branch it is, said to gh outright. Left to itself, gh (which cannot ask
+ * here) sends it to the remote named upstream before origin, and takes a branch with no owner as one in that repository: from
+ * a fork, a branch it does not have. The repository is the one gh would choose (`gh repo set-default`, else upstream, github,
+ * origin, any other), so nothing moves for a person who set it. Null when no remote is on github.com: gh decides, as before.
+ */
+export async function pullRequestTarget(remotes: string[], branch: string, git: (args: string[]) => Promise<string>): Promise<{ repository: string; remote: string | null; head: string } | null> {
+ const named: { remote: string; repository: string }[] = [];
+ for (const remote of remotes) { const repository = gitHubName(await git(['remote','get-url',remote]).catch(() => '')); if (repository) named.push({ remote, repository }); }
+ if (!named.length) return null;
+ const rank = (name: string) => ['origin','github','upstream'].indexOf(name.toLowerCase()); named.sort((a, b) => rank(b.remote) - rank(a.remote));
+ let repository = named[0].repository;
+ for (const item of named) { const set = (await git(['config','--get',`remote.${item.remote}.gh-resolved`]).catch(() => '')).trim(); if (set === 'base') { repository = item.repository; break; } if (/^[^/\s]+\/[^/\s]+$/.test(set)) { repository = set; break; } }
+ const same = (name: string) => name.toLowerCase() === repository.toLowerCase();
+ // Where the branch was pushed: a remote that has it at this commit (a fork's main and its source's share a name), else one that has it at all; that repository first.
+ const commit = (ref: string) => git(['rev-parse','--verify','--quiet',ref]).then((sha) => sha.trim(), () => ''); const here = await commit('HEAD');
+ const holders: (typeof named[number] & { at: string })[] = []; for (const item of named) { const at = await commit(`refs/remotes/${item.remote}/${branch}`); if (at) holders.push({ ...item, at }); }
+ const pushed = holders.filter((item) => item.at === here); const holder = (pushed.length ? pushed : holders).sort((a, b) => Number(same(b.repository)) - Number(same(a.repository)))[0];
+ return { repository, remote: named.find((item) => same(item.repository))?.remote ?? null, head: holder && !same(holder.repository) ? `${holder.repository.split('/')[0]}:${branch}` : branch };
+}
+/** Opens a pull request with gh in `repository` (gh's own choice without one), its body from a private temp file (no command-line length or quoting limits); what gh printed. */
+export async function createPullRequest(cwd: string, request: { repository?: string; head: string; base: string; title: string; body: string; draft: boolean }) {
  const temp = fs.mkdtempSync(path.join(os.tmpdir(),'hub-pr-'));
- try { const body = path.join(temp,'body.md'); fs.writeFileSync(body, request.body, { mode: 0o600 }); return redact((await deliveryCommand(cwd,'gh',['pr','create','--head',request.head,'--base',request.base,'--title',request.title,...(request.draft ? ['--draft'] : []),'--body-file',body],120000)).toString().slice(-4096)); }
+ try { const body = path.join(temp,'body.md'); fs.writeFileSync(body, request.body, { mode: 0o600 }); return redact((await deliveryCommand(cwd,'gh',['pr','create',...(request.repository ? ['--repo',request.repository] : []),'--head',request.head,'--base',request.base,'--title',request.title,...(request.draft ? ['--draft'] : []),'--body-file',body],120000)).toString().slice(-4096)); }
  finally { fs.rmSync(temp,{ recursive:true,force:true }); }
 }
 export class Delivery {
@@ -80,9 +104,12 @@ export class Delivery {
    try { const [behind, ahead] = (await this.command(root, 'git', ['--no-optional-locks',...safe,'rev-list','--left-right','--count',`refs/remotes/${remote}/${status.branch}...HEAD`])).toString().trim().split(/\s+/).map(Number);
     if (Number.isFinite(ahead) && Number.isFinite(behind)) { status.upstream = `${remote}/${status.branch}`; status.ahead = ahead; status.behind = behind; break; } } catch { /* Not pushed to this remote yet. */ }
   }
-  const defaultBranch = await this.defaultBranch(root, safe, remotes, status.upstream?.split('/')[0]);
+  const target = status.branch ? await pullRequestTarget(remotes, status.branch, async (args) => (await this.command(root, 'git', [...safe, ...args])).toString()) : null;
+  // The branch a pull request goes into is in the repository it goes to, which from a fork is not the one pushed to.
+  const defaultBranch = await this.defaultBranch(root, safe, remotes, target?.remote ?? status.upstream?.split('/')[0]);
+  hash.update(JSON.stringify(target));
   for (const remote of remotes) hash.update(JSON.stringify({remote,urls:(await this.command(root, 'git', ['remote', 'get-url', '--all', remote])).toString(),pushUrls:(await this.command(root, 'git', ['remote', 'get-url', '--push', '--all', remote])).toString()}));
-  return { directory: root, branch: status.branch, head: status.head, revision: hash.digest('hex'), renames: Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(status.changes.filter((item) => item.originalPath).map((item) => [item.path, item.originalPath!]))), staged: status.changes.filter((item) => !item.untracked && item.indexStatus !== ' ').map((item) => item.path), unstaged: status.changes.filter((item) => (item.untracked && !item.path.endsWith('/')) || (!item.untracked && item.worktreeStatus !== ' ')).map((item) => item.path), remotes, ...(defaultBranch ? { defaultBranch } : {}), ...(status.upstream ? { upstream: status.upstream, ahead: status.ahead ?? 0, behind: status.behind ?? 0 } : {}) };
+  return { directory: root, branch: status.branch, head: status.head, revision: hash.digest('hex'), renames: Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(status.changes.filter((item) => item.originalPath).map((item) => [item.path, item.originalPath!]))), staged: status.changes.filter((item) => !item.untracked && item.indexStatus !== ' ').map((item) => item.path), unstaged: status.changes.filter((item) => (item.untracked && !item.path.endsWith('/')) || (!item.untracked && item.worktreeStatus !== ' ')).map((item) => item.path), remotes, ...(defaultBranch ? { defaultBranch } : {}), ...(target ? { pullRequest: { repository: target.repository, head: target.head } } : {}), ...(status.upstream ? { upstream: status.upstream, ahead: status.ahead ?? 0, behind: status.behind ?? 0 } : {}) };
  }
  /**
   * The branch a pull request goes into by default: the remote's default branch as Git last recorded it
@@ -114,7 +141,7 @@ export class Delivery {
    args = ['push','--',request.remote,`HEAD:refs/heads/${status.branch}`]; detail = `Push current HEAD to ${request.remote}/${status.branch}. No force push. Remote hooks and local Git configuration apply.`;
   } else if (request.action === 'flow-git-pr') {
    if (status.staged.length || status.unstaged.length) throw new HubError('DELIVERY_DIRTY', 'Commit or otherwise review pending changes before creating a pull request.');
-   detail = `Create ${request.draft ? 'draft ' : ''}pull request using your local gh account. Push the branch first.\n${status.branch} → ${request.base}\n${request.title}\n\n${request.body}`;
+   detail = `Create ${request.draft ? 'draft ' : ''}pull request using your local gh account. Push the branch first.\n${status.pullRequest?.head ?? status.branch} → ${request.base}${status.pullRequest ? ` in ${status.pullRequest.repository}` : ''}\n${request.title}\n\n${request.body}`;
   } else { throw new HubError('INVALID_REQUEST', 'Unknown delivery action.'); }
   return { args, detail };
  }
@@ -137,7 +164,7 @@ export class Delivery {
    const { args, detail } = this.plan(request, status);
    if (!confirmed && !await this.confirm('Review Git delivery', `${cwd}\n\n${detail}`)) return null;
    this.ready(); if ((await this.inspect(cwd)).revision !== status.revision) throw new HubError('DELIVERY_STALE', 'The repository changed while confirmation was open. Nothing was executed.');
-   const output = request.action === 'flow-git-pr' ? await createPullRequest(cwd, { head: status.branch!, base: request.base, title: request.title, body: request.body, draft: request.draft }) : redact((await this.command(cwd,'git',args,120000)).toString().slice(-4096));
+   const output = request.action === 'flow-git-pr' ? await createPullRequest(cwd, { ...(status.pullRequest ?? { head: status.branch! }), base: request.base, title: request.title, body: request.body, draft: request.draft }) : redact((await this.command(cwd,'git',args,120000)).toString().slice(-4096));
    return { output: output || 'Command completed successfully. Refresh to review current state.', url: request.action === 'flow-git-pr' ? pullRequestUrl(output) : null };
   });
  }

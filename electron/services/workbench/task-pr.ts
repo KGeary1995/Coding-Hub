@@ -5,7 +5,7 @@ import { looksSecret } from '../../../shared/secret-files';
 import type { Task } from '../../../shared/workbench';
 import { HubError } from '../cli/engine-adapter';
 import { noHookGitOptions } from '../repository/git-safety';
-import { createPullRequest, deliveryCommand, pullRequestUrl, type Delivery } from './delivery';
+import { createPullRequest, deliveryCommand, gitHubRepository, pullRequestUrl, type Delivery } from './delivery';
 import { bindingProblem, limited, matchesScope, type Tasks } from './tasks';
 import type { CheckResult } from './auto-checks';
 import { filesState, repositoryState } from './repository-state';
@@ -26,7 +26,7 @@ export interface TaskPullRequestDeps {
   /** A task changed: the window reads the board again. */
   changed(): void;
   /** Opens the pull request and returns what gh printed (createPullRequest); tests pass a fake, as gh cannot run there. */
-  openPullRequest?(folder: string, request: { head: string; base: string; title: string; body: string; draft: boolean }): Promise<string>;
+  openPullRequest?(folder: string, request: { repository?: string; head: string; base: string; title: string; body: string; draft: boolean }): Promise<string>;
   /** Whether a remote's URL is on GitHub; tests count a local bare repository as one. */
   isGitHub?(url: string): boolean;
   /** The branch a task's pull request is opened from, and whether it is in another repository (a fork), or null when it cannot be read (pullRequestHead); tests pass a fake. */
@@ -42,7 +42,7 @@ const onGitHub = (url: string) => /(^|[@/])github\.com[/:]/i.test(url.trim());
 export const branchName = (title: string) => `trace/${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'task'}`;
 /** A branch Trace made for this task: its name from the title, or that name with the number added when it was taken. */
 const ownBranch = (title: string, branch: string) => branch === branchName(title) || (branch.startsWith(`${branchName(title)}-`) && /^\d+$/.test(branch.slice(branchName(title).length + 1)));
-export { looksSecret };
+export { gitHubRepository, looksSecret };
 /** Up to five names, then how many more. */
 const some = (names: string[]) => `${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}`;
 /** The task's notes with Trace's note in place of its last one, on one line, within the 2000 characters notes hold. */
@@ -53,11 +53,6 @@ export function withNote(notes: string, note: string) {
 /** Why nothing was opened, as the task shows it: what happened and what to do. */
 class Refusal extends Error {}
 /** A pull request's head branch, read with gh (`gh pr view`); null when gh cannot read it or says something else. */
-/** owner/repository, lowercase, from a github.com pull request or remote URL (https, ssh or scp form); null for anything else. */
-export function gitHubRepository(url: string) {
-  const match = /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[/:]([^/\s]+)\/([^/\s]+?)(?:\.git)?(?:\/pull\/\d+)?\/?$/i.exec(url.trim());
-  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
-}
 export async function pullRequestHead(folder: string, url: string) {
   if (pullRequestUrl(url) !== url) return null;
   try { const read = JSON.parse((await deliveryCommand(folder, 'gh', ['pr', 'view', url, '--json', 'headRefName,isCrossRepository'], 30000)).toString()) as { headRefName?: unknown; isCrossRepository?: unknown }; return typeof read.headRefName === 'string' && read.headRefName ? { branch: read.headRefName, fork: read.isCrossRepository === true } : null; }
@@ -206,7 +201,8 @@ export class TaskPullRequests {
       await this.git(root, ['push', '--', remote!, `${send}:refs/heads/${branch}`], 120000).catch((error) => { throw new Refusal(`No pull request: GitHub did not accept the push of branch ${branch}. Your changes are committed on it here. ${error instanceof HubError ? error.message : ''}`); });
       if (task.pullRequest) return { note: `Sent the new changes to its pull request on branch ${branch}.${leftOut}` };
       const files = await this.git(root, ['diff', '--name-only', `refs/remotes/${remote}/${base}...${send}`]).then((text) => text.split(/\r?\n/).filter(Boolean), () => changes);
-      const output = await (this.deps.openPullRequest ?? createPullRequest)(root, { head: branch, base, title: task.title, body: this.body(task, files, checks), draft: false });
+      // In the repository it was pushed to, said outright: gh would send it to a remote named upstream, someone else's when this one is a fork.
+      const output = await (this.deps.openPullRequest ?? createPullRequest)(root, { ...(pushRepo ? { repository: pushRepo } : {}), head: branch, base, title: task.title, body: this.body(task, files, checks), draft: false });
       const url = pullRequestUrl(output);
       if (!url) throw new Refusal(`No pull request: branch ${branch} is on GitHub, but GitHub did not give back a pull request link. Open one from the branch on GitHub.`);
       return { note: `Opened a pull request from branch ${branch}.${leftOut}`, url };

@@ -63,6 +63,17 @@ describe('a pull request for a task ready for review', () => {
     expect(opened[0].body).toContain('I added the switch and its test.'); expect(opened[0].body).toContain('- `README.md`\n- `switch.ts`'); expect(opened[0].body).toContain('## Checks\nChecks passed: npm test');
     expect(task().pullRequest).toBe(PR); expect(task().notes).toBe('Look at the colours.\nTrace: Opened a pull request from branch trace/add-a-dark-mode-switch.'); expect(changes()).toBe(1);
   });
+  // git reaches the stand-in for GitHub through a script in place of ssh, so the remotes keep their real addresses.
+  it.skipIf(process.platform === 'win32')('from a fork: opened in the fork it was pushed to, never in its source', async () => {
+    const { work, remote, service, opened, task, id } = await setup(); const ssh = path.join(folder(), 'ssh.sh');
+    fs.writeFileSync(ssh, `for last; do :; done\nexec git "$(echo "$last" | cut -d' ' -f1 | sed 's/^git-//')" '${remote}'\n`);
+    git(work, 'config', 'core.sshCommand', `sh '${ssh}'`); git(work, 'config', 'ssh.variant', 'simple');
+    git(work, 'remote', 'set-url', 'origin', 'git@github.com:Me/App.git'); git(work, 'remote', 'add', 'upstream', 'git@github.com:Source/App.git');
+    fs.writeFileSync(path.join(work, 'switch.ts'), 'export const dark = true;\n');
+    await service.ready(id);
+    expect(remoteBranch(remote, 'trace/add-a-dark-mode-switch')).toBe(git(work, 'rev-parse', 'HEAD'));
+    expect(opened).toHaveLength(1); expect(opened[0]).toMatchObject({ repository: 'me/app', head: 'trace/add-a-dark-mode-switch', base: 'main' }); expect(task().pullRequest).toBe(PR);
+  });
   it('works for a Gemini channel: the pull request is complete without its summary, which Trace cannot read', async () => {
     const { work, service, opened, task, id } = await setup({ agent: { name: 'Gemini', reply: null }, knownHead: false });
     fs.writeFileSync(path.join(work, 'switch.ts'), 'export const dark = true;\n');
