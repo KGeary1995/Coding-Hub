@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { looksSecret } from '../../../shared/secret-files';
+import { worktreeGitFolder } from '../repository/worktrees';
 import { folderKey } from './project-folders';
 
 /** What a device is told about a folder it may not browse. */
@@ -27,13 +28,21 @@ const within = (parent: string, child: string) => { const base = parent.endsWith
  * `protectedFolders`: Trace's storage root and the Electron profile, and the agents' and tools' sign-in folders in the home folder.
  * A folder that is one of them, or an ancestor of one (the home folder, a drive's root), is refused (so is one inside them): its Git and Files would reach every
  * secret below it. `secretNames`: folder names (Trace's storage folder and profile) that mark a secret path inside any repository.
+ * `copies`: the worktrees Trace made (`made`), each a folder of its own right in `root`, which is in Trace's storage folder.
+ * Those alone may be browsed there (the owner's decision of 2026-12-27): they hold a project's files, not Trace's. Not the
+ * folder they are in, nor one inside a copy, nor a copy whose `.git` is gone: Git would then look in the folders above it.
  */
-export function remoteGuard(protectedFolders: () => readonly string[], secretNames: readonly string[]): RemoteGuard {
+export function remoteGuard(protectedFolders: () => readonly string[], secretNames: readonly string[], copies?: { root: string; made(): readonly string[] }): RemoteGuard {
   const names = new Set([...SECRET_SEGMENTS, ...secretNames.filter(Boolean)].map((name) => name.toLowerCase()));
+  const isCopy = (directory: string) => {
+    if (!copies) return false; const at = folderKey(real(directory)); if (path.dirname(at) !== folderKey(real(copies.root))) return false;
+    return copies.made().some((copy) => folderKey(real(copy)) === at) && worktreeGitFolder(directory) !== null;
+  };
   return {
     folderRefusal(directory) {
-      const keys = [folderKey(directory), folderKey(real(directory))];
-      for (const folder of protectedFolders()) for (const target of [folderKey(folder), folderKey(real(folder))]) if (keys.some((key) => within(key, target) || within(target, key))) return SECRET_FOLDER_REFUSAL;
+      const keys = [folderKey(directory), folderKey(real(directory))]; const copy = isCopy(directory); const root = copies && folderKey(real(copies.root));
+      // For a copy, only the folders that hold Trace's copies are passed over: any other protected folder still refuses it.
+      for (const folder of protectedFolders()) for (const target of [folderKey(folder), folderKey(real(folder))]) if (!(copy && within(folderKey(real(folder)), root!)) && keys.some((key) => within(key, target) || within(target, key))) return SECRET_FOLDER_REFUSAL;
       return null;
     },
     secretPath(relative) {

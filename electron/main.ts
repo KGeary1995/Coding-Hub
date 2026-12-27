@@ -2228,9 +2228,12 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   const remoteFiles = new RepositoryFiles();
   const channelFactsOf = channelFactsMemo();
   // Never browsed from a phone: Trace's storage and the Electron profile, and the agents' and tools' sign-ins in the home folder (remote-guard.ts).
-  const folderGuard = remoteGuard(() => [storageRoot, storageBase, profileRoot, ...['.claude', '.codex', '.ssh', '.aws', '.gnupg', path.join('.config', 'gh')].map((name) => path.join(homedir(), name)), ...[process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter((folder): folder is string => Boolean(folder))], [path.basename(storageRoot), path.basename(storageBase), path.basename(profileRoot)]);
+  const protectedFolders = () => [storageRoot, storageBase, profileRoot, ...['.claude', '.codex', '.ssh', '.aws', '.gnupg', path.join('.config', 'gh')].map((name) => path.join(homedir(), name)), ...[process.env.CLAUDE_CONFIG_DIR, process.env.CODEX_HOME].filter((folder): folder is string => Boolean(folder))]; const secretNames = [path.basename(storageRoot), path.basename(storageBase), path.basename(profileRoot)];
+  const folderGuard = remoteGuard(protectedFolders, secretNames);
+  // A phone and a linked computer may also open the copies of projects Trace made; assistants (the connector, folderGuard) may not.
+  const workGuard = remoteGuard(protectedFolders, secretNames, { root: path.join(storageRoot, 'worktrees'), made: () => { try { return (worktrees?.list() ?? []).map((tree) => tree.directory); } catch { return []; } } });
   const remoteWork = new RemoteWork({ projects: () => remoteProjects(), files: remoteFiles, git: new RepositoryGit(remoteFiles), delivery: () => delivery, verification: () => verification, backups: () => backups,
-    guard: folderGuard,
+    guard: workGuard,
     hold: (kind) => {
       if (kind !== 'ship') { if (updateRestart) throw new HubError('HOST_CLOSING', 'The app is restarting.'); refuseDuringScriptUpdate(); }
       if (kind !== 'backup' && backups?.busy) throw new HubError('BACKUP_BUSY', 'Finish the backup operation first.');
