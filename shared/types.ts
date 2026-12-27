@@ -161,6 +161,8 @@ export interface Session {
    * same check gives phones `ready`). The channel shows Working only while it is open, and Ready otherwise. Never saved.
    */
   turnOpen?: boolean;
+  /** What an update brought that its agent, kept running through it, gets only once it starts again (shared/new-at-start.ts). Never saved. */
+  missing?: string[];
 }
 
 export interface GridTile {
@@ -213,6 +215,8 @@ export interface LocalExtension {
   scope: 'user' | 'project';
   /** The Settings → Tools group it is listed in (shared/tool-sources.ts); its SKILL.md's or plugin.json's description. */
   origin?: import('./tool-sources').ToolOrigin; description?: string;
+  /** Given by Trace itself to every agent, with one switch for all of them: that setting (Settings → Agents). */
+  setting?: 'watchVideos';
   /** A plugin's skill: the plugin's id in the same inventory. `note`: where it came from, when its group does not say (a skill copied from Claude.ai into ~/.agents). */
   parent?: string; note?: string;
 }

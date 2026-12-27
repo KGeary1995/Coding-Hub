@@ -213,7 +213,7 @@ function imposedConfig(config: Exclude<Session['config'], { engine: 'shell' }>, 
 /** A session after one of its events; the same object when the event changes nothing. */
 function applied(session: Session, event: Exclude<SessionEvent, { type: 'data' }>): Session {
   if (session.id !== event.sessionId) return session;
-  if (event.type === 'started') return session.status === 'starting' ? { ...session, ...(event.imposed && session.config.engine !== 'shell' ? { config: imposedConfig(session.config, event.imposed) } : {}), ...(event.cloud || session.cloud ? { cloud: Boolean(event.cloud) } : {}), ...(event.docker || session.docker ? { docker: Boolean(event.docker) } : {}), status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false, turnOpen: false } : session;
+  if (event.type === 'started') return session.status === 'starting' ? { ...session, ...(event.imposed && session.config.engine !== 'shell' ? { config: imposedConfig(session.config, event.imposed) } : {}), ...(event.cloud || session.cloud ? { cloud: Boolean(event.cloud) } : {}), ...(event.docker || session.docker ? { docker: Boolean(event.docker) } : {}), status: 'running', runId: event.runId, pid: event.pid, runningCwd: event.cwd, error: null, attention: null, unseen: false, turnOpen: false, missing: event.missing } : session;
   if (event.runId !== session.runId) return session;
   if (event.type === 'answered') return session.attention && session.attention.at <= event.at ? { ...session, attention: null } : session;
   // The host's own check of a turn under way (PtyManager.midTurn), the one phones are given as `ready`: Working, else Ready.

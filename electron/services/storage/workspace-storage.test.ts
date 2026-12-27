@@ -120,6 +120,7 @@ describe('local workspace storage', () => {
     const kept = { sessionId: 'codex', runId: randomUUID(), pid: 1, engine: 'codex' as const, cwd: '/projects/second' };
     storage.beginRun(kept, config); storage.append(kept.runId, 'before the restart\n');
     // Still open (a quit the person cancelled): nothing is opened twice or written over.
+    expect(Date.parse(storage.runStartedAt(kept.runId)!)).toBeLessThanOrEqual(Date.now()); expect(storage.runStartedAt('unknown')).toBeNull();
     storage.resumeRun(kept, config); storage.append(kept.runId, 'same launch\n'); storage.close();
     const reopened = new WorkspaceStorage(root); databases.push(reopened);
     expect(reopened.history().find((item) => item.runId === kept.runId)).toMatchObject({ status: 'interrupted' });

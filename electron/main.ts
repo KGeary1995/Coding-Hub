@@ -142,6 +142,7 @@ import { hiddenSeatIds } from '../shared/table-seats';
 import { TelemetryService, totalTokens } from './services/hub/telemetry';
 import { AutoMemory, codexInstructions, projectMemoryKey } from './services/hub/auto-memory';
 import { claudeSkillRules, skillFolder, skillNote } from './services/hub/skills';
+import { missingFrom } from '../shared/new-at-start';
 import { GEMINI_PLUGIN, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin } from './services/hub/gemini-plugin';
 import { setBackupRoot } from './services/hub/file-backups';
 import { isAgentConfig, isBuiltInAgent, isChatRun } from '../shared/types';
@@ -478,7 +479,7 @@ function serverProgram() { return runner()?.serverProgram() ?? process.execPath;
  * installer removes the install folder and writes it again while it updates (kit.ts ensureServers); else its own.
  */
 function serverScript(name: keyof typeof SERVER_SCRIPTS) { return runner()?.serverScripts()?.[name] ?? path.join(__dirname, 'services', 'hub', SERVER_SCRIPTS[name]); }
-function runner() { if (!runnerOn()) return null; if (!background) { background = new BackgroundRunner(storageRoot, app.getAppPath(), process.execPath); background.meta = (meta) => ({ attention: attention.token(meta.session.runId), tools: channelTools.token(meta.session.runId) }); background.onProblem = (message) => reportStorageError(message); } return background; }
+function runner() { if (!runnerOn()) return null; if (!background) { background = new BackgroundRunner(storageRoot, app.getAppPath(), process.execPath); background.meta = (meta) => ({ attention: attention.token(meta.session.runId), tools: channelTools.token(meta.session.runId), trace: app.getVersion() }); background.onProblem = (message) => reportStorageError(message); } return background; }
 /**
  * Windows job objects for the channels Trace runs itself (chats, and terminals with the runner off), through the same
  * helper as the runner's (dist-electron/native/trace-jobs.exe), started the first time a channel starts.
@@ -583,6 +584,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     for (const name of [`${session.runId}.address`, `${session.runId}.mcp.json`]) { const file = path.join(storageRoot, 'channel-tools', name); if (fs.existsSync(file)) channelToolFiles.set(session.runId, file); }
     // Its run is running again in history and its log goes on: this launch had marked it interrupted (WorkspaceStorage.resumeRun).
     if (isAgentConfig(meta.config)) try { storage?.resumeRun(session as AgentRunningSession, meta.config); } catch { reportStorageError('This run\'s later output could not be saved to local history. The CLI session is still available.'); }
+    // What an update since brought to agents as they start, which this one goes on without: the window says so (UpdatedAgents.tsx).
+    if (isAgentConfig(meta.config)) { const missing = missingFrom({ trace: meta.trace, startedAt: storage?.runStartedAt(session.runId) }, (setting) => preference((saved) => saved[setting] !== false, true)); if (missing.length) session.missing = missing; }
     const config = meta.config; if (session.engine === 'claude' && isBuiltInAgent(config) && config.engine === 'claude') try { hub?.telemetry?.adopt(session as BuiltInRunningSession, config, config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); } catch { hostHealth?.record('telemetry-read-failed'); }
   },
   pluginTile: (plugin) => { if (!plugins) throw new HubError('PLUGIN_TILE', 'Plugins are unavailable: Trace\'s storage could not be opened.'); return plugins.tile(plugin.id, plugin.tile); },

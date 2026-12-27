@@ -46,6 +46,7 @@ describe('the bot editor’s skill picker', () => {
   });
 
   it('finds skills by every word typed', () => {
+    expect(skillChoices([skill('watch-and-listen', '---\nname: watch-and-listen\n---\nBody', { setting: 'watchVideos' })], [])).toEqual([]); // Every bot has it already.
     const list = skillChoices([skill('notes', '---\ndescription: Writes the release notes.\n---\nBody'), skill('review', '---\ndescription: Reviews a diff.\n---\nBody')], []);
     expect(findChoices(list, 'release notes').map((item) => item.name)).toEqual(['notes']); expect(findChoices(list, '  ')).toHaveLength(2); expect(findChoices(list, 'nothing')).toEqual([]);
   });

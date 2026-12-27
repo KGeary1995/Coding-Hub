@@ -12,6 +12,8 @@ import type { SecretCipher } from '../remote/screen-sharing';
 import { commitStatus } from './commit-status';
 import { memoryEntries, projectConfigRoot, projectMemoryKey, useAutomaticKey } from './auto-memory';
 import { HubError } from '../cli/engine-adapter';
+import { geminiPluginOff } from './gemini-plugin';
+import { skillFolder } from './skills';
 import { repriced, type TelemetryService } from './telemetry';
 import { RulesService } from './rules';
 import { defaultDriveDirectory, preferencesSchema } from './preferences';
@@ -170,7 +172,7 @@ export class HubService {
       case 'rules-save': return this.rules.save(request.content, request.revision, request.targets, request.approve === true);
       case 'rules-approve': return this.rules.approve(request.revision);
       case 'rules-forget': this.rules.forget(request.directory); return null;
-      case 'inventory': return this.configs.inventory(request.directory, request.previews !== false);
+      case 'inventory': { const skill = skillFolder(); return this.configs.inventory(request.directory, request.previews !== false, skill === null ? null : { file: path.join(skill, 'SKILL.md'), on: this.preferences().watchVideos !== false, engines: geminiPluginOff() ? ['claude', 'codex'] : ['claude', 'codex', 'gemini'] }); }
       case 'extension-preview': return this.configs.preview(request.id);
       case 'toggle-server': case 'remove-server': case 'toggle-extension': this.configs.mutate(request); return null;
       case 'add-server': this.configs.add(request); return null;

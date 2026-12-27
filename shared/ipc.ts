@@ -74,7 +74,9 @@ export interface RunningSession extends RunReference { docker?: true; cloud?: tr
   /** The start request's `firstRequest` went to the program as arguments, so it is not typed after. */
   prompted?: true;
   /** A chat the background runner kept that could not be taken up: it was stopped and started again as this run, so a reply it was writing was cut off. */
-  restarted?: true }
+  restarted?: true;
+  /** Taken up from before an update: what that update brought to agents as they start, which this run goes on without (shared/new-at-start.ts). */
+  missing?: string[] }
 /**
  * The shared rules Trace applied by itself to a channel's folder as it started (rules.ts launchRules), or took out of it
  * once they were cleared (`removed`). Only in the start's reply (startSession), never in its events.

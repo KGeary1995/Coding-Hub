@@ -76,6 +76,14 @@ describe('native configuration management', () => {
     const { root, project } = setup(); fs.writeFileSync(path.join(project, '.mcp.json'), JSON.stringify({ mcpServers: { remote: { command: 'npx', args: ['mcp-remote', 'https://mcp.example.com/sse', '--header', 'Authorization: Bearer sk-live-abc123'] } } }));
     expect(JSON.stringify(new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')).inventory(project))).not.toContain('sk-live-abc123');
   });
+  it('lists the skill Trace gives every agent, with its one setting and no switch of its own', () => {
+    const { root, project } = setup(); const file = path.join(root, 'watch-and-listen', 'SKILL.md'); fs.mkdirSync(path.dirname(file)); fs.writeFileSync(file, '---\nname: watch-and-listen\ndescription: Watch a video.\n---\nSteps.');
+    const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const engines = ['claude', 'codex', 'gemini'] as const;
+    const listed = service.inventory(project, false, { file, on: true, engines }).extensions.filter((item) => item.name === 'watch-and-listen');
+    expect(listed.map((item) => item.engine)).toEqual([...engines]); for (const item of listed) { expect(item).toMatchObject({ kind: 'skill', origin: 'trace', setting: 'watchVideos', enabled: true, description: 'Watch a video.' }); expect(service.preview(item.id)).toContain('Steps.'); expect(() => service.mutate({ action: 'toggle-extension', id: item.id, enabled: false })).toThrow(); }
+    expect(service.inventory(null, false, { file, on: false, engines: ['claude'] }).extensions.filter((item) => item.setting).map((item) => [item.engine, item.enabled])).toEqual([['claude', false]]);
+    expect(service.inventory(project).extensions.some((item) => item.setting)).toBe(false);
+  });
   it('discovers instruction/skill files and disables a Codex skill without disturbing other settings', () => {
     const { root, project } = setup(); fs.writeFileSync(path.join(project, 'AGENTS.md'), 'Project instructions'); const skill = path.join(root, '.codex', 'skills', 'review'); fs.mkdirSync(skill, { recursive: true }); fs.writeFileSync(path.join(skill, 'SKILL.md'), '# Review skill'); fs.writeFileSync(path.join(root, '.codex', 'config.toml'), 'model="custom"\n'); const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project); expect(inventory.extensions.some((s) => s.kind === 'memory' && s.preview === 'Project instructions')).toBe(true); const found = inventory.extensions.find((s) => s.kind === 'skill')!; service.mutate({ action: 'toggle-extension', id: found.id, enabled: false }); const cfg = readConfig(path.join(root, '.codex', 'config.toml')).data; expect(cfg.model).toBe('custom'); expect(cfg.skills.config).toEqual([{ path: skill, enabled: false }]);
   });

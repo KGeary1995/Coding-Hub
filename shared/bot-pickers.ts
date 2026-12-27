@@ -60,11 +60,12 @@ export function skillPlace(extension: Pick<LocalExtension, 'engine' | 'scope' | 
 /**
  * The inventory's skills as a bot's skills: the SKILL.md's name (or its folder's), its description and its instructions,
  * copied in, since a bot's skills are part of its prompt (docs/bots.md, section 2). One whose text is over 20,000
- * characters, or empty, is listed with why; one the bot has by that name already is listed as added.
+ * characters, or empty, is listed with why; one the bot has by that name already is listed as added. Trace's own skill
+ * (`setting`) is left out: every bot has it already.
  */
 export function skillChoices(extensions: readonly (LocalExtension & { preview: string })[], have: readonly BotSkill[]): Choice<BotSkill>[] {
   const names = new Set(have.map((skill) => skill.name.trim().toLowerCase()));
-  return ordered(extensions.filter((item) => item.kind === 'skill').map((item): Choice<BotSkill> => {
+  return ordered(extensions.filter((item) => item.kind === 'skill' && !item.setting).map((item): Choice<BotSkill> => {
     const file = readSkillFile(item.preview); const name = cut((file.name || item.name).trim(), MAX_SKILL_NAME); const description = cut(file.description.replace(/\s+/g, ' ').trim(), MAX_SKILL_USE);
     const plugin = item.parent ? extensions.find((other) => other.id === item.parent)?.name : undefined;
     const base = { key: item.id, name, detail: description, where: plugin ? `${ENGINE[item.engine]}, plugin ${plugin}` : item.note ? `${skillPlace(item)} · ${item.note}` : skillPlace(item), ...(item.origin ? { origin: item.origin } : {}) };

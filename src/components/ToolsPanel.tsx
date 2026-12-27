@@ -8,7 +8,7 @@ import { channelsOf, useWorkspaceStore } from '../state/workspace-store';
 import { hubCall } from '../state/hub-store';
 import { channelDirectory } from '../state/channel-names';
 import { setToolInventory, useToolSearch } from '../state/tool-search';
-import { recordChange } from '../state/settings-section';
+import { openSettings, recordChange } from '../state/settings-section';
 import { workbench } from '../runtime/workbench';
 import { remoteControl } from '../runtime/use-native-host';
 import { ENGINE_ICONS } from './tile/engine-icons';
@@ -35,6 +35,8 @@ const COLUMNS = 3 + ENGINES.length;
 /** Which state wins when an agent's copies differ: the one the person needs to act on first. */
 const WORST: readonly ToolHealth['state'][] = ['failed', 'signin', 'pending', 'unknown', 'configured', 'ok', 'off'];
 const STATUS_WORDS: Record<ToolHealth['state'], [string, string]> = { failed: ['Failed to start', 'danger'], signin: ['Needs sign-in', 'warning'], pending: ['Waiting for approval', 'warning'], unknown: ['Not checked', 'neutral'], configured: ['Configured', 'neutral'], ok: ['Working', 'success'], off: ['Off', 'neutral'] };
+/** Trace's own skill has one setting for every agent, so it is shown here, not switched per agent. */
+const OWN_SKILL = 'One switch for every agent, in Settings → Agents';
 /** A change waiting for channels to start again: what it was, for which agent, and the channels already running then. */
 interface Waiting { said: string; engine: Engine; channels: string[] }
 
@@ -133,7 +135,8 @@ export function ToolsPanel() {
 
   const cell = (r: Row, engine: Engine) => {
     const c = r.cells[engine];
-    if (c) return c.enabled === null ? <span className="tools-always" title={`${ENGINE_NAMES[engine]} always loads it`}>Always</span>
+    if (c) return c.extension?.setting ? <span className="tools-always" title={OWN_SKILL}>{c.enabled ? 'On' : 'Off'}</span>
+      : c.enabled === null ? <span className="tools-always" title={`${ENGINE_NAMES[engine]} always loads it`}>Always</span>
       // Claude Code turns a server on or off per project (config.ts mutate), so with no project it is shown, not switched.
       : c.server && engine === 'claude' && !directory ? <span className="tools-always" title="Claude Code turns servers on or off per project: choose a project in Showing.">{c.enabled ? 'On' : 'Off'}</span>
       : <Switch small checked={c.enabled} busy={op.busy} label={`${r.name} for ${ENGINE_NAMES[engine]}`} onChange={(on) => toggle(r, engine, on)} />;
@@ -228,7 +231,7 @@ function ToolDetails({ row, perProject, busy, onToggle, onRemove, onGive, onClos
     {row.meta && !first.server && <p className="ui-hint">{row.meta}</p>}
     <ul className="tools-copies">{ENGINES.map((e) => { const c = row.cells[e]; const Glyph = ENGINE_ICONS[e]; return <li key={e}>
       <span className={`ui-avatar small ${e}`} aria-hidden="true"><Glyph /></span><span className="tools-copy-main"><strong>{ENGINE_NAMES[e]}</strong>{c ? <small><OriginBadge origin={c.origin} /> <code>{c.path}</code></small> : <small>Not set up</small>}</span>
-      {c ? (c.enabled === null ? <span className="tools-always">Always</span> : c.server && e === 'claude' && perProject ? <span className="tools-always" title="Claude Code turns servers on or off per project: choose a project in Showing.">{c.enabled ? 'On' : 'Off'}</span> : <Switch small checked={c.enabled} busy={busy} label={`${row.name} for ${ENGINE_NAMES[e]}`} onChange={(on) => onToggle(row, e, on)} />)
+      {c ? (c.extension?.setting ? <span className="tools-always" title={OWN_SKILL}>{c.enabled ? 'On' : 'Off'}</span> : c.enabled === null ? <span className="tools-always">Always</span> : c.server && e === 'claude' && perProject ? <span className="tools-always" title="Claude Code turns servers on or off per project: choose a project in Showing.">{c.enabled ? 'On' : 'Off'}</span> : <Switch small checked={c.enabled} busy={busy} label={`${row.name} for ${ENGINE_NAMES[e]}`} onChange={(on) => onToggle(row, e, on)} />)
         : row.kind === 'mcp' ? <button type="button" className="button secondary small" onClick={() => onGive(row, e)}><Plus aria-hidden="true" />Add</button> : null}
       {c?.server && (removing === e
         ? <ConfirmStep question={`Remove ${row.name} from ${c.path}? ${ENGINE_NAMES[e]} channels stop getting it when they next start. A backup is kept.${c.origin.endsWith('-project') ? ' This file is shared with everyone who opens the project.' : ''}`} action={`Remove ${row.name}`} busy={busy} onConfirm={() => { setRemoving(null); onRemove(row, e); }} onCancel={() => setRemoving(null)} />
@@ -236,7 +239,8 @@ function ToolDetails({ row, perProject, busy, onToggle, onRemove, onGive, onClos
     </li>; })}</ul>
     {first.server && <p className="ui-hint">{first.server.transport.type === 'stdio' ? `Environment names: ${first.server.transport.envVariableNames.join(', ') || 'none'}` : `Header names: ${first.server.transport.headerSecretNames.join(', ') || 'none'}`}. Values stay in your environment; Trace shows names only.</p>}
     {row.children.length > 0 && <><h4>Its skills</h4><ul className="tools-children">{row.children.map((c) => <li key={c.id}>{c.name}{c.description && <small> · {c.description}</small>}</li>)}</ul></>}
-    {!first.server && row.kind !== 'plugin' && <p className="ui-hint">To remove it, delete it from <code>{first.path}</code>, or use its agent’s own command.</p>}
+    {first.extension?.setting ? <p className="ui-hint">Trace gives it to every agent as a channel starts, and puts nothing in your own skill folders. One switch turns it on or off for all of them: Let agents watch and listen to videos. <button type="button" className="quiet-button small" onClick={() => openSettings('agents')}>Open Agents</button></p>
+    : !first.server && row.kind !== 'plugin' && <p className="ui-hint">To remove it, delete it from <code>{first.path}</code>, or use its agent’s own command.</p>}
     {preview && (preview.text === null ? <p className="ui-hint" role="status">Reading…</p> : preview.error ? <p className="error-message" role="alert">{preview.error}</p> : <pre>{preview.text}</pre>)}
   </article>;
 }

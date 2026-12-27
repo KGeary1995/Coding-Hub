@@ -34,6 +34,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
     await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, project);
     await openProject(page); await page.waitForSelector('.session-tile');
+    // As a Trace from before 1.102.0 would start it: the version is kept with the run, for the notice after the update (below).
+    await app.evaluate(({ app: trace }) => { trace.getVersion = () => '1.101.0'; });
     await channel(page).getByRole('button', { name: 'Start channel', exact: true }).click();
     await channel(page).locator('.xterm-rows').filter({ hasText: 'READY' }).waitFor();
     await type(page, 'before-crash'); await channel(page).locator('.xterm-rows').filter({ hasText: 'ECHO:before-crash' }).waitFor();
@@ -65,6 +67,16 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
     await type(page, 'after-reopen'); await channel(page).locator('.xterm-rows').filter({ hasText: 'ECHO:after-reopen' }).waitFor();
     assert.equal(await channel(page).getByRole('button', { name: 'Start channel', exact: true }).count(), 0, 'the channel shows as running');
     console.log('the Trace opened next took the channel up, with its screen, and typed into it');
+
+    // It was started by an older Trace, so it lacks what came since: said once, and restarted only when asked to.
+    const notice = page.getByRole('article', { name: 'Restart to get what is new' }); await notice.filter({ hasText: 'watching and listening to videos' }).waitFor();
+    if (process.env.RUNNER_SMOKE_SHOT) await page.screenshot({ path: process.env.RUNNER_SMOKE_SHOT });
+    await notice.getByRole('button', { name: 'Restart it', exact: true }).click(); await notice.getByText('It stops and starts again on its conversation.').waitFor();
+    await notice.getByRole('button', { name: 'Restart it', exact: true }).click(); await notice.waitFor({ state: 'detached' });
+    // The new run's screen: the old one, with what was typed before, is gone.
+    await channel(page).locator('.xterm-rows').filter({ hasText: 'READY', hasNotText: 'before-crash' }).waitFor(); await type(page, 'after-restart'); await channel(page).locator('.xterm-rows').filter({ hasText: 'ECHO:after-restart' }).waitFor();
+    assert.equal(await notice.count(), 0, 'started by this Trace, it lacks nothing');
+    console.log('it says the channel is from before the update, and restarts it');
 
     await (await tileControl(channel(page), 'Stop')).click();
     // Stopped from Trace, it ends: the runner holds nothing more.

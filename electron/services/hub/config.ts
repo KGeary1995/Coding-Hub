@@ -143,8 +143,9 @@ export class ConfigService {
   /**
    * `previews` false: each file's text is left out (Settings → Tools reads one when it is chosen: `preview`), as hundreds of
    * skills' text is megabytes to send; the bot editor's skill picker asks for them, as it copies the text in.
+   * `own`: the skill Trace gives every agent (skills.ts), which is in none of their folders: its SKILL.md, whether its setting is on, and who gets it.
    */
-  inventory(input: string | null, previews = true): ConfigInventory {
+  inventory(input: string | null, previews = true, own: { file: string; on: boolean; engines: readonly CLIEngine[] } | null = null): ConfigInventory {
     const directory = this.directory(input); const result: ConfigInventory = { servers: [], extensions: [], warnings: [] }; this.handles = new Map(); this.generations = [this.handles, ...this.generations].slice(0, KEPT_INVENTORIES);
     this.files = new Map(); this.fileGenerations = [this.files, ...this.fileGenerations].slice(0, KEPT_INVENTORIES);
     // Each config file is read once per inventory (a Codex skill's switch is in config.toml, read for every skill before).
@@ -223,6 +224,7 @@ export class ConfigService {
     }
     if (directory) { inspect(path.join(directory, 'CLAUDE.md'), 'claude', 'project', 'memory', 'CLAUDE.md'); inspect(path.join(directory, 'CLAUDE.local.md'), 'claude', 'project', 'memory', 'CLAUDE.local.md'); inspect(path.join(directory, 'AGENTS.md'), 'codex', 'project', 'memory', 'AGENTS.md'); }
     this.geminiTools(directory, inspect, result);
+    for (const engine of own?.engines ?? []) { const id = inspect(own!.file, engine, 'user', 'skill', undefined, { origin: 'trace' }); const listed = id && result.extensions.find((item) => item.id === id); if (listed) { listed.setting = 'watchVideos'; listed.enabled = own!.on; this.handles.delete(listed.id); } }
     result.notes = this.notes(directory);
     if (fs.existsSync(path.join(this.claudeHome, 'mcp.json'))) result.warnings.push('A legacy ~/.claude/mcp.json was found. Current Claude Code uses .claude.json / project .mcp.json; the legacy file is not automatically activated.');
     return result;
