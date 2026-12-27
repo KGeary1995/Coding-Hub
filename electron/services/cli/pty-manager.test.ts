@@ -104,7 +104,7 @@ describe('PTY lifecycle and IPC ownership', () => {
     const make = (beforeLaunch: (cwd: string) => Promise<unknown>, beforeLaunchMilliseconds?: number) => { const manager = new PtyManager(() => {}, { spawn: () => new FakePty() as unknown as IPty, discover: async (engine) => engines(engine), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, prepareLaunch, beforeLaunch, beforeLaunchMilliseconds }); managers.push(manager); return manager; };
     const waiting = make(async (cwd) => { order.push('before ' + (cwd === fs.realpathSync(process.cwd()))); await new Promise<void>((resolve) => { finish = resolve; }); order.push('synced'); });
     const started = waiting.start(1, request('waits'));
-    await new Promise((resolve) => setTimeout(resolve, 20)); expect(order).toEqual(['before true']);
+    await vi.waitFor(() => expect(order).toHaveLength(1), 5000); await new Promise((resolve) => setTimeout(resolve, 20)); expect(order).toEqual(['before true']);
     finish(); await started; expect(order).toEqual(['before true', 'synced', 'prepare']);
     await expect(make(async () => { throw new Error('Drive offline'); }).start(1, request('fails'))).resolves.toMatchObject({ sessionId: 'fails' });
     await expect(make(() => new Promise(() => {}), 10).start(1, request('hangs'))).resolves.toMatchObject({ sessionId: 'hangs' });
