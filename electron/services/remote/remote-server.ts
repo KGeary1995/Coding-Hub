@@ -362,11 +362,11 @@ export const phoneSettingsSchema = z.object({ useClaude: z.boolean().optional(),
   dailyTokens: z.number().int().min(1).max(1e12).nullable().optional(), dailyCost: z.number().finite().min(0.01).max(1e6).nullable().optional(), limitWarning: z.number().int().min(50).max(99).nullable().optional() }).strict()
   .refine((change) => Object.values(change).some((value) => value !== undefined));
 const controlSchema = z.object({ sessionId: z.string().min(1).max(100), control: z.enum(['start', 'stop', 'restart', 'close']) }).strict();
-const asideSchema = z.object({ sessionId: z.string().min(1).max(100), open: z.boolean() }).strict();
+export const asideSchema = z.object({ sessionId: z.string().min(1).max(100), open: z.boolean() }).strict();
 /** What a chat request may do to a side chat (RemoteSide). */
 const SIDE_ACTIONS = new Set(['send', 'interrupt', 'answer']);
 const undoToken = z.string().regex(/^[0-9a-f]{64}$/); const undoSession = z.string().min(1).max(100);
-const undoSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('undo-status'), sessionId: undoSession }).strict(), z.object({ action: z.literal('undo-preview'), sessionId: undoSession, redo: z.boolean().optional() }).strict(),
+export const undoSchema = z.discriminatedUnion('action', [z.object({ action: z.literal('undo-status'), sessionId: undoSession }).strict(), z.object({ action: z.literal('undo-preview'), sessionId: undoSession, redo: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('undo-turn'), sessionId: undoSession, token: undoToken }).strict(), z.object({ action: z.literal('redo-turn'), sessionId: undoSession, token: undoToken }).strict()]);
 /** A pasted image (PNG or JPEG, base64), at most 15 MB. */
 const IMAGE_LIMIT = 15 * 1024 * 1024;

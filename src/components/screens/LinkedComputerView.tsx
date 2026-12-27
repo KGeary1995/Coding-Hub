@@ -23,6 +23,7 @@ import { LinkedSettings } from './LinkedSettings';
 import { LinkedUsage } from './LinkedUsage';
 import { LinkedTasks } from './LinkedTasks';
 import { LinkedMemory } from './LinkedMemory';
+import { LinkedUndoLine } from '../UndoTurnLine';
 import { LinkedComputerSettings } from './LinkedComputerSettings';
 import { useTraceControls } from './LinkedTraceControls';
 import { ENGINE_ICONS } from '../tile/engine-icons';
@@ -58,8 +59,12 @@ function LinkedChat({ computer, channel, engine }: { computer: LinkedComputer; c
   /** Round Table from here, as the phone's (a simple Claude Code and Codex table; the seats and duties editor stays on that computer). */
   const openTable = () => openSimpleTable(channel, { channels: () => useLinkedStore.getState().computers.find((item) => item.id === computer.id)?.channels ?? [], add: async (other, like) => { await workbench({ action: 'linked-add', id: computer.id, engine: other, chat: true, like }); }, start: async (sessionId) => { await workbench({ action: 'linked-control', id: computer.id, sessionId, control: 'start' }); }, open: send });
   useEffect(() => { void workbench<ChatReplay>({ action: 'linked-chat-history', id: computer.id, sessionId: channel.sessionId }).then((replay) => receiveReplay(replay, keyOf)).catch(() => {}); }, [computer.id, channel.sessionId, channel.runId]);
+  // A side chat's events come as any chat's there; what it had when this tab opened is read once.
+  const side = channel.side ?? null;
+  useEffect(() => { if (side) void workbench<ChatReplay>({ action: 'linked-chat-history', id: computer.id, sessionId: side.id }).then((replay) => receiveReplay(replay, keyOf)).catch(() => {}); }, [computer.id, side?.id, side?.runId]);
   // The whole conversation reads from the CLI's transcript there: a custom agent's chat has none.
   return <RemoteChat sessionId={channel.sessionId} runId={channel.runId} engine={engine} running={channel.running} keyOf={keyOf} className="linked-chat" send={send}
+    {...(computer.connected ? { aside: async (open: boolean) => { await workbench({ action: 'linked-aside', id: computer.id, sessionId: channel.sessionId, open }); } } : {})} sides={{ can: channel.aside === true, side }}
     {...(engine === 'custom' ? { agentName: channel.agent?.name, agentId: channel.agent?.id } : { transcript: () => workbench<ChannelTranscript>({ action: 'linked-transcript', id: computer.id, sessionId: channel.sessionId }) })}
     {...(engine === 'claude' ? { context: () => workbench<RunContext>({ action: 'linked-run-context', id: computer.id, sessionId: channel.sessionId }) } : {})}
     {...((engine === 'claude' || engine === 'codex') && computer.connected ? { openTable } : {})} />;
@@ -152,6 +157,7 @@ export function LinkedTile({ computer, channel }: { computer: LinkedComputer; ch
     {channel.attention && <div className="session-attention" role="alert"><span aria-hidden="true">◆</span><span>{channel.attention}</span></div>}
     {state === 'failed' && <div className="session-error failure" role="alert"><CircleAlert size={14} aria-hidden="true" /><span>{channel.failed}</span></div>}
     {error && <div className="session-error" role="alert"><span>{error}</span></div>}
+    {channel.engine !== 'shell' && <LinkedUndoLine computer={computer} channel={channel} />}
     {channel.chat && channel.engine !== 'shell'
       ? <LinkedChat computer={computer} channel={channel} engine={channel.engine} />
       : <div className="terminal-frame linked-frame"><div ref={container} className="terminal-viewport linked-viewport" role="region" aria-label={`${ENGINE_NAME[channel.engine]} terminal on ${computer.name}`} />

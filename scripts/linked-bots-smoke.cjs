@@ -41,7 +41,7 @@ function computer() {
     const url = new URL(request.url, 'http://x'); const answer = (status, value) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)); };
     if (request.headers.authorization !== `Bearer ${TOKEN}`) return answer(401, { error: 'Not paired.' });
     let body = ''; for await (const part of request) body += part; const sent = body ? JSON.parse(body) : null; if (request.method === 'POST') asked.push({ path: url.pathname, sent });
-    if (url.pathname === '/api/stream') { response.writeHead(200, { 'Content-Type': 'text/event-stream' }); response.write(told()); made.say = (channels) => { listed = channels; response.write(told()); }; return; }
+    if (url.pathname === '/api/stream') { response.writeHead(200, { 'Content-Type': 'text/event-stream' }); response.write(told()); made.say = (channels) => { listed = channels; response.write(told()); }; made.chat = (sessionId, runId, event) => response.write(`event: chat\ndata: ${JSON.stringify({ sessionId, runId, event })}\n\n`); return; }
     if (url.pathname === '/api/bots') { made.lists += 1; return answer(200, state); }
     if (url.pathname === '/api/bot-chats') return answer(200, chats());
     if (url.pathname === '/api/bot-asks') return answer(200, asks());
@@ -50,7 +50,18 @@ function computer() {
     if (url.pathname === '/api/channel-add') { made.say([...listed, { sessionId: 'there-new', channel: 9, title: 'Codex', engine: sent.engine, runId: null, running: false, attention: null, cols: null, rows: null, chat: true, directory: sent.directory }]); return answer(200, { ok: true }); }
     if (url.pathname === '/api/channel-settings') { made.say(listed.map((item) => item.sessionId === sent.sessionId ? { ...item, title: sent.title } : item)); return answer(200, { sessionId: sent.sessionId, title: sent.title, engine: 'codex', chat: true, running: false, permissions: sent.permissions, models: [] }); }
     if (url.pathname === '/api/control') { made.say(listed.map((item) => item.sessionId === sent.sessionId ? { ...item, running: true, runId: uuid('run-new') } : item)); return answer(200, { ok: true }); }
-    if (url.pathname === '/api/chat') return answer(200, { ok: true });
+    if (url.pathname === '/api/chat') {
+      answer(200, { ok: true }); if (sent.sessionId !== 'side-1' || sent.action !== 'send') return;
+      for (const event of [{ type: 'user', text: sent.text, images: 0 }, { type: 'assistant', messageId: 'a1', blocks: [{ type: 'text', text: 'It is in footer.html.' }] }, { type: 'done', isError: false, error: null }]) made.chat('side-1', 'side-run', event); return;
+    }
+    // Undo last turn there: the files change once between its question and the answer to it.
+    if (url.pathname === '/api/undo') {
+      const status = (more) => ({ sessionId: sent.sessionId, available: true, canUndo: false, canRedo: false, ...more }); made.undone ??= sent.sessionId === 'there-new' ? 0 : -1;
+      if (sent.sessionId !== 'there-new') return answer(200, status({})); if (sent.action === 'undo-status') return answer(200, status(made.undone > 1 ? { canRedo: true } : { canUndo: true }));
+      if (sent.action === 'undo-preview') return answer(200, { files: 1 + made.undone, others: [], token: String(made.undone).repeat(64) });
+      made.undone += 1; return made.undone === 1 ? answer(409, { error: 'The files changed.', code: 'UNDO_STALE' }) : answer(200, { files: 2, status: status({ canRedo: true }) });
+    }
+    if (url.pathname === '/api/aside') { made.say(listed.map((item) => { const { side: _side, ...rest } = item; return item.sessionId === sent.sessionId && sent.open ? { ...rest, side: { id: 'side-1', engine: 'codex', agent: 'Codex', runId: 'side-run', status: 'running', error: null } } : rest; })); return answer(200, { ok: true }); }
     if (url.pathname === '/api/bot-room') return answer(200, room(url.searchParams.get('team')));
     if (url.pathname === '/api/bot-room-send') { messages.push({ kind: 'person', id: uuid(`p${messages.length}`), at: ago(0), text: sent.text, ask: sent.text }); return answer(200, room(sent.team)); }
     if (url.pathname === '/api/bot-room-stop') { messages.find((item) => item.id === sent.work).state = 'stopped'; return answer(200, { ...room(sent.team), stopped: { running: true, waiting: 0 } }); }
@@ -134,7 +145,15 @@ function computer() {
     await page.locator('.tr-new textarea').fill('Fix the footer links'); await shot('1440-start-there'); await size(700, 800); assert.equal(await page.evaluate(() => document.querySelector('.tr-new').scrollWidth <= document.querySelector('.tr-new').clientWidth), true); await shot('700-start-there'); await size(1440, 900);
     const from = other.asked.length; await page.locator('.tr-new textarea').press('Enter'); await page.waitForFunction(() => document.activeElement?.getAttribute('data-linked') === 'there-new'); await mac.locator('[data-there="there-new"]').getByText('Fix the footer links', { exact: true }).waitFor(); await shot('1440-started-there');
     assert.deepEqual(other.asked.slice(from).filter((item) => ['/api/channel-add', '/api/channel-settings', '/api/control', '/api/chat'].includes(item.path)).map((item) => item.sent), [{ engine: 'codex', chat: true, directory: '/work/site' }, { sessionId: 'there-new', title: 'Fix the footer links', permissions: 'ask' }, { sessionId: 'there-new', control: 'start' }, { action: 'send', sessionId: 'there-new', runId: uuid('run-new'), text: 'Fix the footer links', images: [] }]);
+    // Undo last turn on its tile, asked again as the files there changed meanwhile; then a side question there, answered in its panel, added to the chat and closed.
+    const tile = page.locator('[data-linked="there-new"]'); other.say([{ sessionId: 'there-new', channel: 9, title: 'Fix the footer links', engine: 'codex', runId: uuid('run-new'), running: true, ready: true, attention: null, cols: null, rows: null, chat: true, directory: '/work/site', aside: true }]);
+    await tile.getByRole('button', { name: 'Undo last turn', exact: true }).click(); await tile.getByText("Put the files back as they were before CH9's last turn? 1 file changes.", { exact: true }).waitFor(); await shot('1440-undo-there'); await tile.getByRole('button', { name: 'Undo last turn', exact: true }).click();
+    await tile.getByText('The files changed since you were asked', { exact: false }).waitFor(); await tile.getByRole('button', { name: 'Undo last turn', exact: true }).click(); await tile.getByText('Files restored. The agent is told with your next message.', { exact: true }).waitFor(); await tile.getByRole('button', { name: 'Redo', exact: true }).waitFor();
+    await tile.getByRole('textbox', { name: 'Message to Codex', exact: true }).fill('/btw Which file is it in?'); await page.keyboard.press('Enter'); const aside = tile.getByRole('region', { name: 'Side question', exact: true });
+    await aside.getByText('Which file is it in?', { exact: true }).waitFor(); await aside.getByText('It is in footer.html.', { exact: true }).waitFor(); await fits('Side question'); await shot('1440-side-there');
+    const said = other.asked.length; await aside.getByRole('button', { name: 'Add to chat', exact: true }).click(); await aside.getByRole('button', { name: 'Close the side question', exact: true }).click(); await aside.waitFor({ state: 'detached' });
+    assert.deepEqual(other.asked.slice(said).filter((item) => ['/api/chat', '/api/aside'].includes(item.path)).map((item) => [item.path, item.sent.sessionId, item.sent.open ?? item.sent.action]), [['/api/chat', 'there-new', 'send'], ['/api/aside', 'there-new', false]]);
     await page.getByRole('button', { name: /^New channel/ }).first().click(); assert.equal(await page.getByLabel('Computer', { exact: true }).inputValue(), '', 'The next one starts here again'); assert.equal(await page.locator('.tr-new textarea').inputValue(), '');
-    console.log('PASS: another computer’s Bots on its tab (teams, rooms, what each bot is doing, a lesson, skills, pauses, four window sizes, the way back), a finished channel put away, its screen’s width, a channel there that needs the person, its bots under Needs you, its channels in the sidebar, and a channel started there from here.');
+    console.log('PASS: another computer’s Bots on its tab (teams, rooms, what each bot is doing, a lesson, skills, pauses, four window sizes, the way back), a finished channel put away, its screen’s width, a channel there that needs the person, its bots under Needs you, its channels in the sidebar, a channel started there from here, and Undo last turn and a side question on it.');
   } finally { await app?.close().catch(() => {}); other.server.closeAllConnections(); other.server.close(); await removeFolder(root); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

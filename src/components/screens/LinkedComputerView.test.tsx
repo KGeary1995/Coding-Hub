@@ -23,6 +23,14 @@ describe('a channel on another computer’s tab', () => {
     expect(tile(channel({ engine: 'custom' }))).toContain('aria-label="Agent terminal on MacBook"');
     const chat = tile(channel({ chat: true })); expect(chat).toContain('linked-chat'); expect(chat).not.toContain('chat is on MacBook');
   });
+  it('offers a side question where that computer says one can be asked, and shows the one open there', () => {
+    expect(tile(channel({ chat: true }))).not.toContain('aria-label="Side question"');
+    expect(tile(channel({ chat: true, aside: true }))).toContain('aria-label="Side question"');
+    const open = tile(channel({ chat: true, aside: true, side: { id: 'side-1', engine: 'claude', agent: 'Claude', runId: 'q1', status: 'running', error: null } }));
+    expect(open).toContain('Claude reads this conversation and the project'); expect(open).toContain('aria-label="Close the side question"');
+    // Out of reach, there is nobody to ask.
+    expect(renderToStaticMarkup(<LinkedTile computer={{ ...computer([]), connected: false }} channel={channel({ chat: true, aside: true })} />)).not.toContain('aria-label="Side question"');
+  });
   it('offers the whole conversation and a Round Table inside a Claude Code or Codex chat, and the conversation inside a Gemini chat', () => {
     const claude = tile(channel({ chat: true })); expect(claude).toContain('Whole conversation'); expect(claude).toContain('aria-label="Round Table: add Codex"');
     expect(tile(channel({ chat: true, engine: 'codex' }))).toContain('aria-label="Round Table: add Claude"');

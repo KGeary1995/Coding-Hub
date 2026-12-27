@@ -6,7 +6,7 @@ import { wireMenu } from '../../runtime/menu-keys';
 import { sideQuestion, type ChatEnvelope, type ChatImage, type ChatRequest } from '../../../shared/chat';
 import { joinFiles, joinMessages, MAX_FILES, splitFiles } from '../../../shared/attached-files';
 import { sendFile, takeFiles } from '../../runtime/attach-files';
-import type { ChannelTranscript, ChatReplay, RunContext } from '../../../shared/remote';
+import type { ChannelTranscript, ChatReplay, RemoteSide, RunContext } from '../../../shared/remote';
 import type { SeatEngine } from '../../../shared/types';
 import { applyChatEvent, chatAnswered, chatStarted, chatSuggestionUsed, chatWaiting, chatWorking, holdMessage, retryRemote, useChatStore } from '../../state/chat-store';
 import { AGENT, ChainBar, ChannelHistory, WatchOnly, followsBottom, declinesWithMessage, EMPTY, FileChips, joinsReply, SendAgain, type SeatThread, SuggestionBox, TableBar, takesSuggestion, useHint, useMergedThread, useSeatAnswers, WaitingMessage, currentStep, waitsForAnswer, workingText } from './ChatParts';
@@ -104,6 +104,8 @@ export interface RemoteChatProps {
   transcript?: () => Promise<ChannelTranscript>;
   /** Opens and closes a side question on this chat (on its computer), for a device that may write to it; offered while useRemoteSides says it can be asked. */
   aside?: (open: boolean) => Promise<void>;
+  /** What that computer says of side questions on this chat, in its tab on the desktop; the phone keeps it apart from the view (useRemoteSides). */
+  sides?: { can: boolean; side: RemoteSide | null };
   /** Reads how full a Claude Code chat's context is and when it last replied, for the offer to compact a long conversation left idle (IdleCompact). */
   context?: () => Promise<RunContext>;
 }
@@ -119,7 +121,7 @@ export function TableControls({ watchOnly, children }: { watchOnly?: string; chi
   if (!watchOnly) return <>{children}</>;
   return <fieldset className="table-locked" disabled aria-describedby="table-watch-only">{children}<p id="table-watch-only" className="chat-watch-only">{watchOnly}</p></fieldset>;
 }
-export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false, watchOnly, wake, transcript, context, aside }: RemoteChatProps) {
+export function RemoteChat({ sessionId, runId, engine, running, agentName, agentId, send, follow, keyOf = same, className = '', openTable, dictation = false, compact = false, watchOnly, wake, transcript, context, aside, sides }: RemoteChatProps) {
   const agent = (engine === 'custom' && agentName) || AGENT[engine];
   const [opening, setOpening] = useState(false); const [extras, setExtras] = useState(false);
   /** The phone's + menu (compact) works as every menu does: arrows, Escape back to +, a press outside closes it. */
@@ -152,7 +154,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   // Every seat's events are followed while the table is open.
   useEffect(() => follow && hiddenIds.length ? followSeats(follow, hiddenIds) : undefined, [hiddenKey, follow]);
   /** The side question open on this chat, its thread, and a question typed as `/btw …` that waits for the copy to run. */
-  const asks = useRemoteSides((state) => state.bySession[sessionId]); const side = aside ? asks?.side ?? null : null; const asideable = Boolean(aside && asks?.can && !table);
+  const kept = useRemoteSides((state) => state.bySession[sessionId]); const asks = sides ?? kept; const side = aside ? asks?.side ?? null : null; const asideable = Boolean(aside && asks?.can && !table);
   const sideThread = useChatStore((state) => side ? state.threads[keyOf(side.id)] ?? EMPTY : EMPTY); const [first, setFirst] = useState<{ question: string; /** The stopped side chat it was asked over, if one was still shown: not the one it is for. */ over?: string } | null>(null);
   const pending = first && side && side.id !== first.over ? first.question : '';
   useEffect(() => follow && side?.id ? follow(side.id) : undefined, [side?.id, follow === undefined]);
@@ -288,6 +290,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
       <div className="chat-input-row">
         {!compact && attachButton}
         {!compact && tableButton}
+        {!compact && asideable && !side && <button type="button" className="chat-icon" aria-label="Side question" title={`Side question: ask ${agent} something about this conversation without adding it (or type /btw and the question)`} onClick={() => void openSide()}><MessageCircleQuestion size={16} /></button>}
         {compact && <span className="chat-extras"><button ref={extrasButton} type="button" className="chat-icon" aria-label="Attach or add an agent" aria-expanded={extras} aria-haspopup="menu" disabled={!writable} onClick={() => setExtras((open) => !open)}><Plus size={18} /></button>
           {extras && <span ref={extrasMenu} className="chat-extras-menu" role="menu" aria-label="Attach or add an agent"><button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); file.current?.click(); }}><Paperclip size={16} aria-hidden="true" />Attach files</button>
             {asideable && !side && <button type="button" role="menuitem" className="quiet-button" onClick={() => { setExtras(false); void openSide(); }}><MessageCircleQuestion size={16} aria-hidden="true" />Side question</button>}

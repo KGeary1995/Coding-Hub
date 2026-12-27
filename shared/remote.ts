@@ -448,6 +448,10 @@ export type LinkedComputerRequest =
   | { action: 'linked-settings'; id: string; sessionId: string }
   /** Changes them there (RemoteChannelChange); answers the settings as they now are. */
   | { action: 'linked-change'; id: string; change: RemoteChannelChange }
+  /** Undo last turn there, as that channel's tile asks it (UndoAnswer); refused with UNDO_STALE once the files differ from the question. */
+  | { action: 'linked-undo'; id: string; request: import('./undo').UndoRequest }
+  /** Opens or closes a side question on a chat there; its messages then go by its own id (linked-chat). */
+  | { action: 'linked-aside'; id: string; sessionId: string; open: boolean }
   /** The person looked at that channel's tile here: its Done clears there, and on every device. */
   | { action: 'linked-seen'; id: string; sessionId: string };
 /** Live updates about linked computers for the desktop window. */
