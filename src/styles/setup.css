@@ -239,8 +239,9 @@
 .tools-checked { margin-top: 8px; }
 .tools-waiting .confirm-step { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
-/* One tool, beside the grid: each agent's copy with its switch and file, then the file's text. */
-.tools-details { position: sticky; top: 0; display: grid; gap: 10px; padding: 16px; border-radius: var(--tr-r-panel); background: var(--tr-card); border: 1px solid var(--tr-card-line); min-width: 0; }
+/* One tool, beside the grid: each agent's copy with its switch and file, then the file's text. A long file path wraps,
+   so it cannot push the switches out of the panel. */
+.tools-details { position: sticky; top: 0; display: grid; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; gap: 10px; padding: 16px; border-radius: var(--tr-r-panel); background: var(--tr-card); border: 1px solid var(--tr-card-line); min-width: 0; }
 .tools-details header { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
 .tools-details h3 { font: var(--tr-t-heading); color: var(--tr-fg-strong); overflow-wrap: anywhere; }
 .tools-details header small { font: var(--tr-t-small); color: var(--tr-fg-dim); }

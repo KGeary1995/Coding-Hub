@@ -13,6 +13,7 @@
 **Tools**
 
 - **Gemini CLI's skills.** **Settings → Tools** now lists them, each with a switch. Turning one off leaves out every skill of that name, in every project. It applies when a Gemini CLI channel next starts.
+- **A long file path stays inside the details.** It could widen them past the window's edge and push their switches out of sight.
 
 **Assistants**
 

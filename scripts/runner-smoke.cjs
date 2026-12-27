@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { encode, FrameReader, Kind, RUNNER_PROTOCOL } = require('../dist-electron/electron/services/runner/protocol.js');
 const { ensureKit, runnerPlace, runnerSecret, startRunner } = require('../dist-electron/electron/services/runner/kit.js');
+const { removeFolder } = require('./lib/cleanup.cjs');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-runner-smoke-'));
 const place = runnerPlace(root); const address = place.address; const secret = runnerSecret(place);
@@ -240,7 +241,7 @@ async function earlierRunner() {
   const until = Date.now() + 75000; while (alive(runner.pid) && Date.now() < until) await new Promise((wake) => setTimeout(wake, 500));
   if (alive(runner.pid)) throw new Error('The runner did not leave when idle.');
   console.log('the runner left by itself when idle');
-  fs.rmSync(root, { recursive: true, force: true });
+  await removeFolder(root);
   console.log('runner smoke passed');
 // Exits at once: a connection still open would hold a failed check until its job's time ran out.
 })().catch((error) => { console.error(error); process.exit(1); });

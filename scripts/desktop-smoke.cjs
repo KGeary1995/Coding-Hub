@@ -14,6 +14,8 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
 const { botChatSmoke } = require('./lib/bot-chat-smoke.cjs');
 const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
 
+/** The longest the whole run may take before it fails on its own. */
+const WATCHDOG_MS = 8 * 60000;
 (async () => {
   // Canonical long form: Windows temp paths can use 8.3 short names (RUNNER~1) that the app resolves.
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'coding-hub-desktop-')));
@@ -67,6 +69,17 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
   args.unshift('--user-data-dir=' + path.join(root, 'electron-profile'));
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
   let app;
+  // Two minutes on the Windows runner. It once stopped answering there until the job was cancelled, and the log went with
+  // it: past this it says what the window shows, closes the app and fails.
+  const watchdog = setTimeout(() => {
+    console.error(`desktop-smoke: no result after ${WATCHDOG_MS / 60000} minutes; stopping.`); process.exitCode = 1;
+    const within = (work) => Promise.race([Promise.resolve(work).catch(() => {}), new Promise((resolve) => setTimeout(resolve, 10000))]);
+    void (async () => {
+      const text = await within(app?.windows()[0]?.evaluate(() => document.body.innerText.slice(0, 4000)));
+      console.error('On screen when it stopped:\n' + (text ?? '(the window did not answer)'));
+      await within(app?.close()); process.exit(1);
+    })();
+  }, WATCHDOG_MS);
   const pids = [];
   try {
     app = await _electron.launch({ executablePath: require('electron'), args, env });
@@ -475,6 +488,9 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     // The project's CLAUDE.md is an Instructions row from This project; its text is read when it is chosen.
     await page.locator('.tools-row').filter({ has: page.locator('strong', { hasText: /^CLAUDE\.md$/ }) }).filter({ hasText: 'Project' }).first().locator('.tools-name').click();
     await page.waitForFunction(() => document.querySelector('.tools-details pre')?.textContent.includes('coding-hub-memory'));
+    // A long file path wraps in the details: it used to widen them past the window's edge, and the switches went with it.
+    const wide = await page.locator('.tools-details').evaluate((panel) => { const code = panel.querySelector('.ui-hint code'); code.textContent = '/' + 'a'.repeat(120); return [...panel.children].map((child) => Math.round(child.getBoundingClientRect().right - panel.getBoundingClientRect().right)).filter((past) => past > 0); });
+    assert.deepEqual(wide, [], 'Nothing in the details reaches past their edge');
     assert.deepEqual(await readFile(path.join(projects[0], '.git/index')), indexBeforeReview);
     await openView(page, 'Help & AI guide');
     await page.getByRole('heading', { name: 'How Trace works', exact: true }).waitFor();
@@ -779,6 +795,7 @@ const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
     } catch (probeError) { console.error('PTY probe failed:', probeError); }
     throw error;
   } finally {
+    clearTimeout(watchdog);
     await app?.close().catch(() => {});
     await removeFolder(root);
   }
