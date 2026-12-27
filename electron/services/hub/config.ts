@@ -249,12 +249,16 @@ export class ConfigService {
       }
     } catch (error) { result.warnings.push(error instanceof HubError ? error.message : `Cannot inspect ${file}.`); }
     // Skills, one level deep; of two with one name, the first of these folders is listed. A project's skills.json can
-    // leave out some by name (`exclude`), also of the computer's own (checked with `agy -p /skills`, agy 1.6.4, 2026-12-26).
+    // leave out some by their folder's name (`exclude`), also of the computer's own. The computer's skills.json does so in
+    // every project, plugins' and projects' skills too: that is each skill's switch here (`agy -p /skills`, agy 1.6.4, 2026-12-26).
+    const chosen = path.join(root, 'skills.json'); let own: ReturnType<typeof readConfig> | null = null; try { own = readConfig(chosen); } catch (error) { result.warnings.push(error instanceof HubError ? error.message : `Cannot inspect ${chosen}.`); }
+    const off = new Set<unknown>(Array.isArray(own?.data.exclude) ? own.data.exclude : []);
+    const switched = (id: string | null, name: string) => { const skill = id && result.extensions.find((item) => item.id === id); if (!skill || !own) return; skill.enabled = !off.has(name); this.handles.set(id, { file: chosen, engine: 'gemini', scope: 'user', directory, hash: own.hash, slot: name, kind: 'skill' }); };
     const folders = [...(directory ? AGY_PROJECT_ROOTS.map((name) => ({ scope: 'project' as const, folder: path.join(directory, name, 'skills') })) : []),
       ...[path.join(root, 'skills'), path.join(root, '..', 'antigravity-cli', 'skills'), path.join(this.home, '.agents', 'skills')].map((folder) => ({ scope: 'user' as const, folder }))];
     const left = new Set<string>(); if (directory) for (const name of AGY_PROJECT_ROOTS) try { const { exclude } = readConfig(path.join(directory, name, 'skills.json')).data; if (Array.isArray(exclude)) for (const skill of exclude) if (typeof skill === 'string') left.add(skill); } catch { /* Not readable: agy reads nothing from it either. */ }
     for (const { scope, folder } of folders) try {
-      for (const entry of fs.readdirSync(folder, { withFileTypes: true }).slice(0, 200)) if (entry.isDirectory() && !left.has(entry.name) && inspect(path.join(folder, entry.name, 'SKILL.md'), 'gemini', scope, 'skill', entry.name)) left.add(entry.name);
+      for (const entry of fs.readdirSync(folder, { withFileTypes: true }).slice(0, 200)) if (entry.isDirectory() && !left.has(entry.name)) { const id = inspect(path.join(folder, entry.name, 'SKILL.md'), 'gemini', scope, 'skill', entry.name); if (id) { left.add(entry.name); switched(id, entry.name); } }
     } catch { /* No skills there. */ }
     const switches = path.join(root, 'config.json'); let state: ReturnType<typeof readConfig> | null = null; try { state = readConfig(switches); } catch (error) { result.warnings.push(error instanceof HubError ? error.message : `Cannot inspect ${switches}.`); }
     let plugins: fs.Dirent[] = []; try { plugins = fs.readdirSync(path.join(root, 'plugins'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).slice(0, 100); } catch { /* No plugins. */ }
@@ -292,7 +296,8 @@ export class ConfigService {
     if (request.action === 'toggle-extension') {
       if (source.kind === 'server') throw new HubError('CONFIG_REFERENCE', 'Invalid extension reference.');
       updateConfig(source.file, source.hash, (data) => {
-        if (source.kind === 'skill') { data.skills ??= {}; data.skills.config ??= []; const match = data.skills.config.find((s: ObjectMap) => s.path === source.slot); if (match) match.enabled = request.enabled; else data.skills.config.push({ path: source.slot, enabled: request.enabled }); }
+        if (source.kind === 'skill' && source.engine === 'gemini') { const others = (Array.isArray(data.exclude) ? data.exclude : []).filter((name: unknown) => name !== source.slot); data.exclude = request.enabled ? others : [...others, source.slot]; }
+        else if (source.kind === 'skill') { data.skills ??= {}; data.skills.config ??= []; const match = data.skills.config.find((s: ObjectMap) => s.path === source.slot); if (match) match.enabled = request.enabled; else data.skills.config.push({ path: source.slot, enabled: request.enabled }); }
         else if (source.engine === 'claude') { data.enabledPlugins ??= {}; data.enabledPlugins[source.slot] = request.enabled; }
         else { data.plugins ??= {}; data.plugins[source.slot] ??= {}; data.plugins[source.slot].enabled = request.enabled; }
       }); return;

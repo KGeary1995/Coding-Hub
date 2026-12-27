@@ -1,5 +1,28 @@
 ## What's new
 
+1.111.0 brings undo and side questions to a linked computer's channels, and gives each of Gemini CLI's skills its own switch.
+
+**Channels**
+
+- **Restart to get what's new leaves working agents alone.** It could stop an agent that was working if you had not read its last reply. This is fixed on the computer and on the phone.
+
+**Linked computers**
+
+- **Undo last turn and side questions.** A linked computer's tab now has both for its channels, as your own channels do. Gemini CLI has undo there, but no side questions, because it cannot copy a conversation. Update Trace on both computers.
+
+**Tools**
+
+- **Gemini CLI's skills.** **Settings → Tools** now lists them, each with a switch. Turning one off leaves out every skill of that name, in every project. It applies when a Gemini CLI channel next starts.
+
+**Assistants**
+
+- **Your yes covers one project.** If a stopped channel moves to another project while an assistant waits for your answer, your yes no longer starts it there.
+- **Two new channels at once.** When an assistant asked for two channels at the same time, one could be left stopped.
+- **One more kind of password is hidden.** A Basic sign-in header is now always blanked before an assistant sees it.
+- **Restoring a backup keeps assistants connected.** It used to turn the Trace connector off.
+
+**Not tested yet.** Undo and side questions between two real computers, and these changes with real agents: the checks used stand-ins. Turning a skill off was checked against Gemini CLI's own list of skills.
+
 1.110.0 lets you undo a turn, ask a side question and change another computer's channels from your phone.
 
 **Phone**

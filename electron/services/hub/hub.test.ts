@@ -169,11 +169,19 @@ describe('Gemini CLI skills (agy 1.6.4)', () => {
       fs.writeFileSync(path.join(project, '.agents', 'skills.json'), JSON.stringify({ exclude: ['left-out', 7], entries: [] }));
       const service = new ConfigService(root, path.join(root, '.claude'), path.join(root, '.codex')); const inventory = service.inventory(project);
       const listed = inventory.extensions.filter((e) => e.engine === 'gemini' && e.kind === 'skill'); const deck = inventory.extensions.find((e) => e.name === 'deck')!;
-      expect(listed.map((e) => [e.name, e.enabled, e.origin, e.parent === deck.id]).sort()).toEqual([['cli-only', null, 'gemini-computer', false], ['deploy', null, 'gemini-project', false], ['lint', null, 'gemini-project', false], ['notes', null, 'gemini-computer', false], ['shared', null, 'gemini-computer', false], ['slides', null, 'gemini-computer', true]]);
+      expect(listed.map((e) => [e.name, e.enabled, e.origin, e.parent === deck.id]).sort()).toEqual([['cli-only', true, 'gemini-computer', false], ['deploy', true, 'gemini-project', false], ['lint', true, 'gemini-project', false], ['notes', true, 'gemini-computer', false], ['shared', true, 'gemini-computer', false], ['slides', null, 'gemini-computer', true]]);
       // Codex reads ~/.agents too, and has its own switch: what the project leaves out for Gemini CLI stays for Codex.
       expect(inventory.extensions.filter((e) => e.engine === 'codex' && e.kind === 'skill').map((e) => [e.name, e.enabled]).sort()).toEqual([['deploy', true], ['left-out', true], ['shared', true]]);
-      // agy has no switch for one skill, so there is nothing to change by its id.
-      expect(() => service.mutate({ action: 'toggle-extension', id: listed[0].id, enabled: false })).toThrow(/Refresh/);
+      // Its switch: the computer's skills.json, made when first needed; what else is in it stays. A plugin's skill goes with its plugin.
+      const file = path.join(gemini, 'config', 'skills.json'); const of = (name: string, at: string | null = project) => service.inventory(at).extensions.find((e) => e.engine === 'gemini' && e.kind === 'skill' && e.name === name)!; const kept = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect(fs.existsSync(file)).toBe(false); expect(() => service.mutate({ action: 'toggle-extension', id: listed.find((e) => e.name === 'slides')!.id, enabled: false })).toThrow(/Refresh/);
+      service.mutate({ action: 'toggle-extension', id: of('shared').id, enabled: false }); expect(kept()).toEqual({ exclude: ['shared'] }); expect([of('shared').enabled, of('shared', null).enabled, of('notes').enabled]).toEqual([false, false, true]);
+      // Only for Gemini CLI: Codex, which reads the same file, keeps it on.
+      expect(service.inventory(project).extensions.find((e) => e.engine === 'codex' && e.name === 'shared')!.enabled).toBe(true);
+      fs.writeFileSync(file, JSON.stringify({ exclude: ['shared', 'theirs', 7], entries: [{ path: '/elsewhere' }] })); const stale = of('deploy').id; service.mutate({ action: 'toggle-extension', id: of('shared').id, enabled: true }); expect(kept()).toEqual({ exclude: ['theirs', 7], entries: [{ path: '/elsewhere' }] });
+      expect(() => service.mutate({ action: 'toggle-extension', id: stale, enabled: false })).toThrow(/changed/);
+      // One Trace cannot read is never written over: no switch, and a line that says so.
+      fs.writeFileSync(file, '{oops'); expect(of('shared').enabled).toBeNull(); expect(() => service.mutate({ action: 'toggle-extension', id: of('shared').id, enabled: false })).toThrow(/Refresh/); expect(service.inventory(project).warnings.join()).toContain('skills.json'); expect(fs.readFileSync(file, 'utf8')).toBe('{oops'); fs.rmSync(file);
       // Without a project, only the computer's: nothing is left out.
       expect(service.inventory(null).extensions.filter((e) => e.engine === 'gemini' && e.kind === 'skill' && !e.parent).map((e) => e.name).sort()).toEqual(['cli-only', 'deploy', 'left-out', 'notes', 'shared']);
     } finally { if (before === undefined) delete process.env.CODING_HUB_GEMINI_HOME; else process.env.CODING_HUB_GEMINI_HOME = before; }
