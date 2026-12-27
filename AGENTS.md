@@ -79,6 +79,7 @@ Before you call a change done, run `typecheck`, `test` and the smoke test neares
 8. **Platforms:** Windows `kill()` takes no signal. Stop process trees with `stop-process.ts`. Never signal PID 0. Never use `taskkill /T`: it reads the tree from parent IDs alone and can end Trace itself (`electron/services/cli/windows-tree.ts`).
 9. **Long-running jobs** must block updates and backups (`hasSessions`, `readyForBackup` in `main.ts`).
 10. **Match the code style:** dense lines, short `/** … */` comments that explain why, named exports, plain-sentence UI text ("Trace", "channels").
+11. **Same change everywhere.** Every change made for Claude Code must also be made for Codex and Gemini CLI in the same piece of work. If one has no equivalent, find another way or say plainly what differs.
 
 ## Releasing (summary)
 
