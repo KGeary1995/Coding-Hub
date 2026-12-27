@@ -84,6 +84,7 @@ describe('Gemini CLI models', () => {
     expect(parseGeminiModels('Fetching available models...\r\ngemini-4-neon-high\tGemini 4 Neon (High)\r\ngemini-4-argon-high\tGemini 4 Argon (High)\r\n\r\n')).toEqual([{ model: 'gemini-4-neon-high', displayName: 'Gemini 4 Neon (High)' }, { model: 'gemini-4-argon-high', displayName: 'Gemini 4 Argon (High)' }]);
   });
   it('leaves out IDs that could be read as flags, and repeats', () => {
+    expect(parseGeminiModels('gemini-4-carbon-xhigh\tGemini Carbon (XHigh)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\n')).toEqual([{ model: 'gemini-4-carbon-xhigh', displayName: 'Gemini 4 Carbon (Extra High)' }, { model: 'gemini-pro-orchestrator', displayName: 'Orchestrator (Carbon)' }]);
     expect(parseGeminiModels('--yolo\tBad\nok-model\tOK\nok-model\tAgain\n')).toEqual([{ model: 'ok-model', displayName: 'OK' }]);
   });
 });

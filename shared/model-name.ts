@@ -35,7 +35,8 @@ export const DEFAULT_MODEL = 'Default model';
 
 /**
  * A model id as people say it: "claude-opus-5-5" → "Opus 5.5", "claude-haiku-5-5-20260101" → "Haiku 5.5",
- * "gpt-6.1-sol" → "GPT-6.1 Sol", "opus" → "Opus", "sonnet[1m]" → "Sonnet (1M)". Anything else is shown as it is.
+ * "gpt-6.1-sol" → "GPT-6.1 Sol", "gemini-4-carbon-medium" → "Gemini 4 Carbon (Medium)", "opus" → "Opus", "sonnet[1m]" →
+ * "Sonnet (1M)". Anything else is shown as it is.
  */
 export function modelLabel(id: string): string {
   const value = id.trim(); if (!value) return value;
@@ -43,6 +44,8 @@ export function modelLabel(id: string): string {
   if (claude) return `${capital(claude[1].toLowerCase())} ${claude[2]}${claude[3] ? `.${claude[3]}` : ''}${claude[4] ? ' (1M)' : ''}`;
   const gpt = /^gpt-([\d.]+)(?:-([a-z][\w-]*))?$/i.exec(value);
   if (gpt) return `GPT-${gpt[1]}${gpt[2] ? ' ' + gpt[2].toLowerCase().split('-').map(capital).join(' ') : ''}`;
+  const gemini = /^gemini-(\d[\d.]*(?:-[a-z]+)+?|[a-z]+?)(?:-(low|medium|high|xhigh|max))?$/i.exec(value);
+  if (gemini) return `Gemini ${gemini[1].toLowerCase().split('-').map(capital).join(' ')}${gemini[2] ? ` (${effortLabel(gemini[2].toLowerCase())})` : ''}`;
   const alias = /^(opus|sonnet|haiku|fable)(\[1m\])?$/i.exec(value); if (alias) return `${capital(alias[1].toLowerCase())}${alias[2] ? ' (1M)' : ''}`;
   return value;
 }

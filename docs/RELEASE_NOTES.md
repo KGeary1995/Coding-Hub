@@ -1,5 +1,14 @@
 ## What's new
 
+1.114.0 shows when a model or effort you change during a reply begins to count, for Claude Code, Codex and Gemini.
+
+**Chats**
+
+- **See when a change begins.** Change the model or effort while an agent replies, and "from your next message" shows beside the button until it counts. The chat then says it once: "Now using GPT-6 Sol, Medium." Change it back before then, and nothing is said.
+- **When that is.** Another Claude model begins at the reply's next step, another Claude effort with your next message. Codex and Gemini take both with your next message. Claude's tip said that both began at the next step.
+- **In a narrow tile** the words beside the button are left out, so the message box keeps its room. The button's tip and the line in the chat still say it.
+- **Gemini's models have proper names.** "Gemini 4 Carbon" instead of "gemini-4-carbon", the same on the button, in the lists and on your phone.
+
 1.113.1 makes a Claude Code bot set to Ask keep to it when it runs on its own.
 
 **Bots**

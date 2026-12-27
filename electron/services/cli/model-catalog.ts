@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { homedir } from 'node:os';
 import { z } from 'zod';
 import { StringDecoder } from 'node:string_decoder';
-import { isClaudeEffort, defaultReasoning, effortLabel, modelChoices, type ModelChoice } from '../../../shared/model-name';
+import { isClaudeEffort, defaultReasoning, effortLabel, modelChoices, modelLabel, type ModelChoice } from '../../../shared/model-name';
 import type { ClaudeModelCatalog, CodexDefaults, CodexModelCatalog, GeminiModelCatalog } from '../../../shared/workbench';
 import { findExecutable, freshHostEnvironment, probeCLI } from './discovery';
 import { atLeast } from './attention';
@@ -240,5 +240,6 @@ export class ModelCatalog {
 export function parseGeminiModels(output: string): GeminiModelCatalog['models'] {
   const models = new Map<string, string>();
   for (const line of output.split(/\r?\n/)) { const [id, name] = line.split('\t'); const model = id?.trim() ?? ''; if (name !== undefined && identifier.safeParse(model).success && !models.has(model)) models.set(model, name.trim().slice(0, 300) || model); }
-  return [...models].slice(0, 1000).map(([model, displayName]) => ({ model, displayName }));
+  // Named from the ID, as the chat's button and a phone name it (agy leaves the 4 out: "Gemini Carbon (XHigh)"); one Trace cannot name keeps agy's name.
+  return [...models].slice(0, 1000).map(([model, name]) => ({ model, displayName: modelLabel(model) === model ? name : modelLabel(model) }));
 }

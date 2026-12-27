@@ -17,7 +17,8 @@ it('names models the way people say them', () => {
 it('puts the reported effort next to the Chat model once and omits missing or malformed levels', () => {
   expect(chatModelLabel('gpt-6.3-astra', effortLabel('high'), false)).toBe('GPT-6.3 Astra | High');
   expect(chatModelLabel('claude-opus-5-5', effortLabel('xhigh'), false)).toBe('Opus 5.5 | Extra High');
-  expect(chatModelLabel('gemini-4-neon-high', '', true)).toBe('gemini-4-neon | High');
+  expect(chatModelLabel('gemini-4-neon-high', '', true)).toBe('Gemini 4 Neon | High');
+  expect(modelLabel('gemini-4-carbon-xhigh')).toBe('Gemini 4 Carbon (Extra High)'); expect(modelLabel('gemini-helium-low')).toBe('Gemini Helium (Low)'); expect(modelLabel('gemini-3.5-flash-lite')).toBe('Gemini 3.5 Flash Lite'); expect(modelLabel('gemini-pro-orchestrator-neon')).toBe('gemini-pro-orchestrator-neon');
   expect(chatModelLabel('custom-high', '', false)).toBe('custom-high');
   expect(chatModelLabel('', effortLabel(null), false)).toBe('Default model');
   expect(effortLabel('high\nlow')).toBe('');

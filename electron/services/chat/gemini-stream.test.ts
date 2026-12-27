@@ -56,7 +56,7 @@ describe('another model chosen for a Gemini chat that runs', () => {
     feed({ jsonrpc: '2.0', id: prompts(written)[0].id, result: { stopReason: 'end_turn' } });
     expect(sets()).toHaveLength(2); expect(sets()[1]).toMatchObject({ params: { modelId: 'gemini-4-argon-low' } }); expect(prompts(written)).toHaveLength(1);
     feed({ jsonrpc: '2.0', id: sets()[1].id, result: {} }); expect(events.at(-1)).toEqual({ type: 'model', model: 'gemini-4-argon-low' }); expect(prompts(written)).toHaveLength(1);
-    feed(report('low')); expect(prompts(written)).toHaveLength(2); expect(events.at(-1)).toEqual({ type: 'notice', text: 'Now using gemini-4-argon, Low.' });
+    feed(report('low')); expect(prompts(written)).toHaveLength(2); expect(events.at(-1)).toEqual({ type: 'notice', text: 'Now using Gemini 4 Argon, Low.' });
     // Said once, not with every message on it.
     feed({ jsonrpc: '2.0', id: prompts(written)[1].id, result: { stopReason: 'end_turn' } }); stream.send('Third', []); expect(events.filter((event) => event.type === 'notice')).toHaveLength(1);
   });
