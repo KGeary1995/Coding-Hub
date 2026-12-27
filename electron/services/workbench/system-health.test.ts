@@ -76,6 +76,14 @@ describe('the monitor', () => {
     pass(500); await health.read('live'); expect(reader.read).toHaveBeenCalledTimes(1); pass(2000); await health.read('live'); expect(reader.read).toHaveBeenCalledTimes(2); expect(reader.programs).toHaveBeenCalledTimes(1);
     pass(2000); await health.read('live'); expect(reader.programs).toHaveBeenCalledTimes(2);
   });
+  it('keeps the last list for a minute when a busy computer gives none in time, and shares the processor over the whole gap', async () => {
+    const { health, state, pass } = monitor(); const list = (time: number): Programs => ({ rows: [row(100, 1, 40, 'claude', time)], slowedByHeat: false }); const none: Programs = { rows: [], slowedByHeat: null };
+    // `read` starts a list and does not wait for a later one: asked twice, the second sees it.
+    const next = async (programs: Programs, ms: number) => { state.programs = programs; pass(ms); await health.read('live'); await Promise.resolve(); return (await health.read('live')).uses; };
+    state.programs = list(1000); expect((await health.read('live')).uses).toHaveLength(1);
+    expect(await next(none, 10_000)).toMatchObject([{ id: 'claude', memory: 40 }]); expect(await next(list(9000), 10_000)).toMatchObject([{ id: 'claude', cpu: 10 }]);
+    expect(await next(none, 50_000)).toHaveLength(1); expect(await next(none, 20_000)).toEqual([]); expect(await next(list(9000), 10_000)).toHaveLength(1);
+  });
   it('changes its level once two readings agree', async () => {
     const { health, state, pass } = monitor(); await health.sample(); state.reading = reading({ pressure: 2 }); pass(30_000); await health.sample(); expect(health.current).toBe('fine'); pass(30_000); await health.sample(); expect(health.current).toBe('low');
     state.reading = reading(); pass(30_000); await health.sample(); expect(health.current).toBe('low'); pass(30_000); await health.sample(); expect(health.current).toBe('fine');

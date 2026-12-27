@@ -10,6 +10,10 @@
 - **Not sent twice on a doubt.** If Discord gives no clear answer, the notice is not sent again, and the run's record says so.
 - **For Claude Code and Codex bots.** Gemini and custom agent bots' routines wait until Trace is open, as before. Notices start once the background helper has been started anew: restart the computer after this update. They have not been tried on the real Discord yet.
 
+**System health**
+
+- **The channels stay listed on a busy computer.** When the computer was too busy to list its programs in 5 seconds, the page showed no channels at all. Trace now waits up to 15 seconds and keeps the last list for a minute.
+
 **Freezes**
 
 - **A better record.** When Trace stops responding for a moment, its record now says how much of that time it was working. A low number means it was waiting, for the disk or for memory.

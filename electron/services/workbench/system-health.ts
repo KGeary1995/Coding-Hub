@@ -82,13 +82,15 @@ export function parseWindows(text: string): { rows: ProcessRow[]; swap: number |
 }
 
 /* ---- The readers ---- */
-const run = (file: string, args: string[]) => new Promise<string>((resolve) => execFile(file, args, { windowsHide: true, timeout: 5000, maxBuffer: 4 * MB, env: { ...process.env, LC_ALL: 'C' } }, (error, stdout) => resolve(error ? '' : stdout)));
+/** How long the list of programs may take: about a second, and many more on a computer short of memory or hard at work. */
+const LIST_MS = 15_000;
+const run = (file: string, args: string[], timeout = 5000) => new Promise<string>((resolve) => execFile(file, args, { windowsHide: true, timeout, maxBuffer: 4 * MB, env: { ...process.env, LC_ALL: 'C' } }, (error, stdout) => resolve(error ? '' : stdout)));
 export class MacReader implements HealthReader {
   async read(): Promise<Reading> {
     const [memory, system, graphics] = await Promise.all([run('/usr/bin/vm_stat', []), run('/usr/sbin/sysctl', ['vm.swapusage', 'kern.memorystatus_vm_pressure_level']), run('/usr/sbin/ioreg', ['-r', '-d', '1', '-w', '0', '-c', 'IOAccelerator'])]);
     const pressure = /pressure_level: (\d+)/.exec(system); return { used: parseVmStat(memory), swap: parseSwap(system), pressure: pressure ? Number(pressure[1]) : null, graphics: parseIoreg(graphics) };
   }
-  async programs(): Promise<Programs> { const [list, heat] = await Promise.all([run('/usr/bin/top', ['-l', '1', '-stats', 'pid,ppid,mem,time,command']), run('/usr/bin/pmset', ['-g', 'therm'])]); return { rows: parseTop(list), slowedByHeat: parseTherm(heat) }; }
+  async programs(): Promise<Programs> { const [list, heat] = await Promise.all([run('/usr/bin/top', ['-l', '1', '-stats', 'pid,ppid,mem,time,command'], LIST_MS), run('/usr/bin/pmset', ['-g', 'therm'])]); return { rows: parseTop(list), slowedByHeat: parseTherm(heat) }; }
   rest() { /* Nothing is kept open. */ }
 }
 export class WindowsReader implements HealthReader {
@@ -107,7 +109,7 @@ export class WindowsReader implements HealthReader {
       const done = (answer: string) => { clearTimeout(timer); shell.stdout.off('data', heard); shell.off('error', lost); shell.off('exit', lost); resolve(answer); };
       const lost = () => { if (this.shell === shell) this.shell = null; done(''); };
       const heard = (chunk: string) => { text += chunk; if (/(^|\n)end\r?\n$/.test(text)) done(text); };
-      const timer = setTimeout(() => { this.rest(); done(''); }, 15_000);
+      const timer = setTimeout(() => { this.rest(); done(''); }, LIST_MS);
       shell.stdout.on('data', heard); shell.on('error', lost); shell.on('exit', lost); shell.stdin.on('error', () => {}); shell.stderr.resume(); shell.stdin.write(`${what}\n`);
     });
   }
@@ -167,9 +169,11 @@ export function freezesOf(stalls: StallRecord[], since: number, lowAt: (time: nu
 
 type Kept = HealthPoint & { low: boolean };
 export interface HealthDependencies { tracked(): Tracked[]; stalls(): StallRecord[]; /** The disk of this folder is the one shown. */ folder: string; now?: () => number; cores?: number; total?: number }
+/** How long the last list of programs stands in for ones that did not come. */
+const KEPT_MS = 60_000;
 export class SystemMonitor {
   private points: Kept[] = []; private last: Reading | null = null; private cpu: { idle: number; all: number } | null = null; private cpuNow: number | null = null; private level: HealthLevel = 'fine'; private next: HealthLevel | null = null;
-  private programs: Programs | null = null; private uses: HealthUse[] = []; private times = new Map<number, number>(); private listedAt = 0; private asked = 0;
+  private programs: Programs | null = null; private uses: HealthUse[] = []; private times = new Map<number, number>(); private listedAt = 0; private heardAt = 0; private asked = 0;
   private reading: Promise<void> | null = null; private listing: Promise<void> | null = null; private timer: ReturnType<typeof setInterval> | null = null; private now: () => number; private cores: number; private total: number;
   constructor(private deps: HealthDependencies, private reader: HealthReader = healthReader()) { this.now = deps.now ?? Date.now; this.cores = deps.cores ?? (os.cpus().length || 1); this.total = deps.total ?? Math.round(os.totalmem() / MB); }
   start() { this.stop(); void this.sample(); this.timer = setInterval(() => { if (this.asked && this.now() - this.asked > LEFT_MS) { this.asked = 0; this.reader.rest(); } void this.sample(); }, BACKGROUND_MS); this.timer.unref?.(); }
@@ -183,7 +187,7 @@ export class SystemMonitor {
   /** Joined by whoever asks while one is under way. */
   sample(): Promise<void> {
     return this.reading ??= this.reader.read().then((reading) => {
-      const at = this.now(); this.processor(); this.last = reading; const graphics = reading.graphics ?? (at - this.listedAt < 2 * PROCESS_MS ? this.programs?.graphics : null) ?? null; const level = levelOf(reading.used, this.total, reading.pressure);
+      const at = this.now(); this.processor(); this.last = reading; const graphics = reading.graphics ?? (at - this.heardAt < 2 * PROCESS_MS ? this.programs?.graphics : null) ?? null; const level = levelOf(reading.used, this.total, reading.pressure);
       // Twice in a row before it changes, so the word in the sidebar does not flicker; the first reading counts at once.
       if (!this.points.length || level === this.next) this.level = level; this.next = level;
       this.points.push({ at, memory: reading.used, cpu: this.cpuNow, gpu: graphics?.percent ?? null, vram: graphics?.used ?? null, low: level === 'low' }); this.thin(at);
@@ -196,8 +200,10 @@ export class SystemMonitor {
   }
   private list(): Promise<void> {
     return this.listing ??= this.reader.programs().then((programs) => {
-      const at = this.now(); if (!programs.rows.length) { this.listedAt = at; this.programs = programs; this.uses = []; return; }
-      this.uses = usesOf(programs.rows, this.deps.tracked(), this.times, this.listedAt ? at - this.listedAt : 0, this.cores); this.times = new Map(programs.rows.flatMap((row) => row.time === null ? [] : [[row.pid, row.time] as const])); this.programs = programs; this.listedAt = at;
+      const at = this.now(); this.listedAt = at;
+      // No answer (a computer too busy to give one in time): the last list stays for a while, as it was, rather than an empty page.
+      if (!programs.rows.length) { if (!this.programs || at - this.heardAt > KEPT_MS) { this.programs = programs; this.uses = []; } return; }
+      this.uses = usesOf(programs.rows, this.deps.tracked(), this.times, this.heardAt ? at - this.heardAt : 0, this.cores); this.times = new Map(programs.rows.flatMap((row) => row.time === null ? [] : [[row.pid, row.time] as const])); this.programs = programs; this.heardAt = at;
     }).catch(() => {}).finally(() => { this.listing = null; });
   }
   async read(range: HealthRange): Promise<SystemHealth> {
