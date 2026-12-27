@@ -52,16 +52,16 @@ function computer() {
     if (url.pathname === '/api/control') { made.say(listed.map((item) => item.sessionId === sent.sessionId ? { ...item, running: true, runId: uuid('run-new') } : item)); return answer(200, { ok: true }); }
     if (url.pathname === '/api/chat') {
       answer(200, { ok: true }); if (sent.sessionId !== 'side-1' || sent.action !== 'send') return;
-      for (const event of [{ type: 'user', text: sent.text, images: 0 }, { type: 'assistant', messageId: 'a1', blocks: [{ type: 'text', text: 'It is in footer.html.' }] }, { type: 'done', isError: false, error: null }]) made.chat('side-1', 'side-run', event); return;
+      for (const event of [{ type: 'user', text: sent.text, images: 0 }, { type: 'assistant', messageId: 'a1', blocks: [{ type: 'text', text: 'It is in footer.html.' }] }, { type: 'done', isError: false, error: null }]) made.chat('side-1', uuid('run-side'), event); return;
     }
     // Undo last turn there: the files change once between its question and the answer to it.
     if (url.pathname === '/api/undo') {
-      const status = (more) => ({ sessionId: sent.sessionId, available: true, canUndo: false, canRedo: false, ...more }); made.undone ??= sent.sessionId === 'there-new' ? 0 : -1;
+      const status = (more) => ({ sessionId: sent.sessionId, available: true, canUndo: false, canRedo: false, ...more }); made.undone ??= 0;
       if (sent.sessionId !== 'there-new') return answer(200, status({})); if (sent.action === 'undo-status') return answer(200, status(made.undone > 1 ? { canRedo: true } : { canUndo: true }));
       if (sent.action === 'undo-preview') return answer(200, { files: 1 + made.undone, others: [], token: String(made.undone).repeat(64) });
       made.undone += 1; return made.undone === 1 ? answer(409, { error: 'The files changed.', code: 'UNDO_STALE' }) : answer(200, { files: 2, status: status({ canRedo: true }) });
     }
-    if (url.pathname === '/api/aside') { made.say(listed.map((item) => { const { side: _side, ...rest } = item; return item.sessionId === sent.sessionId && sent.open ? { ...rest, side: { id: 'side-1', engine: 'codex', agent: 'Codex', runId: 'side-run', status: 'running', error: null } } : rest; })); return answer(200, { ok: true }); }
+    if (url.pathname === '/api/aside') { made.say(listed.map((item) => { const { side: _side, ...rest } = item; return item.sessionId === sent.sessionId && sent.open ? { ...rest, side: { id: 'side-1', engine: 'codex', agent: 'Codex', runId: uuid('run-side'), status: 'running', error: null } } : rest; })); return answer(200, { ok: true }); }
     if (url.pathname === '/api/bot-room') return answer(200, room(url.searchParams.get('team')));
     if (url.pathname === '/api/bot-room-send') { messages.push({ kind: 'person', id: uuid(`p${messages.length}`), at: ago(0), text: sent.text, ask: sent.text }); return answer(200, room(sent.team)); }
     if (url.pathname === '/api/bot-room-stop') { messages.find((item) => item.id === sent.work).state = 'stopped'; return answer(200, { ...room(sent.team), stopped: { running: true, waiting: 0 } }); }
