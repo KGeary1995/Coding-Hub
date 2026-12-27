@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chosenTable, leadSeat, listTable, type RemoteTableOpen } from './remote-tables';
+import { chosenTable, leadSeat, listTable, startedSeats, type RemoteTableOpen } from './remote-tables';
 import { remoteTableOpenSchema, remoteTablesSchema } from './remote-tables-schema';
 import { BUILT_IN_PRESETS, type TablePreset } from './table-seats';
 
@@ -24,6 +24,12 @@ describe('a Round Table chosen on another device', () => {
     const hierarchy = BUILT_IN_PRESETS[1]; const seats = hierarchy.seats.map(({ engine, model }, from) => ({ from, engine, model }));
     const table = chosenTable(presets, open({ table: 'hierarchy', rounds: 0, driver: undefined, seats })) as TablePreset; expect(table).toEqual({ ...hierarchy, rounds: 1 });
     for (const other of [seats.slice(0, 2), [...seats, { engine: 'codex' as const, model: '' }], [seats[1], seats[0], seats[2]]]) expect(chosenTable(presets, open({ table: 'hierarchy', seats: other }))).toBe('A hierarchy’s seats are added and removed on the computer.');
+  });
+  it('starts every seat but the one that leads, whose chat already runs and may be of an agent switched off since', () => {
+    expect(startedSeats(presets, open()).map((seat) => seat.engine)).toEqual(['codex', 'custom']);
+    const builder: TablePreset = { ...BUILT_IN_PRESETS[1], id: 'builder', seats: [{ engine: 'codex', model: '', duties: ['plan'] }, { engine: 'claude', model: '', duties: ['build'] }] };
+    expect(startedSeats([builder], open({ table: 'builder', seats: builder.seats.map(({ engine, model }, from) => ({ from, engine, model })) })).map((seat) => seat.engine)).toEqual(['codex']);
+    expect(startedSeats(presets, open({ table: 'gone' }))).toHaveLength(3);
   });
   it('is refused when the table is gone or has changed since it was listed', () => {
     expect(chosenTable(presets, open({ table: 'gone' }))).toMatch(/no longer on this computer/);

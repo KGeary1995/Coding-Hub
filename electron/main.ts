@@ -109,7 +109,7 @@ import { RepositoryGit } from './services/repository/git';
 import { HubService } from './services/hub/service';
 import { BUILT_IN_PRESETS } from '../shared/table-seats';
 import { remoteTableOpenSchema } from '../shared/remote-tables-schema';
-import { listTable, type RemoteTableAgent, type RemoteTableOpen, type RemoteTables } from '../shared/remote-tables';
+import { listTable, startedSeats, type RemoteTableAgent, type RemoteTableOpen, type RemoteTables } from '../shared/remote-tables';
 import { asideSchema, botActionSchema, channelChangeSchema, phoneSettingsSchema, RemoteServer, undoSchema } from './services/remote/remote-server';
 import { folderKey, MAX_REMOTE_PROJECTS } from './services/remote/project-folders';
 import { remoteGuard } from './services/remote/remote-guard';
@@ -1326,6 +1326,7 @@ function startWork(start: RemoteStart): Promise<void> {
   const off = engineOffRefusal(engineUse(), start.engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
   return askWindow({ start });
 }
+const tablesHere = () => [...BUILT_IN_PRESETS, ...preference((preferences) => preferences.tablePresets ?? [], [])];
 /** The Round Tables a phone or linked computer can open on a chat here, and the agents turned on for their seats with the models each lists (none from one that does not answer in time). */
 async function remoteTables(sessionId: string): Promise<RemoteTables | null> {
   const saved = storage?.load(); const config = saved?.sessions.find((item) => item.id === sessionId)?.config; if (!saved || !config || !isAgentConfig(config)) return null;
@@ -1339,11 +1340,11 @@ async function remoteTables(sessionId: string): Promise<RemoteTables | null> {
   ]);
   const own = (customAgents?.looks() ?? []).filter((look) => look.chat).map((look): RemoteTableAgent => ({ engine: 'custom', agent: look.id, name: look.name, models: modelChoices({ engine: 'custom', ids: customAgents?.choices(look.id) ?? [] }) }));
   const agents = [...built.filter((agent): agent is RemoteTableAgent => Boolean(agent)), ...own].map((agent) => ({ ...agent, models: agent.models.map(({ id, name }) => ({ id, name })) }));
-  return { tables: [...BUILT_IN_PRESETS, ...preference((preferences) => preferences.tablePresets ?? [], [])].map(listTable), agents };
+  return { tables: tablesHere().map(listTable), agents };
 }
-/** A Round Table chosen on another device: every agent in it must be turned on here; the window then opens it as its own panel does (src/runtime/remote-table-open.ts). */
+/** A Round Table chosen on another device: every agent it starts must be turned on here (its chat already runs); the window then opens it as its own panel does (src/runtime/remote-table-open.ts). */
 function openRemoteTable(open: RemoteTableOpen): Promise<void> {
-  for (const seat of open.seats) {
+  for (const seat of startedSeats(tablesHere(), open)) {
     const off = engineOffRefusal(engineUse(), seat.engine); if (off) return Promise.reject(new HubError('ENGINE_OFF', off));
     if (seat.engine === 'custom' && !customAgents?.looks().some((look) => look.id === seat.agent && look.chat)) return Promise.reject(new HubError('CUSTOM_AGENTS', 'That agent is not turned on on this computer, or has no chat.'));
   }

@@ -18,6 +18,11 @@ export const listTable = (preset: TablePreset): RemoteTable => ({ id: preset.id,
   seats: preset.seats.map(({ engine, model, agent, name, duties }) => ({ engine, model, ...(agent ? { agent } : {}), ...(name ? { name } : {}), ...(duties ? { duties: [...duties] } : {}) })) });
 /** The seat that leads: the chat the table is opened on, which keeps its own agent and model. */
 export const leadSeat = (kind: TableKind, seats: readonly { duties?: readonly string[] }[]) => kind === 'hierarchy' ? Math.max(0, seats.findIndex((seat) => seat.duties?.includes('build'))) : 0;
+/** The seats opening it starts: all but the one that leads, a chat already open, which keeps working when its agent is switched off. All of them when the table is not known here (it is then refused by name: chosenTable). */
+export function startedSeats(presets: readonly TablePreset[], open: RemoteTableOpen): RemoteTableOpen['seats'] {
+  const saved = presets.find((preset) => preset.id === open.table); if (!saved) return open.seats;
+  const lead = leadSeat(saved.kind, saved.seats); return open.seats.filter((_, index) => index !== lead);
+}
 
 /** The saved table with the person's changes on it, ready for openTable; or why it cannot be opened so. */
 export function chosenTable(presets: readonly TablePreset[], open: RemoteTableOpen): TablePreset | string {
