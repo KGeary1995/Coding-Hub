@@ -58,7 +58,7 @@ function EngineSwitch({ engine, withLabel = false }: { engine: CLIEngine; withLa
   const on = useEngineUse()[engine]; const save = useSave(); const label = `Use ${ENGINE_TITLE[engine]}`; const id = `use-${engine}${withLabel ? '-page' : ''}`;
   return <span className="tr-agent-on"><SavedNote shown={save.saved} />{withLabel && <label htmlFor={id}>{label}</label>}<Switch id={id} label={withLabel ? undefined : label} checked={on} busy={save.busy} onChange={(next) => void save.run(() => savePreferences({ [ENGINE_PREFERENCE[engine]]: next }, label, next ? 'On' : 'Off'))} />{save.error && <span className="error-message" role="alert">{save.error}</span>}</span>;
 }
-/** An earlier reading kept while the check cannot read it (keptHermes): when it was read, and why, as Usage says it. */
+/** An earlier reading kept while the check cannot read it (keptReading): when it was read, and why, as Usage says it. */
 export function KeptNote({ limits }: { limits: PlanLimits }) { return limits.kept ? <small className="tr-agent-kept" title={limits.kept}>as of {readingTime(limits.checkedAt)}</small> : null; }
 function Limits({ limits, segments }: { limits: PlanLimits | null; segments: number }) {
   // Meters only where the CLI reports a share of a real limit (AGENTS.md rule 7).

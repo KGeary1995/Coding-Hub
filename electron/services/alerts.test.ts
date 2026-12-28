@@ -59,6 +59,13 @@ describe('usage warnings', () => {
     expect(usageAlerts(today(0), [{ ...claude(90), signedInAs: 'me@example.com' }, profile('Work', 95)], {}, new Set())).toHaveLength(2);
     expect(usageAlerts(today(0), [claude(90), { ...claude(90), engine: 'codex' }], {}, new Set())).toHaveLength(2);
   });
+  it.each(['claude', 'codex', 'gemini'] as const)('never warns from an earlier %s reading kept while its check fails, and warns from the next real one', (engine) => {
+    const warned = new Set<string>(); const old = { ...claude(95), engine, kept: 'It did not answer.' };
+    expect(usageAlerts(today(0), [old], {}, warned)).toEqual([]); expect(warned.size).toBe(0);
+    expect(usageAlerts(today(0), [{ ...old, kept: null }], {}, warned)).toHaveLength(1);
+    // Kept on the profile, it does not hide the same login's reading of now.
+    expect(usageAlerts(today(0), [{ ...claude(95), engine, signedInAs: 'Work' }, { ...old, account: 'Work' }], {}, new Set())).toHaveLength(1);
+  });
   it('warns about a window that resets at the same hour on a later day (a reset with no date)', () => {
     const warned = new Set<string>();
     expect(usageAlerts(today(0), [claude(85, '11pm')], {}, warned)).toHaveLength(1); expect(usageAlerts(today(0), [claude(86, '10:59pm')], {}, warned)).toEqual([]);

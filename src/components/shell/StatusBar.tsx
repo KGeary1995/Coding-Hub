@@ -139,7 +139,7 @@ export function PlanLimitCells() {
     const timer = setInterval(() => void refreshPlanLimits(), 5 * 60000);
     const focus = () => void refreshPlanLimits();
     window.addEventListener('focus', focus);
-    // Read by the host on its own: Hermes' plan once a Hermes chat's gateway is up (main.ts watchHermes).
+    // Read by the host on its own: a failed check tried again (PlanLimitsService), Hermes' plan once a Hermes chat's gateway is up (main.ts watchHermes).
     const unsubscribe = window.codingHub.onPlanLimitsChanged?.(setPlanLimits);
     return () => { clearInterval(timer); window.removeEventListener('focus', focus); unsubscribe?.(); };
   }, []);
@@ -192,7 +192,7 @@ export function PlanCell({ engine, all, stale, inUse }: { engine: PlanLimits['en
   const worst = Math.max(0, ...shown.map((window) => window.usedPercent));
   // The one window that stays when the bar is short (shell.css): the fullest, and of equals the first.
   const kept = shown.findIndex((window) => window.usedPercent === worst);
-  // The bar's reading is an earlier one, kept while the check cannot read it (keptHermes): dimmed as a stale one is, without the failure mark.
+  // The bar's reading is an earlier one, kept while the check cannot read it (keptReading): dimmed as a stale one is, without the failure mark.
   const older = Boolean((current ?? all.find((item) => item.account === 'Default') ?? all[0]).kept);
   // Every account near a cap that the cell does not show now. Turning, none is near one unless one is pinned, and then each other one is named, the default login too.
   const warnings = current ? accountWarnings(all, inUse, current) : accountWarnings(all, inUse);

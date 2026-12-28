@@ -26,3 +26,10 @@ describe('Claude’s plan cell as drawn (the owner’s request of 2026-12-13)', 
     expect(html).toContain('tr-sb-plan'); expect(html).not.toContain('tr-sb-plan-account'); expect(html).not.toContain('turning'); expect(html).not.toContain('tr-sr-only');
   });
 });
+
+describe('a plan cell whose reading is an earlier one, kept while its check fails', () => {
+  it.each(['claude', 'codex', 'gemini'] as const)('keeps %s’s numbers, dimmed, with when they were read and why', (engine) => {
+    const html = renderToStaticMarkup(<PlanCell engine={engine} all={[{ ...reading('Default', 40), engine, kept: 'It did not answer.' }]} stale={false} inUse={new Set()} />);
+    expect(html).toContain('tr-sb-plan stale'); expect(html).toContain('40%'); expect(html).toContain('as of'); expect(html).toContain('It did not answer.'); expect(html).not.toContain('Last check failed');
+  });
+});

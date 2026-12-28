@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codexWindow, codexWindows, HERMES_KEPT_FOR, hermesNoEndpoint, hermesReadings, keptHermes, NOUS_UNREACHED, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, parseNousBilling, PLAN_NAME, type PlanLimits } from './plan-limits';
+import { codexWindow, codexWindows, distinctAccounts, KEPT_FOR, keptReading, keptUntil, resetTime, hermesNoEndpoint, hermesReadings, keptHermes, NOUS_UNREACHED, parseClaudeUsage, parseGeminiUsage, parseHermesUsage, parseNousBilling, PLAN_NAME, type PlanLimits } from './plan-limits';
 import { ACCOUNT_USAGE, BARS_CREDITS, BILLING_WINDOWS } from '../electron/services/chat/fixtures/hermes-gateway-0.23.6';
 
 describe('plan limits', () => {
@@ -167,7 +167,7 @@ describe('an earlier Hermes reading kept while its source cannot be read (keptHe
   });
   it('drops a reading a day old, and the windows that have reset since it was read', () => {
     const first = check(none, onNous, plus, Date.parse(at));
-    expect(check(first.last, onNous, 'unreached', Date.parse(at) + HERMES_KEPT_FOR + 1).shown[0].windows).toEqual([]);
+    expect(check(first.last, onNous, 'unreached', Date.parse(at) + KEPT_FOR + 1).shown[0].windows).toEqual([]);
     expect(check(first.last, onNous, 'unreached', Date.parse('2026-12-11T01:00:00.000Z')).shown[0]).toMatchObject({ windows: [week], kept: NOUS_UNREACHED });
     const dayOnly = check(none, onNous, { ...plus, windows: [day] }, Date.parse(at));
     const after = check(dayOnly.last, onNous, 'unreached', Date.parse('2026-12-11T01:00:00.000Z')); expect(after.shown[0].windows).toEqual([]); expect(after.last.nous).toBeNull();
@@ -178,6 +178,39 @@ describe('an earlier Hermes reading kept while its source cannot be read (keptHe
     expect(check(first.last, failed, 'unreached').shown[0]).toMatchObject({ windows: [resets, weekly], kept: failed.error });
     const reset = check(first.last, failed, 'unreached', Date.parse('2026-12-10T16:00:00.000Z')); expect(reset.shown[0]).toMatchObject({ windows: [weekly], kept: failed.error });
     // A day on: the failed check's own reading, and nothing left to keep.
-    const old = check(first.last, failed, 'unreached', Date.parse(at) + HERMES_KEPT_FOR + 1); expect(old.shown).toEqual([failed]); expect(old.last.provider).toBeNull();
+    const old = check(first.last, failed, 'unreached', Date.parse(at) + KEPT_FOR + 1); expect(old.shown).toEqual([failed]); expect(old.last.provider).toBeNull();
+  });
+});
+
+describe('one account’s earlier reading kept while its check fails (keptReading)', () => {
+  // On this computer's clock, as Claude Code words its resets.
+  const read = new Date(2026, 11, 28, 10, 30); const at = read.toISOString(); const local = (...parts: [number, number, number, number, number?]) => new Date(...parts).getTime();
+  it('reads a reset in Claude Code’s words, from when the check ran', () => {
+    expect(resetTime('11pm', at)).toBe(local(2026, 11, 28, 23)); expect(resetTime('9:15am', at)).toBe(local(2026, 11, 29, 9, 15)); expect(resetTime('12am', at)).toBe(local(2026, 11, 29, 0));
+    expect(resetTime('Dec 30 at 7:59am', at)).toBe(local(2026, 11, 30, 7, 59)); expect(resetTime('Dec 28, 10am', at)).toBe(local(2026, 11, 28, 10));
+    // As Claude Code worded it on 2026-12-28, with the year; without one, over New Year's Eve, it is the nearest.
+    expect(resetTime('Jan 2, 2027 at 7am', at)).toBe(local(2027, 0, 2, 7));
+    expect(resetTime('Jan 2, 7am', at)).toBe(local(2027, 0, 2, 7)); expect(resetTime('Dec 31, 11pm', new Date(2027, 0, 1, 1).toISOString())).toBe(local(2026, 11, 31, 23));
+    expect(resetTime('soon', at)).toBeNaN();
+  });
+  it('shows a window until its reset, a session without one five hours, and never one whose reset cannot be read', () => {
+    const window = (label: string, resets: string | null) => keptUntil({ label, usedPercent: 1, resets }, at);
+    expect(window('Session', '11am')).toBe(local(2026, 11, 28, 11)); expect(window('Session', null)).toBe(local(2026, 11, 28, 15, 30));
+    expect(window('Week', 'Jan 2, 7am')).toBe(read.getTime() + KEPT_FOR); expect(window('Week', null)).toBe(read.getTime() + KEPT_FOR); expect(window('Week', 'soon')).toBeNaN();
+  });
+  const good: PlanLimits = { engine: 'claude', account: 'Default', signedInAs: 'me@example.com', windows: [{ label: 'Week', usedPercent: 40, resets: null }], plan: null, checkedAt: at, error: null, failed: false };
+  const failed: PlanLimits = { ...good, windows: [], checkedAt: new Date(read.getTime() + 60_000).toISOString(), error: 'No answer.', failed: true };
+  it('stands in only for a failed check of the same login', () => {
+    const now = read.getTime() + 60_000;
+    expect(keptReading(good, failed, now)).toEqual({ shown: { ...good, kept: 'No answer.' }, last: good });
+    expect(keptReading(good, { ...failed, signedInAs: null }, now).shown.kept).toBe('No answer.');
+    expect(keptReading(good, { ...failed, signedInAs: 'other@example.com' }, now)).toEqual({ shown: { ...failed, signedInAs: 'other@example.com' }, last: null });
+    const fact = { ...failed, error: 'Billed by API usage.', failed: false }; expect(keptReading(good, fact, now)).toEqual({ shown: fact, last: null });
+  });
+  it('shows of one login read twice the reading of now, not the kept one', () => {
+    const kept = { ...good, kept: 'No answer.' }; const now = { ...good, windows: [{ label: 'Week', usedPercent: 44, resets: null }] };
+    const work = (item: PlanLimits): PlanLimits => ({ ...item, account: 'Work', signedInAs: undefined }); const own = (item: PlanLimits) => ({ ...item, signedInAs: 'Work' });
+    expect(distinctAccounts([own(now), work(kept)])).toEqual([own(now)]); expect(distinctAccounts([own(kept), work(now)])).toEqual([work(now)]);
+    expect(distinctAccounts([own(kept), work(kept)])).toEqual([work(kept)]); expect(distinctAccounts([own(now), work(now)])).toEqual([work(now)]);
   });
 });

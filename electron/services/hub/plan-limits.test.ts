@@ -69,6 +69,12 @@ describe('Gemini CLI plan limits', () => {
   it('says the check failed when agy does not report its limits', async () => {
     expect(await readGeminiLimits(agy, {}, probe('1.5.12', 'Please sign in', 1).probe as never)).toMatchObject({ windows: [], failed: true, error: 'Gemini did not report usage limits. Check that it is signed in.' });
   });
+  it('says a version check that did not answer failed (it was taken for an old agy), and an answer without limits is a fact', async () => {
+    const busy = async () => ({ stdout: '', stderr: '', exitCode: null, timedOut: true });
+    expect(await readGeminiLimits(agy, {}, busy as never)).toMatchObject({ windows: [], failed: true, error: 'Gemini did not answer in time.' });
+    const none = await readGeminiLimits(agy, {}, probe('1.5.12', JSON.stringify({ command: { name: 'usage', data: { groups: [] } } })).probe as never);
+    expect(none).toMatchObject({ windows: [], error: 'Gemini reported no usage limits.' }); expect(none?.failed).toBeUndefined();
+  });
 });
 
 describe('the plan limits service', () => {

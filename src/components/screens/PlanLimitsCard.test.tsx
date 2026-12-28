@@ -41,3 +41,11 @@ describe('a reading with limits on Usage', () => {
     expect(html.match(/<i class="on"><\/i>/g)).toHaveLength(6 + 19);
   });
 });
+
+describe('an earlier reading kept while its check fails, on Usage', () => {
+  it.each(['claude', 'codex', 'gemini'] as const)('says when %s was last read and why it stands in, dimmed, and never as checked just now', (engine) => {
+    const old = reading({ engine, windows: [{ label: 'Week', usedPercent: 40, resets: null }], kept: 'It did not answer.' });
+    const html = shown([old]); expect(html).toContain('tr-plan-account kept'); expect(html).toMatch(/As of [^<]+, the last reading: It did not answer\./); expect(html).toContain('40%'); expect(html).not.toContain('· checked');
+    expect(shown([old, reading({ engine: 'hermes', windows: old.windows })])).toContain('· checked');
+  });
+});

@@ -32,7 +32,7 @@ export interface PlanLimits {
   credit?: string | null;
   /** A fact beside the windows, such as that Hermes' model runs through a provider whose own limits Trace cannot read. */
   note?: string | null;
-  /** An earlier reading standing in for a check that could not read it (keptHermes): what that check said. `checkedAt` stays when it was read. */
+  /** An earlier reading standing in for a check that could not read it (keptReading, keptHermes): what that check said. `checkedAt` stays when it was read. */
   kept?: string | null;
 }
 
@@ -82,7 +82,8 @@ export const sameLogin = (a: PlanLimits, b: PlanLimits) => a !== b && a.engine =
 /**
  * One reading per account: the default sign-in and a Claude profile signed in to the same account report the same limits,
  * which warned twice. The default is left out when it is signed in to a profile's account (sameLogin) and that profile has
- * its own reading: a profile whose check failed (no windows, an expired sign-in) leaves the default's reading to warn.
+ * its own reading: a profile whose check failed (no windows, an expired sign-in) leaves the default's reading to warn. Of the
+ * two, a reading of now goes before a kept one (keptReading).
  * Where that is unknown (no email beside a sign-in), a reading whose windows match an earlier one of the same engine
  * exactly (each share and reset time, read in the same check) is taken for the same account. Used by the desktop alerts
  * and the status bar's Claude cell, so both count an account once.
@@ -91,8 +92,8 @@ export function distinctAccounts(limits: PlanLimits[]): PlanLimits[] {
   const same = (a: PlanLimits, b: PlanLimits) => JSON.stringify(a.windows.map(({ label, usedPercent, resets }) => [label, usedPercent, resets])) === JSON.stringify(b.windows.map(({ label, usedPercent, resets }) => [label, usedPercent, resets]));
   const kept: PlanLimits[] = [];
   for (const plan of limits) {
-    if (plan.account === 'Default' && limits.some((other) => sameLogin(plan, other) && other.windows.length > 0)) continue;
-    if (plan.windows.length && kept.some((other) => other.engine === plan.engine && other.account !== plan.account && same(other, plan))) continue;
+    if (limits.some((other) => sameLogin(plan, other) && other.windows.length > 0 && (plan.windows.length && Boolean(plan.kept) !== Boolean(other.kept) ? plan.kept : plan.account === 'Default'))) continue;
+    if (plan.windows.length && kept.some((other) => other.engine === plan.engine && other.account !== plan.account && Boolean(other.kept) === Boolean(plan.kept) && same(other, plan))) continue;
     kept.push(plan);
   }
   return kept;
@@ -176,16 +177,49 @@ export function hermesReadings(provider: PlanLimits | null, nous: (NousReading &
   return [{ ...reading, account: 'Default', plan: nous.plan ? `Nous Portal · ${nous.plan}` : 'Nous Portal', ...(note ? { note } : {}) }];
 }
 
-/** How long an earlier Hermes reading may stand in (keptHermes): a day, Nous Portal's shortest window, so older numbers say little. */
-export const HERMES_KEPT_FOR = 24 * 60 * 60 * 1000;
+/** How long an earlier reading may stand in (keptReading, keptHermes): a day, Nous Portal's shortest window, so older numbers say little. */
+export const KEPT_FOR = 24 * 60 * 60 * 1000;
 /** What a kept Nous Portal reading says: why the check could not read it. */
 export const NOUS_UNREACHED = "Hermes' gateway is not running (it runs while a Hermes chat is open), so this is the last reading.";
 /** The last Hermes readings with limits, by where they came from: the provider check's, and Nous Portal's with when it was read. */
 export interface HermesLast { provider: PlanLimits | null; nous: (NousReading & { checkedAt: string }) | null }
-/** A reading's windows still worth showing: none once HERMES_KEPT_FOR has passed since `checkedAt`, and none that has reset since (its share is then unknown). */
-function stillShown(windows: LimitWindow[], checkedAt: string, now: number) {
-  if (!(now - Date.parse(checkedAt) <= HERMES_KEPT_FOR)) return [];
-  return windows.filter((window) => !window.resets || !/^\d{4}-/.test(window.resets) || !(Date.parse(window.resets) <= now));
+/** The months as Claude Code writes them in a reset ("Nov 4 at 11am"), here and for the alerts' keys (alerts.ts). */
+export const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/**
+ * When a reset is, in milliseconds: an ISO time, or Claude Code's own words on this computer's clock, read from when the
+ * check ran: "11pm" is the next 11pm after it, "Jan 2 at 7am" the nearest such day (its year is not always given), a day alone its
+ * start. NaN when it cannot be told.
+ */
+export function resetTime(resets: string, checkedAt: string): number {
+  if (/^\d{4}-/.test(resets)) return Date.parse(resets);
+  const read = new Date(checkedAt); const time = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.exec(resets); const date = new RegExp(String.raw`\b(${MONTHS.join('|')})[a-z]*\.? (\d{1,2})\b`, 'i').exec(resets);
+  if (!time && !date) return NaN;
+  const hour = time ? Number(time[1]) % 12 + (time[3].toLowerCase() === 'pm' ? 12 : 0) : 0; const minute = Number(time?.[2] ?? 0);
+  if (!date) { const at = new Date(read.getFullYear(), read.getMonth(), read.getDate(), hour, minute); if (at <= read) at.setDate(at.getDate() + 1); return at.getTime(); }
+  const inYear = (year: number) => new Date(year, MONTHS.indexOf(date[1].toLowerCase()), Number(date[2]), hour, minute).getTime();
+  return [-1, 0, 1].map((step) => inYear(read.getFullYear() + step)).sort((a, b) => Math.abs(a - read.getTime()) - Math.abs(b - read.getTime()))[0];
+}
+/**
+ * Until when a kept window may be shown: its reset (its share is unknown after it), and at most KEPT_FOR. A session with no
+ * reset given has reset five hours on at the latest. NaN, so never shown, when its reset is given in words Trace cannot read.
+ */
+export function keptUntil(window: LimitWindow, checkedAt: string): number {
+  const read = Date.parse(checkedAt);
+  return Math.min(read + KEPT_FOR, window.resets ? resetTime(window.resets, checkedAt) : window.label.startsWith('Session') ? read + 5 * 60 * 60 * 1000 : Infinity);
+}
+/** A reading's windows still worth showing (keptUntil). */
+const stillShown = (windows: LimitWindow[], checkedAt: string, now: number) => windows.filter((window) => keptUntil(window, checkedAt) > now);
+/**
+ * One account's reading after a check, for every agent: a failed check (`failed`) is stood in for by the account's `last`
+ * reading with limits, marked `kept` with what the check said and keeping when it was read. An answer without limits (API
+ * billing, no limits) is a fact and forgets it, and so does a login that is now someone else's (`signedInAs`). `last` is
+ * what the next check starts from.
+ */
+export function keptReading(last: PlanLimits | null, fresh: PlanLimits, now = Date.now()): { shown: PlanLimits; last: PlanLimits | null } {
+  if (fresh.windows.length) return { shown: fresh, last: fresh };
+  if (!last || fresh.failed !== true || (fresh.signedInAs && fresh.signedInAs !== last.signedInAs)) return { shown: fresh, last: null };
+  const windows = stillShown(last.windows, last.checkedAt, now); if (!windows.length) return { shown: fresh, last: null };
+  return { shown: { ...last, account: fresh.account, windows, kept: fresh.error ?? 'The last check failed.' }, last };
 }
 /**
  * Hermes' two sources after a check whose Hermes program was found (the caller never asks otherwise: an agent switched off
@@ -196,12 +230,8 @@ function stillShown(windows: LimitWindow[], checkedAt: string, now: number) {
  * with why, keeps when it was read, and lasts as stillShown says. `last` is what the next check starts from.
  */
 export function keptHermes(last: HermesLast, provider: PlanLimits | null, nous: NousReading | null | 'unreached', now = Date.now()): { provider: PlanLimits | null; nous: (NousReading & { checkedAt?: string; kept?: string }) | null; last: HermesLast } {
-  const next: HermesLast = { provider: provider?.windows.length ? provider : provider?.failed === true ? last.provider : null, nous: nous === 'unreached' ? last.nous : nous?.windows.length ? { ...nous, checkedAt: new Date(now).toISOString() } : null };
-  let shownProvider = provider;
-  if (provider && !provider.windows.length && next.provider) {
-    const windows = stillShown(next.provider.windows, next.provider.checkedAt, now);
-    if (windows.length) shownProvider = { ...next.provider, windows, kept: provider.error ?? 'Hermes did not report usage limits.' }; else next.provider = null;
-  }
+  const own = provider && keptReading(last.provider, provider, now);
+  const next: HermesLast = { provider: own?.last ?? null, nous: nous === 'unreached' ? last.nous : nous?.windows.length ? { ...nous, checkedAt: new Date(now).toISOString() } : null };
   // A fresh reading is shown as it is kept, with the same time: shown with a time of its own (hermesReadings' clock, a
   // moment later), a kept copy of it later said it was read at another time than the one shown.
   let shownNous: (NousReading & { checkedAt?: string; kept?: string }) | null = nous === 'unreached' ? null : next.nous ?? nous;
@@ -209,7 +239,7 @@ export function keptHermes(last: HermesLast, provider: PlanLimits | null, nous: 
     const windows = stillShown(next.nous.windows, next.nous.checkedAt, now);
     if (windows.length) shownNous = { ...next.nous, windows, kept: NOUS_UNREACHED }; else next.nous = null;
   }
-  return { provider: shownProvider, nous: shownNous, last: next };
+  return { provider: own?.shown ?? null, nous: shownNous, last: next };
 }
 /** When a reading was taken, as "3:12 PM" today or "Dec 9, 3:12 PM" before: a kept one can be from yesterday. */
 export function readingTime(checkedAt: string, now = new Date()) {
