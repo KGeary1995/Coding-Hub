@@ -104,10 +104,19 @@ describe('a bot in a copy of a project', () => {
     expect(t.delivered.slice(-2).map((item) => item.sessionId).sort()).toEqual([twin.chatSessionId, vera.chatSessionId].sort());
     expect((await t.room()).messages.filter((item): item is RoomWork => item.kind === 'work').slice(-2).map((item) => item.name)).toEqual(['Vera (App-copy)', 'Vera']);
     // The older hand-off line (section 16) reads names within the team the same way.
-    for (const made of [twin, vera]) { const { id, routines: _r, createdAt: _c, chatSessionId: _s, paused: _p, ...rest } = t.env.service.store.bot(made.id); await t.ask({ action: 'bot-save', bot: { ...rest, id }, handoff: { acceptsFrom: [scout.id], instruction: '', target: 'chat', paused: false } }); }
+    const lab = path.join(t.root, 'Lab'); fs.mkdirSync(lab); const nova = await t.bot(lab, 'Nova');
+    for (const made of [twin, vera, nova]) { const { id, routines: _r, createdAt: _c, chatSessionId: _s, paused: _p, ...rest } = t.env.service.store.bot(made.id); await t.ask({ action: 'bot-save', bot: { ...rest, id }, handoff: { acceptsFrom: [scout.id], instruction: '', target: 'chat', paused: false } }); }
     for (const made of [twin, vera]) await t.reply(made.chatSessionId, 'Done.'); await t.reply(scout.chatSessionId, 'Good.'); await t.reply(scout.chatSessionId, 'Good.');
     await t.ask({ action: 'bot-routine-save', botId: scout.id, routine: { ...routine, target: 'chat' } }); const count = t.delivered.length; await t.ask({ action: 'bot-run-now', botId: scout.id, routineId: t.view(scout.id).routines[0].id }); await flush();
-    expect(t.delivered).toHaveLength(count + 1); await t.reply(scout.chatSessionId, 'Handoff: Vera (App-copy): read it'); expect(t.delivered.at(-1)!.sessionId).toBe(twin.chatSessionId);
+    // Told both names, each as its reply is read; a bot of another team that takes its jobs goes by its own name.
+    expect(t.delivered).toHaveLength(count + 1); expect(t.delivered.at(-1)!.message).toContain('only to "Vera (App-copy)", "Vera", "Nova"'); await t.reply(scout.chatSessionId, 'Handoff: Vera (App-copy): read it'); expect(t.delivered.at(-1)!.sessionId).toBe(twin.chatSessionId);
+  });
+  it('is offered under its new name in what the background runner holds as soon as a bot of its name is saved in the main checkout, or renamed', async () => {
+    const t = setup(); const scout = await t.bot(t.app, 'Scout'); const twin = await t.bot(t.copy, 'Vera'); await t.ask({ action: 'bot-routine-save', botId: scout.id, routine });
+    const save = async (id: string, change: Partial<BotInput>, extra = {}) => { const { id: _id, routines: _r, createdAt: _c, chatSessionId: _s, paused: _p, ...rest } = t.env.service.store.bot(id); await t.ask({ action: 'bot-save', bot: { ...rest, id, ...change }, ...extra }); };
+    const offered = async () => { await t.env.service.tick(); return /only to ([^.]*)\./.exec(t.table.value[0].spawn.stdin!)?.[1]; };
+    await save(twin.id, {}, { handoff: { acceptsFrom: [scout.id], instruction: '', target: 'chat', paused: false } }); expect(await offered()).toBe('"Vera"');
+    const vera = await t.bot(t.app, 'Vera'); expect(await offered()).toBe('"Vera (App-copy)"'); await save(vera.id, { name: 'Nova' }); expect(await offered()).toBe('"Vera"');
   });
   it('takes no part in a panel or a daily review, which says why', async () => {
     const t = setup(); const bots = [await t.bot(t.app, 'Scout', { permissions: 'ask' }), await t.bot(t.app, 'Vera', { permissions: 'ask' }), await t.bot(t.copy, 'Bram', { permissions: 'ask' })]; await t.lead(t.app, bots[0].id);

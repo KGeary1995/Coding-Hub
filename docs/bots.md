@@ -2055,7 +2055,8 @@ Trace up again and again; what changed there shows after that.
   unfinished objective or Team room work under way), the copy stays a team of its own. The Bots page says what is set, and
   its bots join once that is cleared. A bot that joins a paused team is stopped.
 - **Two bots of one name** can meet this way. Both keep their names. In the Team room and in hand-offs the plain name is
-  the bot in the main checkout, and the copy's answers to its name and folder: `@Vera (App-copy)`.
+  the bot in the main checkout, and the copy's answers to its name and folder: `@Vera (App-copy)`. A routine that may hand work
+  on (section 16) is told these names too; a bot of another team goes by its own.
 - **Hand-offs in the Team room** reach it as any teammate, in its own folder, at the lowest of its permissions, its
   routine level and the lead's level (23.5).
 - **Panels and daily reviews** (23.3) leave it out and say why: they read the main checkout's committed files, and its chat

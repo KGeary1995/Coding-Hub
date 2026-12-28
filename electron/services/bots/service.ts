@@ -769,7 +769,7 @@ export class BotService {
     if (request.action === 'bot-save') {
       // A profile that is not one of this computer's is refused before anything is saved.
       if (request.profile) { try { const engine = request.bot.engine; if (engine.engine === 'custom' && engine.agent !== 'hermes') throw new Error(); this.host.claudeHome?.(request.profile, engine.engine === 'custom' ? 'hermes' : engine.engine); } catch { throw new HubError('PROFILE_NOT_FOUND', 'That account is not on this computer any more. Choose another in Account, or add it in Settings → Accounts.'); } }
-      const worked = request.bot.id ? this.store.bots().find((bot) => bot.id === request.bot.id)?.folder : undefined;
+      const prior = request.bot.id ? this.store.bots().find((bot) => bot.id === request.bot.id) : undefined;
       const before = request.bot.id ? (() => { try { const bot = this.store.bot(request.bot.id!); return this.launchStamp(bot); } catch { return null; } })() : null;
       const handoff = request.handoff ? this.handoffSettings(request.bot, request.handoff as HandoffSettings) : request.handoff;
       if (request.webhook) this.checkWebhook(request.webhook, request.bot.id ? { kind: 'bot', id: request.bot.id } : undefined);
@@ -782,12 +782,13 @@ export class BotService {
       // Its runs' arguments and environment change with them: resealed below. A chat takes them when it next starts.
       if (request.outside !== undefined || request.profile !== undefined || handoff !== undefined || request.discord !== undefined) { try { this.extra.setBot(saved.id, { ...(request.outside !== undefined ? { outside: request.outside } : {}), ...(request.profile !== undefined ? { profile: request.profile } : {}), ...(handoff !== undefined ? { handoff } : {}), ...(request.discord !== undefined ? { discord: request.discord } : {}) }); } catch (error) { warning = `The bot was saved, but not its account, its Claude.ai connectors and plugins switch, its jobs from other bots or Post to Discord: ${error instanceof HubError ? error.message : 'they could not be written.'}`; } }
       // Other bots' routine messages name the bots they may hand work to: a receiver's change (or a new name) seals theirs again.
-      if (handoff !== undefined || this.extra.handoff(saved.id)) this.staleAll();
+      // So does a new, renamed or moved bot: a teammate of its name may answer to another from here (teamNames).
+      if (handoff !== undefined || this.extra.handoff(saved.id) || prior?.name !== saved.name || JSON.stringify(prior.folder) !== JSON.stringify(saved.folder)) this.staleAll();
       // A changed switch or account: its running chat stops, to start again on the new ones (a kept one is not taken up: launchStamp).
       if (before !== null && before !== this.launchStamp(this.store.bot(saved.id))) this.host.stopChat?.(saved.chatSessionId);
       // A lead whose folder was changed is in another team now: the team it led has none, and it has its own title back. One whose folder is as it
       // was keeps its lead, also while its copy cannot be confirmed just now (the main checkout's drive is away).
-      const stayed = JSON.stringify(worked) === JSON.stringify(saved.folder);
+      const stayed = JSON.stringify(prior?.folder) === JSON.stringify(saved.folder);
       try { const led = this.teams.records().find((team) => team.lead === saved.id); if (led && !stayed && !this.teams.isIn(saved, led.directory)) { this.teams.change(led.directory, (team) => ({ ...team, lead: null })); this.demote(this.store.bot(saved.id)); } } catch { /* The record keeps a lead that is not in the team, which reads as none. */ }
       this.reseal(saved.id); return { ...this.data(), ...(warning ? { warning } : {}), ...(sendSecret ? { sendSecret: { secret: sendSecret, url: this.shownOf({ kind: 'bot', id: saved.id }) } } : {}) };
     }
@@ -2286,9 +2287,11 @@ export class BotService {
    * 12, 14 and 16; not in a task's details, which hold 2,000 characters in all).
    */
   private closings(bot: Bot, routine: Routine, task = false, step = 0): string[] {
-    const receivers = task || step >= MAX_CHAIN_STEPS ? [] : this.receiversOf(bot).map((item) => item.name);
+    const receivers = task || step >= MAX_CHAIN_STEPS ? [] : this.offered(bot);
     return [this.learning.closing(bot.id, task), this.extra.notify(routine.id) === 'never' ? undefined : notifyInstruction(task), receivers.length ? handoffInstruction(receivers) : undefined].filter((text): text is string => Boolean(text));
   }
+  /** The bots a routine's run may hand work to, each under the name its reply is read by (handOff): in the bot's own team the one it answers to there (`namesOf`), in another team its own. */
+  private offered(bot: Bot): string[] { const home = this.teams.teamFolder(bot); const names = home === null ? null : this.namesOf(this.teamBots(home)); return this.receiversOf(bot).map((item) => names?.get(item.id) ?? item.name); }
   private closing(bot: Bot, routine: Routine, step = 0): string | undefined { return this.closings(bot, routine, false, step).join('\n\n') || undefined; }
   /** Where a routine runs: as it says, unless its agent cannot (routineTargets); a run never goes where its agent has no way. */
   private whereOf(bot: Bot, routine: Routine): 'chat' | 'fresh' | 'task' {

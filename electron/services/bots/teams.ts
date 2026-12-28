@@ -78,7 +78,7 @@ export class BotTeams {
    */
   home(directory: string, data = this.read()): string {
     const origin = this.origins.of(directory); if (origin?.kind !== 'copy') return directory;
-    const own = this.record(directory, data); return own && (own.paused || own.lead || own.inbox || own.daily || this.unfinished(own).length) ? directory : origin.main;
+    const own = this.record(directory, data); return own && this.setIn(own).length ? directory : origin.main;
   }
   /** The project folder of a bot's team; null for a bot in a folder of its own. */
   teamFolder(bot: Pick<Bot, 'folder'>, data = this.read()): string | null { return bot.folder.kind === 'project' ? this.home(bot.folder.directory, data) : null; }
