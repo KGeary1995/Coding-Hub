@@ -47,6 +47,14 @@ describe('provider-hosted terminal arguments', () => {
       expect(cloudTerminalSchema.safeParse({ ...cloud, ...conflict }).success).toBe(false);
     }
   });
+  it('says why the CLI could not be checked, not that it lacks the option', () => {
+    const failed = (engine: EngineInfo['engine']): EngineInfo => ({ engine, available: false, executable: '/fixture', version: null, supportsNoDaemon: false, supportsModel: false, supportsConfig: false, error: 'CLI version/help check failed or timed out.' });
+    for (const input of [{ engine: 'claude', action: 'create', task: 'Check project notes' }, { engine: 'codex' }, { engine: 'codex', job: 'browse' }, { engine: 'gemini' }]) {
+      const cloud = cloudTerminalSchema.parse(input);
+      expect(() => cloudArguments(cloud, failed(cloud.engine))).toThrow('CLI version/help check failed or timed out.');
+      expect(() => cloudArguments(cloud, { ...failed(cloud.engine), error: null })).toThrow('CLI is unavailable.');
+    }
+  });
   it('refuses invalid or ambiguous destinations and additional arguments', () => {
     for (const data of [{ engine: 'codex', environment: '--help' }, { engine: 'codex', session: id, environment: 'other' }, { engine: 'claude', action: 'attach', session: 'Do something' }, { engine: 'claude', action: 'create', task: ' --help' }, { engine: 'claude', action: 'create', task: 'session_xyz' }, { engine: 'gemini', project: 'a\nb' }, { engine: 'codex', args: ['--help'] }]) {
       expect(cloudTerminalSchema.safeParse(data).success).toBe(false);

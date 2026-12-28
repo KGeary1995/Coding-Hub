@@ -4,6 +4,8 @@ import { HubError } from './engine-adapter';
 
 /** Only the provider's hosted terminal flags. Local tools, permissions and prompt injection do not travel. */
 export function cloudArguments(cloud: CloudTerminal, info: EngineInfo): string[] {
+  // A CLI whose check failed or ran out of time advertises nothing: the reason is said, not "update it" (as buildLaunch does).
+  if (!info.available) throw new HubError('ENGINE_UNAVAILABLE', info.error ?? 'CLI is unavailable.');
   // Some Codex installations advertise the task browser instead of interactive sessions.
   if ('job' in cloud) {
     if (info.engine !== 'codex' || !info.supportsCloudTasks) throw new HubError('CLOUD_UNAVAILABLE', 'This CLI does not advertise Codex Cloud tasks.');

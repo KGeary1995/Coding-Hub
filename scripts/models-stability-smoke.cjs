@@ -47,7 +47,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   await app.evaluate(({dialog})=>{dialog.showMessageBox=async(_parent,options)=>({response:options?.title==='Cloud terminal'&&options.detail.includes('env_fixture')?1:0,checkboxChecked:false});});
   await tile.getByRole('button',{name:'Review cloud launch'}).click();
   // Joined, without control sequences: a terminal may give one line in two pieces, and this wait ran out once on Windows (2026-12-24).
-  await page.waitForFunction(()=>window.events.filter(event=>event.type==='data').map(event=>event.data).join('').replace(/\x1b\[[0-9;?]*[A-Za-z]|[\r\n]/g,'').includes('CLOUD_ARGS:["--cloud","--env","env_fixture"]'),null,{timeout:40000})
+  const shown=page.waitForFunction(()=>window.events.filter(event=>event.type==='data').map(event=>event.data).join('').replace(/\x1b\[[0-9;?]*[A-Za-z]|[\r\n]/g,'').includes('CLOUD_ARGS:["--cloud","--env","env_fixture"]'),null,{timeout:40000});
+  // A refused launch never writes a word: said at once with its reason, not after the whole wait.
+  const refused=tile.locator('.session-error.failure').waitFor({timeout:40000}).then(async()=>{throw Error('Trace refused the cloud launch: '+await tile.locator('.session-error.failure').innerText());},()=>shown);
+  shown.catch(()=>{});await Promise.race([shown,refused])
    // It ran out again on Windows on 2026-12-27, with nothing to say why: what the channel did and shows is said now.
    .catch(async(error)=>{const seen=await page.evaluate(()=>window.events.slice(-40).map(event=>event.type==='data'?'data '+JSON.stringify(event.data.slice(0,300)):JSON.stringify(event).slice(0,300)).join('\n'));console.error('The cloud terminal did not show its launch. Its tile: '+(await tile.innerText()).slice(0,1500)+'\nThe last events:\n'+seen);throw error;});
   await tile.locator('.tr-tile-model').filter({hasText:'Cloud terminal'}).waitFor({state:'attached'});
