@@ -182,6 +182,11 @@ describe('device sync from the hub', () => {
     await (service as unknown as { tick(): Promise<void> }).tick();
     expect(timed).toHaveBeenCalledWith('hub-tick', expect.any(Function)); expect(sync).toHaveBeenCalledTimes(1);
   });
+  it('fetches what device sync reads before it holds the process, in the tick and for Sync now, and stops if a backup began meanwhile', async () => {
+    const { service } = syncing(() => []); const order: string[] = []; let held = false; service.held = () => held; const warm = vi.spyOn(service.devices, 'warm').mockImplementation(async () => { order.push('warm'); }); const sync = vi.spyOn(service.devices, 'sync'); sync.mockImplementation(() => { order.push('sync'); return service.devices.status(); });
+    const tick = () => (service as unknown as { tick(): Promise<void> }).tick(); await tick(); await service.executeAsync({ action: 'device-sync-now' }); expect(order).toEqual(['warm', 'sync', 'warm', 'sync']);
+    warm.mockImplementation(async () => { held = true; }); await tick(); expect(sync).toHaveBeenCalledTimes(2);
+  });
   it('skips the tick while held (a backup copying storage), and syncs again at the next one', async () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const service = new HubService(path.join(root, 'hub'));
     const sync = vi.spyOn(service.devices, 'sync'); const drive = vi.spyOn(service.drive, 'syncLater');

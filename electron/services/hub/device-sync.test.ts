@@ -39,6 +39,14 @@ const templates = (root: string) => load(root, 'project-templates.json', z.array
 const record = (runId: string): UsageRecord => ({ runId, sessionId: 's', engine: 'claude', model: 'm', cwd: '/p', timestamp: new Date().toISOString(), input: 10, output: 5, cached: 0, cacheWrite: 0, reasoning: null, context: null, cost: null });
 
 describe('device sync', () => {
+  it('reads the sync folder ahead without changing it, and says nothing of one that is missing or turned off', async () => {
+    const drive = temporary(); const desk = computer(drive, 'desk', [record('d1')]); await desk.sync.warm(); expect(fs.existsSync(path.join(drive, SYNC_FOLDER))).toBe(false); desk.sync.sync(true);
+    const folder = path.join(drive, SYNC_FOLDER); const files = () => fs.readdirSync(folder, { recursive: true }).map(String).sort(); const before = files(); const read = vi.spyOn(fs.promises, 'readFile');
+    try {
+      await desk.sync.warm(); const names = read.mock.calls.map(([file]) => path.relative(folder, String(file))); expect(names).toContain('settings.json'); expect(names).toContain(path.join('usage', `${desk.sync.machine.id}.json`)); expect(files()).toEqual(before);
+      read.mockClear(); desk.preferences = { ...desk.preferences, syncDevices: false }; await desk.sync.warm(); expect(read).not.toHaveBeenCalled();
+    } finally { read.mockRestore(); }
+  });
   it('moves the computer on the less used folder of the same Drive to the others by itself, once, and tells the others meanwhile', () => {
     const drive = temporary(); const inner = path.join(drive, 'Coding Hub'); fs.mkdirSync(inner);
     const desk = computer(drive, 'desk', [record('d1')]); const laptop = computer(drive, 'laptop', [record('l1')]); const mac = computer(inner, 'mac', [record('m1')]);

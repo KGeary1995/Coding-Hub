@@ -109,8 +109,8 @@ export class HubService {
     try {
       for (const project of [...this.projects]) { if (this.held()) return; try { await this.drive.syncLater(project); } catch { /* Offline sync retries; originals remain local. */ } }
       if (this.held()) return; try { await this.drive.sweep(this.held); } catch { /* Offline, or the key is not here: the next tick retries. */ }
-      // Labelled for the stall record: device sync reads and writes the Drive folder synchronously.
-      if (this.held()) return; try { timed('hub-tick', () => this.devices.sync()); } catch { /* Reported in Settings; the next tick retries. */ }
+      // Labelled for the stall record: device sync reads and writes the Drive folder synchronously, so what it reads is fetched first.
+      if (this.held()) return; await this.devices.warm(); if (this.held()) return; try { timed('hub-tick', () => this.devices.sync()); } catch { /* Reported in Settings; the next tick retries. */ }
     } finally { this.ticking = false; }
   }
   preferences(): HubPreferences {
@@ -140,6 +140,7 @@ export class HubService {
     const parsed = hubRequestSchema.safeParse(input); if (!parsed.success) return this.execute(input); const request = parsed.data as HubRequest;
     switch (request.action) {
       case 'memory-commits': return commitStatus(request.directory, request.shas);
+      case 'device-sync-now': await this.devices.warm(); return this.execute(input);
       case 'tools-check': return checkTools(request.directory);
       // Only a project with notes here or on Drive joins the 30-second sync, not each partial key typed in the Memory panel.
       // While Drive cannot be read (not mounted yet), it joins, so its notes arrive when Drive does.

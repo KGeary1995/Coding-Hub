@@ -454,6 +454,22 @@ export class DeviceSync {
     return [...this.remoteUsage.values()].flatMap((item) => item.records).filter((record) => !seen.has(record.runId) && Boolean(seen.add(record.runId)));
   }
   /** `now`: the person asked (Sync now), so this computer's usage is published at once rather than on its few-minute cadence. */
+  /**
+   * Reads what a sync is about to read, without holding the app: sync() reads the Drive folder synchronously, and a Drive
+   * that fetches a file first or answers slowly held the whole app meanwhile (2.8 s on the owner's Mac, 2026-12-26). After
+   * this the files are on the computer. Nothing is kept or judged here, and what cannot be read is sync()'s to report.
+   */
+  async warm(): Promise<void> {
+    let preferences: HubPreferences; try { preferences = this.preferences(); } catch { return; } if (!preferences.syncDevices || !preferences.driveDirectory) return;
+    let left = 500;
+    const read = async (folder: string, deeper: boolean): Promise<void> => {
+      for (const entry of await fs.promises.readdir(folder, { withFileTypes: true })) {
+        const file = path.join(folder, entry.name); if (entry.isDirectory()) { if (deeper) await read(file, false).catch(() => {}); continue; }
+        if (!entry.isFile() || left-- <= 0) continue; try { if ((await fs.promises.stat(file)).size <= 4 * 1024 * 1024) await fs.promises.readFile(file); } catch { /* Gone meanwhile. */ }
+      }
+    };
+    await read(path.join(preferences.driveDirectory, SYNC_FOLDER), true).catch(() => { /* Not there yet: sync() makes it. */ });
+  }
   sync(now = false) {
     if (this.syncing) return this.status();
     let folder: string | null; try { folder = this.folder(); } catch (error) { this.error = (error as Error).message; return this.status(); }

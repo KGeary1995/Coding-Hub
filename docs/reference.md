@@ -598,7 +598,7 @@ The app reports folder synchronization, not Google's cloud upload completion. Ch
 
 ## Sync between computers
 
-Turn on **Settings → Sync settings, rules, templates and usage between computers** on each computer, with the same Drive folder. Every 30 seconds (or with **Sync now**) Trace exchanges these through `AI-Coding-Hub-Sync\` in that folder:
+Turn on **Settings → Sync settings, rules, templates and usage between computers** on each computer, with the same Drive folder. Every 30 seconds (or with **Sync now**) Trace exchanges these through `AI-Coding-Hub-Sync\` in that folder. After 1.121.0 it reads that folder's files in the background first (`DeviceSync.warm`), so a slow Drive no longer holds the app while it fetches them:
 
 | Item | How it merges |
 |---|---|
