@@ -25,6 +25,8 @@ export class BackgroundRunner implements HeldTerminals {
   /** Extra details kept with each terminal (hook tokens), and given back when it is taken up. */
   meta?: (meta: HeldMeta) => Record<string, unknown>;
   onProblem?: (message: string) => void;
+  /** Before old kits are removed: whatever lasting file still names one (Gemini's plugin) is pointed at `serverProgram` and `serverScripts`. */
+  onKits?: (kits: string) => void;
   /**
    * The runner of the generation before, when an earlier Trace left one running (RUNNER_GENERATION): asked for the
    * channels it kept, never started and never given a new one, so it leaves once those have ended.
@@ -192,10 +194,10 @@ export class BackgroundRunner implements HeldTerminals {
     client.onLost = () => { if (this.client === client) { this.client = null; this.left.clear(); this.taken.clear(); this.onProblem?.('The background runner stopped, and the channels it held ended with it.'); } };
     this.client = client; this.running = welcome.pid; if (welcome.home) this.home = welcome.home;
     this.program = welcome.program ?? null; if (!welcome.program && process.platform === 'darwin') void commandLine(welcome.pid).then((line) => { if (this.client === client && line) this.program = line; });
-    if (this.newest && !unknown) try { removeOldKits(this.place, [...this.made, ...this.homes]); } catch { /* Tried again next time. */ }
     // The servers' copies are made now, in the answering runner's kit, not at the first channel's start: they are read
     // from the app's folder, which an update under way may already be removing by then.
     this.serverScripts();
+    if (this.newest && !unknown) try { this.onKits?.(this.place.kits); removeOldKits(this.place, [...this.made, ...this.homes]); } catch { /* Tried again next time. */ }
     return client;
   }
 }

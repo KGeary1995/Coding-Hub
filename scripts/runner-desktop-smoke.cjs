@@ -21,13 +21,16 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
       await fs.writeFile(path.join(packageRoot, 'fixture.cjs'), fixture); await fs.writeFile(path.join(bin, engine + '.cmd'), '@echo off\r\n');
     } else await fs.writeFile(path.join(bin, engine), '#!/usr/bin/env node\n' + fixture, { mode: 0o755 });
   }
-  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_RUNNER: '1', CODING_HUB_STORAGE_DIR: path.join(root, 'storage'), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex') }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, ...NO_DRIVE, CODING_HUB_RUNNER: '1', CODING_HUB_STORAGE_DIR: path.join(root, 'storage'), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex'), CODING_HUB_GEMINI_HOME: path.join(root, 'gemini') }; delete env.ELECTRON_RUN_AS_NODE;
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'; env[pathKey] = bin + path.delimiter + env[pathKey];
   const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production'];
   if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
   const open = async () => { const app = await _electron.launch({ executablePath: require('electron'), args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(30000); return { app, page }; };
   const channel = (page) => page.locator('.session-tile').filter({ has: page.getByRole('status', { name: /^Channel 2 / }) });
   const type = async (page, text) => { await channel(page).locator('.xterm-helper-textarea').focus(); await page.keyboard.type(text); await page.keyboard.press('Enter'); };
+  // Gemini's plugin as an earlier Trace left it, naming a runner's kit that is about to be removed (gemini-plugin.ts).
+  const plugin = path.join(root, 'gemini', 'config', 'plugins', 'trace', 'mcp_config.json'); const gone = path.join(root, 'storage', 'runner', 'kits', 'kit-0000000000000000'); await Promise.all([gone, path.dirname(plugin)].map((folder) => fs.mkdir(folder, { recursive: true })));
+  await fs.writeFile(plugin, JSON.stringify({ mcpServers: Object.fromEntries([['memory', 'memory-server.js'], ['channels', 'channel-server.js']].map(([name, script]) => [name, { command: path.join(gone, 'Trace Runner.exe'), args: [path.join(gone, 'servers', script)], env: { ELECTRON_RUN_AS_NODE: '1' } }])) }));
   let app;
   try {
     ({ app } = await open()); let page = await app.firstWindow();
@@ -40,6 +43,12 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
     await channel(page).locator('.xterm-rows').filter({ hasText: 'READY' }).waitFor();
     await type(page, 'before-crash'); await channel(page).locator('.xterm-rows').filter({ hasText: 'ECHO:before-crash' }).waitFor();
     console.log('a channel runs in the background runner');
+    // Gemini's servers are named in one lasting file, not by the launch: it names programs that are there, on Windows the
+    // new kit's, once the old kit is gone (the same rule as Claude Code's and Codex's launches below).
+    for (let i = 0; i < 100 && require('node:fs').existsSync(gone); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    const servers = Object.values(JSON.parse(await fs.readFile(plugin, 'utf8')).mcpServers); assert.equal(require('node:fs').existsSync(gone), false, 'the old kit is removed'); assert.equal(servers.length, 2);
+    for (const file of servers.flatMap((server) => [server.command, ...server.args])) { assert.ok(require('node:fs').existsSync(file), 'Gemini\'s plugin names a file that is not there: ' + file); if (process.platform === 'win32') assert.match(file, /\\runner\\kits\\kit-[0-9a-f]{16}\\/, 'outside the kit: ' + file); }
+    console.log('Gemini\'s plugin no longer names the kit that was removed');
     // On Windows its launch names Trace's MCP servers in the runner's kit, with the kit's program: never this app's own
     // folder, which an update removes and writes again (kit.ts ensureServers; a CLI starting its servers just then lost them).
     if (process.platform === 'win32') {

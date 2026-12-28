@@ -109,7 +109,9 @@ describe('a runner an earlier Trace left running', () => {
     expect(await trace.kept()).toEqual(['tile-1']); expect(await trace.keptRuns()).toEqual(['run-1']); expect(await trace.keptEngines()).toEqual(['claude']);
     const fresh = new Runner(secret, { spawn: () => pty('new'), exit: () => {}, home: kit('kit-new'), program: '/new' }); await listen(net.createServer((socket) => fresh.connect(socket)), now.address); const unused = kit('kit-unused');
     const meta = (id: string) => ({ session: { sessionId: id, runId: `run-${id}`, engine: 'claude', pid: 0, cwd: root } }) as never;
-    await trace.spawn('claude', [], { cwd: root }, meta('tile-2')); expect(spawned).toEqual(['old', 'new']); expect(fresh.list()).toHaveLength(1);
+    // What still names an old kit hears of it while that kit is there (Gemini's plugin).
+    const told: [string, boolean][] = []; trace.onKits = (kits) => told.push([kits, fs.existsSync(unused)]);
+    await trace.spawn('claude', [], { cwd: root }, meta('tile-2')); expect(told).toEqual([[now.kits, true]]); expect(spawned).toEqual(['old', 'new']); expect(fresh.list()).toHaveLength(1);
     expect(fs.existsSync(path.join(now.kits, 'kit-old'))).toBe(true); expect(fs.existsSync(path.join(now.kits, 'kit-new'))).toBe(true); expect(fs.existsSync(unused)).toBe(false);
     expect(trace.programs).toEqual(['/new', '/old']);
     // Its channel is taken up from it, can be given back, and another's is not there.

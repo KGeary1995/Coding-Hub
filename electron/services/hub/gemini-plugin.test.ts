@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { GEMINI_RULE, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin } from './gemini-plugin';
+import { GEMINI_RULE, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin, repointGeminiPlugins } from './gemini-plugin';
+import { canSymlink } from './symlink.fixture';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -40,6 +41,22 @@ describe('Trace’s plugin for Gemini (agy)', () => {
   it('refuses a file it cannot read, saying which, and leaves it as it was', () => {
     const root = temp(); const folder = path.join(root, 'plugins', 'trace'); fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'mcp_config.json'), '{ broken');
     expect(() => installGeminiPlugin(programs, root)).toThrow(/Cannot parse .*mcp_config\.json/); expect(fs.readFileSync(path.join(folder, 'mcp_config.json'), 'utf8')).toBe('{ broken');
+  });
+  it('is pointed away from a kit of the background runner before that kit goes, and only then', () => {
+    const base = temp(); const kits = path.join(base, 'runner', 'kits'); const kit = path.join(kits, 'kit-old'); const at = (root: string) => read(path.join(root, 'plugins', 'trace', 'mcp_config.json')).mcpServers.memory.command;
+    const [own, account, elsewhere, broken, none] = ['own', 'account', 'elsewhere', 'broken', 'none'].map((name) => path.join(base, name));
+    const inKit = { executable: path.join(kit, 'Trace Runner.exe'), memoryServer: path.join(kit, 'servers', 'a', 'memory-server.js'), channelServer: path.join(kit, 'servers', 'a', 'channel-server.js') };
+    for (const root of [own, account]) installGeminiPlugin(inKit, root); installGeminiPlugin({ ...programs, executable: '/other/Trace.exe' }, elsewhere);
+    fs.mkdirSync(path.join(broken, 'plugins', 'trace'), { recursive: true }); fs.writeFileSync(path.join(broken, 'plugins', 'trace', 'mcp_config.json'), '{ broken');
+    // One it cannot read keeps none of the others from it, and one that is not there is not made.
+    expect(repointGeminiPlugins(programs, [broken, none, own, account, elsewhere], kits)).toBe(2);
+    expect([own, account, elsewhere].map(at)).toEqual(['/app/Trace.exe', '/app/Trace.exe', '/other/Trace.exe']); expect(fs.existsSync(none)).toBe(false); expect(repointGeminiPlugins(programs, [own, account], kits)).toBe(0);
+    // Only the scripts in a kit (its program gone back to Trace's own) count too.
+    installGeminiPlugin({ ...inKit, executable: '/app/Trace.exe' }, own); expect(repointGeminiPlugins(programs, [own], kits)).toBe(1); expect(read(path.join(own, 'plugins', 'trace', 'mcp_config.json')).mcpServers.channels.args).toEqual(['/app/channel-server.js']);
+  });
+  it.skipIf(!canSymlink)('knows a kit by its real path too, as the runner says it', () => {
+    const base = temp(); const real = path.join(base, 'real', 'kits'); fs.mkdirSync(real, { recursive: true }); fs.symlinkSync(path.join(base, 'real'), path.join(base, 'link')); const root = path.join(base, 'agy');
+    installGeminiPlugin({ ...programs, executable: path.join(fs.realpathSync(real), 'kit-old', 'Trace Runner.exe') }, root); expect(repointGeminiPlugins(programs, [root], path.join(base, 'link', 'kits'))).toBe(1);
   });
   it('knows when the person turned it off in agy', () => {
     const root = temp(); expect(geminiPluginOff(root)).toBe(false);

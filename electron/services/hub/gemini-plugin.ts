@@ -58,6 +58,23 @@ export function installGeminiPlugin(programs: GeminiPluginPrograms, root = gemin
   }
   return changed;
 }
+/**
+ * On Windows the plugin names Trace's servers in the runner's kit (runner/kit.ts `ensureServers`), and it stays when that
+ * kit goes: the plugins (`roots`: agy's own folder and each Gemini account's) that name one in `kits` are pointed at
+ * these programs before old kits are removed, or an agy started outside Trace would find no server. No other is touched
+ * (none is made where there is none), and one that cannot be written is told of at the next Gemini launch.
+ */
+export function repointGeminiPlugins(programs: GeminiPluginPrograms, roots: string[], kits: string, skill: string | null = null): number {
+  // The runner says where it runs from as its own path resolves, so the folder counts by that name too.
+  const folders = [kits]; try { folders.push(fs.realpathSync(kits)); } catch { /* Not made yet. */ }
+  const inKits = (file: unknown) => typeof file === 'string' && folders.some((folder) => { const inside = path.relative(folder, file); return Boolean(inside) && !inside.startsWith('..') && !path.isAbsolute(inside); });
+  let changed = 0;
+  for (const root of roots) try {
+    const present = object(readConfig(path.join(root, 'plugins', GEMINI_PLUGIN, 'mcp_config.json')).data.mcpServers);
+    if (['memory', 'channels'].some((name) => { const entry = object(present[name]); return inKits(entry.command) || Array.isArray(entry.args) && entry.args.some(inKits); }) && installGeminiPlugin(programs, root, skill)) changed += 1;
+  } catch { /* The next Gemini launch says so. */ }
+  return changed;
+}
 /** The person turned Trace's plugin off in agy (`plugins.trace.enabled: false` in agy's config.json); unreadable counts as on. */
 export function geminiPluginOff(root = geminiConfigRoot()): boolean {
   try { return object(object(readConfig(path.join(root, 'config.json')).data.plugins)[GEMINI_PLUGIN]).enabled === false; } catch { return false; }

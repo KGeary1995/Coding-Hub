@@ -151,7 +151,7 @@ import { TelemetryService, totalTokens } from './services/hub/telemetry';
 import { AutoMemory, codexInstructions, projectMemoryKey } from './services/hub/auto-memory';
 import { claudeSkillRules, skillFolder, skillNote } from './services/hub/skills';
 import { missingFrom } from '../shared/new-at-start';
-import { GEMINI_PLUGIN, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin } from './services/hub/gemini-plugin';
+import { GEMINI_PLUGIN, GEMINI_TOOL_RULES, geminiConfigRoot, geminiPluginOff, installGeminiPlugin, repointGeminiPlugins } from './services/hub/gemini-plugin';
 import { setBackupRoot } from './services/hub/file-backups';
 import { isAgentConfig, isBuiltInAgent, isChatRun } from '../shared/types';
 import { CustomAgents } from './services/agents/agents';
@@ -493,7 +493,7 @@ function serverProgram() { return runner()?.serverProgram() ?? process.execPath;
  * installer removes the install folder and writes it again while it updates (kit.ts ensureServers); else its own.
  */
 function serverScript(name: keyof typeof SERVER_SCRIPTS) { return runner()?.serverScripts()?.[name] ?? path.join(__dirname, 'services', 'hub', SERVER_SCRIPTS[name]); }
-function runner() { if (!runnerOn()) return null; if (!background) { background = new BackgroundRunner(storageRoot, app.getAppPath(), process.execPath); background.meta = (meta) => ({ attention: attention.token(meta.session.runId), tools: channelTools.token(meta.session.runId), trace: app.getVersion() }); background.onProblem = (message) => reportStorageError(message); } return background; }
+function runner() { if (!runnerOn()) return null; if (!background) { background = new BackgroundRunner(storageRoot, app.getAppPath(), process.execPath); background.meta = (meta) => ({ attention: attention.token(meta.session.runId), tools: channelTools.token(meta.session.runId), trace: app.getVersion() }); background.onProblem = (message) => reportStorageError(message); background.onKits = (kits) => { repointGeminiPlugins(geminiPrograms(), [geminiPluginRoot(), ...claudeProfiles.forProvider('gemini').list().map((profile) => geminiPluginRoot(profile.id))], kits, watchSkill()); }; } return background; }
 /**
  * Windows job objects for the channels Trace runs itself (chats, and terminals with the runner off), through the same
  * helper as the runner's (dist-electron/native/trace-jobs.exe), started the first time a channel starts.
@@ -514,10 +514,13 @@ const watchNote = () => { const folder = watchSkill(); return folder ? skillNote
  * not be, or the person turned it off in agy: the channel then starts without shared memory and channel tools, said once.
  */
 const geminiNoticed = new Set<string>();
+const geminiPluginRoot = (profile?: string) => profile ? path.join(claudeProfiles.forProvider('gemini').directory(profile), '.gemini', 'config') : geminiConfigRoot();
+/** Its two servers, as Claude Code's and Codex's launches name them: on Windows the runner kit's, which an update leaves alone. */
+const geminiPrograms = () => ({ executable: serverProgram(), memoryServer: serverScript('memory'), channelServer: serverScript('channels') });
 function geminiPluginReady(profile?: string): boolean {
-  const root = profile ? path.join(claudeProfiles.forProvider('gemini').directory(profile), '.gemini', 'config') : geminiConfigRoot();
+  const root = geminiPluginRoot(profile);
   const say = (id: string, message: string) => { if (geminiNoticed.has(id)) return; geminiNoticed.add(id); reportStorageError(message); };
-  try { installGeminiPlugin({ executable: process.execPath, memoryServer: path.join(__dirname, 'services', 'hub', 'memory-server.js'), channelServer: path.join(__dirname, 'services', 'hub', 'channel-server.js') }, root, watchSkill()); }
+  try { installGeminiPlugin(geminiPrograms(), root, watchSkill()); }
   catch (error) { hostHealth?.record('gemini-plugin-failed'); say('failed', `Gemini channels start without shared memory and channel tools: Trace could not write its plugin for Gemini in ${path.join(root, 'plugins', GEMINI_PLUGIN)}${error instanceof HubError ? ` (${error.message})` : ''}. Check that this folder can be written, then start the channel again.`); return false; }
   if (geminiPluginOff(root)) { say('off', 'Gemini channels start without shared memory and channel tools, because Trace’s plugin is turned off in Gemini. Run agy plugin enable trace to turn it back on.'); return false; }
   return true;
