@@ -35,7 +35,7 @@ There is no Ask and no Full access in the cloud. With **Allow edits** (`acceptEd
 
 **Claude Code**
 - **Start:** `claude [--model] [--effort] --permission-mode plan|acceptEdits|auto --cloud=<task>`. It works only in a terminal, so Trace gives it one nobody sees and takes the ID from "Created cloud session". The task is an argument, which other programs on the computer can see. A question about trusting the folder is never answered by Trace: the start ends and says where to answer it.
-- **Message:** `claude -p --cloud <id> --output-format json`, the text on standard input. It does not wait for a reply. Another model or effort is the message `/model <id>` or `/effort <level>`; it counts only once the session says it took it, and is shown as asked for until then.
+- **Message:** `claude -p --cloud <id> --output-format json`, the text on standard input. It does not wait for a reply. Another model or effort is the message `/model <id>` or `/effort <level>`; it counts only once the session has answered that very command (`changes` in `events.ts`), and is shown as asked for until then.
 - **Reading:** there is no command for it. Claude Code brings a tool of its own, `mcp__claude-code-remote__list_events`, which it does not document. Trace asks a small model (`haiku`, low effort) to call it once, takes only the real tool result for that exact session and place, and ends the run there. A result the model writes itself is refused, and no model goes on to read what the session said. If the tool or its form changes, reading fails with a message and nothing is guessed.
 - **Going on here:** `--teleport <id>` in a new chat. Claude Code refuses a folder with changed tracked files, so the chat gets a fresh copy (worktree), and the shared rules are applied as soon as Claude Code has answered (`LaunchRules.late`) rather than before the start. If they cannot be applied then, the chat still runs and its next start says why. The cloud session is left as it is.
 
@@ -49,7 +49,7 @@ There is no Ask and no Full access in the cloud. With **Allow edits** (`acceptEd
 
 `cloud-sessions.json` in Trace's data folder holds up to 40 sessions with what was read of them (400 entries each, 3.5 MB in all; the oldest part goes first and stays on claude.ai). It is readable by anyone who can read that folder, as saved conversations are. It is not in backups, not synced, and not given to phones, linked computers or the connector. **Remove from Trace** takes a session off the list only: it stays with Claude or OpenAI.
 
-A start blocks an update's restart (`starting` in `longJobs`). Quitting ends Trace's own CLI runs, never the sessions.
+A start, a message, a change of model or effort and Codex's Apply block an update's restart and a restore (`changing` in `longJobs`); a read does not. Quitting ends Trace's own CLI runs, never the sessions.
 
 ## Checks
 

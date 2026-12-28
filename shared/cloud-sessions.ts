@@ -22,11 +22,11 @@ export interface CloudSession {
   id: string; engine: CloudEngine;
   /** Its ID and address with Claude or OpenAI. */ remote: string; url: string;
   directory: string; profileId?: string; title: string; createdAt: string;
-  state: CloudState; /** When Trace last read it. */ checkedAt: string | null; /** A reply came that the person has not opened. */ unread: boolean;
+  state: CloudState; /** When Trace last read it. */ checkedAt: string | null; /** A reply came that the person has not opened. */ unread: boolean; /** Claude: a reply was read before its turn ended, so its end still makes it unread. */ replied?: true;
   items: CloudItem[];
   /** Claude: the first and last event read, and whether there are earlier ones. */ first?: string; last?: string; earlier?: boolean;
   /** Claude: what it runs on as Trace set it (none: the account's own default), and a change it has not confirmed yet. */
-  model?: string; effort?: string; asked?: { model?: string; effort?: string }; /** What it was started with. */ level?: CloudLevel;
+  model?: string; effort?: string; asked?: { model?: string; effort?: string }; /** Its commands read without their answers yet. */ waiting?: string[]; /** What it was started with. */ level?: CloudLevel;
   /** Codex: where it runs, and what it changed. */ environment?: string; diff?: string; diffCut?: boolean;
 }
 

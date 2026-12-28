@@ -4,14 +4,14 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { IPty, IPtyForkOptions } from 'node-pty';
 import { z } from 'zod';
-import { cloudRequestSchema } from '../../../shared/cloud-requests';
+import { cloudEffort, cloudModel, cloudRequestSchema } from '../../../shared/cloud-requests';
 import { cloudUrl, readCloudLink, titleLine, type CloudEngine, type CloudItem, type CloudSession, type CloudSessions } from '../../../shared/cloud-sessions';
 import type { DiscoveredEngine } from '../cli/discovery';
 import { HubError } from '../cli/engine-adapter';
 import { stopProcess } from '../cli/stop-process';
 import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
 import { directory, load, save } from '../workbench/local-store';
-import { EFFORT_SET, joinItems, MODEL_REFUSED, MODEL_SET, readEvents, type CloudPage } from './events';
+import { joinItems, readEvents, type CloudChange, type CloudPage } from './events';
 
 /**
  * The cloud sessions this computer knows (docs/cloud-sessions.md), each used through its agent's own CLI and sign-in:
@@ -32,7 +32,7 @@ const FILE = 'cloud-sessions.json'; export const MAX_CLOUD = 40; const MAX_ITEMS
 const item = z.union([z.object({ kind: z.enum(['user', 'assistant', 'note']), text: z.string(), at: z.string().nullable(), failed: z.literal(true).optional() }), z.object({ kind: z.literal('tool'), name: z.string(), input: z.string(), output: z.string().optional(), failed: z.literal(true).optional(), at: z.string().nullable() })]);
 const saved = z.object({ sessions: z.array(z.object({
   id: z.uuid(), engine: z.enum(['claude', 'codex']), remote: z.string(), url: z.string(), directory: z.string(), profileId: z.uuid().optional(), title: z.string(), createdAt: z.string(),
-  state: z.enum(['unknown', 'working', 'done', 'failed']), checkedAt: z.string().nullable(), unread: z.boolean(), items: z.array(item), first: z.string().optional(), last: z.string().optional(), earlier: z.boolean().optional(),
+  state: z.enum(['unknown', 'working', 'done', 'failed']), checkedAt: z.string().nullable(), unread: z.boolean(), replied: z.literal(true).optional(), waiting: z.array(z.string()).optional(), items: z.array(item), first: z.string().optional(), last: z.string().optional(), earlier: z.boolean().optional(),
   model: z.string().optional(), effort: z.string().optional(), asked: z.object({ model: z.string().optional(), effort: z.string().optional() }).optional(), level: z.enum(['plan', 'edits', 'auto']).optional(),
   environment: z.string().optional(), diff: z.string().optional(), diffCut: z.boolean().optional() })).max(200) });
 
@@ -50,17 +50,18 @@ const why = (text: string) => { const lines = stripVTControlCharacters(text).spl
 const NAME = { claude: 'Claude Code', codex: 'Codex' } as const;
 
 export class CloudSessionService {
-  private sessions: CloudSession[] | null = null; private busy = new Set<string>(); private stops = new Set<() => void>(); private closing = false;
+  private sessions: CloudSession[] | null = null; private busy = new Set<string>(); private changes = 0; private stops = new Set<() => void>(); private closing = false;
   constructor(private host: CloudDependencies) {}
-  /** A session is being started: the app is not restarted for an update in the middle of it. */
-  get starting() { return this.busy.has('start'); }
+  /** Something is being started, sent or applied to the project: the app is not restarted or restored in the middle of it. A read may be cut off. */
+  get changing() { return this.changes > 0; }
   dispose() { this.closing = true; for (const stop of [...this.stops]) stop(); }
 
   private list(): CloudSession[] { return this.sessions ??= load(this.host.root, FILE, saved, { sessions: [] }).sessions as CloudSession[]; }
   private keep(next: CloudSession[]) {
     // The file has a limit: the longest conversation gives up its oldest part first, which claude.ai still has. Where that part ended is not known, so it is not read again (`first`).
     let kept = next.map((session) => session.items.length > MAX_ITEMS ? { ...session, items: session.items.slice(-MAX_ITEMS), first: undefined, earlier: true } : session);
-    const size = (session: CloudSession) => Buffer.byteLength(JSON.stringify(session));
+    // As the file writes it, indented: that is what its limit counts.
+    const sizes = new Map<CloudSession, number>(); const size = (session: CloudSession) => { let bytes = sizes.get(session); if (bytes === undefined) sizes.set(session, bytes = Buffer.byteLength(JSON.stringify({ sessions: [session] }, null, 2))); return bytes; };
     for (let turn = 0; turn < 200 && kept.reduce((sum, session) => sum + size(session), 0) > KEEP_BYTES; turn++) {
       const largest = kept.reduce((a, b) => size(b) > size(a) ? b : a);
       kept = kept.map((session) => session !== largest ? session : session.items.length > 1 ? { ...session, items: session.items.slice(Math.ceil(session.items.length / 2)), first: undefined, earlier: true } : { ...session, items: [], diff: undefined, diffCut: true });
@@ -71,10 +72,10 @@ export class CloudSessionService {
   private put(id: string, patch: Partial<CloudSession>) { this.keep(this.list().map((session) => session.id === id ? { ...session, ...patch } : session)); }
   private now() { return (this.host.now?.() ?? new Date()).toISOString(); }
   /** One thing at a time for each session: two reads would add the same events twice. */
-  private async alone<T>(key: string, run: () => Promise<T>): Promise<T> {
+  private async alone<T>(key: string, run: () => Promise<T>, reads = false): Promise<T> {
     if (this.closing) throw new HubError('HOST_CLOSING', 'Trace is closing.');
     if (this.busy.has(key)) throw new HubError('CLOUD_BUSY', key === 'start' ? 'Another cloud session is being started. Try again in a moment.' : 'Trace is still working with that session. Try again in a moment.');
-    this.busy.add(key); try { return await run(); } finally { this.busy.delete(key); }
+    this.busy.add(key); if (!reads) this.changes++; try { return await run(); } finally { this.busy.delete(key); if (!reads) this.changes--; }
   }
 
   async request(payload: unknown): Promise<CloudSessions> {
@@ -85,8 +86,8 @@ export class CloudSessionService {
       case 'cloud-start': return all({ id: await this.alone('start', () => this.startClaude(request)) });
       case 'cloud-start-codex': return all({ id: await this.alone('start', () => this.startCodex(request)) });
       case 'cloud-add': return all({ id: this.add(request) });
-      case 'cloud-check': await this.alone(request.id, () => this.check(this.get(request.id))); return all();
-      case 'cloud-earlier': await this.alone(request.id, () => this.earlier(this.get(request.id))); return all();
+      case 'cloud-check': await this.alone(request.id, () => this.check(this.get(request.id)), true); return all();
+      case 'cloud-earlier': await this.alone(request.id, () => this.earlier(this.get(request.id)), true); return all();
       case 'cloud-send': await this.alone(request.id, async () => { const session = this.claude(request.id); await this.say(session, request.text); this.put(session.id, { state: 'working' }); }); return all();
       case 'cloud-model': await this.alone(request.id, () => this.change(this.claude(request.id), request.model, request.effort)); return all();
       case 'cloud-apply': return all({ said: await this.alone(request.id, () => this.apply(this.get(request.id))) });
@@ -140,24 +141,24 @@ export class CloudSessionService {
 
   private async check(session: CloudSession): Promise<void> {
     if (session.engine === 'codex') return this.checkCodex(session);
-    let { items, first, last, earlier } = session; let state = session.state; let replied = false; const fresh: CloudItem[] = [];
+    let { items, first, last, earlier, waiting } = session; let state = session.state; const fresh: CloudItem[] = []; const changes: CloudChange[] = [];
     for (let turn = 0; turn < 5; turn++) {
-      const page = await this.read(session, last ? { after_id: last } : {}); const start = !last;
+      const page = await this.read(session, last ? { after_id: last } : {}, waiting); const start = !last;
       // The first page read is the newest one, and holds the task Trace itself wrote down when it started it.
       if (start) { items = page.items; first = page.first; earlier = page.more; } else items = joinItems(items, page.items);
-      fresh.push(...page.items); if (page.state) state = page.state; if (page.last) last = page.last;
+      fresh.push(...page.items); changes.push(...page.changes ?? []); waiting = page.waiting?.slice(-20); if (page.state) state = page.state; if (page.last) last = page.last;
       if (start || !page.more) break;
     }
-    replied = fresh.some((one) => one.kind === 'assistant') && state !== 'working';
-    this.put(session.id, { items, first, last, earlier, state: state === 'unknown' ? 'done' : state, checkedAt: this.now(), /* One added by its link has all it says read before. */ unread: session.unread || (replied && session.state !== 'unknown'), ...this.confirmed(session, fresh) });
+    const replied = session.replied || fresh.some((one) => one.kind === 'assistant'); const works = state === 'working';
+    this.put(session.id, { items, first, last, earlier, state: state === 'unknown' ? 'done' : state, checkedAt: this.now(), /* One added by its link has all it says read before. */ unread: session.unread || (replied && !works && session.state !== 'unknown'), replied: replied && works ? true : undefined, waiting, ...this.confirmed(session, changes) });
   }
-  /** A change of model or effort counts once Claude Code says it took it. */
-  private confirmed(session: CloudSession, fresh: CloudItem[]): Partial<CloudSession> {
-    if (!session.asked) return {}; const asked = { ...session.asked }; const now: Partial<CloudSession> = {};
-    for (const one of fresh) if (one.kind === 'note') {
-      if (MODEL_SET.test(one.text) && asked.model) { now.model = asked.model; delete asked.model; }
-      if (MODEL_REFUSED.test(one.text)) delete asked.model;
-      if (EFFORT_SET.test(one.text) && asked.effort) { now.effort = asked.effort; delete asked.effort; }
+  /** A change of model or effort counts once Claude Code says it took that very one: an answer to an earlier one says nothing of the last. */
+  private confirmed(session: CloudSession, changes: readonly CloudChange[]): Partial<CloudSession> {
+    const asked = { ...session.asked }; const now: Partial<CloudSession> = {};
+    for (const { kind, value, ok } of changes) {
+      // One typed on claude.ai counts too, as long as it can be given to a chat here (Continue on this computer).
+      if (ok && (kind === 'model' ? cloudModel : cloudEffort).safeParse(value).success) now[kind] = value;
+      if (asked[kind] === value) delete asked[kind];
     }
     return { ...now, asked: asked.model || asked.effort ? asked : undefined };
   }
@@ -169,7 +170,7 @@ export class CloudSessionService {
     this.put(session.id, { items: joinItems(page.items, session.items), first: page.first ?? session.first, earlier: page.more });
   }
   /** One page of a Claude Code session, word for word as the tool gave it. */
-  private async read(session: CloudSession, at: { after_id?: string; before_id?: string }): Promise<CloudPage> {
+  private async read(session: CloudSession, at: { after_id?: string; before_id?: string }, waiting?: readonly string[]): Promise<CloudPage> {
     const input = { session_id: session.remote, limit: PAGE, ...at }; let call: string | null = null; let result: { text: string; failed: boolean } | null = null; let rest = '';
     const ran = await this.run('claude', session.profileId, ['-p', '--model', 'haiku', '--effort', 'low', '--max-turns', '3', '--allowedTools', LIST_EVENTS, '--permission-mode', 'dontAsk', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--output-format', 'stream-json', '--verbose',
       '--system-prompt', 'You call the one tool you are asked for, once. Find it with ToolSearch first if you must.'], {
@@ -192,7 +193,7 @@ export class CloudSessionService {
     const got = result as { text: string; failed: boolean } | null;
     if (!got) throw new HubError('CLOUD_READ', `Claude Code could not read the session. ${why(ran.err) || 'Check that this account is signed in with claude.ai and Claude Code is up to date, or open the session on claude.ai.'}`);
     if (got.failed) throw new HubError('CLOUD_READ', /not found/i.test(got.text) ? 'Claude has no such session on this account. It may have been deleted, or belong to another account.' : `Claude Code could not read the session. ${why(got.text)}`);
-    const page = readEvents(got.text);
+    const page = readEvents(got.text, waiting);
     if (!page.last && !/^\[no messages on this page\]$/m.test(got.text)) throw new HubError('CLOUD_READ', 'Claude Code gave the session in a form this version of Trace cannot read. Open it on claude.ai, and look for a Trace update.');
     return page;
   }

@@ -31,11 +31,16 @@ const PAGE = `${WARNING}
 
 describe('a page of a Claude Code cloud session', () => {
   it('reads messages, tool calls with their results, and answers to Trace’s own commands, without the commands', () => {
-    expect(readEvents(PAGE)).toEqual({ more: true, first: '11111111-1111-4111-8111-111111111111', last: '22222222-2222-4222-8222-222222222222', state: 'done', items: [
+    expect(readEvents(PAGE)).toEqual({ more: true, first: '11111111-1111-4111-8111-111111111111', last: '22222222-2222-4222-8222-222222222222', state: 'done', changes: [{ kind: 'model', value: 'haiku', ok: true }], items: [
       { kind: 'user', text: 'How many files are in docs?\n\nOnly the number.', at: '2026-12-28T00:41:00.000Z' },
       { kind: 'tool', name: 'Bash', input: '{"command":"find docs -maxdepth 1 -type f | wc -l"}', output: '22', at: '2026-12-28T00:41:00.000Z' },
       { kind: 'assistant', text: 'There are 22.', at: '2026-12-28T00:41:00.000Z' },
       { kind: 'note', text: 'Set model to Haiku 5.5 for this session only', at: '2026-12-28T00:48:00.000Z' }] });
+  });
+  it('matches each answer to its own command, also one from the page before', () => {
+    const before = readEvents('[message to Claude 2026-12-28 00:48 UTC]\n  /model opus\n[message to Claude 2026-12-28 00:48 UTC]\n  /effort low'); expect(before).toMatchObject({ items: [], waiting: ['/model opus', '/effort low'] }); expect(before).not.toHaveProperty('changes');
+    const after = readEvents("[Claude 2026-12-28 00:48 UTC]\n  Set model to `Opus 5.6` for this session only\n[message to Claude 2026-12-28 00:49 UTC]\n  /model no-such\n[Claude 2026-12-28 00:49 UTC]\n  Model 'no-such' not found", before.waiting);
+    expect(after.changes).toEqual([{ kind: 'model', value: 'opus', ok: true }, { kind: 'model', value: 'no-such', ok: false }]); expect(after.waiting).toEqual(['/effort low']);
   });
   it('says when it still works, when it stopped, and when nothing is new', () => {
     expect(readEvents('[message to Claude 2026-12-28 00:41 UTC]\n  Go on').state).toBe('working');

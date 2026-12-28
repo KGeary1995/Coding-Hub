@@ -91,10 +91,27 @@ describe('a Claude Code cloud session', () => {
   it('changes its model and effort, which count once Claude Code says so', async () => {
     const cloud = service(); const id = await added(cloud); answers = [sends, sends];
     expect((await cloud.request({ action: 'cloud-model', id, model: 'opus', effort: 'low' })).cloud[0]).toMatchObject({ asked: { model: 'opus', effort: 'low' } }); expect(runs.map((run) => run.input)).toEqual(['/model opus', '/effort low']);
-    answers = [reads("[Claude 2026-12-28 00:50 UTC]\n  Set model to `Opus 5.6` for this session only\n[turn ended 2026-12-28 00:50 UTC]\n[no more pages · first a-1 · last b-1]")];
+    answers = [reads("[message to Claude 2026-12-28 00:50 UTC]\n  /model opus\n[Claude 2026-12-28 00:50 UTC]\n  Set model to `Opus 5.6` for this session only\n[turn ended 2026-12-28 00:50 UTC]\n[no more pages · first a-1 · last b-1]")];
     expect((await cloud.request({ action: 'cloud-check', id })).cloud[0]).toMatchObject({ model: 'opus', asked: { effort: 'low' } });
-    answers = [reads("[Claude 2026-12-28 00:51 UTC]\n  Set effort level to low (this session only): Quick\n[turn ended 2026-12-28 00:51 UTC]\n[no more pages · first a-2 · last b-2]")];
+    answers = [reads("[message to Claude 2026-12-28 00:51 UTC]\n  /effort low\n[Claude 2026-12-28 00:51 UTC]\n  Set effort level to low (this session only): Quick\n[turn ended 2026-12-28 00:51 UTC]\n[no more pages · first a-2 · last b-2]")];
     const [session] = (await cloud.request({ action: 'cloud-check', id })).cloud; expect(session.effort).toBe('low'); expect(session.asked).toBeUndefined();
+  });
+  it('never takes the answer to an earlier change for the last one, which Claude Code refused', async () => {
+    const cloud = service(); const id = await added(cloud); answers = [sends, sends]; await cloud.request({ action: 'cloud-model', id, model: 'opus' }); await cloud.request({ action: 'cloud-model', id, model: 'no-such' });
+    answers = [reads("[message to Claude 2026-12-28 00:50 UTC]\n  /model opus\n[Claude 2026-12-28 00:50 UTC]\n  Set model to `Opus 5.6` for this session only\n[turn ended 2026-12-28 00:50 UTC]\n[message to Claude 2026-12-28 00:51 UTC]\n  /model no-such\n[no more pages · first a-1 · last b-1]")];
+    expect((await cloud.request({ action: 'cloud-check', id })).cloud[0]).toMatchObject({ model: 'opus', asked: { model: 'no-such' }, waiting: ['/model no-such'] });
+    answers = [reads("[Claude 2026-12-28 00:51 UTC]\n  Model 'no-such' not found\n[turn ended 2026-12-28 00:51 UTC]\n[no more pages · first a-2 · last b-2]")];
+    const [session] = (await cloud.request({ action: 'cloud-check', id })).cloud; expect(session.model).toBe('opus'); expect(session.asked).toBeUndefined(); expect(session.waiting).toBeUndefined();
+  });
+  it('a reply read before its turn ended is unread once it has', async () => {
+    const cloud = service(); const { id } = await cloud.request({ ...start, directory: root }); answers = [reads('[message to Claude 2026-12-28 00:41 UTC]\n  Look\n[Claude 2026-12-28 00:41 UTC]\n  Looked.\n[no more pages · first a-1 · last b-1]')];
+    expect((await cloud.request({ action: 'cloud-check', id: id! })).cloud[0]).toMatchObject({ unread: false, state: 'working' }); answers = [reads('[turn ended 2026-12-28 00:42 UTC]\n[no more pages · first a-2 · last b-2]')];
+    const [session] = (await service().request({ action: 'cloud-check', id: id! })).cloud; expect(session).toMatchObject({ unread: true, state: 'done' }); expect(session.replied).toBeUndefined();
+  });
+  it('holds off a restart while it sends or applies, not while it reads', async () => {
+    const cloud = service(); const id = await added(cloud); let go!: () => void; const slow = (run: Run) => { go = () => sends(run); }; answers = [slow]; const sending = cloud.request({ action: 'cloud-send', id, text: 'Go on' }); await vi.waitFor(() => expect(go).toBeTypeOf('function')); expect(cloud.changing).toBe(true); go(); await sending; expect(cloud.changing).toBe(false);
+    let read!: () => void; answers = [(run) => { read = () => reads(PAGE)(run); }]; const reading = cloud.request({ action: 'cloud-check', id }); await vi.waitFor(() => expect(read).toBeTypeOf('function')); expect(cloud.changing).toBe(false); read(); await reading;
+    const task = (await cloud.request({ action: 'cloud-add', link: TASK, directory: root })).id!; let apply!: () => void; answers = [(run) => { apply = () => { run.out('Applied task locally\n'); run.exit(); }; }]; const applying = cloud.request({ action: 'cloud-apply', id: task }); await vi.waitFor(() => expect(apply).toBeTypeOf('function')); expect(cloud.changing).toBe(true); apply(); await applying; expect(cloud.changing).toBe(false);
   });
   it('does one thing at a time, and gives up on a CLI that never answers', async () => {
     const cloud = service({ timeoutMs: 30 }); const id = await added(cloud); answers = [() => {}]; const first = cloud.request({ action: 'cloud-check', id });
@@ -139,6 +156,11 @@ describe('the list of cloud sessions', () => {
     const cloud = service(); const { id } = await cloud.request({ action: 'cloud-add', link: SESSION, directory: root }); const long = Array.from({ length: 450 }, (_, index) => `[Claude 2026-12-28 00:41 UTC]\n  ${index} ${'x'.repeat(15_000)}`).join('\n');
     answers = [reads(`${long}\n[turn ended 2026-12-28 00:41 UTC]\n[no more pages · first a-1 · last b-1]`)]; const [session] = (await cloud.request({ action: 'cloud-check', id: id! })).cloud;
     expect(session.earlier).toBe(true); await expect(cloud.request({ action: 'cloud-earlier', id: id! })).rejects.toMatchObject({ code: 'CLOUD_LONG' }); expect(session.items.at(-1)).toMatchObject({ text: expect.stringMatching(/^449 /) }); expect(fs.statSync(path.join(root, 'cloud-sessions.json')).size).toBeLessThan(4_000_000);
+  });
+  it('measures its file as it is written, so many short messages are still kept within it', async () => {
+    const cloud = service(); const many = Array.from({ length: 400 }, () => `[message to Claude 2026-12-28 00:41 UTC]\n  ${'x'.repeat(155)}`).join('\n');
+    for (let index = 0; index < 40; index++) { const { id } = await cloud.request({ action: 'cloud-add', link: `session_${String(index).padStart(12, 'a')}`, directory: root }); answers = [reads(`${many}\n[turn ended 2026-12-28 00:41 UTC]\n[no more pages · first a-1 · last b-1]`)]; await cloud.request({ action: 'cloud-check', id: id! }); }
+    expect(fs.statSync(path.join(root, 'cloud-sessions.json')).size).toBeLessThan(4 * 1024 * 1024); expect((await service().request({ action: 'cloud-list' })).cloud).toHaveLength(40);
   });
   it('stops what runs when Trace closes', async () => {
     const cloud = service(); const { id } = await cloud.request({ action: 'cloud-add', link: SESSION, directory: root }); answers = [() => {}]; const run = cloud.request({ action: 'cloud-check', id: id! }).catch(() => {}); await vi.waitFor(() => expect(runs).toHaveLength(1));
