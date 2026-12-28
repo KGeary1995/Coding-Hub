@@ -1,5 +1,17 @@
 ## What's new
 
+1.123.0 keeps your plan limits in view when a check fails.
+
+**Plan limits**
+
+- **The last good numbers stay.** When Trace can't read an account's limits, for example because the computer is busy, that account keeps its last reading for up to a day. It is dimmed and says when it was read and why. This works the same for Claude Code, Codex and Gemini, and each account keeps its own. A limit leaves once it has reset.
+- **Trace tries again sooner.** It checks a failed account again after 1 minute, then 2, 4 and every 5, one account at a time.
+- **Old numbers never set off a warning.** Usage alerts come only from a reading that just worked.
+
+**Cloud sessions**
+
+- **A clearer reason when one can't start in a terminal.** If the CLI did not answer Trace, it now says so. Before, it told you to update the CLI.
+
 1.122.0 tells you when your phone can no longer reach this computer.
 
 **Phone access**
