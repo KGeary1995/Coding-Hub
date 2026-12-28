@@ -200,12 +200,12 @@ export function resetTime(resets: string, checkedAt: string): number {
   return [-1, 0, 1].map((step) => inYear(read.getFullYear() + step)).sort((a, b) => Math.abs(a - read.getTime()) - Math.abs(b - read.getTime()))[0];
 }
 /**
- * Until when a kept window may be shown: its reset (its share is unknown after it), and at most KEPT_FOR. A session with no
- * reset given has reset five hours on at the latest. NaN, so never shown, when its reset is given in words Trace cannot read.
+ * Until when a kept window may be shown: its reset (its share is unknown after it), and at most KEPT_FOR. A session has
+ * reset five hours on at the latest, whatever its words say: "10:59am" read in that very minute is taken for tomorrow's. NaN, so never shown, when its reset is given in words Trace cannot read.
  */
 export function keptUntil(window: LimitWindow, checkedAt: string): number {
   const read = Date.parse(checkedAt);
-  return Math.min(read + KEPT_FOR, window.resets ? resetTime(window.resets, checkedAt) : window.label.startsWith('Session') ? read + 5 * 60 * 60 * 1000 : Infinity);
+  return Math.min(read + (window.label.startsWith('Session') ? 5 * 60 * 60 * 1000 : KEPT_FOR), window.resets ? resetTime(window.resets, checkedAt) : Infinity);
 }
 /** A reading's windows still worth showing (keptUntil). */
 const stillShown = (windows: LimitWindow[], checkedAt: string, now: number) => windows.filter((window) => keptUntil(window, checkedAt) > now);

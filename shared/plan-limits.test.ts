@@ -193,6 +193,10 @@ describe('one account’s earlier reading kept while its check fails (keptReadin
     expect(resetTime('Jan 2, 7am', at)).toBe(local(2027, 0, 2, 7)); expect(resetTime('Dec 31, 11pm', new Date(2027, 0, 1, 1).toISOString())).toBe(local(2026, 11, 31, 23));
     expect(resetTime('soon', at)).toBeNaN();
   });
+  it('keeps no session longer than five hours, also when its reset was read in its own last minute and so taken for tomorrow’s', () => {
+    const late = new Date(2026, 11, 28, 10, 59, 30); const until = (label: string) => keptUntil({ label, usedPercent: 90, resets: '10:59am' }, late.toISOString());
+    expect(until('Session')).toBe(late.getTime() + 5 * 60 * 60_000); expect(until('Session (Claude and GPT models)')).toBe(late.getTime() + 5 * 60 * 60_000);
+  });
   it('shows a window until its reset, a session without one five hours, and never one whose reset cannot be read', () => {
     const window = (label: string, resets: string | null) => keptUntil({ label, usedPercent: 1, resets }, at);
     expect(window('Session', '11am')).toBe(local(2026, 11, 28, 11)); expect(window('Session', null)).toBe(local(2026, 11, 28, 15, 30));

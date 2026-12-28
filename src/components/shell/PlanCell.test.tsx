@@ -32,4 +32,9 @@ describe('a plan cell whose reading is an earlier one, kept while its check fail
     const html = renderToStaticMarkup(<PlanCell engine={engine} all={[{ ...reading('Default', 40), engine, kept: 'It did not answer.' }]} stale={false} inUse={new Set()} />);
     expect(html).toContain('tr-sb-plan stale'); expect(html).toContain('40%'); expect(html).toContain('as of'); expect(html).toContain('It did not answer.'); expect(html).not.toContain('Last check failed');
   });
+  it.each(['claude', 'codex', 'gemini'] as const)('marks a second %s account’s earlier number as old, and only that one', (engine) => {
+    const draw = (own: string | null, work: string | null) => renderToStaticMarkup(<PlanCell engine={engine} all={[{ ...reading('Default', 95), engine, kept: own }, { ...reading('Work', 82), engine, kept: work }]} stale={false} inUse={new Set(['Work'])} />);
+    const second = draw(null, 'It did not answer.'); expect(second).toContain('<span class="tr-sb-account warning kept">Work 82%</span>'); expect(second).not.toMatch(/tr-sb-plan [^"]*kept/);
+    const own = draw('It did not answer.', null); expect(own).toContain('<span class="tr-sb-account warning">Work 82%</span>'); expect(own).toMatch(/tr-sb-plan stale kept/);
+  });
 });

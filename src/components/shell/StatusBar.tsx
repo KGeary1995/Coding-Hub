@@ -88,11 +88,11 @@ export const applyingReadings = (all: PlanLimits[], inUse: ReadonlySet<string>) 
 /**
  * The accounts that apply whose limits are nearing their cap (75% or more), each with its fullest limit, besides the one
  * the cell shows (`shown`, the default login unless the Claude cell turns): every one is named, so no account near its cap
- * is ever out of sight, the default login included while the cell is pinned on another (audit-all A1).
+ * is ever out of sight, the default login included while the cell is pinned on another (audit-all A1). `kept`: an earlier reading's.
  */
-export function accountWarnings(all: PlanLimits[], inUse: ReadonlySet<string>, shown: PlanLimits | undefined = all.find((item) => item.account === 'Default') ?? all[0]): { account: string; window: LimitWindow }[] {
+export function accountWarnings(all: PlanLimits[], inUse: ReadonlySet<string>, shown: PlanLimits | undefined = all.find((item) => item.account === 'Default') ?? all[0]): { account: string; window: LimitWindow; kept?: true }[] {
   return applyingReadings(all, inUse).filter((item) => item !== shown && !(shown && sameLogin(item, shown)))
-    .map((item) => ({ account: accountName(item), window: item.windows.reduce((fullest, window) => window.usedPercent > fullest.usedPercent ? window : fullest) }))
+    .map((item) => ({ account: accountName(item), window: item.windows.reduce((fullest, window) => window.usedPercent > fullest.usedPercent ? window : fullest), ...(item.kept ? { kept: true as const } : {}) }))
     .filter(({ window }) => limitLevel(window.usedPercent) !== 'ok');
 }
 /** How long the Claude cell shows one account before the next (the owner's request of 2026-12-13: "every 6 s or so"). */
@@ -201,7 +201,7 @@ export function PlanCell({ engine, all, stale, inUse }: { engine: PlanLimits['en
   const title = (stale ? 'The last check failed, so these are earlier readings.\n\n' : '') + (turning.length && !all.some((item) => item.account === 'Default' && item.windows.length) ? 'Default login limits unavailable. Showing named accounts with readings, prioritizing accounts in use.\n\n' : turning.length ? `The bar shows each account in use in turn${reduced ? ' (press it for the next)' : ''}, and keeps one near a limit in view.\n\n` : all.length > 1 ? 'The bar shows the default login, and any account in use that is near a limit.\n\n' : '') + all.map((item) => `${PLAN_NAME[engine]}${all.length > 1 || item.account !== 'Default' ? ` · ${item.account}` : ''}${item.plan ? ` (${item.plan})` : ''} · ${item.kept ? 'as of' : 'checked'} ${readingTime(item.checkedAt)}\n${item.kept ? `  The last reading, shown until a check reads it again: ${item.kept}\n` : ''}${item.error ?? item.windows.map((window) => `  ${window.label}: ${window.usedPercent}% used${resetText(window) ? `, resets ${resetText(window)}` : ''}`).join('\n')}${item.credit ? `\n  ${item.credit} credit left` : ''}${item.note ? `\n  ${item.note}` : ''}`).join('\n\n');
   // Turning, the cell has one name that lists every account and does not change, so a screen reader is not told each turn.
   const press = () => { if (turning.length > 1 && reduced && !pinned) setStep((at) => at + 1); else useWorkspaceStore.getState().setView('usage'); };
-  return <button ref={setCell} className={`tr-sb-cell tr-sb-plan ${stale || older ? 'stale' : ''}`} data-held={held || undefined} title={title} onClick={press}>
+  return <button ref={setCell} className={`tr-sb-cell tr-sb-plan ${stale || older ? 'stale' : ''} ${older ? 'kept' : ''}`} data-held={held || undefined} title={title} onClick={press}>
     {/* The engine's own mark, as on its tiles: a shape as well as a colour, so the chip still says whose limits these are when its name has left. */}
     <EngineIcon className={`tr-sb-engine tr-state ${engine}`} size={12} aria-hidden="true" /><span className="tr-sb-plan-name">{PLAN_NAME[engine]}</span>
     {turning.length > 0 && <span className="tr-sr-only">{turningName(turning)}</span>}
@@ -209,7 +209,7 @@ export function PlanCell({ engine, all, stale, inUse }: { engine: PlanLimits['en
       {current && <span className="tr-sb-plan-account">{accountName(current)}</span>}
       {shown.length ? shown.map((window, index) => <span key={window.label} className={`tr-sb-window ${limitLevel(window.usedPercent)} ${index === kept ? 'worst' : ''}`}><small><Words short={SHORT[window.label] ?? window.label} long={LONG[window.label] ?? window.label} /></small><LevelMeter className="tr-sb-meter" percent={window.usedPercent} segments={5} decorative /> {Math.round(window.usedPercent)}%</span>) : <span className="tr-sb-window worst"><span className="tr-sb-long">limits </span>unknown</span>}
     </span>
-    {warnings.map(({ account, window }) => <span key={account} className={`tr-sb-account ${limitLevel(window.usedPercent)}`}>{account} {Math.round(window.usedPercent)}%</span>)}
+    {warnings.map(({ account, window, kept }) => <span key={account} className={`tr-sb-account ${limitLevel(window.usedPercent)}${kept ? ' kept' : ''}`}>{account} {Math.round(window.usedPercent)}%</span>)}
     {stale && <TriangleAlert className="tr-sb-stale" size={12} aria-label="Last check failed" />}
   </button>;
 }

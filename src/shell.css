@@ -141,6 +141,9 @@ button.tr-sb-cell:is(.needs-you-cell, .warning, .critical):hover { border-color:
 /* A check that failed leaves an earlier reading: its numbers dim and a warning mark says so (the tooltip says when). */
 .tr-sb-plan.stale .tr-sb-window:not(.warning, .critical) { color: var(--tr-fg-faint); }
 .tr-sb-plan.stale .ui-level { opacity: .45; }
+/* An earlier reading near its cap has no warning mark beside it: its amber or red is dimmed, the bar's own and a named account's alike. */
+:is(.tr-sb-plan.kept .tr-sb-window, .tr-sb-plan .tr-sb-account.kept).warning { color: color-mix(in srgb, var(--tr-st-limit) 55%, var(--tr-fg-faint)); font-weight: 500; }
+:is(.tr-sb-plan.kept .tr-sb-window, .tr-sb-plan .tr-sb-account.kept).critical { color: color-mix(in srgb, var(--tr-danger) 55%, var(--tr-fg-faint)); font-weight: 500; }
 .tr-sb-stale { flex: none; color: var(--tr-warning); }
 .needs-you-cell { color: var(--tr-st-waiting); font-weight: 600; }
 /* Read out, not drawn: the count pill stands where " · " is typed. */
