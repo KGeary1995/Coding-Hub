@@ -1,5 +1,15 @@
 ## What's new
 
+1.124.2 makes Undo on the Bots page keep what you did in between.
+
+**Bots**
+
+- **Undo keeps a pause.** If you removed a team, paused the bots there now and then pressed **Undo**, the team came back without your pause, so a scheduled bot could start again. The pause now stays, on the background runner too.
+- **Undo keeps your choice of lead.** A lead you chose after removing a team stays its lead when the team comes back.
+- **Team lead means it leads.** After any Undo, a bot Trace titled Team lead really leads its team, or has its own title back. A title you typed yourself is left alone.
+
+This is the same for Claude Code, Codex and Gemini.
+
 1.124.1 fixes Undo after you remove the lead of a copy's own team.
 
 **Bots**
