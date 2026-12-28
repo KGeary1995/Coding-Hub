@@ -28,6 +28,8 @@ export interface BotChatsHost {
   /** A bot removed with Undo still to come: its conversation is kept for it. */
   removed?(botId: string): boolean;
   folderOf(bot: Bot): string;
+  /** The project folder of its team (BotTeams.teamFolder: the main checkout for a bot in a copy); null for a bot in no project. */
+  teamFolder(bot: Bot): string | null;
   profileOf(bot: Bot): string | null;
   /** Whether a session is a channel of the saved workspace (a bot chat open as a tile is the window's). */
   inWorkspace(sessionId: string): boolean;
@@ -175,7 +177,7 @@ export class BotChats {
   list(): BotChatView[] {
     let bots: Bot[] = []; try { bots = this.host.bots(); } catch { /* Shown without names. */ }
     return [...this.chats.values()].map((chat) => { const bot = bots.find((item) => item.id === chat.botId); const state = chat.status === 'running' ? this.host.state(chat.sessionId) : null;
-      return { botId: chat.botId, name: bot?.name ?? '', sessionId: chat.sessionId, team: bot ? teamKey(bot.folder) : '', status: chat.status, runId: chat.runId, config: chat.status === 'stopped' ? null : chat.config, cwd: chat.cwd, resumed: chat.resumed,
+      return { botId: chat.botId, name: bot?.name ?? '', sessionId: chat.sessionId, team: bot ? teamKey(this.host.teamFolder(bot)) : '', status: chat.status, runId: chat.runId, config: chat.status === 'stopped' ? null : chat.config, cwd: chat.cwd, resumed: chat.resumed,
         busy: Boolean(state?.turnOpen), waiting: chat.waiting, queued: chat.queue.length, error: chat.error, saved: Boolean(this.saved.chats[chat.botId]) }; });
   }
   /** Whether this session is a bot's chat the host runs (or ran): its events are routed here. */

@@ -10,7 +10,7 @@ import { TeamRoom } from './TeamRoom';
 import { BotTalk, roleAsks, RunNowRow, runMessage } from './BotTalk';
 import { jumpToChannel } from '../shell/StatusBar';
 import { useWorkspaceStore } from '../../state/workspace-store';
-import { botDoing, botDoingKind, botTeams, botWaiting, countWords, DOING_WORD, memberLabel, OWN_TEAM, teamKey, teamNeeds, teamPausedWords, teamWords, type BotTeam } from '../../../shared/bot-teams';
+import { calledBots, copyNotes, botDoing, botDoingKind, botTeamKey, botTeams, botWaiting, countWords, DOING_WORD, memberLabel, OWN_TEAM, teamFolder, teamNeeds, teamPausedWords, teamWords, type BotTeam } from '../../../shared/bot-teams';
 import { localZone } from '../../../shared/cron';
 import { botAct, botLearn, botRunNow, loadShown, selectBot, selectMember, selectTeam, shownBots, TEAM_OVERVIEW, useBotStore, type BotStore, type BotTab } from '../../state/bot-store';
 import { showNotice } from '../../state/page-notice';
@@ -87,7 +87,7 @@ function TeamRoster({ team, bot, data, actions, covered, chats = {}, unread = {}
         {/* Results in the room not read yet: the quiet count a bot's row has for its chat. */}
         {roomNew > 0 && <span className="ui-count done bot-member-new" aria-hidden="true">{roomNew}</span>}</button>
       {count > 0 && <h3>Bots</h3>}
-      {team.bots.map((item) => { const said = chatDoing(chats[item.chatSessionId]); const doing = said && item.state !== 'paused' && item.state !== 'running' ? said.text : botDoing(item, data.pausedAll); const kind = said && item.state !== 'paused' && item.state !== 'running' ? said.kind : botDoingKind(item);
+      {calledBots(team.bots).map((item) => { const said = chatDoing(chats[item.chatSessionId]); const doing = said && item.state !== 'paused' && item.state !== 'running' ? said.text : botDoing(item, data.pausedAll); const kind = said && item.state !== 'paused' && item.state !== 'running' ? said.kind : botDoingKind(item);
         // Replies in its chat the person has not read yet: a quiet count, and in its name.
         const fresh = unread[item.id] ?? 0; const label = [memberLabel(item, doing), fresh ? `${fresh} new` : ''].filter(Boolean).join(', ');
         return <button key={item.id} type="button" className="bot-member" data-member={item.id} aria-current={item.id === bot?.id ? 'true' : undefined} aria-label={label} title={label} onClick={() => actions.go(item.id)}>
@@ -108,8 +108,10 @@ function BotMain({ bot, team, data, learned, panelOpen, busy, started, local, ac
   const chat = chats?.[bot.chatSessionId];
   const doing = chatDoing(chat)?.text ?? botDoing(bot, data.pausedAll); const kind = chatDoing(chat)?.kind ?? botDoingKind(bot); const paused = pausedNote(bot, data.pausedAll); const held = data.pausedAll || bot.state === 'paused';
   // Only a pause of the bot or its team holds its chat; Pause all holds routines and leaves chats open (docs/bots.md, section 7).
-  const chatHeld = bot.paused || bot.teamPaused ? { reason: bot.paused ? `${bot.name} is paused. Resume it to talk to it.` : `${bot.name}’s team is paused. Resume the team to talk to it.`,
-    action: <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => bot.paused ? actions.pause(bot) : actions.pauseTeam(team, false)}><Play aria-hidden="true" />{bot.paused ? 'Resume' : 'Resume the team'}</button> } : undefined;
+  // Held by the team its folder names without proof (section 21.1): that team is resumed, not the one shown here.
+  const elsewhere = Boolean(bot.teamPaused && !bot.paused && !team.paused && bot.copyNote);
+  const chatHeld = bot.paused || bot.teamPaused ? { reason: bot.paused ? `${bot.name} is paused. Resume it to talk to it.` : elsewhere ? bot.copyNote! : `${bot.name}’s team is paused. Resume the team to talk to it.`,
+    action: elsewhere ? undefined : <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => bot.paused ? actions.pause(bot) : actions.pauseTeam(team, false)}><Play aria-hidden="true" />{bot.paused ? 'Resume' : 'Resume the team'}</button> } : undefined;
   const working = bot.state === 'running' || Boolean(chat?.busy);
   const role = bot.role && bot.role !== DEFAULT_ROLE ? botRole(bot.role) : null;
   const intro = (ask?: (text: string) => void) => <>
@@ -170,7 +172,7 @@ export function BotTeamsView(props: BotTeamsViewProps) {
     {/* The middle: a bot's conversation, a project's Team room, or the overview of the bots in no project. The team's lists are in the room's own scroll where the details are not beside the page. */}
     {bot ? <BotMain {...props} bot={bot} /> : team.key === OWN_TEAM ? <TeamMain {...props} />
       : <TeamRoom key={team.key} team={team} pausedAll={data.pausedAll} busy={busy} onAddBot={() => actions.addBot(team)} onResumeTeam={() => actions.pauseTeam(team, false)} onMakeLead={(view) => actions.makeLead(view)}
-        lead={<><div className="bot-narrow bot-team-inline"><TeamSections team={team} pausedAll={data.pausedAll} learned={learned} busy={busy} local={local} actions={actions} /></div>{props.how}</>} />}
+        lead={<>{copyNotes(team.bots).map((note) => <p key={note} className="ui-hint">{note}</p>)}<div className="bot-narrow bot-team-inline"><TeamSections team={team} pausedAll={data.pausedAll} learned={learned} busy={busy} local={local} actions={actions} /></div>{props.how}</>} />}
     <button type="button" className="bot-scrim" aria-label="Close details" tabIndex={-1} onClick={actions.closePanel} />
     {bot ? <BotDesk bot={bot} team={team} data={data} learned={learned[bot.id]} runs={runs[bot.id]} tab={tab} busy={busy} started={started} local={local} jobDraft={jobDraft} agentName={agentName} actions={actions} />
       : <TeamDesk team={team} pausedAll={data.pausedAll} learned={learned} busy={busy} local={local} actions={actions} />}
@@ -259,12 +261,12 @@ export const BotTeams = memo(function BotTeams({ sheets, agentName, how }: { she
     pickTeam: (key) => { if (key !== team.key) selectTeam(key); },
     addTeam: sheets.addTeam, addBot: sheets.addBot, newBot: sheets.newBot, copyToTeam: sheets.copyToTeam,
     // Paused: said from the answer, which comes once the background runner said whether it stopped the team's runs (docs/bots.md, section 21.5).
-    pauseTeam: (item, paused) => { if (item.directory === null) return; void botAct({ action: 'bot-team-pause', directory: item.directory, paused }).then((value) => { if (value) showNotice(paused ? teamPausedWords({ name: item.name, bots: value.bots.filter((view) => teamKey(view.folder) === item.key) }, true) : `The ${item.name} team is back at work.`); settle(); }); },
+    pauseTeam: (item, paused) => { if (item.directory === null) return; void botAct({ action: 'bot-team-pause', directory: item.directory, paused }).then((value) => { if (value) showNotice(paused ? teamPausedWords({ name: item.name, bots: value.bots.filter((view) => botTeamKey(view) === item.key) }, true) : `The ${item.name} team is back at work.`); settle(); }); },
     removeTeam: sheets.removeTeam, inboxTeam: sheets.inboxTeam,
-    reviewFiles: (view, enabled, checks) => { if (view.folder.kind === 'project') void botAct({ action: 'bot-team-files', directory: view.folder.directory, botId: view.id, enabled, checks }).then(said); },
-    setLead: (view, leads) => { if (view.folder.kind === 'project') void botAct({ action: 'bot-team-lead', directory: view.folder.directory, botId: leads ? view.id : null }).then(said); },
+    reviewFiles: (view, enabled, checks) => { const directory = teamFolder(view); if (directory !== null) void botAct({ action: 'bot-team-files', directory, botId: view.id, enabled, checks }).then(said); },
+    setLead: (view, leads) => { const directory = teamFolder(view); if (directory !== null) void botAct({ action: 'bot-team-lead', directory, botId: leads ? view.id : null }).then(said); },
     // From the Team room, when a message found no lead: whether it was done, so the room can say the message may be sent again.
-    makeLead: async (view) => view.folder.kind === 'project' ? Boolean(said(await botAct({ action: 'bot-team-lead', directory: view.folder.directory, botId: view.id }))) : false,
+    makeLead: async (view) => { const directory = teamFolder(view); return directory !== null && Boolean(said(await botAct({ action: 'bot-team-lead', directory, botId: view.id }))); },
     // The page goes to the team's overview as the bot leaves, and back to the bot when it is undone.
     removeBot: (view, next) => void removeWithUndo({ action: 'bot-remove', id: view.id, ...(next !== undefined ? { lead: next } : {}) }, `${view.name} was removed.`, [view.chatSessionId], () => selectBot(view)).then((value) => { if (value) closePanel(false); settle(); }),
     go: (member, tab) => {

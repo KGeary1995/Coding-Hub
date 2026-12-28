@@ -33,7 +33,7 @@ function setup(count = 1, options: { stopWaitMs?: number } = {}) {
   /** The BotChats the stand-in's runs tell their events to (another one built on the same host, as after a restart). */
   const use = (instance: BotChats) => { target = instance; };
   const host: BotChatsHost = {
-    bots: () => bots, refusal: (bot) => state.paused.get(bot.id) ?? null, folderOf: () => state.folder, profileOf: () => null, inWorkspace: (id) => state.workspace.has(id),
+    bots: () => bots, refusal: (bot) => state.paused.get(bot.id) ?? null, folderOf: () => state.folder, teamFolder: () => state.folder, profileOf: () => null, inWorkspace: (id) => state.workspace.has(id),
     hasConversation: (_engine, id) => state.conversations.has(id),
     start: async (sessionId, _cwd, config) => {
       if (state.failStart) throw state.failStart; if (runs.has(sessionId)) throw new HubError('ALREADY_RUNNING', 'This channel is already starting or running.');

@@ -2,16 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { MAX_BOTS, MAX_ROUTINES, type Bot, type BotTeamRecord, type Routine } from '../../../shared/bots';
 import { BOT_ROLE_IDS, DEFAULT_ROLE, type BotRoleId } from '../../../shared/bot-roles';
-import { sameFolder } from '../../../shared/channel-name';
+import { folderName, sameFolder } from '../../../shared/channel-name';
 import { HubError } from '../cli/engine-adapter';
 import fs from 'node:fs';
 import path from 'node:path';
 import { keepBackup } from '../hub/file-backups';
 import { load, save } from '../workbench/local-store';
+import { FolderOrigins } from './team-folder';
 
 /**
  * Teams' records (docs/bots.md, section 21), in `bot-teams.json`: what a bot's folder cannot say. Who is in a team is
- * still each bot's `folder` in bots.json (shared/bot-teams.ts); this file adds a team that has no bots yet, a team's
+ * still each bot's `folder` in bots.json (shared/bot-teams.ts), a Git worktree counting as its main checkout
+ * (team-folder.ts); this file adds a team that has no bots yet, a team's
  * pause, its lead, and each bot's role. Apart from bots.json, whose schema is strict, so a Trace before this one still
  * reads its bots; Trace's own data, written as bots.json is (local-store.ts: a temp file renamed, links refused).
  * A file that is missing reads as no records, and one that cannot be read as none too (`read`): teams are then still
@@ -50,7 +52,8 @@ function startAgain(root: string, name: string, empty: unknown): string | null {
 const known = (role: string | undefined): BotRoleId => (BOT_ROLE_IDS as readonly string[]).includes(role ?? '') && role !== 'lead' ? role as BotRoleId : DEFAULT_ROLE;
 
 export class BotTeams {
-  constructor(private root: string, private now = () => new Date()) {}
+  /** `unfinished`: what a team has under way that its record does not say (an objective, room work), in words: the service's to say. */
+  constructor(private root: string, private now = () => new Date(), private unfinished: (record: BotTeamRecord) => string[] = () => [], readonly origins = new FolderOrigins()) {}
   /** Throws (LOCAL_DATA) when the file cannot be read; it is then left as it is. */
   data(): TeamsFile { return load(this.root, FILE, fileSchema, EMPTY()); }
   /** The records, or none while the file cannot be read: nothing depends on this file to find a team's bots. */
@@ -67,10 +70,42 @@ export class BotTeams {
   records(): BotTeamRecord[] { return this.read().teams; }
   /** A team's record by its project folder, compared as teams are (case and slashes aside); none when it has none. */
   record(directory: string, data = this.read()): BotTeamRecord | undefined { return data.teams.find((team) => sameFolder(team.directory, directory)); }
+  /** What is set in a record, in words, that joining another team would lose: while there is any, a copy's team stays its own. */
+  private setIn(record: BotTeamRecord): string[] { return [...(record.paused ? ['it is paused'] : []), ...(record.lead ? ['it has a team lead'] : []), ...(record.inbox ? ['it has an inbox folder'] : []), ...(record.daily ? ['it has a daily review'] : []), ...this.unfinished(record)]; }
+  /**
+   * The project folder whose team a folder's bots are in (docs/bots.md, section 21.1): the main checkout for a Git worktree
+   * its repository lists, unless the worktree has a team record of its own with something set; else the folder itself.
+   */
+  home(directory: string, data = this.read()): string {
+    const origin = this.origins.of(directory); if (origin?.kind !== 'copy') return directory;
+    const own = this.record(directory, data); return own && (own.paused || own.lead || own.inbox || own.daily || this.unfinished(own).length) ? directory : origin.main;
+  }
+  /** The project folder of a bot's team; null for a bot in a folder of its own. */
+  teamFolder(bot: Pick<Bot, 'folder'>, data = this.read()): string | null { return bot.folder.kind === 'project' ? this.home(bot.folder.directory, data) : null; }
+  /** Whether a bot is in the team of this project folder. */
+  isIn(bot: Pick<Bot, 'folder'>, directory: string, data = this.read()): boolean { const folder = this.teamFolder(bot, data); return folder !== null && sameFolder(folder, directory); }
+  /** Whether a bot works in a copy of its team's project, not in the main checkout. */
+  inCopy(bot: Pick<Bot, 'folder'>, data = this.read()): boolean { return bot.folder.kind === 'project' && !this.isIn(bot, bot.folder.directory, data); }
   /** The record of the team a bot's folder puts it in. */
-  recordOf(bot: Pick<Bot, 'folder'>, data = this.read()): BotTeamRecord | undefined { return bot.folder.kind === 'project' ? this.record(bot.folder.directory, data) : undefined; }
-  /** Whether the bot's team is paused. */
-  paused(bot: Pick<Bot, 'folder'>, data = this.read()): boolean { return this.recordOf(bot, data)?.paused === true; }
+  recordOf(bot: Pick<Bot, 'folder'>, data = this.read()): BotTeamRecord | undefined { const folder = this.teamFolder(bot, data); return folder === null ? undefined : this.record(folder, data); }
+  /** The main project a bot's folder names without it being confirmed: its team's pause holds the bot, and nothing else of that team reaches it. */
+  claimed(bot: Pick<Bot, 'folder'>): string | null { const origin = bot.folder.kind === 'project' ? this.origins.of(bot.folder.directory) : null; return origin?.kind === 'claim' ? origin.main : null; }
+  /** The project folder of a paused team that holds a bot only by its folder's unconfirmed claim, or null. */
+  heldBy(bot: Pick<Bot, 'folder'>, data = this.read()): string | null { const main = this.claimed(bot); return main !== null && this.record(main, data)?.paused === true ? main : null; }
+  /** Whether the bot's team is paused, or the team its folder claims without proof. */
+  paused(bot: Pick<Bot, 'folder'>, data = this.read()): boolean { return this.recordOf(bot, data)?.paused === true || this.heldBy(bot, data) !== null; }
+  /** What the Bots page says of a bot in a copy that is not in the main project's team, and why; none for any other bot. */
+  copyNote(bot: Pick<Bot, 'folder'>, data = this.read()): string | undefined {
+    if (bot.folder.kind !== 'project') return undefined; const { directory } = bot.folder; const origin = this.origins.of(directory); if (!origin) return undefined;
+    const main = folderName(origin.main);
+    if (origin.kind === 'claim') return `Its folder says it is a copy of ${main}, but Trace could not confirm that with ${main}’s own Git files, so it is not in that team. ${this.heldBy(bot, data) ? `It is held because the ${main} team is paused: resume that team to let it work.` : `It is held while the ${main} team is paused.`}`;
+    const own = this.record(directory, data); const set = own ? this.setIn(own) : []; if (!set.length) return undefined;
+    return `Its folder is a copy of ${main}. This team stays its own because ${set.length > 1 ? `${set.slice(0, -1).join(', ')} and ${set.at(-1)}` : set[0]}. Once that is cleared, its bots join the ${main} team.`;
+  }
+  /** The records of copies whose bots are in the main project's team now, with nothing set in them: left out of what is shown, and dropped by the service. */
+  joined(data = this.read()): { record: BotTeamRecord; main: string }[] { return data.teams.flatMap((record) => { const main = this.home(record.directory, data); return sameFolder(main, record.directory) ? [] : [{ record, main }]; }); }
+  /** Drops a joined copy's record, once the file as it is has been kept in Trace's backups. Throws, with nothing dropped, when it cannot be kept. */
+  drop(id: string) { const data = this.data(); if (!data.teams.some((team) => team.id === id)) return; const file = path.join(this.root, FILE); keepBackup(file, fs.readFileSync(file, 'utf8')); this.write({ ...data, teams: data.teams.filter((team) => team.id !== id) }); }
   /** Whether the bot leads its team (the record points at it, and it is still in that team's folder). */
   leads(bot: Pick<Bot, 'id' | 'folder'>, data = this.read()): boolean { return this.recordOf(bot, data)?.lead === bot.id; }
   /** A bot's role: the one it was given, else Teammate (every bot made before teams). Team lead is not kept here: the team's record points at its lead. */

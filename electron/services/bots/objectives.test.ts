@@ -1,3 +1,4 @@
+import { teamNames } from '../../../shared/bot-teams';
 import * as worker from './objective-sandbox';
 import * as checks from './objective-checks';
 import * as delivery from '../workbench/delivery';
@@ -34,7 +35,7 @@ function setup(replies: unknown[]) {
     folder: { kind: 'project', directory }, engine: { engine: 'codex', model: 'test' }, budgets: { minutesPerRun: 3 } } as Bot));
   const team = { id: randomUUID(), directory, bots, lead: bots[0].id, busy: new Set<string>(), paused: false };
   const calls: { bot: string; profile?: string | null; text: string }[] = [];
-  const alerts: string[] = [];
+  const alerts: string[] = []; const runs: string[] = [];
   const objectives: ObjectiveHost = {
     confirm: async () => true, accounts: () => accounts, occupied: () => 0,
     tree: async folder => await trees.execute({ action: 'worktree-create', directory: folder }, undefined, true) as NonNullable<ObjectiveJob['tree']>,
@@ -47,7 +48,8 @@ function setup(replies: unknown[]) {
       calls.push({ bot: bot.name, profile, text });
       return { file: 'fixture', env: {}, stdin: text, args: [], cwd: directory };
     },
-    run: () => {
+    run: (spawn) => {
+      runs.push(spawn.cwd);
       const value = replies.shift();
       const output = value === 'quota' ? JSON.stringify({ type: 'error', message: 'rate limit' }) :
         JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(value) } }) + '\n' +
@@ -55,7 +57,7 @@ function setup(replies: unknown[]) {
       return { stop: () => {}, done: Promise.resolve({ output, timedOut: value === 'timeout', exitCode: value === 'quota' ? 1 : 0, stderr: '' }) };
     },
   } satisfies Partial<BotHost>;
-  const open = () => new Objectives(root, host, { team: () => team, queue: () => [], profile: () => null,
+  const open = () => new Objectives(root, host, { team: () => team, queue: () => [], profile: () => null, names: bots => teamNames(bots),
     reserve: () => true, post: () => {}, alert: (_b, text) => alerts.push(text) });
   const ops = open();
   const start = async (change = {}) => (await ops.execute({ action: 'bot-ops-start', directory, options: { ...options, ...change } })).goal!;
@@ -64,8 +66,22 @@ function setup(replies: unknown[]) {
     for (let i = 0; i < 1000 && service.running; i++) await new Promise(r => setTimeout(r, 30));
     const g = await read(service); expect(g.state, g.status).not.toBe('running'); return g;
   };
-  return { ops, team, directory, start, wait, read, calls, alerts, accounts, objectives, open, root };
+  return { ops, team, directory, git, runs, start, wait, read, calls, alerts, accounts, objectives, open, root };
 }
+
+it('has a bot that works in a copy of the project edit in the objective’s own worktree, never in its own folder, and tells two of one name apart', async () => {
+  const f = setup([{ jobs: [{ ...assignment, candidates: ['One (project-copy)'], edit: true }] }, { check: { kind: 'read', path: 'file.ts' }, reason: 'Check text' }, accept,
+    { result: 'Renamed', changes: [{ path: 'file.ts', before: 'old', after: 'new' }] }, accept, done]);
+  const copy = path.join(f.root, 'project-copy'); f.git('worktree', 'add', '-q', '-b', 'copy', copy);
+  Object.assign(f.team.bots[2], { name: 'One', folder: { kind: 'project', directory: copy }, teamDirectory: f.directory });
+  await f.start({ edits: true }); const g = await f.wait();
+  expect(g.state, g.status).toBe('done'); expect(g.jobs[0].worker).toBe(f.team.bots[2].id);
+  expect(f.calls[0].text).toContain('One (project-copy)');
+  const tree = g.jobs[0].tree!.directory; expect(tree).not.toBe(copy);
+  expect(fs.readFileSync(path.join(tree, 'file.ts'), 'utf8')).toBe('new\n');
+  for (const folder of [copy, f.directory]) expect(fs.readFileSync(path.join(folder, 'file.ts'), 'utf8')).toBe('old\n');
+  expect(f.runs.some((cwd) => cwd.startsWith(copy))).toBe(false);
+}, 30000);
 
 it('rejects shell, linked files, hidden data, traversal and duplicate patches', async () => {
   const { directory } = setup([]);

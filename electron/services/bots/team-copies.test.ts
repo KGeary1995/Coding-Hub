@@ -1,0 +1,192 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { BotRoomView, RoomWork } from '../../../shared/bot-room';
+import type { BotData, BotEngine, BotInput, BotLevel, BotSaved, BotTeamRecord, RoutineInput } from '../../../shared/bots';
+import { botTeams } from '../../../shared/bot-teams';
+import { sameFolder } from '../../../shared/channel-name';
+import type { EngineInfo } from '../../../shared/ipc';
+import type { Task } from '../../../shared/workbench';
+import { HubError } from '../cli/engine-adapter';
+import { backupFolder } from '../hub/file-backups';
+import { phoneTeams } from '../remote/phone-data';
+import type { RunnerRoutine } from '../runner/routines';
+import { BotService, type BotChatRequest, type BotHost } from './service';
+
+/** Bots that work in a copy (a Git worktree) of a project are in that project's team (docs/bots.md, section 21.1). */
+const roots: string[] = []; const services: BotService[] = [];
+afterEach(() => { for (const service of services.splice(0)) service.stop(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true } as EngineInfo;
+const ENGINES: BotEngine[] = [{ engine: 'claude', model: '' }, { engine: 'codex', model: '' }, { engine: 'gemini', model: '' }, { engine: 'custom', agent: 'hermes', model: '' }] as BotEngine[];
+const input = (change: Partial<BotInput> = {}): BotInput => ({ name: 'Ops', title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: 'Keep releases moving.', facts: [], skills: [], apps: [], permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, ...change });
+const routine: RoutineInput = { name: 'Morning check', instruction: 'Check the board.', trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'UTC' }, target: 'fresh', paused: false };
+const flush = async () => { for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const refused = async (work: Promise<unknown>) => { try { await work; } catch (error) { return error instanceof HubError ? error : null; } return null; };
+
+function setup() {
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bot-copies-'))); roots.push(root);
+  const app = path.join(root, 'App'); const copy = path.join(root, 'App-copy'); fs.mkdirSync(app);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', ...args], { cwd: app, windowsHide: true, stdio: 'pipe' }).toString().trim();
+  git('init', '-q'); fs.writeFileSync(path.join(app, 'study.md'), 'evidence\n'); git('add', '.'); git('commit', '-qm', 'Start'); git('worktree', 'add', '-q', '-b', 'copy', copy);
+  const storage = path.join(root, 'storage'); const clock = { now: new Date('2026-12-15T12:00:00Z') };
+  const delivered: BotChatRequest[] = []; const levels: BotLevel[] = []; const interrupted: string[] = []; const table: { value: RunnerRoutine[] } = { value: [] };
+  const host: BotHost = {
+    ready: () => true, held: () => null, deliver: async (request, turn) => { delivered.push(request); levels.push(turn.level); return 'sent'; },
+    prepare: async (_bot, args, stdin) => ({ file: 'claude', args: args(info), cwd: '/bots/home', env: {}, stdin }), run: () => ({ done: new Promise(() => {}), stop: () => {} }),
+    runner: () => ({ setRoutines: async (value: RunnerRoutine[]) => { table.value = value; return true; }, firedRoutines: async () => ({ runs: [], forget: () => {} }) }), memoryTitles: () => [], writeMemory: () => randomUUID(),
+    notify: () => {}, notice: () => {}, changed: () => {}, interruptChat: (sessionId) => { interrupted.push(sessionId); return undefined; }, stopChat: () => {}, knownProject: () => true,
+    tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, add: async (fields) => ({ id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }) as Task, note: () => {}, open: async () => {}, changed: () => {} },
+    objectives: { accounts: () => [], confirm: async () => true, occupied: () => 8, owns: () => false, tree: async () => { throw new Error('Not here.'); }, diagnostics: async () => ({ resources: [], stalls: [], holds: [] }) },
+  };
+  const env = { service: new BotService(storage, host, () => clock.now) };
+  const ask = async (request: Record<string, unknown>) => await env.service.execute(request) as BotData & Partial<BotSaved>;
+  const bot = async (directory: string, name: string, change: Partial<BotInput> = {}) => { await ask({ action: 'bot-save', bot: input({ name, folder: { kind: 'project', directory }, ...change }) }); return env.service.store.bots().at(-1)!; };
+  const send = async (text: string, directory = app) => { const view = await env.service.execute({ action: 'bot-room-send', directory, text }) as BotRoomView; await flush(); return view; };
+  const room = async (directory = app) => await env.service.execute({ action: 'bot-room', directory }) as BotRoomView;
+  const reply = async (sessionId: string, text: string) => { env.service.chatEvent(sessionId, 'assistant', false, text); env.service.chatEvent(sessionId, 'done', false); await flush(); };
+  const view = (id: string) => env.service.data().bots.find((item) => item.id === id)!;
+  const teams = () => { const data = env.service.data(); return botTeams(data.bots, data.teams).map((team) => ({ directory: team.directory, bots: team.bots.map((item) => item.name), paused: team.paused })); };
+  const lead = (directory: string, botId: string | null) => ask({ action: 'bot-team-lead', directory, botId });
+  const pause = (directory: string, paused: boolean) => ask({ action: 'bot-team-pause', directory, paused });
+  /** Trace quit and opened again: a new service on the same storage, with nothing in memory. */
+  const restart = () => { env.service.stop(); env.service = new BotService(storage, host, () => clock.now); env.service.start(); services.push(env.service); };
+  /** Team records as an earlier Trace left them. */
+  const records = (...set: (Partial<BotTeamRecord> & { directory: string })[]) => { const made = set.map((item) => ({ id: randomUUID(), paused: false, lead: null, createdAt: clock.now.toISOString(), ...item })); fs.mkdirSync(storage, { recursive: true }); fs.writeFileSync(path.join(storage, 'bot-teams.json'), JSON.stringify({ teams: made, bots: {} })); return made; };
+  const saved = () => (JSON.parse(fs.readFileSync(path.join(storage, 'bot-teams.json'), 'utf8')) as { teams: BotTeamRecord[] }).teams;
+  const away = () => { fs.renameSync(app, path.join(root, 'away')); env.service.teams.origins.forget(); }; const back = () => { fs.renameSync(path.join(root, 'away'), app); env.service.teams.origins.forget(); };
+  return { root, app, copy, git, storage, clock, host, env, delivered, levels, interrupted, table, ask, bot, send, room, reply, view, teams, lead, pause, restart, records, saved, away, back };
+}
+
+describe('a bot in a copy of a project', () => {
+  it('is in the main project’s team, whichever agent it is, and still works in its own folder; bots saved before join by themselves', async () => {
+    const t = setup(); await t.bot(t.app, 'Scout'); for (const engine of ENGINES) await t.bot(t.copy, engine.engine, { engine });
+    expect(t.teams()).toEqual([{ directory: t.app, bots: ['Scout', 'claude', 'codex', 'gemini', 'custom'], paused: false }]);
+    t.restart(); expect(t.teams()).toHaveLength(1);
+    for (const name of ['claude', 'codex', 'gemini', 'custom']) { const item = t.env.service.data().bots.find((one) => one.name === name)!; expect(item).toMatchObject({ directory: t.copy, teamDirectory: t.app, folder: { directory: t.copy } }); expect(t.env.service.discordTeam(item)).toEqual({ key: `project:${t.app.toLowerCase()}`, name: 'App' }); }
+    expect(phoneTeams(t.env.service.data()).map((team) => [team.name, team.team.bots.length])).toEqual([['App', 5]]);
+    // Worked out each time, never saved.
+    expect(fs.readFileSync(path.join(t.storage, 'bots.json'), 'utf8')).not.toContain('teamDirectory');
+  });
+  it('is in the main project’s team when that has no bots and no record', async () => {
+    const t = setup(); const bram = await t.bot(t.copy, 'Bram'); expect(t.teams()).toEqual([{ directory: t.app, bots: ['Bram'], paused: false }]);
+    await t.lead(t.app, bram.id); expect(t.saved()).toEqual([expect.objectContaining({ directory: t.app, lead: bram.id })]);
+    expect(await refused(t.ask({ action: 'bot-team-add', directory: t.copy, start: 'empty' }))).toMatchObject({ code: 'TEAM_COPY', message: expect.stringContaining('copy of App') });
+  });
+  it('is stopped and held by the team’s pause, whichever agent it is, in Trace and in the background runner, and goes on when it is resumed', async () => {
+    const t = setup(); await t.bot(t.app, 'Scout'); const bots = []; for (const engine of ENGINES.slice(0, 3)) { const made = await t.bot(t.copy, engine.engine, { engine }); await t.ask({ action: 'bot-routine-save', botId: made.id, routine: engine.engine === 'gemini' ? { ...routine, target: 'task' } : routine }); bots.push(made); }
+    await t.env.service.tick(); await t.pause(t.app, true); await t.env.service.tick();
+    for (const made of bots) { expect(t.view(made.id)).toMatchObject({ state: 'paused', teamPaused: true }); expect(t.interrupted).toContain(made.chatSessionId); expect(t.env.service.chatRefusal(made.chatSessionId)).toContain('team is paused'); expect(await refused(t.ask({ action: 'bot-run-now', botId: made.id, routineId: t.view(made.id).routines[0].id }))).toMatchObject({ code: 'TEAM_PAUSED' }); }
+    expect(t.table.value.length).toBeGreaterThan(0); expect(t.table.value.every((item) => item.paused)).toBe(true);
+    await t.pause(t.app, false); await t.env.service.tick(); expect(bots.every((made) => t.view(made.id).state === 'idle')).toBe(true); expect(t.table.value.every((item) => !item.paused)).toBe(true);
+  });
+  it('leads the team and gives jobs, and takes one in its own folder, for Claude Code and Codex', async () => {
+    const t = setup(); const scout = await t.bot(t.app, 'Scout'); const bram = await t.bot(t.copy, 'Bram', { engine: { engine: 'codex', model: '' } }); await t.lead(t.app, scout.id);
+    await t.send('Fix the title'); expect(t.delivered.at(-1)).toMatchObject({ sessionId: scout.chatSessionId, message: expect.stringContaining('Bram') });
+    await t.reply(scout.chatSessionId, 'Handoff: Bram: change the title'); expect(t.delivered.at(-1)).toMatchObject({ sessionId: bram.chatSessionId, directory: t.copy });
+    await t.reply(bram.chatSessionId, 'Done.'); await t.lead(t.app, bram.id); expect(t.view(bram.id)).toMatchObject({ lead: true, title: 'Team lead' });
+    await t.reply(scout.chatSessionId, 'Good.'); await t.send('Look again'); expect(t.delivered.at(-1)).toMatchObject({ sessionId: bram.chatSessionId, directory: t.copy });
+  });
+  it('works on a handed job at the lowest of its permissions, its routine level and the lead’s level', async () => {
+    for (const [permissions, routineLevel, leadLevel, expected] of [['full', 'edits', 'full', 'edits'], ['edits', 'edits', 'full', 'edits'], ['full', 'full', 'ask', 'ask'], ['edits', 'ask', 'full', 'ask'], ['full', 'full', 'full', 'full']] as BotLevel[][]) {
+      const t = setup(); const scout = await t.bot(t.app, 'Scout', { permissions: leadLevel }); const bram = await t.bot(t.copy, 'Bram', { permissions, routineLevel }); await t.lead(t.app, scout.id);
+      await t.send('Fix the title'); await t.reply(scout.chatSessionId, 'Handoff: Bram: change the title');
+      expect(t.delivered.at(-1)!.sessionId).toBe(bram.chatSessionId); expect(t.levels.at(-1), [permissions, routineLevel, leadLevel].join()).toBe(expected);
+    }
+  });
+  it('works beside a bot of the same name: the plain name is the main checkout’s bot, and the copy’s goes by its folder too', async () => {
+    const t = setup(); const scout = await t.bot(t.app, 'Scout'); const twin = await t.bot(t.copy, 'Vera'); const vera = await t.bot(t.app, 'Vera'); await t.lead(t.app, scout.id);
+    await t.send('@Vera look'); expect(t.delivered.at(-1)!.sessionId).toBe(vera.chatSessionId); await t.reply(vera.chatSessionId, 'Seen.');
+    await t.send('@Vera (App-copy) look'); expect(t.delivered.at(-1)!.sessionId).toBe(twin.chatSessionId); await t.reply(twin.chatSessionId, 'Seen.');
+    await t.send('Check both'); expect(t.delivered.at(-1)!.message).toContain('Vera (App-copy)'); await t.reply(scout.chatSessionId, 'Handoff: Vera (App-copy): read the copy\nHandoff: Vera: read the main one');
+    expect(t.delivered.slice(-2).map((item) => item.sessionId).sort()).toEqual([twin.chatSessionId, vera.chatSessionId].sort());
+    expect((await t.room()).messages.filter((item): item is RoomWork => item.kind === 'work').slice(-2).map((item) => item.name)).toEqual(['Vera (App-copy)', 'Vera']);
+    // The older hand-off line (section 16) reads names within the team the same way.
+    for (const made of [twin, vera]) { const { id, routines: _r, createdAt: _c, chatSessionId: _s, paused: _p, ...rest } = t.env.service.store.bot(made.id); await t.ask({ action: 'bot-save', bot: { ...rest, id }, handoff: { acceptsFrom: [scout.id], instruction: '', target: 'chat', paused: false } }); }
+    for (const made of [twin, vera]) await t.reply(made.chatSessionId, 'Done.'); await t.reply(scout.chatSessionId, 'Good.'); await t.reply(scout.chatSessionId, 'Good.');
+    await t.ask({ action: 'bot-routine-save', botId: scout.id, routine: { ...routine, target: 'chat' } }); const count = t.delivered.length; await t.ask({ action: 'bot-run-now', botId: scout.id, routineId: t.view(scout.id).routines[0].id }); await flush();
+    expect(t.delivered).toHaveLength(count + 1); await t.reply(scout.chatSessionId, 'Handoff: Vera (App-copy): read it'); expect(t.delivered.at(-1)!.sessionId).toBe(twin.chatSessionId);
+  });
+  it('takes no part in a panel or a daily review, which says why', async () => {
+    const t = setup(); const bots = [await t.bot(t.app, 'Scout', { permissions: 'ask' }), await t.bot(t.app, 'Vera', { permissions: 'ask' }), await t.bot(t.copy, 'Bram', { permissions: 'ask' })]; await t.lead(t.app, bots[0].id);
+    for (const text of ['/panel @Vera @Bram is study.md:1 right?', '/daily 09:00 @Vera @Bram check study.md:1']) expect(await refused(t.send(text)), text).toMatchObject({ code: 'PANEL_COPY', message: expect.stringMatching(/^Bram works in a copy of the project \(App-copy\).*main checkout/) });
+    expect(t.delivered).toEqual([]); expect(t.saved()[0].daily).toBeUndefined();
+  });
+  it('is in its own folder’s team again when the copy is gone from Git, and a lead keeps the lead only while its folder is as it was', async () => {
+    const t = setup(); await t.bot(t.app, 'Scout'); const bram = await t.bot(t.copy, 'Bram'); await t.lead(t.app, bram.id); t.away();
+    expect(t.teams()).toEqual([{ directory: t.app, bots: ['Scout'], paused: false }, { directory: t.copy, bots: ['Bram'], paused: false }]); expect(t.view(bram.id).lead).toBeUndefined();
+    const { id, routines: _r, createdAt: _c, chatSessionId: _s, paused: _p, ...rest } = t.env.service.store.bot(bram.id); await t.ask({ action: 'bot-save', bot: { ...rest, id, instructions: 'Edited meanwhile.' } });
+    t.back(); expect(t.view(bram.id).lead).toBe(true);
+    t.git('worktree', 'remove', '--force', t.copy); t.env.service.teams.origins.forget(); expect(fs.existsSync(t.copy)).toBe(false);
+    expect(t.teams().map((team) => team.bots)).toEqual([['Scout'], ['Bram']]); expect(t.view(bram.id)).not.toHaveProperty('copyNote');
+  });
+});
+
+describe('a folder that only says it is a copy', () => {
+  const claim = async () => { const t = setup(); const thief = path.join(t.root, 'thief'); fs.mkdirSync(thief); fs.copyFileSync(path.join(t.copy, '.git'), path.join(thief, '.git')); const scout = await t.bot(t.app, 'Scout'); const mole = await t.bot(thief, 'Mole'); return { ...t, thief, scout, mole }; };
+  it('gives its bot no membership, no lead and no messages, and says why', async () => {
+    const t = await claim(); expect(t.teams().map((team) => team.bots)).toEqual([['Scout'], ['Mole']]); expect(t.view(t.mole.id).copyNote).toMatch(/could not confirm.*held while the App team is paused/);
+    expect(await refused(t.lead(t.app, t.mole.id))).toMatchObject({ code: 'TEAM_LEAD' }); expect(await refused(t.send('@Mole hello'))).toMatchObject({ code: 'ROOM_UNKNOWN_NAME' });
+    await t.lead(t.app, t.scout.id); await t.send('Do it'); expect(t.delivered.every((item) => item.sessionId === t.scout.chatSessionId && !item.message.includes('Mole'))).toBe(true);
+  });
+  it('is held while that team is paused: stopped, after a restart too, and free when it is resumed', async () => {
+    const t = await claim(); await t.pause(t.app, true); expect(t.interrupted).toContain(t.mole.chatSessionId); t.restart();
+    expect(t.view(t.mole.id)).toMatchObject({ state: 'paused', teamPaused: true, copyNote: expect.stringContaining('It is held because the App team is paused') }); expect(t.env.service.chatRefusal(t.mole.chatSessionId)).toMatch(/^The App team, whose project Mole’s folder says it is a copy of, is paused/);
+    expect(t.teams()).toContainEqual({ directory: t.thief, bots: ['Mole'], paused: false }); await t.pause(t.app, false); expect(t.view(t.mole.id).state).toBe('idle');
+  });
+  it('holds a true copy’s bot while the main checkout is missing and its team is paused, after a restart too', async () => {
+    const t = setup(); await t.bot(t.app, 'Scout'); const bram = await t.bot(t.copy, 'Bram'); await t.pause(t.app, true); t.away(); t.restart();
+    expect(t.view(bram.id)).toMatchObject({ state: 'paused', teamPaused: true }); expect(t.view(bram.id)).not.toHaveProperty('teamDirectory');
+    await t.pause(t.app, false); expect(t.view(bram.id).state).toBe('idle'); t.back(); expect(t.view(bram.id).teamDirectory).toBe(t.app);
+  });
+});
+
+describe('a copy that had a team of its own', () => {
+  it('joins when nothing is set in its record: the record goes once it is backed up, and the main team’s room says where old messages are', async () => {
+    const t = setup(); await t.bot(t.app, 'Scout'); await t.bot(t.copy, 'Bram'); const [old] = t.records({ directory: t.copy }); const text = fs.readFileSync(path.join(t.storage, 'bot-teams.json'), 'utf8');
+    t.env.service.rooms.post(old.id, { kind: 'note', text: 'Said here before.' }); expect(t.teams()).toEqual([{ directory: t.app, bots: ['Scout', 'Bram'], paused: false }]);
+    t.restart(); expect(t.saved().map((item) => item.directory)).toEqual([t.app]);
+    const kept = backupFolder(path.join(t.storage, 'bot-teams.json')); expect(fs.readdirSync(kept).some((name) => { const at = fs.readFileSync(path.join(kept, name), 'utf8'); return at === text || at.includes(old.id); })).toBe(true);
+    expect((await t.room()).messages).toEqual([expect.objectContaining({ kind: 'note', text: expect.stringContaining(`bots/rooms/${old.id}.json`) })]); expect(fs.existsSync(path.join(t.storage, 'bots', 'rooms', `${old.id}.json`))).toBe(true);
+    // Said once, also when the record could not be dropped the first time.
+    t.records({ id: (await t.room()).team.id!, directory: t.app }, old);
+    t.restart(); await t.env.service.tick(); expect((await t.room()).messages).toHaveLength(1);
+  });
+  it('drops an empty record without a word when its room had no messages, also with no bots in the copy', async () => {
+    const t = setup(); await t.bot(t.app, 'Scout'); t.records({ directory: t.copy }); t.restart(); expect(t.saved()).toEqual([]); expect((await t.room()).messages).toEqual([]);
+  });
+  it('stays its own team while anything is set, says what, and joins once it is cleared', async () => {
+    const cases: [string, (t: ReturnType<typeof setup>, bot: string) => Partial<BotTeamRecord>, (t: ReturnType<typeof setup>) => Promise<unknown>][] = [
+      ['it is paused', () => ({ paused: true }), (t) => t.pause(t.copy, false)], ['it has a team lead', (_t, id) => ({ lead: id }), (t) => t.lead(t.copy, null)],
+      ['it has an inbox folder', (t) => ({ inbox: path.join(t.root, 'inbox') }), (t) => t.ask({ action: 'bot-team-inbox', directory: t.copy, folder: null })],
+      ['it has a daily review', (_t, id) => ({ daily: { id: randomUUID(), time: '09:00', lead: id, to: [randomUUID(), randomUUID()], ask: 'study.md' } }), (t) => t.send('/daily off', t.copy)]];
+    for (const [why, set, clear] of cases) {
+      const t = setup(); await t.bot(t.app, 'Scout'); const bram = await t.bot(t.copy, 'Bram'); t.records({ directory: t.copy, ...set(t, bram.id) }); t.restart();
+      expect(t.teams().map((team) => team.bots), why).toEqual([['Scout'], ['Bram']]); expect(t.view(bram.id).copyNote).toBe(`Its folder is a copy of App. This team stays its own because ${why}. Once that is cleared, its bots join the App team.`);
+      await clear(t); await t.env.service.tick(); expect(t.teams(), why).toEqual([{ directory: t.app, bots: ['Scout', 'Bram'], paused: false }]); expect(t.saved().some((item) => sameFolder(item.directory, t.copy))).toBe(false);
+    }
+  });
+  it('stays its own team while its objective is unfinished, and never disturbs one running in the main team as it joins', async () => {
+    const t = setup(); const scout = await t.bot(t.app, 'Scout'); await t.bot(t.app, 'Vera'); const bram = await t.bot(t.copy, 'Bram'); await t.bot(t.copy, 'Tess'); await t.lead(t.app, scout.id);
+    const [main] = t.saved(); const own: BotTeamRecord = { ...main, id: randomUUID(), directory: t.copy, lead: bram.id }; t.records(main, own); t.restart();
+    const options = { objective: 'Check the source', edits: false, draft: false, maxCalls: 15, maxJobs: 3, maxTokens: 10000, accounts: [] }; const goals = t.env.service.objectives;
+    const goal = (await goals.execute({ action: 'bot-ops-start', directory: t.app, options })).goal!; const copys = (await goals.execute({ action: 'bot-ops-start', directory: t.copy, options })).goal!;
+    const file = () => JSON.parse(fs.readFileSync(path.join(t.storage, `objective-${main.id}.json`), 'utf8')) as { state: string; roster: Record<string, string> }; const roster = file().roster; expect(Object.keys(roster)).toHaveLength(2);
+    await t.lead(t.copy, null); expect(t.view(bram.id).copyNote).toContain('it has an unfinished objective'); expect(t.teams()).toHaveLength(2);
+    // Read from its file after a restart, before any objective is taken up.
+    t.restart(); expect(t.view(bram.id).copyNote).toContain('unfinished objective'); const again = t.env.service.objectives;
+    await t.lead(t.copy, bram.id); await again.execute({ action: 'bot-ops-control', directory: t.copy, id: copys.id, command: 'cancel' }); await t.lead(t.copy, null); await t.env.service.tick();
+    expect(t.teams()).toEqual([{ directory: t.app, bots: ['Scout', 'Vera', 'Bram', 'Tess'], paused: false }]); expect(again.progress(main.id)).toMatchObject({ id: goal.id, state: 'running' }); expect(file()).toMatchObject({ state: 'running', roster });
+  });
+  it('stops a bot that joins a paused team, and nothing pressed in a window drawn before the join reaches the whole team', async () => {
+    const t = setup(); await t.bot(t.app, 'Scout'); const bram = await t.bot(t.copy, 'Bram'); t.records({ directory: t.app, paused: true }, { directory: t.copy, lead: bram.id }); t.restart();
+    await t.send('Do it', t.copy); expect(t.view(bram.id).state).toBe('running'); await t.lead(t.copy, null);
+    // Its room work goes on to its end first, in the team it was asked in.
+    expect(t.view(bram.id)).toMatchObject({ state: 'running', copyNote: expect.stringContaining('its Team room has work under way') });
+    await t.reply(bram.chatSessionId, 'Done.'); await t.env.service.tick(); expect(t.view(bram.id)).toMatchObject({ state: 'paused', teamDirectory: t.app }); expect(t.interrupted).toContain(bram.chatSessionId);
+    for (const request of [{ action: 'bot-team-pause', directory: t.copy, paused: false }, { action: 'bot-team-remove', directory: t.copy }]) expect(await refused(t.ask(request))).toMatchObject({ code: 'TEAM_COPY' });
+    expect(t.teams()).toEqual([{ directory: t.app, bots: ['Scout', 'Bram'], paused: true }]);
+  });
+});

@@ -287,9 +287,11 @@ describe('the Bots page', () => {
     expect(pageShows(false, false, 0)).toBe('wait'); expect(pageShows(false, true, 0)).toBe('unread'); expect(pageShows(true, false, 0)).toBe('none'); expect(pageShows(true, true, 0)).toBe('none'); expect(pageShows(true, true, 2)).toBe('teams');
   });
   it('follows a bot whose save moved it to another folder, and not one that stayed', () => {
-    const app = { kind: 'project' as const, directory: 'C:\\Work\\App' };
-    expect(movedTeam(app, { kind: 'project', directory: 'D:\\Sites\\Academy' })).toBe('project:d:/sites/academy'); expect(movedTeam(app, { kind: 'own' })).toBe('own');
-    expect(movedTeam(app, { kind: 'project', directory: 'c:/work/app/' })).toBeNull(); expect(movedTeam(undefined, app)).toBeNull(); expect(movedTeam(app, undefined)).toBeNull();
+    const app = { folder: { kind: 'project' as const, directory: 'C:\\Work\\App' } };
+    expect(movedTeam(app, { folder: { kind: 'project', directory: 'D:\\Sites\\Academy' } })).toBe('project:d:/sites/academy'); expect(movedTeam(app, { folder: { kind: 'own' } })).toBe('own');
+    expect(movedTeam(app, { folder: { kind: 'project', directory: 'c:/work/app/' } })).toBeNull(); expect(movedTeam(undefined, app)).toBeNull(); expect(movedTeam(app, undefined)).toBeNull();
+    // Its new folder is a copy of the same project: the same team, so the page stays.
+    expect(movedTeam(app, { folder: { kind: 'project', directory: 'C:\\Work\\App-copy' }, teamDirectory: 'C:\\Work\\App' })).toBeNull();
   });
   it('says what the page is under its heading, and offers Pause all, before the bots are read', () => {
     const html = renderToStaticMarkup(<BotsPage />);
@@ -394,5 +396,22 @@ describe('the Team room in the roster and the rail (section 23)', () => {
   it('says a bot at work on a room request is working on one, in the roster', () => {
     const busy = { ...scout, state: 'running', doing: { routineId: 'x', routine: 'Team room requests' } } as BotView;
     expect(part(draw({ teams: botTeams([busy, vera]), team: botTeams([busy, vera])[0], data: { bots: [busy, vera], pausedAll: false } }), '<nav class="bot-roster"', '</nav>')).toContain('aria-label="Scout, Team lead, Working on a team room request"');
+  });
+});
+
+describe('a bot in a copy of the project', () => {
+  const app = 'C:\\Work\\App'; const copy = 'C:\\Work\\App-copy'; const shown = (list: BotView[], bot: BotView | null, at = 0) => draw({ teams: botTeams(list), team: botTeams(list)[at], bot, data: { bots: list, pausedAll: false } });
+  it('is in the main project’s team in the rail, told apart from a bot of its name, and its details say where it works', () => {
+    const twin = view('t', 'Vera', { folder: { kind: 'project', directory: copy }, teamDirectory: app }); const list = [scout, vera, twin]; const html = shown(list, twin);
+    expect(part(html, '<nav class="bot-rail"', '</nav>')).toContain('aria-label="App, 3 bots'); expect(part(html, '<nav class="bot-roster"', '</nav>')).toContain('<b>Vera (App-copy)</b>');
+    expect(html).toContain(`<dt>Works in</dt><dd>${copy}<small>A copy of ${app}, whose team it is in.</small>`);
+  });
+  it('says why a copy’s team stays its own, in its Team room and in its bot’s details', () => {
+    const note = 'Its folder is a copy of App. This team stays its own because it is paused.'; const own = view('o', 'Bram', { folder: { kind: 'project', directory: copy }, copyNote: note });
+    expect(shown([own], null)).toContain(`<p class="ui-hint">${note}</p>`); expect(shown([own], own)).toContain(`<small>${note}</small>`);
+  });
+  it('offers no Resume the team for a bot held by a team it is not in, and says which team holds it', () => {
+    const note = 'It is held because the App team is paused: resume that team to let it work.'; const held = view('h', 'Mole', { folder: { kind: 'project', directory: 'C:\\Work\\thief' }, state: 'paused', teamPaused: true, copyNote: note });
+    const main = part(shown([held], held), '<section class="bot-main"', '<aside'); expect(main).toContain(note); expect(main).not.toContain('Resume the team');
   });
 });

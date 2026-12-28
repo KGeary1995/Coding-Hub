@@ -2122,7 +2122,7 @@ else app.whenReady().then(() => {
     // Only a pause of the bot or its team holds its chat; Pause all leaves chats as they were (docs/bots.md, section 7).
     refusal: (bot) => bots?.chatRefusal(bot.chatSessionId) ?? null,
     removed: (botId) => Boolean(bots?.trash.holds(botId)),
-    folderOf: (bot) => bots!.store.folderOf(bot), profileOf: (bot) => bots!.profileOf(bot), inWorkspace,
+    folderOf: (bot) => bots!.store.folderOf(bot), teamFolder: (bot) => bots!.teams.teamFolder(bot), profileOf: (bot) => bots!.profileOf(bot), inWorkspace,
     // A bot's chat that is still a channel: the conversation it is saved with, kept for the bot so its page goes on with it once the channel is closed.
     tiles: () => (storage?.load()?.sessions ?? []).flatMap((session) => { const config = session.config as { chat?: boolean; resumeId?: string; accountProfileId?: string }; return config.chat && config.resumeId ? [{ sessionId: session.id, engine: session.config.engine, conversation: config.resumeId, profile: config.accountProfileId ?? null, cwd: session.binding && 'cwd' in session.binding ? session.binding.cwd : null }] : []; }),
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },

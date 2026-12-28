@@ -3,8 +3,8 @@ import { folderKey, folderName } from './channel-name';
 import { ROOM_ROUTINE } from './bot-room';
 
 /**
- * Bot teams (docs/bots.md, sections 20 and 21): a team is every bot that works in one project folder. Who is in a team
- * is worked out from the bots' own `folder`, never saved: a bot moved to another folder changes team. A team's record
+ * Bot teams (docs/bots.md, sections 20 and 21): a team is every bot that works in one project, in its folder or in a
+ * copy of it (a Git worktree: `teamDirectory`, which the host works out). Who is in a team is never saved: a bot moved to another folder changes team. A team's record
  * (bot-teams.json, `BotTeamRecord`) adds only what the folders cannot say: a team with no bots yet, its pause, its lead.
  */
 /** The one group for bots that work in their own folder, each with its own memory. */
@@ -12,22 +12,26 @@ export const OWN_TEAM = 'own'; export const OWN_TEAM_NAME = 'Not in a project';
 /** What of a bot says it needs the person: lessons waiting, skills offered, and what Trace could not do for it. */
 export type BotNeeds = { learning?: { pending: number; offers?: readonly unknown[] } } & Partial<Pick<BotView, 'discord' | 'runnerProblem' | 'secretLost'>>;
 /** What a team's bots must carry to be grouped and counted. */
-export type TeamBot = Pick<BotView, 'id' | 'folder' | 'state'> & BotNeeds & { name?: string };
+export type TeamBot = Pick<BotView, 'id' | 'folder' | 'teamDirectory' | 'state'> & BotNeeds & { name?: string };
 export interface BotTeam<B extends TeamBot = BotView> {
   /** `project:<folder as compared>` or OWN_TEAM: the same for two spellings of one folder (case, slashes). */ key: string;
   /** The folder's last part (with its parent folder when two teams' folders end alike), or OWN_TEAM_NAME. */ name: string;
-  /** The project folder as its first bot wrote it; none for the own-folder group. */ directory: string | null;
+  /** The project folder (never a copy of it) as its first bot has it; none for the own-folder group. */ directory: string | null;
   bots: B[];
   /** From its record: the whole team is paused, and the bot that leads it (none without a record, or when that bot is no longer in it). */ paused: boolean; lead: string | null; fileReviewer?: string; projectChecks?: boolean;
   /** Across its bots: lessons waiting for the person, skills offered, bots with something wrong, and bots running something now. */ pending: number; offers: number; problems: number; working: number;
 }
+/** The project folder of a bot's team: the main checkout when it works in a copy (the host's answer), else its own folder; null for a bot in no project. */
+export const teamFolder = (bot: Pick<BotView, 'folder' | 'teamDirectory'>) => bot.folder.kind === 'project' ? bot.teamDirectory ?? bot.folder.directory : null;
 /**
- * The key of the team a bot's folder puts it in: by the folder's kind, never by its text, so a project at a drive's or
+ * The key of the team a project folder is (null: no project): by whether there is one, never by its text, so a project at a drive's or
  * the disk's root (whose compared form is short or empty) is still a project's team. Folders are compared as text
  * (`folderKey`): a junction or link to a folder, a Windows 8.3 short name and a path with `..` in it are not resolved,
  * so each is a team of its own. The host saves a bot's folder as its real path, so this is rare.
  */
-export const teamKey = (folder: BotView['folder']) => folder.kind === 'project' ? `project:${folderKey(folder.directory)}` : OWN_TEAM;
+export const teamKey = (directory: string | null) => directory === null ? OWN_TEAM : `project:${folderKey(directory)}`;
+/** The key of the team a bot is in. */
+export const botTeamKey = (bot: Pick<BotView, 'folder' | 'teamDirectory'>) => teamKey(teamFolder(bot));
 
 /**
  * A team's name as it may leave this computer (a phone, Discord, a linked computer): only the LAST part of its project
@@ -62,11 +66,11 @@ export function botTeams<B extends TeamBot>(bots: readonly B[], records: readonl
   const teams = new Map<string, BotTeam<B>>();
   const made = (key: string, directory: string | null): BotTeam<B> => { const team = teams.get(key) ?? { key, name: directory === null ? OWN_TEAM_NAME : folderName(directory) || 'Project folder', directory, bots: [], paused: false, lead: null, pending: 0, offers: 0, problems: 0, working: 0 }; teams.set(key, team); return team; };
   for (const bot of bots) {
-    const team = made(teamKey(bot.folder), bot.folder.kind === 'project' ? bot.folder.directory : null);
+    const team = made(botTeamKey(bot), teamFolder(bot));
     team.bots.push(bot); team.pending += bot.learning?.pending ?? 0; team.offers += offersOf(bot); if (botProblem(bot)) team.problems += 1; if (bot.state === 'running') team.working += 1;
   }
   // A record adds a team that has no bots yet, its pause, and its lead while that bot is in it.
-  for (const record of records) { const team = made(teamKey({ kind: 'project', directory: record.directory }), record.directory); team.paused = record.paused; team.lead = team.bots.some((bot) => bot.id === record.lead) ? record.lead : null; if (team.lead && record.fileReviewer === team.lead) { team.fileReviewer = team.lead; if (record.projectChecks) team.projectChecks = true; } }
+  for (const record of records) { const team = made(teamKey(record.directory), record.directory); team.paused = record.paused; team.lead = team.bots.some((bot) => bot.id === record.lead) ? record.lead : null; if (team.lead && record.fileReviewer === team.lead) { team.fileReviewer = team.lead; if (record.projectChecks) team.projectChecks = true; } }
   const list = [...teams.values()]; const same = (name: string) => list.filter((team) => team.directory !== null && team.name.toLowerCase() === name.toLowerCase());
   for (const team of list.filter((item) => item.directory !== null && same(item.name).length > 1)) team.name = last(team.directory!, 2) || team.name;
   for (const team of list.filter((item) => item.directory !== null && same(item.name).length > 1)) team.name = team.directory!;
@@ -75,6 +79,23 @@ export function botTeams<B extends TeamBot>(bots: readonly B[], records: readonl
 }
 /** The team a bot is in. */
 export const teamOf = <B extends TeamBot>(teams: readonly BotTeam<B>[], botId: string) => teams.find((team) => team.bots.some((bot) => bot.id === botId)) ?? null;
+/**
+ * The name each of a team's bots answers to, by id. Two bots of one name can meet when one of them works in a copy of the
+ * project: the one in the main checkout keeps the plain name, and the copy's is "Vera (App-copy)", by its folder (and the
+ * first of its id when that is not enough). Two of one name in the main checkout stay as they are.
+ */
+export function teamNames(bots: readonly Pick<BotView, 'id' | 'name' | 'folder' | 'teamDirectory'>[], copy = (bot: Pick<BotView, 'folder' | 'teamDirectory'>) => bot.folder.kind === 'project' && folderKey(teamFolder(bot)!) !== folderKey(bot.folder.directory)): Map<string, string> {
+  const key = (name: string) => name.trim().toLowerCase(); const names = new Map(bots.map((bot) => [bot.id, bot.name.trim()]));
+  const away = bots.filter((bot) => bot.folder.kind === 'project' && copy(bot) && bots.some((other) => other.id !== bot.id && key(other.name) === key(bot.name)));
+  for (const bot of away) names.set(bot.id, `${bot.name.trim()} (${(bot.folder.kind === 'project' && teamLabel(bot.folder.directory) || 'copy').slice(0, 60)})`);
+  // Read whole before any is changed, so each of two that are alike gets its id.
+  const given = [...names]; for (const { id } of away) { const name = names.get(id)!; if (given.some(([other, taken]) => other !== id && key(taken) === key(name))) names.set(id, `${name.slice(0, -1)} ${id.slice(0, 4)})`); }
+  return names;
+}
+/** A team's bots under the names they answer to there (`teamNames`), for its room and roster: the same list while no name changes. */
+export function calledBots<B extends Pick<BotView, 'id' | 'name' | 'folder' | 'teamDirectory'>>(bots: B[]): B[] { const names = teamNames(bots); return bots.every((bot) => names.get(bot.id) === bot.name.trim()) ? bots : bots.map((bot) => ({ ...bot, name: names.get(bot.id)! })); }
+/** Why bots of a team that work in a copy are not in the main project's team (`BotView.copyNote`), each said once. */
+export const copyNotes = (bots: readonly Pick<BotView, 'copyNote'>[]) => [...new Set(bots.flatMap((bot) => bot.copyNote ? [bot.copyNote] : []))];
 
 /** "3 bots", "1 lesson", "no routines": a count in words. */
 export const countWords = (count: number, one: string, many = `${one}s`) => `${count === 0 ? 'no' : count} ${count === 1 ? one : many}`;

@@ -81,6 +81,8 @@ describe('Add a team', () => {
   it('offers only projects with a folder on this computer and no team, each once, by name', () => {
     const cards = [{ directory: 'C:\\Work\\Zed', name: 'Zed' }, { directory: 'c:/work/app/', name: 'app' }, { directory: null, name: 'Cloud only' }, { directory: 'E:\\Empty\\Viewer', name: 'Viewer' }, { directory: 'C:\\Work\\alpha', name: 'alpha' }, { directory: 'C:/Work/Alpha/', name: 'Alpha' }];
     expect(teamlessProjects(cards, teams)).toEqual([{ directory: 'C:\\Work\\alpha', name: 'alpha' }, { directory: 'C:\\Work\\Zed', name: 'Zed' }]);
+    // A copy whose bot is in its main project's team is not offered: the host would refuse it.
+    expect(teamlessProjects([{ directory: 'c:/work/app-copy', name: 'App-copy' }], [{ directory: 'C:\\Work\\App', bots: [{ folder: { kind: 'project', directory: 'C:\\Work\\App-copy' } }] }])).toEqual([]);
   });
 });
 

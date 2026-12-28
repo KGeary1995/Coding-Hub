@@ -59,7 +59,7 @@ function setup() {
   };
   service = new BotService(storage, host, () => clock.now);
   const chatsHost: BotChatsHost = {
-    bots: () => service.store.bots(), refusal: (bot) => service.chatRefusal(bot.chatSessionId), folderOf: (bot) => service.store.folderOf(bot), profileOf: () => null, inWorkspace: () => false, hasConversation: () => kept.has,
+    bots: () => service.store.bots(), refusal: (bot) => service.chatRefusal(bot.chatSessionId), folderOf: (bot) => service.store.folderOf(bot), teamFolder: (bot) => service.teams.teamFolder(bot), profileOf: () => null, inWorkspace: () => false, hasConversation: () => kept.has,
     start: async (sessionId, _cwd, config) => { if (refuse.error) throw refuse.error; if (gate.wait) await gate.wait; started.push({ sessionId, config }); const runId = randomUUID(); const open = keptRuns.get(sessionId) === true; keptRuns.delete(sessionId); runs.set(sessionId, { runId, turnOpen: open, awaiting: false }); chats.sessionEvent({ type: 'started', sessionId, runId, engine: 'claude', pid: 4242, cwd: root }); return { runId }; },
     stop: async (sessionId, runId) => { stopped.push(sessionId); runs.delete(sessionId); chats.sessionEvent({ type: 'exit', sessionId, runId, exitCode: 0 }); },
     // PtyManager.chatRemote: the turn opens as the message goes in, and the chat says so (`user`), which main.ts passes to both.

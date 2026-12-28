@@ -37,6 +37,8 @@ interface Services {
   team(directory: string): LiveTeam;
   queue(id: string): TeamOpsView['queue'];
   profile(bot: Bot): string | null;
+  /** The name each bot answers to in its team (teamNames), by id. */
+  names(bots: Bot[]): Map<string, string>;
   reserve(bot: Bot, id: string): boolean;
   post(team: string, text: string): void;
   alert(bot: Bot, text: string): void;
@@ -98,6 +100,8 @@ export class Objectives {
       docker: g.options.mode === 'remote' ? 'remote' : g.options.mode === 'docker' || g.options.mode === 'sandbox' ? 'local' : undefined,
       canResume: g.state === 'paused' && Date.now() < expires(g) && !g.jobs.some(j => j.delivery) && ![...this.active.values()].some(a => a.goal === g) };
   }
+  /** Whether a team's record has an objective that is neither done nor cancelled, read without taking it up; one that cannot be read counts, so nothing is lost by it. */
+  unfinished(team: string) { try { const g = this.goals.get(team) ?? load(this.root, file(team), objectiveRecord.optional(), undefined); return Boolean(g && !['done', 'cancelled'].includes(g.state)); } catch { return true; } }
   using(directory: string) { return [...this.goals.values()].some(g => !['cancelled', 'done'].includes(g.state) && g.jobs.some(j => j.tree?.directory === directory)); }
   private save(g: Objective) { save(this.root, file(g.team), objectiveRecord.parse(g)); }
   private log(g: Objective, message: string, j?: ObjectiveJob) {
@@ -255,6 +259,7 @@ export class Objectives {
   private async plan(g: Objective, lead: Bot, members: Bot[]) {
     const remaining = g.options.maxJobs - g.jobs.length;
     const roster = members.filter(b => b.id !== lead.id && !b.paused && g.roster[b.id] === stamp(b, this.services.profile(b)));
+    const names = this.services.names(members); const called = (b: Bot) => names.get(b.id) ?? b.name;
     const shared = combined(g.options) && g.jobs.find(j => j.tree)?.tree;
     if (shared) {
       if (!this.host.objectives!.owns(g.directory, shared)) fail('The combined worktree is no longer managed by this project.');
@@ -267,7 +272,7 @@ export class Objectives {
       (g.options.edits ? 'Use edit=true for changes.' : 'Read-only review. All jobs must set edit=false.') +
       (g.options.mode === 'sandbox' ? ' Workers can run shell commands on offline copies of filtered source files and export small edits.' : ' Workers can read existing source files and propose exact text changes, no shell.') +
       ' Review all reports. If finished return {"complete":"summary with evidence and remaining risks"}. If unable to proceed return {"blocked":"why"}. Never repeat a completed assignment.',
-      { roster: roster.map(b => ({ name: b.name, role: b.title, canEdit: b.permissions !== 'ask', scope: b.instructions.slice(0, 300) })), files,
+      { roster: roster.map(b => ({ name: called(b), role: b.title, canEdit: b.permissions !== 'ask', scope: b.instructions.slice(0, 300) })), files,
         verification: g.verification?.at(-1), completed: g.jobs.map(j => [j.title, j.result.slice(0, 400), j.link ?? j.tree?.branch]) }, plan);
     this.current(g, lead);
     if ('blocked' in result) return fail(clean(result.blocked));
@@ -287,7 +292,7 @@ export class Objectives {
         fail('The lead proposed a duplicate, circular or unapproved job.');
       seen.add(j.assignment.toLowerCase());
       const candidates = j.candidates.map(name => {
-        const matched = roster.filter(b => b.name === name);
+        const matched = roster.filter(b => called(b) === name);
         if (matched.length !== 1) return fail('The lead named an unavailable specialist. Check the team and resume.');
         return matched[0].id;
       });

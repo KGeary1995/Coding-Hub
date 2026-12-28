@@ -98,6 +98,10 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   doing?: { routineId: string; routine: string };
   /** Its role in its team (shared/bot-roles.ts; Teammate when it was given none), whether it leads the team, and whether its team is paused (its `state` is then paused too). */
   role?: import('./bot-roles').BotRoleId; lead?: true; teamPaused?: true;
+  /** The main checkout of the project its team is, when its own folder is a copy of it (a Git worktree); worked out by the host each time, never saved (docs/bots.md, section 21.1). */
+  teamDirectory?: string;
+  /** Why a bot in a copy is not in the main project's team, as the page says it. */
+  copyNote?: string;
   /** Paused (by its own switch or its team's), while a run the background runner made while Trace was away is not yet known to have stopped (docs/bots.md, section 21.5). */
   stopping?: true;
   /** As `stopping`, but the background runner is an earlier one that cannot stop one bot's run: it finishes within its minutes. */

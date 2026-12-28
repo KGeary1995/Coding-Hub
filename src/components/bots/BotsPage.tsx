@@ -9,7 +9,7 @@ import { workbench } from '../../runtime/workbench';
 import { useWorkspaceStore } from '../../state/workspace-store';
 import { jumpToChannel } from '../shell/StatusBar';
 import { useAgentStore } from '../../state/agent-store';
-import { botTeams, OWN_TEAM, teamKey, type BotTeam } from '../../../shared/bot-teams';
+import { botTeamKey, botTeams, OWN_TEAM, teamKey, type BotTeam } from '../../../shared/bot-teams';
 import { sameFolder } from '../../../shared/channel-name';
 import { botAct, botAsk, botLearn, botRunNow, loadBotLearned, loadBotRuns, refreshBots, selectBot, selectTeam, setBotData, shownBots, useBotStore, watchBots } from '../../state/bot-store';
 import { useEngineUse } from '../../state/engine-use';
@@ -47,13 +47,14 @@ export function RecordsRepair({ file, busy, asking, onAsk, onKeep, onReset }: { 
       : <p><button type="button" className="button secondary small" onClick={onAsk}>Start again with empty records</button></p>}</div></div>;
 }
 /** The projects Add a team offers: those Trace knows (the Projects page's own list, on this computer) that have no team yet, by name. The host checks the one chosen again. */
-export function teamlessProjects(cards: readonly { directory: string | null; name: string }[], teams: readonly Pick<BotTeam, 'directory'>[]): TeamProject[] {
-  const seen: TeamProject[] = [];
-  for (const card of cards) if (card.directory && !teams.some((team) => team.directory !== null && sameFolder(team.directory, card.directory!)) && !seen.some((item) => sameFolder(item.directory, card.directory!))) seen.push({ directory: card.directory, name: card.name });
+export function teamlessProjects(cards: readonly { directory: string | null; name: string }[], teams: readonly (Pick<BotTeam, 'directory'> & { bots?: readonly Pick<BotView, 'folder'>[] })[]): TeamProject[] {
+  // A copy whose bots are in its main project's team is no project without one.
+  const seen: TeamProject[] = []; const works = (directory: string) => teams.some((team) => team.directory !== null && sameFolder(team.directory, directory) || team.bots?.some((bot) => bot.folder.kind === 'project' && sameFolder(bot.folder.directory, directory)));
+  for (const card of cards) if (card.directory && !works(card.directory) && !seen.some((item) => sameFolder(item.directory, card.directory!))) seen.push({ directory: card.directory, name: card.name });
   return seen.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 }
 /** The team a saved bot is in now, when its save moved it (its folder was changed in All settings): the page follows it there. None when it stayed. */
-export const movedTeam = (before: BotView['folder'] | undefined, after: BotView['folder'] | undefined) => before && after && teamKey(before) !== teamKey(after) ? teamKey(after) : null;
+export const movedTeam = (before: Pick<BotView, 'folder' | 'teamDirectory'> | undefined, after: Pick<BotView, 'folder' | 'teamDirectory'> | undefined) => before && after && botTeamKey(before) !== botTeamKey(after) ? botTeamKey(after) : null;
 
 /**
  * Bots (docs/bots.md, sections 6 and 20): a team for each project, drawn from the bots themselves (BotTeams.tsx), with
@@ -112,7 +113,7 @@ export function BotsPage() {
     const done = (value: BotData & Partial<BotSaved>) => { setBot(null); if (value.sendSecret) setSendSecret(value.sendSecret); if (value.warning) setError(value.warning); if (!bot.id) { const made = value.bots.find((item) => !data.bots.some((had) => had.id === item.id)); if (made) selectBot(made); return; }
     // The bot shown, saved into another folder, is in another team now: the page goes there with it, and its heading takes focus (the button that opened its settings may be gone).
     const after = value.bots.find((item) => item.id === bot.id);
-    if (after && useBotStore.getState().member === bot.id && movedTeam(data.bots.find((item) => item.id === bot.id)?.folder, after.folder)) { selectBot(after); focusSoon(() => botsWindow().document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); } };
+    if (after && useBotStore.getState().member === bot.id && movedTeam(data.bots.find((item) => item.id === bot.id), after)) { selectBot(after); focusSoon(() => botsWindow().document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); } };
     void botAsk(botSave(bot), (value) => { saved = value; }).then((refused) => { if (!refused) { if (saved) done(saved); return; } if (refused.code === 'BOT_NAME_TAKEN') { setNameError({ name: bot.name, text: refused.message }); focusSoon(() => botsWindow().document.querySelector<HTMLElement>('.bot-sheet [aria-label="Bot name"]')); } else setError(refused.message); }); };
   /** Saves the routine, then (Save and run now) runs it once: a new routine is the bot's last after the save. */
   const saveRoutine = async (run = false) => {
@@ -124,7 +125,7 @@ export function BotsPage() {
   /** Add a bot's and Copy to a team's answer: the bot that was not there before is shown, in its team, and the page says it joined. */
   const joined = (team: string) => (value: BotData & Partial<BotSaved>) => { const had = new Set(data.bots.map((item) => item.id)); const made = value.bots.find((item) => !had.has(item.id)); setDialog(null); if (made) { selectBot(made, 'about'); showNotice(`${made.name} joined the ${team} team.`); } if (value.warning) setError(value.warning); };
   /** Add a team's answer: the team that was not there before is shown. */
-  const founded = (value: BotData & Partial<BotSaved>) => { const had = new Set((data.teams ?? []).map((item) => item.id)); const made = (value.teams ?? []).find((item) => !had.has(item.id)); setDialog(null); if (made) { selectTeam(teamKey({ kind: 'project', directory: made.directory })); showNotice(`${botTeams(value.bots, value.teams).find((item) => item.directory !== null && sameFolder(item.directory, made.directory))?.name ?? 'The project'} has a team.`); } if (value.warning) setError(value.warning); };
+  const founded = (value: BotData & Partial<BotSaved>) => { const had = new Set((data.teams ?? []).map((item) => item.id)); const made = (value.teams ?? []).find((item) => !had.has(item.id)); setDialog(null); if (made) { selectTeam(teamKey(made.directory)); showNotice(`${botTeams(value.bots, value.teams).find((item) => item.directory !== null && sameFolder(item.directory, made.directory))?.name ?? 'The project'} has a team.`); } if (value.warning) setError(value.warning); };
   // The sheets the teams open, the same functions on every draw: the teams are drawn again only when what they show changes, not with each key typed in a sheet's form.
   const sheets = useMemo<BotSheets>(() => ({
     addTeam: () => { setError(''); setDialog({ kind: 'team' }); }, addBot: (team) => { setError(''); setDialog({ kind: 'bot', team: team.key }); }, removeTeam: (team) => { setError(''); setDialog({ kind: 'remove', team: team.key }); }, inboxTeam: (team) => { setError(''); setDialog({ kind: 'inbox', team: team.key }); }, copyToTeam: (view) => { setError(''); setDialog({ kind: 'copy', bot: view.id }); }, newBot: () => { setError(''); setDialog(null); setWizard(true); },

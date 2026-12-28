@@ -5,7 +5,7 @@ import { ArrowDown, Check, CircleAlert, Clock, Play, Plus, RotateCcw, Send, Squa
 import type { BotView } from '../../../shared/bots';
 import { panelFiles, roomMentions, roomTurnHead, MAX_ROOM_TEXT, ROOM_STATE_WORD as STATE_WORD, stopWords, tooLong, workTitle, type BotRoomView, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
 import { botHasChat } from '../../../shared/bots';
-import { teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
+import { calledBots, teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
 import { useChatStore, type ChatItem, type ChatThread } from '../../state/chat-store';
 import { loadRoom, roomAnswer, roomDrafts, roomSeen, roomSendKept, roomShown, roomStop, takeRefused, useBotRooms, type RoomState } from '../../state/bot-rooms';
 import { TeamDashboard } from './TeamDashboard';
@@ -335,7 +335,9 @@ export function TeamRoomView({ team, pausedAll, room, threads, draft, busy, away
  */
 /** The box once the team's lead was chosen for a message that found none: the message is in it to send (put back when it was one of the questions), and nothing more is said of the refusal. */
 export const afterLead = (draft: RoomDraft): RoomDraft => ({ ...draft, text: draft.text || draft.noLead || '', noLead: null, choosing: false, error: '' });
-export function TeamRoom({ team, pausedAll, busy, lead, onAddBot, onResumeTeam, onMakeLead }: { team: BotTeam<BotView>; pausedAll: boolean; busy: boolean; lead?: ReactNode; onAddBot: () => void; onResumeTeam: () => void; onMakeLead: (bot: BotView) => Promise<boolean> }) {
+export function TeamRoom({ team: given, pausedAll, busy, lead, onAddBot, onResumeTeam, onMakeLead }: { team: BotTeam<BotView>; pausedAll: boolean; busy: boolean; lead?: ReactNode; onAddBot: () => void; onResumeTeam: () => void; onMakeLead: (bot: BotView) => Promise<boolean> }) {
+  // Under the names the host reads: two bots of one name can meet here when one works in a copy of the project.
+  const team = useMemo(() => { const bots = calledBots(given.bots); return bots === given.bots ? given : { ...given, bots }; }, [given]);
   const child = useBotWindow((state) => state.child);
   const key = team.key; const directory = team.directory ?? '';
   const room = useBotRooms((state) => state.rooms[key]); const unread = useBotRooms((state) => state.unread[key] ?? 0); const refused = useBotRooms((state) => state.refused[key]);

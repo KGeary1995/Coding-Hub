@@ -191,7 +191,7 @@ export async function runBotAction(bots: Pick<BotService, 'data' | 'execute' | '
   if (request.action === 'bot-team-pause' && request.paused && action.action === 'team-pause') { const found = phoneTeams(bots.data()).find((item) => item.key === action.team); return found ? teamPausedWords({ name: found.name, bots: found.team.bots }, true) : undefined; }
   return undefined;
 }
-const projectKey = (directory: string) => phoneTeamKey(teamKey({ kind: 'project', directory }));
+const projectKey = (directory: string) => phoneTeamKey(teamKey(directory));
 /** A small poll, independent of avatars and chat. Only teams that still exist on this computer qualify. */
 export function remoteObjectives(bots: Pick<BotService, 'teams' | 'objectives'>): RemoteObjectives {
   const progress: RemoteObjectives = {};

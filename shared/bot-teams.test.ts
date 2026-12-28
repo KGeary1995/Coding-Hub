@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BotView } from './bots';
-import { botDoing, botDoingKind, botProblem, botTeams, botWaiting, countWords, DOING_WORD, memberLabel, OWN_TEAM, OWN_TEAM_NAME, teamDoing, teamKey, teamNeeds, teamOf, teamWords, type TeamBot } from './bot-teams';
+import { calledBots, copyNotes, botTeamKey, teamNames, botDoing, botDoingKind, botProblem, botTeams, botWaiting, countWords, DOING_WORD, memberLabel, OWN_TEAM, OWN_TEAM_NAME, teamDoing, teamKey, teamNeeds, teamOf, teamWords, type TeamBot } from './bot-teams';
 import { folderKey, sameFolder } from './channel-name';
 
 const bot = (id: string, folder: BotView['folder'], state: BotView['state'] = 'idle', pending = 0): TeamBot => ({ id, folder, state, learning: { pending } });
@@ -12,7 +12,7 @@ describe('a team for each project folder', () => {
     expect(teams).toHaveLength(1); expect(teams[0].bots.map((item) => item.id)).toEqual(['a', 'b', 'c']);
     // Named after the folder's last part, as its first bot wrote it; the key is the folder as it is compared.
     expect(teams[0]).toMatchObject({ name: 'Coding-Hub', directory: 'C:\\Work\\Coding-Hub', key: 'project:c:/work/coding-hub' });
-    expect(teamKey(project('C:/WORK/Coding-Hub'))).toBe(teams[0].key); expect(folderKey('C:\\Work\\Coding-Hub\\')).toBe('c:/work/coding-hub'); expect(sameFolder('C:\\Work\\App', 'c:/work/app/')).toBe(true);
+    expect(teamKey('C:/WORK/Coding-Hub')).toBe(teams[0].key); expect(folderKey('C:\\Work\\Coding-Hub\\')).toBe('c:/work/coding-hub'); expect(sameFolder('C:\\Work\\App', 'c:/work/app/')).toBe(true);
   });
   it('tells two folders that end alike apart by their parent folder, in the name the rail shows and says, and by the whole folder when that is the same too', () => {
     const teams = botTeams([bot('a', project('C:/one/app')), bot('b', project('D:\\two\\App')), bot('c', project('/w/site'))]);
@@ -22,7 +22,7 @@ describe('a team for each project folder', () => {
     expect(botTeams([bot('a', project('/w/app')), bot('b', { kind: 'own' })]).map((team) => team.name)).toEqual(['app', OWN_TEAM_NAME]);
   });
   it('keeps a project at a root a project’s team: the key is by the folder’s kind, never by an empty text', () => {
-    expect(teamKey(project('/'))).toBe('project:'); expect(teamKey(project('\\'))).toBe('project:'); expect(teamKey(project('C:\\'))).toBe('project:c:');
+    expect(teamKey('/')).toBe('project:'); expect(teamKey('\\')).toBe('project:'); expect(teamKey('C:\\')).toBe('project:c:');
     const teams = botTeams([bot('a', project('/')), bot('b', { kind: 'own' }), bot('c', project('C:\\'))]);
     expect(teams.map((team) => [team.key, team.name, team.directory])).toEqual([['project:', '/', '/'], ['project:c:', 'C:', 'C:\\'], [OWN_TEAM, OWN_TEAM_NAME, null]]);
   });
@@ -114,5 +114,20 @@ describe('a team’s line in the sidebar', () => {
   it('says who is working, a routine or a reply, else that it is paused, else how many there are', () => {
     expect(teamDoing(at('running', 'idle'))).toBe('Scout working'); expect(teamDoing(at('running', 'idle'), false, ['b1'])).toBe('Scout and Vera working'); expect(teamDoing(at('running', 'running', 'running'))).toBe('3 working');
     expect(teamDoing(at('idle', 'idle'))).toBe('2 bots'); expect(teamDoing(at('idle'))).toBe('1 bot'); expect(teamDoing({ ...at('paused'), paused: true })).toBe('Paused'); expect(teamDoing(at('paused'), true)).toBe('Paused');
+  });
+});
+
+describe('a bot in a copy of its team’s project', () => {
+  const at = (id: string, name: string, directory: string, teamDirectory?: string) => ({ ...bot(id, project(directory)), name, ...(teamDirectory ? { teamDirectory } : {}) });
+  it('is grouped by the main checkout the host gave, on Windows too, and the team’s folder is never the copy’s', () => {
+    const bots = [at('b', 'Bram', 'C:\\Work\\App-copy', 'C:\\Work\\App'), at('a', 'Scout', 'c:/work/app/')]; const teams = botTeams(bots);
+    expect(teams.map((team) => [team.key, team.name, team.directory, team.bots.length])).toEqual([['project:c:/work/app', 'App', 'C:\\Work\\App', 2]]); expect(botTeamKey(bots[0])).toBe(teams[0].key);
+  });
+  it('answers to its name and folder only where it shares a name, by its id too when two folders end alike, and its shown name is changed nowhere else', () => {
+    const names = teamNames([at('m1', 'Vera', '/w/app'), at('c1', 'vera ', '/w/app-copy', '/w/app'), at('c2', 'Tess', '/w/app-copy', '/w/app')]); expect([...names.values()]).toEqual(['Vera', 'vera (app-copy)', 'Tess']);
+    expect([...teamNames([at('1111aaaa', 'Vera', '/one/copy', '/w/app'), at('2222bbbb', 'Vera', '/two/copy', '/w/app')]).values()]).toEqual(['Vera (copy 1111)', 'Vera (copy 2222)']);
+    // Two of one name in the main checkout stay as they are, and a list with nothing to change is the same list.
+    const same = [at('m1', 'Vera', '/w/app'), at('m2', 'Vera', '/w/app')]; expect([...teamNames(same).values()]).toEqual(['Vera', 'Vera']); expect(calledBots(same)).toBe(same);
+    expect(copyNotes([{ copyNote: 'Why.' }, {}, { copyNote: 'Why.' }])).toEqual(['Why.']);
   });
 });

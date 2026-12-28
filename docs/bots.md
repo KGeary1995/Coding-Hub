@@ -1859,6 +1859,8 @@ and Delete with no Undo, Pause that let a run finish), section 21 is how it is n
   root is still a project's team. Folders are compared as text: a junction or link, a Windows 8.3 short name and a path
   with `..` in it are not resolved, so each would be a team of its own (the host saves a bot's folder as its real path,
   so this is rare).
+- **A copy of the project** (a Git worktree) is the one exception (after 1.123.0): its bots are in the main checkout's
+  team, as the host works out (`BotView.teamDirectory`; section 21.1).
 - **Not in a project** is the one group for bots with `{ kind: 'own' }`.
 - **Order:** teams by name, case aside, then by folder; Not in a project last. A team's bots keep their saved order.
 - **Counts:** what of a team waits for the person, which is the rail's number: lessons waiting for approval (its bots'
@@ -1989,7 +1991,8 @@ Not in a project, with Copy to a team.
 
 ### 21.1 `bot-teams.json`: what the folders cannot say
 
-Who is in a team is still each bot's `folder` in `bots.json` (section 20.1): the folder is the only source of membership,
+Who is in a team is still each bot's `folder` in `bots.json` (section 20.1), read with Git's own files when it is a copy
+of a project (below): the folder is the only source of membership,
 and a bot whose folder is changed in All settings changes team. `bot-teams.json`, in Trace's storage folder
 (`electron/services/bots/teams.ts`, `BotTeams`), adds only what cannot be worked out:
 
@@ -2024,6 +2027,47 @@ and a bot whose folder is changed in All settings changes team. `bot-teams.json`
   a file that cannot be read is started again: one that reads is never emptied on the window's word. The same for
   `bot-removed.json` (21.6; `removedUnread`, `file: 'removed'`): while it cannot be read nothing can be removed with
   Undo, and starting it again loses only what could still have been brought back.
+
+#### A bot that works in a copy of the project
+
+A bot whose folder is a Git worktree is in the team of the main checkout, whichever agent it is (Claude Code, Codex,
+Gemini CLI, a custom agent). It still works, runs and chats in its own folder; only its team changes. The host decides
+this in one place (`electron/services/bots/team-folder.ts`, `folderOrigin`, asked through `BotTeams.home`), and the Bots
+page, the sidebar, the phone, linked computers and Discord all show its answer. Nothing is saved: the answer is read from
+Git's files, kept five seconds, and read afresh for whatever a person asks. A folder that is slow to answer (a network
+drive that is away) is asked again only after a hundred times as long as it took, ten minutes at most, so it never holds
+Trace up again and again; what changed there shows after that.
+
+- **What counts as a copy.** The folder's `.git` file names a Git folder in `<main>/.git/worktrees/`, that folder's
+  `commondir` leads to `<main>/.git`, and its `gitdir` names this folder back: the main repository lists it too, so a
+  folder cannot join another project's team by itself. Trace's own list of worktrees is not used, so one made with
+  `git worktree add` counts. Relative paths are taken from the folder of the file they are in. A submodule, a worktree of
+  a bare repository and a folder inside a worktree are not copies. A network path is opened only when the bot's folder is
+  on the same share.
+- **When it cannot be confirmed** (the main checkout is missing, Git's files cannot be read, or the repository does not
+  list the folder), the bot is in the team of its own folder, as before. It is still **held while the team of the project
+  its folder names is paused**: it gets no place in that team, no lead and no messages from it, only its pause. This needs
+  no memory, so it holds after a restart. The page says so on the bot. A lead in a copy that cannot be confirmed just now
+  keeps the lead for when it can.
+- **A copy with a team record of its own.** With nothing set in it, its bots join the main team and the record is dropped,
+  once `bot-teams.json` has been kept in `config-backups/`. If its Team room had messages, the main team's room says where
+  the file is; nothing is merged. With something set (it is paused, or has a lead, an inbox folder, a daily review, an
+  unfinished objective or Team room work under way), the copy stays a team of its own. The Bots page says what is set, and
+  its bots join once that is cleared. A bot that joins a paused team is stopped.
+- **Two bots of one name** can meet this way. Both keep their names. In the Team room and in hand-offs the plain name is
+  the bot in the main checkout, and the copy's answers to its name and folder: `@Vera (App-copy)`.
+- **Hand-offs in the Team room** reach it as any teammate, in its own folder, at the lowest of its permissions, its
+  routine level and the lead's level (23.5).
+- **Panels and daily reviews** (23.3) leave it out and say why: they read the main checkout's committed files, and its chat
+  reads the copy's. For the same reason file decisions by the lead (23.5) stay yours for a
+  bot in a copy, and a lead in one cannot turn them on.
+- **Objectives** (section 25) may give it a job. It edits in the objective's own worktree, never in its own folder. One
+  that is running keeps the members it started with when a bot joins.
+- **Add a team** for a copy is refused, naming the main project. A new bot added to the team works in the main checkout;
+  to have one work in a copy, choose the copy as its folder in All settings. Removing the team removes its bots in copies
+  too (with Undo); their folders are not touched.
+
+Tests: `team-folder.test.ts`, `team-copies.test.ts`, `objectives.test.ts`, `shared/bot-teams.test.ts` and the page's.
 
 `BotData.teams` carries the records to the window, and each `BotView` its `role`, `lead` (when it leads) and
 `teamPaused`. `botTeams(bots, records)` (`shared/bot-teams.ts`) adds the empty teams, each team's `paused` and its `lead`.

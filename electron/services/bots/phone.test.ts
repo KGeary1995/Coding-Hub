@@ -9,7 +9,7 @@ import type { RemoteBotChat } from '../../../shared/bot-chat';
 import type { ChatRequest } from '../../../shared/chat';
 import { RemoteServer } from '../remote/remote-server';
 import { botActionRequest, phoneTeamKey, remoteBots } from '../remote/phone-data';
-import { teamKey } from '../../../shared/bot-teams';
+import { botTeamKey, teamKey } from '../../../shared/bot-teams';
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const item of cleanup.splice(0).reverse()) await item(); });
@@ -25,7 +25,7 @@ describe('bots on the phone', () => {
   it('shows what the Bots page shows, without settings, instructions, folders or apps', () => {
     const bots = remoteBots(data, (id) => id === 'hermes' ? 'Hermes Agent' : id);
     // Its team (docs/bots.md, section 24): a key that is a hash, and a name that is only the project folder's last part.
-    const own = teamKey(data.bots[0].folder); const key = phoneTeamKey(own); expect(key).toMatch(/^t[0-9a-f]{20}$/);
+    const own = botTeamKey(data.bots[0]); const key = phoneTeamKey(own); expect(key).toMatch(/^t[0-9a-f]{20}$/);
     // Keyed with a secret only this run of Trace has: no hash of the folder that a paired device could work out equals it (or holds its digits), so a guessed path cannot be checked.
     const directory = data.bots[0].folder.kind === 'project' ? data.bots[0].folder.directory : '';
     for (const guess of [own, directory, directory.toLowerCase(), directory.replace(/\\/g, '/'), directory.replace(/\\/g, '/').toLowerCase(), `project:${directory}`, `trace-team\n${own}`])
@@ -105,12 +105,12 @@ describe('bots on the phone', () => {
   });
 
   it('turns a phone’s action into the bots’ own request: a team by its key; saving a skill is never one of them', () => {
-    const key = phoneTeamKey(teamKey(data.bots[0].folder)); const own = { ...data.bots[0], id: '55555555-5555-4555-8555-555555555555', folder: { kind: 'own' as const } };
+    const key = phoneTeamKey(botTeamKey(data.bots[0])); const own = { ...data.bots[0], id: '55555555-5555-4555-8555-555555555555', folder: { kind: 'own' as const } };
     expect(botActionRequest({ action: 'team-pause', team: key }, data)).toEqual({ action: 'bot-team-pause', directory: 'C:\\Users\\me\\secret-project', paused: true });
     expect(botActionRequest({ action: 'team-resume', team: key }, data)).toEqual({ action: 'bot-team-pause', directory: 'C:\\Users\\me\\secret-project', paused: false });
     // A team that has no bots yet is found by its record; one the computer does not have, and the own-folder group, are refused in words.
     const empty = { ...data, bots: [], teams: [{ id: '77777777-7777-4777-8777-777777777777', directory: 'D:\\Sites\\Academy', paused: false, lead: null, createdAt: '2026-12-07T00:00:00.000Z' }] };
-    expect(botActionRequest({ action: 'team-pause', team: phoneTeamKey(teamKey({ kind: 'project', directory: 'd:/sites/academy/' })) }, empty)).toEqual({ action: 'bot-team-pause', directory: 'D:\\Sites\\Academy', paused: true });
+    expect(botActionRequest({ action: 'team-pause', team: phoneTeamKey(teamKey('d:/sites/academy/')) }, empty)).toEqual({ action: 'bot-team-pause', directory: 'D:\\Sites\\Academy', paused: true });
     expect(() => botActionRequest({ action: 'team-pause', team: 't00000000000000000000' }, data)).toThrow(/no longer on the computer/);
     expect(() => botActionRequest({ action: 'team-pause', team: 'own' }, { ...data, bots: [own] })).toThrow(/paused one at a time/);
     const id = '10101010-1010-4101-8101-101010101010'; const botId = data.bots[0].id; const routineId = data.bots[0].routines[0].id;
@@ -158,7 +158,7 @@ describe('bots on the phone', () => {
 
   it('refuses a watch-only phone every write to bots on the computer (403), the team’s pause and the lessons and skills too, before its request is even read; a phone that may start agents does each, a skill’s approval too, as long as its text keeps to the Bots page’s limits (docs/bots.md, sections 24.6 and 24.9)', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bots-phone-')); cleanup.push(() => fs.rmSync(root, { recursive: true, force: true }));
-    const actions: RemoteBotAction[] = []; const key = phoneTeamKey(teamKey(data.bots[0].folder)); const botId = data.bots[0].id; const routineId = data.bots[0].routines[0].id; const id = '10101010-1010-4101-8101-101010101010';
+    const actions: RemoteBotAction[] = []; const key = phoneTeamKey(botTeamKey(data.bots[0])); const botId = data.bots[0].id; const routineId = data.bots[0].routines[0].id; const id = '10101010-1010-4101-8101-101010101010';
     const server = new RemoteServer(root, { sessions: () => [], running: () => [], write: () => {}, bots: () => remoteBots(data, (name) => name), botAction: async (action) => { actions.push(action); if (action.action === 'team-pause' && action.team !== key) throw new (await import('../cli/engine-adapter')).HubError('TEAM_MISSING', 'This team is no longer on the computer. Refresh the list.'); } }, 0, '', async () => 'sent');
     cleanup.push(() => server.stop()); await server.setEnabled(true);
     const base = `http://127.0.0.1:${server.address}`; const code = server.pair().pairing!.code;
