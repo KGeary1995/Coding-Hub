@@ -224,6 +224,7 @@ const learningRequest = (request: z.infer<typeof botRequestSchema>): request is 
 export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
 /** A run the runner was making when it went away (a reboot, a crash): it keeps its records only in memory, so nothing else ends it. */
 export const RUNNER_LOST_NOTE = 'Interrupted: the background runner stopped while it ran.';
+const ROOM_PAUSED_NOTE = 'Skipped: the team that asked for this was paused.';
 export const LOST_SECRET_NOTE = 'Refused a web request: this routine’s secret can’t be read on this computer. Make a new secret.';
 export const TEST_GAP_MS = 5_000; export const TESTS_PER_HOUR = 20; const TEST_HOUR_MS = 3_600_000;
 const shownHook = (hook: WebhookDestination): WebhookView => ({ shown: hook.url ? maskedUrl(hook.url) : hook.shown, send: hook.send, local: hook.local });
@@ -824,6 +825,8 @@ export class BotService {
       const claims = this.store.bots().filter((bot) => { const main = this.teams.claimed(bot); return main !== null && sameFolder(main, team.directory); }); const held = [...team.bots, ...claims];
       if (request.paused) for (const bot of held) this.free?.delete(bot.id);
       if (request.paused) this.stopWork(held, 'its team was paused.', `The ${name} team is paused. Its bots do nothing, and messages here are not sent, until you resume the team on the Bots page.`);
+      // What waits from this team's room for a bot that is in another team by now goes too.
+      if (request.paused) this.dropQueued((item) => item.room !== undefined && this.roomPaused(item.room.teamId), ROOM_PAUSED_NOTE);
       // Resumed: what fell due while it was paused is not owed (as a bot's own switch).
       else if (was) { this.store.resumeBots(held.map((bot) => bot.id)); for (const bot of held) this.say(bot, `The ${name} team is on again.`); }
       this.staleAll(); this.reseal(); if (request.paused) await this.stopInRunner(held, 'its team was paused.'); return this.settled();
@@ -1800,7 +1803,7 @@ export class BotService {
    */
   private roomRecord(item: Queued, run: BotRun, tries = 0) {
     try {
-      const teamId = item.room?.teamId ?? (() => { try { return this.teams.recordOf(this.store.bot(item.botId))?.id; } catch { return undefined; } })(); if (!teamId) return;
+      const teamId = item.room?.teamId ?? this.roomOf(item.botId, run.id); if (!teamId) return;
       const state = roomState(run); const ended = state !== 'waiting' && state !== 'working';
       // While it waits for more than its turn (the person writes in its chat, or every bot chat is busy: section 22.2), its work message says which.
       // A lead's reply is shown without the jobs it handed on: each is its own line in the room ("Scout handed this to Vera").
@@ -1824,10 +1827,26 @@ export class BotService {
       const timer = setTimeout(() => { let now: BotRun | undefined; try { now = this.store.runs(item.botId).find((entry) => entry.id === run.id); } catch { /* Not read: left. */ } if (now) { this.roomRecord(item, now, tries + 1); this.host.changed(); } }, ROOM_RETRY_MS * (tries + 1)); timer.unref?.();
     }
   }
-  /** A room run left waiting when Trace quit, as it is taken up again: its context, read back from its room. */
+  /**
+   * The room that has a run's work message, for a run known by its record only (after a restart): the bot's own team's, looked
+   * at first, or another's, since a bot can be in another team by now (its copy split off by an Undo, its folder changed)
+   * and a job stays in the room it was asked in. None: undefined. Throws ROOM_FILE when it was not found and a room could
+   * not be read: it may be in that one.
+   */
+  private roomOf(botId: string, runId: string): string | undefined {
+    const teams = this.teams.read(); const bot = this.store.bots().find((item) => item.id === botId); const own = bot && this.teams.recordOf(bot, teams)?.id; let unread = false;
+    for (const id of new Set([...(own ? [own] : []), ...teams.teams.map((team) => team.id)])) {
+      const room = this.rooms.read(id); if (room.messages.some((message) => message.kind === 'work' && message.runId === runId)) return id;
+      if (room.unreadable) unread = true;
+    }
+    if (unread) throw new HubError('ROOM_FILE', 'A team room could not be read.'); return undefined;
+  }
+  /** Whether the team a room is of is paused: nothing asked there starts, also when its bot is in another team by now. */
+  private roomPaused(teamId: string): boolean { return this.teams.records().some((team) => team.id === teamId && team.paused); }
+  /** A room run left waiting when Trace quit, as it is taken up again: its context, read back from its room; none while that room's team is paused. */
   private roomOfRun(bot: Bot, runId: string): RoomContext | undefined {
     try {
-      const teamId = this.teams.recordOf(bot)?.id; if (!teamId) return undefined; const messages = this.rooms.read(teamId).messages;
+      const teamId = this.roomOf(bot.id, runId); if (!teamId || this.roomPaused(teamId)) return undefined; const messages = this.rooms.read(teamId).messages;
       const work = messages.find((message): message is RoomWork => message.kind === 'work' && message.runId === runId); if (!work) return undefined;
       const request = messages.find((message): message is RoomPerson => message.kind === 'person' && message.id === work.request); if (!request) return undefined;
       // An interrupted panel goes through recoverPanel only. Never resume it as a normal, higher-level chat.
@@ -1855,9 +1874,10 @@ export class BotService {
       if (!room.from || !room.chain || (state !== 'done' && state !== 'failed')) return;
       // It passed the work on itself (its own Handoff line, section 16): not finished, so there is nothing to check yet.
       if (reply && parseHandoff(reply, this.store.bots().map((bot) => bot.name))) return;
-      if (this.rooms.read(room.teamId).messages.some((message) => message.kind === 'work' && message.review === room.work)) return;
+      const { messages } = this.rooms.read(room.teamId); if (messages.some((message) => message.kind === 'work' && message.review === room.work)) return;
       const team = this.roomTeam(room.teamId); const lead = team.find((bot) => bot.id === room.from!.botId); if (!lead) return;
-      const name = this.namesOf(team).get(botId) ?? 'a teammate';
+      // In another team by now, it is called what its work message in this room says.
+      const name = this.namesOf(team).get(botId) ?? messages.find((message): message is RoomWork => message.kind === 'work' && message.id === room.work)?.name ?? 'a teammate';
       this.roomAsk(room.teamId, lead, room.request, room.ask, { routing: true, chain: room.chain, ...(room.inbox ? { inbox: room.inbox } : {}), review: { work: room.work, name, failed: state === 'failed', text: text ?? '' } });
       this.host.changed(); setTimeout(() => void this.pump().catch(() => {}), 0);
     } catch { /* Not checked: the answer is in the room, and the person can ask the lead. */ }
@@ -2145,6 +2165,8 @@ export class BotService {
     let bot: Bot; try { bot = this.store.bot(item.botId); } catch { this.queue.splice(this.queue.indexOf(item), 1); return; }
     // Paused since it was queued (its own switch or its team's): nothing of a paused bot starts.
     if (this.pausedBot(bot)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: 'Skipped: the bot was paused.' }, false); return; }
+    // So is what was asked in the room of a team that is paused now, by a bot that is in another team since.
+    if (item.room && this.roomPaused(item.room.teamId)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: ROOM_PAUSED_NOTE }, false); return; }
     // Its jobs from other bots turned off meanwhile: recorded, not left waiting.
     const routine = this.routineOf(bot, item.routineId); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); if (item.handoff) this.finish(item, { result: 'skipped', note: 'Skipped: it no longer takes jobs from other bots.' }); return; }
     // Moved to another folder since it was queued (another project's team): it is not run there (docs/bots.md, section 4.3).

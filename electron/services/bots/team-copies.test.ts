@@ -14,6 +14,7 @@ import { HubError } from '../cli/engine-adapter';
 import { backupFolder } from '../hub/file-backups';
 import { phoneTeams } from '../remote/phone-data';
 import type { RunnerRoutine } from '../runner/routines';
+import { BotRooms } from './room';
 import { BotService, type BotChatRequest, type BotHost } from './service';
 
 /** Bots that work in a copy (a Git worktree) of a project are in that project's team (docs/bots.md, section 21.1). */
@@ -363,5 +364,69 @@ describe('after any Undo a bot Trace titled Team lead leads its team, or has its
       }
     }
     expect(undone).toBeGreaterThan(100);
+  });
+});
+describe('a Team room job whose bot is in another team by now stays in the room it was asked in', () => {
+  /** Scout leads the main team, with Vera in it; Tess is in the copy, whose own team Bram led until it was removed: the copy joined. */
+  const make = async () => {
+    const t = setup(); const scout = await t.bot(t.app, 'Scout'); const vera = await t.bot(t.app, 'Vera'); const bram = await t.bot(t.copy, 'Bram'); const tess = await t.bot(t.copy, 'Tess', { permissions: 'edits', routineLevel: 'ask' });
+    t.records({ directory: t.copy, paused: true }); t.restart(); await t.lead(t.copy, bram.id); await t.pause(t.copy, false); await t.lead(t.app, scout.id);
+    const removal = (await t.ask({ action: 'bot-remove', id: bram.id }) as unknown as { removal: { id: string } }).removal.id; await t.env.service.tick();
+    /** Tess is in another team: its copy split off by Undo, or its folder changed. */
+    const leave = async (how: 'split' | 'moved') => {
+      if (how === 'split') await t.ask({ action: 'bot-undo', id: removal });
+      else { const folder = path.join(t.root, 'Other'); fs.mkdirSync(folder, { recursive: true }); const { name, title, avatar, engine, instructions, facts, skills, apps, permissions, routineLevel, budgets } = t.env.service.store.bot(tess.id); await t.ask({ action: 'bot-save', bot: { id: tess.id, name, title, avatar, engine, instructions, facts, skills, apps, permissions, routineLevel, budgets, folder: { kind: 'project', directory: folder } } }); }
+      expect(t.teams().find((team) => team.directory === t.app)!.bots).not.toContain('Tess');
+    };
+    const quit = async () => { t.restart(); await flush(); await t.env.service.tick(); await flush(); };
+    /** Tess's work messages in a room, oldest first. */
+    const works = (directory = t.app) => { const id = t.env.service.teams.record(directory)?.id; return id ? t.env.service.rooms.read(id).messages.filter((item): item is RoomWork => item.kind === 'work' && item.botId === tess.id) : []; };
+    /** The lead hands Tess a job, which it works on; `waiting`: another request to it waits behind that one. */
+    const job = async (waiting = false) => { await t.send('Fix the title'); await t.reply(scout.chatSessionId, 'Handoff: Tess: change the title'); if (waiting) await t.send('@Tess read the notes'); expect(works().map((item) => item.state)).toEqual(waiting ? ['working', 'waiting'] : ['working']); };
+    const sent = () => t.delivered.filter((item) => item.sessionId === tess.chatSessionId).length;
+    return { ...t, scout, vera, bram, tess, leave, quit, works, job, sent };
+  };
+  for (const how of ['split', 'moved'] as const) {
+    const who = how === 'split' ? 'a copy split off by Undo' : 'a bot moved to another folder';
+    it(`${who}, working: its reply is in that room, and the lead checks it by its name`, async () => {
+      const t = await make(); await t.job(); await t.leave(how); await t.reply(t.tess.chatSessionId, 'Title changed.');
+      expect(t.works()).toMatchObject([{ state: 'done', text: 'Title changed.' }]); expect(t.delivered.at(-1)!.sessionId).toBe(t.scout.chatSessionId); expect(t.delivered.at(-1)!.message).toContain('You handed this to Tess.');
+    });
+    it(`${who}, working when Trace quits: it ends as interrupted there, and is not sent again`, async () => {
+      const t = await make(); await t.job(); await t.leave(how); const sent = t.sent(); await t.quit();
+      expect(t.works()).toMatchObject([{ state: 'failed', text: expect.stringMatching(/^Interrupted: Trace quit while it/) }]); expect(t.sent()).toBe(sent);
+    });
+    it(`${who}, waiting: ${how === 'split' ? 'it goes when its turn comes, and is answered there' : 'it is closed there, as nothing asked in one folder runs in another'}`, async () => {
+      const t = await make(); await t.job(true); await t.leave(how); const sent = t.sent(); await t.reply(t.tess.chatSessionId, 'Title changed.'); await flush();
+      if (how === 'moved') { expect(t.works()[1]).toMatchObject({ state: 'stopped', text: expect.stringContaining('moved to another folder') }); expect(t.sent()).toBe(sent); return; }
+      expect(t.sent()).toBe(sent + 1); await t.reply(t.tess.chatSessionId, 'Notes read.'); expect(t.works()[1]).toMatchObject({ state: 'done', text: 'Notes read.' });
+    });
+    it(`${who}, waiting when Trace quits: ${how === 'split' ? 'it is taken up again there, once' : 'it is closed there'}`, async () => {
+      const t = await make(); await t.job(true); await t.leave(how); const sent = t.sent(); await t.quit(); expect(t.works()[0]).toMatchObject({ state: 'failed' });
+      if (how === 'moved') { expect(t.works()[1]).toMatchObject({ state: 'stopped', text: expect.stringContaining('works in another folder now') }); expect(t.sent()).toBe(sent); return; }
+      expect(t.works()).toHaveLength(2); expect(t.works()[1].state).toBe('working'); expect(t.sent()).toBe(sent + 1); await t.reply(t.tess.chatSessionId, 'Notes read.'); expect(t.works()[1]).toMatchObject({ state: 'done', text: 'Notes read.' }); expect(t.works(t.copy)).toEqual([]);
+    });
+  }
+  it('a job the lead handed on, waiting when Trace quits: it goes at the same level, at its place in its chain', async () => {
+    const t = await make(); await t.send('@Tess read the notes'); await t.send('Fix the title'); await t.reply(t.scout.chatSessionId, 'Handoff: Tess: change the title'); const before = t.works()[1]; expect(before).toMatchObject({ state: 'waiting', from: { botId: t.scout.id }, chain: { step: 1 } });
+    await t.leave('split'); await t.quit(); expect(t.works()[1]).toMatchObject({ id: before.id, state: 'working', from: before.from, chain: before.chain }); expect(t.delivered.at(-1)!.sessionId).toBe(t.tess.chatSessionId); expect(t.levels.at(-1)).toBe('ask');
+    await t.reply(t.tess.chatSessionId, 'Title changed.'); expect(t.delivered.at(-1)!.sessionId).toBe(t.scout.chatSessionId); expect(t.env.service.rooms.read(t.env.service.teams.record(t.app)!.id).messages.at(-1)).toMatchObject({ kind: 'work', botId: t.scout.id, review: before.id, chain: before.chain });
+  });
+  it('starts nothing that waits while the room’s team or the bot’s own team is paused, with or without a restart', async () => {
+    for (const team of ['app', 'copy'] as const) for (const restart of [false, true]) {
+      const t = await make(); await t.job(true); await t.leave('split'); const sent = t.sent(); const label = `${team}, ${restart}`;
+      if (restart) { t.env.service.teams.change(t[team], (record) => ({ ...record, paused: true })); await t.quit(); } else { await t.pause(t[team], true); expect(t.works()[1], label).toMatchObject({ state: 'stopped' }); await t.reply(t.tess.chatSessionId, 'Title changed.'); await flush(); }
+      expect(t.sent(), label).toBe(sent); expect(t.works()[1], label).toMatchObject({ state: 'stopped', text: expect.stringMatching(restart ? /^Interrupted: Trace quit before it ran\.$/ : /^Skipped: .*was paused\.$/) });
+      // Resumed: what was dropped is not owed.
+      await t.pause(t[team], false); await t.env.service.tick(); await flush(); expect(t.sent(), label).toBe(sent);
+    }
+    // Paused with no pause pressed (its record put back by an Undo): looked at as the job would start, too.
+    const t = await make(); await t.job(true); await t.leave('split'); const sent = t.sent(); t.env.service.teams.change(t.app, (record) => ({ ...record, paused: true })); await t.reply(t.tess.chatSessionId, 'Title changed.'); await flush();
+    expect(t.sent()).toBe(sent); expect(t.works()[1]).toMatchObject({ state: 'stopped', text: 'Skipped: the team that asked for this was paused.' });
+  });
+  it('ends in its room also when that room could not be read as Trace opened', async () => {
+    const t = await make(); await t.job(); await t.leave('split'); const read = BotRooms.prototype.read; const main = t.env.service.teams.record(t.app)!.id; let refuse = true;
+    vi.spyOn(BotRooms.prototype, 'read').mockImplementation(function (this: BotRooms, id: string) { return refuse && id === main ? { messages: [], unreadable: true } : read.call(this, id); });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); t.restart(); refuse = false; expect(t.works()[0].state).toBe('working'); await vi.advanceTimersByTimeAsync(60_000); expect(t.works()[0]).toMatchObject({ state: 'failed' });
   });
 });

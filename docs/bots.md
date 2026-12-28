@@ -3057,7 +3057,8 @@ routine run's; its result goes to the room only: **no alert, phone, desktop noti
 - **A restart:** outside panels (23.3), a request left waiting is taken up again once (`reconcile`), from its room (its person message and work
   message), under the same work message with a new run. A request a lead handed on keeps its place in its chain from its
   work message (`chain`), else from the hand-off log; with neither it is **not** taken up again (its own hand-offs would
-  begin a new count, past the 4 steps), and ends "Interrupted: Trace quit before it ran." One
+  begin a new count, past the 4 steps), and ends "Interrupted: Trace quit before it ran." Its room is the one that has the
+  run's work message (`roomOf`), which need not be its bot's team's any more (23.8). One
   under way when Trace quit is not sent again (the bot may have done it): it ends `failed`, "Interrupted: Trace quit while
   it worked on this. Ask again if it still needs doing."
 
@@ -3084,7 +3085,12 @@ routine run's; its result goes to the room only: **no alert, phone, desktop noti
 - **Stop on the bot's own page** (`bot-stop`, section 22.5) stops a room turn too, as it stops any run: its work message
   ends "Stopped by you.", and what waited for the bot, room requests included, is dropped ("Skipped: you stopped it.").
 - **A bot moved to another folder while it works** is still on that room's request: its work message ends in the room
-  the request came from (the finished run carries its room), not in its new team's.
+  the request came from (the finished run carries its room), not in its new team's. The same holds for a bot whose copy an
+  Undo made a team of its own again (21.6), and after a restart, when that room is found by the run's work message: what was
+  under way ends there as interrupted, and what waited is taken up again there, or, for a bot whose folder was changed, is
+  closed there (4.3). The lead's check names the bot as its work message does. What waits starts only while neither the
+  bot's own team nor the room's team is paused: pausing the room's team drops it ("Skipped: the team that asked for this was
+  paused."), though a turn already under way in another team's bot goes on.
 - **Pause** (stage 2, unchanged): a paused bot or team stops its room work and drops what waits ("Stopped: the bot was
   paused."), and a paused bot is told nothing (the room's note). Every bot paused, or the team, refuses a send.
 - **Removal:** "Vera left the team." in a room that has a log, and "Vera is back in the team." on Undo.
