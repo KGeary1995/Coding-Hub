@@ -19,6 +19,7 @@ import type { ProjectToolsRequest, ProjectToolsResponse } from './project-tools'
 import type { UpdateRequest, UpdateStatus } from './updates';
 import type { HubRequest, HubResponse, UsageRecord } from './hub';
 import type { AttentionKind } from './terminal-approval';
+import type { PhoneUnreachable } from './phone-reach';
 
 /** `rulesApplied`: a channel's start that failed after Trace had applied the shared rules to its folder (startSession). */
 export interface HostError { code: string; message: string; rulesApplied?: RulesApplied }
@@ -202,6 +203,8 @@ export interface CodingHubHost {
   onTasksChanged(listener: () => void): () => void;
   /** What the Trace connector's assistants ask for, or whether it is on, changed: read `connector-status` again. */
   onConnectorChanged(listener: () => void): () => void;
+  /** Paired phones and linked computers cannot reach this computer any more (why), or can again (null). */
+  onPhoneReach(listener: (problem: PhoneUnreachable | null) => void): () => void;
   /** A desktop notification was clicked: open what it is about. */
   onAlertClick(listener: (target: AlertTarget) => void): () => void;
   /** A chat channel: send a message (with images), answer an approval, or interrupt the reply. */
@@ -307,6 +310,7 @@ export const IPC_CHANNELS = {
   builtInScreenEvent: 'coding-hub:built-in-screen-event',
   tasksChanged: 'coding-hub:tasks-changed',
   connectorChanged: 'coding-hub:connector-changed',
+  phoneReach: 'coding-hub:phone-reach',
   alertClick: 'coding-hub:alert-click',
   chat: 'coding-hub:chat',
   chatEvent: 'coding-hub:chat-event',

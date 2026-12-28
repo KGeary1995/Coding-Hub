@@ -23,6 +23,8 @@ import { REMOTE_WORK_ROUTE, type RemoteWorkFamily } from '../../../shared/remote
 import { BAD_REQUEST_CODES, REMOTE_BUSY, REMOTE_REFUSED } from './remote-work';
 import { screenProblem } from './screen-sharing';
 import { load, save } from '../workbench/local-store';
+import { PhoneReach } from './phone-reach';
+import type { PhoneUnreachable } from '../../../shared/phone-reach';
 import { phoneFile } from './phone-files';
 import { ScreenMirror } from './screen-mirror';
 import { MAX_DISPLAYS, SCREEN_CLIPBOARD_LIMIT } from '../../../shared/screen';
@@ -476,6 +478,8 @@ export class RemoteServer {
   tailscale: TailscaleState = { installed: false, running: false, host: null, serving: false, funnel: false, error: null };
   /** The last failed `tailscale serve`, and the Tailscale page that fixes it; both clear once HTTPS works. */
   serveProblem: ServeProblem | null = null; serveLink: string | null = null;
+  /** Whether paired devices still reach this computer; told to the window as it changes. */
+  readonly reach: PhoneReach; onReach: (problem: PhoneUnreachable | null) => void = () => {};
   private alerted = new Map<string, number>();
   /**
    * Channels a phone is showing at its own size, like tmux: the CLI redraws for the phone, and the desktop's size is
@@ -492,7 +496,7 @@ export class RemoteServer {
   private relaySizes = new Map<string, { device: string; at: number }>();
   /** When each linked computer last said its person was using this computer's channels (`/api/active`). */
   private sender: PushSender;
-  constructor(private root: string, private host: RemoteHost, readonly port = REMOTE_PORT, private phoneRoot = '', sender?: PushSender) { this.sender = sender ?? pushSender(() => this.vapid()); }
+  constructor(private root: string, private host: RemoteHost, readonly port = REMOTE_PORT, private phoneRoot = '', sender?: PushSender) { this.sender = sender ?? pushSender(() => this.vapid()); this.reach = new PhoneReach(root, (problem) => this.onReach(problem)); }
 
   /** This computer's VAPID key pair, made the first time a phone asks to turn on alerts. */
   private vapid(): VapidKeys {
@@ -726,7 +730,7 @@ export class RemoteServer {
   status(): RemoteStatus {
     const base = this.tailscale.serving && this.tailscale.host ? `https://${this.tailscale.host}/` : null;
     const pairing = this.pairing && this.pairing.expires > Date.now() ? { code: this.pairing.code, url: (base ?? `http://127.0.0.1:${this.port}/`) + PAIRING_PREFIX + this.pairing.code, expiresAt: new Date(this.pairing.expires).toISOString(), kind: this.pairing.kind } : null;
-    return { enabled: this.enabled, listening: Boolean(this.server), port: this.port, url: base, error: this.error, tailscale: this.tailscale, pairing, serveProblem: this.tailscale.serving ? null : this.serveProblem,
+    return { enabled: this.enabled, listening: Boolean(this.server), port: this.port, url: base, error: this.error, tailscale: this.tailscale, pairing, serveProblem: this.tailscale.serving ? null : this.serveProblem, unreachable: this.reach.problem,
       devices: this.devices().map(({ id, name, createdAt, lastSeen, push, kind, canRun }): RemoteDevice => ({ id, name, createdAt, lastSeen, notifications: Boolean(push), kind: kind ?? 'phone', canRun: kind === 'computer' || canRun === true })) };
   }
 

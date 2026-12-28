@@ -88,7 +88,7 @@ export async function tailscaleState(run: RunTailscale, port: number): Promise<T
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return state;
     // The CLI exits with an error when Tailscale is installed but stopped or signed out.
-    return { ...state, installed: true, error: (error as Error).message || 'Tailscale is not running.' };
+    return { ...state, installed: true, ...((error as TailscaleError).timedOut ? { unsure: true as const } : {}), error: (error as Error).message || 'Tailscale is not running.' };
   }
   state.running = status.BackendState === 'Running';
   state.host = status.Self?.DNSName?.replace(/\.$/, '') || null;
@@ -101,7 +101,7 @@ export async function tailscaleState(run: RunTailscale, port: number): Promise<T
       if (hostPort.toLowerCase() !== `${state.host?.toLowerCase()}:443` || !proxies(web.Handlers?.['/']?.Proxy, port)) continue;
       state.serving = true; if (serve.AllowFunnel?.[hostPort]) state.funnel = true;
     }
-  } catch (error) { state.error = (error as Error).message; }
+  } catch (error) { state.unsure = true; state.error = (error as Error).message; }
   return state;
 }
 

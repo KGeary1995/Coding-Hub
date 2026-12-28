@@ -7,6 +7,7 @@ import type { AccountLabel } from './accounts';
 import type { ChatEnvelope, ChatEvent, ChatRequest } from './chat';
 import type { PlanLimits } from './plan-limits';
 import type { AttentionKind } from './terminal-approval';
+import type { PhoneUnreachable } from './phone-reach';
 
 /** A channel as a paired phone sees it: its place, its title, and whether its CLI is running or waiting. */
 /** `cols` and `rows` are the running CLI's terminal size, so the phone draws its screen at the same width. */
@@ -136,6 +137,8 @@ export interface TailscaleState {
   funnel: boolean;
   /** The Tailscale login this computer is signed in with (`person@example.com`); computers on it may link without a code. */
   login?: string | null;
+  /** Tailscale did not answer in time, so the rest says nothing about it. */
+  unsure?: true;
   error: string | null;
 }
 export interface RemoteStatus {
@@ -150,6 +153,8 @@ export interface RemoteStatus {
   pairing: { code: string; url: string; expiresAt: string; kind: RemoteDeviceKind } | null;
   /** Why the last `tailscale serve` failed, until HTTPS on the tailnet works. */
   serveProblem: ServeProblem | null;
+  /** Why devices that reached this computer before cannot now (electron/services/remote/phone-reach.ts). */
+  unreachable: PhoneUnreachable | null;
 }
 /**
  * What stopped Tailscale HTTPS: `certificates` (HTTPS certificates or MagicDNS are off for the tailnet), `approve`

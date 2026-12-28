@@ -128,6 +128,11 @@ const host: CodingHubHost = {
     ipcRenderer.on('coding-hub:connector-changed', receive);
     return () => ipcRenderer.removeListener('coding-hub:connector-changed', receive);
   },
+  onPhoneReach: (listener) => {
+    const receive = (_event: Electron.IpcRendererEvent, value: Parameters<typeof listener>[0]) => listener(value);
+    ipcRenderer.on('coding-hub:phone-reach', receive);
+    return () => ipcRenderer.removeListener('coding-hub:phone-reach', receive);
+  },
   onAlertClick: (listener) => {
     const receive = (_event: Electron.IpcRendererEvent, value: AlertTarget) => listener(value);
     ipcRenderer.on('coding-hub:alert-click', receive);

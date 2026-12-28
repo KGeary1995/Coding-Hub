@@ -230,6 +230,14 @@ ${terminalFixture.replace('--resume <uuid>', '--resume <uuid> --fork-session')}
     await phone.locator('#text').fill('');
     await (await tileControl(page, 'Restore grid')).click();
 
+    // Phones out of reach (Tailscale on another network): said on the main screen, and gone by itself once they reach it
+    // again. The three checks a minute apart before it are unit-tested (phone-reach.test.ts); here the host's word is sent.
+    const reach = (problem) => app.evaluate(({ BrowserWindow }, value) => { for (const item of BrowserWindow.getAllWindows()) item.webContents.send('coding-hub:phone-reach', value); }, problem);
+    const away = page.getByRole('article', { name: 'Your phone can’t reach this computer' }); await reach({ kind: 'network', phones: true }); await away.filter({ hasText: 'signed in to a different network' }).waitFor();
+    if (process.env.REMOTE_SMOKE_SHOT) await page.screenshot({ path: process.env.REMOTE_SMOKE_SHOT });
+    await away.getByRole('button', { name: 'Dismiss the notice about phone access', exact: true }).click(); await away.waitFor({ state: 'detached' });
+    await reach(null); await reach({ kind: 'network', phones: true }); await away.waitFor(); await reach(null); await away.waitFor({ state: 'detached' });
+
     // Tailscale HTTPS with certificates off for the tailnet: Trace shows the steps, opens the admin console's DNS page,
     // and tries again by itself once the person comes back. A fake tailscale stands in; it appears on PATH only now.
     if (process.platform !== 'win32') {

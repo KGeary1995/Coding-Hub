@@ -15,6 +15,7 @@ import { RestartNotice } from './RestartNotice';
 import { UpdatedAgents } from './UpdatedAgents';
 import { AssistantAsks } from './AssistantAsks';
 import { ControlNotice } from './ControlNotice';
+import { PhoneReachNotice } from './PhoneReachNotice';
 import { PageNotices } from './PageNotices';
 import { ScaleNotice } from '../AccessibilityControls';
 import { channelKeyHint } from '../channel-key';
@@ -195,7 +196,7 @@ export function Toasts() {
   const isSilent = (key: string, shows: TileShows) => silent.current.get(key) ?? !noticeSpeaks(shows, heard.current.has(key));
   useEffect(() => { silent.current = new Map(keyed.map(({ key, shows }) => [key, isSilent(key, shows)])); heard.current = new Set(active.map(({ key }) => key)); });
   // The restart notice shares the column, so notices never sit on top of each other (an empty column takes no space).
-  return <section ref={column} className={`tr-toasts ${place.raised ? 'raised' : ''} ${place.room === null ? '' : place.room === 0 ? 'short away' : 'short'}`} style={place.under === null ? undefined : { '--tr-toasts-under': `${place.under}%`, ...(place.room === null ? {} : { '--tr-toasts-room': `${place.room}%` }) } as CSSProperties} aria-label="Notifications" aria-live="polite"><AssistantAsks /><ControlNotice /><RestartNotice /><UpdatedAgents /><LoadNotice /><RulesNotice /><RulesPendingNotice /><SyncAsk /><ScaleNotice /><PageNotices />
+  return <section ref={column} className={`tr-toasts ${place.raised ? 'raised' : ''} ${place.room === null ? '' : place.room === 0 ? 'short away' : 'short'}`} style={place.under === null ? undefined : { '--tr-toasts-under': `${place.under}%`, ...(place.room === null ? {} : { '--tr-toasts-room': `${place.room}%` }) } as CSSProperties} aria-label="Notifications" aria-live="polite"><AssistantAsks /><ControlNotice /><PhoneReachNotice /><RestartNotice /><UpdatedAgents /><LoadNotice /><RulesNotice /><RulesPendingNotice /><SyncAsk /><ScaleNotice /><PageNotices />
     {keyed.map(({ alert, session, key, shows }) => {
       const meta = CHANNEL_STATES[alert.state]; const channel = `CH${alert.channel}`;
       // One line with an ellipsis, so the whole text is also its tooltip.

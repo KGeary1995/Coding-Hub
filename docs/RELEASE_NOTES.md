@@ -1,5 +1,11 @@
 ## What's new
 
+1.122.0 tells you when your phone can no longer reach this computer.
+
+**Phone access**
+
+- **Your phone can’t reach this computer.** Trace now says so on the main screen, a few minutes after it happens, with the reason: Tailscale is signed in to a different network than your phone uses, is off, or no longer passes on Trace’s address. The notice goes away by itself once it works again. **Settings → Phone and computers** says the same, and no longer offers to set Trace up on the wrong network.
+
 1.121.2 lets Gemini keep its Trace tools when Trace updates on Windows.
 
 **Gemini CLI**

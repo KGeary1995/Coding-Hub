@@ -1082,6 +1082,8 @@ describe('tailscale state', () => {
   });
   it('reports not installed, stopped, serving and funnel', async () => {
     expect(await tailscaleState(runner({ 'status --json': Object.assign(new Error('spawn tailscale ENOENT'), { code: 'ENOENT' }) }), 47821)).toMatchObject({ installed: false });
+    // No answer in time says nothing about Tailscale, unlike one that is stopped (phone-reach.ts).
+    expect(await tailscaleState(runner({ 'status --json': Object.assign(new Error('Command failed'), { timedOut: true }) }), 47821)).toMatchObject({ installed: true, running: false, unsure: true });
     expect(await tailscaleState(runner({ 'status --json': JSON.stringify({ BackendState: 'Stopped', Self: { DNSName: 'desk.ts.net.' } }) }), 47821)).toMatchObject({ installed: true, running: false });
     const serving = { Web: { 'desk.example.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:47821' } } } } };
     expect(await tailscaleState(runner({ 'status --json': JSON.stringify({ BackendState: 'Running', Self: { DNSName: 'desk.example.ts.net.' } }), 'serve status --json': JSON.stringify(serving) }), 47821))

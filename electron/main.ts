@@ -2446,13 +2446,15 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   let checkedTailscale = 0; let discovered = 0; let checkingTailscale: Promise<void> | null = null;
   // One check at a time: Settings asking again while one runs waits for it instead of starting more tailscale processes.
   const refreshTailscale = (): Promise<void> => checkingTailscale ??= (async () => {
-    if (!phone.enabled) return; const started = checkedTailscale = Date.now(); const next = await tailscaleState(runTailscale, phone.port);
+    if (!phone.enabled) { phone.reach.look(phone.tailscale, false, []); return; } const started = checkedTailscale = Date.now(); const next = await tailscaleState(runTailscale, phone.port);
     phone.tailscale = !next.host && next.error && phone.tailscale.host ? { ...next, host: phone.tailscale.host } : next;
     if (phone.tailscale.serving) { phone.serveProblem = null; phone.serveLink = null; }
+    phone.reach.look(phone.tailscale, true, phone.status().devices);
     // The person's other computers on the tailnet are found (to link with a code) at most once a minute, however often Settings asks.
     // Timed from the check's start, as the timer is, so a quicker check a minute later is not skipped by a few milliseconds.
     if (phone.tailscale.running && started - discovered >= 60000 && !(!app.isPackaged && process.env.CODING_HUB_TEST_REMOTE_PORT && process.env.CODING_HUB_TEST_TAILNET !== '1')) { discovered = started; void linked?.discover().catch(() => {}); }
   })().finally(() => { checkingTailscale = null; });
+  phone.onReach = (problem) => { if (problem) hostHealth?.record('phone-unreachable', problem.kind); sendToRenderer(IPC_CHANNELS.phoneReach, problem); };
   void phone.start().then(refreshTailscale).catch(() => hostHealth?.record('remote-start-failed'));
   // Every minute, and every ten seconds while the tailnet name is not known yet.
   setInterval(() => { awake.apply(); if (Date.now() - checkedTailscale >= 60000 || (phone.enabled && !phone.tailscale.host)) void timed('tailscale-check', refreshTailscale).catch(() => {}); }, 10000).unref();

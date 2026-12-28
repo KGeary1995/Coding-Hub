@@ -116,6 +116,9 @@ import { refreshWorktrees } from '../state/projects';
 import { channelTopic } from './channel-topic';
 import { announceSyncedRules, rulesApplied, rulesOfFailure } from '../state/rules-notice';
 import { askAboutSync } from '../state/sync-ask';
+import { phoneReachSaid } from '../state/phone-reach';
+import { workbench } from './workbench';
+import type { RemoteStatus } from '../../shared/remote';
 
 export async function refreshEngines() {
   if (!window.codingHub) return;
@@ -248,6 +251,8 @@ export function useNativeHost() {
     // An agent (task tools) or a plugin changed the Tasks board: shown at once.
     const unsubscribeTasks = host.onTasksChanged(() => { void loadTasks().then(() => refreshTaskWatch()); });
     const unsubscribeConnector = host.onConnectorChanged(() => { void askConnector().catch(() => {}); });
+    // Phones out of reach (Tailscale on another network, or off): asked once for a window opened later, then told.
+    const unsubscribeReach = host.onPhoneReach(phoneReachSaid); void workbench<RemoteStatus>({ action: 'remote-status' }).then((status) => { if (!cancelled) phoneReachSaid(status.unreachable); }).catch(() => {});
     // A clicked desktop notification opens what it is about.
     // A bot's chat that needs the person opens the Bots page at that bot (it has no channel to jump to).
     const unsubscribeAlerts = host.onAlertClick((target) => { if ('sessionId' in target) jumpToChannel(target.sessionId); else if ('computerId' in target) showLinkedChannel(target.computerId, target.channel ?? null); else if (target.section) openSettings(target.section); else if (target.view === 'bots' && target.bot) openBotPage(target.bot); else useWorkspaceStore.getState().setView(target.view); });
@@ -302,7 +307,7 @@ export function useNativeHost() {
     });
     void load(); reloadWorkspace = () => { void load(); };
     void refreshEngines();
-    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeBotChats(); stopBotDrafts(); stopBotTiles(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); unsubscribeConnector(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribeBots(); unsubscribePreview(); unsubscribeScreen(); };
+    return () => { cancelled = true; reloadWorkspace = null; window.removeEventListener('focus', seenOnReturn); unsubscribeDone(); unsubscribeSeen(); onWebGLContextLost(null); clearInterval(syncTimer); clearInterval(findingsTimer); unsubscribeSave(); stopRecent(); unsubscribe(); unsubscribeErrors(); unsubscribeFlush(); unsubscribeUsage(); unsubscribeLinked(); unsubscribeLinkedChat(); unsubscribeTables(); unsubscribeSides(); unsubscribeBotChats(); stopBotDrafts(); stopBotTiles(); unsubscribeResume(); unsubscribeCoaching(); unsubscribeChecks(); unsubscribeUndo(); unsubscribeTasks(); unsubscribeAlerts(); unsubscribeConnector(); unsubscribeReach(); stopTasks(); unsubscribeControl(); unsubscribeChat(); unsubscribeScheduled(); unsubscribeBots(); unsubscribePreview(); unsubscribeScreen(); };
   }, []);
   useEffect(() => { releaseRemovedTerminals(sessionIds ? sessionIds.split('\n') : []); }, [sessionIds]);
 }

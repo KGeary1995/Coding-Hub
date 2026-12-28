@@ -37,6 +37,16 @@ A stall with no channel starting or ending around it, or many in a row, is worth
 
 **Check on a Mac:** `pmset -g assertions` lists Trace under `NoIdleSleepAssertion` while it holds, and `pmset -g log | grep "Entering Sleep"` says when the computer slept and why. If it was awake, `tailscale ping <phone>` shows whether the phone answers, how fast, and whether through a relay (`via DERP`), which is slower.
 
+### The phone cannot reach Trace at all, and the computer is on
+
+**Symptom:** the phone app does not load or stays on Reconnecting, while Trace runs and phone access is on. After 1.121.2 the main screen says **Your phone can’t reach this computer**, with the reason.
+
+**Cause, seen 2026-12-27 on the owner's Mac:** Tailscale there was signed in to another account (another network). Tailscale keeps what it publishes per account, so Trace's address was gone, the phone was not on that network, and `tailscale serve` waited until Trace's 15-second limit (`start-service-serve-failed` in `host-health.json`).
+
+**Fix:** switch back to the account the phone uses, in Tailscale's menu. Its published address comes back with it. If the notice then says that Tailscale no longer passes Trace's address on, set up HTTPS again in Settings → Phone and computers.
+
+**Check:** `tailscale switch --list` (the account with the star), and `tailscale serve status`, which should name `127.0.0.1:47821`. Trace tells after three checks in a row, about three minutes (`electron/services/remote/phone-reach.ts`), and records `phone-unreachable` with the reason. It knows the right network from `remote-tailnet.json`, written whenever the address works; without that file (just updated) it says only that the address is not passed on.
+
 ### The phone app takes 10 seconds or more to open
 
 **Symptom:** the app opens blank or on **Reconnecting…** for a while each time, then says that a computer can't be reached and that the phone is connected straight to another one. Opening a channel waits again.
