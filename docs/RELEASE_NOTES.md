@@ -1,5 +1,11 @@
 ## What's new
 
+1.121.2 lets Gemini keep its Trace tools when Trace updates on Windows.
+
+**Gemini CLI**
+
+- **Shared memory and channel tools through an update.** On Windows, a Gemini channel that started while Trace was installing an update could be left without shared memory and channel tools. Gemini now uses copies that an update leaves alone, as Claude Code and Codex already did. On a Mac nothing changes.
+
 1.121.1 keeps Trace answering when Google Drive is slow.
 
 **Sync between computers**
