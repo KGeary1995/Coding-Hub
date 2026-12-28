@@ -1859,7 +1859,7 @@ and Delete with no Undo, Pause that let a run finish), section 21 is how it is n
   root is still a project's team. Folders are compared as text: a junction or link, a Windows 8.3 short name and a path
   with `..` in it are not resolved, so each would be a team of its own (the host saves a bot's folder as its real path,
   so this is rare).
-- **A copy of the project** (a Git worktree) is the one exception (after 1.123.0): its bots are in the main checkout's
+- **A copy of the project** (a Git worktree) is the one exception (since 1.124.0): its bots are in the main checkout's
   team, as the host works out (`BotView.teamDirectory`; section 21.1).
 - **Not in a project** is the one group for bots with `{ kind: 'own' }`.
 - **Order:** teams by name, case aside, then by folder; Not in a project last. A team's bots keep their saved order.

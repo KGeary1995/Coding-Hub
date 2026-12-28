@@ -1,5 +1,14 @@
 ## What's new
 
+1.124.0 puts a bot that works in a copy of your project on that project's team.
+
+**Bots**
+
+- **One team for a project and its copies.** A bot whose folder is a Git worktree used to stand in a team of its own. It is now in the main project's team, for every agent, and still works in its own folder. The team's lead can give it jobs, and pausing the team pauses it. Bots you already have join by themselves.
+- **When a copy stays separate.** If the copy's team is paused, or has a lead, an inbox folder, a daily review or unfinished work, it stays its own team and the Bots page says why. If Trace can't confirm that a folder is a copy, its bot joins nothing, but the main team's pause still holds it.
+- **Two bots with the same name.** The one in the copy goes by its folder too, such as **@Vera (App-copy)**.
+- **Panels and daily reviews** leave out bots in a copy, because they read the main project's files.
+
 1.123.0 keeps your plan limits in view when a check fails.
 
 **Plan limits**
