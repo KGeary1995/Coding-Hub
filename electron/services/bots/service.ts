@@ -1702,7 +1702,8 @@ export class BotService {
   /** The lead's teammates that can take a request now: in the room's team, not paused, with a chat that is at no Round Table. */
   private roomMates(lead: Bot, teamId: string): Bot[] {
     const teams = this.teams.read();
-    return this.roomTeam(teamId, undefined, teams).filter((bot) => bot.id !== lead.id && !this.pausedBot(bot, teams) && this.roomTakes(bot) && !this.atTable(bot));
+    // Named from the whole team, as the lead's reply is read (roomHandOff): a paused bot still holds its plain name.
+    return this.called(this.roomTeam(teamId, undefined, teams)).filter((bot) => bot.id !== lead.id && !this.pausedBot(bot, teams) && this.roomTakes(bot) && !this.atTable(bot));
   }
   /**
    * The level a room turn runs at (docs/bots.md, section 23.5). A request the person sent this bot themselves (an @name,
@@ -1732,7 +1733,7 @@ export class BotService {
     // Every room turn has the room so far: a bot named with @, or given a job, can read what its teammates said.
     if (!room.routing) return room.from ? roomHandedMessage(head, ask, room.from.name, room.from.note, preamble, lesson, this.roomContext(room)) : roomDirectMessage(head, ask, preamble, lesson, this.roomContext(room));
     // No teammates are offered once the request has had its rounds or its jobs: the lead can only answer.
-    const mates = chain.step < MAX_ROOM_STEPS && this.handoffs.sent(chain.chain) < MAX_ROOM_JOBS ? this.called(this.roomMates(bot, room.teamId)) : []; const teams = this.teams.read();
+    const mates = chain.step < MAX_ROOM_STEPS && this.handoffs.sent(chain.chain) < MAX_ROOM_JOBS ? this.roomMates(bot, room.teamId) : []; const teams = this.teams.read();
     const listed: RoomMate[] = mates.map((mate) => ({ name: mate.name, title: mate.title, role: this.teams.role(mate.id, teams), instructions: mate.instructions }));
     if (room.review) return roomReviewMessage(head, ask, room.review.name, room.review.failed, room.review.text, listed, preamble, [lesson, mates.length ? leadReviewInstruction(mates.map((mate) => mate.name)) : undefined].filter(Boolean).join('\n\n') || undefined);
     const closing = [lesson, mates.length ? leadHandoffInstruction(mates.map((mate) => mate.name)) : undefined].filter(Boolean).join('\n\n') || undefined;

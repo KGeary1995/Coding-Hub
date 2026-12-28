@@ -124,6 +124,12 @@ describe('a bot in a copy of a project', () => {
     await save(twin.id, {}, { handoff: { acceptsFrom: [scout.id], instruction: '', target: 'chat', paused: false } }); expect(await offered()).toBe('"Vera"');
     const vera = await t.bot(t.app, 'Vera'); expect(await offered()).toBe('"Vera (App-copy)"'); await save(vera.id, { name: 'Nova' }); expect(await offered()).toBe('"Vera"');
   });
+  it('is offered to the lead under the name the lead’s reply is read by, also while the main checkout’s bot of its name is paused or leads', async () => {
+    const t = setup(); const scout = await t.bot(t.app, 'Scout'); const twin = await t.bot(t.copy, 'Vera'); const vera = await t.bot(t.app, 'Vera'); await t.lead(t.app, scout.id); await t.ask({ action: 'bot-pause', id: vera.id, paused: true });
+    await t.send('Check it'); expect(t.delivered.at(-1)!.message).toContain('Vera (App-copy)'); await t.reply(scout.chatSessionId, 'Handoff: Vera (App-copy): read it'); expect(t.delivered.at(-1)!.sessionId).toBe(twin.chatSessionId);
+    await t.reply(twin.chatSessionId, 'Read.'); await t.reply(scout.chatSessionId, 'Good.'); await t.ask({ action: 'bot-pause', id: vera.id, paused: false }); await t.lead(t.app, vera.id);
+    await t.send('Check again'); expect(t.delivered.at(-1)).toMatchObject({ sessionId: vera.chatSessionId, message: expect.stringContaining('Vera (App-copy)') }); await t.reply(vera.chatSessionId, 'Handoff: Vera (App-copy): read it again'); expect(t.delivered.at(-1)!.sessionId).toBe(twin.chatSessionId);
+  });
   it('takes no part in a panel or a daily review, which says why', async () => {
     const t = setup(); const bots = [await t.bot(t.app, 'Scout', { permissions: 'ask' }), await t.bot(t.app, 'Vera', { permissions: 'ask' }), await t.bot(t.copy, 'Bram', { permissions: 'ask' })]; await t.lead(t.app, bots[0].id);
     for (const text of ['/panel @Vera @Bram is study.md:1 right?', '/daily 09:00 @Vera @Bram check study.md:1']) expect(await refused(t.send(text)), text).toMatchObject({ code: 'PANEL_COPY', message: expect.stringMatching(/^Bram works in a copy of the project \(App-copy\).*main checkout/) });
