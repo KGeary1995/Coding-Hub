@@ -1,5 +1,11 @@
 ## What's new
 
+1.124.1 fixes Undo after you remove the lead of a copy's own team.
+
+**Bots**
+
+- **Undo brings the lead back.** If a copy of a project had its own team only because it had a lead, removing that lead and pressing **Undo** put the bot in the main project's team, called a lead but leading nothing. Undo now gives the copy its team and its lead back, for every agent.
+
 1.124.0 puts a bot that works in a copy of your project on that project's team.
 
 **Bots**
