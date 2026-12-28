@@ -75,6 +75,12 @@ describe('a bot in a copy of a project', () => {
     await t.lead(t.app, bram.id); expect(t.saved()).toEqual([expect.objectContaining({ directory: t.app, lead: bram.id })]);
     expect(await refused(t.ask({ action: 'bot-team-add', directory: t.copy, start: 'empty' }))).toMatchObject({ code: 'TEAM_COPY', message: expect.stringContaining('copy of App') });
   });
+  it('is not offered a team by Add a team, with no bot in it too; only projects Trace knows are answered for, and a copy with a team of its own is no such copy', async () => {
+    const t = setup(); const plain = path.join(t.root, 'plain'); fs.mkdirSync(plain); const asked = (...directories: string[]) => t.env.service.execute({ action: 'bot-team-copies', directories });
+    expect(await asked(t.app, t.copy, plain, path.join(t.root, 'gone'))).toEqual({ copies: [t.copy] });
+    t.records({ directory: t.copy, paused: true }); expect(await asked(t.copy)).toEqual({ copies: [] });
+    t.records(); t.host.knownProject = (directory) => directory === t.app; expect(await asked(t.app, t.copy)).toEqual({ copies: [] });
+  });
   it('is stopped and held by the team’s pause, whichever agent it is, in Trace and in the background runner, and goes on when it is resumed', async () => {
     const t = setup(); await t.bot(t.app, 'Scout'); const bots = []; for (const engine of ENGINES.slice(0, 3)) { const made = await t.bot(t.copy, engine.engine, { engine }); await t.ask({ action: 'bot-routine-save', botId: made.id, routine: engine.engine === 'gemini' ? { ...routine, target: 'task' } : routine }); bots.push(made); }
     await t.env.service.tick(); await t.pause(t.app, true); await t.env.service.tick();

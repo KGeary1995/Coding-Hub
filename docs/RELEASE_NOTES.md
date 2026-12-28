@@ -8,6 +8,7 @@
 - **When a copy stays separate.** If the copy's team is paused, or has a lead, an inbox folder, a daily review or unfinished work, it stays its own team and the Bots page says why. If Trace can't confirm that a folder is a copy, its bot joins nothing, but the main team's pause still holds it.
 - **Two bots with the same name.** The one in the copy goes by its folder too, such as **@Vera (App-copy)**.
 - **Panels and daily reviews** leave out bots in a copy, because they read the main project's files.
+- **Add a team** no longer offers copies, on the computer or the phone.
 
 1.123.0 keeps your plan limits in view when a check fails.
 

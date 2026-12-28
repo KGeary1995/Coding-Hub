@@ -11,7 +11,7 @@ import { jumpToChannel } from '../shell/StatusBar';
 import { useAgentStore } from '../../state/agent-store';
 import { botTeamKey, botTeams, OWN_TEAM, teamKey, type BotTeam } from '../../../shared/bot-teams';
 import { sameFolder } from '../../../shared/channel-name';
-import { botAct, botAsk, botLearn, botRunNow, loadBotLearned, loadBotRuns, refreshBots, selectBot, selectTeam, setBotData, shownBots, useBotStore, watchBots } from '../../state/bot-store';
+import { botAct, botAsk, botLearn, botRunNow, loadBotLearned, loadBotRuns, refreshBots, selectBot, selectTeam, setBotData, shownBots, teamCopies, useBotStore, watchBots } from '../../state/bot-store';
 import { useEngineUse } from '../../state/engine-use';
 import { showNotice } from '../../state/page-notice';
 import { openSettings } from '../../state/settings-section';
@@ -47,9 +47,9 @@ export function RecordsRepair({ file, busy, asking, onAsk, onKeep, onReset }: { 
       : <p><button type="button" className="button secondary small" onClick={onAsk}>Start again with empty records</button></p>}</div></div>;
 }
 /** The projects Add a team offers: those Trace knows (the Projects page's own list, on this computer) that have no team yet, by name. The host checks the one chosen again. */
-export function teamlessProjects(cards: readonly { directory: string | null; name: string }[], teams: readonly (Pick<BotTeam, 'directory'> & { bots?: readonly Pick<BotView, 'folder'>[] })[]): TeamProject[] {
-  // A copy whose bots are in its main project's team is no project without one.
-  const seen: TeamProject[] = []; const works = (directory: string) => teams.some((team) => team.directory !== null && sameFolder(team.directory, directory) || team.bots?.some((bot) => bot.folder.kind === 'project' && sameFolder(bot.folder.directory, directory)));
+/** `copies`: the projects the host said are copies of another, whose team their bots are in (`bot-team-copies`). */
+export function teamlessProjects(cards: readonly { directory: string | null; name: string }[], teams: readonly Pick<BotTeam, 'directory'>[], copies: readonly string[] = []): TeamProject[] {
+  const seen: TeamProject[] = []; const works = (directory: string) => teams.some((team) => team.directory !== null && sameFolder(team.directory, directory)) || copies.some((copy) => sameFolder(copy, directory));
   for (const card of cards) if (card.directory && !works(card.directory) && !seen.some((item) => sameFolder(item.directory, card.directory!))) seen.push({ directory: card.directory, name: card.name });
   return seen.sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 }
@@ -82,7 +82,7 @@ export function BotsPage() {
   /** The bot whose runs are open in the sheet, and Delete bot's question in the settings sheet. */
   const [runsOf, setRunsOf] = useState<string | null>(null); const [removing, setRemoving] = useState(false);
   /** The dialogs of section 21: Add a bot (to the team with that key), Add a team, Copy to a team (the bot with that id). */
-  const [dialog, setDialog] = useState<{ kind: 'bot' | 'remove' | 'inbox'; team: string } | { kind: 'team' } | { kind: 'copy'; bot: string } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'bot' | 'remove' | 'inbox'; team: string } | { kind: 'team'; copies: string[] } | { kind: 'copy'; bot: string } | null>(null);
   /** Which unreadable record file the person is being asked about, before it is started again. */
   const [repairing, setRepairing] = useState<'teams' | 'removed' | null>(null);
   const use = useEngineUse(); const cards = useProjectCards(); const teams = useMemo(() => botTeams(data.bots, data.teams), [data.bots, data.teams]);
@@ -128,7 +128,7 @@ export function BotsPage() {
   const founded = (value: BotData & Partial<BotSaved>) => { const had = new Set((data.teams ?? []).map((item) => item.id)); const made = (value.teams ?? []).find((item) => !had.has(item.id)); setDialog(null); if (made) { selectTeam(teamKey(made.directory)); showNotice(`${botTeams(value.bots, value.teams).find((item) => item.directory !== null && sameFolder(item.directory, made.directory))?.name ?? 'The project'} has a team.`); } if (value.warning) setError(value.warning); };
   // The sheets the teams open, the same functions on every draw: the teams are drawn again only when what they show changes, not with each key typed in a sheet's form.
   const sheets = useMemo<BotSheets>(() => ({
-    addTeam: () => { setError(''); setDialog({ kind: 'team' }); }, addBot: (team) => { setError(''); setDialog({ kind: 'bot', team: team.key }); }, removeTeam: (team) => { setError(''); setDialog({ kind: 'remove', team: team.key }); }, inboxTeam: (team) => { setError(''); setDialog({ kind: 'inbox', team: team.key }); }, copyToTeam: (view) => { setError(''); setDialog({ kind: 'copy', bot: view.id }); }, newBot: () => { setError(''); setDialog(null); setWizard(true); },
+    addTeam: () => { setError(''); void teamCopies(cards.flatMap((card) => card.directory ? [card.directory] : [])).then((copies) => setDialog({ kind: 'team', copies })); }, addBot: (team) => { setError(''); setDialog({ kind: 'bot', team: team.key }); }, removeTeam: (team) => { setError(''); setDialog({ kind: 'remove', team: team.key }); }, inboxTeam: (team) => { setError(''); setDialog({ kind: 'inbox', team: team.key }); }, copyToTeam: (view) => { setError(''); setDialog({ kind: 'copy', bot: view.id }); }, newBot: () => { setError(''); setDialog(null); setWizard(true); },
     // A bot's chat is on this page (docs/bots.md, section 22), unless it is still a channel in the workspace, which opens.
     openChat: (view) => { setError(''); if (useWorkspaceStore.getState().sessions.some((session) => session.id === view.chatSessionId)) { jumpToChannel(view.chatSessionId); return; } setRunsOf(null); selectBot(view); focusSoon(() => botsWindow().document.querySelector<HTMLElement>('.bot-main [data-bot-fallback]')); },
     history: (view) => { setError(''); void loadBotRuns(view.id).then((list) => { if (list) setRunsOf(view.id); }); },
@@ -186,7 +186,7 @@ export function BotsPage() {
     {dialogTeam && dialogTeam.directory !== null && <AddBotDialog team={dialogTeam} teams={teams} use={use} busy={busy} agentName={agentName} onAdd={(request) => botAsk(request, joined(dialogTeam.name))} onWizard={newBot} onClose={() => setDialog(null)} />}
     {inboxOf && inboxOf.directory !== null && <TeamInboxDialog team={inboxOf} inbox={data.inboxes?.find((item) => item.team === data.teams?.find((record) => sameFolder(record.directory, inboxOf.directory!))?.id)} busy={busy} onSet={(request) => botAsk(request)} onPick={async () => (await window.codingHub?.pickDirectory()) ?? null} onClose={() => setDialog(null)} />}
     {leaving && <RemoveTeamDialog team={leaving} busy={busy} onRemove={() => removeTeam(leaving)} onClose={() => setDialog(null)} />}
-    {dialog?.kind === 'team' && <AddTeamDialog projects={teamlessProjects(cards, teams)} teams={teams} use={use} busy={busy} onAdd={(request) => botAsk(request, founded)} onClose={() => setDialog(null)} />}
+    {dialog?.kind === 'team' && <AddTeamDialog projects={teamlessProjects(cards, teams, dialog.copies)} copies={dialog.copies.length > 0} teams={teams} use={use} busy={busy} onAdd={(request) => botAsk(request, founded)} onClose={() => setDialog(null)} />}
     {dialogBot && <CopyToTeamDialog bot={dialogBot} teams={teams} busy={busy} onAdd={(request) => botAsk(request, joined(teams.find((item) => item.directory !== null && sameFolder(item.directory, request.directory))?.name ?? 'project'))} onClose={() => setDialog(null)} />}
     {wizard && <BotSheet busy={wizardBusy} onClose={() => setWizard(false)}><BotWizard bots={data.bots} pausedAll={data.pausedAll} agents={chatAgents} onData={taken} onBusy={setWizardBusy} onLost={(text) => useLostBotWarning.setState({ text })} onScratch={() => { setWizard(false); setBot(NEW_BOT()); }} onClose={() => setWizard(false)} /></BotSheet>}
     {bot && <BotSheet busy={busy} onClose={() => setBot(null)}><BotEditor form={bot} setForm={setBot} agents={chatAgents} bots={data.bots.map((item) => ({ id: item.id, name: item.name }))} busy={busy} error={error} nameError={nameError && nameError.name === bot.name ? nameError.text : ''} onSave={saveBot} onCancel={() => setBot(null)}

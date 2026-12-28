@@ -4,7 +4,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ChatImage, StopBy } from '../../../shared/chat';
-import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_BOTS, MAX_RUN_EXTRA, REMOVE_UNDO_MS, routineHead, routineMessage, type Bot, type BotInput, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type DailyPanel, type BotTeamRecord, type BotView, type Routine } from '../../../shared/bots';
+import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_BOTS, MAX_RUN_EXTRA, REMOVE_UNDO_MS, routineHead, routineMessage, type Bot, type BotInput, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotTeamCopies, type DailyPanel, type BotTeamRecord, type BotView, type Routine } from '../../../shared/bots';
 import { BOT_ROLE_IDS, botRole, DEFAULT_ROLE, freeColor, LEAD_ROLE, nameKey, roleBot, type BotRoleId, type RoleEngine } from '../../../shared/bot-roles';
 import { botLabels, teamKey, teamLabel, teamNames } from '../../../shared/bot-teams';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
@@ -164,6 +164,8 @@ export const ROOM_RETRIES = 3; export const ROOM_RETRY_MS = 250;
 export const HELD_PURGE_MS = 5_000;
 /** How often the runner's sealed table is prepared again (the CLI found again, the memory titles read again). */
 export const SEAL_EVERY_MS = 10 * 60_000;
+/** At most this many projects are asked about at once for Add a team (`bot-team-copies`); the rest are offered as they are, and checked when chosen. */
+const MAX_ASKED_FOLDERS = 200;
 const folderText = z.string().min(1).max(4096); const roleEngine = z.enum(['claude', 'codex', 'gemini']);
 export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-list') }).strict(),
@@ -191,6 +193,7 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('bot-runs'), botId: z.uuid() }).strict(),
   // Teams (docs/bots.md, section 21). A team is named by its project folder; only bot-team-add takes one that has no team yet, and checks it is a project Trace knows.
   z.object({ action: z.literal('bot-team-add'), directory: folderText, start: z.union([z.enum(['lead', 'empty']), z.object({ like: folderText }).strict()]), engine: roleEngine.optional() }).strict(),
+  z.object({ action: z.literal('bot-team-copies'), directories: z.array(folderText).max(MAX_ASKED_FOLDERS) }).strict(),
   z.object({ action: z.literal('bot-team-pause'), directory: folderText, paused: z.boolean() }).strict(),
   z.object({ action: z.literal('bot-team-files'), directory: folderText, botId: z.uuid(), enabled: z.boolean(), checks: z.boolean().optional() }).strict(),
   z.object({ action: z.literal('bot-team-lead'), directory: folderText, botId: z.uuid().nullable() }).strict(),
@@ -753,7 +756,7 @@ export class BotService {
   }
   promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return [this.host.skill?.(), botPrompt(bot, { key, titles })].filter(Boolean).join('\n\n'); }
 
-  async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotLearningView | BotRoomView> {
+  async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotLearningView | BotRoomView | BotTeamCopies> {
     // Said as a sentence the room can show, not as the schema's "text: Too big".
     const sent = input as { action?: unknown; text?: unknown } | null;
     if (sent?.action === 'bot-room-send' && typeof sent.text === 'string' && sent.text.trim().length > MAX_ROOM_TEXT) throw new HubError('ROOM_TOO_LONG', `This message is ${(sent.text.trim().length - MAX_ROOM_TEXT).toLocaleString('en')} characters over the ${MAX_ROOM_TEXT.toLocaleString('en')} a team room message can hold (a bot’s name before it counts too). Shorten it and send it again.`);
@@ -762,6 +765,8 @@ export class BotService {
     if (request.action !== 'bot-list' && request.action !== 'bot-room') this.teams.origins.forget();
     if (request.action === 'bot-list') return this.data();
     if (request.action === 'bot-room') return this.roomView(this.teamAt(request.directory));
+    // Only of projects Trace knows: the window learns nothing here about any other folder.
+    if (request.action === 'bot-team-copies') { const teams = this.teams.read(); return { copies: request.directories.filter((directory) => this.host.knownProject?.(directory) && this.teams.inAnother(directory, teams)) }; }
     if (request.action === 'bot-room-send') return this.roomSend(request.directory, request.text);
     if (request.action === 'bot-room-stop') return this.roomStop(request.directory, request.botId, request.work);
     if (learningRequest(request)) return this.learn(request);

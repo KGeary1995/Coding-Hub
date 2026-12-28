@@ -80,6 +80,8 @@ export class BotTeams {
     const origin = this.origins.of(directory); if (origin?.kind !== 'copy') return directory;
     const own = this.record(directory, data); return own && this.setIn(own).length ? directory : origin.main;
   }
+  /** Whether a folder has no team of its own to add: it is a copy, whose bots are in its main checkout's team. */
+  inAnother(directory: string, data = this.read()): boolean { return !sameFolder(this.home(directory, data), directory); }
   /** The project folder of a bot's team; null for a bot in a folder of its own. */
   teamFolder(bot: Pick<Bot, 'folder'>, data = this.read()): string | null { return bot.folder.kind === 'project' ? this.home(bot.folder.directory, data) : null; }
   /** Whether a bot is in the team of this project folder. */

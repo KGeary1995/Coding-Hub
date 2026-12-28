@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const projects = vi.hoisted(() => ({ list: [{ directory: '/work/alpha', name: 'alpha', open: true }] }));
+const projects = vi.hoisted(() => ({ list: [{ directory: '/work/alpha', name: 'alpha', open: true }] as { directory: string; name: string; open: boolean; ofAnother?: true }[] }));
 vi.mock('./api', () => ({ api: vi.fn(async () => ({ json: async () => ({ projects: projects.list }) })) }));
 import type { RemoteBots } from '../shared/remote';
 import { AddBotForm, AddTeamForm, COPY_NOTE } from './bot-manage';
@@ -29,6 +29,17 @@ describe('a copy of a bot, made on the phone', () => {
   it('stays open when the computer refuses it; a bot by its role is added at once, without a word of Full access', async () => {
     manage.mockResolvedValue(false); await show(); await set('Name', 'Vera 2'); await set('As', 'copy:bot-1'); await click('Add'); await click('Yes, make the copy'); expect(manage).toHaveBeenCalledTimes(1); expect(close).not.toHaveBeenCalled(); expect(button('Add')).toBeTruthy();
     manage.mockClear(); await set('As', 'reviewer'); await click('Add'); expect(manage.mock.calls[0][0]).toEqual({ action: 'bot-add', team: 'web', name: 'Vera 2', role: 'reviewer' });
+  });
+});
+describe('Add a team on the phone', () => {
+  afterEach(() => { projects.list = [{ directory: '/work/alpha', name: 'alpha', open: true }]; });
+  const show = () => act(async () => { root.render(<AddTeamForm teams={[]} manage={manage} close={close} />); });
+  it('leaves out a copy of another project, which the computer would refuse, also as the first choice', async () => {
+    projects.list = [{ directory: '/work/alpha-copy', name: 'alpha-copy', open: true, ofAnother: true }, { directory: '/work/alpha', name: 'alpha', open: false }];
+    await show(); expect(page.textContent).not.toContain('alpha-copy'); await click('Add the team'); expect(manage.mock.calls[0][0]).toEqual({ action: 'team-add', directory: '/work/alpha', start: 'lead' });
+  });
+  it('says so when only copies are listed', async () => {
+    projects.list = [{ directory: '/work/alpha-copy', name: 'alpha-copy', open: true, ofAnother: true }]; await show(); expect(page.textContent).toContain('The computer lists no project to add a team for.');
   });
 });
 describe('a team like another one, made on the phone', () => {

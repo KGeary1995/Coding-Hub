@@ -260,13 +260,13 @@ export function AddBotForm({ team, bots, hasLead, manage, close }: { team: { key
 /** A team for a project: the folder only from the computer's own list (GET /api/projects), never a path typed here. */
 export function AddTeamForm({ teams, manage, close }: { teams: RemoteBots['teams']; manage: Manage; close: () => void }) {
   const [projects, setProjects] = useState<RemoteProject[] | null>(null); const [error, setError] = useState(''); const [directory, setDirectory] = useState(''); const [start, setStart] = useState('lead'); const [asking, setAsking] = useState(false);
-  useEffect(() => { api('/api/projects').then((response) => response.json() as Promise<{ projects: RemoteProject[] }>).then((answer) => { setProjects(answer.projects); setDirectory(answer.projects[0]?.directory ?? ''); }).catch((reason) => setError((reason as Error).message)); }, []);
+  useEffect(() => { api('/api/projects').then((response) => response.json() as Promise<{ projects: RemoteProject[] }>).then((answer) => { const offered = answer.projects.filter((project) => !project.ofAnother); setProjects(offered); setDirectory(offered[0]?.directory ?? ''); }).catch((reason) => setError((reason as Error).message)); }, []);
   const like = teams?.filter((team) => !team.own) ?? [];
   const chosen = projects?.find((project) => project.directory === directory);
   const addTeam = (confirmed: boolean) => void manage({ action: 'team-add', directory, start: start.startsWith('like:') ? { like: start.slice(5) } : start as 'lead' | 'empty', ...(confirmed ? { confirmFull: true as const } : {}) }, `A team for ${chosen?.name ?? 'the project'} was added.`).then((ok) => { if (ok) close(); });
   return <div className="phone-card add-team" role="group" aria-label="Add a team"><strong>Add a team for a project</strong>
     {error && <p className="error" role="alert">{error}</p>}{!projects && !error && <p className="dim">Loading…</p>}
-    {projects && !projects.length && <p className="dim">The computer lists no projects yet. Open a project in Trace there first.</p>}
+    {projects && !projects.length && <p className="dim">The computer lists no project to add a team for. Open one in Trace there first.</p>}
     {projects && projects.length > 0 && <>
       <label className="field">Project<select value={directory} onChange={(event) => setDirectory(event.target.value)}>{projects.map((project) => <option key={project.directory} value={project.directory}>{project.name}{project.open ? ' (open)' : ''}</option>)}</select></label>
       <label className="field">Begin with<select value={start} onChange={(event) => setStart(event.target.value)}><option value="lead">A team lead</option><option value="empty">Nobody</option>{like.map((team) => <option key={team.key} value={`like:${team.key}`}>The same roles as {team.name}</option>)}</select></label>

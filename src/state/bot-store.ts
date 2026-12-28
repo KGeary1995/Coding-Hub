@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { BotData, BotRun, BotSaved, BotView } from '../../shared/bots';
+import type { BotData, BotRun, BotSaved, BotTeamCopies, BotView } from '../../shared/bots';
 import type { BotLearningRequest, BotLearningView } from '../../shared/bot-learning';
 import { botTeamKey, botTeams, type BotTeam } from '../../shared/bot-teams';
 import { workbench, workbenchAsk } from '../runtime/workbench';
@@ -46,6 +46,8 @@ export async function refreshBots(): Promise<BotData | null> {
   try { const value = await workbench<BotData>({ action: 'bot-list' }); if (mine === asked) setBotData(value); return value; }
   catch (error) { useBotStore.setState({ error: (error as Error).message }); return null; }
 }
+/** Which of these projects are copies of another, for Add a team; none when the host did not answer (it then refuses a copy that is chosen, with why). */
+export const teamCopies = async (directories: string[]): Promise<string[]> => { if (!directories.length) return []; try { return (await workbench<BotTeamCopies>({ action: 'bot-team-copies', directories: directories.slice(0, 200) })).copies; } catch { return []; } };
 /**
  * One of the page's actions (pause, save, run now, delete): its answer is the bots as they are now. One at a time: a
  * second press while the first is under way does nothing (the controls stay focusable, so the keyboard keeps its place).

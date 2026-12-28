@@ -2064,7 +2064,8 @@ Trace up again and again; what changed there shows after that.
   bot in a copy, and a lead in one cannot turn them on.
 - **Objectives** (section 25) may give it a job. It edits in the objective's own worktree, never in its own folder. One
   that is running keeps the members it started with when a bot joins.
-- **Add a team** for a copy is refused, naming the main project. A new bot added to the team works in the main checkout;
+- **Add a team** leaves copies out of its list, on the computer and the phone (`bot-team-copies`, `RemoteProject.ofAnother`),
+  and is refused for one, naming the main project. A new bot added to the team works in the main checkout;
   to have one work in a copy, choose the copy as its folder in All settings. Removing the team removes its bots in copies
   too (with Undo); their folders are not touched.
 
@@ -2088,7 +2089,8 @@ of their own. Bots made before this stage are Teammates, and a team has no lead 
 Each is a request through the same `bot-` routing and schema as the rest (`botRequestSchema`):
 
 - **`bot-team-add { directory, start, engine? }`** (the rail's **Add a team**). The window lists the projects it knows
-  that have no team (the Projects page's own list, `useProjectCards`); **the host checks the folder again** before it
+  that have no team (the Projects page's own list, `useProjectCards`), without the copies of another project, which the
+  host names (`bot-team-copies { directories }`, answered only for projects Trace knows); **the host checks the folder again** before it
   makes anything: it must be there, and a project Trace knows (`BotHost.knownProject`, main.ts's `knownProject`: a recent
   project, the workspace's or a channel's folder, a managed worktree or its repository, a task's folder, or one recorded
   runs worked in). The window's word for a path is never enough, and a host with no such list adds no team. `start`: a

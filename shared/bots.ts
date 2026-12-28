@@ -142,6 +142,8 @@ export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: 
   plainSecrets?: true;
   /** Where Discord stands (docs/bots.md, section 18), for the Bots page's Connect Discord. */
   discord?: { state: import('./bot-discord').DiscordState; server: string | null } }
+/** What `bot-team-copies` answers: those of the folders asked about whose bots are in another project's team. */
+export interface BotTeamCopies { copies: string[] }
 /** What a save of a webhook routine answers once: its secret (docs/bots.md, section 5.3). */
 export interface BotSaved extends BotData { secret?: { routineId: string; secret: string; path: string };
   /** Saved, but something beside it was not (a routine's Tell me choice): said to the person. */ warning?: string;
@@ -172,6 +174,8 @@ export type BotRequest =
   | { action: 'bot-runs'; botId: string }
   // Teams (docs/bots.md, section 21). `directory` names a team by its project folder; only `bot-team-add` takes a folder that has no team yet, and the host checks it is a project Trace knows.
   | { action: 'bot-team-add'; directory: string; /** The bots it begins with: a team lead, nobody, or the same roles as another team (its folder). */ start: 'lead' | 'empty' | { like: string } }
+  /** Which of these projects are copies (Git worktrees) of another, so have no team of their own to add: `BotTeamCopies`. */
+  | { action: 'bot-team-copies'; directories: string[] }
   | { action: 'bot-team-pause'; directory: string; paused: boolean }
   | { action: 'bot-team-files'; directory: string; botId: string; enabled: boolean; checks?: boolean }
   | { action: 'bot-team-lead'; directory: string; /** The bot that leads it, null for none. */ botId: string | null }

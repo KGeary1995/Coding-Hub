@@ -95,7 +95,7 @@ export const projectLabel = (project: TeamProject, all: readonly TeamProject[]) 
  * Add a team: a project Trace knows that has no team, and the bots it begins with: a team lead, nobody, or the same
  * roles as another team. The host checks the folder is one of its projects before it makes anything.
  */
-export function AddTeamDialog({ projects, teams, use = ALL_ENGINES_ON, busy, onAdd, onClose }: { projects: readonly TeamProject[]; teams: readonly Team[]; use?: EngineUse; busy: boolean; onAdd(request: AddTeamRequest): Promise<Refusal | null>; onClose(): void }) {
+export function AddTeamDialog({ projects, copies = false, teams, use = ALL_ENGINES_ON, busy, onAdd, onClose }: { projects: readonly TeamProject[]; /** Some project was left out because it is a copy of another. */ copies?: boolean; teams: readonly Team[]; use?: EngineUse; busy: boolean; onAdd(request: AddTeamRequest): Promise<Refusal | null>; onClose(): void }) {
   const id = useId(); const [picked, setDirectory] = useState(''); const [start, setStart] = useState('lead'); const [refused, setRefused] = useState('');
   // The project chosen, or the first while none is: the list may arrive after the dialog opens (the tasks' folders are read as the page opens).
   const directory = projects.some((project) => project.directory === picked) ? picked : projects[0]?.directory ?? '';
@@ -113,6 +113,7 @@ export function AddTeamDialog({ projects, teams, use = ALL_ENGINES_ON, busy, onA
       <label className="ui-field">Bots to begin with<select aria-label="Bots to begin with" value={start} onChange={(event) => setStart(event.target.value)}><option value="lead">A team lead. Add the rest later.</option><option value="empty">Nobody yet</option>
         {like.map((team) => <option key={team.key} value={team.key}>The same roles as {team.name}: {teamRoles(team)}</option>)}</select></label>
       {like.some((team) => team.key === start) && <p className="ui-hint">Each is a new bot with the same job, skills and permissions. They bring no lessons, routines or chats: they know their jobs, and nothing about this project yet.</p>}</>}
+    {copies && <p className="ui-hint">A copy of a project (a Git worktree) is not listed. Its bots are in the main project’s team.</p>}
     {refused && <p className="error-message" role="alert">{refused}</p>}
     <div className="bot-dialog-end"><button type="button" className="button secondary" {...(projects.length ? {} : { 'data-first': true })} onClick={onClose}>{projects.length ? 'Cancel' : 'Close'}</button>{projects.length > 0 && <button className="button primary" aria-disabled={busy || undefined}>Add a team</button>}</div>
   </form></BotDialog>;

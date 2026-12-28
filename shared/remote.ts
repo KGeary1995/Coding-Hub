@@ -120,8 +120,8 @@ export interface RemoteChannelChange { sessionId: string; /** Sent with `permiss
  * (a person picks by it, and sends it back as `directory`), the folder's name, and whether it is the project open there.
  * Its channel's shared memory follows the folder, as for a channel added on the computer itself.
  */
-/** `copy`: it is in a Git repository and that Trace makes a channel its own copy of it (POST /api/worktree); absent from an older Trace. */
-export interface RemoteProject { directory: string; name: string; open: boolean; copy?: true }
+/** `ofAnother`: it is itself a copy (a worktree) of another project, whose bot team its bots are in, so Add a team leaves it out; absent from an older Trace. `copy`: it is in a Git repository and that Trace makes a channel its own copy of it (POST /api/worktree); absent from an older Trace. */
+export interface RemoteProject { directory: string; name: string; open: boolean; copy?: true; ofAnother?: true }
 /** A copy of a project (a worktree) made for a channel started from another device. `note`: what its agent is told when the copy's setup did not finish. */
 export interface RemoteCopy { directory: string; note?: string }
 export interface TailscaleState {

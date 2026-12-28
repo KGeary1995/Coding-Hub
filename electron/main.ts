@@ -2614,7 +2614,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       if (!directory || !path.isAbsolute(directory) || found.length >= MAX_REMOTE_PROJECTS) continue;
       const key = folderKey(directory); if (seen.has(key)) continue; seen.add(key);
       try { if (!fs.statSync(directory).isDirectory()) continue; } catch { continue; }
-      found.push({ directory, name: projectName(directory, trees), open: Boolean(open) && key === folderKey(open!), ...(inRepository(directory) ? { copy: true as const } : {}) });
+      found.push({ directory, name: projectName(directory, trees), open: Boolean(open) && key === folderKey(open!), ...(inRepository(directory) ? { copy: true as const } : {}), ...(bots?.teams.inAnother(directory) ? { ofAnother: true as const } : {}) });
     }
     listedProjects = { at: Date.now(), list: found }; return found;
   };
