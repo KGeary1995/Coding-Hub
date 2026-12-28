@@ -891,7 +891,8 @@ export class BotService {
         // A removed team's record comes back as it was. A removed bot's team keeps what was done to it since (its pause, a new lead): only what the
         // removal itself changed is undone, the lead, and only while the bot it was handed to (or nobody) still leads.
         if (removal.kind === 'team' && removal.team) this.teams.restore(removal.team);
-        if (removal.kind === 'bot' && removal.team && removal.bots[0]) {
+        if (removal.kind === 'bot' && removal.team && removal.bots[0] && this.teams.inAnother(removal.team.directory)) this.undoCopyLead(removal.team, removal.bots[0].bot);
+        else if (removal.kind === 'bot' && removal.team && removal.bots[0]) {
           const team = this.teamAt(removal.team.directory); const handed = Object.keys(removal.titles ?? {})[0] ?? null; const leads = team.bots.find((bot) => bot.id === this.teams.record(team.directory)?.lead)?.id ?? null;
           if (leads === handed) this.setLead(team, removal.bots[0].bot.id); else this.demote(this.store.bot(removal.bots[0].bot.id));
         }
@@ -1069,6 +1070,17 @@ export class BotService {
     if (before && before.id !== next?.id) { this.demote(before); this.staleBots.add(before.id); }
     if (next && next.id !== before?.id) { if (next.title !== title) { this.teams.setMember(next.id, { was: next.title }); this.store.change(next.id, (item) => ({ ...item, title })); } this.staleBots.add(next.id); }
     if (record.lead !== (next?.id ?? null)) this.teams.change(team.directory, (item) => ({ ...item, lead: next?.id ?? null }));
+  }
+  /**
+   * A copy's lead is back, whose removal left nothing set in the copy's own record, so its bots joined the main project's
+   * team (section 21.1): the copy is a team of its own again, with that lead, whether its record is still there or was
+   * dropped. Only the lead comes back: what else the record had was cleared by the person since. Paused when the main team
+   * is, so nothing its pause held starts. The main team led by a bot of the copy now is the person's later choice: it stays.
+   */
+  private undoCopyLead(was: BotTeamRecord, bot: Bot) {
+    const main = this.teams.record(this.teams.home(was.directory)); const lead = main?.lead ? this.store.bots().find((item) => item.id === main.lead) : undefined;
+    if (lead?.folder.kind === 'project' && sameFolder(lead.folder.directory, was.directory)) { this.demote(this.store.bot(bot.id)); return; }
+    this.teams.restore({ id: was.id, directory: was.directory, paused: main?.paused === true, lead: bot.id, createdAt: was.createdAt });
   }
   /** A bot that led its team no longer does: its title goes back to what it was, while it still says Team lead. */
   private demote(bot: Bot) {

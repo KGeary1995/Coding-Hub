@@ -211,3 +211,44 @@ describe('a copy that had a team of its own', () => {
     expect(t.teams()).toEqual([{ directory: t.app, bots: ['Scout', 'Bram'], paused: true }]);
   });
 });
+
+describe('Undo of removing the lead of a copy’s own team, the last thing set in it', () => {
+  /** Bram leads the copy's team, with Tess in it; Scout is in the main one. Its record as given, with the lead always. */
+  const led = async (change: Partial<BotTeamRecord> = {}) => {
+    const t = setup(); const scout = await t.bot(t.app, 'Scout'); const bram = await t.bot(t.copy, 'Bram', { title: 'Builder' }); const tess = await t.bot(t.copy, 'Tess'); const [own] = t.records({ directory: t.copy, ...change });
+    // A record with nothing set has joined already: written with its lead, as setLead leaves it.
+    t.records({ ...own, lead: bram.id }); t.env.service.teams.setMember(bram.id, { was: 'Builder' }); t.env.service.store.change(bram.id, (item) => ({ ...item, title: 'Team lead' })); t.restart();
+    const remove = async () => (await t.ask({ action: 'bot-remove', id: bram.id }) as unknown as { removal: { id: string } }).removal.id; const undo = (id: string) => t.ask({ action: 'bot-undo', id });
+    const copys = () => t.saved().find((item) => sameFolder(item.directory, t.copy));
+    return { ...t, scout, bram, tess, own, remove, undo, copys };
+  };
+  it('makes the copy a team of its own again with its lead, its record still there or already dropped, and its room as it was', async () => {
+    for (const dropped of [false, true]) {
+      const t = await led(); t.env.service.rooms.post(t.own.id, { kind: 'note', text: 'Said here before.' }); const id = await t.remove(); expect(t.teams().map((team) => team.bots)).toEqual([['Scout', 'Tess']]);
+      if (dropped) await t.env.service.tick(); expect(Boolean(t.copys())).toBe(!dropped);
+      await t.undo(id); await t.env.service.tick(); expect(t.teams(), String(dropped)).toEqual([{ directory: t.app, bots: ['Scout'], paused: false }, { directory: t.copy, bots: ['Bram', 'Tess'], paused: false }]);
+      expect(t.view(t.bram.id)).toMatchObject({ lead: true, title: 'Team lead' }); expect(t.copys()).toMatchObject({ id: t.own.id, lead: t.bram.id, paused: false });
+      expect((await t.room(t.copy)).messages.map((item) => item.kind === 'note' && item.text)).toEqual(['Said here before.', 'Bram left the team.', 'Bram is back in the team.']);
+      // Off again later, it has its own title back.
+      await t.lead(t.copy, null); expect(t.view(t.bram.id).title).toBe('Builder');
+    }
+  });
+  it('gives back the lead only: a pause and an inbox cleared since stay cleared', async () => {
+    const t = await led({ paused: true, inbox: path.join(os.tmpdir(), 'none') }); const id = await t.remove(); expect(t.teams()).toHaveLength(2);
+    await t.pause(t.copy, false); await t.ask({ action: 'bot-team-inbox', directory: t.copy, folder: null }); await t.env.service.tick(); expect(t.copys()).toBeUndefined();
+    await t.undo(id); expect(t.copys()).toMatchObject({ lead: t.bram.id, paused: false }); expect(t.copys()).not.toHaveProperty('inbox');
+  });
+  it('keeps a pause, or a lead chosen, in the copy’s own team since', async () => {
+    const t = await led({ paused: true }); const id = await t.remove(); await t.undo(id); expect(t.copys()).toMatchObject({ lead: t.bram.id, paused: true });
+    const again = await t.remove(); await t.lead(t.copy, t.tess.id); await t.undo(again); expect(t.copys()).toMatchObject({ lead: t.tess.id, paused: true }); expect(t.view(t.bram.id).title).toBe('Builder');
+  });
+  it('keeps the main team’s lead chosen since when it is a bot of the copy, and leaves another main lead as it is', async () => {
+    const t = await led(); const id = await t.remove(); await t.lead(t.app, t.tess.id); await t.undo(id);
+    expect(t.teams()).toEqual([{ directory: t.app, bots: ['Scout', 'Bram', 'Tess'], paused: false }]); expect(t.view(t.tess.id).lead).toBe(true); expect(t.view(t.bram.id)).toMatchObject({ title: 'Builder' }); expect(t.view(t.bram.id).lead).toBeUndefined();
+    const other = await led(); const gone = await other.remove(); await other.lead(other.app, other.scout.id); await other.undo(gone); expect(other.view(other.scout.id).lead).toBe(true); expect(other.view(other.bram.id).lead).toBe(true);
+  });
+  it('comes back paused while the main team is paused, so nothing that pause held starts', async () => {
+    const t = await led(); const id = await t.remove(); await t.pause(t.app, true); await t.undo(id); expect(t.teams().map((team) => [team.bots.length, team.paused])).toEqual([[1, true], [2, true]]);
+    await t.pause(t.app, false); expect(t.view(t.tess.id).state).toBe('paused'); await t.pause(t.copy, false); expect(t.view(t.tess.id).state).toBe('idle'); expect(t.view(t.bram.id).lead).toBe(true);
+  });
+});
