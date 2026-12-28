@@ -45,7 +45,7 @@ A stall with no channel starting or ending around it, or many in a row, is worth
 
 **Fix:** switch back to the account the phone uses, in Tailscale's menu. Its published address comes back with it. If the notice then says that Tailscale no longer passes Trace's address on, set up HTTPS again in Settings → Phone and computers.
 
-**Check:** `tailscale switch --list` (the account with the star), and `tailscale serve status`, which should name `127.0.0.1:47821`. Trace tells after three checks in a row, about three minutes (`electron/services/remote/phone-reach.ts`), and records `phone-unreachable` with the reason. It knows the right network from `remote-tailnet.json`, written whenever the address works; without that file (just updated) it says only that the address is not passed on.
+**Check:** `tailscale switch --list` (the account with the star), and `tailscale serve status`, which should name `127.0.0.1:47821`. Trace tells after three checks in a row, about three minutes (`electron/services/remote/phone-reach.ts`), and records `phone-unreachable` with the reason. It knows the right network from `remote-tailnet.json`: where a paired device last connected from, or, until one has, where the address first worked. Without that file (just updated) it says only that the address is not passed on.
 
 ### The phone app takes 10 seconds or more to open
 

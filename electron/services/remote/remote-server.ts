@@ -1099,6 +1099,7 @@ export class RemoteServer {
     const header = request.headers.authorization; if (!header?.startsWith('Bearer ')) return null;
     const token = header.slice(7).trim(); if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
     const tokenHash = hash(token); const devices = this.devices(); const device = devices.find((item) => same(item.tokenHash, tokenHash)) ?? null;
+    if (device) this.reach.heard(request.headers.host);
     if (device && (!device.lastSeen || Date.now() - Date.parse(device.lastSeen) > 300000)) { device.lastSeen = new Date().toISOString(); this.saveDevices(devices); }
     return device;
   }
