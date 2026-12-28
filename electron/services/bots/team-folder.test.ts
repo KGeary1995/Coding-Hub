@@ -9,6 +9,8 @@ import { FolderOrigins, folderOrigin, mainOf, mayFollow } from './team-folder';
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgSign=false', '-c', 'protocol.file.allow=always', ...args], { cwd, windowsHide: true, stdio: 'pipe' }).toString().trim();
+/** Writes a folder's `.git` file anew: Git hides it on Windows, which refuses to write over a hidden file. */
+const writeGit = (folder: string, text: string) => { const file = path.join(folder, '.git'); fs.rmSync(file); fs.writeFileSync(file, text); };
 function setup() {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bot-origin-'))); roots.push(root);
   const repo = (name: string) => { const made = path.join(root, name); fs.mkdirSync(made); git(made, 'init', '-q'); git(made, 'commit', '-q', '--allow-empty', '-m', 'Start'); return made; };
@@ -24,13 +26,13 @@ describe('a bot’s folder and its project', () => {
   });
   it('reads relative paths from the folder of the file each is written in', () => {
     const { main, copy, store } = setup();
-    fs.writeFileSync(path.join(copy, '.git'), 'gitdir: ../App/.git/worktrees/App-copy\n'); fs.writeFileSync(path.join(store, 'gitdir'), '../../../../App-copy/.git\n');
+    writeGit(copy, 'gitdir: ../App/.git/worktrees/App-copy\n'); fs.writeFileSync(path.join(store, 'gitdir'), '../../../../App-copy/.git\n');
     expect(folderOrigin(copy)).toEqual({ kind: 'copy', main }); expect(git(copy, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('copy');
   });
   it('only claims a project whose own Git files do not list it: a folder that copies another’s .git file, or names one that is not there', () => {
     const { root, main, copy } = setup(); const thief = path.join(root, 'thief'); fs.mkdirSync(thief);
     fs.copyFileSync(path.join(copy, '.git'), path.join(thief, '.git')); expect(folderOrigin(thief)).toEqual({ kind: 'claim', main });
-    fs.writeFileSync(path.join(thief, '.git'), `gitdir: ${path.join(main, '.git', 'worktrees', 'none')}\n`); expect(folderOrigin(thief)).toEqual({ kind: 'claim', main });
+    writeGit(thief, `gitdir: ${path.join(main, '.git', 'worktrees', 'none')}\n`); expect(folderOrigin(thief)).toEqual({ kind: 'claim', main });
     // The true copy moved by hand, with nothing told to Git: the list still names its old place.
     const moved = path.join(root, 'moved'); fs.renameSync(copy, moved); expect(folderOrigin(moved)).toEqual({ kind: 'claim', main });
   });
@@ -41,7 +43,7 @@ describe('a bot’s folder and its project', () => {
     for (const name of ['gitdir', 'commondir']) { const file = path.join(store, name); const kept = fs.readFileSync(file); fs.rmSync(file); expect(folderOrigin(copy), name).toEqual({ kind: 'claim', main }); fs.writeFileSync(file, kept); }
     fs.writeFileSync(path.join(store, 'gitdir'), ''); expect(folderOrigin(copy)).toEqual({ kind: 'claim', main }); fs.writeFileSync(path.join(store, 'gitdir'), listed);
     // The copy's own file gone, or not Git's: it names nothing.
-    fs.writeFileSync(path.join(copy, '.git'), 'something else'); expect(folderOrigin(copy)).toBeNull(); fs.rmSync(path.join(copy, '.git')); expect(folderOrigin(copy)).toBeNull();
+    writeGit(copy, 'something else'); expect(folderOrigin(copy)).toBeNull(); fs.rmSync(path.join(copy, '.git')); expect(folderOrigin(copy)).toBeNull();
   });
   it('is nothing for a submodule, or a worktree of a bare repository, which has no main checkout', () => {
     const { root, main, repo } = setup(); const lib = repo('lib'); git(main, 'submodule', 'add', '-q', lib, 'lib');

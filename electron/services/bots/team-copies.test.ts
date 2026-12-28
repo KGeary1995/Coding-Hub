@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BotRoomView, RoomWork } from '../../../shared/bot-room';
 import type { BotData, BotEngine, BotInput, BotLevel, BotSaved, BotTeamRecord, RoutineInput } from '../../../shared/bots';
-import { botTeams } from '../../../shared/bot-teams';
+import { botTeams, teamKey } from '../../../shared/bot-teams';
 import { sameFolder } from '../../../shared/channel-name';
 import type { EngineInfo } from '../../../shared/ipc';
 import type { Task } from '../../../shared/workbench';
@@ -65,7 +65,7 @@ describe('a bot in a copy of a project', () => {
     const t = setup(); await t.bot(t.app, 'Scout'); for (const engine of ENGINES) await t.bot(t.copy, engine.engine, { engine });
     expect(t.teams()).toEqual([{ directory: t.app, bots: ['Scout', 'claude', 'codex', 'gemini', 'custom'], paused: false }]);
     t.restart(); expect(t.teams()).toHaveLength(1);
-    for (const name of ['claude', 'codex', 'gemini', 'custom']) { const item = t.env.service.data().bots.find((one) => one.name === name)!; expect(item).toMatchObject({ directory: t.copy, teamDirectory: t.app, folder: { directory: t.copy } }); expect(t.env.service.discordTeam(item)).toEqual({ key: `project:${t.app.toLowerCase()}`, name: 'App' }); }
+    for (const name of ['claude', 'codex', 'gemini', 'custom']) { const item = t.env.service.data().bots.find((one) => one.name === name)!; expect(item).toMatchObject({ directory: t.copy, teamDirectory: t.app, folder: { directory: t.copy } }); expect(t.env.service.discordTeam(item)).toEqual({ key: teamKey(t.app), name: 'App' }); }
     expect(phoneTeams(t.env.service.data()).map((team) => [team.name, team.team.bots.length])).toEqual([['App', 5]]);
     // Worked out each time, never saved.
     expect(fs.readFileSync(path.join(t.storage, 'bots.json'), 'utf8')).not.toContain('teamDirectory');

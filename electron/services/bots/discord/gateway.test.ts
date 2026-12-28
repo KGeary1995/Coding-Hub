@@ -23,8 +23,8 @@ describe('Discord Gateway', () => {
     const identify = fake!.last.received.find((payload) => payload.op === OP.IDENTIFY)!; const d = identify.d as { token: string; intents: number; properties: Record<string, string> };
     expect(d.intents).toBe(33281); expect(d.token).toBe(TOKEN); expect(d.properties.browser).toBe('Trace'); expect(seen.identified()).toBe(1);
     expect(fake!.last.url).toBe('/?v=10&encoding=json');
-    await until(() => fake!.last.received.some((payload) => payload.op === OP.HEARTBEAT));
-    expect(fake!.last.received.find((payload) => payload.op === OP.HEARTBEAT)!.d).toBe(1);
+    // On a busy computer the first beat can go before READY has come, with no sequence to name yet; those after it name READY's.
+    await until(() => fake!.last.received.some((payload) => payload.op === OP.HEARTBEAT && payload.d === 1));
     expect(seen.states).toContain('ready');
   });
 
