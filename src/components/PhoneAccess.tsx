@@ -5,6 +5,7 @@ import { CircleAlert, Smartphone, X } from 'lucide-react';
 import type { RemoteRequest, RemoteStatus, ServeProblem } from '../../shared/remote';
 import { unreachableWords } from '../../shared/phone-reach';
 import { workbench } from '../runtime/workbench';
+import { usePhoneReach } from '../state/phone-reach';
 import { HelpTip } from './HelpTip';
 import { HowThisWorks } from './HowThisWorks';
 
@@ -49,6 +50,9 @@ export function PhoneAccessCard() {
   const working = useRef(false);
   const run = async (request: RemoteRequest) => { working.current = true; setBusy(true); setError(''); try { setStatus(await workbench<RemoteStatus>(request)); } catch (e) { setError((e as Error).message); void workbench<RemoteStatus>({ action: 'remote-status' }).then(setStatus).catch(() => {}); } finally { working.current = false; setBusy(false); } };
   useEffect(() => { void run({ action: 'remote-status' }); }, []);
+  // As the main screen's notice has it, told as it changes: this card asks by itself only while something is being set up.
+  const unreachable = usePhoneReach((state) => state.problem); const reason = unreachable?.kind; const said = useRef(reason);
+  useEffect(() => { if (said.current === reason) return; said.current = reason; void workbench<RemoteStatus>({ action: 'remote-status' }).then(setStatus).catch(() => {}); }, [reason]);
   // While a code is showing, count down, and refresh so a successful pairing appears in the list.
   useEffect(() => {
     if (!status?.pairing) return;
@@ -88,7 +92,7 @@ export function PhoneAccessCard() {
     {status.error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{status.error}</span></p>}
     {status.enabled && <>
       {/* Before the steps: on another network they set Trace up there, where the paired phone is not. */}
-      {status.unreachable && <p role="alert" className="ui-banner warning"><CircleAlert aria-hidden="true" /><span>{unreachableWords(status.unreachable).title}. {unreachableWords(status.unreachable).text}{status.unreachable.kind === 'network' && ' To use Trace on this network from now on instead, set it up here and open it once from a phone on this network.'}</span></p>}
+      {unreachable && <p role="alert" className="ui-banner warning"><CircleAlert aria-hidden="true" /><span>{unreachableWords(unreachable).title}. {unreachableWords(unreachable).text}{unreachable.kind === 'network' && ' To use Trace on this network from now on instead, set it up here and open it once from a phone on this network.'}</span></p>}
       {!settled && <ol className="phone-steps">
         <li className={tailscale.installed && tailscale.running ? 'done' : ''}><strong>Tailscale on this computer and your phone.</strong>{' '}
           {!tailscale.installed ? 'Install Tailscale from tailscale.com/download on both, and sign in with the same account.' : !tailscale.running ? (tailscale.error ?? 'Open Tailscale and sign in.') : <>Connected as <code>{tailscale.host}</code>. Install Tailscale on your phone with the same account.</>}</li>
