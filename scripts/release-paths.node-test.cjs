@@ -154,7 +154,7 @@ test('the Windows release candidate runs every check, each on one of its machine
     const named = [...(step.if ?? '').matchAll(/matrix\.part == '([^']*)'/g)].map((match) => match[1]); for (const part of named) assert.ok(parts.includes(part), `no machine is called ${part}`);
     if (step.run) { assert.ok(!step.if || step.if === `matrix.part == '${named[0]}'`, `${step.run}: ${step.if}`); ran.set(step.run, [...(ran.get(step.run) ?? []), named[0] ?? 'all']); }
   }
-  const smokes = ['desktop', 'design', 'profiles', 'workbench', 'enterprise', 'productivity', 'models-stability', 'table-seats', 'paste', 'remote', 'linked-bots', 'connector', 'screen', 'screen-service', 'phone-screen', 'runner', 'runner-desktop', 'close-window'];
+  const smokes = ['desktop', 'design', 'profiles', 'workbench', 'enterprise', 'productivity', 'models-stability', 'table-seats', 'paste', 'remote', 'linked-bots', 'connector', 'cloud', 'screen', 'screen-service', 'phone-screen', 'runner', 'runner-desktop', 'close-window'];
   const once = [...smokes.map((name) => name === 'desktop' ? 'node scripts/watched-smoke.cjs desktop' : `node scripts/${name}-smoke.cjs`), 'npm run test:release', 'python skills/watch-and-listen/tests/test_watch.py', 'npm run dist:win', 'npx vitest run electron/services/remote/trace-input.test.ts', 'node scripts/build-windows.cjs --output release/baseline --version 1.2.0', 'npm run test:install'];
   // The unit tests in as many parts as are run: every part of them has a machine.
   const shards = [...ran.keys()].filter((run) => run.includes('--shard=')).sort(); assert.deepEqual(shards, shards.map((_, index) => `npx vitest run --shard=${index + 1}/${shards.length}`)); assert.ok(shards.length);

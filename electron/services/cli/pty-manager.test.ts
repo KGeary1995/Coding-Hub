@@ -1899,6 +1899,18 @@ describe('cloud terminal launch boundary', () => {
   });
 });
 
+describe('a chat that goes on from a cloud session', () => {
+  it('is a new Claude Code chat with the session named first and --mcp-config still last, and says so to what prepares it', async () => {
+    const spawn = vi.fn((_file: string, _args: string[]) => Object.assign(new FakePty(), { onStderr: () => {} }) as unknown as IPty); const prepared: unknown[] = [];
+    const manager = new PtyManager(() => {}, { spawn, spawnChat: spawn as never, prepareLaunch: (run, _config, _info, launch) => { prepared.push(run.teleport); launch.args.push('--mcp-config', '/x.json'); }, discover: async engine => { const result = engines(engine); result.info.supportsCloud = true; return result; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} } }); managers.push(manager);
+    const claude = { ...request(), config: { engine: 'claude', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null }, chat: true }, teleport: 'session_0123456789' };
+    for (const payload of [{ ...claude, config: { ...claude.config, chat: undefined } }, { ...claude, config: { ...claude.config, resumeId: '11111111-1111-4111-8111-111111111111' } }, { ...request(), teleport: claude.teleport }]) await expect(manager.start(1, payload)).rejects.toMatchObject({ code: 'CLOUD_CHANNEL' });
+    await expect(manager.start(HOST_OWNER, claude)).rejects.toMatchObject({ code: 'CLOUD_CHANNEL' }); await expect(manager.start(1, { ...claude, teleport: '--help' })).rejects.toMatchObject({ code: 'INVALID_REQUEST' }); expect(spawn).not.toHaveBeenCalled();
+    const session = await manager.start(1, claude); const args = spawn.mock.calls[0][1]; expect(session.teleport).toBe(true); expect(prepared).toEqual([true]);
+    expect(args.slice(args.indexOf('--teleport'), args.indexOf('--teleport') + 2)).toEqual(['--teleport', 'session_0123456789']); expect(args.at(-2)).toBe('--mcp-config');
+  });
+});
+
 it('confines Docker to an explicit desktop terminal and removes the sandbox on stop or spawn failure', async () => {
   const spawn = vi.fn((_file: string, _args: string[]) => new FakePty() as unknown as IPty);
   const dispose = vi.fn(async () => {}); const discover = vi.fn(); const prepareLaunch = vi.fn();

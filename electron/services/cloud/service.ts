@@ -1,0 +1,262 @@
+import { randomUUID } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import type { IPty, IPtyForkOptions } from 'node-pty';
+import { z } from 'zod';
+import { cloudRequestSchema } from '../../../shared/cloud-requests';
+import { cloudUrl, readCloudLink, titleLine, type CloudEngine, type CloudItem, type CloudSession, type CloudSessions } from '../../../shared/cloud-sessions';
+import type { DiscoveredEngine } from '../cli/discovery';
+import { HubError } from '../cli/engine-adapter';
+import { stopProcess } from '../cli/stop-process';
+import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
+import { directory, load, save } from '../workbench/local-store';
+import { EFFORT_SET, joinItems, MODEL_REFUSED, MODEL_SET, readEvents, type CloudPage } from './events';
+
+/**
+ * The cloud sessions this computer knows (docs/cloud-sessions.md), each used through its agent's own CLI and sign-in:
+ * Trace has no address or key of its own for them.
+ *
+ * Claude Code (checked with 2.1.358, 2026-12-27): `--cloud=<task>` starts one, only in a terminal, so Trace gives it one
+ * nobody sees; `-p --cloud <id>` puts a message in and does not wait; and `list_events`, a tool Claude Code brings itself
+ * and does not document, reads it. A small model is asked to call that tool, and only the tool's own result is taken:
+ * asked without the tool at hand, the model wrote a call and a result of its own. The run is ended as soon as the result
+ * is here, so what a session says is never read by a model that could act on it.
+ *
+ * Codex (0.172.0): `codex cloud exec`, `list`, `status`, `diff` and `apply`. A new task carries the text, the environment
+ * and the branch and nothing else (cloud-tasks-client/src/http.rs), so there is no model, effort or access to choose, and
+ * no command sends a task another message.
+ */
+export const LIST_EVENTS = 'mcp__claude-code-remote__list_events';
+const FILE = 'cloud-sessions.json'; export const MAX_CLOUD = 40; const MAX_ITEMS = 400; const PAGE = 100; const DIFF_LIMIT = 200_000; const KEEP_BYTES = 3_500_000;
+const item = z.union([z.object({ kind: z.enum(['user', 'assistant', 'note']), text: z.string(), at: z.string().nullable(), failed: z.literal(true).optional() }), z.object({ kind: z.literal('tool'), name: z.string(), input: z.string(), output: z.string().optional(), failed: z.literal(true).optional(), at: z.string().nullable() })]);
+const saved = z.object({ sessions: z.array(z.object({
+  id: z.uuid(), engine: z.enum(['claude', 'codex']), remote: z.string(), url: z.string(), directory: z.string(), profileId: z.uuid().optional(), title: z.string(), createdAt: z.string(),
+  state: z.enum(['unknown', 'working', 'done', 'failed']), checkedAt: z.string().nullable(), unread: z.boolean(), items: z.array(item), first: z.string().optional(), last: z.string().optional(), earlier: z.boolean().optional(),
+  model: z.string().optional(), effort: z.string().optional(), asked: z.object({ model: z.string().optional(), effort: z.string().optional() }).optional(), level: z.enum(['plan', 'edits', 'auto']).optional(),
+  environment: z.string().optional(), diff: z.string().optional(), diffCut: z.boolean().optional() })).max(200) });
+
+export interface CloudDependencies {
+  root: string;
+  /** The CLI as found for this account, and the environment it runs in. */
+  engine: (engine: CloudEngine, profileId?: string) => Promise<{ found: DiscoveredEngine; env: Record<string, string> }>;
+  terminal: (file: string, args: string[], options: IPtyForkOptions) => IPty;
+  open: (url: string) => Promise<unknown>;
+  spawn?: typeof spawnChatProcess; stop?: typeof stopProcess; folder?: string; timeoutMs?: number; now?: () => Date;
+}
+interface Ran { code: number; out: string; err: string }
+/** A CLI's own words for what went wrong, on one line and never long. */
+const why = (text: string) => { const lines = stripVTControlCharacters(text).split(/\r?\n/).map((line) => line.trim()).filter((line) => /\w/.test(line)); return (lines.find((line) => /^error/i.test(line)) ?? lines.at(-1) ?? '').replace(/^error:\s*/i, '').slice(0, 300); };
+const NAME = { claude: 'Claude Code', codex: 'Codex' } as const;
+
+export class CloudSessionService {
+  private sessions: CloudSession[] | null = null; private busy = new Set<string>(); private stops = new Set<() => void>(); private closing = false;
+  constructor(private host: CloudDependencies) {}
+  /** A session is being started: the app is not restarted for an update in the middle of it. */
+  get starting() { return this.busy.has('start'); }
+  dispose() { this.closing = true; for (const stop of [...this.stops]) stop(); }
+
+  private list(): CloudSession[] { return this.sessions ??= load(this.host.root, FILE, saved, { sessions: [] }).sessions as CloudSession[]; }
+  private keep(next: CloudSession[]) {
+    // The file has a limit: the longest conversation gives up its oldest part first, which claude.ai still has. Where that part ended is not known, so it is not read again (`first`).
+    let kept = next.map((session) => session.items.length > MAX_ITEMS ? { ...session, items: session.items.slice(-MAX_ITEMS), first: undefined, earlier: true } : session);
+    const size = (session: CloudSession) => Buffer.byteLength(JSON.stringify(session));
+    for (let turn = 0; turn < 200 && kept.reduce((sum, session) => sum + size(session), 0) > KEEP_BYTES; turn++) {
+      const largest = kept.reduce((a, b) => size(b) > size(a) ? b : a);
+      kept = kept.map((session) => session !== largest ? session : session.items.length > 1 ? { ...session, items: session.items.slice(Math.ceil(session.items.length / 2)), first: undefined, earlier: true } : { ...session, items: [], diff: undefined, diffCut: true });
+    }
+    save(this.host.root, FILE, { sessions: kept }); this.sessions = kept;
+  }
+  private get(id: string) { const session = this.list().find((other) => other.id === id); if (!session) throw new HubError('CLOUD_GONE', 'Trace no longer lists that cloud session.'); return session; }
+  private put(id: string, patch: Partial<CloudSession>) { this.keep(this.list().map((session) => session.id === id ? { ...session, ...patch } : session)); }
+  private now() { return (this.host.now?.() ?? new Date()).toISOString(); }
+  /** One thing at a time for each session: two reads would add the same events twice. */
+  private async alone<T>(key: string, run: () => Promise<T>): Promise<T> {
+    if (this.closing) throw new HubError('HOST_CLOSING', 'Trace is closing.');
+    if (this.busy.has(key)) throw new HubError('CLOUD_BUSY', key === 'start' ? 'Another cloud session is being started. Try again in a moment.' : 'Trace is still working with that session. Try again in a moment.');
+    this.busy.add(key); try { return await run(); } finally { this.busy.delete(key); }
+  }
+
+  async request(payload: unknown): Promise<CloudSessions> {
+    const parsed = cloudRequestSchema.safeParse(payload); if (!parsed.success) throw new HubError('INVALID_REQUEST', 'That request for a cloud session could not be read. Check what you typed: a message can be up to 20,000 characters.');
+    const request = parsed.data; const all = (more: Partial<CloudSessions> = {}): CloudSessions => ({ cloud: this.list(), ...more });
+    switch (request.action) {
+      case 'cloud-list': return all();
+      case 'cloud-start': return all({ id: await this.alone('start', () => this.startClaude(request)) });
+      case 'cloud-start-codex': return all({ id: await this.alone('start', () => this.startCodex(request)) });
+      case 'cloud-add': return all({ id: this.add(request) });
+      case 'cloud-check': await this.alone(request.id, () => this.check(this.get(request.id))); return all();
+      case 'cloud-earlier': await this.alone(request.id, () => this.earlier(this.get(request.id))); return all();
+      case 'cloud-send': await this.alone(request.id, async () => { const session = this.claude(request.id); await this.say(session, request.text); this.put(session.id, { state: 'working' }); }); return all();
+      case 'cloud-model': await this.alone(request.id, () => this.change(this.claude(request.id), request.model, request.effort)); return all();
+      case 'cloud-apply': return all({ said: await this.alone(request.id, () => this.apply(this.get(request.id))) });
+      case 'cloud-seen': if (this.get(request.id).unread) this.put(request.id, { unread: false }); return all();
+      case 'cloud-rename': this.get(request.id); this.put(request.id, { title: request.title }); return all();
+      // The address is made from the ID again, never taken from the file.
+      case 'cloud-open': { const { engine, remote } = this.get(request.id); await this.host.open(cloudUrl(engine, remote)); return all(); }
+      case 'cloud-remove': this.get(request.id); this.keep(this.list().filter((session) => session.id !== request.id)); return all();
+    }
+  }
+
+  private claude(id: string) { const session = this.get(id); if (session.engine !== 'claude') throw new HubError('CLOUD_CODEX', 'Codex takes no further messages for a cloud task from its command line. Go on with it on chatgpt.com, or start a new one.'); return session; }
+  private room() { if (this.list().length >= MAX_CLOUD) throw new HubError('CLOUD_LIMIT', `Trace lists at most ${MAX_CLOUD} cloud sessions. Remove one you no longer need: it stays with Claude or Codex.`); }
+  private async found(engine: CloudEngine, profileId?: string) {
+    const { found, env } = await this.host.engine(engine, profileId); const { executable, info } = found;
+    if (!executable || !info.available) throw new HubError('ENGINE_UNAVAILABLE', info.error ?? `${NAME[engine]} was not found on this computer.`);
+    if (engine === 'claude' ? !info.supportsCloud : !info.supportsCloudTasks) throw new HubError('CLOUD_UNAVAILABLE', `This version of ${NAME[engine]} has no cloud sessions. Update it, then try again.`);
+    return { file: executable.file, args: executable.prefixArgs, env: { ...env, ...executable.extraEnv } };
+  }
+  private add(request: { link: string; directory: string; profileId?: string; profiles?: { claude?: string; codex?: string } }): string {
+    const named = readCloudLink(request.link); if (!named) throw new HubError('CLOUD_LINK', 'That is not the address or ID of a cloud session. Copy the link from claude.ai/code or chatgpt.com/codex.');
+    const known = this.list().find((session) => session.engine === named.engine && session.remote === named.remote); if (known) return known.id;
+    const profileId = request.profiles ? request.profiles[named.engine] : request.profileId;
+    return this.made({ ...named, directory: directory(request.directory), ...(profileId ? { profileId } : {}), title: named.engine === 'claude' ? 'Claude Code session' : 'Codex task', state: 'unknown' });
+  }
+  private made(session: Pick<CloudSession, 'engine' | 'remote' | 'directory' | 'title' | 'state'> & Partial<CloudSession>): string {
+    this.room(); const id = randomUUID();
+    this.keep([...this.list(), { items: [], checkedAt: null, unread: false, ...session, id, url: cloudUrl(session.engine, session.remote), createdAt: this.now() }]); return id;
+  }
+
+  private async startClaude(request: { task: string; model?: string; effort?: string; level: 'plan' | 'edits' | 'auto'; directory: string; profileId?: string }): Promise<string> {
+    this.room(); const cwd = directory(request.directory); const cli = await this.found('claude', request.profileId);
+    const mode = { plan: 'plan', edits: 'acceptEdits', auto: 'auto' }[request.level];
+    // The task is one argument, joined with `=`: one that starts with a dash is still the task, and one that is an ID or a link starts nothing.
+    if (readCloudLink(request.task)) throw new HubError('CLOUD_LINK', 'That is a session you already have. Use “Add a session you already started”.');
+    const args = [...cli.args, ...(request.model ? ['--model', request.model] : []), ...(request.effort ? ['--effort', request.effort] : []), '--permission-mode', mode, `--cloud=${request.task}`];
+    const shown = await this.inTerminal(cli.file, args, { cwd, env: cli.env });
+    const made = /Created cloud session: ([^\r\n]*)/.exec(shown); const remote = /session_[A-Za-z0-9]{8,80}/.exec(made ? shown.slice(made.index) : '')?.[0];
+    if (!remote) throw new HubError('CLOUD_START', `Claude Code did not start the session. ${why(shown) || 'It gave no reason.'}`);
+    return this.made({ engine: 'claude', remote, directory: cwd, ...(request.profileId ? { profileId: request.profileId } : {}), title: made![1].trim().slice(0, 100) || titleLine(request.task), state: 'working', level: request.level, ...(request.model ? { model: request.model } : {}), ...(request.effort ? { effort: request.effort } : {}),
+      items: [{ kind: 'user', text: request.task, at: this.now() }] });
+  }
+  private async startCodex(request: { task: string; environment: string; directory: string; profileId?: string }): Promise<string> {
+    this.room(); const cwd = directory(request.directory);
+    // `-`: the task comes by standard input, where no other program on the computer sees it.
+    const ran = await this.run('codex', request.profileId, ['cloud', 'exec', '--env', request.environment, '-'], { stdin: request.task, cwd });
+    const remote = /task_[A-Za-z0-9_]{4,120}/.exec(ran.out)?.[0];
+    if (!remote) throw new HubError('CLOUD_START', `Codex did not start the task. ${why(ran.err || ran.out) || 'It gave no reason.'}`);
+    return this.made({ engine: 'codex', remote, directory: cwd, ...(request.profileId ? { profileId: request.profileId } : {}), title: titleLine(request.task), state: 'working', environment: request.environment, items: [{ kind: 'user', text: request.task, at: this.now() }] });
+  }
+
+  private async check(session: CloudSession): Promise<void> {
+    if (session.engine === 'codex') return this.checkCodex(session);
+    let { items, first, last, earlier } = session; let state = session.state; let replied = false; const fresh: CloudItem[] = [];
+    for (let turn = 0; turn < 5; turn++) {
+      const page = await this.read(session, last ? { after_id: last } : {}); const start = !last;
+      // The first page read is the newest one, and holds the task Trace itself wrote down when it started it.
+      if (start) { items = page.items; first = page.first; earlier = page.more; } else items = joinItems(items, page.items);
+      fresh.push(...page.items); if (page.state) state = page.state; if (page.last) last = page.last;
+      if (start || !page.more) break;
+    }
+    replied = fresh.some((one) => one.kind === 'assistant') && state !== 'working';
+    this.put(session.id, { items, first, last, earlier, state: state === 'unknown' ? 'done' : state, checkedAt: this.now(), /* One added by its link has all it says read before. */ unread: session.unread || (replied && session.state !== 'unknown'), ...this.confirmed(session, fresh) });
+  }
+  /** A change of model or effort counts once Claude Code says it took it. */
+  private confirmed(session: CloudSession, fresh: CloudItem[]): Partial<CloudSession> {
+    if (!session.asked) return {}; const asked = { ...session.asked }; const now: Partial<CloudSession> = {};
+    for (const one of fresh) if (one.kind === 'note') {
+      if (MODEL_SET.test(one.text) && asked.model) { now.model = asked.model; delete asked.model; }
+      if (MODEL_REFUSED.test(one.text)) delete asked.model;
+      if (EFFORT_SET.test(one.text) && asked.effort) { now.effort = asked.effort; delete asked.effort; }
+    }
+    return { ...now, asked: asked.model || asked.effort ? asked : undefined };
+  }
+  private async earlier(session: CloudSession): Promise<void> {
+    if (session.engine !== 'claude' || !session.earlier) return; const long = () => new HubError('CLOUD_LONG', 'This conversation is longer than Trace keeps. Read its start on claude.ai.');
+    if (!session.first) throw long(); const page = await this.read(session, { before_id: session.first });
+    // The oldest are dropped first when the list is full, so what was just asked for is shown only while there is room.
+    if (session.items.length + page.items.length > MAX_ITEMS) throw long();
+    this.put(session.id, { items: joinItems(page.items, session.items), first: page.first ?? session.first, earlier: page.more });
+  }
+  /** One page of a Claude Code session, word for word as the tool gave it. */
+  private async read(session: CloudSession, at: { after_id?: string; before_id?: string }): Promise<CloudPage> {
+    const input = { session_id: session.remote, limit: PAGE, ...at }; let call: string | null = null; let result: { text: string; failed: boolean } | null = null; let rest = '';
+    const ran = await this.run('claude', session.profileId, ['-p', '--model', 'haiku', '--effort', 'low', '--max-turns', '3', '--allowedTools', LIST_EVENTS, '--permission-mode', 'dontAsk', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--output-format', 'stream-json', '--verbose',
+      '--system-prompt', 'You call the one tool you are asked for, once. Find it with ToolSearch first if you must.'], {
+      stdin: `Call ${LIST_EVENTS} once with exactly this input, then stop: ${JSON.stringify(input)}`,
+      onOut: (data) => {
+        rest += data; const lines = rest.split('\n'); rest = lines.pop() ?? '';
+        for (const line of lines) {
+          let event: { type?: string; message?: { content?: unknown } }; try { event = JSON.parse(line); } catch { continue; }
+          for (const block of Array.isArray(event.message?.content) ? event.message.content as Record<string, any>[] : []) {
+            // Only this session's, and only at the place asked for: a page from elsewhere would be shown as this conversation.
+            if (event.type === 'assistant' && block.type === 'tool_use' && block.name === LIST_EVENTS && block.input?.session_id === session.remote && block.input?.after_id === at.after_id && block.input?.before_id === at.before_id) call = String(block.id);
+            if (event.type === 'user' && block.type === 'tool_result' && call && block.tool_use_id === call) {
+              result = { text: typeof block.content === 'string' ? block.content : Array.isArray(block.content) ? block.content.map((part: { text?: unknown }) => typeof part?.text === 'string' ? part.text : '').join('\n') : '', failed: block.is_error === true };
+              return true;
+            }
+          }
+        }
+        return false;
+      } });
+    const got = result as { text: string; failed: boolean } | null;
+    if (!got) throw new HubError('CLOUD_READ', `Claude Code could not read the session. ${why(ran.err) || 'Check that this account is signed in with claude.ai and Claude Code is up to date, or open the session on claude.ai.'}`);
+    if (got.failed) throw new HubError('CLOUD_READ', /not found/i.test(got.text) ? 'Claude has no such session on this account. It may have been deleted, or belong to another account.' : `Claude Code could not read the session. ${why(got.text)}`);
+    const page = readEvents(got.text);
+    if (!page.last && !/^\[no messages on this page\]$/m.test(got.text)) throw new HubError('CLOUD_READ', 'Claude Code gave the session in a form this version of Trace cannot read. Open it on claude.ai, and look for a Trace update.');
+    return page;
+  }
+  private async say(session: CloudSession, text: string): Promise<void> {
+    const ran = await this.run('claude', session.profileId, ['-p', '--cloud', session.remote, '--output-format', 'json'], { stdin: text });
+    let answer: { ok?: unknown; error?: unknown } | null = null; try { answer = JSON.parse(ran.out.trim()); } catch { /* Not its answer. */ }
+    if (answer?.ok !== true) throw new HubError('CLOUD_SEND', `The message did not reach the session. ${why(typeof answer?.error === 'string' ? answer.error : ran.err || ran.out)}`.trim());
+  }
+  private async change(session: CloudSession, model?: string, effort?: string): Promise<void> {
+    const ask = (more: { model?: string; effort?: string }) => { const now = this.get(session.id).asked; this.put(session.id, { asked: { ...now, ...more } }); };
+    if (model) { await this.say(session, `/model ${model}`); ask({ model }); }
+    if (effort) { await this.say(session, `/effort ${effort}`); ask({ effort }); }
+  }
+
+  private async checkCodex(session: CloudSession): Promise<void> {
+    const listed = await this.run('codex', session.profileId, ['cloud', 'list', '--json', '--limit', '20']);
+    const row = z.object({ tasks: z.array(z.object({ id: z.string(), title: z.string().catch(''), status: z.string().catch(''), environment_label: z.string().nullish().catch(null) }).passthrough()) }).safeParse((() => { try { return JSON.parse(listed.out); } catch { return null; } })());
+    const task = row.success ? row.data.tasks.find((one) => one.id === session.remote) : undefined; let status = task?.status.toLowerCase() ?? '';
+    // An older task is not in the list: its own status line says it ("[READY] Title").
+    if (!task) { const own = await this.run('codex', session.profileId, ['cloud', 'status', session.remote]); const line = /^\[(\w+)\] ?(.*)$/m.exec(stripVTControlCharacters(own.out)); if (!line) throw new HubError('CLOUD_READ', `Codex could not read the task. ${why(own.err || own.out || listed.err)}`.trim()); status = line[1].toLowerCase(); }
+    const state = status === 'ready' || status === 'applied' ? 'done' : status === 'error' ? 'failed' : 'working'; let patch: Partial<CloudSession> = {};
+    if (state === 'done') { const ran = await this.run('codex', session.profileId, ['cloud', 'diff', session.remote]); patch = ran.code === 0 ? { diff: ran.out.slice(0, DIFF_LIMIT), diffCut: ran.out.length > DIFF_LIMIT } : { diff: undefined, diffCut: false }; }
+    this.put(session.id, { state, checkedAt: this.now(), unread: session.unread || (state !== 'working' && session.state === 'working'), ...(session.title === 'Codex task' && task?.title ? { title: task.title.slice(0, 100) } : {}), ...(!session.environment && task?.environment_label ? { environment: task.environment_label } : {}), ...patch });
+  }
+  private async apply(session: CloudSession): Promise<string> {
+    if (session.engine !== 'codex') throw new HubError('CLOUD_APPLY', 'Only a Codex task’s changes are applied. Continue a Claude Code session on this computer instead.');
+    const ran = await this.run('codex', session.profileId, ['cloud', 'apply', session.remote], { cwd: directory(session.directory) });
+    const said = why(ran.out); if (ran.code !== 0) throw new HubError('CLOUD_APPLY', `Codex could not apply all of it. ${said || why(ran.err)}`.trim());
+    return said;
+  }
+
+  /** Runs a CLI to its end, or until `onOut` says it has what it needs. */
+  private async run(engine: CloudEngine, profileId: string | undefined, args: string[], options: { stdin?: string; cwd?: string; onOut?: (data: string) => boolean } = {}): Promise<Ran> {
+    const cli = await this.found(engine, profileId); if (this.closing) throw new HubError('HOST_CLOSING', 'Trace is closing.');
+    let child: ChatProcess; try { child = (this.host.spawn ?? spawnChatProcess)(cli.file, [...cli.args, ...args], { cwd: options.cwd ?? this.host.folder ?? os.tmpdir(), env: cli.env }); } catch { throw new HubError('CLOUD_CLI', `${NAME[engine]} could not be started.`); }
+    let out = ''; let err = ''; let ended = false; let late = false;
+    return new Promise<Ran>((resolve, reject) => {
+      let exited!: () => void; const exit = new Promise<void>((done) => { exited = done; });
+      const stop = () => { void (this.host.stop ?? stopProcess)(child, exit).catch(() => {}); };
+      const end = (code: number) => { if (ended) return; ended = true; clearTimeout(timer); if (late) reject(new HubError('CLOUD_SLOW', `${NAME[engine]} did not answer in time. Check the connection, then try again.`)); else resolve({ code, out, err }); };
+      const timer = setTimeout(() => { late = true; stop(); end(1); }, this.host.timeoutMs ?? 90_000); timer.unref?.(); this.stops.add(stop);
+      child.onData((data) => { if (ended) return; out = (out + data).slice(-8_000_000); if (options.onOut?.(data)) { stop(); end(0); } });
+      child.onStderr((data) => { err = (err + data).slice(-20_000); });
+      child.onExit(({ exitCode }) => { this.stops.delete(stop); exited(); end(exitCode); });
+      if (options.stdin !== undefined) child.write(options.stdin); child.end?.();
+    });
+  }
+  /**
+   * Starts a session in a terminal nobody sees and gives back what it wrote. Wide, so an address is never broken over two
+   * lines. A question about trusting the folder is the person's to answer: the start ends there and says where to.
+   */
+  private inTerminal(file: string, args: string[], options: { cwd: string; env: Record<string, string> }): Promise<string> {
+    let pty: IPty; try { pty = this.host.terminal(file, args, { name: 'xterm-256color', cols: 500, rows: 50, cwd: options.cwd, env: { ...options.env, TERM: 'xterm-256color' } }); } catch { throw new HubError('CLOUD_CLI', 'Claude Code could not be started.'); }
+    return new Promise((resolve, reject) => {
+      let shown = ''; let ended = false; let exited!: () => void; const exit = new Promise<void>((done) => { exited = done; });
+      const stop = () => { void (this.host.stop ?? stopProcess)(pty, exit).catch(() => {}); };
+      const end = (error?: HubError) => { if (ended) return; ended = true; clearTimeout(timer); if (error) reject(error); else resolve(shown); };
+      const timer = setTimeout(() => { stop(); end(new HubError('CLOUD_SLOW', 'Claude Code did not say in time that the session started. Look on claude.ai/code before you try again: it may be there.')); }, this.host.timeoutMs ?? 120_000); timer.unref?.(); this.stops.add(stop);
+      pty.onData((data) => {
+        shown = stripVTControlCharacters((shown + data).slice(-100_000));
+        // Once the session is made, its own title may well speak of trust.
+        if (!/Created cloud session:/.test(shown) && /do you trust|trust this folder|trust the (?:files|contents)/i.test(shown)) { stop(); end(new HubError('CLOUD_TRUST', `Claude Code wants to know first whether you trust ${path.basename(options.cwd)}. Open a Claude Code terminal in this project, answer it there, and start the cloud session again.`)); }
+      });
+      pty.onExit(() => { this.stops.delete(stop); exited(); end(); });
+    });
+  }
+}

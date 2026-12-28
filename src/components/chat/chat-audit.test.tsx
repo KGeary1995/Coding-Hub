@@ -80,6 +80,7 @@ describe('request links are worked out once for each version of a thread (P1)', 
 describe('an empty conversation (I4)', () => {
   it('names the agent in a chat, everyone at a Round Table', () => {
     expect(emptyThread('Claude', true, null).line).toContain('Ask Claude about this project'); expect(emptyThread('Claude', true, 'Claude Code and Codex').line).toContain('Ask Claude Code and Codex about this project');
+    expect(emptyThread('Claude', true, null, true).line).toContain('has the whole conversation from the cloud'); expect(emptyThread('Claude', false, null, true).title).toBe('Claude is not running');
     expect(emptyThread('Claude', false, 'all 3 agents')).toEqual({ title: 'Claude is not running', line: 'Start the channel to chat with Claude in this folder.' });
   });
 });

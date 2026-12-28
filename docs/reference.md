@@ -10,6 +10,20 @@ In a fresh desktop terminal channel, choose the root of a trusted Git project an
 
 **Run with network** allows external requests. **Run offline** disables the container network, so hosted models cannot answer. Trace copies the latest commit, including committed secrets. Staged, unstaged and untracked work stays on the computer. No host folder is mounted. Edits to the copy disappear on exit. The terminal has a four-hour limit. A regular start uses the local CLI.
 
+## Cloud sessions (1.121.0)
+
+A cloud session runs on the agent maker's computers and keeps going with yours off. Choose **New channel**, write the job, and set **Where it works** to **In the cloud**. The session is listed under its project with a small cloud.
+
+- **Claude Code** opens as a conversation. Choose its access (Plan only, Allow edits or Auto), model and effort at the start. Later you can write to it and change its model and effort. Its access changes only on claude.ai: the button opens it there. With **Allow edits** it also runs commands without asking. **Continue on this Mac** (or PC) opens a chat here with the whole conversation, in its own copy of the project.
+- **Codex** opens as a task with its changes. Enter the environment you set up on chatgpt.com/codex; its model, effort and access are the environment's. **Apply** puts its changes into the project folder. It takes no further messages from Trace.
+- **Gemini** opens its remote agent in a terminal, with the model and access chosen, after Trace asks you once more. It sees its remote project's files, not this folder's.
+
+Claude Code and Codex work on a copy from GitHub, so push first what they should see. Without a GitHub repository, Claude Code may upload the project, with changes you have not committed. Keep secrets out of the job's text. Files and pictures cannot be sent to the cloud from Trace.
+
+Trace does not follow a session live. It reads it a few times after you ask something, until it has answered, and when you choose **Check now**. Each read of a Claude Code session uses a little of your plan and is not counted in Usage. If Claude Code wants to know whether you trust the folder, answer it in a Claude Code terminal in that project, then start again.
+
+**Add a session you already started** on the start screen lists one by its link or ID. **Remove from Trace** takes it off the list and leaves it with Claude or OpenAI. The list stays on this computer: it is not in backups, sync, or on your phone. How it works: [cloud-sessions.md](cloud-sessions.md).
+
 ## Cloud terminals (1.91.0 preview)
 
 Use a fresh **Terminal** channel on the desktop. Open its **Engine settings → Cloud terminal**, select a new session or resume by ID, then choose **Review cloud launch**. Check the account, local working folder and cloud destination in the system dialog. Cancel leaves the channel stopped. Regular **Start** always opens locally.
@@ -833,6 +847,7 @@ All runtime data is outside the source folder, normally `C:\Users\<you>\.coding-
 | `host-health.json` | The last 100 lifecycle events (starts, stops, crashes) and, from this version, the last 200 moments Trace stopped responding (main process or window); see [troubleshooting](troubleshooting.md#trace-stops-responding-for-a-moment) |
 | `preferences.json` | Drive folder, terminal font size, price rates, sync switch, your own Round Table presets (kept on this computer, not synced) |
 | `machine.json`, `device-sync.json` | This computer's sync identity and name, and what was last synced between computers |
+| `cloud-sessions.json` | The cloud sessions listed in the sidebar and what was read of them. Not in backups |
 | `worktrees.json`, `worktrees/<uuid>/` | Managed isolated branches and working folders, and the seats' copies of a Round Table where everyone does their part |
 | `worktree-setup.json` | Each project's own setup for new worktrees: files to copy and a command |
 | `pr-watch.json` | Task pull requests being watched: what Trace has said about each (so a restart does not say it again), its last commit, and whether it was merged or closed and cleaned up |

@@ -16,7 +16,7 @@ describe('Remove from sidebar', () => {
   it('says why a project cannot go yet', () => {
     expect(keptBy([], false, 1)).toBeNull(); expect(keptBy([channel('a')], false, 2)).toBeNull();
     expect(keptBy([channel('a', { status: 'running' })], false, 2)).toBe('Stop its channels first'); expect(keptBy([channel('a', { status: 'starting' })], false, 2)).toBe('Stop its channels first');
-    expect(keptBy([], true, 1)).toContain('bots'); expect(keptBy([channel('a'), channel('b')], false, 2)).toContain('only channels');
+    expect(keptBy([], true, 1)).toContain('bots'); expect(keptBy([], false, 1, true)).toContain('cloud sessions'); expect(keptBy([channel('a'), channel('b')], false, 2)).toContain('only channels');
   });
   it('closes the open project with no channels, the next one opening in its place, and Undo opens it again', async () => {
     expect(await removeProject({ name: 'site', directory: '/site', channels: [] }, '/other')).toBe(true); expect(root()).toBe('/other'); expect(useSidebar.getState().project).toBeNull(); expect(host.closeChannel).not.toHaveBeenCalled();

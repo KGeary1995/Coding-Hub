@@ -11,7 +11,9 @@ const codexTask = z.discriminatedUnion('job', [
 export const cloudTerminalSchema = z.discriminatedUnion('engine', [
   z.object({ engine: z.literal('claude'), action: z.literal('create'), task: text.refine(value => !/^(?:session_|https?:)/i.test(value)) }).strict(),
   z.object({ engine: z.literal('codex'), environment: id.optional(), session: z.uuid().optional() }).strict().refine(value => !value.session || !value.environment),
-  z.object({ engine: z.literal('gemini'), project: text.max(128).optional(), session: id.optional(), newProject: z.literal(true).optional() }).strict()
+  z.object({ engine: z.literal('gemini'), project: text.max(128).optional(), session: id.optional(), newProject: z.literal(true).optional(),
+    model: z.string().max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/() -]*$/).optional(), effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(), /** Remote agents take no Auto. */ level: z.enum(['plan', 'edits']).optional(),
+    /** Its first message. It goes as `--prompt-interactive=…`, so it may start with a dash and have several lines. */ prompt: z.string().trim().min(1).max(20_000).refine(value => !value.includes('\0')).optional() }).strict()
     .refine(value => !value.newProject || (!value.project && !value.session)),
 ]).or(codexTask).or(z.object({ engine: z.literal('claude'), action: z.literal('attach'), session: z.string().regex(/^session_[a-zA-Z0-9_-]{1,120}$/) }).strict());
 
@@ -25,6 +27,6 @@ export function cloudDestination(cloud: CloudTerminal): string {
     return (cloud.job === 'diff' ? 'Show changes for ' : 'Check status of ') + cloud.session;
   }
   if (cloud.engine === 'codex') return cloud.session ? 'Session ' + cloud.session : 'Environment ' + (cloud.environment || 'chosen by Codex');
-  if (cloud.newProject) return 'New remote project named after the local folder\nNew conversation';
-  return ['Project ' + (cloud.project || 'chosen by Antigravity'), cloud.session ? 'Conversation ' + cloud.session : 'New conversation'].join('\n');
+  return [cloud.newProject ? 'New remote project named after the local folder' : 'Project ' + (cloud.project || 'chosen by Antigravity'), cloud.session ? 'Conversation ' + cloud.session : 'New conversation',
+    ...(cloud.model ? ['Model ' + cloud.model] : []), ...(cloud.effort ? ['Effort ' + cloud.effort] : []), ...(cloud.level ? [cloud.level === 'plan' ? 'Plan only' : 'Allow edits'] : []), ...(cloud.prompt ? ['Task\n' + (cloud.prompt.length > 600 ? cloud.prompt.slice(0, 600) + '…' : cloud.prompt)] : [])].join('\n');
 }

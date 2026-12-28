@@ -13,6 +13,7 @@ import '@xterm/xterm/css/xterm.css';
 import './ui.css';
 import './shell.css';
 import './styles/sidebar.css';
+import './styles/cloud.css';
 import './tile.css';
 import './styles/chat.css';
 import './styles/linked.css';

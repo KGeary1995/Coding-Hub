@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Cloud } from 'lucide-react';
 import { engineOffered } from '../../../shared/engine-use';
 import { saysNothing } from '../../../shared/channel-name';
 import type { Session } from '../../../shared/types';
@@ -47,7 +48,7 @@ export function ChannelRow({ session, project, detail, since }: { session: Sessi
   return <><div className="tr-side-line" {...menu.line}><button type="button" {...menu.row} className={`tr-side-row ${project === undefined ? 'one' : ''} ${state === 'waiting' || state === 'done' || state === 'failed' ? 'unread' : ''}`} data-channel={session.id} data-state={marked ? 'finished' : state} aria-current={current ? 'page' : undefined} title={[`CH${number} · ${title}`, [who, ago].filter(Boolean).join(' · '), detail].filter(Boolean).join('\n')} onClick={() => openChannel(session.id)}>
     {mark}
     <span className="tr-side-title">{title}</span>
-    {project === undefined ? <span className="tr-side-end">{account && profileId && <span className="tr-side-who">{account}</span>}{word ? <span className={`tr-side-word ${marked ? 'finished' : state} ${state === 'working' ? engine : ''}`}>{word}</span> : ago && <span className="tr-side-when">{ago}</span>}<span className="tr-sr-only">{who}</span></span>
+    {project === undefined ? <span className="tr-side-end">{session.cloud && session.status === 'running' && <><Cloud className="tr-side-cloud" size={14} aria-hidden="true" /><span className="tr-sr-only">In the cloud</span></>}{account && profileId && <span className="tr-side-who">{account}</span>}{word ? <span className={`tr-side-word ${marked ? 'finished' : state} ${state === 'working' ? engine : ''}`}>{word}</span> : ago && <span className="tr-side-when">{ago}</span>}<span className="tr-sr-only">{who}</span></span>
       : <span className="tr-side-meta">{state === 'failed' && <span className="tr-side-word failed">Failed</span>}<span className="tr-side-who">{[project, detail].filter(Boolean).join(' · ')}</span>{ago && <span className="tr-side-when">{ago}</span>}<span className="tr-sr-only">{who}</span></span>}
   </button>{menu.dots}</div>{menu.popup}</>;
 }

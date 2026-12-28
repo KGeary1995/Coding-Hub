@@ -4,11 +4,14 @@ import { BellRing, Bot, ChevronRight, CircleHelp, Coins, Ellipsis, FolderPlus, L
 import { botTeams, teamDoing, teamKey, type BotTeam } from '../../../shared/bot-teams';
 import { isDefaultTitle } from '../../../shared/channel-name';
 import { remoteChannelState, STATE_WORDS } from '../../../shared/channel-state';
+import type { CloudSession } from '../../../shared/cloud-sessions';
 import type { LinkedComputer, RemoteChannel } from '../../../shared/remote';
 import type { Session } from '../../../shared/types';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import { channelsOf, placesUsed, useWorkspaceStore } from '../../state/workspace-store';
 import { refreshClaudeProfiles } from '../../state/account-store';
+import { useCloudSessions } from '../../runtime/cloud-sessions';
+import { cloudHome, useCloudStore } from '../../state/cloud-store';
 import { useBotChats } from '../../state/bot-chats';
 import { useBotRooms } from '../../state/bot-rooms';
 import { selectTeam, shownBots, useBotStore } from '../../state/bot-store';
@@ -16,7 +19,7 @@ import { dollars, useHubStore } from '../../state/hub-store';
 import { showLinkedChannel, useLinkedStore, waitingOn } from '../../state/linked-store';
 import { botsWaiting, waited } from '../../state/needs-you';
 import { buildProjects } from '../../state/project-list';
-import { folderName, refreshWorktrees, useWorktrees } from '../../state/projects';
+import { clean, folderName, refreshWorktrees, useWorktrees } from '../../state/projects';
 import { isSettingsView } from '../../state/settings-section';
 import { computerKey, movedProject, needRows, showGrid, showNew, sidebarGroups, stageOf, toggleFolded, toggleSidebar, toggleTucked, useSidebar, withOrder, type NeedRow, type SidebarGroup } from '../../state/sidebar';
 import { shownViews, useAdvanced } from '../../state/simple-mode';
@@ -27,6 +30,7 @@ import { focusSoon } from '../focus-return';
 import { CommandTrigger } from '../CommandMenu';
 import { keyCap, MAC } from '../platform';
 import { ChannelRow, ENGINE_NAME } from './ChannelRow';
+import { CloudRow } from './CloudRow';
 import { compact } from './compact';
 import { MenuButton, type MenuItem } from './MenuButton';
 import { goToNeed, useNeeds } from './NeedsYou';
@@ -71,21 +75,22 @@ const DRAGGED = 'application/x-trace-project';
  * `next`: the project that opens in this one's place when it is removed while it is the open one. `move` puts it before
  * another project, or last (null); `ends`: the projects it stands between. `drag`: it is being dragged, or where the one dragged would go.
  */
-function ProjectGroup({ group, team, next, move, ends, drag, onDrag }: { group: SidebarGroup; team?: BotTeam; next: string | null; move: (before: string | null) => void; ends: { up?: string; down?: string | null }; drag: '' | 'dragged' | 'drop-before' | 'drop-after'; onDrag: () => void }) {
+function ProjectGroup({ group, team, cloud, next, move, ends, drag, onDrag }: { group: SidebarGroup; team?: BotTeam; cloud: readonly CloudSession[]; next: string | null; move: (before: string | null) => void; ends: { up?: string; down?: string | null }; drag: '' | 'dragged' | 'drop-before' | 'drop-after'; onDrag: () => void }) {
   const { key, name, directory, live, finished, waiting } = group; const open = useSidebar((state) => !state.folded.includes(key)); const listed = useSidebar((state) => state.tucked.includes(key));
   // The line keeps the focus: the page loses it when a line changes places.
   const moved = (before: string | null) => () => { move(before); focusSoon(() => menu.row.ref.current); };
   const moves: ProjectMoves = { ...(ends.up !== undefined ? { up: moved(ends.up) } : {}), ...(ends.down !== undefined ? { down: moved(ends.down) } : {}) };
-  const menu = useRowMenu(name, (ask) => directory ? projectItems({ ...group, directory }, Boolean(team), next, moves, ask) : [], true);
+  const menu = useRowMenu(name, (ask) => directory ? projectItems({ ...group, directory }, Boolean(team), cloud.length > 0, next, moves, ask) : [], true);
   // With nothing in it there is nothing to fold: its name starts its first channel, as its + does.
-  const empty = Boolean(directory) && !live.length && !waiting && !finished.length && !team;
+  const empty = Boolean(directory) && !live.length && !waiting && !finished.length && !team && !cloud.length; const count = live.length + waiting + cloud.length;
   return <section className={`tr-side-group ${empty ? 'empty' : ''} ${drag}`} data-project={name} data-group={directory ? key : undefined}>
     <div className="tr-side-head" {...(directory ? { ...menu.line, draggable: true, onDragStart: (event: DragEvent) => { event.dataTransfer.setData(DRAGGED, key); event.dataTransfer.effectAllowed = 'move'; onDrag(); } } : {})}><h3><button type="button" {...(directory ? menu.row : {})} className="tr-side-name" aria-expanded={empty ? undefined : open} title={empty ? `${directory}\nNo open channels. Click to start one.` : directory ?? 'Channels with no folder chosen'} onClick={() => { if (empty) showNew(directory); else toggleFolded(key); }}>{!empty && <ChevronRight size={14} aria-hidden="true" />}<span>{name}</span>{empty && <span className="tr-sr-only">, no open channels</span>}</button></h3>
-      {!open && live.length + waiting > 0 && <span className="tr-side-count" aria-label={`${live.length + waiting} open`}>{live.length + waiting}</span>}
+      {!open && count > 0 && <span className="tr-side-count" aria-label={`${count} open`}>{count}</span>}
       {directory && <>{menu.dots}<button type="button" className="icon-button" aria-label={`New channel in ${name}`} title={`New channel in ${name}`} onClick={() => showNew(directory)}><Plus size={16} aria-hidden="true" /></button></>}</div>{menu.popup}
     {open && !empty && <>{live.map((session) => <ChannelRow key={session.id} session={session} />)}
+      {cloud.map((session) => <CloudRow key={session.id} session={session} />)}
       {team && <BotsRow team={team} project={name} />}
-      {!live.length && (waiting > 0 || !team) && <p className="tr-side-none">{waiting ? 'Waiting for you, above' : 'No open channels'}</p>}
+      {!live.length && (waiting > 0 || (!team && !cloud.length)) && <p className="tr-side-none">{waiting ? 'Waiting for you, above' : 'No open channels'}</p>}
       {finished.length > 0 && <button type="button" className="tr-side-tucked" aria-expanded={listed} onClick={() => toggleTucked(key)}>{listed ? 'Hide finished' : `${finished.length} finished`}</button>}
       {listed && finished.map((session) => <ChannelRow key={session.id} session={session} />)}</>}
   </section>;
@@ -148,19 +153,21 @@ function SidebarStatus() {
  */
 export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onToggleExplorer: () => void }) {
   const { sessions, rootDirectory, activeView, setView, focused, computerId } = useWorkspaceStore(useShallow((state) => ({ sessions: state.sessions, rootDirectory: state.rootDirectory, activeView: state.activeView, setView: state.setView, focused: state.focusedSessionId, computerId: state.computerId })));
-  const channels = useMemo(() => channelsOf(sessions), [sessions]); const { finished, order, grid } = useSidebar(useShallow((state) => ({ finished: state.finished, order: state.order, grid: state.grid })));
-  const stage = stageOf(focused, channels, grid).kind; const here = activeView === 'workspace';
+  const channels = useMemo(() => channelsOf(sessions), [sessions]); const { finished, order, grid, cloud } = useSidebar(useShallow((state) => ({ finished: state.finished, order: state.order, grid: state.grid, cloud: state.cloud })));
+  const stage = stageOf(focused, channels, grid, cloud).kind; const here = activeView === 'workspace';
   const worktrees = useWorktrees((state) => state.list); useEffect(() => { void refreshWorktrees(); }, [channels.length]); useEffect(() => { void refreshClaudeProfiles(); }, []);
   // The times ("6 min") stay current.
   const [, tick] = useState(0); useEffect(() => { const timer = setInterval(() => { if (!document.hidden) tick((count) => count + 1); }, 60000); return () => clearInterval(timer); }, []);
   const recent = useHubStore((state) => state.preferences.recentProjects); const openedAt = useHubStore((state) => state.preferences.projectOpenedAt);
   // A project's bot team is found by its folder; one with no channel, and not among the recent projects, is listed for its bots.
   const bots = useBotStore((state) => state.data); const teams = useMemo(() => new Map(botTeams(bots.bots, bots.teams).flatMap((team) => team.directory && team.bots.length ? [[team.key, team] as const] : [])), [bots]);
-  const cards = useMemo(() => buildProjects({ rootDirectory, recent: [...(recent ?? []), ...[...teams.values()].map((team) => team.directory!)], openedAt: openedAt ?? {}, hidden: [], synced: [], worktrees, channels, tasks: [], usage: [] }), [rootDirectory, recent, teams, openedAt, worktrees, channels]);
+  // So is one with only cloud sessions, by the folder they were started from.
+  useCloudSessions(); const clouds = useCloudStore((state) => state.sessions); const cloudOf = useMemo(() => { const found = new Map<string, { directory: string; sessions: CloudSession[] }>(); for (const session of clouds) { const directory = cloudHome(session.directory, worktrees); const own = found.get(clean(directory)); if (own) own.sessions.push(session); else found.set(clean(directory), { directory, sessions: [session] }); } return found; }, [clouds, worktrees]);
+  const cards = useMemo(() => buildProjects({ rootDirectory, recent: [...(recent ?? []), ...[...teams.values()].map((team) => team.directory!), ...[...cloudOf.values()].map((own) => own.directory)], openedAt: openedAt ?? {}, hidden: [], synced: [], worktrees, channels, tasks: [], usage: [] }), [rootDirectory, recent, teams, cloudOf, openedAt, worktrees, channels]);
   const teamAt = (directory: string | null) => directory ? teams.get(teamKey({ kind: 'project', directory })) : undefined;
   const needs = needRows(useNeeds(), sessions, finished); const needing = new Set(needs.flatMap((row) => row.kind === 'channel' ? [row.id] : []));
   const there = new Set(needs.flatMap((row) => row.item.computerId && row.item.sessionId ? [row.item.sessionId] : []));
-  const groups = sidebarGroups(cards, channels, finished, needing, order, new Set(cards.flatMap((card) => teamAt(card.directory) ? [card.key] : []))); const names = new Map(cards.flatMap((card) => card.channels.map((session) => [session.id, card.name] as const)));
+  const groups = sidebarGroups(cards, channels, finished, needing, order, new Set(cards.flatMap((card) => teamAt(card.directory) || cloudOf.has(card.key) ? [card.key] : []))); const names = new Map(cards.flatMap((card) => card.channels.map((session) => [session.id, card.name] as const)));
   const keys = groups.map((group) => group.key).join('\n');
   useEffect(() => { const next = withOrder(useSidebar.getState().order, keys.split('\n')); if (next !== useSidebar.getState().order) useSidebar.setState({ order: next }); }, [keys]);
   // A project dragged by its name goes where the line shows: before the first project whose middle is under the pointer, or last.
@@ -175,7 +182,7 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
   useHealthWatch(); const level = useHealthLevel((state) => state.level);
   const views = shownViews(MORE_VIEWS, useAdvanced()); const page = views.find((item) => item.view === activeView);
   const more: MenuItem[] = [...views.map(({ view, label, icon: Icon }): MenuItem => ({ label, icon: <Icon size={16} aria-hidden="true" />, current: activeView === view, onSelect: () => go(view) })),
-    ...(here && stage !== 'new' ? [{ label: 'Show explorer', icon: <PanelLeft size={16} aria-hidden="true" />, role: 'menuitemcheckbox' as const, checked: explorer, onSelect: onToggleExplorer }] : []),
+    ...(here && stage !== 'new' && stage !== 'cloud' ? [{ label: 'Show explorer', icon: <PanelLeft size={16} aria-hidden="true" />, role: 'menuitemcheckbox' as const, checked: explorer, onSelect: onToggleExplorer }] : []),
     { label: 'Help and shortcuts', icon: <CircleHelp size={16} aria-hidden="true" />, current: activeView === 'help', onSelect: () => go('help') }];
   const settings = isSettingsView(activeView); const room = useRoom(); const other = computers.some((computer) => computer.connected); const full = `All ${MAX_CHANNELS} places are taken. Close a channel, or mark one finished.`;
   return <aside className="tr-sidebar" aria-label="Projects and channels">
@@ -194,7 +201,7 @@ export function Sidebar({ explorer, onToggleExplorer }: { explorer: boolean; onT
       onDragLeave={(event) => { if (drag && !event.currentTarget.contains(event.relatedTarget as Node | null)) setDrag({ key: drag.key }); }} onDrop={(event) => { if (!drag) return; event.preventDefault(); moveTo(drag.key, dropAt(event.clientY)); setDrag(null); }} onDragEnd={() => setDrag(null)}>
       <div className="tr-side-head tr-side-projects"><h2><a href="#projects" draggable={false} aria-current={activeView === 'projects' ? 'page' : undefined} title="All your projects, on this computer and your others" onClick={(event) => { event.preventDefault(); go('projects'); }}>Projects</a></h2>
         <button type="button" className="icon-button" aria-label="Open a project folder" title="Open a project folder" onClick={() => void openProjectFolder()}><FolderPlus size={16} aria-hidden="true" /></button></div>
-      {groups.map((group) => <ProjectGroup key={group.key} group={group} team={teamAt(group.directory)} next={groups.find((other) => other.directory && other.key !== group.key)?.directory ?? null} {...places(group.key)} />)}
+      {groups.map((group) => <ProjectGroup key={group.key} group={group} team={teamAt(group.directory)} cloud={cloudOf.get(group.key)?.sessions ?? []} next={groups.find((other) => other.directory && other.key !== group.key)?.directory ?? null} {...places(group.key)} />)}
       <span className="tr-sr-only" role="status">{placed}</span>
       <ComputersGroup computers={computers} current={activeView === 'computer' ? computerId : null} needing={there} />
     </nav>

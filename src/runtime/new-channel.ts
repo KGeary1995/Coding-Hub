@@ -36,7 +36,7 @@ const stored = () => { try { return localStorage.getItem(KEY); } catch { return 
 /** The files chosen on the start screen, by path: another computer needs what is in them. */
 export const chosenFiles = new Map<string, Blob>();
 /** The message being written on the start screen, what it is for, and where a start stands: kept while the person looks elsewhere. */
-export const useNewChannel = create<{ text: string; images: ChatImage[]; choice: NewChannelChoice; /** What is being done, while it starts. */ step: string; error: string; /** Its copy's setup, which can be skipped. */ settingUp: string | null; /** A copy made for a start that then failed: the next one uses it. */ tree: ManagedWorktree | null }>(() => ({ text: '', images: [], choice: readChoice(stored()), step: '', error: '', settingUp: null, tree: null }));
+export const useNewChannel = create<{ text: string; images: ChatImage[]; choice: NewChannelChoice; /** What is being done, while it starts. */ step: string; error: string; /** Its copy's setup, which can be skipped. */ settingUp: string | null; /** A copy made for a start that then failed: the next one uses it. */ tree: ManagedWorktree | null; /** It is to work in the cloud (cloud-sessions.ts): chosen each time, like Full access. */ cloud: boolean }>(() => ({ text: '', images: [], choice: readChoice(stored()), step: '', error: '', settingUp: null, tree: null, cloud: false }));
 export function choose(patch: Partial<NewChannelChoice>) {
   const choice = { ...useNewChannel.getState().choice, ...patch }; if (!levelsFor(choice.engine).includes(choice.level)) choice.level = 'edits';
   useNewChannel.setState({ choice }); try { localStorage.setItem(KEY, JSON.stringify(choice)); } catch { /* It lasts for this window. */ }
@@ -52,8 +52,8 @@ export function newChannelSession(choice: NewChannelChoice, text: string, direct
 }
 const statusOf = (id: string) => useWorkspaceStore.getState().sessions.find((session) => session.id === id);
 
-/** A copy of the project (a worktree) for one channel, its rules applied and its dependencies installed; what the agent is told of a setup that failed. */
-async function ownCopy(directory: string): Promise<{ tree: ManagedWorktree; note: string }> {
+/** A copy of the project (a worktree) for one channel, its rules applied and its dependencies installed; what the agent is told of a setup that failed. `rules`: not for a chat that goes on from the cloud (cloud-sessions.ts). */
+export async function ownCopy(directory: string, rules = true): Promise<{ tree: ManagedWorktree; note: string }> {
   const say = (step: string) => useNewChannel.setState({ step }); const kept = useNewChannel.getState().tree;
   let tree = kept && isRoot(kept.repository, directory) ? kept : null;
   if (!tree) {
@@ -61,19 +61,19 @@ async function ownCopy(directory: string): Promise<{ tree: ManagedWorktree; note
     if (!made.ok) throw new Error(`The copy could not be made: ${made.error.message}`);
     tree = made.value as ManagedWorktree; useNewChannel.setState({ tree });
   }
-  await setUpWorktree(tree.directory);
+  if (rules) await setUpWorktree(tree.directory);
   say('Installing what the copy needs…'); useNewChannel.setState({ settingUp: tree.id });
   try { const setup = await installWorktree(tree.id); return { tree, note: setupNote(setup) }; } finally { useNewChannel.setState({ settingUp: null }); }
 }
 
 const failed = (error: string) => { useNewChannel.setState({ step: '', error }); return false; };
 /** The message left the box. Written on meanwhile, the box keeps what was added: only the message as it was sent leaves it. Full access was for this one: the next is asked again. */
-function sent(text: string, images: ChatImage[]) {
-  chosenFiles.clear(); const after = useNewChannel.getState(); useNewChannel.setState({ step: '', error: '', tree: null, ...(after.text === text ? { text: '' } : {}), ...(after.images === images ? { images: [] } : {}) });
+export function sent(text: string, images: ChatImage[]) {
+  chosenFiles.clear(); const after = useNewChannel.getState(); useNewChannel.setState({ step: '', error: '', tree: null, cloud: false, ...(after.text === text ? { text: '' } : {}), ...(after.images === images ? { images: [] } : {}) });
   if (useNewChannel.getState().choice.level === 'full') choose({ level: 'edits' });
 }
 /** Whether the person still waits on the start screen: only then is the new channel shown to them. */
-const waiting = () => useWorkspaceStore.getState().activeView === 'workspace' && stageNow().kind === 'new';
+export const waiting = () => useWorkspaceStore.getState().activeView === 'workspace' && stageNow().kind === 'new';
 
 /**
  * Starts a channel from the start screen's message: in `directory` or its own copy, on the account and level chosen, and

@@ -7,6 +7,7 @@ import { STATE_WORDS, type ChannelState } from '../../shared/channel-state';
 import { channelDirectory, renameChannel } from './channel-names';
 import type { NeedsYouItem } from './needs-you';
 import type { ProjectCard } from './project-list';
+import { cloudHome, useCloudStore } from './cloud-store';
 import { clean, useWorktrees, within } from './projects';
 import { channelsOf, leadOf, useWorkspaceStore } from './workspace-store';
 
@@ -34,6 +35,7 @@ interface SidebarState extends Remembered {
   /** The window is too narrow for the sidebar to stand beside the page (App measures it). */ narrow: boolean;
   /** What the page shows is worth the whole window (another computer's screen): the sidebar lies over it too, as in a narrow one. */ whole: boolean;
   /** The changes beside a large channel. */ changes: boolean;
+  /** The cloud session the page shows (cloud-store.ts), while no channel is. */ cloud: string | null;
 }
 /** In a window this wide or less, in the page's own pixels, the sidebar is a drawer. */
 export const NARROW = 860;
@@ -48,18 +50,18 @@ export function readSidebar(saved: string | null): Remembered {
   return { shown: value.shown !== false, folded: texts(value.folded), tucked: texts(value.tucked), order: texts(value.order), finished: texts(value.finished), grid: value.grid === true, about: named(value.about), named: named(value.named), typed: texts(value.typed) };
 }
 const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
-export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, elsewhere: null, kind: 'chat', drawer: false, narrow: false, whole: false, changes: false }));
+export const useSidebar = create<SidebarState>(() => ({ ...readSidebar(stored()), project: null, elsewhere: null, kind: 'chat', drawer: false, narrow: false, whole: false, changes: false, cloud: null }));
 useSidebar.subscribe((state) => {
   const { shown, folded, tucked, order, finished, grid, about, named, typed } = state; const next = JSON.stringify({ shown, folded, tucked, order, finished, grid, about, named, typed });
   try { if (localStorage.getItem(KEY) !== next) localStorage.setItem(KEY, next); } catch { /* It lasts for this window. */ }
 });
 
-/** What the workspace shows: one channel large, every open one, or the start of a new one. */
-export type Stage = { kind: 'channel'; id: string } | { kind: 'grid' } | { kind: 'new' };
-export function stageOf(focused: string | null, channels: readonly Session[], grid: boolean): Stage {
-  return focused && channels.some((session) => session.id === focused) ? { kind: 'channel', id: focused } : grid ? { kind: 'grid' } : { kind: 'new' };
+/** What the workspace shows: one channel large, a cloud session, every open channel, or the start of a new one. */
+export type Stage = { kind: 'channel'; id: string } | { kind: 'cloud'; id: string } | { kind: 'grid' } | { kind: 'new' };
+export function stageOf(focused: string | null, channels: readonly Session[], grid: boolean, cloud: string | null = null): Stage {
+  return focused && channels.some((session) => session.id === focused) ? { kind: 'channel', id: focused } : cloud ? { kind: 'cloud', id: cloud } : grid ? { kind: 'grid' } : { kind: 'new' };
 }
-export const stageNow = (): Stage => { const state = useWorkspaceStore.getState(); return stageOf(state.focusedSessionId, channelsOf(state.sessions), useSidebar.getState().grid); };
+export const stageNow = (): Stage => { const state = useWorkspaceStore.getState(); return stageOf(state.focusedSessionId, channelsOf(state.sessions), useSidebar.getState().grid, useSidebar.getState().cloud); };
 /** The channels the grid shows: those not marked finished. */
 export const openChannels = (channels: Session[], finished: readonly string[]) => finished.length ? channels.filter((session) => !finished.includes(session.id)) : channels;
 
@@ -72,15 +74,21 @@ export function openChannel(id: string) {
   if (useSidebar.getState().narrow) useSidebar.setState({ changes: false });
   useWorkspaceStore.setState({ focusedSessionId: own }); toWorkspace();
 }
+/** One cloud session, large. */
+export function openCloud(id: string) { useSidebar.setState({ cloud: id }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace(); }
+// A channel shown takes the page from it, however it came to be shown.
+useWorkspaceStore.subscribe((state, previous) => { if (state.focusedSessionId && state.focusedSessionId !== previous.focusedSessionId && useSidebar.getState().cloud) useSidebar.setState({ cloud: null }); });
 /** Every open channel at once. */
-export function showGrid() { useSidebar.setState({ grid: true }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace(); }
+export function showGrid() { useSidebar.setState({ grid: true, cloud: null }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace(); }
 /** The channel on screen, or the one the person comes back to from a page like Usage. None on a linked computer's page: what is shown there is that computer's. */
 export const channelInView = (): Session | null => { const { sessions, focusedSessionId, activeView } = useWorkspaceStore.getState(); return activeView === 'computer' ? null : channelsOf(sessions).find((session) => session.id === focusedSessionId) ?? null; };
+/** The project of the cloud session in view, its copies' own folder where it has them. */
+function cloudProject(): string | null { const stage = stageNow(); const folder = stage.kind === 'cloud' && useWorkspaceStore.getState().activeView !== 'computer' ? useCloudStore.getState().sessions.find((session) => session.id === stage.id)?.directory : null; return folder ? cloudHome(folder, useWorktrees.getState().list) : null; }
 /** The start of a new channel, in `project` when one is named, else in the project of the channel in view: a project is this computer's. */
 export function showNew(project?: string | null) {
-  const { rootDirectory } = useWorkspaceStore.getState(); const session = project ? null : channelInView(); const at = project || (session && startProject(null, session, rootDirectory, useWorktrees.getState().list));
+  const { rootDirectory } = useWorkspaceStore.getState(); const session = project ? null : channelInView(); const at = project || cloudProject() || (session && startProject(null, session, rootDirectory, useWorktrees.getState().list));
   // The open project goes unnamed: opening another one then moves the start screen with it.
-  useSidebar.setState({ grid: false, kind: 'chat', ...(at ? { project: !project && isRoot(at, rootDirectory) ? null : at, elsewhere: null } : {}) }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace();
+  useSidebar.setState({ grid: false, cloud: null, kind: 'chat', ...(at ? { project: !project && isRoot(at, rootDirectory) ? null : at, elsewhere: null } : {}) }); useWorkspaceStore.setState({ focusedSessionId: null }); toWorkspace();
 }
 /** Runs what adds a channel and shows the new one: large, or in the grid when that is what the person looks at. Its id, or null when none was added. */
 export function showAdded(add: () => void): string | null {

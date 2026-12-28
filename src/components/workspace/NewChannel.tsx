@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowUp, Bot, Copy, Folder, Paperclip, LoaderCircle, MessageSquare, Monitor, ShieldCheck, SquareChevronRight, UsersRound, X } from 'lucide-react';
+import { ArrowUp, Bot, Cloud, Copy, Folder, Info, Link2, Server, Paperclip, LoaderCircle, MessageSquare, Monitor, ShieldCheck, SquareChevronRight, UsersRound, X } from 'lucide-react';
 import { DEFAULT_ACCOUNT } from '../../../shared/accounts';
 import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
 import type { PermissionLevel, SeatEngine } from '../../../shared/types';
+import { CLOUD_LEVEL_HELP, CLOUD_LEVEL_LABEL, cloudLevelsFor, type CloudLevel } from '../../../shared/cloud-sessions';
+import { addCloud, startInCloud } from '../../runtime/cloud-sessions';
+import { chooseCloud, useCloudChoice } from '../../state/cloud-store';
+import { ModelMenu } from '../chat/ModelMenu';
 import { levelsFor, PERMISSION_LABEL, permissionHelp } from '../../runtime/permissions';
 import { addProject } from '../../runtime/project-actions';
 import { choose, chosenFiles, skipSetup, startChannelOn, startNewChannel, useNewChannel, type NewChannelChoice } from '../../runtime/new-channel';
@@ -15,7 +19,7 @@ import { refreshLinkedProjects, useLinkedStore } from '../../state/linked-store'
 import { buildProjects } from '../../state/project-list';
 import { clean, folderName, openProject, useWorktrees } from '../../state/projects';
 import { startProject, useSidebar, type ChannelKind } from '../../state/sidebar';
-import { channelsOf, useWorkspaceStore } from '../../state/workspace-store';
+import { channelsOf, createSession, useWorkspaceStore } from '../../state/workspace-store';
 import { FileChips, FullAccessConfirm } from '../chat/ChatParts';
 import { pathHere, takeFiles } from '../../runtime/attach-files';
 import { joinFiles, MAX_FILES, splitFiles } from '../../../shared/attached-files';
@@ -43,13 +47,32 @@ const THERE: AgentOption[] = BUILT_IN_ENGINES.map((engine) => ({ value: optionKe
 /** The kinds of channel, and what the start screen asks for each. */
 const KINDS: { kind: ChannelKind; label: string; title: string; icon: typeof Bot }[] = [{ kind: 'chat', label: 'Chat', title: 'What should it work on?', icon: MessageSquare }, { kind: 'terminal', label: 'Terminal', title: 'Open a terminal', icon: SquareChevronRight }, { kind: 'table', label: 'Round Table', title: 'Bring agents together', icon: UsersRound }];
 
+/** What to know before a session is started in the cloud, for each agent. */
+const CLOUD_NOTE = {
+  claude: 'It works on a copy from GitHub, so push first what it should see. Without a GitHub repository, Claude Code may upload the project, with changes you have not committed. It keeps going with this computer off.',
+  codex: 'It works on a copy from GitHub, in an environment you set up on chatgpt.com. Codex takes no model, effort or access for it from here: those are the environment’s. It keeps going with this computer off.',
+  gemini: 'Gemini’s remote agent opens in a terminal, which is its only way in, and Trace asks you once more first. It sees the files of its remote project, not this folder’s.' } as const;
+/** A model and effort for a session that starts in the cloud, from the agent's own list. */
+function CloudModel({ engine, profileId, directory, disabled }: { engine: 'claude' | 'gemini'; profileId?: string; directory: string | null; disabled: boolean }) {
+  const models = useCloudChoice((state) => state.models); const own = models[engine]; const base = createSession(engine).config; if (base.engine !== 'claude' && base.engine !== 'gemini') return null;
+  const config = { ...base, model: own?.model ?? '', ...(engine === 'claude' && own?.effort ? { effort: own.effort } : {}), ...(profileId ? { accountProfileId: profileId } : {}) } as typeof base;
+  return <ModelMenu sessionId="" config={config} directory={directory} live={{ model: null }} running={false} busy={false} disabled={disabled} onError={() => {}} cloud={{ asked: null, when: 'What the session starts with. You can change a Claude Code session’s later, too.', choose: (change) => chooseCloud({ models: { ...models, [engine]: { ...own, ...(change.model ? { model: change.model } : {}), ...(change.effort !== undefined ? { effort: change.effort ?? undefined } : {}) } } }) }} />;
+}
+/** A session started on claude.ai, in a terminal or on another computer, listed here by its link. */
+function CloudLink({ directory }: { directory: string | null }) {
+  const [open, setOpen] = useState(false); const [link, setLink] = useState(''); const [busy, setBusy] = useState(false);
+  const add = async () => { if (!link.trim() || !directory || busy) return; setBusy(true); await addCloud(link.trim(), directory); setBusy(false); };
+  if (!open) return <button type="button" className="quiet-button small" onClick={() => setOpen(true)}><Link2 size={14} aria-hidden="true" />Add a session you already started</button>;
+  return <form className="cloud-link" onSubmit={(event) => { event.preventDefault(); void add(); }}><input autoFocus aria-label="Link of the session" placeholder="Its link, from claude.ai/code or chatgpt.com/codex" value={link} onChange={(event) => setLink(event.target.value)} /><button type="submit" className="button" disabled={!link.trim() || !directory || busy}>Add</button></form>;
+}
+
 /**
  * Trace's start of a channel. A chat: say what it should work on, and Enter starts it; who does it, where, and what it may
  * do are filled in from last time. Terminal and Round Table are the other kinds (ChannelWays.tsx).
  */
 export function NewChannel() {
   const { sessions, rootDirectory } = useWorkspaceStore(useShallow((state) => ({ sessions: state.sessions, rootDirectory: state.rootDirectory })));
-  const { text, images, choice, step, error, settingUp } = useNewChannel(); const [confirming, setConfirming] = useState(false); const [imageError, setImageError] = useState('');
+  const { text, images, choice, step, error, settingUp, cloud: away } = useNewChannel(); const cloudChoice = useCloudChoice(); const [confirming, setConfirming] = useState(false); const [imageError, setImageError] = useState('');
   const worktrees = useWorktrees((state) => state.list); const channels = useMemo(() => channelsOf(sessions), [sessions]);
   const elsewhere = useSidebar((state) => state.elsewhere); const linked = useLinkedStore((state) => state.computers).filter((computer) => computer.linked); const there = linked.find((computer) => computer.id === elsewhere);
   const kind = useSidebar((state) => state.kind); const project = useSidebar((state) => state.project); const finished = useSidebar((state) => state.finished); const directory = startProject(project, null, rootDirectory, worktrees);
@@ -72,9 +95,13 @@ export function NewChannel() {
   const copies = !there || at?.copy === true; const apart = choice.copy && copies;
   useEffect(() => { if (there?.connected) void refreshLinkedProjects(there.id); }, [there?.id, there?.connected]);
 
+  // In the cloud: this computer's own start, for the three agents that have one.
+  const engine = shown?.choice.engine; const cloud = away && !there && engine && engine !== 'custom' ? engine : null; const cloudLevels = cloud ? cloudLevelsFor(cloud) : []; const cloudLevel = cloudLevels.includes(cloudChoice.level) ? cloudChoice.level : 'edits'; const environment = directory ? cloudChoice.environments[directory] ?? '' : '';
   const box = useRef<HTMLTextAreaElement>(null); const file = useRef<HTMLInputElement>(null);
   useEffect(() => { const field = box.current; if (!field) return; field.focus(); field.setSelectionRange(field.value.length, field.value.length); }, [project, kind]);
   const { body, files } = splitFiles(text); const setFiles = (change: (files: string[]) => string[]) => useNewChannel.setState((state) => { const now = splitFiles(state.text); return { text: joinFiles(now.body, change(now.files)) }; });
+  /** What a session in the cloud cannot be given from here. */
+  const carried = files.length + images.length > 0;
   /** Any file: a picture as a picture, another by where it is here (startChannelOn sends it on when another computer runs the channel). */
   const attach = async (chosen: Blob[]) => {
     setImageError(''); const taken = await takeFiles(chosen, async (item) => { const path = pathHere(item); if (!path) throw new Error('Save that file on this computer first, then attach it.'); chosenFiles.set(path, item); return path; });
@@ -82,8 +109,8 @@ export function NewChannel() {
   };
   const onPaste = (event: ClipboardEvent) => { const pasted = [...event.clipboardData.files]; if (pasted.length) { event.preventDefault(); void attach(pasted); } };
   const onDrop = (event: DragEvent) => { const dropped = [...event.dataTransfer.files]; if (dropped.length) { event.preventDefault(); useSidebar.setState({ kind: 'chat' }); void attach(dropped); } };
-  const ready = Boolean((there ? there.connected : directory) && shown && !step && !confirming && (text.trim() || images.length));
-  const start = () => { if (!ready || !shown) return; if (there) { void startChannelOn(there, shown.choice.engine as (typeof BUILT_IN_ENGINES)[number], at?.directory, apart); return; } if (shown !== picked) choose({ agentId: undefined, profileId: undefined, ...shown.choice }); void startNewChannel(directory!, agentName); };
+  const ready = Boolean((there ? there.connected : directory) && shown && !step && !confirming && (text.trim() || images.length) && (!cloud || (body.trim() && !carried && (cloud !== 'codex' || environment.trim()))));
+  const start = () => { if (!ready || !shown) return; if (there) { void startChannelOn(there, shown.choice.engine as (typeof BUILT_IN_ENGINES)[number], at?.directory, apart); return; } if (shown !== picked) choose({ agentId: undefined, profileId: undefined, ...shown.choice }); if (cloud) void startInCloud(directory!); else void startNewChannel(directory!, agentName); };
   const onKey = (event: KeyboardEvent) => { if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return; event.preventDefault(); start(); };
   const pickProject = async (value: string) => {
     if (value) { useSidebar.setState({ project: value }); return; }
@@ -116,11 +143,15 @@ export function NewChannel() {
         <label className="tr-pick"><Icon className={`tr-state ${shown?.choice.engine ?? ''}`} size={14} aria-hidden="true" /><select aria-label="Agent and account" value={shown?.value ?? ''} disabled={Boolean(step) || !options.length} onChange={(event) => { const next = options.find((option) => option.value === event.target.value); if (next) choose({ agentId: undefined, profileId: undefined, ...next.choice }); }}>
           {!options.length && <option value="">No agent is on</option>}
           {groups.map((group) => <optgroup key={group} label={group}>{options.filter((option) => option.group === group).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}</select></label>
-        <label className={`tr-pick ${choice.level}`} title={shown ? permissionHelp(shown.choice.engine, choice.level, true, agentName) : undefined}><ShieldCheck size={14} aria-hidden="true" /><select aria-label="What it may do" value={choice.level} disabled={Boolean(step)} onChange={level}>
-          {levelsFor(shown?.choice.engine ?? 'claude').map((item) => <option key={item} value={item}>{PERMISSION_LABEL[item]}</option>)}</select></label>
-        {copies && <label className="tr-pick" title={choice.copy ? 'A separate copy of the project (a Git worktree), so it never touches the files another channel is changing' : 'The project’s own files'}><Copy size={14} aria-hidden="true" /><select aria-label="Where it works" value={choice.copy ? 'copy' : 'here'} disabled={Boolean(step)} onChange={(event) => choose({ copy: event.target.value === 'copy' })}>
-          <option value="here">Project folder</option><option value="copy">Its own copy</option></select></label>}</div>
-        <button type="button" className="icon-button" aria-label="Attach files" title="Attach files or images (or paste or drop them)" disabled={Boolean(step)} onClick={() => file.current?.click()}><Paperclip size={16} /></button>
+        {cloud && cloudLevels.length > 0 && <label className="tr-pick" title={CLOUD_LEVEL_HELP[cloudLevel]}><ShieldCheck size={14} aria-hidden="true" /><select aria-label="What it may do" value={cloudLevel} disabled={Boolean(step)} onChange={(event) => chooseCloud({ level: event.target.value as CloudLevel })}>
+          {cloudLevels.map((item) => <option key={item} value={item}>{CLOUD_LEVEL_LABEL[item]}</option>)}</select></label>}
+        {cloud && cloud !== 'codex' && <CloudModel engine={cloud} profileId={shown?.choice.profileId} directory={directory} disabled={Boolean(step)} />}
+        {cloud === 'codex' && <label className="tr-pick" title="The environment’s name or ID, from chatgpt.com/codex"><Server size={14} aria-hidden="true" /><input aria-label="Codex environment" placeholder="Environment name" maxLength={128} value={environment} disabled={Boolean(step) || !directory} onChange={(event) => { if (directory) chooseCloud({ environments: { ...cloudChoice.environments, [directory]: event.target.value } }); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); start(); } }} /></label>}
+        {!cloud && <label className={`tr-pick ${choice.level}`} title={shown ? permissionHelp(shown.choice.engine, choice.level, true, agentName) : undefined}><ShieldCheck size={14} aria-hidden="true" /><select aria-label="What it may do" value={choice.level} disabled={Boolean(step)} onChange={level}>
+          {levelsFor(shown?.choice.engine ?? 'claude').map((item) => <option key={item} value={item}>{PERMISSION_LABEL[item]}</option>)}</select></label>}
+        {copies && <label className="tr-pick" title={cloud ? 'On the agent maker’s computers, not on this one' : choice.copy ? 'A separate copy of the project (a Git worktree), so it never touches the files another channel is changing' : 'The project’s own files'}>{cloud ? <Cloud size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}<select aria-label="Where it works" value={cloud ? 'cloud' : choice.copy ? 'copy' : 'here'} disabled={Boolean(step)} onChange={(event) => { const next = event.target.value; useNewChannel.setState({ cloud: next === 'cloud', error: '' }); if (next !== 'cloud') choose({ copy: next === 'copy' }); }}>
+          <option value="here">Project folder</option><option value="copy">Its own copy</option>{!there && engine && engine !== 'custom' && <option value="cloud">In the cloud</option>}</select></label>}</div>
+        <button type="button" className="icon-button" aria-label="Attach files" title={cloud ? 'Files and pictures cannot go to the cloud from here' : 'Attach files or images (or paste or drop them)'} disabled={Boolean(step || cloud)} onClick={() => file.current?.click()}><Paperclip size={16} /></button>
         <input ref={file} type="file" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         <button type="button" className="button primary" disabled={!ready} onClick={start}>Start<ArrowUp size={16} aria-hidden="true" /></button>
       </div>
@@ -128,6 +159,8 @@ export function NewChannel() {
     {kind === 'chat' && confirming && shown && <FullAccessConfirm text={permissionHelp(shown.choice.engine, 'full', true, agentName)} onConfirm={() => { choose({ level: 'full' }); setConfirming(false); box.current?.focus(); }} onCancel={() => { setConfirming(false); box.current?.focus(); }} />}
     {problem && <p className="chat-notice error" role="alert">{problem}</p>}
     {step && <p className="tr-new-step" role="status"><LoaderCircle size={14} className="spin" aria-hidden="true" />{step}{settingUp && <button type="button" className="quiet-button small" onClick={skipSetup}>Skip setup</button>}</p>}
+    {kind === 'chat' && cloud && carried && <p className="chat-notice error" role="alert">Files and pictures cannot go to the cloud from here. Take them out first.</p>}
+    {kind === 'chat' && cloud && <><p className="cloud-note"><Info size={16} aria-hidden="true" /><span>{CLOUD_NOTE[cloud]}</span></p>{cloud !== 'gemini' && <CloudLink directory={directory} />}</>}
     {kind === 'chat' && there && !there.connected && !step && <p className="tr-new-step" role="status">{there.name} is not connected. Your message stays here; choose this computer, or wait for it.</p>}
     {kind === 'chat' && loaded && !options.length && <p className="tr-new-step">No agent is switched on. <button type="button" className="quiet-button small" onClick={() => useWorkspaceStore.getState().setView('settings')}>Open Settings</button></p>}
     {kind === 'chat' && <div className="tr-new-hint"><span id="tr-new-keys">Enter starts it. Shift+Enter adds a line.</span>{there && <span>Runs on {there.name}, in {apart ? 'its own copy of the project' : 'the project’s folder'}, on the account new channels there use.</span>}</div>}

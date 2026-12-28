@@ -21,6 +21,8 @@ export class LaunchRules {
     const saved = this.preferences(); const done = rules.launchRules(run.cwd, saved !== null && saved.autoApplyRules !== false);
     if (done) this.applied.set(run.sessionId, { directory: run.cwd, ...(done === 'removed' ? { removed: true as const } : {}) });
   }
+  /** The same once a chat runs: there is no reply left to say it in. */
+  late(run: { sessionId: string; cwd: string }) { try { this.check(run); } finally { this.applied.delete(run.sessionId); } }
   /**
    * A start (`start`, which runs check on the way), with what its check applied: in its reply, never its events, and in its
    * error when it fails after that, since the files did change. A failure that is not Trace's own keeps the generic message.

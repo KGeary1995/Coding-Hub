@@ -367,8 +367,9 @@ export function refocus(doc: { activeElement: { isConnected?: boolean } | null; 
   const active = doc.activeElement; if (!target || (active && active !== doc.body && active.isConnected !== false)) return false;
   target.focus(); return true;
 }
-/** An empty conversation's words: a chat names its agent, a Round Table everyone at it (`table`; it said "Ask Claude" at a table of two agents). */
-export function emptyThread(agent: string, running: boolean, table: string | null) {
+/** An empty conversation's words: a chat names its agent, a Round Table everyone at it (`table`; it said "Ask Claude" at a table of two agents). `cloud`: it goes on from a cloud session, whose conversation the agent has and this chat does not show. */
+export function emptyThread(agent: string, running: boolean, table: string | null, cloud = false) {
+  if (running && cloud) return { title: 'Goes on from the cloud', line: `${agent} has the whole conversation from the cloud and works in a copy of the project here. What was said there stays on its own line in the sidebar.` };
   return running ? { title: 'No messages yet', line: `Ask ${table ?? agent} about this project. Paste or drop files or screenshots to include them.` } : { title: `${agent} is not running`, line: `Start the channel to chat with ${agent} in this folder.` };
 }
 /** What a working seat is doing now, as a person says it: its latest tool call still waiting for a result ("Running npm test"), else null (it is writing). */

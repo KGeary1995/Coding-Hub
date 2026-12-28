@@ -58,8 +58,8 @@ function showAt(directory: string, view: NavigationView) { openProject(directory
 /** Moves a project one place in the sidebar, as dragging it does; none at that end of the list, or alone in it. */
 export interface ProjectMoves { up?: () => void; down?: () => void }
 /** A project. `next`: the project that opens in its place when it is the open one. */
-export function projectItems(group: SidebarGroup & { directory: string }, bots: boolean, next: string | null, moves: ProjectMoves, ask: (step: RowAsk) => void): MenuItem[] {
-  const { name, directory, channels } = group; const kept = keptBy(channels, bots, channelsOf(useWorkspaceStore.getState().sessions).length); const remove = () => void removeProject(group, next);
+export function projectItems(group: SidebarGroup & { directory: string }, bots: boolean, cloud: boolean, next: string | null, moves: ProjectMoves, ask: (step: RowAsk) => void): MenuItem[] {
+  const { name, directory, channels } = group; const kept = keptBy(channels, bots, channelsOf(useWorkspaceStore.getState().sessions).length, cloud); const remove = () => void removeProject(group, next);
   return [
     { label: 'New channel', icon: icon(Plus), onSelect: () => showNew(directory) },
     { label: 'Changes', icon: icon(FileDiff), onSelect: () => showAt(directory, 'diff') }, { label: 'Files', icon: icon(Files), onSelect: () => showAt(directory, 'files') },

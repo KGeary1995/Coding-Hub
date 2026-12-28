@@ -74,6 +74,8 @@ import { geminiConversations, geminiConversationSince, geminiHome, geminiPermiss
 import { HubError } from './services/cli/engine-adapter';
 import { agentSandbox, sandboxBusy } from './services/cli/agent-sandbox';
 import { cloudDestination } from '../shared/cloud-terminal';
+import { CloudSessionService } from './services/cloud/service';
+import { conptyOptions, nodePty } from './services/cli/native-pty';
 import { LaunchError, LaunchRules } from './services/hub/launch-rules';
 import { phoneSettings, withPhoneSettings } from '../shared/phone-settings';
 import { ClaudeProfiles } from './services/cli/claude-profiles';
@@ -226,6 +228,7 @@ let remote: RemoteServer | null = null;
 let linked: LinkedComputers | null = null;
 let screens: ScreenSharing | null = null;
 let connector: Connector | null = null;
+let cloudSessions: CloudSessionService | null = null;
 let screenShare: ScreenShare | null = null;
 /** Start/stop requests from linked computers, waiting for the desktop window to carry them out. */
 const pendingControls = new Map<string, { resolve: (held?: 'held') => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
@@ -472,6 +475,8 @@ let preferencesNoticed = false;
  * The shared rules check of a channel's start (launch-rules.ts): the saved rules applied to its folder first when the
  * setting allows it. Unreadable or invalid preferences (preference's fallback, null) apply nothing.
  */
+/** Chats that went on from a cloud session and have not answered yet, by run: their folder gets the shared rules then. */
+const teleported = new Map<string, { sessionId: string; cwd: string }>();
 const launchRules = new LaunchRules(() => hub?.rules, () => preference((saved) => saved, null));
 function preference<T>(read: (preferences: ReturnType<HubService['preferences']>) => T, fallback: T): T {
   if (!hub) return fallback;
@@ -616,6 +621,9 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     return modelCatalog.chatDefault(session.engine, session.cwd, model, session.accountProfileId);
   },
   onChat: (owner, envelope) => {
+  // Claude Code's first answer is the list of its commands; `ready` comes only with a message.
+  const over = envelope.event.type === 'commands' || envelope.event.type === 'ready' ? teleported.get(envelope.runId) : undefined;
+  if (over) { teleported.delete(envelope.runId); try { launchRules.late(over); } catch { /* Its next start says why. */ } }
   // A chat run's conversation is kept in its saved output as text, so it can be searched and exported like a terminal's.
   const text = chatText(envelope.event); if (text) try { storage?.append(envelope.runId, text); } catch { reportStorageError('Session output could not be saved. Live terminal output remains available.'); }
   // A Gemini CLI seat says which conversation it writes to as soon as it is ready: its tokens are counted from that file.
@@ -667,7 +675,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   nameAccount: accountError,
   launchStamp: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchStamp(bot) : undefined; },
   customLaunch: (run, config, base, prompt) => customLaunch(run, config, base, prompt), customStatus: (agentId) => customAgents?.status(agentId) ?? null, prepareLaunch: (run, config, info, launch) => timed('launch-prepare', () => {
-  launchRules.check(run);
+  // Claude Code takes a cloud session over only into a folder without changes, and still reads rules written once it answers (tried with 2.1.358).
+  if (run.teleport) teleported.set(run.runId, { sessionId: run.sessionId, cwd: run.cwd }); else launchRules.check(run);
   // Gemini CLI resumes agy's own conversation. Its usage is read from that conversation's file once the run has started
   // (telemetry.startGemini). Shared memory and the channel tools come from Trace's agy plugin (gemini-plugin.ts), told
   // this run's notes and channel through agy's environment; the memory key is always the folder's own.
@@ -2205,7 +2214,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   try { for (const { id } of claudeProfiles.forProvider('hermes').list()) { const left = hermesTurns(id).list(); if (left.length) cancelHermes(left, id); } } catch { hostHealth?.record('hermes-cancel-failed'); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
   /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
-  const longJobs = () => sandboxBusy() || autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(tableCopies?.running) || Boolean(worktreeSetup?.running) || Boolean(remoteCopies?.running) || Boolean(agentUpdates?.running) || Boolean(hub?.drive.converting);
+  const longJobs = () => sandboxBusy() || autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(tableCopies?.running) || Boolean(worktreeSetup?.running) || Boolean(remoteCopies?.running) || Boolean(cloudSessions?.starting) || Boolean(agentUpdates?.running) || Boolean(hub?.drive.converting);
   // A bot's chat on the Bots page is a running agent too (docs/bots.md, section 22): said by name, as it has no tile to stop.
   const readyForBackup = async () => { const chatting = botChats?.list().filter((chat) => chat.status !== 'stopped') ?? []; if (chatting.length && manager.hasSessions && manager.running().every((run) => chatting.some((chat) => chat.sessionId === run.sessionId)) && !longJobs()) throw new HubError('BACKUP_BUSY', `${chatting.length === 1 ? `${chatting[0].name || 'A bot'}’s chat is` : `${chatting.length} bots’ chats are`} running on the Bots page. Each stops by itself a few minutes after its reply ends and nothing waits for your answer; back up then.`);
     if (hub?.drive.converting) throw new HubError('BACKUP_BUSY', 'Trace is changing how the notes on Google Drive are kept. Try again once the Memory page says it is done.');
@@ -2496,6 +2505,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action === 'control-notice') { z.object({ action: z.literal('control-notice') }).strict().parse(payload); const text = controlNotice; const start = notStarted; controlNotice = null; notStarted = null; return text ? { message: text, ...(start ? { start } : {}) } : null; }
     if (action.startsWith('remote-')) return remoteControl(payload);
     if (action.startsWith('linked-')) return linkedRequest(payload);
+    if (action.startsWith('cloud-')) { if (!cloudSessions) throw new HubError('CLOUD_UNAVAILABLE', 'Cloud sessions need writable local storage.'); return cloudSessions.request(payload); }
     if (action.startsWith('connector-')) { if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'The connector needs writable local storage.'); return action === 'connector-decide' ? (({ id, allow }) => connector.decide(id, allow))(decideSchema.parse(payload)) : connector.request(payload); }
     if (action === 'channel-transcript') return channelTranscript(z.object({ action: z.literal('channel-transcript'), sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId);
     if (action === 'channel-task-transcript') { const request = z.object({ action: z.literal('channel-task-transcript'), sessionId: z.string().min(1).max(100), mark: z.string().regex(/^Task t-[0-9a-f]{8}:$/) }).strict().parse(payload); return taskTranscript(request.sessionId, request.mark); }
@@ -2603,6 +2613,11 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     }
     listedProjects = { at: Date.now(), list: found }; return found;
   };
+  // Cloud sessions (docs/cloud-sessions.md): each CLI on the account the session was started with.
+  cloudSessions = new CloudSessionService({
+    root: storageRoot, open: (url) => shell.openExternal(url), terminal: (file, args, options) => nodePty().spawn(file, args, { ...options, ...conptyOptions() }),
+    engine: async (engine, profileId) => { const env = claudeProfiles.forProvider(engine).environment(await freshHostEnvironment(), profileId); return { found: await discoverEngine(engine, env, { authentication: false }), env }; },
+  });
   // The Trace connector (docs/plans/trace-connector.md): not shown or started without its preview file.
   try {
     connector = new Connector(storageRoot, systemCipher, {
@@ -3002,7 +3017,7 @@ app.on('before-quit', (event) => {
     await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
     // Then those summaries reach Drive, or another computer starts without them.
     await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed')); await savingUsage;
-    try { mainStalls.stop(); systemHealth?.stop(); bots?.close(); botChats?.stop(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); connector?.stop(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
+    try { mainStalls.stop(); systemHealth?.stop(); bots?.close(); botChats?.stop(); discord?.close(); void localHooks.stop(); screens?.closeAll(); linked?.stop(); connector?.stop(); cloudSessions?.dispose(); void remote?.stop(); attention.close(); channelTools.close(); drafts.close(); appPreview.dispose(); plugins?.close(); pluginApi?.close(); tray?.destroy(); tray = null; modelCatalog.close(); projectChecks?.stop(); worktreeSetup?.stopAll(); verification?.cancel(); updates?.close(); hub?.close(); storage?.close(); hostHealth?.close(); }
     finally {
       // From here every quit passes before-quit: this one's own, Windows' updater's (updates.quitting) and Squirrel's on a Mac.
       quitReady = true;

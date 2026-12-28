@@ -14,6 +14,8 @@ describe('provider-hosted terminal arguments', () => {
     [{ engine: 'codex', session: id }, ['resume', '--cloud', id]],
     [{ engine: 'gemini' }, ['--remote-agent']],
     [{ engine: 'gemini', project: 'Docs team', session: id }, ['--remote-agent', '--project', 'Docs team', '--conversation', id]],
+    [{ engine: 'gemini', newProject: undefined, model: 'gemini-4-neon-high', effort: 'high', level: 'edits', prompt: '- look\nat it' }, ['--remote-agent', '--model', 'gemini-4-neon-high', '--effort', 'high', '--mode', 'accept-edits', '--prompt-interactive=- look\nat it']],
+    [{ engine: 'gemini', level: 'plan' }, ['--remote-agent', '--mode', 'plan']],
   ])('keeps inputs in their own arguments for %j', (data, args) => {
     const cloud = cloudTerminalSchema.parse(data);
     expect(cloudArguments(cloud, info(cloud.engine))).toEqual(args);

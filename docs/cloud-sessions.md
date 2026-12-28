@@ -1,0 +1,58 @@
+# Cloud sessions
+
+Sessions that run on the agent maker's computers and go on with this computer off, listed in the sidebar under their project with a small cloud. From 1.121.0. For what a person does, see [reference.md](reference.md#cloud-sessions-11210); this page is for changing the code.
+
+The owner chose this version (A, "in the sidebar, under their project") on 2026-12-27 from [the mock-up](design/proposals-cloud-sessions-2026-12/index.html). Cloud *terminals* (Engine settings → Cloud terminal) stay as they were: [reference.md](reference.md#cloud-terminals-1910-preview).
+
+## What each agent can do
+
+Trace has no cloud address, key or API client of its own. Everything goes through the agent's own CLI and sign-in, so what differs between the agents is what their CLIs offer:
+
+| | Claude Code (2.1.358) | Codex (0.172.0) | Gemini (`agy` 1.6.4) |
+|---|---|---|---|
+| Shown as | a conversation | a task and its changes | a terminal channel, with a cloud on its line |
+| Model and effort at the start | yes | no: the environment's | yes |
+| Access at the start | Plan only, Allow edits, Auto | no: the environment's | Plan only, Allow edits |
+| Model and effort later | yes | no | in its terminal |
+| Access later | only on claude.ai (the button opens it) | no | in its terminal |
+| Another message | yes | no: on chatgpt.com, or a new task | in its terminal |
+| Bringing the work here | **Continue on this Mac/PC**: a chat with the whole conversation, in a copy of the project | **Apply**: its changes go into the project folder | no: its files are its remote project's |
+| Tried for real | yes, 2026-12-27 | **no**: against a stand-in and the CLI's help and source only. It needs an environment set up on chatgpt.com | flags read from the CLI's help; started against a stand-in only |
+
+There is no Ask and no Full access in the cloud. With **Allow edits** (`acceptEdits`) a Claude Code session ran a command too, without asking. What a session waiting for an approval looks like has not been seen; a kind of event Trace does not know is shown as a note.
+
+## How it works
+
+| Part | Where |
+|---|---|
+| Types and links (plain, since the phone's code reaches them) | `shared/cloud-sessions.ts` |
+| Request validation (zod, host only) | `shared/cloud-requests.ts` |
+| Starting, reading, sending, applying | `electron/services/cloud/service.ts` (`CloudSessionService`), `workbench` requests that start with `cloud-` |
+| Reading Claude Code's events | `electron/services/cloud/events.ts` |
+| What the window does, and when it reads again | `src/runtime/cloud-sessions.ts` |
+| State, and the last choices on this computer | `src/state/cloud-store.ts` (`trace-cloud-choice` in local storage) |
+| Screens | `src/components/cloud/CloudView.tsx`, `src/components/shell/CloudRow.tsx`, the **In the cloud** choice in `src/components/workspace/NewChannel.tsx`, `src/styles/cloud.css` |
+
+**Claude Code**
+- **Start:** `claude [--model] [--effort] --permission-mode plan|acceptEdits|auto --cloud=<task>`. It works only in a terminal, so Trace gives it one nobody sees and takes the ID from "Created cloud session". The task is an argument, which other programs on the computer can see. A question about trusting the folder is never answered by Trace: the start ends and says where to answer it.
+- **Message:** `claude -p --cloud <id> --output-format json`, the text on standard input. It does not wait for a reply. Another model or effort is the message `/model <id>` or `/effort <level>`; it counts only once the session says it took it, and is shown as asked for until then.
+- **Reading:** there is no command for it. Claude Code brings a tool of its own, `mcp__claude-code-remote__list_events`, which it does not document. Trace asks a small model (`haiku`, low effort) to call it once, takes only the real tool result for that exact session and place, and ends the run there. A result the model writes itself is refused, and no model goes on to read what the session said. If the tool or its form changes, reading fails with a message and nothing is guessed.
+- **Going on here:** `--teleport <id>` in a new chat. Claude Code refuses a folder with changed tracked files, so the chat gets a fresh copy (worktree), and the shared rules are applied as soon as Claude Code has answered (`LaunchRules.late`) rather than before the start. If they cannot be applied then, the chat still runs and its next start says why. The cloud session is left as it is.
+
+**Codex:** `codex cloud exec --env <environment> -` (the task on standard input), `list --json`, `status`, `diff` and `apply`.
+
+**Gemini:** `agy --remote-agent` with `--model`, `--effort`, `--mode plan|accept-edits` and `--prompt-interactive=<task>`, through the cloud terminal's path and its confirmation (`electron/services/cli/cloud-terminal.ts`). A remote agent sees the files of its remote project, not this folder's.
+
+**When a session is read.** Nothing is live. After something was asked of it, a session is read 8 and 45 seconds later, then after 2, 5 and 10 more minutes, and only until it has answered. After that, **Check now**. Each read of a Claude Code session uses a little of the plan, and Usage does not count it. Codex's reads use no model. What a person asks for while a read is under way waits for it (`act` in `src/runtime/cloud-sessions.ts`).
+
+## What is kept
+
+`cloud-sessions.json` in Trace's data folder holds up to 40 sessions with what was read of them (400 entries each, 3.5 MB in all; the oldest part goes first and stays on claude.ai). It is readable by anyone who can read that folder, as saved conversations are. It is not in backups, not synced, and not given to phones, linked computers or the connector. **Remove from Trace** takes a session off the list only: it stays with Claude or OpenAI.
+
+A start blocks an update's restart (`starting` in `longJobs`). Quitting ends Trace's own CLI runs, never the sessions.
+
+## Checks
+
+- Unit: `electron/services/cloud/`, `src/runtime/cloud-sessions.test.ts`, `src/state/cloud-store.test.ts`, `src/components/cloud/`, `src/components/workspace/NewChannel.test.tsx`.
+- `npm run test:cloud`: all three agents end to end against `scripts/fixtures/cloud-cli.cjs`, which answers as the real Claude Code did. `CLOUD_SMOKE_SHOTS=<folder>` keeps pictures. Gemini's part is left out on Windows.
+- By hand after a Claude Code update, since the reading tool is undocumented: start a small session, press **Check now**, and change its effort.

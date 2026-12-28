@@ -6,9 +6,10 @@ import { useWorkspaceStore } from '../state/workspace-store';
 import { closeChannel } from './use-native-host';
 
 /** Why a project cannot leave the sidebar yet, or null. `total`: how many channels Trace has; it keeps at least one. */
-export function keptBy(channels: readonly Pick<Session, 'status'>[], bots: boolean, total: number): string | null {
+export function keptBy(channels: readonly Pick<Session, 'status'>[], bots: boolean, total: number, cloud = false): string | null {
   if (channels.some((session) => session.status === 'running' || session.status === 'starting')) return 'Stop its channels first';
   if (bots) return 'Its bots are listed here';
+  if (cloud) return 'Its cloud sessions are listed here';
   return channels.length && channels.length >= total ? 'Trace’s only channels are here' : null;
 }
 /**

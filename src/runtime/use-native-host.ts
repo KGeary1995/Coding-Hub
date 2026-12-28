@@ -344,7 +344,7 @@ export async function resumeChannels(ids: string[], kept: string[] = [], interru
  * Starts a channel. `firstRequest`: a custom agent's first request, which its host gives the program as arguments when
  * the definition says how (docs/custom-agents.md). Whether it did: otherwise the caller types it once the agent is ready.
  */
-export async function startSession(id: string, options: { firstRequest?: string; docker?: 'terminal' | 'login' | 'offline'; cloud?: import('../../shared/cloud-terminal').CloudTerminal } = {}): Promise<boolean> {
+export async function startSession(id: string, options: { firstRequest?: string; docker?: 'terminal' | 'login' | 'offline'; cloud?: import('../../shared/cloud-terminal').CloudTerminal; teleport?: string } = {}): Promise<boolean> {
   const state = useWorkspaceStore.getState();
   if (!state.persistenceReady) return false;
   const session = state.sessions.find((item) => item.id === id);
@@ -369,7 +369,7 @@ export async function startSession(id: string, options: { firstRequest?: string;
   state.markStarting(id, Boolean(options.cloud), Boolean(options.docker)); let prompted = false;
   const firstRequest = session.config.engine === 'custom' && options.firstRequest && promptFits(options.firstRequest) ? options.firstRequest : undefined;
   try {
-    const result = await window.codingHub.startSession({ sessionId: id, cwd, config: session.config, ...terminalDimensions(id), ...(options.cloud ? { cloud: options.cloud } : {}), ...(options.docker ? { docker: options.docker } : {}), ...(firstRequest ? { firstRequest } : {}) });
+    const result = await window.codingHub.startSession({ sessionId: id, cwd, config: session.config, ...terminalDimensions(id), ...(options.cloud ? { cloud: options.cloud } : {}), ...(options.teleport ? { teleport: options.teleport } : {}), ...(options.docker ? { docker: options.docker } : {}), ...(firstRequest ? { firstRequest } : {}) });
     if (!result.ok) { useWorkspaceStore.getState().setSessionError(id, result.error.message, true); rulesOfFailure(result.error); }
     else {
       prompted = result.value.prompted === true; if (result.value.restarted) startedAgain.add(id);

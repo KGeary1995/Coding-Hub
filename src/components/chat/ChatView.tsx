@@ -7,6 +7,7 @@ import { pathHere, sendFile, takeFiles } from '../../runtime/attach-files';
 import type { Session } from '../../../shared/types';
 import { hiddenSeatIds } from '../../../shared/table-seats';
 import { chatAnswered, chatBusy, chatDrafts, chatFailed, chatRested, chatSent, chatWaiting, holdMessage, chatSuggestionUsed, chatWorking, retryMessage, seatOwner, useChatStore } from '../../state/chat-store';
+import { useCloudStore } from '../../state/cloud-store';
 import { useBotWindow } from '../../state/bot-window';
 import { seatsOf, useWorkspaceStore } from '../../state/workspace-store';
 import { seatLabels } from '../../state/hierarchy-state';
@@ -365,7 +366,8 @@ export function ChatView({ session, bot }: { session: Session; bot?: BotChatOpti
   const approvePlan = () => request({ action: 'table-plan', approve: true, note: '' });
   /** A reply that ended in an error, in a chat of its own with an empty box: Send again sends that message once more, exactly (retryMessage). */
   const retry = running && !busy && !table && !seatedAt && !full && !images.length ? retryMessage(chat.items) : null;
-  const empty = emptyThread(agent, running || revives, table ? everyone : null);
+  const fromCloud = useCloudStore((state) => state.here.includes(session.id));
+  const empty = emptyThread(agent, running || revives, table ? everyone : null, fromCloud);
   return <div ref={root} className={`chat-view ${table ? 'at-table' : ''}`} data-chat-session={session.id} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={onDrop}>
     {table && hierarchy && <ChainBar table={table} busy={busy} seats={chainSeats} plannerName={plannerName} builderName={builderName} onSeats={editSeats} onRequest={request}
       show={showable ? { seats: others.filter((view) => bySeat.get(view.id)?.session).map(({ id, name }) => ({ id, name })), showing: shownSeat?.session ? shown : null, onShow: setShown } : undefined} />}

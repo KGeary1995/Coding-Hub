@@ -1,0 +1,25 @@
+/* Sessions in the cloud (docs/cloud-sessions.md): the page's bar over a chat's own thread and composer, and the parts of the start screen that are only theirs. */
+.cloud-view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.cloud-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px; border-bottom: 1px solid var(--tr-line-faint); background: var(--tr-surface); }
+.cloud-bar > div:first-child { flex: 1 1 260px; min-width: 0; }
+.cloud-bar h1 { margin: 0; overflow: hidden; color: var(--tr-fg-strong); font: 600 14px/20px var(--tr-font-ui); text-overflow: ellipsis; white-space: nowrap; }
+.cloud-bar p { margin: 0; color: var(--tr-fg-dim); font: var(--tr-t-small); }
+.cloud-acts { display: flex; flex-wrap: wrap; gap: 4px; }
+.cloud-view .chat-view { container-type: size; }
+.cloud-view .cloud-level { color: var(--tr-fg); }
+.cloud-changes > summary > svg { flex: none; color: var(--tr-fg-dim); }
+.cloud-changes > pre { max-height: 480px; overflow: auto; }
+.cloud-changes .added { color: var(--tr-success); }
+.cloud-changes .removed { color: var(--tr-danger); }
+.cloud-closed { margin: 0; color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); }
+.tr-side-cloud { flex: none; align-self: center; color: var(--tr-fg-dim); }
+/* On the start screen the model is one of the choices, drawn as they are. */
+.tr-new-picks .chat-model { height: 32px; padding: 0 10px; border-color: transparent; background: none; color: var(--tr-fg-muted); }
+.tr-new-picks .chat-model:hover:not(:disabled) { background: var(--tr-hover); color: var(--tr-fg-strong); }
+.tr-pick input, .tr-pick input:is(:hover, :focus) { width: 168px; height: 32px; min-height: 0; padding: 0 10px 0 0; border: 0; outline: 0; box-shadow: none; background: none; color: var(--tr-fg-strong); font: var(--tr-t-control); }
+.tr-pick input::placeholder { color: var(--tr-fg-faint); opacity: 1; }
+.cloud-note { display: flex; gap: 8px; margin: 12px 0 0; color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); }
+.cloud-note > svg { flex: none; margin-top: 2px; color: var(--tr-fg-dim); }
+.cloud-note + .quiet-button { margin: 8px 0 0 12px; }
+.cloud-link { display: flex; gap: 8px; margin-top: 8px; }
+.cloud-link input { flex: 1; min-width: 0; }

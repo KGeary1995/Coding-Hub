@@ -1,0 +1,43 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const did = vi.hoisted(() => [] as unknown[][]);
+vi.mock('../../runtime/cloud-sessions', () => ({ startInCloud: async (directory: string) => { did.push(['cloud', directory]); return true; }, addCloud: async (...args: unknown[]) => { did.push(['add', ...args]); return true; } }));
+vi.mock('../../runtime/new-channel', async (original) => ({ ...await original<typeof import('../../runtime/new-channel')>(), startNewChannel: async (directory: string) => { did.push(['here', directory]); return true; } }));
+vi.mock('../../runtime/use-native-host', () => ({ startSession: async () => {}, removeChannel: () => {}, closeChannel: async () => true, stopSession: async () => true }));
+vi.mock('../../runtime/chat-model', () => ({ changeModel: async () => null, useChatModels: () => ({ models: [{ id: 'opus', name: 'Opus' }], error: '' }) }));
+import { DEFAULT_CHOICE, useNewChannel } from '../../runtime/new-channel';
+import { CLOUD_DEFAULT, useCloudChoice } from '../../state/cloud-store';
+import { useSidebar } from '../../state/sidebar';
+import { useWorkspaceStore } from '../../state/workspace-store';
+import { NewChannel } from './NewChannel';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let root: Root; let page: HTMLElement;
+const pick = (name: string) => page.querySelector<HTMLSelectElement>(`select[aria-label="${name}"]`)!; const words = (name: string) => [...pick(name).options].map((option) => option.textContent);
+const set = async (field: HTMLSelectElement | HTMLInputElement, value: string) => { await act(async () => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value); field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); }); };
+const press = async (name: string) => { await act(async () => { [...page.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent!.trim() === name)!.click(); }); }; const startable = () => ![...page.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent!.trim() === 'Start')!.disabled;
+const show = async (engine: 'claude' | 'codex' | 'gemini' | 'custom', cloud = true) => { useNewChannel.setState({ text: 'Fix it', images: [], step: '', error: '', cloud, choice: { ...DEFAULT_CHOICE, engine } }); await act(async () => { root.render(<NewChannel />); }); };
+beforeEach(() => {
+  did.length = 0; page = document.createElement('div'); document.body.append(page); root = createRoot(page); useCloudChoice.setState(CLOUD_DEFAULT);
+  useWorkspaceStore.setState({ persistenceReady: true, rootDirectory: '/alpha', sessions: [], tiles: [], focusedSessionId: null, activeView: 'workspace' }); useSidebar.setState({ grid: false, finished: [], elsewhere: null, project: null, kind: 'chat', cloud: null });
+});
+afterEach(() => { act(() => root.unmount()); page.remove(); });
+
+describe('starting in the cloud from the start screen', () => {
+  it('is one of the places it works, and asks what the cloud asks', async () => {
+    await show('claude', false); expect(words('Where it works')).toEqual(['Project folder', 'Its own copy', 'In the cloud']); expect(page.querySelector('.chat-model')).toBeNull(); expect(words('What it may do')).toContain('Full access');
+    await set(pick('Where it works'), 'cloud'); expect(words('What it may do')).toEqual(['Plan only', 'Allow edits', 'Auto']); expect(page.querySelector('.chat-model')).toBeTruthy(); expect(page.textContent).toContain('It works on a copy from GitHub');
+    await set(pick('What it may do'), 'auto'); expect(useCloudChoice.getState().level).toBe('auto'); expect(useNewChannel.getState().choice.level).toBe('edits'); await press('Start'); expect(did).toEqual([['cloud', '/alpha']]);
+  });
+  it('goes back to this computer with the choice it had', async () => { await show('claude'); await set(pick('Where it works'), 'copy'); expect(useNewChannel.getState()).toMatchObject({ cloud: false, choice: { copy: true } }); await press('Start'); expect(did).toEqual([['here', '/alpha']]); });
+  it('asks Codex’s environment and nothing Codex does not take', async () => {
+    await show('codex'); expect(pick('What it may do')).toBeNull(); expect(page.querySelector('.chat-model')).toBeNull(); expect(startable()).toBe(false);
+    await set(page.querySelector<HTMLInputElement>('input[aria-label="Codex environment"]')!, 'website'); expect(useCloudChoice.getState().environments).toEqual({ '/alpha': 'website' }); expect(startable()).toBe(true);
+  });
+  it('gives Gemini a model and its two levels, and says it is a terminal', async () => { useCloudChoice.setState({ level: 'auto' }); await show('gemini'); expect(words('What it may do')).toEqual(['Plan only', 'Allow edits']); expect(pick('What it may do').value).toBe('edits'); expect(page.querySelector('.chat-model')).toBeTruthy(); expect(page.textContent).toContain('opens in a terminal'); expect(page.textContent).not.toContain('Add a session'); });
+  it('takes no files or pictures along, and says so', async () => { await show('claude'); await act(async () => { useNewChannel.setState({ images: [{ mediaType: 'image/png', data: 'AA==' }] }); }); expect(startable()).toBe(false); expect(page.textContent).toContain('cannot go to the cloud'); });
+  it('lists a session started elsewhere by its link', async () => { await show('claude'); await press('Add a session you already started'); await set(page.querySelector<HTMLInputElement>('input[aria-label="Link of the session"]')!, 'https://claude.ai/code/session_0123456789'); await press('Add'); expect(did).toEqual([['add', 'https://claude.ai/code/session_0123456789', '/alpha']]); });
+});

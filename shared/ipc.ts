@@ -58,6 +58,7 @@ export interface EngineInfo {
 }
 export interface StartSessionRequest {
   cloud?: import('./cloud-terminal').CloudTerminal;
+  /** The Claude Code cloud session (its ID) a new chat goes on from. */ teleport?: string;
   docker?: 'terminal' | 'login' | 'offline';
   sessionId: string;
   cwd: string;
@@ -68,7 +69,7 @@ export interface StartSessionRequest {
   firstRequest?: string;
 }
 export interface RunReference { sessionId: string; runId: string }
-export interface RunningSession extends RunReference { docker?: true; cloud?: true; accountProfileId?: string; pid: number; cwd: string; engine: ChannelEngine;
+export interface RunningSession extends RunReference { docker?: true; cloud?: true; /** It goes on from a cloud session: that needs a folder without changes, so its shared rules are applied once it has begun. */ teleport?: true; accountProfileId?: string; pid: number; cwd: string; engine: ChannelEngine;
   /** The account and conversation the host started it with instead of the window's (a bot chat's: docs/bots.md, 15.5); absent fields: none. */
   imposed?: { accountProfileId?: string; resumeId?: string };
   /** The start request's `firstRequest` went to the program as arguments, so it is not typed after. */

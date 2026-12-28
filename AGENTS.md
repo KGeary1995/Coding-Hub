@@ -56,7 +56,7 @@ Before you call a change done, run `typecheck`, `test` and the smoke test neares
   - `chat/` (chat channels)
   - `hub/` (rules, MCP config, memory, sync, telemetry; the `hub` request dispatcher is in `service.ts`)
   - `storage/`, `remote/` (phone, Tailscale, linked computers), `repository/` (files, Git, worktrees), `workbench/`, `updates/`, `design/`, `coaching/`
-  - `agents/` (custom agents), `bots/` (bots, routines, Discord), `runner/` (background runner), `plugins/` (Trace plugins), `editor/` (the VS Code connection), `alerts.ts` (desktop notifications)
+  - `agents/` (custom agents), `bots/` (bots, routines, Discord), `runner/` (background runner), `cloud/` (cloud sessions, docs/cloud-sessions.md), `plugins/` (Trace plugins), `editor/` (the VS Code connection), `alerts.ts` (desktop notifications)
 - `src/`: React 18 renderer. zustand stores in `state/`, side effects in `runtime/`, UI in `components/`, `screens/`, `shell/`
 - `shared/`: contracts used by both sides (`ipc.ts`, `hub.ts`, `types.ts`, `schemas.ts`, `chat.ts`) and pure logic
 - `skills/`: the skill Trace gives every agent, `watch-and-listen` (`electron/services/hub/skills.ts`)

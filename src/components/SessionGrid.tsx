@@ -14,6 +14,7 @@ import { MenuButton, type MenuItem } from './shell/MenuButton';
 import { StartOrderButton } from './shell/StartOrderButton';
 /** The start of a channel, a step from the start-up bundle: it takes the chat's parts with it. */
 const NewChannel = lazy(() => import('./workspace/NewChannel').then((module) => ({ default: module.NewChannel })));
+const CloudView = lazy(() => import('./cloud/CloudView').then((module) => ({ default: module.CloudView })));
 
 /** The three ways to arrange the grid. */
 const ARRANGEMENTS = [{ mode: 'columns' as const, icon: Columns2, label: 'Columns' }, { mode: 'rows' as const, icon: Rows2, label: 'Rows' }, { mode: 'grid' as const, icon: Grid2X2, label: 'Grid' }];
@@ -31,12 +32,13 @@ export function gridRowHeight(height: number, bands: number) {
   return bands > 2 ? Math.max(14, fit) : Math.max(1, fit);
 }
 
-/** What the workspace shows (docs/plans/project-sidebar.md): one channel large, the start of a new one, or every open channel at once. */
+/** What the workspace shows (docs/plans/project-sidebar.md): one channel large, a cloud session, the start of a new one, or every open channel at once. */
 export function SessionGrid() {
-  const { sessions: all, focused } = useWorkspaceStore(useShallow((state) => ({ sessions: state.sessions, focused: state.focusedSessionId }))); const grid = useSidebar((state) => state.grid); const changes = useSidebar((state) => state.changes);
+  const { sessions: all, focused } = useWorkspaceStore(useShallow((state) => ({ sessions: state.sessions, focused: state.focusedSessionId }))); const grid = useSidebar((state) => state.grid); const cloud = useSidebar((state) => state.cloud); const changes = useSidebar((state) => state.changes);
   // A Round Table's partner runs in the background: its lead's tile shows the table.
-  const channels = useMemo(() => channelsOf(all), [all]); const stage = stageOf(focused, channels, grid);
+  const channels = useMemo(() => channelsOf(all), [all]); const stage = stageOf(focused, channels, grid, cloud);
   if (stage.kind === 'grid') return <OpenChannels channels={channels} />;
+  if (stage.kind === 'cloud') return <Suspense fallback={null}><CloudView key={stage.id} id={stage.id} /></Suspense>;
   if (stage.kind === 'new') return <Suspense fallback={null}><NewChannel /></Suspense>;
   const index = channels.findIndex((session) => session.id === stage.id); const session = channels[index];
   return <><div className="session-grid-container"><h1 className="tr-sr-only">Channel {index + 1}</h1>

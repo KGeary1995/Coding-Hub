@@ -39,6 +39,10 @@ describe('the shared rules check of a channel\'s start (main.ts glue)', () => {
     expect(await launch.start('channel-1', async () => { launch.check(run(project)); return { runId: 'r2' }; })).toEqual({ runId: 'r2' });
     await expect(launch.start('channel-1', async () => { throw new Error('boom'); })).rejects.toThrow('boom');
   });
+  it('applies them once a chat runs that goes on from the cloud, and tells no later start of it', async () => {
+    const { project, rules } = setup(); const launch = new LaunchRules(() => rules, () => ({ ...DEFAULT_PREFERENCES })); const started = await launch.start('channel-1', async () => ({ runId: 'r1' })); expect(started).toEqual({ runId: 'r1' }); expect(fs.existsSync(path.join(project, 'CLAUDE.md'))).toBe(false);
+    launch.late(run(project)); expect(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8')).toContain('Shared'); expect(await launch.start('channel-1', async () => ({ runId: 'r2' }))).toEqual({ runId: 'r2' });
+  });
   it('a failure that is not Trace\'s own after the rules were applied keeps the generic words', async () => {
     const { project, rules } = setup(); const launch = new LaunchRules(() => rules, () => ({ ...DEFAULT_PREFERENCES }));
     await expect(launch.start('channel-1', async () => { launch.check(run(project)); throw new Error('internal detail'); })).rejects.toMatchObject({ code: 'HOST_ERROR', rulesApplied: { directory: project } });

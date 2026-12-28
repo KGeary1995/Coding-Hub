@@ -1,0 +1,58 @@
+/**
+ * Cloud sessions in the sidebar (docs/cloud-sessions.md): Claude Code sessions and Codex tasks that run on their maker's
+ * computers, not here. Trace starts, reads and writes to them through each agent's own CLI. A Gemini remote agent has no
+ * way in but its terminal, so it is a cloud terminal channel instead (shared/cloud-terminal.ts).
+ */
+export type CloudEngine = 'claude' | 'codex';
+/** What a Claude Code session in the cloud may do. It has no Ask and no Full access there: with Allow edits it ran a command too, unasked (tried 2026-12-27). */
+export type CloudLevel = 'plan' | 'edits' | 'auto';
+export const CLOUD_LEVELS: CloudLevel[] = ['plan', 'edits', 'auto'];
+export const CLOUD_LEVEL_LABEL: Record<CloudLevel, string> = { plan: 'Plan only', edits: 'Allow edits', auto: 'Auto' };
+export const CLOUD_LEVEL_HELP: Record<CloudLevel, string> = {
+  plan: 'It reads and plans, and changes nothing.', edits: 'It edits files and runs commands on its own computer in the cloud.', auto: 'It works on its own, and Claude Code checks risky actions first.' };
+/** Gemini's remote agents take no Auto. */
+export const cloudLevelsFor = (engine: string) => engine === 'claude' ? CLOUD_LEVELS : engine === 'gemini' ? CLOUD_LEVELS.filter((level) => level !== 'auto') : [];
+
+export type CloudItem =
+  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true }
+  | { kind: 'tool'; name: string; input: string; output?: string; failed?: true; at: string | null };
+/** `unknown`: it has not been read yet. */
+export type CloudState = 'unknown' | 'working' | 'done' | 'failed';
+export interface CloudSession {
+  id: string; engine: CloudEngine;
+  /** Its ID and address with Claude or OpenAI. */ remote: string; url: string;
+  directory: string; profileId?: string; title: string; createdAt: string;
+  state: CloudState; /** When Trace last read it. */ checkedAt: string | null; /** A reply came that the person has not opened. */ unread: boolean;
+  items: CloudItem[];
+  /** Claude: the first and last event read, and whether there are earlier ones. */ first?: string; last?: string; earlier?: boolean;
+  /** Claude: what it runs on as Trace set it (none: the account's own default), and a change it has not confirmed yet. */
+  model?: string; effort?: string; asked?: { model?: string; effort?: string }; /** What it was started with. */ level?: CloudLevel;
+  /** Codex: where it runs, and what it changed. */ environment?: string; diff?: string; diffCut?: boolean;
+}
+
+export type CloudEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+/** What the window may ask (checked by cloud-requests.ts). */
+export type CloudRequest = { action: 'cloud-list' }
+  | { action: 'cloud-start'; engine: 'claude'; task: string; model?: string; effort?: CloudEffort; level: CloudLevel; directory: string; profileId?: string }
+  | { action: 'cloud-start-codex'; task: string; environment: string; directory: string; profileId?: string }
+  | { action: 'cloud-add'; link: string; directory: string; profileId?: string; profiles?: { claude?: string; codex?: string } }
+  | { action: 'cloud-check' | 'cloud-earlier' | 'cloud-apply' | 'cloud-seen' | 'cloud-open' | 'cloud-remove'; id: string }
+  | { action: 'cloud-send'; id: string; text: string } | { action: 'cloud-model'; id: string; model?: string; effort?: CloudEffort } | { action: 'cloud-rename'; id: string; title: string };
+/** Every request answers with the whole list, so the window never holds a half of it. */
+export interface CloudSessions { cloud: CloudSession[]; /** The session the request made or found. */ id?: string; /** What the CLI said of it (what Codex applied). */ said?: string }
+
+export const CLAUDE_ID = /^session_[A-Za-z0-9]{8,80}$/; const CODEX_ID = /^task_[A-Za-z0-9_]{4,120}$/;
+/** The session a link or an ID names, or null. Only the two makers' own addresses: a link is opened later with a click. */
+export function readCloudLink(link: string): { engine: CloudEngine; remote: string } | null {
+  const value = link.trim(); let last = value;
+  if (/^https?:/i.test(value)) {
+    let url: URL; try { url = new URL(value); } catch { return null; }
+    if (url.protocol !== 'https:' || !(url.hostname === 'claude.ai' && url.pathname.startsWith('/code/')) && !(url.hostname === 'chatgpt.com' && url.pathname.startsWith('/codex/'))) return null;
+    last = url.pathname.replace(/\/+$/, '').split('/').at(-1) ?? '';
+  }
+  return CLAUDE_ID.test(last) ? { engine: 'claude', remote: last } : CODEX_ID.test(last) ? { engine: 'codex', remote: last } : null;
+}
+export const cloudUrl = (engine: CloudEngine, remote: string) => engine === 'claude' ? `https://claude.ai/code/${remote}` : `https://chatgpt.com/codex/tasks/${remote}`;
+export const CLOUD_SITE: Record<CloudEngine, string> = { claude: 'claude.ai', codex: 'chatgpt.com' };
+/** A cloud session's name until it has one of its own: its task's first line, cut short. */
+export function titleLine(task: string): string { const line = task.trim().split('\n')[0].trim(); return line.length > 60 ? `${line.slice(0, 58).trimEnd()}…` : line || 'Cloud session'; }

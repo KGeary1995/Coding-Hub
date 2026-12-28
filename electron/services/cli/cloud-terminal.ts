@@ -19,6 +19,7 @@ export function cloudArguments(cloud: CloudTerminal, info: EngineInfo): string[]
   switch (cloud.engine) {
     case 'claude': return ['--cloud', cloud.action === 'attach' ? cloud.session : cloud.task];
     case 'codex': return cloud.session ? ['resume', '--cloud', cloud.session] : ['--cloud', ...(cloud.environment ? ['--env', cloud.environment] : [])];
-    case 'gemini': return cloud.newProject ? ['--remote-agent', '--new-project'] : ['--remote-agent', ...(cloud.project ? ['--project', cloud.project] : []), ...(cloud.session ? ['--conversation', cloud.session] : [])];
+    case 'gemini': return ['--remote-agent', ...(cloud.newProject ? ['--new-project'] : []), ...(cloud.project ? ['--project', cloud.project] : []), ...(cloud.session ? ['--conversation', cloud.session] : []),
+      ...(cloud.model ? ['--model', cloud.model] : []), ...(cloud.effort ? ['--effort', cloud.effort] : []), ...(cloud.level ? ['--mode', cloud.level === 'plan' ? 'plan' : 'accept-edits'] : []), ...(cloud.prompt ? [`--prompt-interactive=${cloud.prompt}`] : [])];
   }
 }

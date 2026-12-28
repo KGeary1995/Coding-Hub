@@ -1,5 +1,17 @@
 ## What's new
 
+1.121.0 puts sessions that run in the cloud in the sidebar, under their project.
+
+**Cloud sessions**
+
+- **Start one from New channel.** Write the job and choose **In the cloud**. It runs on the agent maker's computers and goes on with yours off. Its line in the sidebar has a small cloud. You can also add a session you already started, by its link.
+- **Claude Code opens as a conversation.** Choose its access, model and effort at the start. Write to it and change its model and effort later. Its access can be changed later only on claude.ai, and a button opens it there. **Continue on this Mac** (or PC) opens a chat here with the whole conversation, in its own copy of the project.
+- **There is no Ask in the cloud.** With Allow edits, Claude Code also runs commands there without asking. Plan only changes nothing.
+- **Codex opens as a task with its changes.** **Apply** puts them in your project. Its model, effort and access are those of the environment you set up on chatgpt.com, and it takes no further messages from Trace. This part has been tried with a stand-in only, not yet with a real Codex cloud account.
+- **Gemini's remote agent opens in a terminal,** with the model, effort and access you choose. It sees the files of its remote project, not your folder's. It too has been tried with a stand-in only.
+- **It is not live.** Trace reads a session a few times after you ask something, and when you choose **Check now**. Each read of a Claude Code session uses a little of your plan and is not counted in Usage.
+- The list stays on this computer: it is not in backups, sync or on your phone.
+
 1.120.0 puts your bots and the agents you added in backups.
 
 **Backups**

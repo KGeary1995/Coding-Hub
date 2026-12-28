@@ -602,6 +602,9 @@ export class PtyManager {
       || isChatRun(request.config) || request.config.resumeId || isSideConfig(request.config) || request.firstRequest)) {
       throw new HubError('CLOUD_CHANNEL', 'Use a fresh desktop terminal channel for this provider to start a cloud session.');
     }
+    // A cloud session goes on here only in a new Claude Code chat of the person's own: its copy becomes that chat's conversation.
+    if (request.teleport && (cloud || isolated || owner === HOST_OWNER || request.config.engine !== 'claude' || !isChatRun(request.config) || request.config.resumeId || request.config.forkOf || isSideConfig(request.config) || request.firstRequest))
+      throw new HubError('CLOUD_CHANNEL', 'Use a new Claude Code chat to go on with a cloud session.');
     // What the host changed is sent back with `started`, so the window's saved config is no longer stale (a bot chat's account).
     const sentConfig = parsed.data.config as { accountProfileId?: string; resumeId?: string }; const usedConfig = request.config as { accountProfileId?: string; resumeId?: string };
     const imposed = request.config !== parsed.data.config && (sentConfig.accountProfileId !== usedConfig.accountProfileId || sentConfig.resumeId !== usedConfig.resumeId) ? { ...(usedConfig.accountProfileId ? { accountProfileId: usedConfig.accountProfileId } : {}), ...(usedConfig.resumeId ? { resumeId: usedConfig.resumeId } : {}) } : undefined;
@@ -694,6 +697,8 @@ export class PtyManager {
         // A Codex chat is the app server; its model, reasoning and resumed thread go in its protocol, not on the command line.
         const codexChat = chat && request.config.engine === 'codex'; const geminiSeat = chat && request.config.engine === 'gemini';
         const launch = cloud ? { args: cloudArguments(cloud, engine.info), env: {} } : codexChat ? { args: [] as string[], env: {} as Record<string, string> } : geminiSeat ? buildGeminiSeatLaunch(engine.info) : buildLaunch(request.config, engine.info);
+        // First, as --mcp-config must stay last (AGENTS.md, rule 4).
+        if (request.teleport) { if (!engine.info.supportsCloud) throw new HubError('CLOUD_UNAVAILABLE', 'This version of Claude Code has no cloud sessions. Update it, then try again.'); launch.args.unshift('--teleport', request.teleport); }
         if (!engine.executable) throw new HubError('ENGINE_UNAVAILABLE', 'The CLI executable is unavailable.');
         if (reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'Starting the channel was cancelled.');
         const agent: BuiltInRunningSession = { sessionId: request.sessionId, runId: randomUUID(), engine: request.config.engine, pid: 0, cwd, ...(profileId ? { accountProfileId: profileId } : {}), ...(imposed ? { imposed } : {}) };
@@ -701,6 +706,7 @@ export class PtyManager {
           if (!await this.dependencies.confirmCloud!(owner, cwd, cloud, profileId) || reservation.cancelled || this.closing) throw new HubError('START_CANCELLED', 'The cloud terminal was cancelled.');
           agent.cloud = true;
         } else {
+          if (request.teleport) agent.teleport = true;
           prepared = agent; this.dependencies.prepareLaunch?.(agent, request.config, engine.info, launch);
         }
         session = agent;

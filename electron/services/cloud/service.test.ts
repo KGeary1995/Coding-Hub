@@ -1,0 +1,148 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EngineInfo } from '../../../shared/ipc';
+import { readCloudLink, titleLine } from '../../../shared/cloud-sessions';
+import type { ChatProcess } from '../chat/chat-process';
+import { CloudSessionService, LIST_EVENTS, MAX_CLOUD, type CloudDependencies } from './service';
+
+const SESSION = 'session_01ExampleExample23456789'; const TASK = 'task_e_68a1b2c3d4';
+const PAGE = '[message to Claude 2026-12-28 00:41 UTC]\n  Look\n[Claude 2026-12-28 00:41 UTC]\n  Looked.\n[turn ended 2026-12-28 00:41 UTC]\n[no more pages · first aaaa-1 · last bbbb-2]';
+/** A CLI that runs once: what it was given, and what it answers when its input ends. */
+class Run {
+  input = ''; stopped = false; private data: ((text: string) => void)[] = []; private errors: ((text: string) => void)[] = []; private exits: ((exit: { exitCode: number }) => void)[] = []; pid = 1;
+  constructor(readonly file: string, readonly args: string[], readonly options: { cwd?: string; env?: unknown }, private answer: (run: Run) => void) {}
+  onData(listener: (text: string) => void) { this.data.push(listener); return { dispose() {} }; } onStderr(listener: (text: string) => void) { this.errors.push(listener); } onExit(listener: (exit: { exitCode: number }) => void) { this.exits.push(listener); return { dispose() {} }; }
+  write(text: string) { this.input += text; } end() { queueMicrotask(() => this.answer(this)); }
+  out(text: string) { this.data.forEach((listener) => listener(text)); } err(text: string) { this.errors.forEach((listener) => listener(text)); } exit(exitCode = 0) { this.exits.forEach((listener) => listener({ exitCode })); }
+}
+const line = (value: unknown) => `${JSON.stringify(value)}\n`;
+const asked = (run: Run) => JSON.parse(run.input.slice(run.input.indexOf('{'))) as { session_id: string; after_id?: string; before_id?: string };
+/** Claude Code calling the tool as it was told to, with this result. */
+const reads = (text: string, failed = false) => (run: Run) => {
+  run.out(line({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: LIST_EVENTS, input: asked(run) }] } }));
+  run.out(line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: text, is_error: failed }] } }));
+};
+const sends = (run: Run) => { run.out(line({ ok: true, session_id: SESSION })); run.exit(); };
+
+let root: string; let answers: ((run: Run) => void)[]; let runs: Run[]; let shown: string; let terminals: { file: string; args: string[]; options: { cwd?: string } }[]; let opened: string[]; let stops: number;
+const info = (engine: 'claude' | 'codex', more: Partial<EngineInfo> = {}): EngineInfo => ({ engine, available: true, executable: '/cli', version: '1', supportsModel: true, supportsConfig: true, supportsNoDaemon: false, supportsCloud: true, supportsCloudTasks: true, error: null, ...more });
+function service(more: Partial<CloudDependencies> = {}, cli: Partial<EngineInfo> = {}) {
+  return new CloudSessionService({ root, open: async (url) => { opened.push(url); }, stop: (async () => { stops++; }) as never, timeoutMs: 1000, now: () => new Date('2026-12-28T00:40:00.000Z'),
+    engine: async (engine) => ({ found: { info: info(engine, cli), executable: { file: engine, prefixArgs: [], extraEnv: {}, displayPath: engine } }, env: {} }),
+    spawn: ((file: string, args: string[], options: object) => { const answer = answers.shift(); if (!answer) throw new Error(`Unexpected run: ${args.join(' ')}`); const run = new Run(file, args, options, answer); runs.push(run); return run as unknown as ChatProcess; }) as never,
+    terminal: ((file: string, args: string[], options: object) => { terminals.push({ file, args, options }); const run = new Run(file, args, options, () => {}); setImmediate(() => { run.out(shown); run.exit(); }); return run; }) as never, ...more });
+}
+const start = { action: 'cloud-start', engine: 'claude', task: '- look at the tests\nand say what fails', level: 'edits', model: 'sonnet', effort: 'high' } as const;
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-')); answers = []; runs = []; terminals = []; opened = []; stops = 0; shown = `\x1b[1mCreated cloud session: Failing tests\x1b[0m\r\nView: https://claude.ai/code/${SESSION}\r\nResume with: claude --teleport ${SESSION}\r\n`; });
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+describe('a Claude Code cloud session', () => {
+  it('starts in a terminal of its own with the model, effort and access chosen, and is kept', async () => {
+    const answer = await service().request({ ...start, directory: root });
+    expect(terminals[0].args).toEqual(['--model', 'sonnet', '--effort', 'high', '--permission-mode', 'acceptEdits', `--cloud=${start.task}`]);
+    expect(answer.cloud[0]).toMatchObject({ id: answer.id, remote: SESSION, url: `https://claude.ai/code/${SESSION}`, title: 'Failing tests', state: 'working', model: 'sonnet', effort: 'high', level: 'edits', unread: false });
+    expect((await service().request({ action: 'cloud-list' })).cloud).toEqual(answer.cloud);
+  });
+  it('says why it did not start, and leaves a question of trust to the person', async () => {
+    shown = 'Error: You must be signed in with claude.ai\r\n'; await expect(service().request({ ...start, directory: root })).rejects.toThrow(/must be signed in/);
+    shown = 'Do you trust the files in this folder?'; await expect(service().request({ ...start, directory: root })).rejects.toMatchObject({ code: 'CLOUD_TRUST' });
+    expect((await service().request({ action: 'cloud-list' })).cloud).toEqual([]);
+  });
+  it('takes no session’s address for a task: Claude Code would open that session', async () => {
+    await expect(service().request({ ...start, task: SESSION, directory: root })).rejects.toMatchObject({ code: 'CLOUD_LINK' }); expect(terminals).toEqual([]);
+  });
+  const added = async (cloud: CloudSessionService) => (await cloud.request({ action: 'cloud-add', link: `https://claude.ai/code/${SESSION}?x=1`, directory: root })).id!;
+  it('is read with only the reading tool allowed, and the run ends once the result is here', async () => {
+    const cloud = service(); const id = await added(cloud); answers = [reads(PAGE)];
+    const [session] = (await cloud.request({ action: 'cloud-check', id })).cloud;
+    expect(session).toMatchObject({ state: 'done', first: 'aaaa-1', last: 'bbbb-2', earlier: false, unread: false, checkedAt: '2026-12-28T00:40:00.000Z' }); expect(session.items.map((item) => item.kind)).toEqual(['user', 'assistant']);
+    const { args } = runs[0]; expect(args[args.indexOf('--allowedTools') + 1]).toBe(LIST_EVENTS); expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk'); expect(stops).toBe(1);
+    // The next read asks only for what came after, and a new reply is unread until it is seen.
+    answers = [(run) => { expect(asked(run).after_id).toBe('bbbb-2'); reads('[Claude 2026-12-28 00:50 UTC]\n  More.\n[turn ended 2026-12-28 00:50 UTC]\n[no more pages · first cccc-3 · last dddd-4]')(run); }];
+    expect((await cloud.request({ action: 'cloud-check', id })).cloud[0]).toMatchObject({ unread: true, first: 'aaaa-1', last: 'dddd-4' });
+    expect((await cloud.request({ action: 'cloud-seen', id })).cloud[0].unread).toBe(false);
+  });
+  it('a first reply to a session started here is unread', async () => {
+    const cloud = service(); const { id } = await cloud.request({ ...start, directory: root }); answers = [reads(PAGE)];
+    expect((await cloud.request({ action: 'cloud-check', id: id! })).cloud[0]).toMatchObject({ unread: true, state: 'done' });
+  });
+  it('takes nothing the model only says it read, or read of another session', async () => {
+    const cloud = service(); const id = await added(cloud);
+    answers = [(run) => { run.out(line({ type: 'assistant', message: { content: [{ type: 'text', text: `${LIST_EVENTS}\n${PAGE}` }] } })); run.exit(); }];
+    await expect(cloud.request({ action: 'cloud-check', id })).rejects.toMatchObject({ code: 'CLOUD_READ' });
+    answers = [(run) => { run.out(line({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: LIST_EVENTS, input: { session_id: 'session_another00' } }] } })); run.out(line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: PAGE }] } })); run.exit(); }];
+    await expect(cloud.request({ action: 'cloud-check', id })).rejects.toMatchObject({ code: 'CLOUD_READ' });
+    answers = [reads('Could not read the cloud session: the requested resource was not found', true)];
+    await expect(cloud.request({ action: 'cloud-check', id })).rejects.toThrow(/no such session on this account/);
+    answers = [reads('A form nobody knows')]; await expect(cloud.request({ action: 'cloud-check', id })).rejects.toThrow(/cannot read/);
+  });
+  it('goes back to earlier messages', async () => {
+    const cloud = service(); const id = await added(cloud); answers = [reads(PAGE.replace('no more pages', 'more pages'))]; expect((await cloud.request({ action: 'cloud-check', id })).cloud[0].earlier).toBe(true);
+    answers = [(run) => { expect(asked(run).before_id).toBe('aaaa-1'); reads('[message to Claude 2026-12-28 00:30 UTC]\n  First\n[no more pages · first 0000-0 · last 0001-1]')(run); }];
+    expect((await cloud.request({ action: 'cloud-earlier', id })).cloud[0]).toMatchObject({ first: '0000-0', last: 'bbbb-2', earlier: false, items: [{ text: 'First' }, { text: 'Look' }, { text: 'Looked.' }] });
+  });
+  it('is sent a message by standard input, and says when it did not arrive', async () => {
+    const cloud = service(); const id = await added(cloud); answers = [sends];
+    expect((await cloud.request({ action: 'cloud-send', id, text: '--now go on' })).cloud[0].state).toBe('working'); expect(runs[0].input).toBe('--now go on'); expect(runs[0].args.join(' ')).not.toContain('go on');
+    answers = [(run) => { run.err('Error: session is archived\n'); run.exit(1); }]; await expect(cloud.request({ action: 'cloud-send', id, text: 'Hello' })).rejects.toThrow(/did not reach the session\. session is archived/);
+  });
+  it('changes its model and effort, which count once Claude Code says so', async () => {
+    const cloud = service(); const id = await added(cloud); answers = [sends, sends];
+    expect((await cloud.request({ action: 'cloud-model', id, model: 'opus', effort: 'low' })).cloud[0]).toMatchObject({ asked: { model: 'opus', effort: 'low' } }); expect(runs.map((run) => run.input)).toEqual(['/model opus', '/effort low']);
+    answers = [reads("[Claude 2026-12-28 00:50 UTC]\n  Set model to `Opus 5.6` for this session only\n[turn ended 2026-12-28 00:50 UTC]\n[no more pages · first a-1 · last b-1]")];
+    expect((await cloud.request({ action: 'cloud-check', id })).cloud[0]).toMatchObject({ model: 'opus', asked: { effort: 'low' } });
+    answers = [reads("[Claude 2026-12-28 00:51 UTC]\n  Set effort level to low (this session only): Quick\n[turn ended 2026-12-28 00:51 UTC]\n[no more pages · first a-2 · last b-2]")];
+    const [session] = (await cloud.request({ action: 'cloud-check', id })).cloud; expect(session.effort).toBe('low'); expect(session.asked).toBeUndefined();
+  });
+  it('does one thing at a time, and gives up on a CLI that never answers', async () => {
+    const cloud = service({ timeoutMs: 30 }); const id = await added(cloud); answers = [() => {}]; const first = cloud.request({ action: 'cloud-check', id });
+    await expect(cloud.request({ action: 'cloud-check', id })).rejects.toMatchObject({ code: 'CLOUD_BUSY' }); await expect(first).rejects.toMatchObject({ code: 'CLOUD_SLOW' });
+  });
+});
+
+describe('a Codex cloud task', () => {
+  it('starts in its environment, with the task by standard input', async () => {
+    answers = [(run) => { run.out(`https://chatgpt.com/codex/tasks/${TASK}\n`); run.exit(); }];
+    const answer = await service().request({ action: 'cloud-start-codex', task: 'Tidy the page', environment: 'website', directory: root });
+    expect(runs[0].args).toEqual(['cloud', 'exec', '--env', 'website', '-']); expect(runs[0].input).toBe('Tidy the page'); expect(answer.cloud[0]).toMatchObject({ engine: 'codex', remote: TASK, title: 'Tidy the page', environment: 'website', state: 'working' });
+  });
+  it('is read with its changes once it is ready, which can be applied here', async () => {
+    const cloud = service(); const { id } = await cloud.request({ action: 'cloud-add', link: `https://chatgpt.com/codex/tasks/${TASK}`, directory: root });
+    answers = [(run) => { run.out(JSON.stringify({ tasks: [{ id: TASK, title: 'Tidy', status: 'ready', environment_label: 'website' }] })); run.exit(); }, (run) => { run.out('diff --git a/x b/x\n'); run.exit(); }];
+    expect((await cloud.request({ action: 'cloud-check', id: id! })).cloud[0]).toMatchObject({ state: 'done', title: 'Tidy', environment: 'website', diff: 'diff --git a/x b/x\n', diffCut: false });
+    answers = [(run) => { run.out('Applied task locally\n'); run.exit(); }]; expect((await cloud.request({ action: 'cloud-apply', id: id! })).said).toBe('Applied task locally'); expect(runs[2].options.cwd).toBe(fs.realpathSync(root));
+  });
+  it('an older task says its status itself, and takes no further message', async () => {
+    const cloud = service(); const { id } = await cloud.request({ action: 'cloud-add', link: TASK, directory: root });
+    answers = [(run) => { run.out('{"tasks":[]}'); run.exit(); }, (run) => { run.out('[PENDING] Tidy\n'); run.exit(1); }]; expect((await cloud.request({ action: 'cloud-check', id: id! })).cloud[0].state).toBe('working');
+    await expect(cloud.request({ action: 'cloud-send', id: id!, text: 'More' })).rejects.toMatchObject({ code: 'CLOUD_CODEX' });
+  });
+});
+
+describe('the list of cloud sessions', () => {
+  it('names one by its link once, opens its own address, renames and removes it', async () => {
+    const cloud = service(); const { id } = await cloud.request({ action: 'cloud-add', link: SESSION, directory: root }); expect((await cloud.request({ action: 'cloud-add', link: `https://claude.ai/code/${SESSION}`, directory: root })).id).toBe(id);
+    await cloud.request({ action: 'cloud-open', id: id! }); expect(opened).toEqual([`https://claude.ai/code/${SESSION}`]);
+    expect((await cloud.request({ action: 'cloud-rename', id: id!, title: 'Mine' })).cloud[0].title).toBe('Mine'); expect((await cloud.request({ action: 'cloud-remove', id: id! })).cloud).toEqual([]);
+    await expect(cloud.request({ action: 'cloud-check', id: id! })).rejects.toMatchObject({ code: 'CLOUD_GONE' });
+  });
+  it('refuses another site’s link, a CLI without cloud sessions and more than it lists', async () => {
+    for (const link of ['https://evil.example/code/session_01ExampleEx', 'http://claude.ai/code/session_01ExampleEx', 'https://claude.ai/chat/session_01ExampleEx', '--help']) expect(readCloudLink(link)).toBeNull();
+    await expect(service().request({ action: 'cloud-add', link: 'https://example.com', directory: root })).rejects.toMatchObject({ code: 'CLOUD_LINK' });
+    await expect(service({}, { supportsCloud: false }).request({ ...start, directory: root })).rejects.toMatchObject({ code: 'CLOUD_UNAVAILABLE' });
+    const cloud = service(); for (let index = 0; index < MAX_CLOUD; index++) await cloud.request({ action: 'cloud-add', link: `session_${String(index).padStart(10, '0')}`, directory: root });
+    await expect(cloud.request({ action: 'cloud-add', link: 'session_onemoreonemore', directory: root })).rejects.toMatchObject({ code: 'CLOUD_LIMIT' });
+  });
+  it('keeps a long conversation within its file, the oldest of it dropped first', async () => {
+    const cloud = service(); const { id } = await cloud.request({ action: 'cloud-add', link: SESSION, directory: root }); const long = Array.from({ length: 450 }, (_, index) => `[Claude 2026-12-28 00:41 UTC]\n  ${index} ${'x'.repeat(15_000)}`).join('\n');
+    answers = [reads(`${long}\n[turn ended 2026-12-28 00:41 UTC]\n[no more pages · first a-1 · last b-1]`)]; const [session] = (await cloud.request({ action: 'cloud-check', id: id! })).cloud;
+    expect(session.earlier).toBe(true); await expect(cloud.request({ action: 'cloud-earlier', id: id! })).rejects.toMatchObject({ code: 'CLOUD_LONG' }); expect(session.items.at(-1)).toMatchObject({ text: expect.stringMatching(/^449 /) }); expect(fs.statSync(path.join(root, 'cloud-sessions.json')).size).toBeLessThan(4_000_000);
+  });
+  it('stops what runs when Trace closes', async () => {
+    const cloud = service(); const { id } = await cloud.request({ action: 'cloud-add', link: SESSION, directory: root }); answers = [() => {}]; const run = cloud.request({ action: 'cloud-check', id: id! }).catch(() => {}); await vi.waitFor(() => expect(runs).toHaveLength(1));
+    cloud.dispose(); expect(stops).toBe(1); runs[0].exit(1); await run; await expect(cloud.request({ action: 'cloud-check', id: id! })).rejects.toMatchObject({ code: 'HOST_CLOSING' });
+  });
+  it('a task’s first line is its name until it has one', () => { expect(titleLine('\n Fix it \nmore')).toBe('Fix it'); expect(titleLine('x'.repeat(80))).toHaveLength(59); });
+});
