@@ -1,5 +1,11 @@
 ## What's new
 
+1.121.1 keeps Trace answering when Google Drive is slow.
+
+**Sync between computers**
+
+- **A slow Google Drive no longer holds Trace.** With settings, rules, templates and usage shared between computers, Trace reads a small folder on Google Drive every 30 seconds. When Drive was slow to answer, the whole app could stop for a few seconds. Trace now fetches those files in the background first, also when you press **Sync now**.
+
 1.121.0 puts sessions that run in the cloud in the sidebar, under their project.
 
 **Cloud sessions**
