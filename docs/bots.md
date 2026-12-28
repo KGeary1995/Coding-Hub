@@ -2187,7 +2187,10 @@ paused bot's chat that sits at a Round Table another channel leads.
   handed on is given back, and only while the bot it was handed to (or nobody) still leads; otherwise the bot comes back
   with its own title. When that lead was all that was set in a copy's own team, its bots joined the main project's team as
   it went (21.1): Undo makes the copy a team of its own again with that lead, paused if the main team is paused then, unless
-  a bot of the copy was made the main team's lead meanwhile. Everything else of it (runs, lessons, secrets, choices, its Discord channel) was never touched.
+  a bot of the copy was made the main team's lead meanwhile. A lead handed to another bot of the copy and then taken off
+  it is a later choice too: the copy stays in the main team, and the bot comes back with its own title. So does a bot that
+  led the main team and whose copy is a team of its own again by the time it is brought back: it is in that team, not in
+  the one it led. Everything else of it (runs, lessons, secrets, choices, its Discord channel) was never touched.
 - **An Undo that cannot be done yet** (there is no room for the bot: 50 bots, 20 routines, or the 4 MB of `bots.json`)
   is refused with why, and **the removal's whole time starts again**: it is never made for good because an Undo failed.
   The page keeps the notice with its Undo and says the reason; the bot's chat tile is closed only when the host says the

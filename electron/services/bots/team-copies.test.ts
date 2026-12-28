@@ -218,7 +218,7 @@ describe('Undo of removing the lead of a copy’s own team, the last thing set i
     const t = setup(); const scout = await t.bot(t.app, 'Scout'); const bram = await t.bot(t.copy, 'Bram', { title: 'Builder' }); const tess = await t.bot(t.copy, 'Tess'); const [own] = t.records({ directory: t.copy, ...change });
     // A record with nothing set has joined already: written with its lead, as setLead leaves it.
     t.records({ ...own, lead: bram.id }); t.env.service.teams.setMember(bram.id, { was: 'Builder' }); t.env.service.store.change(bram.id, (item) => ({ ...item, title: 'Team lead' })); t.restart();
-    const remove = async () => (await t.ask({ action: 'bot-remove', id: bram.id }) as unknown as { removal: { id: string } }).removal.id; const undo = (id: string) => t.ask({ action: 'bot-undo', id });
+    const remove = async (id = bram.id, lead?: string) => (await t.ask({ action: 'bot-remove', id, ...(lead ? { lead } : {}) }) as unknown as { removal: { id: string } }).removal.id; const undo = (id: string) => t.ask({ action: 'bot-undo', id });
     const copys = () => t.saved().find((item) => sameFolder(item.directory, t.copy));
     return { ...t, scout, bram, tess, own, remove, undo, copys };
   };
@@ -250,5 +250,31 @@ describe('Undo of removing the lead of a copy’s own team, the last thing set i
   it('comes back paused while the main team is paused, so nothing that pause held starts', async () => {
     const t = await led(); const id = await t.remove(); await t.pause(t.app, true); await t.undo(id); expect(t.teams().map((team) => [team.bots.length, team.paused])).toEqual([[1, true], [2, true]]);
     await t.pause(t.app, false); expect(t.view(t.tess.id).state).toBe('paused'); await t.pause(t.copy, false); expect(t.view(t.tess.id).state).toBe('idle'); expect(t.view(t.bram.id).lead).toBe(true);
+  });
+  it('keeps a routine of the copy paused in the background runner’s table while the main team is paused', async () => {
+    const t = await led(); await t.ask({ action: 'bot-routine-save', botId: t.tess.id, routine }); await flush(); const entry = () => t.table.value.find((item) => item.botId === t.tess.id)?.paused; expect(entry()).toBe(false);
+    const id = await t.remove(); await t.pause(t.app, true); await flush(); expect(entry()).toBe(true);
+    await t.undo(id); await flush(); expect(t.teams()).toHaveLength(2); expect(entry()).toBe(true);
+    await t.pause(t.app, false); await flush(); expect(entry()).toBe(true); await t.pause(t.copy, false); await flush(); expect(entry()).toBe(false);
+  });
+  it('leaves the copy in the main team when the lead was handed to another bot and taken off it since', async () => {
+    const t = await led(); const id = await t.remove(t.bram.id, t.tess.id); expect(t.teams().map((team) => team.bots)).toEqual([['Scout'], ['Tess']]);
+    await t.lead(t.copy, null); expect(t.teams().map((team) => team.bots)).toEqual([['Scout', 'Tess']]);
+    await t.undo(id); expect(t.teams()).toEqual([{ directory: t.app, bots: ['Scout', 'Bram', 'Tess'], paused: false }]);
+    expect(t.view(t.bram.id).title).toBe('Builder'); expect(t.view(t.bram.id).lead).toBeUndefined(); expect(t.view(t.tess.id).lead).toBeUndefined();
+  });
+  /** Bram removed, then Tess made the main team's lead and removed too, that lead handed to nobody or to Scout. */
+  const both = async (next?: 'scout') => { const t = await led(); t.env.service.store.change(t.tess.id, (item) => ({ ...item, title: 'Tester' })); const first = await t.remove(); await t.lead(t.app, t.tess.id); const second = await t.remove(t.tess.id, next && t[next].id); return { ...t, first, second }; };
+  it('gives a bot that led the main team since its own title when the copy is a team of its own again before it is back', async () => {
+    for (const next of [undefined, 'scout'] as const) {
+      const t = await both(next); await t.undo(t.first); await t.undo(t.second);
+      expect(t.teams().map((team) => [...team.bots].sort())).toEqual([['Scout'], ['Bram', 'Tess']]); expect(t.view(t.bram.id)).toMatchObject({ lead: true, title: 'Team lead' });
+      expect(t.view(t.tess.id).title).toBe('Tester'); expect(t.view(t.tess.id).lead).toBeUndefined(); expect(t.view(t.scout.id).lead).toBe(next ? true : undefined);
+    }
+  });
+  it('gives that bot the main team’s lead again when it is back first, and the copy stays in the main team', async () => {
+    const t = await both(); await t.undo(t.second); await t.undo(t.first);
+    expect(t.teams().map((team) => [...team.bots].sort())).toEqual([['Bram', 'Scout', 'Tess']]); expect(t.view(t.tess.id)).toMatchObject({ lead: true, title: 'Team lead' });
+    expect(t.view(t.bram.id).title).toBe('Builder'); expect(t.view(t.bram.id).lead).toBeUndefined();
   });
 });

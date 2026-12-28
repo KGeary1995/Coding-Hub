@@ -889,12 +889,16 @@ export class BotService {
       }
       try {
         // A removed team's record comes back as it was. A removed bot's team keeps what was done to it since (its pause, a new lead): only what the
-        // removal itself changed is undone, the lead, and only while the bot it was handed to (or nobody) still leads.
+        // removal itself changed is undone, the lead, and only while the bot it was handed to (or nobody) still leads. A copy in the main team has no
+        // lead of its own, so one handed to a bot was taken off since. A bot whose copy is a team of its own again by now is not in the team it led.
         if (removal.kind === 'team' && removal.team) this.teams.restore(removal.team);
-        if (removal.kind === 'bot' && removal.team && removal.bots[0] && this.teams.inAnother(removal.team.directory)) this.undoCopyLead(removal.team, removal.bots[0].bot);
-        else if (removal.kind === 'bot' && removal.team && removal.bots[0]) {
-          const team = this.teamAt(removal.team.directory); const handed = Object.keys(removal.titles ?? {})[0] ?? null; const leads = team.bots.find((bot) => bot.id === this.teams.record(team.directory)?.lead)?.id ?? null;
-          if (leads === handed) this.setLead(team, removal.bots[0].bot.id); else this.demote(this.store.bot(removal.bots[0].bot.id));
+        if (removal.kind === 'bot' && removal.team && removal.bots[0]) {
+          const back = removal.bots[0].bot; const handed = Object.keys(removal.titles ?? {})[0] ?? null;
+          if (this.teams.inAnother(removal.team.directory)) { if (handed) this.demote(this.store.bot(back.id)); else this.undoCopyLead(removal.team, back); }
+          else {
+            const team = this.teamAt(removal.team.directory); const leads = team.bots.find((bot) => bot.id === this.teams.record(team.directory)?.lead)?.id ?? null;
+            if (leads === handed && team.bots.some((bot) => bot.id === back.id)) this.setLead(team, back.id); else this.demote(this.store.bot(back.id));
+          }
         }
       } catch { /* The bots are back; their team shows without what could not be written. */ }
       if (removal.kind === 'bot' && removal.bots[0]) this.roomNote(removal.bots[0].bot, `${removal.bots[0].bot.name} is back in the team.`);
