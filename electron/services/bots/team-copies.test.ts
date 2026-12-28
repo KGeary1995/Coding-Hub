@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotRoomView, RoomWork } from '../../../shared/bot-room';
 import type { BotData, BotEngine, BotInput, BotLevel, BotSaved, BotTeamRecord, RoutineInput } from '../../../shared/bots';
 import { botTeams, teamKey } from '../../../shared/bot-teams';
@@ -18,7 +18,7 @@ import { BotService, type BotChatRequest, type BotHost } from './service';
 
 /** Bots that work in a copy (a Git worktree) of a project are in that project's team (docs/bots.md, section 21.1). */
 const roots: string[] = []; const services: BotService[] = [];
-afterEach(() => { for (const service of services.splice(0)) service.stop(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); for (const service of services.splice(0)) service.stop(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
 const info = { engine: 'claude', available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true } as EngineInfo;
 const ENGINES: BotEngine[] = [{ engine: 'claude', model: '' }, { engine: 'codex', model: '' }, { engine: 'gemini', model: '' }, { engine: 'custom', agent: 'hermes', model: '' }] as BotEngine[];
 const input = (change: Partial<BotInput> = {}): BotInput => ({ name: 'Ops', title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: 'Keep releases moving.', facts: [], skills: [], apps: [], permissions: 'edits', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, ...change });
@@ -276,5 +276,74 @@ describe('Undo of removing the lead of a copy’s own team, the last thing set i
     const t = await both(); await t.undo(t.second); await t.undo(t.first);
     expect(t.teams().map((team) => [...team.bots].sort())).toEqual([['Bram', 'Scout', 'Tess']]); expect(t.view(t.tess.id)).toMatchObject({ lead: true, title: 'Team lead' });
     expect(t.view(t.bram.id).title).toBe('Builder'); expect(t.view(t.bram.id).lead).toBeUndefined();
+  });
+});
+describe('after any Undo a bot Trace titled Team lead leads its team, or has its own title back', () => {
+  /** Scout and Vera in the main team, Bram and Tess in the copy, whose own team Bram leads (kept its own by a pause, taken off again). */
+  const make = async () => {
+    const t = setup(); const add = (directory: string, name: string, title: string) => t.bot(directory, name, { title });
+    const scout = await add(t.app, 'Scout', 'Planner'); const vera = await add(t.app, 'Vera', 'Reviewer'); const bram = await add(t.copy, 'Bram', 'Builder'); const tess = await add(t.copy, 'Tess', 'Tester');
+    t.records({ directory: t.copy, paused: true }); t.restart(); await t.lead(t.copy, bram.id); await t.pause(t.copy, false);
+    const removed = async (request: Record<string, unknown>) => (await t.ask(request) as unknown as { removal: { id: string } }).removal.id;
+    const remove = (id: string, lead?: string) => removed({ action: 'bot-remove', id, ...(lead ? { lead } : {}) }); const removeTeam = (directory: string) => removed({ action: 'bot-team-remove', directory });
+    const undo = (id: string) => t.ask({ action: 'bot-undo', id }); const own: Record<string, string> = { Scout: 'Planner', Vera: 'Reviewer', Bram: 'Builder', Tess: 'Tester' };
+    /** The bots with a title that is neither their own nor true, and the leads with no title for it. */
+    const wrong = () => t.env.service.data().bots.filter((bot) => own[bot.name] && bot.title !== (bot.lead ? 'Team lead' : own[bot.name])).map((bot) => `${bot.name}: ${bot.title}${bot.lead ? ', leads' : ''}`);
+    const leads = () => t.env.service.data().bots.filter((bot) => bot.lead).map((bot) => bot.name).sort();
+    return { ...t, scout, vera, bram, tess, remove, removeTeam, undo, wrong, leads };
+  };
+  /** The teams' file refuses every write while `work` runs, or from its nth write on. */
+  const unwritable = async (t: Awaited<ReturnType<typeof make>>, work: () => Promise<unknown>, from = 1) => {
+    const teams = t.env.service.teams as unknown as { write(data: unknown): void }; const write = teams.write.bind(teams); let count = 0;
+    const spy = vi.spyOn(teams, 'write').mockImplementation((data) => { if (++count >= from) throw new HubError('LOCAL_DATA', 'bot-teams.json could not be written.'); write(data); });
+    await work(); spy.mockRestore(); return count;
+  };
+  it('the lead removed, then the whole team, undone in that order: it leads again', async () => {
+    const t = await make(); await t.lead(t.app, t.scout.id); const lead = await t.remove(t.scout.id); const team = await t.removeTeam(t.app);
+    await t.undo(lead); expect(t.wrong()).toEqual([]); await t.undo(team); expect(t.wrong()).toEqual([]); expect(t.leads()).toEqual(['Bram', 'Scout']);
+  });
+  it('the main team removed, and a bot of a copy that joined it since made its lead: that choice stays', async () => {
+    const t = await make(); await t.lead(t.app, t.scout.id); t.env.service.teams.change(t.app, (record) => ({ ...record, fileReviewer: t.scout.id, projectChecks: true })); const team = await t.removeTeam(t.app);
+    await t.lead(t.copy, null); await t.lead(t.app, t.bram.id); await t.undo(team); expect(t.wrong()).toEqual([]); expect(t.leads()).toEqual(['Bram']);
+    // What was bound to the lead before is not the new one's.
+    const record = t.env.service.teams.record(t.app); expect(record).toMatchObject({ lead: t.bram.id }); expect(record).not.toHaveProperty('fileReviewer'); expect(record).not.toHaveProperty('projectChecks');
+  });
+  it('a bot that led the main team is back after its copy split off and that team was removed', async () => {
+    const t = await make(); const bram = await t.remove(t.bram.id); await t.lead(t.app, t.tess.id); const tess = await t.remove(t.tess.id); await t.undo(bram); await t.removeTeam(t.app);
+    await t.undo(tess); expect(t.wrong()).toEqual([]); expect(t.leads()).toEqual(['Bram']);
+  });
+  it('a team’s record that cannot be written, at any of its writes: the bots are back, with titles that say who leads', async () => {
+    const orders: ((t: Awaited<ReturnType<typeof make>>) => Promise<string>)[] = [
+      async (t) => { await t.lead(t.app, t.scout.id); return t.removeTeam(t.app); }, async (t) => { await t.lead(t.app, t.scout.id); return t.remove(t.scout.id); },
+      async (t) => { await t.lead(t.app, t.scout.id); return t.remove(t.scout.id, t.vera.id); }, (t) => t.remove(t.bram.id),
+      // The removal could not write the new lead: its title is given back by Undo too.
+      async (t) => { await t.lead(t.app, t.scout.id); let id = ''; await unwritable(t, async () => { id = await t.remove(t.scout.id, t.vera.id); }, 2); return id; },
+    ];
+    for (const [index, order] of orders.entries()) for (const from of [1, 2, 3]) { const t = await make(); const id = await order(t); await unwritable(t, () => t.undo(id), from); expect(t.env.service.data().bots).toHaveLength(4); expect(t.wrong(), `order ${index}, write ${from}`).toEqual([]); }
+  });
+  it('leaves a title the person typed, on a bot that does not lead', async () => {
+    const t = await make(); await t.lead(t.app, t.scout.id); const typed = (id: string) => t.env.service.store.change(id, (item) => ({ ...item, title: 'Team lead' }));
+    // Vera got the lead by the removal and lost it since: what is typed after that is the person's.
+    const lead = await t.remove(t.scout.id, t.vera.id); await t.lead(t.app, null); typed(t.vera.id); await t.undo(lead); expect(t.view(t.vera.id).title).toBe('Team lead'); expect(t.view(t.scout.id).title).toBe('Planner');
+    const team = await t.removeTeam(t.app); await t.undo(team); expect(t.view(t.vera.id).title).toBe('Team lead'); expect(t.view(t.vera.id).lead).toBeUndefined();
+  });
+  it('holds after each Undo in many orders of removing bots and teams, changing leads and undoing', async () => {
+    // Trace's own clocks stand still, so no removal is for good on a slow computer.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); let undone = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const t = await make(); await t.bot(t.app, 'Tilly', { title: 'Team lead' }); let state = seed * 7919; const pick = (count: number) => { state = (state * 48271) % 2147483647; return state % count; };
+      const pending: string[] = []; const log: string[] = []; const folder = () => pick(2) ? t.app : t.copy;
+      for (let step = 0; step < 60; step++) {
+        const bots = t.env.service.store.bots().filter((bot) => bot.name !== 'Tilly'); const some = () => bots.length ? bots[pick(bots.length)] : undefined; const kind = pick(10); let undo = false;
+        try {
+          if (kind < 2) { const bot = some(); const next = pick(2) ? some() : undefined; if (bot) { log.push(`remove ${bot.name}, lead to ${next?.name ?? 'nobody'}`); pending.push(await t.remove(bot.id, next?.id)); } }
+          else if (kind < 4) { const directory = folder(); log.push(`remove team ${path.basename(directory)}`); pending.push(await t.removeTeam(directory)); }
+          else if (kind < 7) { const directory = folder(); const bot = pick(4) ? some() : undefined; log.push(`lead of ${path.basename(directory)}: ${bot?.name ?? 'nobody'}`); await t.lead(directory, bot?.id ?? null); }
+          else if (pending.length) { const [id] = pending.splice(pick(pending.length), 1); log.push('undo'); undo = true; await t.undo(id); undone++; }
+        } catch (error) { if (!(error instanceof HubError) || undo) throw error; log[log.length - 1] += ` (${error.code})`; }
+        if (undo) { const tilly = t.env.service.data().bots.find((bot) => bot.name === 'Tilly'); expect([t.wrong(), tilly?.title ?? 'Team lead'], `seed ${seed}: ${log.join('; ')}`).toEqual([[], 'Team lead']); }
+      }
+    }
+    expect(undone).toBeGreaterThan(100);
   });
 });

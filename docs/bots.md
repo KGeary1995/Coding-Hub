@@ -2182,7 +2182,8 @@ paused bot's chat that sits at a Round Table another channel leads.
   fire and nothing lists it: the page, the phone, Discord's commands, hand-offs. It is kept whole, with its place, in
   `bot-removed.json` (`BotTrash`), written first: a removal that cannot be kept is refused with everything as it was. Its
   chat takes no message meanwhile ("Vera was removed, so this was not sent…").
-- **Undo** puts it back where it was, its schedules continuing from now. A removed team's record comes back as it was.
+- **Undo** puts it back where it was, its schedules continuing from now. A removed team's record comes back as it was,
+  except that a bot leading that team by then (undone before it, or chosen since) stays its lead.
   A removed bot's team keeps what was done to it meanwhile (its pause, a lead chosen since): only the lead the removal
   handed on is given back, and only while the bot it was handed to (or nobody) still leads; otherwise the bot comes back
   with its own title. When that lead was all that was set in a copy's own team, its bots joined the main project's team as
@@ -2190,7 +2191,10 @@ paused bot's chat that sits at a Round Table another channel leads.
   a bot of the copy was made the main team's lead meanwhile. A lead handed to another bot of the copy and then taken off
   it is a later choice too: the copy stays in the main team, and the bot comes back with its own title. So does a bot that
   led the main team and whose copy is a team of its own again by the time it is brought back: it is in that team, not in
-  the one it led. Everything else of it (runs, lessons, secrets, choices, its Discord channel) was never touched.
+  the one it led. **After every Undo** one pass (`settleTitles`) checks the titles, also when the team's record could not be
+  written: a bot Trace titled Team lead really leads its team, or has its own title back. A title the person typed on a bot
+  that did not lead is left alone. While `bot-teams.json` cannot be read, titles stay as they are.
+  Everything else of it (runs, lessons, secrets, choices, its Discord channel) was never touched.
 - **An Undo that cannot be done yet** (there is no room for the bot: 50 bots, 20 routines, or the 4 MB of `bots.json`)
   is refused with why, and **the removal's whole time starts again**: it is never made for good because an Undo failed.
   The page keeps the notice with its Undo and says the reason; the bot's chat tile is closed only when the host says the

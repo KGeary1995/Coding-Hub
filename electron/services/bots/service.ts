@@ -887,20 +887,23 @@ export class BotService {
         if (removal.routine && error instanceof HubError && error.code === 'BOT_MISSING') { this.trash.take(removal.id); this.purgeRoutine(removal.routine.routine.id); throw new HubError('UNDO_GONE', 'Its bot is no longer here, so this routine cannot be brought back.'); }
         this.arm(removal.id, REMOVE_UNDO_MS); throw error;
       }
+      const led = this.ledNow();
       try {
-        // A removed team's record comes back as it was. A removed bot's team keeps what was done to it since (its pause, a new lead): only what the
-        // removal itself changed is undone, the lead, and only while the bot it was handed to (or nobody) still leads. A copy in the main team has no
-        // lead of its own, so one handed to a bot was taken off since. A bot whose copy is a team of its own again by now is not in the team it led.
-        if (removal.kind === 'team' && removal.team) this.teams.restore(removal.team);
+        // A removed team's record comes back as it was, but a bot that leads the team by now stays its lead. A removed bot's team keeps what was done
+        // to it since (its pause, a new lead): only what the removal itself changed is undone, the lead, and only while the bot it was handed to (or
+        // nobody) still leads. A copy in the main team has no lead of its own, so one handed to a bot was taken off since. A bot whose copy is a team
+        // of its own again by now is not in the team it led.
+        if (removal.kind === 'team' && removal.team) this.undoTeam(removal.team, led.map((item) => item.bot));
         if (removal.kind === 'bot' && removal.team && removal.bots[0]) {
           const back = removal.bots[0].bot; const handed = Object.keys(removal.titles ?? {})[0] ?? null;
-          if (this.teams.inAnother(removal.team.directory)) { if (handed) this.demote(this.store.bot(back.id)); else this.undoCopyLead(removal.team, back); }
+          if (this.teams.inAnother(removal.team.directory)) { if (!handed) this.undoCopyLead(removal.team, back); }
           else {
             const team = this.teamAt(removal.team.directory); const leads = team.bots.find((bot) => bot.id === this.teams.record(team.directory)?.lead)?.id ?? null;
-            if (leads === handed && team.bots.some((bot) => bot.id === back.id)) this.setLead(team, back.id); else this.demote(this.store.bot(back.id));
+            if (leads === handed && team.bots.some((bot) => bot.id === back.id)) this.setLead(team, back.id);
           }
         }
       } catch { /* The bots are back; their team shows without what could not be written. */ }
+      this.settleTitles(removal, led);
       if (removal.kind === 'bot' && removal.bots[0]) this.roomNote(removal.bots[0].bot, `${removal.bots[0].bot.name} is back in the team.`);
       this.trash.take(removal.id);
       this.staleAll(); this.reseal(); return this.data();
@@ -1083,8 +1086,33 @@ export class BotService {
    */
   private undoCopyLead(was: BotTeamRecord, bot: Bot) {
     const main = this.teams.record(this.teams.home(was.directory)); const lead = main?.lead ? this.store.bots().find((item) => item.id === main.lead) : undefined;
-    if (lead?.folder.kind === 'project' && sameFolder(lead.folder.directory, was.directory)) { this.demote(this.store.bot(bot.id)); return; }
+    if (lead?.folder.kind === 'project' && sameFolder(lead.folder.directory, was.directory)) return;
     this.teams.restore({ id: was.id, directory: was.directory, paused: main?.paused === true, lead: bot.id, createdAt: was.createdAt });
+  }
+  /** A removed team's record is back, but for its lead when another leads there by now: that one stays, without what was bound to the lead before (`BotTeams.change` drops the same). */
+  private undoTeam(was: BotTeamRecord, led: readonly Bot[]) {
+    const since = led.find((bot) => bot.id !== was.lead && this.teams.isIn(bot, was.directory)); const { fileReviewer: _reviewer, projectChecks: _checks, ...rest } = was;
+    this.teams.restore(since ? { ...rest, lead: since.id } : was);
+  }
+  /** The bots that lead their team now, with what `settleTitles` needs to put back. */
+  private ledNow(): { bot: Bot; was?: string }[] { const teams = this.teams.read(); return this.store.bots().flatMap((bot) => this.teams.leads(bot, teams) ? [{ bot, was: this.teams.member(bot.id, teams)?.was }] : []); }
+  /**
+   * After every Undo, whatever its team step did or could not write: a bot titled Team lead by Trace really leads its team,
+   * or has its own title back. Looked at: who led just before (`led`), who led when it was removed, and whom that removal
+   * handed the lead to, while its entry says Trace gave it the title. Any other bot's title is the person's own, and left.
+   * One that still leads keeps the title it had, when half a change of lead was written. Never throws. With the teams' file
+   * unreadable nothing says who leads or what a title was, so nothing is changed.
+   */
+  private settleTitles(removal: Removal, led: readonly { bot: Bot; was?: string }[]) {
+    if (this.teams.unreadable()) return; const before = new Map(led.map((item) => [item.bot.id, item]));
+    for (const bot of this.store.bots()) {
+      try {
+        const had = before.get(bot.id);
+        if (this.teams.leads(bot)) { if (had && had.bot.title !== bot.title) { this.store.change(bot.id, (item) => ({ ...item, title: had.bot.title })); this.teams.setMember(bot.id, { was: had.was ?? null }); } continue; }
+        if (!had && removal.team?.lead !== bot.id && !(removal.titles?.[bot.id] !== undefined && this.teams.member(bot.id)?.was !== undefined)) continue;
+        this.demote(bot); for (const named of this.teams.records()) if (named.lead === bot.id) this.teams.change(named.directory, (team) => ({ ...team, lead: null }));
+      } catch { /* What could not be written stays; the others are still looked at. */ }
+    }
   }
   /** A bot that led its team no longer does: its title goes back to what it was, while it still says Team lead. */
   private demote(bot: Bot) {
