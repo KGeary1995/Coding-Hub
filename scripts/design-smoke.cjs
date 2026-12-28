@@ -284,6 +284,8 @@ async function sidebar(page, shown) {
     // on a hidden window on Windows, and a hidden window draws only when asked, so the first capture draws and the second is kept (scripts/scale-tour.cjs).
     const shoot = async (name) => { if (!process.env.CODING_HUB_BOTS_SCREENSHOTS) return; const capture = () => app.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'));
       await capture(); await page.waitForTimeout(500); await require('node:fs/promises').writeFile(path.join(process.env.CODING_HUB_BOTS_SCREENSHOTS, `bots-${name}.png`), Buffer.from(await capture(), 'base64')); };
+    // The project whose team this folder's bots are in: when this runs from a copy (a Git worktree), its main checkout (docs/bots.md, section 21.1).
+    const home = (await require('node:fs/promises').stat('.git')).isDirectory() ? process.cwd() : path.dirname(path.resolve(require('node:child_process').execFileSync('git', ['rev-parse', '--git-common-dir'], { encoding: 'utf8', windowsHide: true }).trim()));
     const otherFolder = path.join(root, 'Other-Project'); await require('node:fs/promises').mkdir(otherFolder);
     const bots = await page.evaluate(async ([project, other]) => {
       const ask = async (request) => { const result = await window.codingHub.workbench(request); if (!result.ok) throw new Error(result.error.message); return result.value; };
@@ -299,13 +301,13 @@ async function sidebar(page, shown) {
     assert.deepEqual(bots.map((item) => item.name), ['Scout', 'Vera', 'Quill', 'Solo']);
     // The sidebar has a line for each project's team, a project with bots and no channel among them, and it opens the page at that team.
     const line = (project) => page.locator(`.tr-side-group[data-project=${JSON.stringify(project)}] .tr-side-row[data-bots]`);
-    await line(path.basename(process.cwd())).getByText('2 bots', { exact: true }).waitFor(); await line('Other-Project').getByText('1 bot', { exact: true }).waitFor(); assert.equal(await page.locator('.tr-side-row[data-bots]').count(), 2, 'A bot with a folder of its own has no project to stand under'); await shoot('sidebar');
-    await line('Other-Project').click(); await page.locator('.bot-rail-team[aria-current="true"]', { hasText: 'Other-Project' }).waitFor(); assert.equal(await line('Other-Project').getAttribute('aria-current'), 'page'); assert.equal(await line(path.basename(process.cwd())).getAttribute('aria-current'), null);
+    await line(path.basename(home)).getByText('2 bots', { exact: true }).waitFor(); await line('Other-Project').getByText('1 bot', { exact: true }).waitFor(); assert.equal(await page.locator('.tr-side-row[data-bots]').count(), 2, 'A bot with a folder of its own has no project to stand under'); await shoot('sidebar');
+    await line('Other-Project').click(); await page.locator('.bot-rail-team[aria-current="true"]', { hasText: 'Other-Project' }).waitFor(); assert.equal(await line('Other-Project').getAttribute('aria-current'), 'page'); assert.equal(await line(path.basename(home)).getAttribute('aria-current'), null);
     await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('g'); await page.keyboard.press('b');
     await page.getByRole('heading', { name: 'Bots', exact: true, level: 1 }).waitFor(); await page.locator('.bot-teams').waitFor();
     assert.equal(await page.locator('.bot-page-top p').textContent(), 'A team for each project. This page shows every team, whichever project your channels have open.');
     // Teams by name, the bots with a folder of their own last; the two spellings of this project's folder are one team.
-    const thisTeam = path.basename(process.cwd());
+    const thisTeam = path.basename(home);
     assert.deepEqual(await page.locator('.bot-rail-team[data-team] .bot-rail-name').allTextContents(), [thisTeam, 'Other-Project'].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })).concat('Not in a project'));
     // After the teams, Add a team (stage 2); the heading no longer holds New bot, which is at the foot of each team's roster.
     assert.equal(await page.locator('.bot-rail-team').last().getAttribute('aria-label'), 'Add a team'); assert.equal(await page.locator('.bot-page-top').getByRole('button', { name: 'New bot', exact: true }).count(), 0);
@@ -327,7 +329,7 @@ async function sidebar(page, shown) {
     // The Team room (bot teams, stage 4) with every kind of message in it, written as the host keeps it (bots/rooms/<team id>.json):
     // the person's message, a hand-off line, a long note, finished work with a long result, failed work, and work under way and
     // waiting (each with Stop). No agent runs: the room only draws what the file says.
-    const roomTeam = (await page.evaluate(async (directory) => { const result = await window.codingHub.workbench({ action: 'bot-team-pause', directory, paused: false }); if (!result.ok) throw new Error(result.error.message); return result.value.teams; }, process.cwd())).find((team) => path.resolve(team.directory).toLowerCase() === process.cwd().toLowerCase());
+    const roomTeam = (await page.evaluate(async (directory) => { const result = await window.codingHub.workbench({ action: 'bot-team-pause', directory, paused: false }); if (!result.ok) throw new Error(result.error.message); return result.value.teams; }, home)).find((team) => path.resolve(team.directory).toLowerCase() === home.toLowerCase());
     assert.ok(roomTeam, 'this project’s team has a record for its room');
     {
       const { randomUUID: uuid } = require('node:crypto'); /* Every message on one local day whenever this runs (minutes after today's noon, not minutes before now, which is two days just after midnight). */ const noon = new Date(); noon.setHours(12, 0, 0, 0); const at = (minute) => new Date(noon.getTime() + minute * 60_000).toISOString(); const veraChat = (await page.evaluate(async () => (await window.codingHub.workbench({ action: 'bot-list' })).value.bots.map((item) => [item.id, item.chatSessionId]))); const chatOf = Object.fromEntries(veraChat);

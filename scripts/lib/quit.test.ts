@@ -25,6 +25,8 @@ describe('a smoke test quitting its Trace (lib/quit.cjs)', () => {
   it('closes a Trace that answers, and stops one that never does instead of waiting for ever (the test’s own error came after that wait)', async () => {
     const stopped: number[] = []; const stop = (pid: number) => { stopped.push(pid); }; const trace = (close: () => Promise<void>) => ({ close, process: () => ({ pid: 4242 }) });
     expect(await closeOrStop(undefined)).toBe(true); expect(await closeOrStop(trace(async () => {}), { stop })).toBe(true); expect(stopped).toEqual([]);
+    // Closed by the test itself, as at the end of the desktop smoke: Playwright then has no process to give.
+    expect(await closeOrStop({ close: async () => {}, process: () => { throw new TypeError('Cannot read properties of undefined'); } }, { stop })).toBe(true); expect(stopped).toEqual([]);
     const said = vi.spyOn(console, 'error').mockImplementation(() => {});
     try { expect(await closeOrStop(trace(() => new Promise(() => {})), { timeout: 20, stop })).toBe(false); expect(said).toHaveBeenCalledOnce(); } finally { said.mockRestore(); }
     expect(stopped).toEqual([4242]);
