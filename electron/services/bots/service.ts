@@ -1089,10 +1089,14 @@ export class BotService {
     if (lead?.folder.kind === 'project' && sameFolder(lead.folder.directory, was.directory)) return;
     this.teams.restore({ id: was.id, directory: was.directory, paused: main?.paused === true, lead: bot.id, createdAt: was.createdAt });
   }
-  /** A removed team's record is back, but for its lead when another leads there by now: that one stays, without what was bound to the lead before (`BotTeams.change` drops the same). */
+  /**
+   * A removed team's record is back, but for its lead when another leads there by now: that one stays, without what was bound
+   * to the lead before (`BotTeams.change` drops the same). Paused when it was, or when the team its folder's bots are in now
+   * is (for a copy that joined, the main project's), so nothing a pause pressed since held starts.
+   */
   private undoTeam(was: BotTeamRecord, led: readonly Bot[]) {
     const since = led.find((bot) => bot.id !== was.lead && this.teams.isIn(bot, was.directory)); const { fileReviewer: _reviewer, projectChecks: _checks, ...rest } = was;
-    this.teams.restore(since ? { ...rest, lead: since.id } : was);
+    const paused = was.paused || this.teams.record(this.teams.home(was.directory))?.paused === true; this.teams.restore({ ...(since ? { ...rest, lead: since.id } : was), paused });
   }
   /** The bots that lead their team now, with what `settleTitles` needs to put back. */
   private ledNow(): { bot: Bot; was?: string }[] { const teams = this.teams.read(); return this.store.bots().flatMap((bot) => this.teams.leads(bot, teams) ? [{ bot, was: this.teams.member(bot.id, teams)?.was }] : []); }

@@ -2183,7 +2183,10 @@ paused bot's chat that sits at a Round Table another channel leads.
   `bot-removed.json` (`BotTrash`), written first: a removal that cannot be kept is refused with everything as it was. Its
   chat takes no message meanwhile ("Vera was removed, so this was not sent…").
 - **Undo** puts it back where it was, its schedules continuing from now. A removed team's record comes back as it was,
-  except that a bot leading that team by then (undone before it, or chosen since) stays its lead.
+  except that a bot leading that team by then (undone before it, or chosen since) stays its lead, and that it is paused if
+  it was, or if the team its folder's bots are in by then is paused (for a copy that joined, the main project's team).
+  When that makes a copy a team of its own again, a bot of the copy that led the main
+  team no longer does, and has its own title back.
   A removed bot's team keeps what was done to it meanwhile (its pause, a lead chosen since): only the lead the removal
   handed on is given back, and only while the bot it was handed to (or nobody) still leads; otherwise the bot comes back
   with its own title. When that lead was all that was set in a copy's own team, its bots joined the main project's team as

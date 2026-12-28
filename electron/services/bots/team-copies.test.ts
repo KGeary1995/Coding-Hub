@@ -321,6 +321,24 @@ describe('after any Undo a bot Trace titled Team lead leads its team, or has its
     ];
     for (const [index, order] of orders.entries()) for (const from of [1, 2, 3]) { const t = await make(); const id = await order(t); await unwritable(t, () => t.undo(id), from); expect(t.env.service.data().bots).toHaveLength(4); expect(t.wrong(), `order ${index}, write ${from}`).toEqual([]); }
   });
+  /** Whether the runner holds a bot's routine; undefined: it has no entry for it. */
+  const held = (t: Awaited<ReturnType<typeof make>>, id: string) => t.table.value.find((item) => item.botId === id)?.paused;
+  const scheduled = async (t: Awaited<ReturnType<typeof make>>, ...ids: string[]) => { for (const botId of ids) await t.ask({ action: 'bot-routine-save', botId, routine }); await flush(); };
+  /** The main team has a record (its lead), so Undo has one to put back over the pause. */
+  for (const joined of [false, true]) it(`a removed team is back paused when it was paused since, with ${joined ? 'a copy that joined it' : 'a bot added there'}, and so is the runner’s entry`, async () => {
+    const t = await make(); await t.lead(t.app, t.scout.id); await scheduled(t, t.vera.id, t.tess.id); const team = await t.removeTeam(t.app);
+    if (joined) await t.lead(t.copy, null); else await t.bot(t.app, 'Mia'); await t.pause(t.app, true); await t.undo(team); await flush();
+    expect([held(t, t.vera.id), held(t, t.tess.id)]).toEqual([true, joined]); expect(t.view(t.vera.id).state).toBe('paused'); expect(t.leads()).toEqual(joined ? ['Scout'] : ['Bram', 'Scout']);
+    await t.pause(t.app, false); await flush(); expect(held(t, t.vera.id)).toBe(false);
+  });
+  it('a copy’s removed team is back paused when the main team, which its new bot joined, is paused since, and that bot no longer leads the main team', async () => {
+    const t = await make(); await scheduled(t, t.tess.id); const team = await t.removeTeam(t.copy); const mia = await t.bot(t.copy, 'Mia', { title: 'Helper' }); await t.lead(t.app, mia.id); await scheduled(t, mia.id); await t.pause(t.app, true); await flush(); expect(held(t, mia.id)).toBe(true);
+    await t.undo(team); await flush(); expect(t.teams().map((item) => [item.bots.length, item.paused])).toEqual([[2, true], [3, true]]); expect([held(t, t.tess.id), held(t, mia.id)]).toEqual([true, true]);
+    expect(t.leads()).toEqual(['Bram']); expect(t.view(mia.id).title).toBe('Helper'); expect(t.env.service.teams.record(t.app)).toMatchObject({ lead: null, paused: true });
+  });
+  it('a removed team is back as paused or not as it was when no pause was pressed since', async () => {
+    for (const paused of [false, true]) { const t = await make(); await scheduled(t, t.vera.id); await t.pause(t.app, paused); const team = await t.removeTeam(t.app); await t.bot(t.app, 'Mia'); await t.undo(team); await flush(); expect(held(t, t.vera.id)).toBe(paused); }
+  });
   it('leaves a title the person typed, on a bot that does not lead', async () => {
     const t = await make(); await t.lead(t.app, t.scout.id); const typed = (id: string) => t.env.service.store.change(id, (item) => ({ ...item, title: 'Team lead' }));
     // Vera got the lead by the removal and lost it since: what is typed after that is the person's.
