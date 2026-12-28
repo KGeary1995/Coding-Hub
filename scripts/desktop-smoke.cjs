@@ -10,6 +10,7 @@ const { waitForPage } = require('./lib/wait.cjs');
 const keychain = ({ safeStorage }) => { safeStorage.isEncryptionAvailable = () => true; safeStorage.encryptString = (text) => Buffer.from(text).reverse(); safeStorage.decryptString = (data) => Buffer.from(data).reverse().toString(); };
 const { openView, openSettings, addChannel, tileControl, setCodexModel, showAdvanced, arrange, toggleExplorer, openProject, showGrid, newChannel } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
+const { closeOrStop } = require('./lib/quit.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 const { botChatSmoke } = require('./lib/bot-chat-smoke.cjs');
 const { botRoomSmoke } = require('./lib/bot-room-smoke.cjs');
@@ -761,6 +762,8 @@ const WATCHDOG_MS = 8 * 60000;
     await botRoomSmoke();
     console.log('PASS: desktop/preload, real PTYs, input/resize/retention/cleanup, SQLite restoration/history, unavailable storage, native file tree/preview/refresh, path rejection, staged/unstaged/untracked/binary Git review, independent repositories, an unchanged Git index, live structured usage/cost, MCP toggles, skill inspection, local handoffs, Drive folder sync, restored integration state, searchable AI help, shared rules for both engines, launch blocking for unapplied rules, update bridge/source edition status, isolated worktrees, recovery settings, project checks, memory revisions/search, usage provenance, accessibility controls, account login without a workspace, private login output excluded from history, typed folder selection, and new local project setup.');
   } catch (error) {
+    // First of all: whatever follows may not come to an end.
+    console.error('desktop-smoke failed:', error);
     // Print what the visible terminals and alerts said, so a CI failure shows the CLI's own error.
     try {
       const windows = app ? app.windows() : [];
@@ -794,8 +797,8 @@ const WATCHDOG_MS = 8 * 60000;
     } catch (probeError) { console.error('PTY probe failed:', probeError); }
     throw error;
   } finally {
-    clearTimeout(watchdog);
-    await app?.close().catch(() => {});
+    // The time limit stays until Trace has closed.
+    await closeOrStop(app); clearTimeout(watchdog);
     await removeFolder(root);
   }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

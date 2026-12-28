@@ -5,6 +5,7 @@ const path = require('node:path');
 const { _electron } = require('playwright-core');
 const { openView, openSettings, startTable, tileControl, openProject } = require('./lib/navigate.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
+const { closeOrStop } = require('./lib/quit.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 const { openPhoneWindow } = require('./lib/phone-window.cjs');
 const { chatBot } = require('./lib/bot-chat-fixture.cjs');
@@ -788,8 +789,8 @@ else if (args.startsWith('serve --bg --https=443')) {
     assert.equal(await fetch(`http://127.0.0.1:${PORT}/`).then(() => 'open', () => 'closed'), 'closed'); await heldIs(false, 'nothing is paired any more, so it may sleep');
     console.log('PASS: phone remote off by default, per-phone permission to start agents, a chat channel used from the phone (message, approval, reply, shown on the desktop; a draft kept through a held-back send and the chat drawn again), the phone’s Usage, Tasks, History and Memory tabs, Needs you on the computer and the phone, a hierarchy table’s planner on the phone, a plan revision kept through Stop and Continue, a bot’s chat read by a watch-only phone and refused its message (403), then started, written to and its approval answered from the phone, the phone’s Bots screen by team (no folder path sent), a team’s pause refused to a watch-only phone (403) and done from one that may start agents, pairing by one-time code, device-key API, live channel output on the phone, an approval answered from the phone clearing the desktop prompt, terminal channels opened at the phone’s size even while the computer is in use, Desktop size remembered on the phone, channels given back, guided Tailscale HTTPS setup, and revocation.');
   } finally {
-    clearTimeout(watchdog);
-    await app?.close().catch(() => {});
+    // The time limit stays until Trace has closed.
+    await closeOrStop(app); clearTimeout(watchdog);
     await removeFolder(root);
   }
 })().catch((error) => { console.error(error); process.exitCode = 1; });
