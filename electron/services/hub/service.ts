@@ -140,7 +140,8 @@ export class HubService {
     const parsed = hubRequestSchema.safeParse(input); if (!parsed.success) return this.execute(input); const request = parsed.data as HubRequest;
     switch (request.action) {
       case 'memory-commits': return commitStatus(request.directory, request.shas);
-      case 'device-sync-now': await this.devices.warm(); return this.execute(input);
+      // Asked again after the wait, as the tick does: a backup or an update restart may have begun while Drive answered.
+      case 'device-sync-now': await this.devices.warm(); if (this.held()) throw new HubError('BACKUP_BUSY', 'A backup or an update began while Google Drive was being read. Sync again once it has finished.'); return this.execute(input);
       case 'tools-check': return checkTools(request.directory);
       // Only a project with notes here or on Drive joins the 30-second sync, not each partial key typed in the Memory panel.
       // While Drive cannot be read (not mounted yet), it joins, so its notes arrive when Drive does.

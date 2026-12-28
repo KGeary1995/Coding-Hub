@@ -186,6 +186,8 @@ describe('device sync from the hub', () => {
     const { service } = syncing(() => []); const order: string[] = []; let held = false; service.held = () => held; const warm = vi.spyOn(service.devices, 'warm').mockImplementation(async () => { order.push('warm'); }); const sync = vi.spyOn(service.devices, 'sync'); sync.mockImplementation(() => { order.push('sync'); return service.devices.status(); });
     const tick = () => (service as unknown as { tick(): Promise<void> }).tick(); await tick(); await service.executeAsync({ action: 'device-sync-now' }); expect(order).toEqual(['warm', 'sync', 'warm', 'sync']);
     warm.mockImplementation(async () => { held = true; }); await tick(); expect(sync).toHaveBeenCalledTimes(2);
+    // Sync now says why it wrote nothing, instead of writing into the backup.
+    held = false; await expect(service.executeAsync({ action: 'device-sync-now' })).rejects.toMatchObject({ code: 'BACKUP_BUSY' }); expect(sync).toHaveBeenCalledTimes(2);
   });
   it('skips the tick while held (a backup copying storage), and syncs again at the next one', async () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hub-service-'))); const service = new HubService(path.join(root, 'hub'));
