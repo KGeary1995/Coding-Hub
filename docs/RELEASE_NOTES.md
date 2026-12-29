@@ -4,13 +4,13 @@
 
 **Daily standup**
 
-- **It reads more, and changes nothing.** It can now use releases, the project's shared memory and its open items. Trace also gives it the project's open tasks from the Tasks board, with blocked ones first. A standup you already have gets this without being set up again.
+- **It reads more, and changes nothing.** It can now use releases, the project's shared memory and its open items. Trace also gives it the project's open tasks from the Tasks board, with blocked ones first. A standup you already have gets this without being set up again. Agents can write task titles too, so what a standup learns now waits for your approval before the bot keeps it.
 - **Ready-made bots know what they may run.** With Claude Code, a routine that runs on its own could join commands in a way that was refused, and then report nothing. It is now told which commands it may use, one at a time, and says so if one is refused.
 - **What differs by agent.** All three get the tasks. Claude Code reads GitHub without asking. Codex asks you in the bot's chat, and Gemini in the channel it opens. A team lead whose standup is asked in the Team room does not get the tasks.
 
 **The phone's Screen**
 
-- **No password on an old answer.** Unlock asks the Mac whether it is still locked. On a weak signal that answer could come so late that someone had already unlocked the Mac, and the password was typed into whatever was open. After 5 seconds the phone now gives up, types nothing and lets you try again.
+- **No password on an old answer.** Unlock asks the Mac whether it is still locked. On a weak signal that answer could come so late that someone had already unlocked the Mac, and the password was typed into whatever was open. After 5 seconds the phone now gives up, types nothing and lets you try again. On the phone and in the computer's own viewer, an old answer also no longer counts once a newer one says the Mac is unlocked.
 - **"It is still locked" goes away** once the Mac is unlocked.
 
 Install it on the computer that runs your bots and on the one your phone is paired with.

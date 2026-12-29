@@ -15,7 +15,7 @@ import type { Terminal } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import { measureLikeTheCLIs } from '../shared/terminal-width';
 import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME } from '../src/runtime/terminal-theme';
-import { unlockScreen, type KeyStroke } from '../src/runtime/screen-channel';
+import { lockChecker, unlockScreen, type KeyStroke } from '../src/runtime/screen-channel';
 import { typedKeys } from './typing';
 import type RFB from '@novnc/novnc';
 import type { ChannelEngine, SeatEngine } from '../shared/types';
@@ -708,10 +708,10 @@ async function showScreen() {
     /**
      * Whether it is locked; null when it cannot say (an older Trace there refuses the question, or the phone lost its
      * signal), which changes nothing shown. An answer later than 5 seconds is none, as in the computer's viewer: Unlock
-     * types the password on a "locked", and by then someone may have unlocked the Mac. Nor is one shown after a newer one's.
+     * types the password on a "locked", and by then someone may have unlocked the Mac.
      */
-    let asked = 0; let shownFor = 0;
-    const checkLock = async () => { const turn = ++asked; const value = await api('/api/screen-state', { signal: AbortSignal.timeout(5000) }).then((response) => response.json() as Promise<{ locked?: unknown }>).catch(() => null); const now = typeof value?.locked === 'boolean' ? value.locked : null; if (viewer === client && now !== null && turn > shownFor) { shownFor = turn; if (now !== locked) showLock(now); } return now; };
+    const checkLock = lockChecker(async () => { const value = await (await api('/api/screen-state', { signal: AbortSignal.timeout(5000) })).json() as { locked?: unknown }; if (typeof value.locked !== 'boolean') throw new Error('It cannot say.'); return value.locked; },
+      (now) => { if (viewer === client && now !== null && now !== locked) showLock(now); });
     unlock.onsubmit = async (event) => {
       event.preventDefault(); const word = secret.value; if (!word || unlockButton.disabled) return;
       // Keys reach the other computer only while controlling it.

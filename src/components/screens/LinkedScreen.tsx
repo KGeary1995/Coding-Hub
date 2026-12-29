@@ -1,10 +1,10 @@
 import { HelpTip } from '../HelpTip';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { CircleAlert, LockKeyhole, MousePointer2, RotateCcw, TriangleAlert, X } from 'lucide-react';
 import type RFB from '@novnc/novnc';
 import type { LinkedComputer, LinkedScreenState } from '../../../shared/remote';
 import { fitPaste, type ScreenKind } from '../../../shared/screen';
-import { savedCredentials, screen, ScreenChannel, unlockScreen, type KeyStroke } from '../../runtime/screen-channel';
+import { lockChecker, savedCredentials, screen, ScreenChannel, unlockScreen, type KeyStroke } from '../../runtime/screen-channel';
 import { workbench } from '../../runtime/workbench';
 import { MAC } from '../platform';
 
@@ -129,7 +129,7 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
 
   // A locked Mac sends its screen black to every viewer but Apple's, and a locked Windows computer takes no keys or clicks
   // from Trace at its lock screen: ask Trace there, and say so here instead.
-  const checkLock = () => workbench<LinkedScreenState>({ action: 'linked-screen-state', id: computer.id }).then((state) => { setLocked(state.locked); return state.locked; }, () => null);
+  const checkLock = useMemo(() => lockChecker(async () => (await workbench<LinkedScreenState>({ action: 'linked-screen-state', id: computer.id })).locked, setLocked), [computer.id]);
   useEffect(() => {
     if (status !== 'connected' || !kind) { setLocked(null); return; }
     void checkLock(); const timer = setInterval(() => void checkLock(), LOCK_CHECK_MS);

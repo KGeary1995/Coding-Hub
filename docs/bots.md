@@ -718,7 +718,8 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
   As before, only note titles go into the bot's system prompt (`botPrompt`); a bot in its own folder also gets the
   newest notes' text in its launch context through automatic shared memory, as it did for routine reports.
 - **Outside input:** a run whose message carried an event's text, or whose routine is fired by GitHub or a webhook (a
-  Run now of one included: what it reads there is outside text too), saves nothing: its lessons wait in the list as a
+  Run now of one included: what it reads there is outside text too), or that holds the project's tasks (the Daily
+  standup: section 13), saves nothing: its lessons wait in the list as a
   proposal until the person approves (then they are saved as above; the note's id is kept on the proposal before the
   ledger is written, so approving again after a failed write uses that note, not a second) or dismisses them. This holds
   for a task routine's run too. At most 10 wait per bot; more are
@@ -808,8 +809,10 @@ comment unless the person asks in its chat. A routine whose place the agent lack
 
 **What the Daily standup reads** (from 1.125.2). Commits, pull requests, checks, releases, the shared memory's notes and
 open items, and the project's open tasks. Trace writes the tasks into its message (`board` in the template, `readsBoard`,
-`shared/bot-board.ts`): those `list_tasks` shows for that folder, less Done, blocked and failed ones first, at most 4,000
-characters, fenced as data. No agent needs a tool or a permission for them, so it is the same for all three. The runner's
+`shared/bot-board.ts`): those `list_tasks` shows for that folder, less Done and the standup's own earlier runs (a Gemini
+CLI bot's are tasks), blocked and failed ones first, at most 4,000 characters, fenced as data. Agents, plugins and connected
+assistants write titles too, so a standup counts as a run that read outside text: its lessons wait for you (section 12), and a
+bot takes a job from it only with **Take jobs from runs that read outside text** (section 16). No agent needs a tool or a permission for them, so it is the same for all three. The runner's
 sealed message holds them too: Trace looks at the board at each tick (30 s) and seals again when it changed (`boards`), and
 nothing changes it while Trace is closed. A standup made by an earlier Trace is known by its old text (`earlier`) and has
 all of this, with nothing to save again. What differs by agent:

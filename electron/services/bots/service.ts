@@ -296,9 +296,10 @@ const REFUSED: Record<HandoffRefusal, (sender: string, to: string) => string> = 
 interface TaskReply { botId: string; routineId: string; runId: string; at: string; reply?: string; denied?: boolean; untrusted?: boolean }
 /**
  * Whether a run's lessons wait for the person (docs/bots.md, section 12): it carried an event's text, or its routine is
- * fired by GitHub or a webhook (a Run now of one included: what it reads there is outside text too).
+ * fired by GitHub or a webhook (a Run now of one included: what it reads there is outside text too), or Trace puts the
+ * project's tasks in its message (`readsBoard`): agents, plugins and connected assistants write titles there too.
  */
-const untrustedRun = (routine: Routine, details: string | null | undefined) => Boolean(details) || routine.trigger.kind !== 'schedule';
+const untrustedRun = (routine: Routine, details: string | null | undefined) => Boolean(details) || routine.trigger.kind !== 'schedule' || readsBoard(routine);
 /** A task's details hold 2,000 characters (workbench/tasks.ts); the lesson instruction joins them only when it fits. */
 const TASK_DETAILS = 2000;
 /** A run's states before its end: its event's details are kept through them (record). */
@@ -607,11 +608,12 @@ export class BotService {
   launchStamp(bot: Bot): string { const talk = bot.engine.engine === 'claude' && talksFromDiscord(this.extra.discord(bot.id)); return JSON.stringify({ outside: this.extra.outside(bot.id), profile: this.profileOf(bot), ...(talk ? { talk } : {}) }); }
   /**
    * The project's open tasks for the message of a routine that is given them (the Daily standup's, `readsBoard`), or
-   * undefined: the same tasks an agent's `list_tasks` shows in that folder. `at` null: without the time, to compare.
+   * undefined: the same tasks an agent's `list_tasks` shows in that folder, but those its own runs put there (a Gemini CLI bot's standup is a task too). `at` null: without the time, to compare.
    */
   private boardFor(bot: Bot, routine: Routine, limit?: number, at: string | null = this.now().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })): string | undefined {
     if (bot.folder.kind !== 'project' || !readsBoard(routine) || !this.host.tasks.list) return undefined; const folder = this.store.folderOf(bot);
-    try { return boardText(this.host.tasks.list().filter((task) => inProject(folder, task.directory)), at ?? '', limit) ?? undefined; } catch { return undefined; }
+    try { const own = new Set(this.store.runs(bot.id).flatMap((run) => run.routineId === routine.id && run.taskId ? [run.taskId] : []));
+      return boardText(this.host.tasks.list().filter((task) => !own.has(task.id) && inProject(folder, task.directory)), at ?? '', limit) ?? undefined; } catch { return undefined; }
   }
   /** The boards the sealed runs hold, so the runner is given a new message soon after one changes (sendTable), not at the next 10 minutes. */
   private boards(): string { try { return JSON.stringify((this.store.data().bots as Bot[]).flatMap((bot) => bot.routines.filter((routine) => runnerEligible(bot, routine) && readsBoard(routine)).map((routine) => [routine.id, this.boardFor(bot, routine, undefined, null)]))); } catch { return this.sealedBoards; } }
@@ -2741,7 +2743,7 @@ export class BotService {
       // One closed as interrupted (closeLost) that the runner reports after all is saved as it really went.
       const known = this.store.runs(bot.id).find((run) => run.id === fired.id); if (known?.endedAt && known.where === 'runner' && known.result !== 'running' && known.note !== RUNNER_LOST_NOTE) { saved.push(fired.id); continue; }
       this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: Date.parse(fired.checkedAt) > Date.parse(current.checkedAt) ? fired.checkedAt : current.checkedAt, ...(fired.pausedUntil ? { pausedUntil: fired.pausedUntil } : {}) }));
-      const item = { id: fired.id, botId: bot.id, routineId: routine.id, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false };
+      const item = { id: fired.id, botId: bot.id, routineId: routine.id, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false, untrusted: untrustedRun(routine, null) };
       // Only from a runner of a Trace before missed runs always caught up.
       if (fired.missed) { this.record(item, { result: 'missed', where: 'runner', note: 'Missed while Trace was closed: it was more than 12 hours late.', endedAt: fired.at }); saved.push(fired.id); continue; }
       if (!fired.endedAt) { this.record(item, { result: 'running', where: 'runner', startedAt: fired.startedAt, note: 'Running in the background runner.' }); continue; }

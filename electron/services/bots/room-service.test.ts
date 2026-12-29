@@ -8,6 +8,7 @@ import type { BotData, BotInput, BotLevel, BotSaved, RoutineInput } from '../../
 import type { BotRoomView, RoomWork } from '../../../shared/bot-room';
 import type { EngineInfo } from '../../../shared/ipc';
 import type { Task } from '../../../shared/workbench';
+import { fromTemplate, templateAnswers } from '../../../shared/bot-templates';
 import { HubError } from '../cli/engine-adapter';
 import { HOLD_LIMIT_MS, ROOM_RETRY_MS, STOP_HOLD_MS, BotService, type BotChatRequest, type BotHost } from './service';
 import { roomRoutineId } from './handoff';
@@ -1022,6 +1023,13 @@ describe('Stop on one card, and a message too long', () => {
 
 describe('a team lead’s routine is asked of its team (1.85.0)', () => {
   const flush = async () => { for (let n = 0; n < 6; n++) await new Promise((resolve) => setTimeout(resolve, 0)); };
+  it('asks a lead’s Daily standup without the project’s tasks: a room request is the person’s words, and titles are others’', async () => {
+    const env = setup(); const { Scout } = await env.team(); env.host.tasks.list = () => [{ id: randomUUID(), title: 'Check the sync fix', directory: env.service.store.folderOf(Scout), status: 'review', createdAt: '2026-12-06T10:00:00Z' } as Task];
+    const { name, instruction } = fromTemplate('daily-standup', { ...templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } }), directory: env.service.store.folderOf(Scout) }).routines[0];
+    const routine = (await env.ask({ action: 'bot-routine-save', botId: Scout.id, routine: routineInput({ name, instruction }) })).bots.find((bot) => bot.id === Scout.id)!.routines[0];
+    await env.ask({ action: 'bot-run-now', botId: Scout.id, routineId: routine.id }); await flush();
+    expect(env.to(Scout.chatSessionId).at(-1)!.message).toContain(instruction.slice(0, 60)); expect(JSON.stringify([(await env.read()).messages, env.to(Scout.chatSessionId)])).not.toContain('Check the sync fix');
+  });
   it('puts the lead’s scheduled routine in the Team room as a request, where its jobs go out and come back to be checked', async () => {
     const env = setup(); const { Scout, Vera } = await env.team();
     const routine = (await env.ask({ action: 'bot-routine-save', botId: Scout.id, routine: routineInput({ name: 'Morning', instruction: 'Work through the open items.' }) })).bots.find((bot) => bot.id === Scout.id)!.routines[0];

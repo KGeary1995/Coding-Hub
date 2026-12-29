@@ -9,6 +9,7 @@ import { liveTitles } from '../../../shared/bot-learning';
 import { MAX_BOTS, REMOVE_UNDO_MS, type BotData, type BotInput, type BotSaved, type RoutineInput } from '../../../shared/bots';
 import { botDoing, botTeams, teamPausedWords } from '../../../shared/bot-teams';
 import type { EngineInfo } from '../../../shared/ipc';
+import { fromTemplate, templateAnswers } from '../../../shared/bot-templates';
 import { HubError } from '../cli/engine-adapter';
 import net from 'node:net';
 import { RunnerClient } from '../runner/client';
@@ -833,6 +834,12 @@ describe('manual Docker routines', () => {
     fresh.end(JSON.stringify({ type: 'result', result: 'Done', is_error: false })); await flush();
     expect(runs(view.id)[0]).toMatchObject({ result: 'done', summary: 'Done' });
     expect(dispose).toHaveBeenCalledOnce(); expect(notes).toEqual([]);
+    // A Daily standup gets the project's tasks on its own, and none in the sandbox.
+    host.tasks.list = () => [{ id: randomUUID(), title: 'Check the sync fix', directory: app, status: 'review', createdAt: '2026-12-06T10:00:00Z' } as Task];
+    const { name, instruction } = fromTemplate('daily-standup', { ...templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } }), directory: app }).routines[0];
+    const standup = await bot(app, { name: 'Standup' }, { name, instruction, target: 'fresh' }); const start = (docker?: true) => ask({ action: 'bot-run-now', botId: standup.id, routineId: standup.routines[0].id, ...(docker ? { docker } : {}) });
+    await start(true); expect(run.mock.calls.at(-1)?.[0].stdin).not.toContain('Check the sync fix'); fresh.end(JSON.stringify({ type: 'result', result: 'Done', is_error: false })); await flush();
+    await start(); await flush(); expect(prepare.mock.calls.at(-1)?.[2]).toContain('Check the sync fix');
   });
   it('never falls back to a host run after a refusal and rejects chat routines', async () => {
     const { host, ask, app, bot, runs } = setup();

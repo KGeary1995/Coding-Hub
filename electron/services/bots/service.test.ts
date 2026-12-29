@@ -255,18 +255,37 @@ describe('BotService', () => {
     await make('claude'); await make('codex'); await make('gemini');
     const messages = [spawns.at(-1)!.stdin, delivered.at(-1)!.message, board.tasks.at(-1)!.details!];
     for (const message of messages) { expect(message).toContain('\n- Ready for review: Check the sync fix\n</untrusted>'); expect(message).not.toContain('Another project’s'); expect(message).not.toContain('Finished one'); }
-    expect(messages[2].length).toBeLessThanOrEqual(2000);
+    // Gemini's next standup is not given its earlier ones, which are tasks too; of a long board it gets what fits a task's 2,000 characters.
+    for (let n = 0; n < 50; n++) put(`${n} ${'long title '.repeat(12)}`, project, 'queued');
+    const gemini = service.data().bots.at(-1)!; board.running.clear(); await service.execute({ action: 'bot-run-now', botId: gemini.id, routineId: gemini.routines[0].id }); await flush();
+    const details = board.tasks.at(-1)!.details!; expect(details).not.toBe(messages[2]); expect(details).not.toContain(gemini.routines[0].name);
+    expect(details.length).toBeLessThanOrEqual(2000); expect(details).toContain('Check the sync fix'); expect(details).toMatch(/\n- …and \d+ more\n<\/untrusted>$/);
     await make('claude', true); expect(spawns.at(-1)!.stdin).toContain('Say hello.'); expect(spawns.at(-1)!.stdin).not.toContain('Tasks board');
   });
   it('gives the background runner the board as it is, soon after it changes', async () => {
-    const { service, board, runner, runnerOn, root } = setup('2026-12-07T12:00:00Z'); runnerOn(); const project = path.join(root, 'project'); fs.mkdirSync(project);
+    const { service, host, clock, board, runner, runnerOn, root } = setup('2026-12-07T12:00:00Z'); runnerOn(); const project = path.join(root, 'project'); fs.mkdirSync(project);
     const made = fromTemplate('daily-standup', { ...templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } }), directory: project });
     const bot = (await service.execute({ action: 'bot-save', bot: made.bot }) as BotData).bots[0]; await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: made.routines[0] });
     await service.tick(); expect(runner.table![0].spawn.stdin).toContain('has no open tasks');
     board.tasks.push({ id: randomUUID(), title: 'Check the sync fix', directory: project, status: 'review', sessionId: null, scope: ['**'], notes: '', verificationId: null, createdAt: '2026-12-06T10:00:00Z' });
     await service.tick(); expect(runner.table![0].spawn.stdin).toContain('Ready for review: Check the sync fix');
-    // Nothing changed: not prepared again.
-    const host = (service as unknown as { host: BotHost }).host; const prepare = vi.spyOn(host, 'prepare'); await service.tick(); expect(prepare).not.toHaveBeenCalled();
+    // Nothing changed but the time: not prepared again.
+    clock.now = new Date('2026-12-07T12:02:00Z'); const prepare = vi.spyOn(host, 'prepare'); await service.tick(); expect(prepare).not.toHaveBeenCalled(); prepare.mockRestore();
+    // One added while the runs are being prepared is in them after the next look.
+    const put = (title: string) => board.tasks.push({ id: randomUUID(), title, directory: project, status: 'review', sessionId: null, scope: ['**'], notes: '', verificationId: null, createdAt: '2026-12-06T10:00:00Z' });
+    const was = host.prepare; host.prepare = async (...args) => { host.prepare = was; const spawn = await was(...args); put('Added meanwhile'); return spawn; };
+    put('Second one'); await service.tick(); expect(runner.table![0].spawn.stdin).not.toContain('Added meanwhile'); await service.tick(); expect(runner.table![0].spawn.stdin).toContain('Added meanwhile');
+  });
+  it('holds a standup’s lessons for the person: its message has titles others wrote', async () => {
+    const { service, output, runner, runnerOn, root } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); fs.mkdirSync(project);
+    const made = fromTemplate('daily-standup', { ...templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } }), directory: project });
+    const bot = (await service.execute({ action: 'bot-save', bot: made.bot }) as BotData).bots[0]; const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: made.routines[0] }) as BotData).bots[0].routines[0];
+    const said = JSON.stringify({ type: 'result', result: 'All quiet.\n\nLesson: Skip the old branches.', is_error: false }); output({ exitCode: 0, output: said, stderr: '', timedOut: false });
+    const waiting = () => service.data().bots[0].learning?.pending;
+    await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); expect(waiting()).toBe(1);
+    // The background runner's run likewise.
+    runnerOn(); runner.fired.push({ id: randomUUID(), botId: bot.id, routineId: routine.id, at: '2026-12-08T09:00:00.000Z', startedAt: '2026-12-08T09:00:00.000Z', endedAt: '2026-12-08T09:01:00.000Z', checkedAt: '2026-12-08T09:00:00.000Z', exitCode: 0, output: said.replace('old branches', 'closed ones') } as FiredRun);
+    await service.tick(); expect(waiting()).toBe(2);
   });
   it('leaves the extra line out of a task whose details would pass 2,000 characters', async () => {
     const { service, board } = setup('2026-12-07T13:00:20Z');

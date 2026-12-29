@@ -31,9 +31,9 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     await openPhoneWindow(app, `http://127.0.0.1:${PORT}/#pair=${code}`);
     let phone; await until(() => (phone = app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`))), 'the phone');
     phone.setDefaultTimeout(30000); await phone.waitForLoadState();
-    let locked = false; let lost = 0; let losing = false; let hold = null;
+    let locked = false; let lost = 0; let asked = 0; let losing = false; let hold = null;
     // `hold`: this question's answer, as it is now, arrives only once that promise is done (a signal that stalls).
-    await phone.route('**/api/screen-state', async (route) => { if (losing) { lost++; return route.abort(); } const json = { locked }; await hold?.(); return route.fulfill({ json }).catch(() => {}); });
+    await phone.route('**/api/screen-state', async (route) => { asked++; if (losing) { lost++; return route.abort(); } const json = { locked }; await hold?.(); return route.fulfill({ json }).catch(() => {}); });
     await phone.getByRole('button', { name: 'Pair', exact: true }).click(); await phone.getByRole('heading', { name: 'Channels', exact: true }).waitFor();
     const allow = card.getByRole('switch', { name: 'Can start and stop agents' }); await allow.click(); await until(() => allow.isChecked(), 'the phone to be allowed');
 
@@ -85,6 +85,11 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     locked = true; await phone.getByText('This Mac is locked').waitFor(); let answer; const older = new Promise((resolve) => { answer = resolve; }); let held = 0; hold = () => { hold = null; held++; return older; };
     await until(() => held === 1, 'a question that is slow'); locked = false; await phone.getByLabel('Password to unlock').fill('no'); await button.click();
     await phone.locator('.screen-lock').waitFor({ state: 'hidden' }); answer(); await new Promise((resolve) => setTimeout(resolve, 300)); assert.equal(await phone.locator('.screen-lock').isVisible(), false, 'an older answer does not lock it again');
+    // Unlock's own question is the slow one: someone unlocks the Mac, the next regular check says so, then the old "locked" arrives. No password.
+    locked = true; await phone.getByText('This Mac is locked').waitFor(); vnc.keys.length = 0; const before = asked; await until(() => asked > before, 'a regular check');
+    await phone.getByLabel('Password to unlock').fill('no'); await button.click(); let old; const stale = new Promise((resolve) => { old = resolve; }); let own = 0; hold = () => { hold = null; own++; return stale; };
+    await until(() => own === 1, 'the question Unlock asks'); locked = false; await phone.locator('.screen-lock').waitFor({ state: 'hidden' }); old(); await until(async () => await button.textContent() === 'Unlock', 'the unlock to end');
+    assert.deepEqual(down(), [0xffe1], 'no password on an answer older than one that says unlocked'); assert.equal(await phone.getByText('It is still locked').count(), 0);
     locked = true; await phone.getByText('This Mac is locked').waitFor(); vnc.keys.length = 0;
     await phone.getByLabel('Password to unlock').fill('Pw1!'); await phone.getByRole('button', { name: 'Unlock', exact: true }).click();
     await until(() => vnc.keys.some((key) => key.key === 0xff0d && !key.down), 'Return after the password'); locked = false;

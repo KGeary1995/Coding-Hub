@@ -102,6 +102,21 @@ export function unlockKeys(password: string): KeyStroke[] {
 }
 /** A tap of Shift: wakes the Mac's displays and brings up its password field without typing anything into it. */
 export const WAKE_KEYS: KeyStroke[] = [{ keysym: XK_SHIFT_L, code: 'ShiftLeft', down: true }, { keysym: XK_SHIFT_L, code: 'ShiftLeft', down: false }];
+/**
+ * Asks whether a computer is locked, one checker for each screen shown: both the check every few seconds and Unlock use
+ * it, so their questions can overlap. An answer that comes after a newer question's is dropped for that newer one, in
+ * what is shown and in what Unlock is told: on an old "locked" the password would be typed into a Mac unlocked since.
+ * `ask` rejects when no answer came, which changes nothing shown.
+ */
+export function lockChecker(ask: () => Promise<boolean | null>, show: (locked: boolean | null) => void): () => Promise<boolean | null> {
+  let asked = 0; let answered = 0; let newest: boolean | null = null;
+  return async () => {
+    const turn = ++asked; const now = await ask().catch(() => undefined);
+    if (turn < answered) return newest;
+    if (now === undefined) return null;
+    answered = turn; newest = now; show(now); return now;
+  };
+}
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /**
  * Wakes a locked Mac, waits for its password field, types the password there and presses Return, then looks again: false

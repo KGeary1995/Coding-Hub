@@ -63,6 +63,20 @@ describe('typing a password at a locked Mac', async () => {
   it('sends Latin-1 as itself and other characters as Unicode keysyms', () => {
     expect(typed('é€')).toBe('+e9 -e9 +10020ac -10020ac +ff0d -ff0d');
   });
+  it('tells Unlock the newest answer, when a slower question is answered after it', async () => {
+    const { lockChecker, unlockScreen } = await import('./screen-channel'); vi.useFakeTimers();
+    try {
+      const answers: ((value: boolean | null | Error) => void)[] = []; const shown: (boolean | null)[] = []; const sent: number[] = [];
+      const check = lockChecker(() => new Promise((resolve, reject) => answers.push((value) => value instanceof Error ? reject(value) : resolve(value))), (now) => shown.push(now));
+      // Unlock asks and its answer stalls; someone unlocks the Mac, the regular check says so, then the old "locked" arrives.
+      const unlock = unlockScreen('a', { send: (keys) => sent.push(...keys.filter((key) => key.down).map((key) => key.keysym)), check, open: () => true, sure: true });
+      await vi.advanceTimersByTimeAsync(1000); const regular = check(); answers[1](false); expect(await regular).toBe(false); answers[0](true);
+      expect(await unlock).toBe(false); expect(sent).toEqual([0xffe1]); expect(shown).toEqual([false]);
+      // No answer changes nothing shown, and is not taken for the one before it.
+      const none = check(); answers[2](new Error('no signal')); expect(await none).toBeNull(); expect(shown).toEqual([false]);
+      const next = check(); answers[3](true); expect(await next).toBe(true); expect(shown).toEqual([false, true]);
+    } finally { vi.useRealTimers(); }
+  });
   it('unlocks by waking, typing the password and asking again, and stops once the screen is closed', async () => {
     const { unlockScreen } = await import('./screen-channel'); vi.useFakeTimers();
     try {
