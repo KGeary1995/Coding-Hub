@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowedCommands, BOT_TEMPLATES, botTemplate, commandWords, defaultEngine, fromTemplate, routineAllowance, routineMay, stepProblem, templateAnswers, templateTarget, wizardSteps, type BotTemplateId, type TemplateAnswers } from '../../../shared/bot-templates';
+import { allowanceNote, allowedCommands, BOT_TEMPLATES, botTemplate, commandWords, defaultEngine, fromTemplate, readsBoard, routineAllowance, routineMay, stepProblem, templateAnswers, templateTarget, wizardSteps, type BotTemplateId, type TemplateAnswers } from '../../../shared/bot-templates';
 import { parseCron } from '../../../shared/cron';
 import { botInputSchema, routineInputSchema } from './store';
 import { notifyPolicySchema } from './extra';
@@ -65,9 +65,22 @@ describe('what a template’s run on its own may do', () => {
     expect(routineAllowance(fromTemplate('dependency-check', answers('dependency-check')).routines[0])).toContain('Bash(npm audit)');
     expect(routineAllowance(fromTemplate('checks-explainer', answers('checks-explainer')).routines[0])).toEqual([]);
   });
+  it('lets a Daily standup read releases, shared memory and the board, one made by an earlier Trace too, and no other routine', () => {
+    const standup = fromTemplate('daily-standup', answers('daily-standup')).routines[0];
+    const older = { ...standup, instruction: 'Sum up the last working day in this project in at most 10 lines: commits, pull requests opened and merged, checks that are failing, and tasks on the Tasks board that wait in review or are blocked, if you can see the board. End with what needs the person today.' };
+    for (const routine of [standup, older]) { expect(routineAllowance(routine)).toEqual(expect.arrayContaining(['Bash(gh release list:*)', 'mcp__coding-hub-memory__read_memory', 'mcp__coding-hub-memory__list_open_items'])); expect(readsBoard(routine)).toBe(true); }
+    expect(standup.instruction).not.toBe(older.instruction); expect(readsBoard({ ...older, instruction: `${older.instruction} Then push.` })).toBe(false); expect(readsBoard({ ...standup, trigger: { kind: 'webhook' } })).toBe(false);
+    expect(BOT_TEMPLATES.filter((template) => template.routine?.board).map((template) => template.id)).toEqual(['daily-standup']);
+  });
+  it('tells a run on its own what it may run, and to run each command alone', () => {
+    const note = allowanceNote(['Bash(gh pr list:*)', 'Bash(npm audit)', 'mcp__coding-hub-memory__read_memory']);
+    expect(note).toContain('you may run only these: `gh pr list`, `npm audit` (exactly so). Run one command at a time'); expect(note).toContain('shared memory, when you have them: `read_memory`.');
+    expect(allowanceNote(['Bash(npm audit)'])).not.toContain('shared memory');
+  });
   it('never allows a command that writes, publishes or runs anything else', () => {
     for (const template of BOT_TEMPLATES) for (const rule of template.routine?.allow ?? []) {
-      expect(rule).toMatch(/^Bash\((gh (pr (list|view|diff|checks)|issue (list|view)|run list):\*|npm (outdated|audit)( --[a-z=-]+)?)\)$/);
+      if (['mcp__coding-hub-memory__read_memory', 'mcp__coding-hub-memory__list_open_items'].includes(rule)) continue;
+      expect(rule).toMatch(/^Bash\((gh (pr (list|view|diff|checks)|issue (list|view)|run list|release list):\*|npm (outdated|audit)( --[a-z=-]+)?)\)$/);
     }
     expect(allowedCommands(['Bash(gh pr diff:*)', 'Bash(npm audit --json)'])).toEqual(['gh pr diff', 'npm audit --json']);
   });
@@ -77,7 +90,7 @@ describe('what a template’s run on its own may do', () => {
     expect(fromTemplate('daily-standup', answers('daily-standup')).routines[0].target).toBe('fresh');
   });
   it('says what a template routine’s commands read in plain words, each template’s list included', () => {
-    expect(commandWords(botTemplate('daily-standup').routine!.allow)).toBe('read pull requests and check runs on GitHub');
+    expect(commandWords(botTemplate('daily-standup').routine!.allow)).toBe('read pull requests, check runs and releases on GitHub and read this project’s shared memory');
     expect(commandWords(botTemplate('issue-triager').routine!.allow)).toBe('read issues on GitHub');
     expect(commandWords(botTemplate('dependency-check').routine!.allow)).toBe('check dependencies');
     expect(commandWords(['Bash(make lint)'])).toBe('run make lint');
@@ -85,6 +98,7 @@ describe('what a template’s run on its own may do', () => {
   it('says a run on its own declines rather than asks', () => {
     expect(routineMay('fresh', 'claude', ['Bash(gh pr list:*)', 'Bash(npm audit)', 'Bash(npm audit --json)'])).toBe('On its own it reads and reports. It may read pull requests on GitHub and check dependencies without asking; anything else that would need your approval is declined, as no one is there to ask.');
     expect(routineMay('fresh', 'codex', [])).toMatch(/^On its own it reads and reports\. Anything that would need your approval is declined/);
+    for (const [target, engine] of [['fresh', 'claude'], ['chat', 'codex'], ['task', 'gemini']] as const) expect(routineMay(target, engine, [], true)).toBe(`${routineMay(target, engine, [])} Trace gives it this project’s open tasks.`);
     expect(routineMay('chat', 'claude', [])).toBe('Its routine runs in its chat, where it asks you before doing more than reading.'); expect(routineMay('task', 'gemini', [])).toBe('Each run opens a new channel, which asks you before doing more than reading.');
   });
 });

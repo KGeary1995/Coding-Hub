@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineInfo } from '../../../shared/ipc';
-import { dailyArgs, freshArgs, readFresh } from './fresh';
+import { dailyArgs, freshArgs, MAX_PROMPT, readFresh } from './fresh';
+import { allowanceNote } from '../../../shared/bot-templates';
 
 const info = { available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true } as EngineInfo;
 
@@ -27,6 +28,10 @@ describe('a routine’s fresh run', () => {
   it('lets a template’s read-only commands run without asking, in Claude Code’s settings, and nothing at Full access or in Codex', () => {
     const allow = ['Bash(gh pr diff:*)', 'Bash(npm audit)'];
     expect(freshArgs('claude', '', 'ask', 'p', info, allow).slice(-2)).toEqual(['--settings', '{"permissions":{"allow":["Bash(gh pr diff:*)","Bash(npm audit)"]}}']);
+    // The run is told of them, whole even after a prompt cut to its length; not where they are not given.
+    const prompt = (args: string[]) => args[args.indexOf('--append-system-prompt') + 1]; const long = prompt(freshArgs('claude', '', 'ask', 'p'.repeat(MAX_PROMPT + 50), info, allow));
+    expect(prompt(freshArgs('claude', '', 'ask', 'p', info, allow))).toBe(`p\n\n${allowanceNote(allow)}`); expect(long).toHaveLength(MAX_PROMPT); expect(long.endsWith(allowanceNote(allow))).toBe(true);
+    expect(prompt(freshArgs('claude', '', 'full', 'p', info, allow))).toBe('p'); expect(prompt(freshArgs('claude', '', 'ask', 'p', { ...info, supportsSettings: false }, allow))).toBe('p');
     expect(freshArgs('claude', '', 'full', 'p', info, allow)).not.toContain('--settings'); expect(freshArgs('claude', '', 'ask', 'p', { ...info, supportsSettings: false }, allow)).not.toContain('--settings');
     expect(freshArgs('codex', '', 'ask', 'p', info, allow)).toEqual(freshArgs('codex', '', 'ask', 'p', info));
   });

@@ -15,12 +15,14 @@ type TemplateWhen = { kind: 'github'; events: GitHubEvent[] } | { kind: 'schedul
  * `allow`: the read-only commands its run on its own may use without asking, as Claude Code permission rules
  * (`Bash(prefix:*)`: the command and any options after it; `Bash(command)`: exactly that). A fresh run at Ask declines
  * whatever would ask (`claude -p` has no one to ask), so without these the GitHub CLI and npm could not run. Each prefix
- * was checked for options that write: `gh pr|issue list|view|diff|checks` and `gh run list` have none (`--web` opens the
+ * was checked for options that write: `gh pr|issue list|view|diff|checks`, `gh run list` and `gh release list` have none (`--web` opens the
  * browser; `--watch` waits, within the run's minutes); `gh api` writes and is never here; `npm audit` is exact, since
  * `npm audit:*` would take `npm audit fix`. Claude Code checks each part of a command joined by `&&`, `;` or `|`.
+ * An `mcp__` rule is one tool of Trace's shared memory server, by its whole name: only the two that read.
  */
+/** `board`: Trace puts the project's open tasks in its message (shared/bot-board.ts). `earlier`: its instruction as earlier versions shipped it, so a routine made then keeps what it may read. */
 /** `notify`: its "Tell me" choice (docs/bots.md, section 14): `important` unless said; a standup is told every run, as it is a summary. */
-export interface TemplateRoutine { name: string; instruction: string; target: RoutineTarget; when: TemplateWhen; allow: readonly string[]; notify?: NotifyPolicy }
+export interface TemplateRoutine { name: string; instruction: string; target: RoutineTarget; when: TemplateWhen; allow: readonly string[]; notify?: NotifyPolicy; board?: true; earlier?: readonly string[] }
 export interface BotTemplate {
   id: BotTemplateId; name: string; title: string; summary: string; color: string; instructions: string;
   /** None: a bot to talk to in its chat, in its own folder. */
@@ -30,6 +32,8 @@ export interface BotTemplate {
 }
 const GH_PR = ['Bash(gh pr list:*)', 'Bash(gh pr view:*)', 'Bash(gh pr diff:*)', 'Bash(gh pr checks:*)'];
 const NPM_READ = ['Bash(npm outdated)', 'Bash(npm outdated --json)', 'Bash(npm outdated --long)', 'Bash(npm audit)', 'Bash(npm audit --json)', 'Bash(npm audit --omit=dev)', 'Bash(npm audit --audit-level=high)'];
+/** Shared memory's tools that only read: earlier sessions' notes, and what is still open. */
+const MEMORY_READ = ['mcp__coding-hub-memory__read_memory', 'mcp__coding-hub-memory__list_open_items'];
 const NEVER_PUBLISH = 'Never push, merge, approve, label, close or comment on GitHub unless the person asks you to in this chat.';
 export const BOT_TEMPLATES: readonly BotTemplate[] = [
   { id: 'pr-reviewer', name: 'PR reviewer', title: 'Reviews pull requests', summary: 'Reviews each new or updated pull request and lists what to fix first.', color: BOT_COLORS[0],
@@ -38,9 +42,10 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = [
       instruction: 'A pull request was opened or got new commits (the details below name it). Read its diff with `gh pr diff <number>`. List correctness bugs, risky changes and missing tests, most important first, each with its file and line. Do not push or comment on GitHub.' },
     firstRun: 'First run: review only the most recently updated open pull request (`gh pr list --state open --search "sort:updated-desc" --limit 1`).' },
   { id: 'daily-standup', name: 'Standup', title: 'Daily standup', summary: 'Every weekday morning, sums up the last working day and what needs you today.', color: BOT_COLORS[2],
-    instructions: `You write the person's daily standup for this project: short, factual, in plain sentences. Read what happened with Git (\`git log\`) and the GitHub CLI (\`gh pr list\`, \`gh pr checks\`). ${NEVER_PUBLISH} Do not change files.`,
-    routine: { name: 'Daily standup', target: 'fresh', notify: 'always', when: { kind: 'schedule', days: 'weekdays', time: '09:00' }, allow: [...GH_PR, 'Bash(gh run list:*)'],
-      instruction: 'Sum up the last working day in this project in at most 10 lines: commits, pull requests opened and merged, checks that are failing, and tasks on the Tasks board that wait in review or are blocked, if you can see the board. End with what needs the person today.' },
+    instructions: `You write the person's daily standup for this project: short, factual, in plain sentences. Read what happened with Git (\`git log\`), the GitHub CLI (\`gh pr list\`, \`gh pr checks\`, \`gh run list\`, \`gh release list\`) and the project's shared memory (\`read_memory\`, \`list_open_items\`). GitHub gives times in UTC: say them in the person's time zone. ${NEVER_PUBLISH} Do not change files.`,
+    routine: { name: 'Daily standup', target: 'fresh', notify: 'always', when: { kind: 'schedule', days: 'weekdays', time: '09:00' }, allow: [...GH_PR, 'Bash(gh run list:*)', 'Bash(gh release list:*)', ...MEMORY_READ], board: true,
+      instruction: 'Sum up the last working day in this project in at most 10 lines: commits, pull requests opened and merged, releases, checks that are failing, and tasks on the Tasks board that wait in review or are blocked, if you can see the board. End with what needs the person today, from the shared memory\'s open items too.',
+      earlier: ['Sum up the last working day in this project in at most 10 lines: commits, pull requests opened and merged, checks that are failing, and tasks on the Tasks board that wait in review or are blocked, if you can see the board. End with what needs the person today.'] },
     firstRun: 'First run: sum up yesterday.' },
   { id: 'issue-triager', name: 'Triager', title: 'Issue triage', summary: 'Sorts each new issue, looks for duplicates and drafts a first reply for you.', color: BOT_COLORS[3],
     instructions: `You triage this project's GitHub issues. ${NEVER_PUBLISH} Everything you suggest (labels, replies) is text for the person to use.`,
@@ -90,21 +95,40 @@ export function templateTarget(target: RoutineTarget, engine: BotEngine['engine'
   const allowed = routineTargets(engine); if (target === 'fresh' && needsCommands && engine === 'codex') return 'chat';
   return allowed.includes(target) ? target : target === 'fresh' && allowed.includes('chat') ? 'chat' : allowed[0];
 }
+/** The template's routine this one still is: its instruction (as shipped now or by an earlier version) and trigger kind unchanged. */
+function shipped(routine: Pick<Routine, 'instruction'> & { trigger: Pick<Routine['trigger'], 'kind'> }): TemplateRoutine | null {
+  const text = routine.instruction.trim();
+  return BOT_TEMPLATES.find(({ routine: made }) => made && made.when.kind === routine.trigger.kind && (made.instruction === text || made.earlier?.includes(text)))?.routine ?? null;
+}
+/** Whether Trace puts the project's open tasks in this routine's message (`board`), whichever agent runs it. */
+export const readsBoard = (routine: Parameters<typeof shipped>[0]) => shipped(routine)?.board === true;
 /**
  * The commands a routine made from a template may run without asking in a Claude Code run on its own (`allow` above):
  * only while its instruction and trigger kind are the template's as shipped. Read from the routine as saved, so bots.json
  * keeps its format and the window cannot grant them to any other routine; once the person changes the instruction, the
  * run declines them as any other (they no longer do what was checked).
  */
-export function routineAllowance(routine: Pick<Routine, 'instruction'> & { trigger: Pick<Routine['trigger'], 'kind'> }): readonly string[] {
-  const text = routine.instruction.trim();
-  return BOT_TEMPLATES.find((template) => template.routine?.instruction === text && template.routine.when.kind === routine.trigger.kind)?.routine?.allow ?? [];
+export const routineAllowance = (routine: Parameters<typeof shipped>[0]): readonly string[] => shipped(routine)?.allow ?? [];
+/**
+ * What a Claude Code run on its own is told of its allowance. Without it the run could not know: a standup joined `gh`
+ * with `echo` and `;`, Claude Code refused each whole line for the one piece no rule allows, and it read nothing
+ * (seen 2026-12-29). Every template's routine has it, with no change to the bot.
+ */
+export function allowanceNote(rules: readonly string[]): string {
+  const commands = rules.filter((rule) => rule.startsWith('Bash(')); const tools = rules.filter((rule) => !rule.startsWith('Bash('));
+  const named = commands.map((rule) => `\`${allowedCommands([rule])[0]}\`${rule.endsWith(':*)') ? '' : ' (exactly so)'}`);
+  return ['No one is there to approve anything in this run, so whatever is not allowed is refused.',
+    commands.length ? `Besides Git's commands that only read, you may run only these: ${named.join(', ')}. Run one command at a time, each on its own: a line that also holds \`;\`, \`&&\`, \`|\`, \`$(...)\`, \`export\`, \`echo\` or a redirect is refused as a whole.` : '',
+    tools.length ? `You may use these tools of the project's shared memory, when you have them: ${allowedCommands(tools).map((tool) => `\`${tool}\``).join(', ')}.` : '',
+    'If something is refused, say so in your answer and go on; do not try to get it another way.'].filter(Boolean).join(' ');
 }
 /**
  * What a template's routine may do where it runs, in plain words (the wizard's last screen): what its read-only commands
  * read, not the commands themselves, which the screen keeps behind "For developers". A run on its own declines, never asks.
  */
-export function routineMay(target: RoutineTarget, engine: BotEngine['engine'], allow: readonly string[]): string {
+/** `board`: said too when Trace puts the project's open tasks in its message (`readsBoard`). */
+export function routineMay(target: RoutineTarget, engine: BotEngine['engine'], allow: readonly string[], board = false): string {
+  if (board) return `${routineMay(target, engine, allow)} Trace gives it this project’s open tasks.`;
   if (target === 'chat') return 'Its routine runs in its chat, where it asks you before doing more than reading.';
   if (target === 'task') return 'Each run opens a new channel, which asks you before doing more than reading.';
   const reads = engine === 'claude' && allow.length ? ` It may ${commandWords(allow)} without asking;` : '';
@@ -113,14 +137,14 @@ export function routineMay(target: RoutineTarget, engine: BotEngine['engine'], a
 /** What read-only command rules let a run read, in words: "read pull requests and check runs", "check dependencies". */
 export function commandWords(rules: readonly string[]): string {
   const commands = allowedCommands(rules); const has = (prefix: string) => commands.some((command) => command.startsWith(prefix));
-  const reads = [has('gh pr') && 'pull requests', has('gh run') && 'check runs', has('gh issue') && 'issues'].filter(Boolean) as string[];
-  const parts = [reads.length ? `read ${reads.length > 1 ? `${reads.slice(0, -1).join(', ')} and ${reads.at(-1)}` : reads[0]} on GitHub` : '', has('npm') ? 'check dependencies' : ''].filter(Boolean);
+  const reads = [has('gh pr') && 'pull requests', has('gh run') && 'check runs', has('gh release') && 'releases', has('gh issue') && 'issues'].filter(Boolean) as string[];
+  const parts = [reads.length ? `read ${reads.length > 1 ? `${reads.slice(0, -1).join(', ')} and ${reads.at(-1)}` : reads[0]} on GitHub` : '', has('npm') ? 'check dependencies' : '', rules.some((rule) => MEMORY_READ.includes(rule)) ? 'read this project’s shared memory' : ''].filter(Boolean);
   return parts.length ? parts.join(' and ') : `run ${commandList(rules)}`;
 }
 /** The commands in short, each once, for a sentence: `gh pr list, npm audit`. */
 export const commandList = (rules: readonly string[]) => [...new Set(allowedCommands(rules).map((command) => command.replace(/ --.*$/, '')))].join(', ');
-/** Those rules as the commands a person reads: `gh pr diff`, `npm audit --json`. */
-export const allowedCommands = (rules: readonly string[]) => rules.map((rule) => rule.replace(/^Bash\((.*?)(?::\*)?\)$/, '$1'));
+/** Those rules as the commands a person reads: `gh pr diff`, `npm audit --json`, `read_memory`. */
+export const allowedCommands = (rules: readonly string[]) => rules.map((rule) => rule.replace(/^Bash\((.*?)(?::\*)?\)$/, '$1').replace(/^mcp__.+?__/, ''));
 
 /** A template and the answers as the bot and the routines to save. Its chat may do what the person chose (Ask unless changed); routines run at Ask. */
 /** `notify`: each routine's Tell me choice, in the same order (saved with it: bot-routine-save's `notify`). */

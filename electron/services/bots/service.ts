@@ -32,7 +32,9 @@ import { WebhookGate, type WebhookVerdict } from './webhook';
 import { BotLearning } from './learning';
 import type { BotLearningView } from '../../../shared/bot-learning';
 import { taskSignal } from '../../../shared/task-signal';
-import { routineAllowance } from '../../../shared/bot-templates';
+import { readsBoard, routineAllowance } from '../../../shared/bot-templates';
+import { boardText } from '../../../shared/bot-board';
+import { inProject } from '../cli/task-tools';
 import { directory as realFolder, load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
 import { DEFAULT_NOTIFY, inQuietHours, neutralised, notifyInstruction, notifyMessage, parseNotify, replyBody, type RunEnd } from '../../../shared/bot-notify';
@@ -147,6 +149,8 @@ export interface TaskHost {
   channelsFull(replace?: string): boolean;
   channelRunning(sessionId: string): boolean;
   task(id: string): Task | undefined;
+  /** The whole board, for a routine that is given its project's open tasks (shared/bot-board.ts). */
+  list?(): Task[];
   add(fields: { title: string; details: string; directory: string; sessionId: string | null; notes: string }): Promise<Task>;
   /** Adds a line to a task's notes. */
   note(id: string, note: string): void;
@@ -320,7 +324,7 @@ export class BotService {
   readonly store: BotStore; private queue: Queued[] = []; private active = new Map<string, Active>();
   /** Why each routine the runner should keep could not be sealed (its view says so), by routine id. */
   private runnerProblems = new Map<string, string>();
-  private timer: ReturnType<typeof setInterval> | null = null; private ticking = false; private sealedAt = 0;
+  private timer: ReturnType<typeof setInterval> | null = null; private ticking = false; private sealedAt = 0; private sealedBoards = '[]';
   /** Runner work (collecting its runs, sealing, sending the table), one step at a time and in the order asked. */
   private chain: Promise<unknown> = Promise.resolve();
   /** Bots changed since their spawns were sealed: their routines stay out of the table until sealed again. `generation` counts changes, so a seal begun before one does not clear it. */
@@ -601,6 +605,16 @@ export class BotService {
    * `launchStamp`), and a saved change stops it to start on the new one. `talk` only when on, so other bots' stamps stay as they were.
    */
   launchStamp(bot: Bot): string { const talk = bot.engine.engine === 'claude' && talksFromDiscord(this.extra.discord(bot.id)); return JSON.stringify({ outside: this.extra.outside(bot.id), profile: this.profileOf(bot), ...(talk ? { talk } : {}) }); }
+  /**
+   * The project's open tasks for the message of a routine that is given them (the Daily standup's, `readsBoard`), or
+   * undefined: the same tasks an agent's `list_tasks` shows in that folder. `at` null: without the time, to compare.
+   */
+  private boardFor(bot: Bot, routine: Routine, limit?: number, at: string | null = this.now().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })): string | undefined {
+    if (bot.folder.kind !== 'project' || !readsBoard(routine) || !this.host.tasks.list) return undefined; const folder = this.store.folderOf(bot);
+    try { return boardText(this.host.tasks.list().filter((task) => inProject(folder, task.directory)), at ?? '', limit) ?? undefined; } catch { return undefined; }
+  }
+  /** The boards the sealed runs hold, so the runner is given a new message soon after one changes (sendTable), not at the next 10 minutes. */
+  private boards(): string { try { return JSON.stringify((this.store.data().bots as Bot[]).flatMap((bot) => bot.routines.filter((routine) => runnerEligible(bot, routine) && readsBoard(routine)).map((routine) => [routine.id, this.boardFor(bot, routine, undefined, null)]))); } catch { return this.sealedBoards; } }
   /** A Claude Code bot's shared memory server file for a run on its own, or null (`BotHost.memoryServer`). */
   private memoryFor(bot: Bot, info: EngineInfo): string | null {
     if (bot.engine.engine !== 'claude') return null; const folder = this.store.folderOf(bot);
@@ -2228,7 +2242,7 @@ export class BotService {
     const reviewTeam = reviewLead && this.teams.data().teams.find(team => team.id === item.room!.teamId && team.lead === reviewLead.id && team.fileReviewer === team.lead && this.reviewsFor(reviewLead, bot, team.directory));
     const message = item.room ? this.roomMessage(bot, item.room, head, preamble, chain) + (reviewTeam?.projectChecks ? '\n\n' + checkInstruction : '')
       : item.handoff ? handoffMessage(head, routine.instruction, item.details ?? '', item.handoff.fromName, Boolean(item.untrusted), preamble, this.closing(bot, routine, chain.step))
-      : routineMessage(asked(routine, item.extra), item.fired, item.details, preamble, this.closing(bot, routine));
+      : routineMessage(asked(routine, item.extra), item.fired, item.details, preamble, this.closing(bot, routine), this.boardFor(bot, routine));
     const untrusted = Boolean(item.untrusted || item.room?.panel);
     if (item.room?.panel) {
       // Reserve before delivery, even across a crash or a held chat. Retrying the same queue item is idempotent.
@@ -2433,7 +2447,9 @@ export class BotService {
     const readable = bot.engine.engine === 'claude' || bot.engine.engine === 'codex'; const closings = readable ? this.closings(bot, routine, true) : [];
     // A Run now's extra line joins them only when it fits too, as the lesson instruction does.
     const asks = asked(routine, item.extra).instruction; const instruction = asks.length <= TASK_DETAILS ? asks : routine.instruction;
-    const closing = [closings.join('\n\n'), ...closings].find((text) => text && instruction.length + text.length + 2 <= TASK_DETAILS); const details = closing ? `${instruction}\n\n${closing}` : instruction;
+    const closing = [closings.join('\n\n'), ...closings].find((text) => text && instruction.length + text.length + 2 <= TASK_DETAILS); const said = closing ? `${instruction}\n\n${closing}` : instruction;
+    // The project's open tasks, as many as still fit.
+    const board = this.boardFor(bot, routine, TASK_DETAILS - said.length - 2); const details = board ? `${said}\n\n${board}` : said;
     const base = { title: routine.name, details, directory: this.store.folderOf(bot) };
     this.opening.add(routine.id);
     try {
@@ -2688,7 +2704,7 @@ export class BotService {
   /** Gives the runner the table for when Trace is away; `seal`: prepared again first when due or when a bot changed. */
   private async sendTable(seal = true) {
     const runner = this.host.runner(); if (!runner || this.halted) return;
-    if (seal && (Date.now() - this.sealedAt > SEAL_EVERY_MS || this.staleBots.size)) await this.seal();
+    if (seal && (Date.now() - this.sealedAt > SEAL_EVERY_MS || this.staleBots.size || this.boards() !== this.sealedBoards)) await this.seal();
     if (this.halted) return; const table = this.table(); if (table) await runner.setRoutines(table, table.some((routine) => !routine.paused)).catch(() => false);
   }
   /**
@@ -2745,7 +2761,7 @@ export class BotService {
   }
   /** Seals the spawn of each schedule routine of a Claude Code or Codex bot (a custom agent's, a Gemini CLI one's and a task routine wait for Trace). */
   private async seal() {
-    const generation = this.generation; let data; try { data = this.store.data(); } catch { return; }
+    const generation = this.generation; const boards = this.boards(); let data; try { data = this.store.data(); } catch { return; }
     const spawns = new Map<string, SpawnRequest>(); const problems = new Map<string, string>();
     const why = (error: unknown) => error instanceof HubError ? error.message : 'its run could not be prepared.';
     for (const bot of data.bots as Bot[]) {
@@ -2755,12 +2771,12 @@ export class BotService {
       let own: OwnOnly | undefined; try { own = this.ownOnly(bot); } catch (error) { for (const routine of routines) problems.set(routine.id, why(error)); continue; }
       for (const routine of routines) {
         // A routine that cannot be sealed says why on the Bots page, rather than being left out of the runner unseen.
-        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine))); } catch (error) { problems.set(routine.id, why(error)); continue; }
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine), this.boardFor(bot, routine))); } catch (error) { problems.set(routine.id, why(error)); continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }
     const changed = [...problems].some(([id, text]) => this.runnerProblems.get(id) !== text) || this.runnerProblems.size !== problems.size;
-    this.spawns = spawns; this.runnerProblems = problems; this.sealedAt = Date.now(); if (generation === this.generation) this.staleBots.clear();
+    this.spawns = spawns; this.runnerProblems = problems; this.sealedAt = Date.now(); this.sealedBoards = boards; if (generation === this.generation) this.staleBots.clear();
     if (changed) this.host.changed();
   }
 }

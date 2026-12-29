@@ -1,5 +1,6 @@
 import type { BotLevel } from '../../../shared/bots';
 import type { EngineInfo } from '../../../shared/ipc';
+import { allowanceNote } from '../../../shared/bot-templates';
 import { effortArgs, HubError } from '../cli/engine-adapter';
 import { rateLimited } from '../../../shared/routine-clock';
 import { withClaudeOwn, withCodexOwn } from './isolate';
@@ -24,7 +25,7 @@ export const MAX_PROMPT = 24_000;
 /**
  * `allow`: Claude Code permission rules its run may use without asking (a template's read-only commands,
  * shared/bot-templates.ts `routineAllowance`), given in --settings as a chat's safe actions are; not at Full access, which
- * needs none, nor to a Claude Code that takes no --settings (as for a chat, main.ts). Codex has no such list (its sandbox is the level).
+ * needs none, nor to a Claude Code that takes no --settings (as for a chat, main.ts). The run is told of it (`allowanceNote`), after its prompt is cut to length. Codex has no such list (its sandbox is the level).
  */
 /** `own`: what keeps the run to the bot's own skills and apps (isolate.ts), unless its switch lets in the rest: Claude Code's settings or Codex's config values. */
 export interface OwnOnly { settings?: Record<string, unknown>; config?: string[] }
@@ -32,11 +33,12 @@ export interface OwnOnly { settings?: Record<string, unknown>; config?: string[]
 export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = [], own?: OwnOnly, memory?: string | null, effort?: string): string[] {
   if (!info.available) throw new HubError('ENGINE_UNAVAILABLE', info.error ?? 'The bot’s CLI is unavailable.');
   const flags = effortArgs(engine, effort, info);
-  const system = prompt.slice(0, MAX_PROMPT);
+  const allowed = engine === 'claude' && allow.length > 0 && level !== 'full' && info.supportsSettings; const note = allowed ? `\n\n${allowanceNote(allow)}` : '';
+  const system = prompt.slice(0, MAX_PROMPT - note.length) + note;
   if (engine === 'claude') {
     // Ask is named too: with no mode, Claude starts in the person's own (`permissions.defaultMode`), and one set to auto made a file with no one asked (seen with 2.1.358). dontAsk declines whatever no rule allows.
     const levels = level === 'edits' ? ['--permission-mode', 'acceptEdits'] : level === 'full' ? ['--allow-dangerously-skip-permissions', '--permission-mode', 'bypassPermissions'] : info.supportsPermissions ? ['--permission-mode', 'dontAsk'] : [];
-    const args = ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...flags, ...levels, ...(allow.length && level !== 'full' && info.supportsSettings ? ['--settings', JSON.stringify({ permissions: { allow } })] : []), ...(memory && info.supportsMcpConfig ? ['--mcp-config', memory] : [])];
+    const args = ['-p', '--output-format', 'json', ...(info.supportsAppendSystemPrompt ? ['--append-system-prompt', system] : []), ...(model && info.supportsModel ? ['--model', model] : []), ...flags, ...levels, ...(allowed ? ['--settings', JSON.stringify({ permissions: { allow } })] : []), ...(memory && info.supportsMcpConfig ? ['--mcp-config', memory] : [])];
     return own?.settings ? withClaudeOwn(args, own.settings, info, true) : args;
   }
   // codex exec never asks (it is not interactive): the sandbox is what holds it to the level.

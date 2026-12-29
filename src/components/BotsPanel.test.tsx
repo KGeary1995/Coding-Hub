@@ -152,7 +152,10 @@ describe('the Bots page', () => {
     const form = { ...NEW_ROUTINE(), id: 'r', name: made.name, instruction: made.instruction, kind: 'github' as const, target: made.target, allowed: true };
     const editor = (instruction: string) => renderToStaticMarkup(<RoutineEditor form={{ ...form, instruction }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
     expect(editor(made.instruction)).toContain('On its own it may run gh pr list, gh pr view, gh pr diff, gh pr checks without asking'); expect(editor(made.instruction)).toContain('Edits to this instruction remove the read-only commands it may run.');
-    expect(editor(`${made.instruction} Also push.`)).toContain('it no longer has the read-only commands');
+    expect(editor(`${made.instruction} Also push.`)).toContain('it no longer has the read-only commands'); expect(editor(made.instruction)).not.toContain('open tasks');
+    const standup = fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'UTC', engine: { engine: 'claude', model: '' }, directory: '/w' })).routines[0];
+    const told = renderToStaticMarkup(<RoutineEditor form={{ ...form, kind: 'schedule', instruction: standup.instruction }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
+    expect(told).toContain('Trace also gives it this project’s open tasks. Edits to this instruction remove the read-only commands it may run and the tasks.'); expect(told).toContain('gh release list, read_memory, list_open_items without asking');
     expect(renderToStaticMarkup(<RoutineEditor form={NEW_ROUTINE()} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).not.toContain('read-only commands');
   });
   it('opens New bot on the six templates, with Start from scratch, and goes on only once one is chosen', () => {
@@ -300,7 +303,7 @@ describe('the Bots page, after the December 2026 critique', () => {
   it('starts a template’s bot at Ask, lets the wizard choose, and says what its routine reads in plain words', () => {
     const answers = templateAnswers('daily-standup', { timezone: 'UTC', engine: { engine: 'claude', model: '' }, directory: '/w' }); expect(answers.permissions).toBe('ask');
     const review = renderToStaticMarkup(<WizardReview id="daily-standup" answers={answers} agents={[]} />);
-    expect(review).toContain('Ask: it asks before it changes files'); expect(review).toContain('read pull requests and check runs on GitHub');
+    expect(review).toContain('Ask: it asks before it changes files'); expect(review).toContain('read pull requests, check runs and releases on GitHub and read this project’s shared memory without asking');
     expect(review).toMatch(/<summary>For developers<\/summary>[\s\S]*gh pr list/);
     expect(renderToStaticMarkup(<WizardReview id="daily-standup" answers={{ ...answers, permissions: 'edits' }} agents={[]} />)).toContain('Allow edits: it changes files in its folder without asking');
     // Each template's letter is its title's.

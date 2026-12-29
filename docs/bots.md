@@ -806,6 +806,23 @@ The instructions are concrete (`gh pr diff`, `gh issue list --search`, `gh run v
 comment unless the person asks in its chat. A routine whose place the agent lacks runs where it can
 (`templateTarget`): in the chat for a custom agent, as a task for Gemini CLI.
 
+**What the Daily standup reads** (after 1.125.1). Commits, pull requests, checks, releases, the shared memory's notes and
+open items, and the project's open tasks. Trace writes the tasks into its message (`board` in the template, `readsBoard`,
+`shared/bot-board.ts`): those `list_tasks` shows for that folder, less Done, blocked and failed ones first, at most 4,000
+characters, fenced as data. No agent needs a tool or a permission for them, so it is the same for all three. The runner's
+sealed message holds them too: Trace looks at the board at each tick (30 s) and seals again when it changed (`boards`), and
+nothing changes it while Trace is closed. A standup made by an earlier Trace is known by its old text (`earlier`) and has
+all of this, with nothing to save again. What differs by agent:
+
+| Agent | Where it runs | Tasks | Shared memory | `gh` commands |
+|---|---|---|---|---|
+| Claude Code | on its own | in its message | reads it without asking | the list below, without asking |
+| Codex | its chat, as its read-only runs have no network | in its message | Trace's own server, without asking | asks you in the chat |
+| Gemini CLI | a new channel, as a task | in the task, as many as fit its 2,000 characters | as in any Gemini channel | asks you in the channel |
+
+A team lead whose standup runs in its chat has it asked in the Team room (section 23.4), without the tasks: a
+room request is the person's own words, which others' task titles are not. A run in Docker has none either.
+
 **What a run on its own may do.** A fresh run at Ask declines whatever would ask (`claude -p` has no one to ask), so
 `gh` and npm would never run. Trace names the mode for it, `--permission-mode dontAsk` (from 1.113.1): with none, Claude
 Code starts in the person's own `permissions.defaultMode`, and with `auto` there a run at Ask made a file with no one
@@ -815,14 +832,17 @@ in `shared/bot-templates.ts`), given to Claude Code's fresh run as permission ru
 Ask and Allow edits (Full access needs none); everything else is still declined. The lists:
 
 - PR reviewer: `gh pr list`, `gh pr view`, `gh pr diff`, `gh pr checks` (each with any options, `Bash(prefix:*)`).
-- Daily standup: those and `gh run list`. Git's read-only commands Claude Code runs without asking anyway.
+- Daily standup: those, `gh run list` and `gh release list`, and two tools of the project's shared memory, `read_memory`
+  and `list_open_items` (by their whole names, so none that writes). Git's read-only commands Claude Code runs without asking anyway.
 - Issue triager: `gh issue list`, `gh issue view`.
 - Weekly dependency check: `npm outdated` and `npm audit` in exact forms only (`npm audit:*` would take `npm audit fix`).
 - Failing checks explainer: none; it runs in the chat, where it asks.
 
-None of those `gh` commands has an option that writes (checked with `gh <command> --help`: `--web` opens the browser
+None of those `gh` commands has an option that writes (checked with `gh <command> --help`, `gh release list` on 2026-12-29: `--web` opens the browser
 and `--watch` waits); `gh api`, which can write, is never allowed. Claude Code checks each part of a command joined by
-`&&`, `;` or `|`. Checked live (2026-12-09, Claude Code 2.1.339 with Haiku, the PR reviewer's list at Ask, its real
+`&&`, `;` or `|`, and refuses the whole line for one part no rule allows. A run could not know that: a standup joined `gh`
+with `echo` and `;` and read nothing (2026-12-29). So the run is told what it may use, one command at a time, and to say
+what was refused and go on (`allowanceNote`, after its prompt; every template's routine). Checked live (2026-12-09, Claude Code 2.1.339 with Haiku, the PR reviewer's list at Ask, its real
 fresh-run arguments, in this repository), asking it to run each command exactly, once:
 
 | Command | Result | File made |

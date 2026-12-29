@@ -45,7 +45,7 @@ function setup(start = '2026-12-07T12:00:00Z') {
     memoryTitles: () => ['Shipped 1.61.0'], writeMemory: (key, title) => { notes.push({ key, title }); },
     notify: (title, body) => { alerts.push(`${title}: ${body}`); }, botAlert: (botId, title, body) => { phone.push({ botId, title, body }); return true; }, notice: (_session, text) => { notices.push(text); }, changed: () => {},
     tasks: {
-      channelsFull: (replace) => board.full && !replace, channelRunning: (id) => board.running.has(id), task: (id) => board.tasks.find((task) => task.id === id),
+      list: () => board.tasks, channelsFull: (replace) => board.full && !replace, channelRunning: (id) => board.running.has(id), task: (id) => board.tasks.find((task) => task.id === id),
       add: async (fields) => { const task: Task = { id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }; board.tasks.push(task); return task; },
       note: (id, note) => { const task = board.tasks.find((item) => item.id === id); if (task) task.notes += `\n${note}`; },
       open: async (request) => { if (board.refuse) throw new HubError('REMOTE_CONTROL', board.refuse); board.opened.push(request); if (request.replace) board.running.delete(request.replace); board.running.add(request.sessionId); }, changed: () => {},
@@ -241,6 +241,32 @@ describe('BotService', () => {
     // With its switch on, a run takes no settings for its own, so one with no read-only commands has none.
     await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), outside: true }); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
     expect(args[2]).not.toContain('--settings'); expect((await service.execute({ action: 'bot-list' }) as BotData).bots[0].outside).toBe(true);
+  });
+  it('gives the Daily standup its project’s open tasks for every agent, and a routine of the person’s own none', async () => {
+    const { service, board, spawns, delivered, root } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); const elsewhere = path.join(root, 'elsewhere'); fs.mkdirSync(project); fs.mkdirSync(elsewhere);
+    const put = (title: string, directory: string, status: Task['status']) => board.tasks.push({ id: randomUUID(), title, directory, status, sessionId: null, scope: ['**'], notes: '', verificationId: null, createdAt: '2026-12-06T10:00:00Z' });
+    put('Check the sync fix', project, 'review'); put('Another project’s', elsewhere, 'review'); put('Finished one', project, 'done');
+    const make = async (engine: 'claude' | 'codex' | 'gemini', own = false) => {
+      const made = fromTemplate('daily-standup', { ...templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine, model: '' } }), directory: project }); const known = new Set(service.data().bots.map((bot) => bot.id));
+      const bot = (await service.execute({ action: 'bot-save', bot: made.bot }) as BotData).bots.find((item) => !known.has(item.id))!;
+      const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], ...(own ? { instruction: 'Say hello.' } : {}) } }) as BotData).bots.find((item) => item.id === bot.id)!.routines[0];
+      await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
+    };
+    await make('claude'); await make('codex'); await make('gemini');
+    const messages = [spawns.at(-1)!.stdin, delivered.at(-1)!.message, board.tasks.at(-1)!.details!];
+    for (const message of messages) { expect(message).toContain('\n- Ready for review: Check the sync fix\n</untrusted>'); expect(message).not.toContain('Another project’s'); expect(message).not.toContain('Finished one'); }
+    expect(messages[2].length).toBeLessThanOrEqual(2000);
+    await make('claude', true); expect(spawns.at(-1)!.stdin).toContain('Say hello.'); expect(spawns.at(-1)!.stdin).not.toContain('Tasks board');
+  });
+  it('gives the background runner the board as it is, soon after it changes', async () => {
+    const { service, board, runner, runnerOn, root } = setup('2026-12-07T12:00:00Z'); runnerOn(); const project = path.join(root, 'project'); fs.mkdirSync(project);
+    const made = fromTemplate('daily-standup', { ...templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } }), directory: project });
+    const bot = (await service.execute({ action: 'bot-save', bot: made.bot }) as BotData).bots[0]; await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: made.routines[0] });
+    await service.tick(); expect(runner.table![0].spawn.stdin).toContain('has no open tasks');
+    board.tasks.push({ id: randomUUID(), title: 'Check the sync fix', directory: project, status: 'review', sessionId: null, scope: ['**'], notes: '', verificationId: null, createdAt: '2026-12-06T10:00:00Z' });
+    await service.tick(); expect(runner.table![0].spawn.stdin).toContain('Ready for review: Check the sync fix');
+    // Nothing changed: not prepared again.
+    const host = (service as unknown as { host: BotHost }).host; const prepare = vi.spyOn(host, 'prepare'); await service.tick(); expect(prepare).not.toHaveBeenCalled();
   });
   it('leaves the extra line out of a task whose details would pass 2,000 characters', async () => {
     const { service, board } = setup('2026-12-07T13:00:20Z');

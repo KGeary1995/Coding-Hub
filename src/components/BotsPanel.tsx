@@ -7,7 +7,7 @@ import { cronOf, describeCron, localZone, nextCron, parseCron, pickOf, validZone
 import { ConfirmStep } from './ConfirmStep';
 import { ForDevelopers } from './HowThisWorks';
 import { AppPicker, BotAccountField, BotAgentField, BotModelField, SkillPicker } from './BotPickers';
-import { commandList, commandWords, routineAllowance } from '../../shared/bot-templates';
+import { commandList, commandWords, readsBoard, routineAllowance } from '../../shared/bot-templates';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
 import { HANDOFF_ROUTINE, type HandoffSettings } from '../../shared/bot-handoff';
 import { approvalWait, BotDiscordField, BotHandoffField, BotSendField, type HookValue } from './BotLinks';
@@ -387,7 +387,7 @@ export function RoutineEditor({ form, engine, hook, setForm, busy, error, onSave
       <Section title="What it does">
         <label className="ui-field">Name<input aria-label="Routine name" required maxLength={80} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="For example: Morning check" /></label>
         <label className="ui-field">What should the bot do?<textarea aria-label="Routine instruction" required rows={3} maxLength={4000} value={form.instruction} onChange={(e) => setForm({ ...form, instruction: e.target.value })} /></label>
-        {form.allowed && (allowance.length ? <><small className="ui-hint">On its own it may {commandWords(allowance)} without asking, as its template allows. Edits to this instruction remove the read-only commands it may run.</small><ForDevelopers><small className="ui-hint">On its own it may run {commandList(allowance)} without asking.</small></ForDevelopers></>
+        {form.allowed && (allowance.length ? <><small className="ui-hint">On its own it may {commandWords(allowance)} without asking, as its template allows.{readsBoard({ instruction: form.instruction, trigger: { kind: form.kind } }) && ' Trace also gives it this project’s open tasks.'} Edits to this instruction remove the read-only commands it may run{readsBoard({ instruction: form.instruction, trigger: { kind: form.kind } }) && ' and the tasks'}.</small><ForDevelopers><small className="ui-hint">On its own it may run {commandList(allowance)} without asking.</small></ForDevelopers></>
           : <small className="ui-hint" role="status">Changed from its template: it no longer has the read-only commands it may run on its own (Cancel keeps them). Anything that needs your approval is declined.</small>)}
       </Section>
       <Section title="When">

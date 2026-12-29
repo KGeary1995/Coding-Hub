@@ -2108,7 +2108,7 @@ else app.whenReady().then(() => {
       // As the window counts them (placesLeft): every saved channel, a Round Table's hidden seats too, but not one marked finished, which closes for a new one.
       channelsFull: (replace) => (storage?.load()?.sessions ?? []).filter((session) => session.id !== replace && !(finishedChannels.includes(session.id) && !session.roundTable)).length >= MAX_CHANNELS,
       channelRunning: (sessionId) => manager.running().some((run) => run.sessionId === sessionId),
-      task: (id) => tasks.list().find((task) => task.id === id),
+      task: (id) => tasks.list().find((task) => task.id === id), list: () => tasks.list(),
       add: async (fields) => await tasks.execute({ action: 'task-save', ...fields, scope: ['**'], status: 'queued', verificationId: null }) as Task,
       note: (id, note) => { const task = tasks.list().find((item) => item.id === id); if (task) tasks.setNotes(id, [task.notes, note].filter(Boolean).join('\n').slice(-2000)); },
       open: (request) => askWindow(request, IPC_CHANNELS.scheduledRun),

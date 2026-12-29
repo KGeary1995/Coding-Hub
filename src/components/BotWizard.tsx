@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CircleCheck, FolderOpen, MessageSquare, Play, Sparkles, TriangleAlert } from 'lucide-react';
 import { BOT_COLORS, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, type BotData, type BotRun, type BotSaved, type BotView, type RoutineInput } from '../../shared/bots';
-import { BOT_TEMPLATES, botTemplate, commandList, defaultEngine, routineAllowance, routineMay, fromTemplate, githubTemplate, stepProblem, templateAnswers, wizardSteps, type BotTemplateId, type TemplateAnswers, type WizardStep } from '../../shared/bot-templates';
+import { BOT_TEMPLATES, botTemplate, commandList, defaultEngine, readsBoard, routineAllowance, routineMay, fromTemplate, githubTemplate, stepProblem, templateAnswers, wizardSteps, type BotTemplateId, type TemplateAnswers, type WizardStep } from '../../shared/bot-templates';
 import type { ProjectResponse } from '../../shared/projects';
 import { localZone, zoneLabel } from '../../shared/cron';
 import { workbench } from '../runtime/workbench';
@@ -137,7 +137,7 @@ export function WizardReview({ id, answers, agents }: { id: BotTemplateId; answe
     <dt>Folder</dt><dd>{made.bot.folder.kind === 'project' ? made.bot.folder.directory : 'Its own folder, with its own memory'}</dd>
     {routine && <><dt>Runs</dt><dd>{triggerWords(routine, localZone())}, {WHERE[routine.target]}</dd></>}
     <dt>Its chat</dt><dd>{CHAT_MAY[answers.permissions]}. You can change this on the Name and agent screen.</dd>
-    {routine && <><dt>Its routine</dt><dd className="bot-wizard-may"><span>{routineMay(routine.target, engine.engine, routineAllowance(routine))}</span>
+    {routine && <><dt>Its routine</dt><dd className="bot-wizard-may"><span>{routineMay(routine.target, engine.engine, routineAllowance(routine), readsBoard(routine))}</span>
       {engine.engine === 'claude' && routine.target === 'fresh' && routineAllowance(routine).length > 0 && <ForDevelopers><small className="ui-hint">The commands it may run without asking: {commandList(routineAllowance(routine))}.</small></ForDevelopers>}</dd></>}
     {routine && <><dt>Tells you</dt><dd>{made.notify[0] === 'always' ? 'Each run’s summary on your phone and this computer, and anything important.' : 'Only what needs you: what a run flags, or a run that fails.'} You can change this in the routine.</dd></>}
   </dl>;
