@@ -46,8 +46,10 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
   await tile.getByLabel('Cloud environment ID').fill('env_fixture');
   await app.evaluate(({dialog})=>{dialog.showMessageBox=async(_parent,options)=>({response:options?.title==='Cloud terminal'&&options.detail.includes('env_fixture')?1:0,checkboxChecked:false});});
   await tile.getByRole('button',{name:'Review cloud launch'}).click();
-  // Joined, without control sequences: a terminal may give one line in two pieces, and this wait ran out once on Windows (2026-12-24).
-  const shown=page.waitForFunction(()=>window.events.filter(event=>event.type==='data').map(event=>event.data).join('').replace(/\x1b\[[0-9;?]*[A-Za-z]|[\r\n]/g,'').includes('CLOUD_ARGS:["--cloud","--env","env_fixture"]'),null,{timeout:40000});
+  // Joined, without control sequences: a terminal may give one line in two pieces. Where a line wraps, Windows can write its last
+  // letter again after moving the cursor back to it ("env_fi", then "ixture": 2026-12-28), so each letter may come more than once.
+  const launch=[...'CLOUD_ARGS:["--cloud","--env","env_fixture"]'].map(letter=>letter.replace(/[^\w]/,'\\$&')+'+').join('');
+  const shown=page.waitForFunction(launch=>new RegExp(launch).test(window.events.filter(event=>event.type==='data').map(event=>event.data).join('').replace(/\x1b\[[0-9;?]*[A-Za-z]|[\r\n]/g,'')),launch,{timeout:40000});
   // A refused launch never writes a word: said at once with its reason, not after the whole wait.
   const refused=tile.locator('.session-error.failure').waitFor({timeout:40000}).then(async()=>{throw Error('Trace refused the cloud launch: '+await tile.locator('.session-error.failure').innerText());},()=>shown);
   shown.catch(()=>{});await Promise.race([shown,refused])
