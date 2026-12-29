@@ -1,5 +1,13 @@
 ## What's new
 
+1.125.1 fixes typing on your phone's Screen, and lets you unlock a locked Mac from it.
+
+- **What you type arrives once.** With a phone keyboard that builds words up as you type, letters could reach the computer again and again, so a correct password was refused. Backspace could also do nothing. The typing field now keeps your words and sends only what changed.
+- **It says when the computer is locked.** A locked Mac just showed black. Screen now says it is locked, with a field for its password and an **Unlock** button. This needs Remote Management on that Mac, with Control allowed. A Windows computer still has to be unlocked at the computer.
+- **It says when typing goes nowhere.** The typing field is greyed out and gives the reason while the computer is locked or View only is on.
+
+Install it on the computer whose screen you open and on the one your phone is paired with. It works the same whichever agent you use: Claude Code, Codex or Gemini.
+
 1.125.0 asks you before anything starts in the cloud, and fixes seven older bugs that a test of Trace's own review bots found.
 
 **Cloud sessions**
